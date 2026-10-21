@@ -75,6 +75,7 @@ option(BUILD_PLUGIN_SHARPA_AVATAR "Build Sharpa AvatarExo Glove plugin (Linux; s
 option(BUILD_PLUGIN_JMEX "Build j-mex AgileMaster plugin (Linux x86_64; skips without the MOXI Receiver SDK, stops if MOXIReceiverSDK_DIR holds none)" OFF)
 option(BUILD_PLUGIN_CAMERA_ZED "Build the ZED camera plugin (Linux; skips without the ZED SDK or the CUDA Toolkit)" OFF)
 option(BUILD_PLUGIN_CAMERA_OAK "Build the OAK camera plugin of the camera interface (Linux; skips without an installed DepthAI 3)" OFF)
+option(BUILD_PLUGIN_REMOTE_DEVICE_BRIDGE "Build the remote device bridge, RemotePluginSession library and synthetic sender (POSIX sockets; skipped on Windows)" ON)
 option(BUILD_EXAMPLES "Build examples" ON)
 option(BUILD_EXAMPLE_TELEOP_ROS2 "Build only the teleop_ros2 ROS 2 reference integration (e.g. for Docker)" OFF)
 option(BUILD_TESTING "Build unit tests" ON)
