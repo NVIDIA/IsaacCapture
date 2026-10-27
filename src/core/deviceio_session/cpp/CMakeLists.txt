@@ -24,7 +24,8 @@ target_include_directories(deviceio_session
 # Public headers include oxr_funcs.hpp and oxr_session_handles.hpp. Propagate
 # oxr::oxr_utils (OpenXR headers + oxr inc/) and Teleop::openxr_extensions (NVIDIA
 # extension headers) so consumers (Python bindings, apps) compile without linking
-# live_trackers.
+# live_trackers. The remote session headers expose remote_link types (LinkOptions,
+# ClockEstimate, ITransport).
 target_link_libraries(deviceio_session
     PUBLIC
         deviceio::deviceio_base
@@ -38,5 +39,21 @@ target_link_libraries(deviceio_session
         mcap::mcap
         mcap::mcap_core
 )
+
+# RemoteSessionClient, RemoteSessionHost — tracker data over a network link. Built where the remote link is
+# (Linux): remote_link is added after this directory, so its own condition is asked for here. Their headers
+# expose remote_link types (LinkOptions, ClockEstimate, ITransport). The definition tells the Python bindings,
+# which leave the remote classes out without it.
+if(TARGET transport::transport_tcp)
+    target_sources(deviceio_session
+        PRIVATE
+            remote_session_client.cpp
+            remote_session_host.cpp
+            inc/deviceio_session/remote_session_client.hpp
+            inc/deviceio_session/remote_session_host.hpp
+    )
+    target_link_libraries(deviceio_session PUBLIC remote_link::remote_link)
+    target_compile_definitions(deviceio_session PUBLIC DEVICEIO_SESSION_HAVE_REMOTE_LINK)
+endif()
 
 add_library(deviceio::deviceio_session ALIAS deviceio_session)
