@@ -24,7 +24,8 @@ target_include_directories(deviceio_session
 # Public headers include oxr_funcs.hpp and oxr_session_handles.hpp. Propagate
 # oxr::oxr_utils (OpenXR headers + oxr inc/) and Teleop::openxr_extensions (NVIDIA
 # extension headers) so consumers (Python bindings, apps) compile without linking
-# live_trackers.
+# live_trackers. The remote session headers expose remote_link types (LinkOptions,
+# ClockEstimate, ITransport).
 target_link_libraries(deviceio_session
     PUBLIC
         deviceio::deviceio_base
