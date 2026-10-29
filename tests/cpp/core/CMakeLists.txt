@@ -5,6 +5,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_subdirectory(oxr)
 endif()
 
+add_subdirectory(support/tensor_test_support)
 add_subdirectory(schema)
 add_subdirectory(mcap)
 add_subdirectory(deviceio_trackers)
