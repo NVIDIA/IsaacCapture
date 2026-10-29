@@ -21,6 +21,7 @@ target_link_libraries(remote_deviceio_session_tests PRIVATE
     deviceio::deviceio_session
     deviceio::deviceio_trackers
     mcap::mcap_core
+    test_support::fake_tensor_runtime
     Catch2::Catch2WithMain
 )
 
