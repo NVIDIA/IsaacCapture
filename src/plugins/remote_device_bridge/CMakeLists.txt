@@ -1,8 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-include(GNUInstallDirs)
-
 if(NOT TARGET transport::transport_tcp)
     message(STATUS "Skipping remote_device_bridge (needs transport::transport_tcp, Linux only)")
     return()
