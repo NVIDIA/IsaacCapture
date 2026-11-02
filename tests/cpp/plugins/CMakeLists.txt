@@ -46,3 +46,7 @@ endif()
 if(TARGET Teleop::remote_plugin_session)
     add_subdirectory(remote_device_bridge)
 endif()
+
+if(BUILD_PLUGIN_POSE_PROVIDER)
+    add_subdirectory(pose_provider)
+endif()
