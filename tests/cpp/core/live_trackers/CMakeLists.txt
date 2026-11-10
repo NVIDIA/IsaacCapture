@@ -8,6 +8,7 @@ add_executable(live_trackers_tests
     test_keyboard_session.cpp
     test_hand_tracker_recovery.cpp
     test_schema_tracker_base.cpp
+    test_schema_tracker_checks.cpp
 )
 
 target_link_libraries(live_trackers_tests PRIVATE
@@ -18,6 +19,7 @@ target_link_libraries(live_trackers_tests PRIVATE
     # compiled once inside deviceio_session (see src/core/mcap/cpp/CMakeLists.txt).
     deviceio::deviceio_session
     mcap_test_support
+    tensor_test_support::tensor_test_support
     Catch2::Catch2WithMain
 )
 
