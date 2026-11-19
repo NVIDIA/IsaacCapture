@@ -19,6 +19,7 @@ target_link_libraries(camera_synthetic_core
     PUBLIC
         camera::camera
     PRIVATE
+        log_bridge::log_bridge_core
         Threads::Threads
 )
 
