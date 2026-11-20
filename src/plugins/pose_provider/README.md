@@ -21,8 +21,26 @@ stream through an interchangeable pose estimation engine.
 | `camera_reader/` | `pose_provider::pose_camera_reader` | The camera input over the camera interface's `CameraReader`: one camera group's left and right streams, in host memory |
 | `undistort/` | `pose_provider::pose_undistort` | Undistortion of one camera image to a distortion-free pinhole of the same size and optical frame: the widest valid output calibration, its map and bilinear `Gray8` resampling |
 | `engines/stub/` | `pose_provider::pose_engine_stub` | Adapter of the full contract with no engine library behind it |
+| `engines/cuvslam/` | `pose_provider::pose_engine_cuvslam` | In-process cuVSLAM stereo visual odometry adapter; user-built only |
 | `core/` | `pose_provider::pose_provider_core` | `PoseProvider`: one run's lifecycle, camera input, setup resolution, input preparation, pose output, run log, status and failure handling around one engine adapter; links no adapter |
 | `app/` | `pose_provider_plugin` | The plugin executable; links the adapter that `POSE_ENGINE_TARGET` names and the `CameraReader` camera input. Its manifest is [`plugin.yaml`](plugin.yaml) |
+
+## External materials
+
+The engine download scripts retrieve engine libraries from their upstream projects. Each
+engine library keeps its own license; the Apache-2.0 license of Isaac Capture does not apply to
+it.
+
+**NOTICE AND DISCLAIMER:** This software automatically retrieves, accesses, or interacts with
+external materials. These materials are not distributed with the software and are governed by
+their own terms, conditions, and licenses. You are solely responsible for identifying,
+reviewing, and complying with those requirements, and for verifying the security, integrity,
+and suitability of the materials for your use case.
+
+This software is provided "AS IS", without warranty of any kind. The author makes no
+representations or warranties regarding external materials and assumes no liability for any
+losses, damages, liabilities, or legal consequences arising from your use of, or inability to
+use, the software or those materials. Use the software and external materials at your own risk.
 
 ## Build
 
@@ -272,3 +290,42 @@ no records if the run was killed before its first chunk of records was written.
    [`test_stub_contract.cpp`](../../../tests/cpp/plugins/pose_provider/test_stub_contract.cpp).
    Keep the cases that apply to the engine, and add cases for its own settings and modes.
 5. Confirm that the engine library's license permits the intended distribution.
+
+## cuVSLAM adapter
+
+`engines/cuvslam/` is the worked in-process adapter. It runs
+[cuVSLAM](https://github.com/nvidia-isaac/cuVSLAM) stereo visual odometry on the caller's host
+images. It is `user-built-only`: build it locally; nothing installs or packages it.
+
+```bash
+src/plugins/pose_provider/engines/cuvslam/build_cuvslam.sh --accept-license --prefix=$HOME/cuvslam
+cmake -B build -DBUILD_PLUGIN_POSE_PROVIDER=ON -DPOSE_ENGINE_CUVSLAM=ON -DCUVSLAM_ROOT=$HOME/cuvslam
+cmake --build build --target pose_provider_plugin
+```
+
+The script downloads the cuVSLAM
+[17.0.1](https://github.com/nvidia-isaac/cuVSLAM/releases/tag/v17.0.1) C++ SDK release and
+checks its SHA-256. The SDK is licensed under the
+[NVIDIA Community License](https://github.com/nvidia-isaac/cuVSLAM/blob/v17.0.1/LICENSE), dated
+February 25, 2026, which includes a restriction to NVIDIA Platforms; `--accept-license` accepts
+it. This adapter's Apache-2.0 license does not apply to the SDK. Read
+[External materials](#external-materials) before running the script. The plugin loads the CUDA runtime, cuBLAS,
+cuSOLVER and cuSPARSE libraries of the SDK's CUDA major version from the CUDA toolkit that CMake
+finds (`CUDAToolkit_ROOT` selects one). Without a toolkit, set `CUVSLAM_CUDA_LIBRARY_DIR` to a
+directory holding those libraries, such as the `nvidia/cu13/lib` directory that NVIDIA's CUDA 13
+Python wheels install. `CUDA_VISIBLE_DEVICES` selects the GPU.
+
+With the adapter, the build also has `pose_provider_cuvslam_tests`, which runs `PoseProvider`
+with cuVSLAM on a scripted camera input of synthetic stereo images; it needs a GPU. Build it with
+`cmake --build build --target pose_provider_cuvslam_tests` and run it with
+`ctest --test-dir build -L gpu`.
+
+- **Input:** Stereo mode without IMU, packed `Gray8` (stride equal to width), distortion
+  `none`, `radtan5` or `rational8`. The plugin undistorts both images and passes `none`.
+- **Frames:** Body is cuVSLAM's rig frame, and SlamWorld, the run's map frame, is Body at the
+  first image group. cuVSLAM reports a pose for that group even when the view has no features, so
+  a view it cannot track from the second group on, start-up included, fails the run.
+- **Lost tracking** after the first `Tracking` pose is a fatal error, because cuVSLAM odometry
+  may then continue in a new world frame.
+- **`engine_settings`:** `image_capacity=<n>` (default 4) and `pose_capacity=<n>` (default 16),
+  separated by `;` or newlines. The plugin sets no `engine_settings` yet, so the defaults apply.

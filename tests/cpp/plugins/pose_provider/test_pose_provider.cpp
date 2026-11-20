@@ -4,8 +4,6 @@
 // PoseProvider tests on a scripted camera input: the stub adapter for a live run, and a scripted engine for call
 // order, setup resolution, failures, the output and the run log, with a recording plugin session in place of OpenXR.
 
-#include "fake_camera_input.hpp"
-
 #include <camera/types.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -16,6 +14,7 @@
 #include <pose_camera_input/camera_input.hpp>
 #include <pose_engine_api/pose_engine.hpp>
 #include <pose_provider/pose_provider.hpp>
+#include <pose_provider_testing/fake_camera_input.hpp>
 #include <pose_undistort/undistort.hpp>
 #include <pusherio/plugin_session.hpp>
 #include <pusherio/schema_push_channel.hpp>

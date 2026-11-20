@@ -1,8 +1,14 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+add_subdirectory(testing)
+
+# The cuVSLAM test links that adapter's make_pose_engine(), which cannot link beside the stub's.
+if(POSE_ENGINE_CUVSLAM)
+    add_subdirectory(cuvslam)
+endif()
+
 add_executable(pose_provider_tests
-    fake_camera_input.hpp
     mcap_impl.cpp
     test_camera_input.cpp
     test_camera_reader_input.cpp
@@ -21,6 +27,7 @@ target_link_libraries(pose_provider_tests
         pose_provider::pose_camera_reader
         pose_provider::pose_engine_stub
         pose_provider::pose_provider_core
+        pose_provider::pose_provider_testing
         pose_provider::pose_undistort
 )
 

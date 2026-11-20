@@ -3,11 +3,10 @@
 
 // The camera input contract: StereoFrame's lease, and the event stream as the scripted fake delivers it.
 
-#include "fake_camera_input.hpp"
-
 #include <camera/types.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <pose_camera_input/camera_input.hpp>
+#include <pose_provider_testing/fake_camera_input.hpp>
 
 #include <cstddef>
 #include <cstdint>
