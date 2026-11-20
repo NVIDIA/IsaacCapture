@@ -12,7 +12,10 @@ endif()
 set(REMOTE_DEVICEIO_SESSION_TEST_SOURCES
     test_remote_session.cpp
 )
-list(APPEND REMOTE_DEVICEIO_SESSION_TEST_SOURCES test_remote_session_link.cpp)
+list(APPEND REMOTE_DEVICEIO_SESSION_TEST_SOURCES
+    test_remote_session_link.cpp
+    test_remote_session_robot_state.cpp
+)
 
 add_executable(remote_deviceio_session_tests ${REMOTE_DEVICEIO_SESSION_TEST_SOURCES})
 
