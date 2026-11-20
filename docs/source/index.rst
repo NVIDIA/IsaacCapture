@@ -57,6 +57,7 @@ Table of Contents
    teleop/synthetic_xr
    getting_started/ovxr
    teleop/teleop_session
+   teleop/robot_state
    teleop/control_state_machine
 
 .. toctree::
