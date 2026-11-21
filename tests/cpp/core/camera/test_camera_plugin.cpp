@@ -732,6 +732,39 @@ TEST_CASE("a plugin that serves what it finds also finds what is plugged in late
     REQUIRE(plugin.stop() == 0);
 }
 
+TEST_CASE("a stop signal that another thread of the process is handed stops the plugin", "[unit][camera]")
+{
+    const UserDirectories user;
+    Opened opened;
+    const Backend backend = standin_backend("rig", opened);
+    struct sigaction before = {};
+    sigaction(SIGTERM, nullptr, &before);
+    {
+        PluginRun plugin(backend, { "--camera=head" });
+        REQUIRE(list_when_served().size() == 1);
+        // A plugin that came and went beside it, as happens where one process runs several,
+        // has not taken the signals with it.
+        REQUIRE(run_to_end(backend, { "--camera=wrist" }).exit_code == 1);
+        // A signal for the process goes to a thread that does not block it. In a camera plugin
+        // that can be a thread its SDK started before the plugin did; here it is this one.
+        REQUIRE(::kill(::getpid(), SIGTERM) == 0);
+        REQUIRE(plugin.wait() == 0);
+    }
+    {
+        // Of two side by side, the one that started first has the signals sent on to it. Once
+        // it has stopped, and then the other, a signal does what it did before.
+        PluginRun first(backend, { "--camera=head" });
+        REQUIRE(list_when_served().size() == 1);
+        PluginRun second(backend, { "--camera=wrist", "--instance=bench" });
+        REQUIRE(list_when_served({ .instance = "bench" }).size() == 1);
+        REQUIRE(first.stop() == 0);
+        REQUIRE(second.stop() == 0);
+    }
+    struct sigaction after = {};
+    sigaction(SIGTERM, nullptr, &after);
+    REQUIRE(after.sa_handler == before.sa_handler);
+}
+
 TEST_CASE("a plugin that cannot run ends with an error and serves nothing", "[unit][camera]")
 {
     const UserDirectories user;

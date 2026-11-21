@@ -11,6 +11,7 @@
 #include <log_bridge/logger.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <charconv>
 #include <chrono>
@@ -40,6 +41,60 @@ constexpr std::chrono::seconds ACTIVITY_LOG_INTERVAL(10);
 
 // How often the plugin looks for the cameras it is to serve and that are not running.
 constexpr time_t LOOK_SECONDS = 2;
+
+// The thread that waits for the stop signals in run_camera_plugin(), and whether a plugin of
+// this process has them sent on to it.
+std::atomic<pthread_t> waiting_thread{};
+std::atomic<bool> forwarding{ false };
+
+void forward_stop_signal(int signal)
+{
+    pthread_kill(waiting_thread.load(), signal);
+}
+
+// A camera SDK may run threads it started before run_camera_plugin() blocked the stop signals,
+// made when its library was loaded. The kernel hands a stop signal to one of them when the
+// plugin's thread is busy, and its default there ends the process at once. While this object
+// exists such a signal is sent on to the plugin's thread, which keeps it for its loop.
+//
+// A process has one plugin. Where tests run several, the signals are sent on to the one that
+// asked first, for as long as it runs, and one that starts beside it leaves them as they are.
+class StopSignalForwarding
+{
+public:
+    StopSignalForwarding() : m_forwards(!forwarding.exchange(true))
+    {
+        if (!m_forwards)
+        {
+            return;
+        }
+        waiting_thread = pthread_self();
+        struct sigaction forward = {};
+        forward.sa_handler = forward_stop_signal;
+        sigemptyset(&forward.sa_mask);
+        sigaction(SIGINT, &forward, &m_interrupt);
+        sigaction(SIGTERM, &forward, &m_terminate);
+    }
+
+    ~StopSignalForwarding()
+    {
+        if (!m_forwards)
+        {
+            return;
+        }
+        sigaction(SIGINT, &m_interrupt, nullptr);
+        sigaction(SIGTERM, &m_terminate, nullptr);
+        forwarding = false;
+    }
+
+    StopSignalForwarding(const StopSignalForwarding&) = delete;
+    StopSignalForwarding& operator=(const StopSignalForwarding&) = delete;
+
+private:
+    bool m_forwards; // whether this is the plugin the signals are sent on to
+    struct sigaction m_interrupt = {}; // what the signals did before
+    struct sigaction m_terminate = {};
+};
 
 // The running executable's own name, for the usage and the messages.
 std::string program_name(int argc, char** argv, const Backend& backend)
@@ -343,6 +398,7 @@ int run_camera_plugin(int argc, char** argv, const Backend& backend)
         sigaddset(&stop_signals, SIGINT);
         sigaddset(&stop_signals, SIGTERM);
         pthread_sigmask(SIG_BLOCK, &stop_signals, nullptr);
+        const StopSignalForwarding forwarding;
 
         bool finds = false;
         const PluginConfig config = cameras_to_serve(arguments, backend, *logger, finds);

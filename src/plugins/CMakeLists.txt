@@ -53,3 +53,7 @@ endif()
 if(BUILD_PLUGIN_CAMERA_ZED)
     add_subdirectory(camera_zed)
 endif()
+# Gated: Linux + an installed DepthAI 3. A missing one skips the plugin.
+if(BUILD_PLUGIN_CAMERA_OAK)
+    add_subdirectory(camera_oak)
+endif()
