@@ -276,6 +276,239 @@ def test_host_refuses_work_after_close():
         host.close()  # idempotent
 
 
+TAKEN = "already taken or closed"
+
+
+def _accepted(listener):
+    """A robot's socket and the server's RemoteConnection for it."""
+    robot = socket.create_connection(("127.0.0.1", listener.port))
+    connection = listener.accept(WAIT_MS)
+    assert connection is not None
+    return robot, connection
+
+
+def _at_end_of_stream(robot, timeout_s=2.0):
+    robot.settimeout(timeout_s)
+    try:
+        return robot.recv(1) == b""
+    except TimeoutError:
+        return False
+
+
+def test_accept_returns_none_without_a_connection():
+    listener = RemoteSessionListener("127.0.0.1", 0)
+    assert listener.accept(0) is None
+    assert listener.accept(20) is None
+
+
+def test_a_connection_reports_its_peer_and_whether_it_is_open():
+    listener = RemoteSessionListener("127.0.0.1", 0)
+    robot, connection = _accepted(listener)
+    with robot:
+        assert isinstance(connection, RemoteConnection)
+        assert connection.peer == f"127.0.0.1:{robot.getsockname()[1]}"
+        assert connection.open
+        with pytest.raises(AttributeError):
+            connection.peer = "elsewhere"
+        connection.close()
+        assert not connection.open
+        # The name stays for the log line that follows a close.
+        assert connection.peer == f"127.0.0.1:{robot.getsockname()[1]}"
+        connection.close()  # idempotent
+        assert _at_end_of_stream(robot)
+
+
+def test_an_ipv6_peer_name_is_in_brackets():
+    try:
+        listener = RemoteSessionListener("::1", 0)
+    except RuntimeError:
+        pytest.skip("no IPv6 loopback")
+    with socket.create_connection(("::1", listener.port)) as robot:
+        connection = listener.accept(WAIT_MS)
+        assert connection.peer == f"[::1]:{robot.getsockname()[1]}"
+
+
+def test_dropping_a_connection_closes_it():
+    listener = RemoteSessionListener("127.0.0.1", 0)
+    robot, connection = _accepted(listener)
+    with robot:
+        assert not _at_end_of_stream(robot, 0.2)
+        del connection
+        assert _at_end_of_stream(robot)
+
+
+def test_adopt_takes_the_connection():
+    listener = RemoteSessionListener("127.0.0.1", 0)
+    robot, connection = _accepted(listener)
+    with robot:
+        host = RemoteSessionHost.adopt(connection, False)
+        assert not connection.open
+        # The host owns the link now: closing or dropping the connection object does not end it.
+        connection.close()
+        del connection
+        assert host.alive
+        assert not _at_end_of_stream(robot, 0.2)
+        host.close()
+
+
+def test_a_connection_is_taken_once():
+    listener = RemoteSessionListener("127.0.0.1", 0)
+    robot, connection = _accepted(listener)
+    with robot:
+        with RemoteSessionHost.adopt(connection, False) as host:
+            with pytest.raises(RuntimeError, match=TAKEN):
+                RemoteSessionHost.adopt(connection, False)
+            with pytest.raises(RuntimeError, match=TAKEN):
+                RemoteSessionListener.reject(connection, False, "busy")
+            # The refused calls left the adopted link alone.
+            assert host.alive
+            assert not _at_end_of_stream(robot, 0.2)
+
+
+def test_a_closed_connection_cannot_be_adopted_or_rejected():
+    listener = RemoteSessionListener("127.0.0.1", 0)
+    robot, connection = _accepted(listener)
+    with robot:
+        connection.close()
+        with pytest.raises(RuntimeError) as raised:
+            RemoteSessionHost.adopt(connection, False)
+        assert str(raised.value) == (
+            f"the connection from {connection.peer} was already taken or closed"
+        )
+        with pytest.raises(RuntimeError, match=TAKEN):
+            RemoteSessionListener.reject(connection, False, "busy")
+
+
+def test_reject_takes_the_connection_and_closes_it():
+    listener = RemoteSessionListener("127.0.0.1", 0)
+    robot, connection = _accepted(listener)
+    with robot:
+        # A robot that sent its HELLO (link message type 1, payload "{}") and reads the answer.
+        robot.sendall(struct.pack("<IBBHIIq", 0x30535452, 1, 0, 0, 0, 2, 0) + b"{}")
+        robot.shutdown(socket.SHUT_WR)
+        RemoteSessionListener.reject(connection, False, "busy")
+        assert not connection.open
+        robot.settimeout(WAIT_MS / 1000)
+        answer = b""
+        while chunk := robot.recv(4096):
+            answer += chunk
+        # ERROR (type 12) carrying the text, then end of stream.
+        assert answer[:4] == b"RTS0" and answer[4] == 12
+        assert answer[24:] == b"busy"
+        with pytest.raises(RuntimeError, match=TAKEN):
+            RemoteSessionListener.reject(connection, False, "busy")
+        with pytest.raises(RuntimeError, match=TAKEN):
+            RemoteSessionHost.adopt(connection, False)
+
+
+def test_a_closed_listener_raises():
+    listener = RemoteSessionListener("127.0.0.1", 0)
+    port = listener.port
+    listener.close()
+    listener.close()  # idempotent
+    with pytest.raises(RuntimeError, match=r"^RemoteSessionListener is closed$"):
+        listener.accept(0)
+    with pytest.raises(RuntimeError, match=r"^RemoteSessionListener is closed$"):
+        _ = listener.port
+    with pytest.raises(ConnectionRefusedError):
+        socket.create_connection(("127.0.0.1", port), timeout=5.0)
+
+
+def test_closing_a_listener_leaves_an_accepted_connection_open():
+    listener = RemoteSessionListener("127.0.0.1", 0)
+    robot, connection = _accepted(listener)
+    with robot:
+        listener.close()
+        assert connection.open
+        with RemoteSessionHost.adopt(connection, False) as host:
+            assert host.alive
+
+
+def test_a_listener_names_the_address_it_cannot_take():
+    taken = RemoteSessionListener("127.0.0.1", 0)
+    with pytest.raises(RuntimeError) as raised:
+        RemoteSessionListener("127.0.0.1", taken.port)
+    assert str(raised.value) == (
+        f"cannot listen on 127.0.0.1:{taken.port}: bind: Address already in use"
+    )
+    # A name with a colon that is no IPv6 literal fails without a DNS query.
+    with pytest.raises(RuntimeError, match=r"^cannot listen on \[::zz\]:0: "):
+        RemoteSessionListener("::zz", 0)
+
+
+def test_a_listener_refuses_an_empty_host():
+    # An empty host would listen on every address of the machine.
+    with pytest.raises(ValueError, match=r"^missing host in endpoint ':0'$"):
+        RemoteSessionListener("", 0)
+
+
+def test_stop_session_keeps_the_connection_and_start_session_streams_again():
+    listener = RemoteSessionListener("127.0.0.1", 0)
+    keyboard, session = _robot()
+    server_keyboard = KeyboardTracker()
+    provider = server_keyboard.create_provider()
+    provider.key_down(KEY_W)
+    with session:
+        session.start(_endpoint(listener, False), _hello(session), WAIT_MS)
+        with RemoteSessionHost.adopt(listener.accept(WAIT_MS), False) as host:
+            topics = json.loads(host.wait_hello(WAIT_MS))["topics"]
+            host.send_hello_ack(json.dumps(HELLO_ACK))
+            assert session.wait_hello_ack(WAIT_MS)
+
+            def start():
+                host.start_session(
+                    [(server_keyboard, "0")],
+                    oxr.OpenXRSessionHandles(1, 1, 1, 1),
+                    VendorConfig(),
+                    topics,
+                )
+
+            def robot_reads_w_after_a_tick():
+                host.tick()
+                return _holds_w(keyboard, session) and session.is_fresh
+
+            def robot_is_stale():
+                session.update()
+                return not session.is_fresh
+
+            host.stop_session()  # no session yet
+            start()
+            assert _wait_for(robot_reads_w_after_a_tick)
+
+            host.stop_session()
+            host.stop_session()
+            with pytest.raises(RuntimeError, match="start_session"):
+                host.tick()
+            # Without SAMPLES the stream goes stale; the connection stays.
+            assert _wait_for(robot_is_stale)
+            assert session.tick_age_ns is None
+            assert keyboard.get_keyboard_data(session) is None
+            assert host.alive
+            assert host.close_reason == ""
+
+            start()
+            assert _wait_for(robot_reads_w_after_a_tick)
+            assert host.alive
+
+
+def test_stop_session_after_close_does_nothing():
+    listener = RemoteSessionListener("127.0.0.1", 0)
+    with socket.create_connection(("127.0.0.1", listener.port)) as robot:
+        host = RemoteSessionHost.adopt(listener.accept(WAIT_MS), False)
+        host.start_session(
+            [(KeyboardTracker(), "0")],
+            oxr.OpenXRSessionHandles(1, 1, 1, 1),
+            VendorConfig(),
+            [],
+        )
+        robot.close()  # lets close() skip its linger
+        host.close()
+        host.stop_session()
+        host.stop_session()
+        with pytest.raises(RuntimeError, match="closed"):
+            host.tick()
+
+
 def _runs_alongside(call):
     """True when this thread keeps running while `call` blocks for about 1.5 s on another thread."""
 
