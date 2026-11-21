@@ -128,7 +128,8 @@ handles; restart the receiver to reclaim that memory after many layout changes.
 
 `receive_fps_warning_fraction` warns when a discovered stream arrives below that
 fraction of the rate its sender advertises, which also reports a configured
-camera that is not delivering.
+camera that is not delivering. It has no effect on a config with a `streams`
+list, which uses `receive_fps_warning_threshold`.
 
 ## Send and receive timestamps
 
@@ -248,6 +249,7 @@ python3 -m pytest tests -q
 ```
 
 These tests require neither a GPU nor the sender or consumer source folders.
-The discovery tests run the receiver with the NumPy stand-ins in
+The discovery tests need NumPy and are skipped without it; they run the receiver
+with the NumPy stand-ins in
 `tests/fake_gpu.py`, so they cover stream bookkeeping and IPC control messages,
 not decoded pixels.

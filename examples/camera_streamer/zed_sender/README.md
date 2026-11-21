@@ -6,9 +6,14 @@ SPDX-License-Identifier: Apache-2.0
 # ZED USB stereo sender
 
 This sender uses a ZED Mini USB/UVC camera on Jetson Thor and preserves the existing
-HEVC → AVS1/TCP → camera_receiver → CUDA IPC preview workflow. It sends logical
-stream 0 (`head`), with `head.left` and `head.right`, on TCP port 5000. No ZED SDK,
-Argus camera session, calibration file, or robot runtime is required.
+HEVC → AVS1/TCP → camera_receiver → CUDA IPC preview workflow. With the shipped
+`configs/zed.yaml` it sends logical stream 0 (`head`), with `head.left` and
+`head.right`, on TCP port 5000. No ZED SDK, Argus camera session, calibration
+file, or robot runtime is required.
+
+A config sends the left eye alone unless it sets `eye: right` or `eye: both`.
+The two single-camera profiles set `eye: both`, which the `receiver_zed*.yaml`
+profiles expect; a config written without an `eye` key sends one mono stream.
 
 ## Build requirements
 
@@ -297,8 +302,9 @@ profiles from the deployment export are excluded. ZED additions live in
 AVS1 serialization and TCP transport are reused from `argus_sender/src`; the
 clock helpers were extracted into `Clock.h/.cpp` so the ZED build does not depend
 on Argus headers or libraries. Keep the sibling `argus_sender/src` files when
-copying/building the ZED sender. The receiver changes specific to ZED are the
-optional hardware-clock metadata label and the two new configuration profiles.
+copying/building the ZED sender. The receiver's ZED-specific parts are the
+optional hardware-clock metadata label and the two single-camera profiles;
+stream discovery, the latency CSV and the consumer's tile layout serve any sender.
 
 PR #1410 is the camera streaming work, with optional sender-side camera remaps.
 Those remaps do not provide ZED calibration and are not used by this sender.

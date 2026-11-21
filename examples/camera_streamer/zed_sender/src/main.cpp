@@ -10,6 +10,7 @@
 
 #include <linux/videodev2.h>
 #include <sys/ioctl.h>
+#include <sys/socket.h>
 
 #include <algorithm>
 #include <atomic>
@@ -28,6 +29,7 @@
 #include <iostream>
 #include <limits>
 #include <mutex>
+#include <poll.h>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -142,6 +144,19 @@ std::vector<ZedDevice> zedDevices()
     globfree(&paths);
     for (size_t i = 0; i < result.size(); ++i)
         result[i].serial = unitSerial(usbNames[i], usbNames);
+    // A serial matched to several video nodes identifies none of them.
+    for (size_t i = 0; i < result.size(); ++i)
+    {
+        bool shared = false;
+        for (size_t j = i + 1; j < result.size(); ++j)
+            if (!result[i].serial.empty() && result[j].serial == result[i].serial)
+            {
+                result[j].serial.clear();
+                shared = true;
+            }
+        if (shared)
+            result[i].serial.clear();
+    }
     return result;
 }
 
@@ -367,7 +382,8 @@ void runCamera(const zed_sender::CameraConfig camera,
                size_t streamIndex,
                const zed_sender::Config& config,
                BundleSender& out,
-               const std::atomic<bool>& stop)
+               const std::atomic<bool>& stop,
+               std::atomic<bool>& fatal)
 {
     using namespace argus_sender;
     const std::string label = camera.label();
@@ -428,6 +444,14 @@ void runCamera(const zed_sender::CameraConfig camera,
         {
             if (!active())
                 break;
+            if (config.frames)
+            {
+                // A frame-limited run is a test; fail it instead of waiting for the camera.
+                std::fprintf(stderr, "zed_sender %s: camera failed (%s): %s\n", label.c_str(),
+                             camera.identity().c_str(), e.what());
+                fatal = true;
+                break;
+            }
             // Report on entry to the failed state, then remind on a timer while it lasts.
             const uint64_t current = monotonicNs();
             if (!unavailable || current - lastReport >= reminderNs)
@@ -572,16 +596,47 @@ int main(int argc, char** argv)
                 appendDump = true;
                 // Cameras are acquired only after a receiver connects; each session starts fresh encoders/IDRs.
                 BundleSender out(sender, cameras, c.frames, sent);
-                std::atomic<bool> stop{ false };
+                std::atomic<bool> stop{ false }, fatal{ false };
                 std::vector<std::thread> workers;
-                for (size_t i = 0; i < cameras.size(); ++i)
-                    workers.emplace_back(runCamera, cameras[i], i, std::cref(c), std::ref(out), std::cref(stop));
-                while (!stopRequested() && !sender.hasError() && !out.finished())
-                    std::this_thread::sleep_for(std::chrono::milliseconds(20));
-                stop = true;
-                for (auto& worker : workers)
-                    worker.join();
+                auto joinWorkers = [&]
+                {
+                    stop = true;
+                    for (auto& worker : workers)
+                        worker.join();
+                };
+                try
+                {
+                    for (size_t i = 0; i < cameras.size(); ++i)
+                        workers.emplace_back(
+                            runCamera, cameras[i], i, std::cref(c), std::ref(out), std::cref(stop), std::ref(fatal));
+                }
+                catch (...)
+                {
+                    joinWorkers();
+                    throw;
+                }
+                // The receiver never sends, so readable or hung up means it closed. Watching here
+                // ends the session even while no camera is delivering anything to send.
+                bool peerClosed = false;
+                while (!stopRequested() && !sender.hasError() && !out.finished() && !fatal && !peerClosed)
+                {
+                    pollfd watch{ socket.fd, POLLIN | POLLRDHUP, 0 };
+                    if (socket.fd < 0 || poll(&watch, 1, 20) < 0)
+                    {
+                        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                        continue;
+                    }
+                    char byte;
+                    if ((watch.revents & (POLLRDHUP | POLLHUP | POLLERR)) ||
+                        ((watch.revents & POLLIN) && recv(socket.fd, &byte, 1, MSG_DONTWAIT) <= 0))
+                        peerClosed = true;
+                }
+                joinWorkers();
+                if (peerClosed)
+                    std::printf("zed_sender: receiver disconnected\n");
                 sender.shutdown(c.frames && sent >= c.frames);
+                if (fatal)
+                    throw std::runtime_error("a camera failed during a frame-limited run");
             }
             catch (const std::exception& e)
             {

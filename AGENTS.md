@@ -269,6 +269,9 @@ pre-commit install --hook-type commit-msg
   `git ls-files`, so a file you have created but not yet `git add`ed is skipped
   and the run passes for the wrong reason — REUSE and `ruff format` alike.
   Stage first (`git add -A`), then run the hooks.
+- **`git add -A` also stages edits you did not make.** Read `git status` before
+  committing and unstage a file someone else changed since you last wrote it,
+  unless they asked for it to be included.
 - Format touched Python source with `ruff format` before staging. If the
   pre-commit hook rewrites a file, restage it and rerun the hooks.
 - **REUSE:** files covered by the REUSE hook need **`SPDX-FileCopyrightText`** and **`SPDX-License-Identifier`** in the form the repo already uses (for example the HTML comment block at the top of `README.md` also applies to **`AGENTS.md`** and similar docs).

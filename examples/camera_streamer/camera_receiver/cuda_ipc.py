@@ -269,6 +269,13 @@ class CudaIpcFramePublisher:
         }
         if metadata is not None:
             msg["metadata"] = metadata
+        # A notification queued before its stream is registered again refers to
+        # the old ring; the epoch lets consumers discard it.
+        with self._lock:
+            stream = self._streams.get(stream_name)
+        if stream is None:
+            return
+        msg["epoch"] = stream.epoch
         try:
             self._queue.put_nowait(msg)
         except queue.Full:

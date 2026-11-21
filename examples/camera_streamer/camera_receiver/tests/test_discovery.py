@@ -4,14 +4,18 @@
 
 import csv
 import json
+import shutil
 import socket
 import sys
+import tempfile
 
 import pytest
 
-import camera_receiver
-from avs_wire import HEADER, SAMPLE, STREAM, parse_avs1_record
-from camera_receiver import (
+pytest.importorskip("numpy")
+
+import camera_receiver  # noqa: E402
+from avs_wire import HEADER, SAMPLE, STREAM, parse_avs1_record  # noqa: E402
+from camera_receiver import (  # noqa: E402
     Avs1TcpReceiver,
     LatencyCsv,
     ReceivedRecord,
@@ -19,8 +23,8 @@ from camera_receiver import (
     ReceiveFpsWarningConfig,
     discovered_stream_configs,
 )
-from cuda_ipc import CudaIpcFramePublisher
-from fake_gpu import FakeDecoder, fake_cupy
+from cuda_ipc import CudaIpcFramePublisher  # noqa: E402
+from fake_gpu import FakeDecoder, fake_cupy  # noqa: E402
 
 UNSPECIFIED = 0xFFFFFFFF
 SEND_NS = 5_000_000_000
@@ -212,12 +216,18 @@ def stream_names(message):
 
 
 @pytest.fixture
-def receiver(tmp_path, monkeypatch):
+def socket_path():
+    # Unix socket paths are short; pytest's tmp_path can exceed the limit.
+    directory = tempfile.mkdtemp(prefix="ipc", dir="/tmp")
+    yield f"{directory}/s"
+    shutil.rmtree(directory, ignore_errors=True)
+
+
+@pytest.fixture
+def receiver(tmp_path, socket_path, monkeypatch):
     monkeypatch.setitem(sys.modules, "cupy", fake_cupy())
     monkeypatch.setattr(camera_receiver, "NvVideoDecoder", FakeDecoder)
-    publisher = CudaIpcFramePublisher(
-        socket_path=str(tmp_path / "ipc.sock"), dynamic_streams=True
-    )
+    publisher = CudaIpcFramePublisher(socket_path=socket_path, dynamic_streams=True)
     receiver = Avs1TcpReceiver(
         host="127.0.0.1",
         port=1,
@@ -314,15 +324,15 @@ def test_consumer_may_ask_for_a_stream_before_it_exists(receiver):
     consumer.close()
 
 
-def test_configured_streams_still_reject_unknown_names(tmp_path, monkeypatch):
+def test_configured_streams_still_reject_unknown_names(socket_path, monkeypatch):
     monkeypatch.setitem(sys.modules, "cupy", fake_cupy())
-    publisher = CudaIpcFramePublisher(socket_path=str(tmp_path / "ipc.sock"))
+    publisher = CudaIpcFramePublisher(socket_path=socket_path)
     publisher.register_stream(
         "head.left", 64, 64, "nv12", 0, [fake_cupy().empty((96, 64))]
     )
     publisher.start()
     try:
-        consumer = Consumer(str(tmp_path / "ipc.sock"), streams=["nope"])
+        consumer = Consumer(socket_path, streams=["nope"])
         assert consumer.subscribed["type"] == "error"
         consumer.close()
     finally:
@@ -333,3 +343,43 @@ def test_discovery_config_has_no_streams_list():
     assert camera_receiver._configured_streams({"receiver": {}}) == []
     with pytest.raises(ValueError):
         camera_receiver._configured_streams({"streams": []})
+
+
+def test_failed_layout_rebuild_recovers_on_the_next_bundle(receiver, monkeypatch):
+    receiver._dispatch_bundle(RECEIVED, record(THREE_LEFT_EYES, 0))
+    register = receiver._register_runtime
+    monkeypatch.setattr(
+        receiver,
+        "_register_runtime",
+        lambda _rt: (_ for _ in ()).throw(RuntimeError("gpu")),
+    )
+    changed = [(0, False, 640, 360, 15)]
+    with pytest.raises(RuntimeError):
+        receiver._dispatch_bundle(RECEIVED, record(changed, 0, session=8))
+    assert receiver._runtimes == {} and receiver._layout_key is None
+    monkeypatch.setattr(receiver, "_register_runtime", register)
+    receiver._dispatch_bundle(RECEIVED, record(changed, 0, session=8, sequence=2))
+    assert [rt.config.name for rt in receiver._runtimes.values()] == ["cam0"]
+
+
+def test_rate_change_alone_updates_the_fps_targets(receiver):
+    receiver._dispatch_bundle(RECEIVED, record(THREE_LEFT_EYES, 0))
+    cam0 = receiver._runtimes[0]
+    assert receiver._receive_fps_monitor._thresholds["cam0"] == pytest.approx(13.5)
+    faster = [
+        (0, False, 320, 180, 30),
+        (1, False, 320, 180, 15),
+        (2, False, 640, 360, 15),
+    ]
+    receiver._dispatch_bundle(RECEIVED, record(faster, 0, session=8))
+    assert receiver._receive_fps_monitor._thresholds["cam0"] == pytest.approx(27.0)
+    assert receiver._runtimes[0] is cam0
+
+
+def test_frames_carry_their_rings_epoch(receiver):
+    consumer = Consumer(receiver.socket_path)
+    receiver._dispatch_bundle(RECEIVED, record(THREE_LEFT_EYES, 0))
+    layout = consumer.read_until(lambda m: m["type"] == "streams" and m["streams"])
+    frame = consumer.read_until(lambda m: m["type"] == "frame")
+    assert frame["epoch"] == layout["streams"][0]["epoch"]
+    consumer.close()

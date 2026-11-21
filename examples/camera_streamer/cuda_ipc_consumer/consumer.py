@@ -281,6 +281,9 @@ def _placeholder_tile(width: int, height: int, lines: list[str]):
     cv2.rectangle(tile, (0, 0), (width - 1, height - 1), (0, 0, 200), 2)
     font = cv2.FONT_HERSHEY_SIMPLEX
     scale = max(0.3, min(width / 420.0, height / 240.0))
+    widest = max(cv2.getTextSize(text, font, scale, 1)[0][0] for text in lines)
+    if widest > width - 8:
+        scale *= (width - 8) / widest
     line_height = int(28 * scale) + 4
     y = (height - line_height * len(lines)) // 2 + line_height - 4
     for index, text in enumerate(lines):
@@ -693,7 +696,11 @@ def run(args: argparse.Namespace) -> int:
             for msg in messages:
                 if msg.get("type") == "streams":
                     # The receiver's layout changed; forget what the old rings held.
-                    for name in client.apply_streams(msg.get("streams", [])):
+                    changed = client.apply_streams(msg.get("streams", []))
+                    sampled_messages[:] = [
+                        m for m in sampled_messages if str(m["stream"]) not in changed
+                    ]
+                    for name in changed:
                         latest_cpu.pop(name, None)
                         latest_msg_by_stream.pop(name, None)
                         latest_metadata_by_stream.pop(name, None)
@@ -708,8 +715,14 @@ def run(args: argparse.Namespace) -> int:
                     continue
                 if msg.get("type") != "frame":
                     continue
-                msg = _annotate_consumer_receive(msg)
                 stream = str(msg["stream"])
+                known = client.stream_info.get(stream)
+                if known is None or (
+                    "epoch" in msg and msg["epoch"] != known.get("epoch")
+                ):
+                    # For a ring this client no longer has open.
+                    continue
+                msg = _annotate_consumer_receive(msg)
                 last_frame_at[stream] = time.monotonic()
                 slot_id = int(msg["slot"])
                 generation = int(msg.get("slot_generation", 0))
@@ -804,7 +817,8 @@ def run(args: argparse.Namespace) -> int:
                 )
                 if metadata_text:
                     rates.append(metadata_text)
-                print(", ".join(rates), flush=True)
+                if rates:
+                    print(", ".join(rates), flush=True)
                 last_report = now
             if args.frames > 0 and frames_seen >= args.frames:
                 break

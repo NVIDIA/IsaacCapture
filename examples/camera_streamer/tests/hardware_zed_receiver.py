@@ -190,6 +190,8 @@ def main():
                 )
             )
         summary["layouts_seen"] = consumer.layouts
+        silent = [run["config"] for run in summary["runs"] if not run["delivered"]]
+        assert not silent, f"no stream delivered a frame with: {silent}"
         required = [name for name in args.require.split(",") if name]
         missing = [
             name for name in required if name not in summary["runs"][0]["delivered"]

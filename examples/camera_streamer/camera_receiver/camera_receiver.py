@@ -686,9 +686,48 @@ class Avs1TcpReceiver:
     def _apply_discovered_layout(self, bundle: Avs1Bundle) -> None:
         """Build or rebuild the stream runtimes to match the sender's layout."""
         configs = discovered_stream_configs(bundle.streams)
-        key = tuple((c.index, c.name, c.stereo, c.width, c.height) for c in configs)
+        # The rate is part of the key so the FPS targets follow a rate change.
+        key = tuple(
+            (
+                c.index,
+                c.name,
+                c.stereo,
+                c.width,
+                c.height,
+                s.fps_numerator,
+                s.fps_denominator,
+            )
+            for c, s in zip(configs, bundle.streams)
+        )
         if key == self._layout_key:
             return
+        try:
+            self._rebuild_layout(configs, bundle)
+        except Exception:
+            # A half-applied layout would fail on every later bundle. Drop all
+            # streams so the next bundle rebuilds from nothing.
+            for runtime in set(self._runtimes.values()):
+                self._retire_runtime(runtime)
+            self._runtimes = {}
+            self._layout_key = None
+            self._ipc_publisher.streams_changed()
+            raise
+        self._layout_key = key
+
+    def _retire_runtime(self, runtime: _StreamRuntime) -> None:
+        if runtime in self._retired:
+            return
+        try:
+            runtime.shutdown()
+        except Exception:
+            logger.debug(
+                "stream %s shutdown failed", runtime.config.name, exc_info=True
+            )
+        for ipc_name in runtime.config.ipc_names:
+            self._ipc_publisher.unregister_stream(ipc_name)
+        self._retired.append(runtime)
+
+    def _rebuild_layout(self, configs: list[StreamConfig], bundle: Avs1Bundle) -> None:
         # Only this thread submits stream work, so once each queue drains nothing
         # is using the sample pool or the runtimes being replaced.
         for runtime in self._runtimes.values():
@@ -711,14 +750,11 @@ class Avs1TcpReceiver:
             runtimes[cfg.index] = runtime
         # Unregister before registering: a stream that changed size keeps its name.
         for runtime in reusable.values():
-            runtime.shutdown()
-            for ipc_name in runtime.config.ipc_names:
-                self._ipc_publisher.unregister_stream(ipc_name)
-            self._retired.append(runtime)
+            self._retire_runtime(runtime)
+        # Adopt the new set before registering, so a failure below can retire it.
+        self._runtimes = runtimes
         for runtime in created:
             self._register_runtime(runtime)
-        self._runtimes = runtimes
-        self._layout_key = key
         self._resize_sample_pool()
 
         if self._receive_fps_monitor is not None:
@@ -938,7 +974,13 @@ class Avs1TcpReceiver:
                 continue
             dispatch_items.append((stream, runtime))
             if self._latency_csv is not None:
-                self._latency_csv.write(runtime.config.name, bundle, stream, received)
+                try:
+                    self._latency_csv.write(
+                        runtime.config.name, bundle, stream, received
+                    )
+                except Exception as exc:
+                    logger.error("latency CSV disabled after a write error: %s", exc)
+                    self._latency_csv = None
         if self._receive_fps_monitor is not None:
             self._receive_fps_monitor.observe(
                 runtime.config.name for _, runtime in dispatch_items
@@ -1596,9 +1638,14 @@ def main(argv: Optional[list[str]] = None) -> int:
             if stats_log_interval_s == 0
             else f"every {stats_log_interval_s:g}s"
         )
+        fps_warning_active = (
+            receive_fps_warning.enabled
+            if not streams
+            else receive_fps_warning.threshold_fps > 0
+        )
         fps_warning_summary = (
             "disabled"
-            if not receive_fps_warning.enabled
+            if not fps_warning_active
             else (
                 (
                     f"below {receive_fps_warning.fraction:g} of each stream's rate "
