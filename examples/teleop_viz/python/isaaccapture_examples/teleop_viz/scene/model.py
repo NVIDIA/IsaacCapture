@@ -51,6 +51,10 @@ class Scene:
     # Height of the floor when the view can tell (the lowest foot joint, say).
     # None leaves a renderer's ground where it is.
     floor_y: float | None = None
+    # True: a renderer that knows where the operator's head is looks from
+    # there. False: the operator is the subject, so it looks at them from
+    # outside.
+    from_head: bool = True
 
 
 def merge(*scenes: Scene) -> Scene:
@@ -63,6 +67,7 @@ def merge(*scenes: Scene) -> Scene:
         floor_y=next(
             (scene.floor_y for scene in scenes if scene.floor_y is not None), None
         ),
+        from_head=all(scene.from_head for scene in scenes),
     )
 
 

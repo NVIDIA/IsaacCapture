@@ -103,6 +103,12 @@ def test_body_with_no_valid_joint_contributes_nothing():
     assert frame.status["body"] == {"active": True, "joints_valid": 0}
 
 
+def test_body_is_looked_at_from_outside_and_not_from_its_own_head():
+    frame = step(support.body_result(body=support.body(support.body_positions())))
+
+    assert frame.scene.from_head is False
+
+
 def test_floor_is_the_lowest_valid_joint():
     positions = support.body_positions(offset=(0.0, 1.0, 0.0))  # joint 0 is lowest
     positions[0, 1] = -3.0

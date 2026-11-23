@@ -20,7 +20,7 @@ import numpy as np
 
 from ..scene import Scene
 from ..session import APP_NAME
-from .panel_image import FollowCamera, render_scene
+from .panel_image import Eye, FollowCamera, render_scene
 
 logger = logging.getLogger("isaaccapture.examples.teleop_viz.headset_panel")
 
@@ -90,19 +90,24 @@ def head_locked_pose(
     return tuple(centre.tolist()), tuple(float(value) for value in wxyz)
 
 
+def heading(wxyz: Sequence[float]) -> float | None:
+    """Radians about +Y that the gaze is turned from -Z. None: it has no heading."""
+    ahead = _rotate(wxyz, (0.0, 0.0, -1.0))
+    if math.hypot(ahead[0], ahead[2]) < _MIN_LEVEL:
+        return None
+    return math.atan2(-ahead[0], -ahead[2])
+
+
 def level_pose(
     position: Sequence[float], wxyz: Sequence[float], distance: float
 ) -> Pose | None:
     """Ahead of the head at its height, upright. None: the gaze has no heading."""
-    ahead = _rotate(wxyz, (0.0, 0.0, -1.0))
-    ahead[1] = 0.0
-    length = float(np.linalg.norm(ahead))
-    if length < _MIN_LEVEL:
+    yaw = heading(wxyz)
+    if yaw is None:
         return None
-    ahead /= length
+    ahead = np.array([-math.sin(yaw), 0.0, -math.cos(yaw)])
     centre = np.asarray(position, dtype=float) + distance * ahead
-    half_yaw = math.atan2(-ahead[0], -ahead[2]) / 2
-    return tuple(centre.tolist()), (math.cos(half_yaw), 0.0, math.sin(half_yaw), 0.0)
+    return tuple(centre.tolist()), (math.cos(yaw / 2), 0.0, math.sin(yaw / 2), 0.0)
 
 
 class HeadsetPanel:
@@ -130,6 +135,7 @@ class HeadsetPanel:
         self._layer: Any = None
         self._placed = False
         self._first_head: Any = None
+        self._eye: Eye | None = None  # the head, for the camera
         self.session: Any = None
 
     def start(self, required_extensions: Sequence[str] = ()) -> None:
@@ -176,7 +182,7 @@ class HeadsetPanel:
 
     def show(self, scene: Scene) -> None:
         """Draw ``scene`` and present the picture."""
-        camera = self._camera.follow(scene)
+        camera = self._camera.follow(scene, self._eye)
         self.present(render_scene(scene, camera, self._config.size))
 
     def present(self, image: np.ndarray) -> None:
@@ -208,10 +214,15 @@ class HeadsetPanel:
             session.destroy()
 
     def _follow_head(self) -> None:
-        if self._placed and not self._config.head_locked:
-            return
         head = self.session.head_pose_now()
         if head is None:
+            return
+        yaw = heading(head.orientation)
+        self._eye = Eye(
+            tuple(float(value) for value in head.position),
+            None if yaw is None else math.degrees(yaw),
+        )
+        if self._placed and not self._config.head_locked:
             return
         place = head_locked_pose if self._config.head_locked else level_pose
         pose = place(head.position, head.orientation, self._config.distance)

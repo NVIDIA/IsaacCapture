@@ -86,7 +86,9 @@ def _body(group) -> tuple[Scene, dict]:
     )
     # The lowest valid joint is the floor: the grid then sits under the feet.
     floor = Scene(
-        labels=(f"body: {count} joints",), floor_y=float(positions[valid, 1].min())
+        labels=(f"body: {count} joints",),
+        floor_y=float(positions[valid, 1].min()),
+        from_head=False,
     )
     return merge(drawn, floor), {"active": True, "joints_valid": count}
 

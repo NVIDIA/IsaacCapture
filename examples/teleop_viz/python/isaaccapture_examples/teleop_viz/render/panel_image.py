@@ -67,6 +67,8 @@ class Camera:
 
 
 _IDLE_CAMERA = Camera(target=(0.0, 0.0, 0.0), height=1.0)
+_MIN_GAZE = 0.05  # metres from the head to the subject; less has no direction
+_MIN_LEVEL = 0.1  # of a unit gaze vector; less is looking straight up or down
 
 
 def _unit(size: tuple[int, int]) -> float:
@@ -116,24 +118,83 @@ def _axis_ends(frame: Frame) -> np.ndarray:
     return np.stack((np.broadcast_to(origin, (3, 3)), tips), axis=1)
 
 
-def fit(scene: Scene, size: tuple[int, int] = PANEL_SIZE) -> Camera | None:
-    """The camera that frames the subject of ``scene``. None: nothing to frame."""
+def fit(
+    scene: Scene,
+    size: tuple[int, int] = PANEL_SIZE,
+    yaw: float = _IDLE_CAMERA.yaw,
+    elevation: float = _IDLE_CAMERA.elevation,
+) -> Camera | None:
+    """The camera in that direction that frames the subject of ``scene``.
+
+    None: the scene has nothing to frame.
+    """
     vertices = _subject(scene)
     if len(vertices) == 0:
         return None
-    right, up = _IDLE_CAMERA.axes()
+    right, up = replace(_IDLE_CAMERA, yaw=yaw, elevation=elevation).axes()
     across, along = vertices @ right, vertices @ up
-    centre = (across.min() + across.max()) / 2 * right + (
-        along.min() + along.max()
-    ) / 2 * up
+    # The middle in depth too: a target inside the subject stays on it while
+    # the camera turns.
+    toward = np.cross(right, up)
+    depth = vertices @ toward
+    centre = (
+        (across.min() + across.max()) / 2 * right
+        + (along.min() + along.max()) / 2 * up
+        + (depth.min() + depth.max()) / 2 * toward
+    )
     left, top, box_right, bottom = scene_box(size)
     aspect = (bottom - top) / (box_right - left)
     height = max(np.ptp(along), np.ptp(across) * aspect, _MIN_HEIGHT) / _FILL
-    return Camera(target=tuple(float(value) for value in centre), height=float(height))
+    return Camera(
+        target=tuple(float(value) for value in centre),
+        height=float(height),
+        yaw=yaw,
+        elevation=elevation,
+    )
+
+
+@dataclass(frozen=True)
+class Eye:
+    """Where the operator's head is, in the scene's coordinates."""
+
+    position: tuple[float, float, float]
+    heading: float | None  # degrees about +Y the gaze is turned from -Z; None: unknown
+
+
+def _direction(scene: Scene, eye: Eye) -> tuple[float, float] | None:
+    """Yaw and elevation that look at ``scene`` for this operator. None: no telling."""
+    vertices = _subject(scene)
+    if len(vertices) == 0:
+        return None
+    if not scene.from_head:
+        if eye.heading is None:
+            return None
+        return eye.heading + _IDLE_CAMERA.yaw, _IDLE_CAMERA.elevation
+    # The mean, not the middle of a box: it turns with the subject.
+    gaze = vertices.mean(axis=0) - np.asarray(eye.position)
+    distance = float(np.linalg.norm(gaze))
+    if distance < _MIN_GAZE:
+        return None
+    gaze /= distance
+    elevation = math.degrees(math.asin(min(max(-gaze[1], -1.0), 1.0)))
+    if math.hypot(gaze[0], gaze[2]) >= _MIN_LEVEL:
+        return math.degrees(math.atan2(-gaze[0], -gaze[2])), elevation
+    # Straight down or up: the way the head faces is the top of the picture.
+    return None if eye.heading is None else (eye.heading, elevation)
+
+
+def _ease(now: float, goal: float, step: float) -> float:
+    """``now`` moved toward the angle ``goal``, the short way round."""
+    return now + step * ((goal - now + 180.0) % 360.0 - 180.0)
 
 
 class FollowCamera:
-    """Eases toward the camera that fits each scene, so the picture never jumps."""
+    """Eases toward the camera that fits each scene, so the picture never jumps.
+
+    Given the operator's ``Eye`` it looks at the scene from their head, or,
+    for a scene that shows the operator, from behind them to their right.
+    Either way the picture stays the same when they turn around.
+    """
 
     def __init__(
         self, size: tuple[int, int] = PANEL_SIZE, smoothing: float = 0.1
@@ -141,18 +202,36 @@ class FollowCamera:
         self._size = size
         self._smoothing = smoothing
         self._camera: Camera | None = None
+        # Yaw and elevation in degrees. None: no eye has given a direction yet.
+        self._aim: tuple[float, float] | None = None
 
-    def follow(self, scene: Scene) -> Camera:
-        """The camera for this frame. An empty scene leaves it where it was."""
-        goal = fit(scene, self._size)
+    def follow(self, scene: Scene, eye: Eye | None = None) -> Camera:
+        """The camera for this frame. An empty scene leaves it where it was.
+
+        With no ``eye``, or one that gives no direction, the camera keeps the
+        direction it has.
+        """
+        goal_aim = None if eye is None else _direction(scene, eye)
+        # The first direction an eye gives is taken at once.
+        jump = goal_aim is not None and self._aim is None
+        if goal_aim is not None:
+            if self._aim is None:
+                self._aim = goal_aim
+            else:
+                self._aim = (
+                    _ease(self._aim[0], goal_aim[0], self._smoothing),
+                    _ease(self._aim[1], goal_aim[1], self._smoothing),
+                )
+        yaw, elevation = self._aim or (_IDLE_CAMERA.yaw, _IDLE_CAMERA.elevation)
+        goal = fit(scene, self._size, yaw, elevation)
         if goal is None:
             return self._camera or _IDLE_CAMERA
-        if self._camera is None:
+        if self._camera is None or jump:
             self._camera = goal
         else:
             now, step = self._camera, self._smoothing
             self._camera = replace(
-                now,
+                goal,
                 target=tuple(
                     a + step * (b - a) for a, b in zip(now.target, goal.target)
                 ),

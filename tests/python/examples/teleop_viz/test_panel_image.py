@@ -14,6 +14,7 @@ from isaaccapture_examples.teleop_viz.render.panel_image import (
     BACKGROUND,
     PANEL_SIZE,
     Camera,
+    Eye,
     FollowCamera,
     fit,
     label_box,
@@ -314,3 +315,129 @@ def test_follow_camera_holds_still_while_the_scene_is_empty():
     last = camera.follow(hand_scene())
 
     assert camera.follow(Scene()) == last
+
+
+HEAD = (0.0, 1.6, 0.0)
+
+
+def turned(points: np.ndarray, degrees: float) -> np.ndarray:
+    """``points`` turned about +Y, the way an operator turns from facing -Z."""
+    angle = np.radians(degrees)
+    cos, sin = np.cos(angle), np.sin(angle)
+    return points @ np.float32([[cos, 0, sin], [0, 1, 0], [-sin, 0, cos]]).T
+
+
+def three_dots(points: np.ndarray, **scene) -> Scene:
+    sets = zip(("red", "green", "blue"), points, (RED, GREEN, BLUE))
+    return Scene(
+        points=tuple(
+            PointSet(name, np.float32([position]), color, 0.02)
+            for name, position, color in sets
+        ),
+        **scene,
+    )
+
+
+def dot_centres(image: np.ndarray) -> list[tuple[float, float]]:
+    """Where the red, green and blue dots were drawn, in pixels."""
+    return [
+        centroid((image[..., :3] == np.uint8(255 * np.float32(color))).all(axis=-1))
+        for color in (RED, GREEN, BLUE)
+    ]
+
+
+def seen(scene: Scene, eye: Eye | None) -> np.ndarray:
+    """The picture a fresh camera draws for this operator."""
+    return render_scene(scene, FollowCamera(SIZE).follow(scene, eye), SIZE)
+
+
+def test_scene_is_seen_from_the_head_as_the_operator_sees_it():
+    # Red is near, green is further ahead, blue is to the right.
+    hands = np.float32([[-0.15, 1.1, -0.3], [-0.15, 1.1, -0.6], [0.3, 1.1, -0.45]])
+
+    red, green, blue = dot_centres(seen(three_dots(hands), Eye(HEAD, 0.0)))
+
+    assert green[1] < red[1], "further ahead is higher in the picture"
+    assert green[0] == pytest.approx(red[0], abs=1.0)
+    assert blue[0] > red[0], "the operator's right is on the right"
+
+
+@pytest.mark.parametrize("from_head", [True, False])
+@pytest.mark.parametrize("heading", [90.0, 180.0, -135.0])
+def test_operator_who_turns_around_sees_the_same_picture(heading, from_head):
+    ahead = np.float32([[-0.2, 1.0, -0.4], [0.1, 1.2, -0.5], [0.3, 0.9, -0.3]])
+    forward = three_dots(ahead, from_head=from_head)
+    away = three_dots(turned(ahead, heading), from_head=from_head)
+
+    facing_forward = dot_centres(seen(forward, Eye(HEAD, 0.0)))
+    facing_away = dot_centres(seen(away, Eye(HEAD, heading)))
+
+    for before, after in zip(facing_forward, facing_away):
+        assert after == pytest.approx(before, abs=1.0)
+
+
+def test_turning_the_head_alone_leaves_the_view_from_the_head_as_it_was():
+    scene = hand_scene((0.0, 1.0, -0.4))
+
+    ahead, aside = seen(scene, Eye(HEAD, 0.0)), seen(scene, Eye(HEAD, 70.0))
+
+    assert np.array_equal(aside, ahead)
+
+
+def test_scene_that_shows_the_operator_is_seen_from_behind_them():
+    scene = three_dots(
+        np.float32([[0.0, 1.0, 0.0], [0.0, 1.0, -0.5], [0.4, 1.0, 0.0]]),
+        from_head=False,
+    )
+
+    here, ahead, right = dot_centres(seen(scene, Eye(HEAD, 0.0)))
+
+    assert ahead[1] < here[1], "what is ahead of the operator is further up"
+    assert right[0] > here[0]
+    assert not np.array_equal(seen(scene, Eye(HEAD, 0.0)), seen(scene, Eye(HEAD, 90.0)))
+
+
+def test_subject_straight_below_the_head_is_drawn_with_ahead_at_the_top():
+    # Centred under the head: red is behind, green is ahead, blue is to the right.
+    below = np.float32([[-0.1, 0.8, 0.1], [-0.1, 0.8, -0.1], [0.2, 0.8, 0.0]])
+
+    under, ahead, right = dot_centres(seen(three_dots(below), Eye(HEAD, 0.0)))
+
+    assert ahead[1] < under[1]
+    assert right[0] > under[0]
+
+
+def test_camera_with_no_eye_keeps_the_direction_it_has():
+    scene, camera = hand_scene((0.0, 1.0, -0.4)), FollowCamera(SIZE)
+
+    assert camera.follow(scene) == fit(scene, SIZE)
+    from_head = camera.follow(scene, Eye(HEAD, 0.0))
+    assert from_head != fit(scene, SIZE)
+    assert camera.follow(scene) == from_head
+    assert camera.follow(scene, Eye(HEAD, None)) == from_head
+
+
+def test_follow_camera_eases_to_a_new_direction_the_short_way_round():
+    scene = three_dots(
+        np.float32([[0, 1, 0], [0, 1, -0.5], [0.4, 1, 0]]), from_head=False
+    )
+    camera = FollowCamera(SIZE)
+    start = camera.follow(scene, Eye(HEAD, 170.0)).yaw
+
+    first = camera.follow(scene, Eye(HEAD, -170.0)).yaw
+    assert start < first < start + 20.0
+    for _ in range(200):
+        settled = camera.follow(scene, Eye(HEAD, -170.0)).yaw
+    assert settled == pytest.approx(start + 20.0, abs=1e-3)
+
+
+def test_subject_stays_in_the_middle_while_the_operator_walks_around_it():
+    scene, camera = dot((0.0, 1.0, 0.0)), FollowCamera(SIZE)
+    first = camera.follow(scene, Eye((0.0, 1.6, 1.0), 0.0))
+    centre_x, centre_y, _ = scene_centre_and_scale(first)
+
+    for step in range(1, 61):
+        angle = np.radians(3.0 * step)
+        eye = Eye((float(np.sin(angle)), 1.6, float(np.cos(angle))), 3.0 * step)
+        x, y = centroid(painted(render_scene(scene, camera.follow(scene, eye), SIZE)))
+        assert (x, y) == pytest.approx((centre_x, centre_y), abs=2.0)

@@ -19,7 +19,12 @@ from isaaccapture_examples.teleop_viz.render.headset_panel import (
     cupy_upload,
     load_viz,
 )
-from isaaccapture_examples.teleop_viz.render.panel_image import fit, render_scene
+from isaaccapture_examples.teleop_viz.render.panel_image import (
+    Eye,
+    FollowCamera,
+    fit,
+    render_scene,
+)
 from isaaccapture_examples.teleop_viz.scene import PointSet, Scene
 
 SIZE = (320, 240)
@@ -216,6 +221,54 @@ def test_show_presents_the_picture_of_the_scene():
 
     (frame,) = viz.layer.submitted
     assert np.array_equal(frame.array.host, render_scene(scene, fit(scene, SIZE), SIZE))
+
+
+def shown(viz: FakeViz) -> np.ndarray:
+    """The picture of the last submitted frame."""
+    return viz.layer.submitted[-1].array.host
+
+
+def drawn_at(image: np.ndarray) -> tuple[float, float, float, float]:
+    """The box around everything that is not background, in pixels."""
+    ys, xs = np.nonzero((image[..., :3] != image[0, 0, :3]).any(axis=-1))
+    return float(xs.min()), float(ys.min()), float(xs.max()), float(ys.max())
+
+
+def dots_scene(dots) -> Scene:
+    return Scene(points=(PointSet("dots", np.float32(dots), (1.0, 0.5, 0.0), 0.02),))
+
+
+@pytest.mark.parametrize("head_locked", [True, False])
+def test_panel_shows_the_scene_from_the_head(head_locked):
+    scene = dots_scene([[0.0, 1.0, -0.3], [0.2, 1.1, -0.4]])
+    head = (0.0, 1.6, 0.0)
+    viz = FakeViz(head_poses=[(head, IDENTITY)])
+    panel = started(viz, head_locked=head_locked)
+
+    panel.show(scene)  # the head is read as this frame is presented
+    panel.show(scene)
+
+    from_the_head = FollowCamera(SIZE).follow(scene, Eye(head, 0.0))
+    assert from_the_head != fit(scene, SIZE)
+    assert np.array_equal(shown(viz), render_scene(scene, from_the_head, SIZE))
+
+
+@pytest.mark.parametrize("head_locked", [True, False])
+def test_operator_who_turns_around_sees_the_same_picture_on_the_panel(head_locked):
+    ahead = [[0.0, 1.0, -0.3], [0.2, 1.1, -0.4]]
+    to_the_left = [[-0.3, 1.0, 0.0], [-0.4, 1.1, -0.2]]  # a quarter turn about +Y
+    head = (0.0, 1.6, 0.0)
+    # The head moves between the first two frames, so a panel in the room settles.
+    start = ((0.0, 1.5, 0.0), IDENTITY)
+    forward = FakeViz(head_poses=[start, (head, IDENTITY)])
+    left = FakeViz(head_poses=[start, (head, FACING_LEFT)])
+
+    for viz, dots in ((forward, ahead), (left, to_the_left)):
+        panel = started(viz, head_locked=head_locked)
+        for _ in range(200):
+            panel.show(dots_scene(dots))
+
+    assert drawn_at(shown(left)) == pytest.approx(drawn_at(shown(forward)), abs=1.0)
 
 
 def test_offscreen_panel_presents_without_a_head_pose():

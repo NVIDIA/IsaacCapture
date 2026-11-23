@@ -281,7 +281,13 @@ clear and stable, and the loop ran at 55 to 57 Hz and at 71 Hz (2026-11-23 at
 `82dd3730f` and `def637849`).
 
 The panel is a 1024 by 768 picture of the same scene, with the labels in a
-band along the bottom. The headset's frame rate paces the loop, so `--fps`
+band along the bottom. The hand and gripper views are drawn as seen from the
+head: the camera looks from the head's position toward the hands or the
+gripper, so what is further ahead is higher in the picture and the
+operator's right is on the right. Turning around does not change the
+picture, and turning the head alone does not either. The body view is drawn
+from behind the operator, above and to their right, and turns with the way
+the head faces. The headset's frame rate paces the loop, so `--fps`
 has no effect.
 
 | Flag | Effect |
