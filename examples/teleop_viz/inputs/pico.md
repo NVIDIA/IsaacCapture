@@ -25,7 +25,9 @@ python -m isaaccapture_examples.teleop_viz --view body --input pico
 ```
 
 Started with no headset attached, ran 30 frames, and exited 0 (2026-11-22 at
-`b88939098`). Not verified with a worn headset.
+`b88939098`). With a PICO 4 Ultra and Motion Trackers worn, the body showed
+at 24 joints on the `--headset` panel and followed the person (2026-11-23 at
+`def637849`).
 
 ## What to expect
 

@@ -24,7 +24,9 @@ python -m isaaccapture_examples.teleop_viz --view hand --input synthetic
 ```
 
 Started with no headset attached, started the plugin, ran 30 frames, and
-exited 0 (2026-11-22 at `b88939098`). Not verified with a worn headset.
+exited 0 (2026-11-22 at `b88939098`). With a PICO 4 Ultra worn and a
+controller in each hand, both hands showed at 26 joints on the `--headset`
+panel (2026-11-23 at `def637849`).
 
 ## What to expect
 

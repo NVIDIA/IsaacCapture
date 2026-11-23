@@ -22,8 +22,13 @@ injects the joints into the OpenXR hand layer. The example starts it with
 cmake --install build
 ```
 
-Not run while writing this page. The first step needs root. The steps come
-from the [Manus device page](https://nvidia.github.io/IsaacCapture/main/device/hand_tracking/manus.html).
+The first step needs root and ran on 2026-11-23. Without it the plugin logs
+`LIBUSB_ERROR_ACCESS` and then `No license found`, and no glove connects.
+`install_manus.sh` was not run: the SDK was already on the test machine, and
+`cmake -B build -DMANUS_SDK_ROOT=<sdk>` followed by `cmake --build build` and
+`cmake --install build` built the plugin against it (2026-11-23 at `def637849`). The
+steps come from the
+[Manus device page](https://nvidia.github.io/IsaacCapture/main/device/hand_tracking/manus.html).
 
 ## Run it
 
@@ -31,9 +36,10 @@ from the [Manus device page](https://nvidia.github.io/IsaacCapture/main/device/h
 python -m isaaccapture_examples.teleop_viz --view hand --input manus
 ```
 
-Not verified. The plugin was not built on the test machine, where this
-command exits with status 2 and names the plugin (2026-11-22 at
-`b88939098`).
+With a PICO 4 Ultra and two Metaglove Pro Haptics worn, the fingers on the
+`--headset` panel matched the gloves and both hands showed at 26 joints
+(2026-11-23 at `def637849`). With the plugin not built, the command exits with status
+2 and names the plugin (2026-11-22 at `b88939098`).
 
 ## What to expect
 

@@ -108,8 +108,10 @@ python -m isaaccapture_examples.teleop_viz --view gripper --input controller
 ```
 
 Each of the three started against a CloudXR runtime with no headset attached,
-ran 30 frames, and exited 0 (2026-11-22 at `b88939098`). No device data
-flowed. Not verified with a worn headset.
+ran 30 frames, and exited 0 (2026-11-22 at `b88939098`). With a PICO 4 Ultra
+worn, each showed its device in the browser or on the `--headset` panel
+(2026-11-23 at `82dd3730f` and `def637849`). [HARDWARE_MATRIX.md](HARDWARE_MATRIX.md) has the
+result for each input.
 
 With the runtime up and no headset connected, a live run starts and shows
 nothing. The hand, body, and controller fields of the status line stay
@@ -239,8 +241,11 @@ python -m isaaccapture_examples.teleop_viz --view hand \
   --replay ~/Downloads/teleop_viz/hands.mcap
 ```
 
-A live `--record` of 60 frames replayed to `eof` on 2026-11-22 at
-`b88939098`. Nobody wore the headset, so that recording holds no hands.
+Recordings of hands, a gripper, and a body, made with a worn PICO 4 Ultra,
+replayed to `eof` with the data in them (2026-11-23 at `82dd3730f` and `def637849`). Ctrl+C on
+a `--headset` run can leave one frame more in the recording than the `exit`
+event counts: the interrupt lands while the loop waits for the headset,
+after the frame was recorded.
 
 A recording of a person is human motion data. Keep it out of the repository,
 for example in `~/Downloads/teleop_viz/`.
@@ -271,7 +276,9 @@ python -m isaaccapture_examples.teleop_viz --view hand --headset
 Against a CloudXR runtime with no headset attached, a `--headset` run created
 the XR session, shared it with tracking, submitted and rendered 30 frames
 without error, and exited 0
-(2026-11-22 at `b88939098`). Nobody has seen the panel in a headset.
+(2026-11-22 at `b88939098`). On a PICO 4 Ultra and a Quest 3 the panel was
+clear and stable, and the loop ran at 55 to 57 Hz and at 71 Hz (2026-11-23 at
+`82dd3730f` and `def637849`).
 
 The panel is a 1024 by 768 picture of the same scene, with the labels in a
 band along the bottom. The headset's frame rate paces the loop, so `--fps`

@@ -23,7 +23,9 @@ python -m isaaccapture_examples.teleop_viz --view hand --input optical
 ```
 
 Started with no headset attached, ran 30 frames, and exited 0 (2026-11-22 at
-`b88939098`). Not verified with a worn headset.
+`b88939098`). With a PICO 4 Ultra worn, and then a Quest 3, both hands showed
+at 26 joints in the browser and on the `--headset` panel (2026-11-23 at
+`82dd3730f` and `def637849`).
 
 ## What to expect
 
