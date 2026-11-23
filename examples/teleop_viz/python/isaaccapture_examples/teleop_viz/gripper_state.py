@@ -38,7 +38,11 @@ class Box:
 
 
 # In front of a standing user at chest height, in OpenXR axes (Y up, -Z forward).
+# Origin on the floor: a tracking session of its own uses the STAGE space.
 DEFAULT_WORKSPACE = Box(low=(-0.4, 0.7, -0.75), high=(0.4, 1.5, -0.05))
+# The same box with the origin at the head: --headset tracks in the display
+# session, whose space is LOCAL.
+HEADSET_WORKSPACE = Box(low=(-0.4, -0.9, -0.75), high=(0.4, -0.1, -0.05))
 
 
 @dataclass(frozen=True)

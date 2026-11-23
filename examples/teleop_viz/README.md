@@ -168,7 +168,8 @@ hidden. The camera aims at the subject once, when it is first drawn.
 
 An incremental gripper input (`keyboard`, `spacemouse`, `gamepad`) moves the
 target at the rate it commands. The target starts at the centre of the
-workspace box and stops at its faces. `--workspace` sets the box. An absolute
+workspace box and stops at its faces. `--workspace` sets the box, and
+[Headset panel](#headset-panel) gives the default of a `--headset` run. An absolute
 input (`controller`, `hand`, an SE3 tracker) puts the target where the device
 is. A switch between inputs never moves the target's pose. The opening follows
 the grip state of the input that takes over.
@@ -282,6 +283,15 @@ has no effect.
 | `--panel-distance M` | Metres from the head to the panel, 0.9 by default |
 | `--panel-width M` | Width of the panel in metres, 0.6 by default |
 | `--xr-wait S` | Seconds to wait for the headset to connect, 60 by default. 0 does not wait and a negative value waits until Ctrl+C |
+
+A `--headset` run tracks in the panel's XR session, and the two sessions
+measure from different origins. Without `--headset` a pose is measured from
+the floor. With it, a pose is measured from where the head was when the
+session started, so a controller at chest height reads about `y = -0.4` and
+not `y = 1.2` (seen on a PICO 4 Ultra, 2026-11-23). The hand and body views
+draw the same either way. The gripper view moves its default workspace box
+to match, to `-0.4 -0.9 -0.75 0.4 -0.1 -0.05`. A recording made with
+`--headset` keeps the head origin, so replay it with that `--workspace`.
 
 With no headset connected the runtime reports one fixed head pose. A `world`
 panel waits for a head pose that moved before it settles, so it ends up in

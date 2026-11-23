@@ -192,6 +192,22 @@ def test_workspace_flag_sets_the_box_and_the_home(plugin_dir):
     assert frame.status["target"]["position"] == [0.0, 1.0, -1.0]
 
 
+def test_headset_run_homes_the_target_below_the_head(plugin_dir):
+    desk = given.step(gripper_view(plugin_dir))
+    worn = given.step(gripper_view(plugin_dir, "--headset"))
+
+    assert desk.status["target"]["position"] == [0.0, 1.1, -0.4]
+    assert worn.status["target"]["position"] == [0.0, -0.5, -0.4]
+
+
+def test_workspace_flag_wins_over_the_headset_default(plugin_dir):
+    flags = ["--headset", "--workspace", "-1", "0", "-2", "1", "2", "0"]
+
+    frame = given.step(gripper_view(plugin_dir, *flags))
+
+    assert frame.status["target"]["position"] == [0.0, 1.0, -1.0]
+
+
 def test_keyboard_without_a_terminal_leaves_the_run_going(plugin_dir, monkeypatch):
     monkeypatch.setattr("sys.stdin", None)
 

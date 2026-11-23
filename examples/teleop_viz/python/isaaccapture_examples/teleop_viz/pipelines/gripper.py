@@ -55,7 +55,7 @@ from isaaccapture.retargeting_engine.tensor_types.indices import (
 )
 from isaaccapture.teleop_session_manager import PluginConfig
 
-from ..gripper_state import DEFAULT_WORKSPACE, Box, GripperState
+from ..gripper_state import DEFAULT_WORKSPACE, HEADSET_WORKSPACE, Box, GripperState
 from ..inputs.gripper import DEFAULT_SE3_COLLECTION, GRIPPER_INPUTS
 from ..inputs.plugins import InputSpec, plugin_configs, plugin_search_paths
 from ..inputs.se3_tracker import Se3TrackerSource
@@ -312,9 +312,9 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         help=(
             "gripper view: the box, in metres and OpenXR axes, an incremental "
             "input keeps the target in; the target starts at its centre "
-            "(default: {} {})".format(
-                " ".join(f"{value:g}" for value in DEFAULT_WORKSPACE.low),
-                " ".join(f"{value:g}" for value in DEFAULT_WORKSPACE.high),
+            "(default: {}, measured from the floor; with --headset: {}, "
+            "measured from the head)".format(
+                _box_text(DEFAULT_WORKSPACE), _box_text(HEADSET_WORKSPACE)
             )
         ),
     )
@@ -343,9 +343,13 @@ def check_arguments(args: argparse.Namespace) -> str | None:
     return None
 
 
+def _box_text(box: Box) -> str:
+    return " ".join(f"{value:g}" for value in (*box.low, *box.high))
+
+
 def _workspace(args: argparse.Namespace) -> Box:
     if args.workspace is None:
-        return DEFAULT_WORKSPACE
+        return HEADSET_WORKSPACE if args.headset else DEFAULT_WORKSPACE
     return Box(args.workspace[:3], args.workspace[3:])
 
 
