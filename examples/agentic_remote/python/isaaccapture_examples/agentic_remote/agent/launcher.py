@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import builtins
 import hashlib
+import importlib.util
 import json
 import logging
 import math
@@ -47,6 +48,7 @@ from typing import Any
 from unittest.mock import patch
 
 from ..console_log import set_console_level
+from ..readings.model import ReadingsError
 from . import config as agent_config
 from . import debug_recording, move_paths
 from .arm_adapter import (
@@ -76,6 +78,9 @@ EXIT_INTERRUPTED = 130  # a second Ctrl+C
 
 PROGRAM = "agent program"
 APAI_SRC_ENV = "AGENTIC_REMOTE_APAI_SRC"
+# The folder of the Isaac Capture Python package; read only with
+# robot_state.source library.
+ISAAC_CAPTURE_PY_ENV = "AGENTIC_REMOTE_ISAAC_CAPTURE_PY"
 STOP_REASON = "Ctrl+C at the agent terminal"
 # How long the end of the program waits for a ROBOT_STATE in which the agent
 # no longer owns the arm, before the local socket is closed.
@@ -404,6 +409,7 @@ def agent_hooks(
     measures: Measures | None = None,
     prompt_notes: Callable[[], list[str]] | None = None,
     task_wait: Callable[[], AbstractContextManager[Any]] | None = None,
+    readings: Any = None,
 ) -> Iterator[dict[str, Any]]:
     """APAI's demo.main, while this is open, runs on the robot link.
 
@@ -416,6 +422,8 @@ def agent_hooks(
     and jaw commands measured and every camera frame the camera returns.
     prompt_notes() gives the lines to say before a task prompt. task_wait()
     is open while the program waits in next_task for the operator's task line.
+    readings is the arm's source of Isaac Capture's robot state, None for
+    ROBOT_STATE (open_readings()).
     """
     from apai.agent import orchestrator
     from apai.apps import demo
@@ -432,6 +440,7 @@ def agent_hooks(
         agent_config.arm_settings(settings, calibration, cfg),
         joint_feed,
         None if measures is None else measures.note,
+        readings,
     )
     stamps = LocalFrameStamps(link, frame_times) if invented_times else None
     mounting = _mounting_facts(cfg) if full else {}
@@ -2116,6 +2125,30 @@ def _apai_on_path() -> None:
         sys.path.insert(0, source)
 
 
+def _isaac_capture_on_path() -> str | None:
+    """Put the Isaac Capture package's folder on the import path, behind APAI's.
+
+    The folder is the one the variable names. Returns why Isaac Capture
+    cannot be imported, or None; nothing is imported here.
+    """
+    folder = os.environ.get(ISAAC_CAPTURE_PY_ENV)
+    if folder and folder not in sys.path:
+        apai = os.environ.get(APAI_SRC_ENV)
+        behind = sys.path.index(apai) + 1 if apai in sys.path else len(sys.path)
+        sys.path.insert(behind, folder)
+    try:
+        found = importlib.util.find_spec("isaaccapture")
+    except (ImportError, ValueError):
+        found = None
+    if found is not None:
+        return None
+    return (
+        f"robot_state.source is {agent_config.SOURCE_LIBRARY}, but Isaac Capture "
+        f"cannot be imported; set {ISAAC_CAPTURE_PY_ENV} to the folder of its "
+        f"Python package (it is {folder or ''!r})"
+    )
+
+
 def _run_folder(settings: AgentSettings, given: str | None) -> Path:
     if given:
         folder = agent_config.user_path("--run-dir", given)
@@ -2258,6 +2291,63 @@ class _Announcer:
                 return
             self._last = line
         self._say(line)
+
+
+# What open_readings() says of the first readings: held against ROBOT_STATE, or not.
+READINGS_AGREE = "it agrees with ROBOT_STATE"
+READINGS_NOT_COMPARED = (
+    "it was not compared with ROBOT_STATE (robot_state.cross_check is false)"
+)
+
+
+def open_readings(
+    settings: AgentSettings,
+    link: AgentLink,
+    welcome: Any,
+    say: Say,
+    make: Callable[..., Any] | None = None,
+) -> Any:
+    """The arm's source of Isaac Capture's robot state, started and ready.
+
+    None with robot_state.source link, and nothing of readings/library.py is
+    imported then. With library the source reads the robot and the session
+    WELCOME names and takes the session of each later WELCOME. ReadingsError
+    with the reason when it gives no readings of every joint within
+    robot_state.ready_timeout_s; the source is closed then. make stands in for
+    LibrarySource in the tests.
+    """
+    block = settings.robot_state
+    if block.source != agent_config.SOURCE_LIBRARY:
+        return None
+    from ..readings import library
+
+    path = block.socket_path or library.default_socket_path(settings.link.socket_path)
+    make = make or library.LibrarySource
+    source = make(
+        path,
+        welcome.robot_id,
+        welcome.session_id,
+        block,
+        state=link.state_and_arrival,
+    )
+    try:
+        link.add_welcome_listener(lambda newer: source.expect_session(newer.session_id))
+        newest = link.welcome
+        if newest is not None:
+            source.expect_session(newest.session_id)
+        source.start()
+        readings = source.wait_ready(block.ready_timeout_s)
+    except BaseException:
+        source.close()
+        raise
+    age = readings.arm_age_s(time.monotonic_ns())
+    old = "of unknown age" if age is None else f"{age * 1000:.0f} ms old"
+    held = READINGS_AGREE if block.cross_check else READINGS_NOT_COMPARED
+    say(
+        f"robot state: reading robot '{readings.robot}' of session "
+        f"{readings.session_id[:8]} at {path}; the arm reading is {old}; {held}"
+    )
+    return source
 
 
 def _check_arguments(args: argparse.Namespace) -> None:
@@ -2441,6 +2531,14 @@ def _program(
     task_input: Callable[[str], str],
 ) -> int:
     """main() from where the settings and the environment are taken."""
+    if settings.robot_state.source == agent_config.SOURCE_LIBRARY:
+        # Before the first log line: the program's logging is Isaac Capture's
+        # from its start, not the example's own and then both.
+        _apai_on_path()
+        missing = _isaac_capture_on_path()
+        if missing is not None:
+            _complain(missing)
+            return EXIT_NOT_RUN
     set_console_level(args.log_level or settings.log_level)
     _apai_on_path()
     try:
@@ -2578,17 +2676,20 @@ def _drive(
     measures: Measures | None = None,
     prompt_notes: Callable[[], list[str]] | None = None,
     task_wait: Callable[[], AbstractContextManager[Any]] | None = None,
+    make_readings: Callable[..., Any] | None = None,
 ) -> int:
     """Attach to the robot link service, run APAI's command line, close the link.
 
     run is (APAI's configuration, the run folder, the camera calibration's
     name, whether the camera's capture times are invented). prompt_notes()
     gives the lines to say before a task prompt; task_wait() is open while
-    the program waits for the operator's task line.
+    the program waits for the operator's task line. make_readings is
+    open_readings()'s make.
     """
     cfg, run_dir, calibration, invented = run
     link: AgentLink | None = None
     gate: TaskGate | None = None
+    readings: Any = None
     code, settled = EXIT_FAILED, True
     try:
         attach = attach or AgentLink.attach
@@ -2604,6 +2705,9 @@ def _drive(
         announce(welcome)
         driver = getattr(welcome, "driver", "")
         agent_config.check_robot_driver(settings, driver, invented)
+        # Before any task: with robot_state.source library no pose is read
+        # from ROBOT_STATE, so the program does not go on without readings.
+        readings = open_readings(settings, link, welcome, say, make_readings)
 
         def driver_check(declared: str) -> str | None:
             try:
@@ -2627,7 +2731,10 @@ def _drive(
         joint_feed = None
         if agent_config.camera_kind(args.camera)[0] != agent_config.CAMERA_MOCK:
             joint_feed = JointFeed(len(welcome.joint_names))
-            link.add_state_listener(joint_feed.on_state)
+            if readings is None:
+                link.add_state_listener(joint_feed.on_state)
+            else:
+                readings.add_listener(joint_feed.on_readings)
         gate = TaskGate(
             link,
             None,
@@ -2656,6 +2763,7 @@ def _drive(
             measures=measures,
             prompt_notes=prompt_notes,
             task_wait=task_wait,
+            readings=readings,
         ):
             status = demo.main(arguments)
         if status == 0 and not gate.restart_told and not gate.wrong_robot_app:
@@ -2671,6 +2779,8 @@ def _drive(
         code = EXIT_INTERRUPTED
     except (LinkLost, TimeoutError) as problem:
         _complain(f"no robot connection: {problem}")
+    except ReadingsError as problem:
+        _complain(f"robot state cannot be read: {problem}")
     except ConfigError as problem:
         _complain(str(problem))
     except Exception as problem:
@@ -2686,7 +2796,11 @@ def _drive(
             if measures is not None:
                 # Before the socket closes: nothing of it is left to do behind.
                 measures.finish()
-            link.close()
+            try:
+                if readings is not None:
+                    readings.close()
+            finally:
+                link.close()
     if not settled:
         _complain(
             "the agent still owned the arm when the program ended: the robot "

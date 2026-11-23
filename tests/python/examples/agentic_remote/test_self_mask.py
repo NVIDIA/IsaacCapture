@@ -35,6 +35,11 @@ from isaaccapture_examples.agentic_remote.protocol.messages import (
     JointSample,
     RobotState,
 )
+from isaaccapture_examples.agentic_remote.readings.model import (
+    ArmReading,
+    Readings,
+    ReadWindow,
+)
 
 PACKAGE_ROOT = Path(self_mask.__file__).resolve().parents[3]
 
@@ -209,6 +214,121 @@ def test_a_new_session_clears_the_history() -> None:
 def test_a_feed_refuses_a_joint_count_below_one() -> None:
     with pytest.raises(ValueError, match="n_joints"):
         JointFeed(0, history=FakeHistory(0))
+
+
+# The joint reads of Isaac Capture's robot state in place of ROBOT_STATE's
+
+
+def some_readings(
+    samples: list[JointSample] | None, *, session_id: str = "s1"
+) -> Readings:
+    """Readings whose window holds `samples`; None: readings without a window."""
+    arm = ArmReading((), (), 0, 0.0, 0, 1, True)
+    window = None if samples is None else ReadWindow(tuple(samples), 0, 0.0)
+    return Readings("sim-arm", session_id, arm, None, window, 0)
+
+
+def test_on_readings_adds_the_same_samples_as_on_state() -> None:
+    windows = [
+        [read(0, 0.1, 10.0), read(1, 0.5, 10.01), read(0, 0.2, 10.02)],
+        # The next one repeats the window and brings one new read per joint.
+        [
+            read(0, 0.1, 10.0),
+            read(1, 0.5, 10.01),
+            read(0, 0.2, 10.02),
+            read(1, 0.6, 10.03),
+            read(0, 0.3, 10.04),
+        ],
+        # Out of order, and what is never added.
+        [
+            read(0, 0.6, 10.2),
+            read(0, 0.4, 10.1),
+            JointSample(0, 0.1, 10.29, 10.3, False),  # a failed read
+            read(2, 0.1, 10.3),  # no such joint
+            read(-1, 0.1, 10.3),
+            read(1, math.nan, 10.3),
+            JointSample(1, 0.2, 10.5, 10.4, True),  # ends before it starts
+            read(1, 0.7, 10.6),
+        ],
+    ]
+    from_states, from_readings = FakeHistory(2), FakeHistory(2)
+    states = JointFeed(2, history=from_states)
+    readings = JointFeed(2, history=from_readings)
+    for number, window in enumerate(windows, start=1):
+        states.on_state(a_state(window, seq=number))
+        readings.on_readings(some_readings(window))
+        assert from_readings.added == from_states.added
+        assert (readings.added, readings.skipped) == (states.added, states.skipped)
+    assert [row[:2] for row in from_readings.added] == [
+        (0, 0.1),
+        (1, 0.5),
+        (0, 0.2),
+        (1, 0.6),
+        (0, 0.3),
+        (0, 0.4),
+        (0, 0.6),
+        (1, 0.7),
+    ]
+    assert from_readings.added[0][2:] == (10.0 - 0.002, 10.0)  # t_start, t_end
+    assert (readings.readings, readings.states) == (3, 0)
+    assert (states.readings, states.states) == (0, 3)
+    # Readings without a window add nothing.
+    readings.on_readings(some_readings(None))
+    assert len(from_readings.added) == 8 and readings.readings == 4
+
+
+def test_on_readings_forgets_on_a_new_session() -> None:
+    history = FakeHistory(1)
+    feed = JointFeed(1, history=history)
+    feed.on_readings(some_readings([read(0, 0.1, 500.0)]))
+    assert history.invalidated == 0
+    # The Thor's monotonic clock of the new session starts lower.
+    feed.on_readings(some_readings([read(0, 0.7, 20.0)], session_id="s2"))
+    assert history.invalidated == 1
+    assert [row[:2] for row in history.added] == [(0, 0.7)]
+    # The same session again forgets nothing, also in readings without a window.
+    feed.on_readings(some_readings(None, session_id="s2"))
+    feed.on_readings(some_readings([read(0, 0.8, 20.1)], session_id="s2"))
+    assert history.invalidated == 1 and len(history.added) == 2
+    feed.clear()
+    assert history.invalidated == 2
+    feed.on_readings(some_readings([read(0, 0.7, 20.0)], session_id="s2"))
+    assert len(history.added) == 1  # cleared means forgotten: the read counts again
+
+
+def test_on_readings_wakes_a_pose_that_waits_and_the_pose_names_its_samples(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    try:
+        import apai.perception.robot_mask  # noqa: F401
+    except ImportError:
+        # pose_at() takes one name of APAI: the error it raises.
+        robot_mask = types.ModuleType("apai.perception.robot_mask")
+        robot_mask.BodyMaskUnavailable = type("BodyMaskUnavailable", (Exception,), {})
+        perception = types.ModuleType("apai.perception")
+        perception.robot_mask = robot_mask
+        package = types.ModuleType("apai")
+        package.perception = perception
+        monkeypatch.setitem(sys.modules, "apai", package)
+        monkeypatch.setitem(sys.modules, "apai.perception", perception)
+        monkeypatch.setitem(sys.modules, "apai.perception.robot_mask", robot_mask)
+    feed = JointFeed(1, history=FakeHistory(1))
+    feed.on_state(a_state([read(0, 0.1, 10.0)]))
+    first = feed.pose_at(9.99)
+    assert first.mask_alignment["source"] == self_mask.ALIGNMENT_SOURCE
+    got: list[Any] = []
+    waiting = threading.Thread(
+        target=lambda: got.append(feed.pose_at(10.05, wait_s=10.0)), daemon=True
+    )
+    waiting.start()
+    # A read from after the camera frame's time ends the wait.
+    feed.on_readings(some_readings([read(0, 0.1, 10.0), read(0, 0.2, 10.1)]))
+    waiting.join(10.0)
+    assert not waiting.is_alive()
+    (pose,) = got
+    assert pose.bracketed is True and pose.q == [0.1]
+    assert pose.mask_alignment["source"] == self_mask.READINGS_SOURCE
+    assert self_mask.READINGS_SOURCE == "robot state joint reads at the capture time"
 
 
 # With APAI

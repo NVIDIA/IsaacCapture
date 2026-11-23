@@ -413,6 +413,7 @@ MESSAGE_FIELDS = {
         "grasp_region": ...,
         "evidence_wall_s": ...,
         "expires_mono_s": ...,
+        "inputs": None,
     },
     Gripper: {
         "command_id": ...,
@@ -424,6 +425,7 @@ MESSAGE_FIELDS = {
         "mode": ...,
         "expires_mono_s": None,
         "scout_opening": None,
+        "inputs": None,
     },
     CheckerState: {
         "command_id": ...,
@@ -499,6 +501,7 @@ MESSAGE_FIELDS = {
         "through_index": ...,
         "evidence_wall_s": ...,
         "expires_mono_s": ...,
+        "inputs": None,
     },
     ViewStatus: {"live": ..., "age_s": ..., "sent_mono_s": None},
     # It quotes the session id and both numbers and carries no command id: no

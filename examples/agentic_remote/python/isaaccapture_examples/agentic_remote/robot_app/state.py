@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 from ..protocol.carrier import send
 from ..protocol.messages import JointSample, ProtocolError, RobotState
 from .interfaces import Owner, ReadFailed
+from .robot_state import ArmReadings, whole_ns
 from .text import MAX_REASON_CHARS, LineLimit, printable
 
 if TYPE_CHECKING:
@@ -550,6 +551,32 @@ class StatePublisher:
                 **health,
             },
             move_stage=move_stage,
+        )
+
+    def readings(self, now: float) -> ArmReadings:
+        """The joint and jaw readings at the app-clock time `now`, for robot state.
+
+        They are what build() takes from the history and the jaws. No joint is
+        read and no seq is taken.
+        """
+        newest = self._history.latest()
+        recent = self._history.since(now - self._recent_window_s)
+        among = {id(reading) for reading in recent}
+        older = [r for r in newest if r is not None and id(r) not in among]
+        reads = sorted([*older, *recent], key=_t_end)
+        ends = [reading.t_end for reading in newest if reading is not None]
+        gripper = self._gripper([])
+        jaw_valid = bool(gripper.valid) and gripper.opening is not None
+        return ArmReadings(
+            arm_q=tuple(0.0 if r is None else float(r.value) for r in newest),
+            arm_valid=tuple(reading is not None for reading in newest),
+            arm_time_ns=whole_ns(min(ends)) if ends else None,
+            jaw_opening=float(gripper.opening) if jaw_valid else 0.0,
+            jaw_valid=jaw_valid,
+            jaw_time_ns=None if gripper.t is None else whole_ns(gripper.t),
+            reads=tuple(_sample(reading) for reading in reads),
+            reads_time_ns=whole_ns(reads[-1].t_end) if reads else None,
+            made_ns=whole_ns(now),
         )
 
     def maybe_publish(self, carrier: Carrier, now: float) -> bool:

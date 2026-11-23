@@ -498,6 +498,75 @@ def test_without_isaac_capture_nothing_is_asked(
     assert started == []
 
 
+# Robot state for Isaac Capture's Teleop Session Server; neither address is dialed.
+ROBOT_STATE_SERVER = "192.0.2.9:47999"
+FILE_SERVER = "192.0.2.8:47998"
+
+
+@pytest.mark.parametrize("named_in", ["the option", "the file"])
+def test_robot_state_that_cannot_run_is_refused_before_any_question(
+    capsys, monkeypatch, tmp_path, started, named_in
+):
+    fake_backend(monkeypatch)
+    monkeypatch.setattr(robot_main, "typed_lines", None)  # nothing may be asked
+    monkeypatch.setattr(
+        robot_main, "_robot_state_missing", lambda: "no robot state here"
+    )
+    changes: dict[str, object] = {"camera_calibration_id": "bench-7"}
+    extra: list[str] = ["--robot-state-server", ROBOT_STATE_SERVER]
+    if named_in == "the file":
+        changes["robot_state.server"] = FILE_SERVER
+        extra = []
+    argv = [*real_argv(quick_config(tmp_path, changes)), *extra]
+    code, out, err = real_driver(capsys, argv)
+    assert (code, out) == (2, [])
+    assert err == f"{NOT_CONNECTED}robot state cannot run: no robot state here\n"
+    assert started == []
+
+
+def test_a_human_socket_beside_the_files_robot_state_server_asks_nothing(
+    capsys, monkeypatch, tmp_path, started
+):
+    fake_backend(monkeypatch)
+    monkeypatch.setattr(robot_main, "typed_lines", None)  # nothing may be asked
+    changes = {"camera_calibration_id": "bench-7", "robot_state.server": FILE_SERVER}
+    argv = real_argv(quick_config(tmp_path, changes))
+    socket_path = str(tmp_path / "human.sock")
+    code, out, err = real_driver(capsys, [*argv, "--human-socket", socket_path])
+    assert (code, out) == (2, [])
+    assert err == (
+        f"{NOT_CONNECTED}--human-socket cannot be used beside a robot state server "
+        f"({FILE_SERVER}): the robot app holds the Teleop Session Server's one "
+        "place, and a human program's headset session there would be refused as "
+        "busy\n"
+    )
+    assert started == [] and not os.path.exists(socket_path)
+
+
+@pytest.mark.parametrize("given", [[], ["--robot-state-server", ROBOT_STATE_SERVER]])
+def test_three_yes_hand_the_robot_state_server_of_the_command_line_on(
+    capsys, monkeypatch, bench_yaml, started, given
+):
+    fake_backend(monkeypatch)
+    checked: list[tuple[str, str | None, str]] = []
+
+    def no_problem(config, server, human_socket, driver) -> None:
+        checked.append((server, human_socket, driver))
+
+    monkeypatch.setattr(robot_main, "robot_state_problem", no_problem)
+    answer(monkeypatch, "yes", "yes", "yes")
+    code, out, err = real_driver(capsys, [*real_argv(bench_yaml), *given])
+    assert (code, err) == (0, "")
+    assert out == [BUILT, *QUESTIONS, robot_main.CONNECTING]
+    (call,) = started
+    # Without an address in the option or the file nothing is checked.
+    if given:
+        assert call["robot_state_server"] == ROBOT_STATE_SERVER
+        assert checked == [(ROBOT_STATE_SERVER, None, "real")]
+    else:
+        assert call["robot_state_server"] is None and checked == []
+
+
 def test_three_yes_hand_the_built_arm_and_the_same_input_to_the_robot_app(
     capsys, monkeypatch, bench_yaml, started
 ):

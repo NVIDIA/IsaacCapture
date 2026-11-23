@@ -11,6 +11,10 @@ check ahead). The adapter sends MOVE, PERMIT, GRIPPER, CHECKER_STATE and STOP,
 and, where APAI's rest tool ends, the OWNER_REQUEST motors_off: the robot app
 switches the motors off for it only with the arm measured at rest.
 
+The arm's pose and its jaw reading are ROBOT_STATE's, or, with a readings
+source, those of Isaac Capture's robot state (readings/). The adapter imports
+no Isaac Capture: it is handed the source.
+
 APAI is imported inside functions, so the module imports without it.
 """
 
@@ -29,6 +33,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from ..protocol.input_times import FRAME_GRID, FRAME_NEWEST, InputTimes
 from ..protocol.messages import (
     JAW_CLOSE_TORQUE,
     JAW_CLOSE_UNTIL_CONTACT,
@@ -41,7 +46,9 @@ from ..protocol.messages import (
     GraspRegion,
     ProtocolError,
 )
-from .link_client import LOST, CommandTimeout, LinkLost, StaleState
+from ..readings.model import ReadingsError, ReadingsStale
+from ..readings.model import state_input as reading_input
+from .link_client import LOST, CommandTimeout, LinkLost, StaleState, state_input
 from .setpoints import largest_step, sample_move
 
 if TYPE_CHECKING:
@@ -85,6 +92,8 @@ START_POSE = "start pose: "
 _RESULT_MARGIN_S = 3.0
 # How soon the pause of the permit loop sees a halt of the checker, in s.
 _HALT_LOOK_S = 0.005
+# How a pose that Isaac Capture's robot state does not give is refused.
+STATE_LOST = "robot state feedback lost"
 
 
 class RobotLinkError(RuntimeError):
@@ -107,6 +116,12 @@ class ArmSettings:
     state_max_age_s: float = 0.5
     # No PERMIT is sent on a ROBOT_STATE older than this; under state_max_age_s.
     state_renew_age_s: float = 0.1
+    # MOVE, PERMIT and GRIPPER carry the field `inputs`. agent.yaml ships it on;
+    # an adapter built without settings sends none.
+    send_inputs: bool = False
+    # robot_state: the oldest arm reading of Isaac Capture's robot state that a
+    # pose is taken from; read only with a readings source.
+    readings_max_age_s: float = 0.5
     # The workstation's joint range, compared with the WELCOME's for a warning.
     joint_min: tuple[float, ...] | None = None
     joint_max: tuple[float, ...] | None = None
@@ -285,12 +300,19 @@ class RobotLinkArm:
         settings: ArmSettings | None = None,
         joint_feed: Any = None,
         measure: Measure | None = None,
+        readings: Any = None,
     ) -> None:
+        """readings is a source of Isaac Capture's robot state (LibrarySource).
+
+        With one the pose, the pose after a call began and the jaw reading
+        come from it; None takes them from ROBOT_STATE.
+        """
         self._cfg = cfg
         self.kin = kinematics
         self._link = link
         self._settings = settings or ArmSettings()
         self._joint_feed = joint_feed
+        self._readings = readings
         self._measure = measure
         self._measure_failed = False
         n_joints = _cfg_get(cfg, "n_joints")
@@ -322,6 +344,9 @@ class RobotLinkArm:
         self.last_move: dict[str, Any] = {}
         # The same of the last jaw command.
         self.last_jaw: dict[str, Any] = {}
+        # The reading the newest fresh start pose was taken from, for a MOVE's
+        # inputs; None without one and with send_inputs off.
+        self._start_input: InputTimes | None = None
 
     # What the launcher calls
 
@@ -487,6 +512,8 @@ class RobotLinkArm:
         usable yet is waited for, at most fresh_wait_s. A lost link is not
         waited for.
         """
+        if self._readings is not None:
+            return self._readings_state()
         end = time.monotonic() + self._settings.fresh_wait_s
         while True:
             try:
@@ -504,6 +531,8 @@ class RobotLinkArm:
         state_max_age_s before now. _NotYet when a newer ROBOT_STATE can
         mend it, RuntimeError for a lost link.
         """
+        if self._readings is not None:
+            return self._readings_state_now()
         settings = self._settings
         limit = settings.state_max_age_s
         try:
@@ -845,6 +874,7 @@ class RobotLinkArm:
         tries = int(arm_base.PREFLIGHT_MAX_CHECKS)
         give_up = time.monotonic() + float(arm_base.PREFLIGHT_REBIND_BUDGET_S)
         for attempt in range(1, tries + 1):
+            self._start_input = None  # of the reading this attempt starts from
             start, target = arm_base.prepare_stream(
                 _FreshReader(fresh),
                 target,
@@ -873,9 +903,19 @@ class RobotLinkArm:
             if contact_monitor is not None:
                 # From here a TypeError must not make SafeArm send the move again.
                 contact_monitor.started = True
+            inputs = self._quoted(
+                FRAME_GRID, getattr(evidence, "frame", None), self._start_part
+            )
             try:
                 return self._move(
-                    start, q, tol, evidence.wall_s, approve, contact_monitor, stats
+                    start,
+                    q,
+                    tol,
+                    evidence.wall_s,
+                    approve,
+                    contact_monitor,
+                    stats,
+                    inputs,
                 )
             except TypeError as error:
                 raise RobotLinkError(
@@ -920,6 +960,7 @@ class RobotLinkArm:
         approve: Any,
         monitor: Any,
         stats: dict[str, Any] | None = None,
+        inputs: InputTimes | None = None,
     ) -> bool:
         link, settings = self._link, self._settings
         violation = _types().SafetyViolation
@@ -935,23 +976,32 @@ class RobotLinkArm:
             raise violation("no ownership is pinned; no motion sent")
         try:
             link.send_move(
-                move_id, start, tol, q, region, evidence_wall_s, settings.expires_in_s
+                move_id,
+                start,
+                tol,
+                q,
+                region,
+                evidence_wall_s,
+                settings.expires_in_s,
+                *_given(inputs),
             )
         except LinkLost as error:
             self._latched = True
             self._note_path(
-                move_id, pinned, start, q, tol, region, evidence_wall_s, error
+                move_id, pinned, start, q, tol, region, evidence_wall_s, error, inputs
             )
             raise RobotLinkError(str(error)) from error
         except (StaleState, ProtocolError, RuntimeError) as error:
             self._note_path(
-                move_id, pinned, start, q, tol, region, evidence_wall_s, error
+                move_id, pinned, start, q, tol, region, evidence_wall_s, error, inputs
             )
             raise violation(
                 f"the MOVE could not be sent: {error}; no motion sent"
             ) from None
         # Behind the MOVE: its arrays are handed over as they are.
-        self._note_path(move_id, pinned, start, q, tol, region, evidence_wall_s)
+        self._note_path(
+            move_id, pinned, start, q, tol, region, evidence_wall_s, None, inputs
+        )
         if region is not None:
             self._grasp_sent = True
         begun = getattr(self._check.harness, "motions_begun", None)
@@ -965,12 +1015,18 @@ class RobotLinkArm:
             raise
         if result is not None:
             link.wait_reflected(move_id, _REFLECT_S)
+            if self._readings is not None:
+                # The robot app reads its jaws right after a move.
+                self._await_later_jaws()
             detail = result.detail if isinstance(result.detail, dict) else {}
             stats.update(
                 status=result.status,
                 outcome=detail.get("outcome"),
                 sent=detail.get("sent"),
             )
+            if isinstance(detail.get("inputs"), dict):
+                # How old the robot app found the MOVE's inputs.
+                stats["input_ages"] = detail["inputs"]
             approved = stats.get("approved", 0)
             if result.status != "completed" and detail.get("sent") == 0 and approved:
                 self._uncount(approved, begun)
@@ -1136,6 +1192,7 @@ class RobotLinkArm:
         progress_at = time.monotonic()
         move_check = self._check.begin(approve, start, q)
         last_evidence: float | None = None  # of the last PERMIT sent
+        last_inputs: InputTimes | None = None  # the same
         sent = 0
         cause: BaseException | None = None
         try:
@@ -1181,12 +1238,20 @@ class RobotLinkArm:
                                 "the permits were stopped"
                             )
                             break
+                        last_inputs = self._quoted(
+                            FRAME_GRID,
+                            getattr(grant, "frame", None),
+                            state_input,
+                            state,
+                            arrived,
+                        )
                         link.send_permit(
                             move_id,
                             grant.through_index,
                             grant.evidence_wall_s,
                             settings.life_s,
                             pinned,
+                            *_given(last_inputs),
                         )
                         if last_evidence is None:
                             stats["first_permit_after_s"] = time.monotonic() - began
@@ -1196,6 +1261,7 @@ class RobotLinkArm:
                         stats["through"] = grant.through_index
                     # Behind the PERMIT of this pass: nothing here delays it.
                     self._note_progress(stats, sent, count, started - began)
+                    self._note_arm_age(stats)
                 # A fresh state without the move: its RESULT is due.
                 self._pause(move_id)
         except (LinkLost, StaleState) as error:
@@ -1212,7 +1278,14 @@ class RobotLinkArm:
             # The cancel: no setpoint index is at or below -1. It quotes the
             # evidence of the last PERMIT and the numbers the move began with.
             try:
-                link.send_permit(move_id, -1, last_evidence, settings.life_s, pinned)
+                link.send_permit(
+                    move_id,
+                    -1,
+                    last_evidence,
+                    settings.life_s,
+                    pinned,
+                    *_given(last_inputs),
+                )
                 stats["cancelled"] = True
             except Exception:
                 # The cause of the cancel goes on up, not this.
@@ -1259,6 +1332,23 @@ class RobotLinkArm:
             stats["all_sent_after_s"] = after_s
             self._point(MARK_ALL_SENT)
 
+    def _note_arm_age(self, stats: dict[str, Any]) -> None:
+        """Note how old the arm reading of robot state is in this pass, in s.
+
+        Only with a readings source, and only noted: no PERMIT depends on it.
+        arm_age_last_s is None for a pass without an arm reading.
+        """
+        if self._readings is None:
+            return
+        try:
+            age = self._readings.arm_age_s()
+        except Exception:
+            self._measure_trouble()
+            return
+        stats["arm_age_last_s"] = age
+        if age is not None:
+            stats["arm_age_max_s"] = max(stats.get("arm_age_max_s", 0.0), age)
+
     def _note_move(self, stats: dict[str, Any], ended: str) -> None:
         """Hand over what a move measured; nothing for a call that measured nothing."""
         if stats:
@@ -1275,11 +1365,13 @@ class RobotLinkArm:
         region: GraspRegion | None,
         evidence_wall_s: float,
         not_sent: BaseException | None = None,
+        inputs: InputTimes | None = None,
     ) -> None:
         """Hand over the path of a MOVE that has left, or that could not.
 
         The start pose and the setpoints are the MOVE's own arrays: nothing
-        is copied or formatted on this thread.
+        is copied or formatted on this thread. inputs is what the MOVE named
+        as its inputs, handed over as it is; the link adds the send time.
         """
         if self._measure is None:
             return
@@ -1306,6 +1398,8 @@ class RobotLinkArm:
                 "skill": asked.get("skill"),
                 "trace_step": asked.get("trace_step"),
             }
+            if inputs is not None:
+                facts["inputs"] = inputs
         except Exception:
             self._measure_trouble()
             return
@@ -1353,6 +1447,8 @@ class RobotLinkArm:
                     outcome=detail.get("outcome"),
                     end_q=result.end_q,
                 )
+                if isinstance(detail.get("inputs"), dict):
+                    facts["input_ages"] = detail["inputs"]
         except Exception:
             self._measure_trouble()
             return
@@ -1507,6 +1603,8 @@ class RobotLinkArm:
 
     def _fresh_state(self) -> Any:
         """A pose from readings taken after this call began; blocks for them."""
+        if self._readings is not None:
+            return self._readings_fresh_state()
         link, settings = self._link, self._settings
         types = _types()
         try:
@@ -1516,6 +1614,7 @@ class RobotLinkArm:
                 state = link.state(settings.state_max_age_s)
                 q = _pose(state.joints, self.n_joints, newer_than=mark)
                 if q is not None:
+                    self._note_start(self._state_part, state)
                     return types.RobotState(
                         q=np.asarray(q, dtype=float),
                         gripper_pos=0.0,
@@ -1531,6 +1630,243 @@ class RobotLinkArm:
                 f"no fresh joint readings ({error}); no motion sent"
             ) from None
         raise types.SafetyViolation("no fresh joint readings; no motion sent")
+
+    # The pose and the jaws from Isaac Capture's robot state. Who owns the arm,
+    # the numbers a command quotes, a move's progress and the motors' state
+    # stay those of ROBOT_STATE.
+
+    def _readings_state(self) -> Any:
+        """get_state() on a readings source: waits at most fresh_wait_s."""
+        end = time.monotonic() + self._settings.fresh_wait_s
+        while True:
+            try:
+                return self._readings_state_now()
+            except _NotYet:
+                left = end - time.monotonic()
+                if left <= 0:
+                    raise
+            self._readings.wait_change(min(left, _FRESH_LOOK_S))
+
+    def _readings_state_now(self) -> Any:
+        """_state_now() on a readings source; never blocks.
+
+        The pose is the arm reading. Its time t is this machine's monotonic
+        clock less the reading's age.
+        """
+        readings = self._readings_pose()
+        now_ns = time.monotonic_ns()
+        age = readings.arm_age_s(now_ns)
+        if age is None:
+            raise _NotYet(f"{STATE_LOST}: the arm reading has no age")
+        position, valid = self._readings_jaws(readings, now_ns)
+        return _types().RobotState(
+            q=np.asarray(readings.arm.q, dtype=float),
+            gripper_pos=position,
+            gripper_valid=valid,
+            t=now_ns / 1e9 - age,
+        )
+
+    def _readings_pose(self) -> Any:
+        """Readings whose arm reading is a pose, at most readings_max_age_s old.
+
+        _NotYet when newer readings can mend it, RuntimeError when nothing
+        serves them.
+        """
+        try:
+            readings = self._readings.latest(self._settings.readings_max_age_s)
+        except ReadingsStale as error:
+            raise _NotYet(f"{STATE_LOST}: {error}") from error
+        except ReadingsError as error:
+            raise RuntimeError(f"{STATE_LOST}: {error}") from error
+        arm = readings.arm
+        if len(arm.q) != self.n_joints:
+            raise RuntimeError(
+                f"{STATE_LOST}: the arm reading has {len(arm.q)} joints, the arm "
+                f"profile {self.n_joints}"
+            )
+        missing = [str(joint) for joint, ok in enumerate(arm.valid) if not ok]
+        if missing:
+            raise _NotYet(
+                f"{STATE_LOST}: the arm reading has no valid value of joint(s) "
+                f"{', '.join(missing)}"
+            )
+        return readings
+
+    def _readings_fresh_state(self) -> Any:
+        """_fresh_state() on a readings source.
+
+        The call's begin is the Thor's clock of the newest ROBOT_STATE. The
+        pose is an arm reading whose oldest joint read ended after it.
+        """
+        link, settings = self._link, self._settings
+        types = _types()
+        try:
+            mark = link.state(settings.state_max_age_s).clock_mono_s
+        except (LinkLost, StaleState) as error:
+            raise types.SafetyViolation(
+                f"no fresh joint readings ({error}); no motion sent"
+            ) from None
+        after_ns = round(mark * 1e9)
+        end = time.monotonic() + settings.fresh_wait_s
+        why = ""
+        while True:
+            try:
+                arm = self._readings_pose().arm
+            except _NotYet as error:
+                why = f" ({error})"
+            except RuntimeError as error:
+                raise types.SafetyViolation(
+                    f"no fresh joint readings ({error}); no motion sent"
+                ) from None
+            else:
+                why = ""
+                if arm.sample_robot_mono_ns > after_ns:
+                    self._note_start(reading_input, arm)
+                    return types.RobotState(
+                        q=np.asarray(arm.q, dtype=float),
+                        gripper_pos=0.0,
+                        gripper_valid=False,
+                        t=time.monotonic(),
+                    )
+            left = end - time.monotonic()
+            if left <= 0:
+                break
+            self._readings.wait_change(min(left, _FRESH_LOOK_S))
+        raise types.SafetyViolation(f"no fresh joint readings{why}; no motion sent")
+
+    def _readings_jaws(self, readings: Any, now_ns: int) -> tuple[float, bool]:
+        """(jaw position, whether it is known) of the readings' jaw reading.
+
+        Known only when the reading is valid, at most fresh_s old, and not
+        older than the last arm setpoint, whose time a ROBOT_STATE at most
+        state_max_age_s old names.
+        """
+        jaws = readings.jaws
+        if jaws is None or jaws.valid is not True or not _is_number(jaws.opening):
+            return 0.0, False
+        age = readings.jaw_age_s(now_ns)
+        if age is None or age > self._settings.fresh_s:
+            return 0.0, False
+        try:
+            target_t = self._link.state(self._settings.state_max_age_s).target_t
+        except (LinkLost, StaleState):
+            return 0.0, False
+        if target_t is not None:
+            if not _is_number(target_t):
+                return 0.0, False
+            if jaws.sample_robot_mono_ns < round(target_t * 1e9):
+                return 0.0, False
+        return self._position(jaws.opening), True
+
+    def _readings_jaw_before(self) -> float | None:
+        """_jaw_before() on a readings source.
+
+        The jaw reading of robot state, of any age; else the last target of
+        ROBOT_STATE.
+        """
+        try:
+            jaws = self._readings.latest(None).jaws
+        except ReadingsError:
+            jaws = None
+        if jaws is not None and jaws.valid is True and _is_number(jaws.opening):
+            return float(jaws.opening)
+        try:
+            last = self._link.state().gripper.last_target
+        except (LinkLost, StaleState):
+            return None
+        return float(last) if _is_number(last) else None
+
+    def _await_later_jaws(self) -> None:
+        """Wait until robot state shows the jaws as ROBOT_STATE does, at most 0.3 s.
+
+        The readings come later than the ROBOT_STATE of the same moment. The
+        next get_state() then shows what the jaw command or the move that
+        just ended left behind, not the jaw reading from before it.
+        """
+        end = time.monotonic() + _REFLECT_S
+        try:
+            shown = self._link.state().gripper.t
+        except (LinkLost, StaleState):
+            return
+        if not _is_number(shown):
+            return
+        shown_ns = round(shown * 1e9)
+        while True:
+            try:
+                jaws = self._readings.latest(None).jaws
+            except ReadingsError:
+                jaws = None
+            if jaws is not None and jaws.sample_robot_mono_ns >= shown_ns:
+                return
+            left = end - time.monotonic()
+            if left <= 0:
+                return
+            self._readings.wait_change(min(left, _FRESH_LOOK_S))
+
+    # The inputs an action names. None of it raises or waits, and nothing an
+    # action does depends on it: the robot app only records how old they were.
+
+    def _note_start(self, part: Callable[..., InputTimes], reading: Any) -> None:
+        """Keep the reading a fresh start pose was taken from, for a MOVE's inputs."""
+        self._start_input = None
+        if self._settings.send_inputs:
+            try:
+                self._start_input = part(reading)
+            except Exception:
+                self._measure_trouble()
+
+    def _start_part(self) -> InputTimes | None:
+        return self._start_input
+
+    def _state_part(self, state: RobotState) -> InputTimes:
+        """A ROBOT_STATE as an input; its arrival only while it is the newest."""
+        try:
+            newest, arrived = self._link.state_and_arrival()
+        except (LinkLost, StaleState):
+            newest, arrived = None, None
+        return state_input(state, arrived if newest is state else None)
+
+    def _quoted(
+        self,
+        use: str,
+        frame: Any,
+        state_part: Callable[..., InputTimes | None],
+        *reading: Any,
+    ) -> InputTimes | None:
+        """The inputs of an action: a robot state reading and a camera frame.
+
+        state_part(*reading) gives the first, frame is the second, of kind
+        `use`. None with send_inputs off and when making them failed.
+        """
+        if not self._settings.send_inputs:
+            return None
+        try:
+            inputs = state_part(*reading) or InputTimes()
+            if frame is None:
+                return inputs
+            return inputs.with_frame(
+                use,
+                frame.session_id,
+                frame.seq,
+                frame.sent_robot_wall_s,
+                frame.received_ws_mono_s,
+            )
+        except Exception:
+            self._measure_trouble()
+            return None
+
+    def _jaw_part(self) -> InputTimes | None:
+        """The jaw reading a GRIPPER names: robot state's, else ROBOT_STATE's."""
+        if self._readings is not None:
+            try:
+                jaws = self._readings.latest(None).jaws
+            except ReadingsError:
+                return None
+            return None if jaws is None else reading_input(jaws)
+        try:
+            return state_input(*self._link.state_and_arrival())
+        except (LinkLost, StaleState):
+            return None
 
     def _grasp_region(self) -> GraspRegion | None:
         """The workstation checker's open grasp region, for the MOVE."""
@@ -1621,6 +1957,8 @@ class RobotLinkArm:
 
     def _jaw_before(self) -> float | None:
         """The jaw opening before a command, else the last target; None if unknown."""
+        if self._readings is not None:
+            return self._readings_jaw_before()
         try:
             state = self._link.state()
         except (LinkLost, StaleState):
@@ -1669,15 +2007,27 @@ class RobotLinkArm:
             facts["scout_opening"] = scout_opening
         self.last_jaw = facts
         self._note(MEASURED_JAW_BEGIN, facts)
+        times = getattr(self._check, "frame_times", None)
+        inputs = self._quoted(
+            FRAME_NEWEST, None if times is None else times.newest(), self._jaw_part
+        )
+        if inputs is not None:
+            facts["inputs"] = inputs.to_wire()
         began = time.monotonic()
         try:
-            result = self._link.gripper(opening, effort, mode, timeout_s, scout_opening)
+            result = self._link.gripper(
+                opening, effort, mode, timeout_s, scout_opening, *_given(inputs)
+            )
             facts["sent_to_result_s"] = time.monotonic() - began
             detail = result.detail if isinstance(result.detail, dict) else {}
             facts["status"] = result.status
             facts["outcome"] = detail.get("outcome")
             facts["result_opening"] = detail.get("opening")
+            if isinstance(detail.get("inputs"), dict):
+                facts["input_ages"] = detail["inputs"]
             self._await_later_states()
+            if self._readings is not None:
+                self._await_later_jaws()
             return result
         except LinkLost as error:
             self._latched = True
@@ -1895,11 +2245,12 @@ def arm_factory(
     settings: ArmSettings | None = None,
     joint_feed: Any = None,
     measure: Measure | None = None,
+    readings: Any = None,
 ) -> Callable[..., Any]:
     """make_arm(cfg, kinematics=None) for APAI: RobotLinkArm for type robot_link.
 
     Any other type goes to APAI's own factory. The arms it built are in the
-    returned function's .made.
+    returned function's .made. readings is RobotLinkArm's.
     """
     made: list[Any] = []
 
@@ -1915,6 +2266,7 @@ def arm_factory(
             settings=settings,
             joint_feed=joint_feed,
             measure=measure,
+            readings=readings,
         )
         made.append(adapter)
         return adapter
@@ -1936,6 +2288,11 @@ def _is_number(value: Any) -> bool:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return False
     return math.isfinite(value)
+
+
+def _given(inputs: InputTimes | None) -> tuple[InputTimes, ...]:
+    """The one more argument of a send with inputs; none without them."""
+    return () if inputs is None else (inputs,)
 
 
 def _pose(

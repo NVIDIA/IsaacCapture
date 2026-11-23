@@ -53,5 +53,9 @@ unset APAI_ARM_HOLD_DIR
 # Nothing is written into APAI's checkout.
 export PYTHONDONTWRITEBYTECODE=1
 export PYTHONPATH="${here}/python:${AGENTIC_REMOTE_ISAAC_CAPTURE_PY}${PYTHONPATH:+:${PYTHONPATH}}"
+# The Thor terminal keeps the program's standard output and error: while a
+# session with the Teleop Session Server is entered or left
+# (--robot-state-server), Isaac Capture would point both at a file.
+export ISAACCAPTURE_NATIVE_CAPTURE="${ISAACCAPTURE_NATIVE_CAPTURE:-off}"
 
 exec "${python}" -m isaaccapture_examples.agentic_remote.robot_app "$@"

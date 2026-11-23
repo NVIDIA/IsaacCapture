@@ -210,6 +210,10 @@ class Move(Message):
     grasp_region: GraspRegion | None
     evidence_wall_s: float | None  # camera time of the grid the move was checked on
     expires_mono_s: float  # Thor monotonic clock
+    # What the action was computed on, and four times of it: the keys of
+    # protocol/input_times.py. Free-form, read softly, never checked here. None,
+    # also when the field is absent: not said.
+    inputs: Any = None
 
 
 @dataclass(frozen=True)
@@ -232,6 +236,10 @@ class Gripper(Message):
     # the driver's two-stage close; `opening` is its seat stage. None, also
     # when the field is absent: one close to `opening`.
     scout_opening: float | None = None
+    # What the action was computed on, and four times of it: the keys of
+    # protocol/input_times.py. Free-form, read softly, never checked here. None,
+    # also when the field is absent: not said.
+    inputs: Any = None
 
 
 @dataclass(frozen=True)
@@ -413,6 +421,10 @@ class Permit(Message):
     through_index: int
     evidence_wall_s: float  # camera time of the grid this part was checked on
     expires_mono_s: float  # Thor monotonic clock
+    # What the action was computed on, and four times of it: the keys of
+    # protocol/input_times.py. Free-form, read softly, never checked here. None,
+    # also when the field is absent: not said.
+    inputs: Any = None
 
 
 @dataclass(frozen=True)

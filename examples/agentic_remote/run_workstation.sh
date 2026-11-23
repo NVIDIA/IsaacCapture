@@ -46,6 +46,21 @@
 #                                    reach that address can see the camera
 #                                    pictures, the maps and the timings of the
 #                                    runs, without a token
+#   AGENTIC_REMOTE_TELEOP_LISTEN     the address of this machine that the robot
+#                                    reaches, HOST or HOST:PORT. With it the
+#                                    window has a sixth pane, server: Isaac
+#                                    Capture's Teleop Session Server for robot
+#                                    state (run_teleop_server.sh; its head
+#                                    says what the value may be). Without it
+#                                    no such pane is made
+#   AGENTIC_REMOTE_ROBOT_STATE_SOCKET  the reader socket: where that server
+#                                    serves robot state to programs on this
+#                                    machine. Without it, and with the pane
+#                                    server: robot_state.sock beside the robot
+#                                    link service's socket. Every pane's
+#                                    command carries the path
+#   AGENTIC_REMOTE_TELEOP_SERVER_ARGS  the server's own arguments, for the pane
+#                                    server (default: --no-headset)
 #
 # Exit code 2 and nothing started: an argument or a variable that cannot be used,
 # no tmux, or a session of this name that exists already.
@@ -76,7 +91,7 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     --print) print_only=1; shift ;;
-    --help | -h) sed -n '5,51p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --help | -h) sed -n '5,66p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *)
       known="--env FILE, --thor ADDRESS, --session NAME, --socket-wait SECONDS"
       refuse "unknown argument '$1' (${known}, --print)"
@@ -115,6 +130,39 @@ if [[ -n "${viewer_host}" && ! "${viewer_host}" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]
   refuse "AGENTIC_REMOTE_VIEWER_HOST must be ${plain}"
 fi
 
+# The service's local socket, as link_service/local.py finds it: socket_path of
+# the service's file, else the default path.
+socket=""
+while IFS= read -r line; do
+  if [[ "${line}" =~ ^socket_path:[[:space:]]*(.*)$ ]]; then
+    socket="${BASH_REMATCH[1]}"
+    break
+  fi
+done < "${here}/${service_config}"
+socket="${socket%%#*}"
+socket="${socket//[\"\'[:space:]]/}"
+if [[ -z "${socket}" ]]; then
+  if [[ -n "${XDG_RUNTIME_DIR:-}" ]]; then
+    socket="${XDG_RUNTIME_DIR}/agentic_remote/robot_link.sock"
+  else
+    socket="/tmp/agentic_remote-$(id -u)/robot_link.sock"
+  fi
+fi
+
+# The optional pane server. run_teleop_server.sh says whether its variables can
+# be used; the reader socket lies beside the service's socket unless it is named.
+listen="${AGENTIC_REMOTE_TELEOP_LISTEN:-}"
+reader_socket="${AGENTIC_REMOTE_ROBOT_STATE_SOCKET:-}"
+if [[ -n "${listen}" ]]; then
+  if [[ -z "${reader_socket}" ]]; then
+    reader_socket="$(dirname "${socket}")/robot_state.sock"
+  fi
+  if ! checked="$(AGENTIC_REMOTE_ROBOT_STATE_SOCKET="${reader_socket}" \
+    bash "${here}/run_teleop_server.sh" --check 2>&1)"; then
+    refuse "${checked#run_teleop_server.sh: }"
+  fi
+fi
+
 # One prefix for every window: a tmux server that runs already does not hand
 # this script's environment to a new window.
 prefix="env PYTHONDONTWRITEBYTECODE=1"
@@ -122,7 +170,19 @@ prefix+=" AGENTIC_REMOTE_CONSOLE_PYTHON=$(printf '%q' "${python}")"
 for name in "${names[@]}"; do
   prefix+=" ${name}=$(printf '%q' "${!name}")"
 done
+if [[ -n "${reader_socket}" ]]; then
+  prefix+=" AGENTIC_REMOTE_ROBOT_STATE_SOCKET=$(printf '%q' "${reader_socket}")"
+fi
 module_path="${here}/python:${AGENTIC_REMOTE_ISAAC_CAPTURE_PY}"
+
+server=""
+if [[ -n "${listen}" ]]; then
+  server="${prefix} AGENTIC_REMOTE_TELEOP_LISTEN=$(printf '%q' "${listen}")"
+  if [[ -n "${AGENTIC_REMOTE_TELEOP_SERVER_ARGS:-}" ]]; then
+    server+=" AGENTIC_REMOTE_TELEOP_SERVER_ARGS=$(printf '%q' "${AGENTIC_REMOTE_TELEOP_SERVER_ARGS}")"
+  fi
+  server+=" bash ./run_teleop_server.sh"
+fi
 
 service="${prefix} PYTHONPATH=$(printf '%q' "${module_path}") $(printf '%q' "${python}")"
 service+=" -m isaaccapture_examples.agentic_remote.link_service --config ${service_config}"
@@ -144,28 +204,12 @@ if [[ -n "${viewer_host}" ]]; then
   page="http://${shown}:8766/ (no token; open to everyone who can reach that address)"
 fi
 
-# The service's local socket, as link_service/local.py finds it: socket_path of
-# the service's file, else the default path.
-socket=""
-while IFS= read -r line; do
-  if [[ "${line}" =~ ^socket_path:[[:space:]]*(.*)$ ]]; then
-    socket="${BASH_REMATCH[1]}"
-    break
-  fi
-done < "${here}/${service_config}"
-socket="${socket%%#*}"
-socket="${socket//[\"\'[:space:]]/}"
-if [[ -z "${socket}" ]]; then
-  if [[ -n "${XDG_RUNTIME_DIR:-}" ]]; then
-    socket="${XDG_RUNTIME_DIR}/agentic_remote/robot_link.sock"
-  else
-    socket="/tmp/agentic_remote-$(id -u)/robot_link.sock"
-  fi
-fi
-
 if ((print_only)); then
   once="once the service takes a connection on ${socket}"
   echo "cd $(printf '%q' "${here}")"
+  if [[ -n "${server}" ]]; then
+    printf '%s\n' "# server" "${server}"
+  fi
   printf '%s\n' "# service" "${service}" "# console (${once})" "${console}" \
     "# camera receiver" "${camera}" "# viewer: ${page}" "${viewer}" \
     "# agent (when the robot connection is up)" "${agent}"
@@ -190,9 +234,9 @@ if tmux has-session -t "=${session}" 2> /dev/null; then
 fi
 
 # One window with five panes, all visible together, each with its name on its
-# border. tmux's tiled layout sets them in rows of two, in the order they are
-# made; the fifth pane fills the third row. A pane keeps its last lines when
-# its program ends. A click selects a pane.
+# border; six with the pane server. tmux's tiled layout sets them in rows of
+# two, in the order they are made; a fifth pane fills the third row. A pane
+# keeps its last lines when its program ends. A click selects a pane.
 pane() { # pane NAME: a new pane of that name; prints its id
   local id
   id="$(tmux split-window -t "${session}:0" -c "${here}" -P -F '#{pane_id}')"
@@ -209,8 +253,17 @@ tmux select-pane -t "${first}" -T console
 console_pane="${first}"
 agent_pane="$(pane agent)"
 service_pane="$(pane service)"
+panes="console, agent, service, camera, viewer"
+if [[ -n "${server}" ]]; then
+  # The optional pane, beside the service. Its program is started first.
+  server_pane="$(pane "server")"
+  panes="console, agent, service, server, camera, viewer"
+fi
 camera_pane="$(pane camera)"
 viewer_pane="$(pane viewer)"
+if [[ -n "${server}" ]]; then
+  tmux send-keys -t "${server_pane}" "${server}" Enter
+fi
 tmux send-keys -t "${service_pane}" "${service}" Enter
 tmux send-keys -t "${viewer_pane}" "${viewer}" Enter
 if [[ -n "${thor}" ]]; then
@@ -237,7 +290,7 @@ else
 fi
 tmux select-pane -t "${console_pane}"
 
-echo "run_workstation.sh: tmux session '${session}': panes console, agent, service, camera, viewer"
+echo "run_workstation.sh: tmux session '${session}': panes ${panes}"
 if ((!service_up)); then
   echo "  the robot link service took no connection on ${socket} within"
   echo "  ${socket_wait_s} s: look at the pane service. The console's command waits"

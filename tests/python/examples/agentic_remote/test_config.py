@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import re
 from collections.abc import Callable
 
 import numpy as np
@@ -18,6 +19,8 @@ from isaaccapture_examples.agentic_remote.robot_app.config import (
     JAW_RELEASE_STEPS,
     JAW_RELEASES,
     MIN_ASSISTANCE_S,
+    MIN_RETRY_S,
+    MIN_STALE_S,
     ConfigError,
     ExecutorConfig,
     GraspConfig,
@@ -29,6 +32,7 @@ from isaaccapture_examples.agentic_remote.robot_app.config import (
     PermitsConfig,
     RestConfig,
     RobotAppConfig,
+    RobotStateConfig,
     StateConfig,
     WaitsConfig,
     load_config,
@@ -1414,3 +1418,167 @@ def test_repeated_nested_key_is_rejected(tmp_path):
 def test_missing_file_raises_file_not_found(tmp_path):
     with pytest.raises(FileNotFoundError):
         load_config(tmp_path / "absent.yaml")
+
+
+# The block robot_state: robot state for Isaac Capture's Teleop Session Server,
+# the workstation program that serves it to programs on that machine.
+
+
+def test_robot_state_defaults():
+    assert RobotStateConfig() == RobotStateConfig(
+        server="",
+        publish_period_s=0.05,
+        connect_timeout_s=2.0,
+        retry_s=1.0,
+        stale_arm_s=0.5,
+        stale_jaws_s=1.0,
+        stale_joint_reads_s=0.5,
+    )
+    # No server: nothing is sent. The shipped file and the defaults say so.
+    assert RobotAppConfig.default().robot_state == RobotStateConfig()
+    assert load_config(CONFIG_YAML).robot_state.server == ""
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "robot_app.yaml",
+        "robot_app_rebot.yaml",
+        "robot_app_demo2.yaml",
+        "robot_app_human_check.yaml",
+        "robot_app_mock.yaml",
+    ],
+)
+def test_every_robot_file_names_the_robot_state_block_with_no_server(name):
+    path = CONFIG_YAML.with_name(name)
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    fields = {field.name for field in dataclasses.fields(RobotStateConfig)}
+    assert set(data["robot_state"]) == fields
+    assert data["robot_state"]["server"] == ""
+    assert load_config(path).robot_state == RobotStateConfig()
+
+
+def test_a_file_without_the_robot_state_block_gets_the_defaults(tmp_path):
+    loaded = _load_changed(tmp_path, _drop("robot_state"))
+    assert loaded.robot_state == RobotStateConfig()
+    assert loaded == RobotAppConfig.default()
+
+
+@pytest.mark.parametrize(
+    ("value", "kept"),
+    [
+        ("192.0.2.1:47600", "192.0.2.1:47600"),
+        ("workstation.example:1", "workstation.example:1"),
+        ("ws-1:65535", "ws-1:65535"),
+        ("192.0.2.1:047600", "192.0.2.1:47600"),
+    ],
+)
+def test_a_robot_state_server_that_is_host_port_is_loaded(tmp_path, value, kept):
+    loaded = _load_changed(tmp_path, _put("robot_state.server", value))
+    assert loaded.robot_state.server == kept
+    assert RobotStateConfig(server=value).server == kept
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "192.0.2.1",
+        ":47600",
+        "192.0.2.1:",
+        "192.0.2.1:0",
+        "192.0.2.1:65536",
+        "192.0.2.1:port",
+        "192.0.2.1:-1",
+        " 192.0.2.1:47600",
+        "192.0.2.1:47600 ",
+        "tcp://192.0.2.1",
+    ],
+)
+def test_a_robot_state_server_that_is_not_host_port_is_refused(tmp_path, value):
+    told = re.escape(f"robot_state.server {value!r} is not HOST:PORT")
+    with pytest.raises(ConfigError, match=told):
+        _load_changed(tmp_path, _put("robot_state.server", value))
+    with pytest.raises(ConfigError, match=told):
+        RobotStateConfig(server=value)
+
+
+@pytest.mark.parametrize("value", [None, 47600, True, ["192.0.2.1:47600"]])
+def test_a_robot_state_server_that_is_no_text_is_refused(tmp_path, value):
+    told = r"robot_state\.server must be a string, empty for none, got "
+    with pytest.raises(ConfigError, match=told):
+        _load_changed(tmp_path, _put("robot_state.server", value))
+
+
+@pytest.mark.parametrize("key", ["stale_arm_s", "stale_jaws_s", "stale_joint_reads_s"])
+def test_a_stale_limit_below_zero_is_refused(tmp_path, key):
+    told = rf"robot_state\.{key} must not be negative, got -0\.1"
+    with pytest.raises(ConfigError, match=told):
+        _load_changed(tmp_path, _put(f"robot_state.{key}", -0.1))
+    with pytest.raises(ConfigError, match=told):
+        RobotStateConfig(**{key: -0.1})
+    # 0 is taken: it switches the limit off, a reading of that series never goes stale.
+    loaded = _load_changed(tmp_path, _put(f"robot_state.{key}", 0))
+    assert getattr(loaded.robot_state, key) == 0.0
+
+
+@pytest.mark.parametrize("key", ["stale_arm_s", "stale_jaws_s", "stale_joint_reads_s"])
+@pytest.mark.parametrize("share", [0.4, 0.999])
+def test_a_stale_limit_above_zero_and_under_a_nanosecond_is_refused(
+    tmp_path, key, share
+):
+    # Isaac Capture keeps the limit in whole nanoseconds and would take it as 0.
+    value = MIN_STALE_S * share
+    told = re.escape(
+        f"robot_state.{key} must be 0 or at least {MIN_STALE_S:g}, got {value!r}"
+    )
+    with pytest.raises(ConfigError, match=told):
+        _load_changed(tmp_path, _put(f"robot_state.{key}", value))
+    with pytest.raises(ConfigError, match=told):
+        RobotStateConfig(**{key: value})
+    loaded = _load_changed(tmp_path, _put(f"robot_state.{key}", MIN_STALE_S))
+    assert getattr(loaded.robot_state, key) == MIN_STALE_S
+
+
+@pytest.mark.parametrize("key", ["publish_period_s", "connect_timeout_s"])
+@pytest.mark.parametrize("value", [0, -1.0])
+def test_a_robot_state_time_that_is_not_above_zero_is_refused(tmp_path, key, value):
+    told = rf"robot_state\.{key} must be above 0, got "
+    with pytest.raises(ConfigError, match=told):
+        _load_changed(tmp_path, _put(f"robot_state.{key}", value))
+
+
+def test_the_robot_state_retry_has_the_robot_connections_floor(tmp_path):
+    told = rf"robot_state\.retry_s must be at least {MIN_RETRY_S:g}, got "
+    with pytest.raises(ConfigError, match=told):
+        _load_changed(tmp_path, _put("robot_state.retry_s", MIN_RETRY_S / 2))
+    loaded = _load_changed(tmp_path, _put("robot_state.retry_s", MIN_RETRY_S))
+    assert loaded.robot_state.retry_s == MIN_RETRY_S
+
+
+def test_every_robot_state_setting_has_a_rejected_value(tmp_path):
+    for field in dataclasses.fields(RobotStateConfig):
+        with pytest.raises(ConfigError, match=rf"robot_state\.{field.name} "):
+            _load_changed(tmp_path, _put(f"robot_state.{field.name}", "wrong"))
+    with pytest.raises(ConfigError, match=r"robot_state has unknown key\(s\) port"):
+        _load_changed(tmp_path, _put("robot_state.port", 47600))
+    with pytest.raises(ConfigError, match=r"robot_state must be a mapping"):
+        _load_changed(tmp_path, _put("robot_state", "192.0.2.1:47600"))
+
+
+def test_the_readme_gives_the_robot_state_keys_with_the_shipped_values():
+    from isaaccapture_examples.agentic_remote.robot_app import robot_state
+
+    readme = (CONFIG_YAML.parents[1] / "README.md").read_text(encoding="utf-8")
+    section = readme.split("\n### Robot state through Isaac Capture\n")[1]
+    section = section.split("\n### ")[0]
+    shipped = load_config(CONFIG_YAML).robot_state
+    for field in dataclasses.fields(RobotStateConfig):
+        value = getattr(shipped, field.name)
+        shown = "empty" if value == "" else f"`{value!r}`"
+        assert f"\n| `{field.name}` | {shown} | " in section, field.name
+    # The numbers of the text that are no settings.
+    text = " ".join(section.split())
+    assert f"Never below {MIN_RETRY_S:g}." in text
+    assert f"the wait doubles, up to {robot_state._RETRY_MAX_S:g} s" in text
+    assert f"It waits at most {robot_state._JOIN_S:g} s for it" in text
+    assert f"named `{robot_state.THREAD_NAME}`" in text

@@ -54,7 +54,7 @@ _AS_SENT = (
     "trace_step",
 )
 # What it hands over of the move's end.
-_ENDING = ("status", "sent", "reason", "outcome", "sent_seen", "error")
+_ENDING = ("status", "sent", "reason", "outcome", "sent_seen", "error", "input_ages")
 
 
 def _floats(row: Any) -> list[float]:
@@ -82,6 +82,12 @@ def _region(region: Any) -> dict[str, Any] | None:
     }
 
 
+def _inputs(inputs: Any) -> dict[str, Any] | None:
+    """What the MOVE named as its inputs (protocol/input_times.py); None: nothing."""
+    to_wire = getattr(inputs, "to_wire", None)
+    return to_wire() if callable(to_wire) else None
+
+
 def _head(facts: dict[str, Any]) -> dict[str, Any]:
     """What a line and an event say of a MOVE apart from its setpoints."""
     problem = facts.get("not_sent")
@@ -93,6 +99,7 @@ def _head(facts: dict[str, Any]) -> dict[str, Any]:
     }
     head.update({name: facts.get(name) for name in _AS_SENT})
     head["grasp_region"] = _region(facts.get("grasp_region"))
+    head["inputs"] = _inputs(facts.get("inputs"))
     head["count"] = len(_points(facts))
     head["start_q"] = _floats(facts.get("start_q"))
     return head

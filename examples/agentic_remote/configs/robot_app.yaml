@@ -158,6 +158,23 @@ connection:
 jaws:
   allow_reference: false
 
+# Robot state for Isaac Capture's Teleop Session Server: a workstation program that
+# takes it from the robot app and serves it to programs on the workstation. server
+# is that server's HOST:PORT; empty: no robot state is sent and the other keys are
+# not used. --robot-state-server HOST:PORT on the command line replaces it. An
+# address counts with --connect only, and never together with --human-socket.
+robot_state:
+  server: ""
+  publish_period_s: 0.05  # one set of readings is handed over this often
+  connect_timeout_s: 2.0  # the longest one attempt to enter a session takes
+  retry_s: 1.0  # from a failed attempt, or a lost session, to the next; never below 0.2
+  # Without a newer record for this long a reader gets no fresh reading: of the
+  # arm's joints, of the jaws, of the single joint reads. 0 switches the limit off:
+  # the reading of that series never goes stale. Above 0 never below 1e-9.
+  stale_arm_s: 0.5
+  stale_jaws_s: 1.0
+  stale_joint_reads_s: 0.5
+
 # The name of the camera calibration in use; the workstation gets it in WELCOME and
 # compares it with its own. "" names none.
 camera_calibration_id: ""

@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     import types
 
     from ..protocol.messages import RobotState
+    from ..readings.model import Readings
 
 _log = logging.getLogger("isaaccapture.examples.agentic_remote.self_mask")
 
@@ -41,6 +42,8 @@ EXPERIMENT_DIR_ENV = "AGENTIC_REMOTE_EXPERIMENT_DIR"
 LINK_STEREO = "link_stereo"
 # What a pose from JointFeed says of itself in mask_alignment["source"].
 ALIGNMENT_SOURCE = "ROBOT_STATE samples at the capture time"
+# The same of a JointFeed that was given readings of Isaac Capture's robot state.
+READINGS_SOURCE = "robot state joint reads at the capture time"
 
 # The camera frame APAI is masking or integrating right now, on this thread.
 FRAME: ContextVar[Any] = ContextVar("agentic_remote_mask_frame", default=None)
@@ -105,7 +108,8 @@ class JointFeed:
 
     on_state() is an AgentLink state listener and runs on the link's receive
     thread; pose_at() may be called from any thread. Without the experiment
-    folder nothing is kept and pose_at() refuses.
+    folder nothing is kept and pose_at() refuses. on_readings() takes the
+    joint reads of Isaac Capture's robot state in place of ROBOT_STATE's.
     """
 
     def __init__(self, n_joints: int, *, history: Any = None) -> None:
@@ -124,6 +128,8 @@ class JointFeed:
         self._session: str | None = None
         self._last = [-math.inf] * self._n_joints  # t_end of the last sample added
         self.states = 0  # ROBOT_STATEs taken
+        self.readings = 0  # Readings of Isaac Capture's robot state taken
+        self._source = ALIGNMENT_SOURCE  # what a pose says its samples are
         self.added = 0  # samples added to the history
         self.skipped = 0  # valid samples the history refused
 
@@ -146,6 +152,42 @@ class JointFeed:
                     (*state.recent, *state.joints), key=lambda sample: sample.t_end
                 )
                 for sample in samples:
+                    joint = sample.joint
+                    if (
+                        not sample.valid
+                        or not 0 <= joint < self._n_joints
+                        or not sample.t_end > self._last[joint]
+                    ):
+                        continue
+                    try:
+                        history.add(
+                            [joint], [sample.value], sample.t_start, sample.t_end
+                        )
+                    except ValueError:
+                        self.skipped += 1
+                        continue
+                    self._last[joint] = sample.t_end
+                    self.added += 1
+            self._cond.notify_all()
+
+    def on_readings(self, readings: Readings) -> None:
+        """Add the joint reads of Isaac Capture's robot state, as on_state() does.
+
+        A listener of a readings source (readings/library.py); it runs on the
+        source's thread. The session is the readings' own.
+        """
+        history = self._history
+        window = readings.window
+        with self._cond:
+            self.readings += 1
+            self._source = READINGS_SOURCE
+            if history is not None:
+                if readings.session_id != self._session:
+                    if self._session is not None:
+                        self._forget(history)
+                    self._session = readings.session_id
+                reads = () if window is None else window.reads
+                for sample in sorted(reads, key=lambda sample: sample.t_end):
                     joint = sample.joint
                     if (
                         not sample.valid
@@ -207,7 +249,7 @@ class JointFeed:
         state.gripper_valid = False
         earlier = getattr(state, "mask_alignment", None) or {}
         state.mask_alignment = {
-            "source": ALIGNMENT_SOURCE,
+            "source": self._source,
             "capture_thor_mono_s": stamp,
             "clock": "the Thor's monotonic clock",
             "joints": earlier.get("joints"),

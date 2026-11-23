@@ -20,8 +20,12 @@ import yaml
 # The assistance wait is never shorter than this; see section 10 of
 # docs/design/claude_agentic_remote_execution.md.
 MIN_ASSISTANCE_S = 90.0
-# The robot connection is never dialed more often than once in this many s.
+# Neither the robot connection nor a robot state session is tried again sooner
+# than this many s after the last attempt.
 MIN_RETRY_S = 0.2
+# Isaac Capture keeps a stale limit in whole ns and reads 0 as no limit, so a
+# stale limit of robot state above 0 is at least this many s.
+MIN_STALE_S = 1e-9
 
 _LIMIT_SET_NAMES = ("agent", "human", "recovery")
 
@@ -642,6 +646,65 @@ class JawsConfig:
         _normalise(self, "jaws", allow_reference=_flag)
 
 
+def _server_or_empty(where: str, value: object) -> str:
+    """ "" or HOST:PORT with a port from 1 to 65535."""
+    if not isinstance(value, str):
+        raise ConfigError(f"{where} must be a string, empty for none, got {value!r}")
+    if not value:
+        return value
+    host, _, port = value.rpartition(":")
+    usable = host and value == value.strip() and port.isascii() and port.isdigit()
+    if not usable or not 1 <= int(port) <= 65535:
+        raise ConfigError(f"{where} {value!r} is not HOST:PORT")
+    return f"{host}:{int(port)}"
+
+
+def _stale_limit(where: str, value: object) -> float:
+    """0, which switches the limit off, or at least MIN_STALE_S."""
+    number = _not_negative(where, value)
+    if 0.0 < number < MIN_STALE_S:
+        raise ConfigError(
+            f"{where} must be 0 or at least {MIN_STALE_S:g}, got {number!r}"
+        )
+    return number
+
+
+@dataclass(frozen=True, kw_only=True)
+class RobotStateConfig:
+    """Robot state sent to Isaac Capture's Teleop Session Server."""
+
+    # HOST:PORT of the Teleop Session Server; "": no robot state is sent.
+    server: str = ""
+    publish_period_s: float = 0.05  # one set of readings is handed over this often
+    connect_timeout_s: float = 2.0  # the longest one attempt to enter a session takes
+    # From a failed attempt, or a lost session, to the next attempt.
+    retry_s: float = 1.0
+    # Without a newer record for this long a reader gets no fresh reading of the
+    # series: the arm's joints, the jaws, the single joint reads. 0 switches the
+    # limit off: the reading of that series never goes stale.
+    stale_arm_s: float = 0.5
+    stale_jaws_s: float = 1.0
+    stale_joint_reads_s: float = 0.5
+
+    def __post_init__(self) -> None:
+        _normalise(
+            self,
+            "robot_state",
+            server=_server_or_empty,
+            publish_period_s=_positive,
+            connect_timeout_s=_positive,
+            retry_s=_real,
+            stale_arm_s=_stale_limit,
+            stale_jaws_s=_stale_limit,
+            stale_joint_reads_s=_stale_limit,
+        )
+        if self.retry_s < MIN_RETRY_S:
+            raise ConfigError(
+                f"robot_state.retry_s must be at least {MIN_RETRY_S:g}, "
+                f"got {self.retry_s!r}"
+            )
+
+
 @dataclass(frozen=True, kw_only=True)
 class RobotAppConfig:
     robot_id: str
@@ -659,6 +722,7 @@ class RobotAppConfig:
     human: HumanConfig = field(default_factory=HumanConfig)
     connection: ConnectionConfig = field(default_factory=ConnectionConfig)
     jaws: JawsConfig = field(default_factory=JawsConfig)
+    robot_state: RobotStateConfig = field(default_factory=RobotStateConfig)
     # The name of the camera calibration in use, sent in WELCOME; "" for none.
     camera_calibration_id: str = ""
 
@@ -681,6 +745,7 @@ class RobotAppConfig:
             human=_instance(HumanConfig),
             connection=_instance(ConnectionConfig),
             jaws=_instance(JawsConfig),
+            robot_state=_instance(RobotStateConfig),
             camera_calibration_id=_name_or_empty,
         )
         # Each block has already checked that its own lists agree in length.
@@ -855,6 +920,7 @@ _BLOCKS: dict[str, type] = {
     "human": HumanConfig,
     "connection": ConnectionConfig,
     "jaws": JawsConfig,
+    "robot_state": RobotStateConfig,
 }
 
 
