@@ -20,6 +20,10 @@ dev = [
     # render/panel_image.py draws the headset panel's picture.
     "pillow>=10.1",
 ]
+# test_headset_panel_gpu.py skips without it.
+gpu = [
+    "cupy-cuda12x",
+]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

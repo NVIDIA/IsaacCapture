@@ -18,6 +18,15 @@ from isaaccapture.teleop_session_manager import TeleopSession, TeleopSessionConf
 
 from . import cli
 from .inputs.plugins import MissingPluginError
+from .render.headset_panel import (
+    HeadsetPanel,
+    HeadsetUnavailable,
+    PanelConfig,
+    PanelError,
+    cupy_upload,
+    load_viz,
+)
+from .render.panel_image import PANEL_SIZE
 from .render.viser_view import ViserView
 from .session import build_config, replay_frame_count
 from .status import StatusLine
@@ -48,6 +57,9 @@ class Runtime:
         CloudXRLauncher.launch_context
     )
     viser_server: Callable[[str, int], Any] = _viser_server
+    # --headset only: isaaccapture.viz, and the copy of a host array to the GPU.
+    viz: Callable[[], Any] = load_viz
+    gpu_upload: Callable[[], Callable[[Any], Any]] = cupy_upload
     clock: Callable[[], float] = time.monotonic
     sleep: Callable[[float], None] = time.sleep
 
@@ -104,8 +116,9 @@ def run(
     limits: Limits,
     pacer: Pacer,
     clock: Callable[[], float],
+    panel: HeadsetPanel | None = None,
 ) -> tuple[int, str]:
-    """Step sessions into the view and the renderer. Returns (frames, exit reason)."""
+    """Step sessions into the view and the renderers. Returns (frames, exit reason)."""
     frames = 0
     started: float | None = None
     try:
@@ -122,14 +135,34 @@ def run(
                         dt = pacer.wait()
                         frame = view.step(session.step(), dt)
                         renderer.update(frame.scene)
+                        if panel is not None:
+                            panel.show(frame.scene)
                         frames += 1
                         played += 1
                         status.frame(frames, clock() - started, frame.status)
+                        if panel is not None and panel.should_close():
+                            return frames, "headset_closed"
                 reason = limits.reached(frames, clock() - started)
                 if reason is not None or not limits.loop:
                     return frames, reason or "eof"
     except KeyboardInterrupt:
         return frames, "interrupt"
+
+
+def _headset_panel(args: argparse.Namespace, runtime: Runtime) -> HeadsetPanel:
+    """The panel ``--headset`` asks for, or a usage error naming what is missing."""
+    try:
+        viz, upload = runtime.viz(), runtime.gpu_upload()
+    except HeadsetUnavailable as error:
+        cli.usage_error(str(error))
+    config = PanelConfig(
+        head_locked=args.panel_anchor == "head",
+        distance=args.panel_distance,
+        width=args.panel_width,
+        xr_wait=args.xr_wait,
+        size=PANEL_SIZE,
+    )
+    return HeadsetPanel(config, viz=viz, upload=upload, sleep=runtime.sleep)
 
 
 def main(argv: list[str], runtime: Runtime | None = None) -> int:
@@ -146,7 +179,13 @@ def main(argv: list[str], runtime: Runtime | None = None) -> int:
         cli.usage_error(f"--replay: {error}")
     if args.record is not None:
         args.record.parent.mkdir(parents=True, exist_ok=True)
-    config = build_config(view, record=args.record, replay=args.replay)
+    panel = _headset_panel(args, runtime) if args.headset else None
+    config = build_config(
+        view,
+        record=args.record,
+        replay=args.replay,
+        oxr_session_factory=panel.session_factory if panel else None,
+    )
     status = StatusLine(args.status, sys.stdout, args.status_every)
 
     @contextlib.contextmanager
@@ -155,6 +194,10 @@ def main(argv: list[str], runtime: Runtime | None = None) -> int:
             if live:
                 stack.enter_context(runtime.cloudxr(args))
                 logger.info("waiting for the headset to connect (Ctrl+C to stop)")
+            if panel is not None:
+                # TeleopSession borrows the panel's XR session, so the panel
+                # closes after it, and before CloudXR stops.
+                stack.callback(panel.destroy)
             yield stack.enter_context(runtime.session(config))
 
     server = runtime.viser_server(args.host, args.port)
@@ -165,7 +208,7 @@ def main(argv: list[str], runtime: Runtime | None = None) -> int:
             view=view.name,
             input=view.input_name if live else None,
             mode="live" if live else "replay",
-            headset=False,
+            headset=args.headset,
             viser_port=args.port,
         )
         frames, reason = run(
@@ -179,9 +222,14 @@ def main(argv: list[str], runtime: Runtime | None = None) -> int:
                 session_frames=session_frames,
                 loop=args.loop,
             ),
-            Pacer(args.fps, runtime.clock, runtime.sleep),
+            # The panel waits for the headset's next frame, which paces the loop.
+            Pacer(0.0 if panel else args.fps, runtime.clock, runtime.sleep),
             runtime.clock,
+            panel,
         )
+    except PanelError as error:
+        print(f"teleop_viz: {error}", file=sys.stderr)
+        return 1
     finally:
         server.stop()
     status.exit(frames, reason)

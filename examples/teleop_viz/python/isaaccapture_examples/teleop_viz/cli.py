@@ -20,6 +20,7 @@ _DESCRIPTION = """\
 Show an Isaac Capture input device live: in a browser, at the URL viser prints.
 
 Pick what to look at with --view and which device feeds it with --input.
+--headset also shows the view on a panel in the XR headset.
 --record FILE also writes the session to an MCAP file, and --replay FILE shows
 such a file again with no headset, CloudXR or device plugin.
 Press Ctrl+C to stop.
@@ -55,6 +56,48 @@ def _inputs_help() -> str:
             f"  {spec.name:<10} {spec.summary}" for spec in module.INPUTS.values()
         ]
     return "\n".join(lines)
+
+
+def _add_headset_arguments(parser: argparse.ArgumentParser) -> None:
+    group = parser.add_argument_group("headset panel")
+    group.add_argument(
+        "--headset",
+        action="store_true",
+        help="also show the view on a panel in the XR headset (live only)",
+    )
+    group.add_argument(
+        "--panel-anchor",
+        choices=("head", "world"),
+        default="head",
+        help=(
+            "head: the panel stays in front of the head. world: it stays where "
+            "the head first faced (default: head)"
+        ),
+    )
+    group.add_argument(
+        "--panel-distance",
+        type=_positive_float,
+        default=0.9,
+        metavar="M",
+        help="metres from the head to the panel (default: 0.9)",
+    )
+    group.add_argument(
+        "--panel-width",
+        type=_positive_float,
+        default=0.6,
+        metavar="M",
+        help="width of the panel in metres (default: 0.6)",
+    )
+    group.add_argument(
+        "--xr-wait",
+        type=int,
+        default=60,
+        metavar="S",
+        help=(
+            "seconds to wait for the headset to connect; 0 does not wait and a "
+            "negative value waits until Ctrl+C (default: 60)"
+        ),
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -132,6 +175,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--port", type=int, default=8080, help="viser port (default: 8080)"
     )
+    _add_headset_arguments(parser)
     for module in VIEWS.values():
         module.add_arguments(parser)
     CloudXRLauncher.add_launcher_arguments(parser)
@@ -149,6 +193,8 @@ def parse(argv: list[str]) -> argparse.Namespace:
     args = parser.parse_args(argv[1:])
     if args.loop and args.replay is None:
         parser.error("--loop needs --replay")
+    if args.headset and args.replay is not None:
+        parser.error("--headset shows a live session; --replay is desktop only")
     if args.replay is not None and not args.replay.is_file():
         parser.error(f"--replay {args.replay}: no such file")
     inputs = VIEWS[args.view].INPUTS
