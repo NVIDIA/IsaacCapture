@@ -51,14 +51,6 @@ def started(viz: FakeViz, **options) -> HeadsetPanel:
     return panel
 
 
-def shown(viz: FakeViz, **options) -> HeadsetPanel:
-    """A started panel whose headset has shown a frame: it follows the head from here."""
-    panel = started(viz, **options)
-    panel.present(picture())
-    viz.layer.submitted.clear()
-    return panel
-
-
 def placements(viz: FakeViz) -> list[tuple]:
     """(position, orientation) the panel had on each submitted frame."""
     return [
@@ -127,25 +119,10 @@ def test_panel_waits_straight_ahead_of_the_origin_until_a_head_pose_exists():
     assert frame.placement.size_meters == pytest.approx((0.8, 0.8 * 240 / 320))
 
 
-def test_panel_ignores_the_head_pose_until_the_headset_shows_a_frame():
-    # With nobody wearing the headset the runtime reports a placeholder pose.
-    viz = FakeViz(
-        should_render=[False, False, True], head_poses=[((2.0, 1.5, 0.0), IDENTITY)]
-    )
-    panel = started(viz, head_locked=False, distance=1.0)
-
-    for _ in range(4):
-        panel.present(picture())
-
-    positions = [position for position, _ in placements(viz)]
-    assert positions[:3] == [(0.0, 0.0, -1.0)] * 3
-    assert positions[3] == pytest.approx((2.0, 1.5, -1.0))
-
-
 def test_head_locked_panel_stays_ahead_of_the_head_every_frame():
     poses = [((1.0, 1.5, 2.0), IDENTITY), ((1.0, 1.5, 2.0), FACING_LEFT)]
     viz = FakeViz(head_poses=poses)
-    panel = shown(viz, distance=0.9)
+    panel = started(viz, distance=0.9)
 
     panel.present(picture())
     panel.present(picture())
@@ -159,7 +136,7 @@ def test_head_locked_panel_stays_ahead_of_the_head_every_frame():
 
 def test_head_locked_panel_tilts_with_the_head():
     viz = FakeViz(head_poses=[((0.0, 1.6, 0.0), LOOKING_DOWN_45)])
-    panel = shown(viz, distance=1.0)
+    panel = started(viz, distance=1.0)
 
     panel.present(picture())
 
@@ -168,24 +145,33 @@ def test_head_locked_panel_tilts_with_the_head():
     assert orientation == pytest.approx(LOOKING_DOWN_45)
 
 
-def test_world_panel_is_placed_once_upright_and_then_left_alone():
-    poses = [((0.0, 1.6, 0.0), LOOKING_DOWN_45), ((5.0, 1.0, 5.0), FACING_LEFT)]
+def test_world_panel_settles_once_the_head_is_seen_to_move():
+    # With no headset connected the runtime repeats one placeholder pose.
+    placeholder = ((0.0, 0.0, 0.0), IDENTITY)
+    poses = [
+        placeholder,
+        placeholder,
+        ((0.0, 1.6, 0.0), LOOKING_DOWN_45),
+        ((5.0, 1.0, 5.0), FACING_LEFT),
+    ]
     viz = FakeViz(head_poses=poses)
-    panel = shown(viz, head_locked=False, distance=1.0)
+    panel = started(viz, head_locked=False, distance=1.0)
 
-    panel.present(picture())
-    panel.present(picture())
+    for _ in poses:
+        panel.present(picture())
 
-    first, second = placements(viz)
+    waiting, still_waiting, settled, later = placements(viz)
+    assert waiting[0] == pytest.approx((0.0, 0.0, -1.0))
+    assert still_waiting == waiting
     # Level with the head and upright, though the head looked down.
-    assert first[0] == pytest.approx((0.0, 1.6, -1.0))
-    assert first[1] == pytest.approx(IDENTITY)
-    assert second == first
+    assert settled[0] == pytest.approx((0.0, 1.6, -1.0))
+    assert settled[1] == pytest.approx(IDENTITY)
+    assert later == settled
 
 
 def test_world_panel_faces_the_way_the_head_first_faced():
     viz = FakeViz(head_poses=[((0.0, 1.6, 0.0), FACING_LEFT)])
-    panel = shown(viz, head_locked=False, distance=1.0)
+    panel = started(viz, head_locked=False, distance=1.0)
 
     panel.present(picture())
 
@@ -197,7 +183,7 @@ def test_world_panel_faces_the_way_the_head_first_faced():
 def test_world_panel_waits_for_a_gaze_that_has_a_heading():
     poses = [((0.0, 1.6, 0.0), LOOKING_STRAIGHT_DOWN), ((0.0, 1.6, 0.0), IDENTITY)]
     viz = FakeViz(head_poses=poses)
-    panel = shown(viz, head_locked=False, distance=1.0)
+    panel = started(viz, head_locked=False, distance=1.0)
 
     panel.present(picture())
     panel.present(picture())

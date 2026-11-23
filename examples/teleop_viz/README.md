@@ -279,14 +279,14 @@ has no effect.
 
 | Flag | Effect |
 | --- | --- |
-| `--panel-anchor head\|world` | `head` keeps the panel in front of the head. `world` leaves it where the head first faced. Default `head` |
+| `--panel-anchor head\|world` | `head` keeps the panel in front of the head. `world` leaves it in front of where the head was when it first moved. Default `head` |
 | `--panel-distance M` | Metres from the head to the panel, 0.9 by default |
 | `--panel-width M` | Width of the panel in metres, 0.6 by default |
 | `--xr-wait S` | Seconds to wait for the headset to connect, 60 by default. 0 does not wait and a negative value waits until Ctrl+C |
 
-The panel starts straight ahead of the origin and takes its place from the
-head once the headset shows a frame. Before that the runtime reports a
-placeholder head pose, which the panel ignores.
+With no headset connected the runtime reports one fixed head pose. A `world`
+panel waits for a head pose that moved before it settles, so it ends up in
+front of the person and not in front of that placeholder.
 
 On an Ubuntu x86_64 workstation with two RTX 6000 Ada cards, drawing the
 panel picture of a two-hand scene took 0.76 ms median and 0.86 ms at the 95th

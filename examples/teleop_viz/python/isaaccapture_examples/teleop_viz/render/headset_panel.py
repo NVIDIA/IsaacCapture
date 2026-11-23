@@ -129,7 +129,7 @@ class HeadsetPanel:
         self._camera = FollowCamera(config.size)
         self._layer: Any = None
         self._placed = False
-        self._shown = False  # the last frame reached the headset's display
+        self._first_head: Any = None
         self.session: Any = None
 
     def start(self, required_extensions: Sequence[str] = ()) -> None:
@@ -193,7 +193,6 @@ class HeadsetPanel:
         except Exception as error:
             logger.warning("the headset panel failed, stopping the run: %s", error)
             raise PanelError(f"the headset panel failed: {error}") from error
-        self._shown = frame.should_render
         if not frame.should_render:
             # A session that is not running yet returns at once, with no frame
             # to wait for.
@@ -209,18 +208,23 @@ class HeadsetPanel:
             session.destroy()
 
     def _follow_head(self) -> None:
-        # Until the headset shows frames, the runtime's head pose is a
-        # placeholder at a fixed spot, and a panel placed there once would stay.
-        if not self._shown or (self._placed and not self._config.head_locked):
+        if self._placed and not self._config.head_locked:
             return
         head = self.session.head_pose_now()
         if head is None:
             return
         place = head_locked_pose if self._config.head_locked else level_pose
         pose = place(head.position, head.orientation, self._config.distance)
-        if pose is not None:
-            self._layer.set_placement(self._placement(pose))
-            self._placed = True
+        if pose is None:
+            return
+        self._layer.set_placement(self._placement(pose))
+        # With no headset connected the runtime reports one fixed pose. A panel
+        # that stays in the room waits for a pose that moved, so it ends up in
+        # front of the person and not in front of that placeholder.
+        seen = (tuple(head.position), tuple(head.orientation))
+        if self._first_head is None:
+            self._first_head = seen
+        self._placed = self._config.head_locked or seen != self._first_head
 
     def _placement(self, pose: Pose) -> Any:
         width, height = self._config.size
