@@ -7,7 +7,7 @@ Every value in a recording is a function of the frame number, so a test knows
 what each replayed frame must show. Also a script, for a recording to replay by
 hand:
 
-    python fixtures.py hand OUT.mcap [--frames N]
+    python fixtures.py {hand,gripper} OUT.mcap [--frames N]
 """
 
 import argparse
@@ -95,6 +95,31 @@ def controller(side: str, frame: int) -> tuple[np.ndarray, np.ndarray, float]:
     return grip, grip + np.float32([0.0, 0.0, -0.05]), (frame % CYCLE) / CYCLE
 
 
+# The gripper recording's SE3 tracker: its collection, the frames of each cycle
+# where it streams with tracking lost, and those where it sends nothing.
+SE3_COLLECTION = "se3_tracker"
+SE3_LOST = range(10, 15)
+SE3_SILENT = range(25, 30)
+
+
+def grip_orientation(frame: int) -> np.ndarray:
+    """Grip orientation (xyzw) in the gripper recording: swinging about +Y."""
+    yaw = math.radians(60) * math.sin(2 * math.pi * frame / CYCLE)
+    return np.float32([0.0, math.sin(yaw / 2), 0.0, math.cos(yaw / 2)])
+
+
+def se3_tracker(frame: int) -> tuple[np.ndarray, np.ndarray, bool] | None:
+    """Position, orientation (xyzw) and validity of the SE3 tracker; None: no sample."""
+    phase = frame % CYCLE
+    if phase in SE3_SILENT:
+        return None
+    turn = 2 * math.pi * frame / CYCLE
+    position = np.float32([0.1 * math.cos(turn), 1.2, -0.4 + 0.1 * math.sin(turn)])
+    roll = math.radians(45) * math.sin(turn)
+    orientation = np.float32([0.0, 0.0, math.sin(roll / 2), math.cos(roll / 2)])
+    return position, orientation, phase not in SE3_LOST
+
+
 def _pose(position, orientation=IDENTITY_XYZW) -> schema.Pose:
     return schema.Pose(
         schema.Point(*(float(value) for value in position)),
@@ -130,6 +155,26 @@ def _controller_record(side: str, frame: int, stamp) -> bytes:
     return schema.ControllerSnapshotRecord(snapshot, stamp).to_bytes()
 
 
+def _gripper_controller_record(side: str, frame: int, stamp) -> bytes:
+    grip, aim, trigger = controller(side, frame)
+    orientation = grip_orientation(frame)
+    snapshot = schema.ControllerSnapshot(
+        schema.ControllerPose(_pose(grip, orientation), True),
+        schema.ControllerPose(_pose(aim, orientation), True),
+        schema.ControllerInputState(False, False, False, False, 0.0, 0.0, 0.0, trigger),
+    )
+    return schema.ControllerSnapshotRecord(snapshot, stamp).to_bytes()
+
+
+def _se3_record(frame: int, stamp) -> bytes:
+    tracked = se3_tracker(frame)
+    if tracked is None:
+        return schema.Se3TrackerPoseRecord(None, stamp).to_bytes()
+    position, orientation, valid = tracked
+    pose = schema.Se3TrackerPose(_pose(position, orientation), valid)
+    return schema.Se3TrackerPoseRecord(pose, stamp).to_bytes()
+
+
 # topic -> (schema file stem, record type, encoder of one frame). A topic is
 # `<source name>/<channel>`, which is how a replay session finds its data.
 _HAND_CHANNELS = {
@@ -145,6 +190,26 @@ _HAND_CHANNELS = {
         "controller",
         "ControllerSnapshotRecord",
         partial(_controller_record, "right"),
+    ),
+}
+
+
+_GRIPPER_CHANNELS = {
+    "controllers/left_controller": (
+        "controller",
+        "ControllerSnapshotRecord",
+        partial(_gripper_controller_record, "left"),
+    ),
+    "controllers/right_controller": (
+        "controller",
+        "ControllerSnapshotRecord",
+        partial(_gripper_controller_record, "right"),
+    ),
+    # A replay reads an SE3 tracker from its once-per-frame channel.
+    f"{SE3_COLLECTION}/se3_tracker_tracked": (
+        "se3_tracker",
+        "Se3TrackerPoseRecord",
+        _se3_record,
     ),
 }
 
@@ -188,7 +253,12 @@ def write_hand_recording(path: Path, frames: int) -> Path:
     return _write(Path(path), _HAND_CHANNELS, frames)
 
 
-RECORDINGS = {"hand": write_hand_recording}
+def write_gripper_recording(path: Path, frames: int) -> Path:
+    """Both controllers, turning, and an SE3 tracker, for the gripper view's inputs."""
+    return _write(Path(path), _GRIPPER_CHANNELS, frames)
+
+
+RECORDINGS = {"hand": write_hand_recording, "gripper": write_gripper_recording}
 
 # The body view's recording repeats `CYCLE` frames too. The body is inactive for
 # one stretch, both hand joints (what Xsens always reports) are invalid for

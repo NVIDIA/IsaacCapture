@@ -15,6 +15,8 @@ dev = [
     "websockets>=17.3",
     # fixtures.py writes recordings; the example reads their length.
     "mcap>=1.2.0",
+    # The gripper view, its retargeters and its tests turn poses with scipy.
+    "scipy>=1.15.0",
     # test_cli_replay.py runs the example as a process, with its real server.
     "viser>=0.2.0",
     # render/panel_image.py draws the headset panel's picture.

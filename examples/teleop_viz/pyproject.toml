@@ -15,7 +15,9 @@ requires-python = ">=3.11,<3.14"
 # No version on isaaccapture: the example runs against the one next to it -- this
 # checkout, or the wheel install_python_example() pins into the installed copy.
 dependencies = [
-    "isaaccapture[cloudxr]",
+    # retargeters-lite is scipy, which the gripper view's retargeters import,
+    # as do gripper_state.py and scene/gripper.py.
+    "isaaccapture[cloudxr,retargeters-lite]",
     "mcap>=1.2.0",
     "numpy>=1.23.0",
     # 10.1 brought the scalable built-in font the panel picture is lettered in.

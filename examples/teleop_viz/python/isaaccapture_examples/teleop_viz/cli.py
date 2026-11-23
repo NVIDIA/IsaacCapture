@@ -9,12 +9,12 @@ from typing import NoReturn
 
 from isaaccapture.cloudxr import CloudXRLauncher
 
-from .pipelines import body, hand
+from .pipelines import body, gripper, hand
 from .view import View
 
 # A view module exports INPUTS (name -> InputSpec, the default first),
 # add_arguments(parser) and build(args, *, replay) -> View.
-VIEWS = {"hand": hand, "body": body}
+VIEWS = {"hand": hand, "body": body, "gripper": gripper}
 
 _DESCRIPTION = """\
 Show an Isaac Capture input device live: in a browser, at the URL viser prints.
@@ -53,7 +53,7 @@ def _inputs_help() -> str:
     for view, module in VIEWS.items():
         lines.append(f"inputs of --view {view}:")
         lines += [
-            f"  {spec.name:<10} {spec.summary}" for spec in module.INPUTS.values()
+            f"  {spec.name:<14} {spec.summary}" for spec in module.INPUTS.values()
         ]
     return "\n".join(lines)
 
@@ -113,7 +113,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--input",
         metavar="NAME",
-        help="device that feeds the view, listed below (default: the view's first)",
+        help=(
+            "device that feeds the view, listed below (default: the view's first). "
+            "The gripper view takes several, as in controller,keyboard: it starts "
+            "on the first and switches between them while it runs"
+        ),
     )
     parser.add_argument(
         "--plugin-dir",
@@ -199,14 +203,22 @@ def parse(argv: list[str]) -> argparse.Namespace:
         parser.error(f"--replay {args.replay}: no such file")
     if args.hand_input is not None and args.view != "body":
         parser.error("--hand-input applies to --view body only")
-    inputs = VIEWS[args.view].INPUTS
+    module = VIEWS[args.view]
+    inputs = module.INPUTS
     if args.input is None:
         args.input = next(iter(inputs))
-    elif args.input not in inputs:
-        parser.error(
-            f"--view {args.view} has no input {args.input!r}; "
-            f"choose from: {', '.join(inputs)}"
-        )
+    # A view that sets SEVERAL_INPUTS takes a comma-separated list and splits
+    # it itself; one that defines check_arguments(args) names what else is wrong.
+    several = getattr(module, "SEVERAL_INPUTS", False)
+    for name in args.input.split(",") if several else [args.input]:
+        if name not in inputs:
+            parser.error(
+                f"--view {args.view} has no input {name!r}; "
+                f"choose from: {', '.join(inputs)}"
+            )
+    problem = getattr(module, "check_arguments", lambda _args: None)(args)
+    if problem is not None:
+        parser.error(problem)
     return args
 
 
