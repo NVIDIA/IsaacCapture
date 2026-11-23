@@ -151,9 +151,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--fps",
         type=_rate,
-        default=60.0,
         metavar="HZ",
-        help="frame rate of the loop; 0 runs unpaced (default: 60)",
+        help=(
+            "frame rate of the loop; 0 runs unpaced (default: 60 live, the "
+            "recording's own rate in a replay)"
+        ),
     )
     parser.add_argument(
         "--status",

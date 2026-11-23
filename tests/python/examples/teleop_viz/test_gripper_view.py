@@ -245,13 +245,24 @@ def test_gamepad_moves_turns_and_grips():
     np.testing.assert_allclose(
         frame.scene.frames[0].position, HOME + 0.5 * LINEAR_RATE * FORWARD, atol=1e-6
     )
-    # Right stick right is yaw about up, at the full angular rate.
+    # Left stick right moves the target to the operator's right, +X.
+    shown = view("gamepad")
+    frame = given.step(
+        shown, 0.5, deviceio_gamepad=given.gamepad(thumbstick_left_x=1.0)
+    )
+    np.testing.assert_allclose(
+        frame.scene.frames[0].position,
+        HOME + 0.5 * LINEAR_RATE * np.array([1.0, 0.0, 0.0]),
+        atol=1e-6,
+    )
+    # Right stick right turns the target to the right: clockwise seen from above.
+    shown = view("gamepad")
     frame = given.step(
         shown, 0.5, deviceio_gamepad=given.gamepad(thumbstick_right_x=1.0)
     )
     same_rotation(
         frame.scene.frames[0].orientation_xyzw,
-        Rotation.from_rotvec(0.5 * ANGULAR_RATE * UP).as_quat(),
+        Rotation.from_rotvec(-0.5 * ANGULAR_RATE * UP).as_quat(),
     )
     assert target(frame)["opening"] == 1.0
 
@@ -600,3 +611,18 @@ def test_rates_are_the_retargeters_defaults():
     ):
         assert math.isclose(config.pos_sensitivity, LINEAR_RATE)
         assert math.isclose(config.rot_sensitivity, ANGULAR_RATE)
+
+
+def test_entering_the_view_again_starts_from_the_first_state():
+    shown = view("gamepad", "controller")
+    with shown:
+        given.step(shown, 0.5, deviceio_gamepad=given.gamepad(thumbstick_left_y=1.0))
+        shown.switch("controller")
+        moved = given.step(shown, deviceio_gamepad=given.gamepad())
+    assert moved.status["mode"] == "controller"
+
+    with shown:
+        frame = given.step(shown, deviceio_gamepad=given.gamepad())
+
+    assert frame.status["mode"] == "gamepad"
+    np.testing.assert_allclose(frame.scene.frames[0].position, HOME, atol=1e-6)

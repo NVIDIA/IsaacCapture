@@ -67,11 +67,15 @@ _ANCHOR_JOINTS = (
     HandJointIndex.MIDDLE_METACARPAL,
     HandJointIndex.INDEX_METACARPAL,
 )
+# Which way the hand points, from the wrist. Knuckles first: they stay put when
+# the fingers curl, so a closing hand closes instead of turning.
 _FINGER_JOINTS = (
-    HandJointIndex.MIDDLE_TIP,
+    HandJointIndex.MIDDLE_PROXIMAL,
     HandJointIndex.MIDDLE_METACARPAL,
-    HandJointIndex.INDEX_TIP,
+    HandJointIndex.INDEX_PROXIMAL,
     HandJointIndex.INDEX_METACARPAL,
+    HandJointIndex.MIDDLE_TIP,
+    HandJointIndex.INDEX_TIP,
 )
 _MIN_LENGTH = 1e-4  # metres; shorter than this, a direction is noise
 
@@ -106,7 +110,7 @@ def _first_valid(positions: np.ndarray, valid: np.ndarray, joints) -> np.ndarray
 
 
 def _upright_rotation(centered: np.ndarray, valid: np.ndarray) -> np.ndarray:
-    """Rotation taking wrist-to-middle-finger to +Y and little-to-index to +X."""
+    """Rotation taking wrist-to-knuckle to +Y and little-to-index to +X."""
     finger = _first_valid(centered, valid, _FINGER_JOINTS)
     if finger is None or np.linalg.norm(finger) < _MIN_LENGTH:
         return np.eye(3)

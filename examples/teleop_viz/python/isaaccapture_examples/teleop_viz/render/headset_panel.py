@@ -129,6 +129,7 @@ class HeadsetPanel:
         self._camera = FollowCamera(config.size)
         self._layer: Any = None
         self._placed = False
+        self._shown = False  # the last frame reached the headset's display
         self.session: Any = None
 
     def start(self, required_extensions: Sequence[str] = ()) -> None:
@@ -192,6 +193,7 @@ class HeadsetPanel:
         except Exception as error:
             logger.warning("the headset panel failed, stopping the run: %s", error)
             raise PanelError(f"the headset panel failed: {error}") from error
+        self._shown = frame.should_render
         if not frame.should_render:
             # A session that is not running yet returns at once, with no frame
             # to wait for.
@@ -207,7 +209,9 @@ class HeadsetPanel:
             session.destroy()
 
     def _follow_head(self) -> None:
-        if self._placed and not self._config.head_locked:
+        # Until the headset shows frames, the runtime's head pose is a
+        # placeholder at a fixed spot, and a panel placed there once would stay.
+        if not self._shown or (self._placed and not self._config.head_locked):
             return
         head = self.session.head_pose_now()
         if head is None:

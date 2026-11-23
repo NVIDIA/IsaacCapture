@@ -171,6 +171,44 @@ def test_upright_stands_each_hand_up_beside_the_other(side, x):
     )
 
 
+def test_upright_turns_both_palms_to_the_camera():
+    # Two real hands lying palm down, fingers forward: the thumb side of the
+    # right hand is toward -X, of the left hand toward +X.
+    hands = {
+        "right": glove_hand(wrist=(0, 0, 0), forward=(0, 0, -1), across=(-1, 0, 0)),
+        "left": glove_hand(wrist=(0, 0, 0), forward=(0, 0, -1), across=(1, 0, 0)),
+    }
+    result = support.hand_result(
+        **{side: support.hand(positions) for side, positions in hands.items()}
+    )
+    points = named(step(result, upright=True).scene.points)
+
+    # Seen from the camera at +Z, a palm that faces it has its thumb outward:
+    # to the right for the right hand, to the left for the left hand.
+    index, little = 6, 21  # the index and little metacarpals
+    for side, outward in (("right", 1.0), ("left", -1.0)):
+        joints = points[f"hand_{side}/joints"].positions
+        assert np.sign(joints[index][0] - joints[little][0]) == outward, side
+
+
+def test_upright_palm_stays_put_while_a_finger_curls():
+    open_hand = glove_hand(wrist=(0, 0, 0), forward=(0, 0, -1), across=(-1, 0, 0))
+    curled = open_hand.copy()
+    middle_tip, middle_distal, middle_intermediate = 15, 14, 13
+    curled[middle_intermediate] += (0, -0.02, 0.01)
+    curled[middle_distal] += (0, -0.04, 0.04)
+    curled[middle_tip] += (0, -0.04, 0.08)
+
+    def upright(positions):
+        frame = step(support.hand_result(right=support.hand(positions)), upright=True)
+        return named(frame.scene.points)["hand_right/joints"].positions
+
+    still = [joint for joint in range(26) if joint not in (13, 14, 15)]
+    np.testing.assert_allclose(
+        upright(curled)[still], upright(open_hand)[still], atol=1e-6
+    )
+
+
 def test_upright_hands_do_not_overlap():
     positions = glove_hand(wrist=(0, 0, 0), forward=(0, 0, -1), across=(1, 0, 0))
     result = support.hand_result(

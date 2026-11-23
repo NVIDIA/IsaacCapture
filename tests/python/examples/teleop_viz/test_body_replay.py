@@ -13,7 +13,7 @@ import support
 from isaaccapture.teleop_session_manager import SessionMode, TeleopSession
 from isaaccapture_examples.teleop_viz import cli
 from isaaccapture_examples.teleop_viz.app import Runtime, main
-from isaaccapture_examples.teleop_viz.session import build_config, replay_frame_count
+from isaaccapture_examples.teleop_viz.session import build_config, read_recording
 
 FRAMES = 70  # more than one fixture cycle, so every kind of frame is replayed
 
@@ -67,7 +67,7 @@ def test_every_replayed_frame_shows_the_recorded_body(recording):
 
     inactive = no_hands = legs = 0
     with TeleopSession(config) as session:
-        for frame in range(replay_frame_count(recording)):
+        for frame in range(read_recording(recording).frames):
             shown = view.step(session.step(), 0.0)
             expected = fixtures.body(frame)
             joints = drawn(shown.scene, "body/joints")

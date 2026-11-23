@@ -81,6 +81,11 @@ _WORKSPACE_COLOR = (0.45, 0.45, 0.45)
 # ee_delta is a command in a robot base frame: X forward, Y left, Z up. In the
 # viewer's OpenXR axes forward is -Z, left is -X and up is +Y.
 _BASE_TO_OPENXR = np.array([[0.0, -1.0, 0.0], [0.0, 0.0, 1.0], [-1.0, 0.0, 0.0]])
+_SAME = np.ones(6)
+# The gamepad retargeter sends stick-right as +Y and as +yaw, where the keyboard
+# retargeter sends its left keys. Flipped here, so right on the stick is right
+# on the screen.
+_GAMEPAD_SIGNS = np.array([1.0, -1.0, 1.0, 1.0, 1.0, -1.0])
 
 
 @dataclass(frozen=True)
@@ -192,14 +197,19 @@ def _se3_tracker(name: str, side: str, collection_id: str) -> _Driver:
     return _Driver({f"{name}/pose": source.output(Se3TrackerSource.OUTPUT)}, read)
 
 
-def _incremental(name: str, device: str) -> Callable[[RetargeterIO], _Reading]:
-    """Reads ``<name>/delta`` and ``<name>/grip``; active while ``device`` is present."""
+def _incremental(
+    name: str, device: str, signs: np.ndarray = _SAME
+) -> Callable[[RetargeterIO], _Reading]:
+    """Reads ``<name>/delta`` and ``<name>/grip``; active while ``device`` is present.
+
+    ``signs`` turns the device's ``ee_delta`` into the base frame, per component.
+    """
 
     def read(result: RetargeterIO) -> _Reading:
         active = not result[device].is_none
         return _Reading(
             active=active,
-            delta=np.asarray(result[f"{name}/delta"][0]),
+            delta=signs * np.asarray(result[f"{name}/delta"][0]),
             # A toggle keeps answering while its device is away.
             command=float(result[f"{name}/grip"][0]) if active else None,
         )
@@ -259,7 +269,7 @@ def _gamepad(name: str, side: str, collection_id: str) -> _Driver:
             f"{name}/delta": delta.connect(pad).output("ee_delta"),
             f"{name}/grip": grip.connect(pad).output("gripper_command"),
         },
-        _incremental(name, f"{name}/device"),
+        _incremental(name, f"{name}/device", _GAMEPAD_SIGNS),
     )
 
 
@@ -490,6 +500,10 @@ class GripperView(View):
             "Input", options=list(modes), initial_value=self._state.mode
         )
         self._selector.on_update(lambda _event: self.switch(self._selector.value))
+
+    def __enter__(self) -> "GripperView":
+        self._state = GripperState(self._state.modes, self._state.workspace)
+        return self
 
     def __exit__(self, *exc_info: object) -> None:
         if self._keys_open is not None:

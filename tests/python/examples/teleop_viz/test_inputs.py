@@ -3,10 +3,13 @@
 
 """Which plugin each ``--input`` starts, and what happens when it is not installed."""
 
+import re
+
 import pytest
 
 import support
 from isaaccapture_examples.teleop_viz import cli
+from repo_paths import repo_root
 from isaaccapture_examples.teleop_viz.app import main
 
 # --input name -> (plugin.yaml name, plugin root id, plugin arguments)
@@ -84,3 +87,20 @@ def test_unknown_input_lists_the_valid_names(plugin_dir, capsys):
     error = capsys.readouterr().err
     for name in ("optical", *HAND_PLUGINS):
         assert name in error.splitlines()[-1]
+
+
+def test_every_plugin_name_is_one_a_plugin_in_this_repository_declares():
+    # A stand-in manifest proves the lookup; this proves the names are real.
+    declared = {
+        match.group(1)
+        for manifest in (repo_root() / "src" / "plugins").glob("*/plugin.yaml*")
+        for match in re.finditer(r"^name:\s*(\S+)", manifest.read_text(), re.MULTILINE)
+    }
+    wanted = {
+        spec.plugin.name
+        for module in cli.VIEWS.values()
+        for spec in module.INPUTS.values()
+        if spec.plugin is not None
+    }
+
+    assert wanted <= declared, wanted - declared

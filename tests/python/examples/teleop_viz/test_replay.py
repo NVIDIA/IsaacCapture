@@ -13,7 +13,7 @@ import support
 from isaaccapture.teleop_session_manager import SessionMode, TeleopSession
 from isaaccapture_examples.teleop_viz import cli
 from isaaccapture_examples.teleop_viz.app import Runtime, main
-from isaaccapture_examples.teleop_viz.session import build_config, replay_frame_count
+from isaaccapture_examples.teleop_viz.session import build_config, read_recording
 
 FRAMES = 70  # more than one fixture cycle, so every kind of frame is replayed
 
@@ -59,7 +59,7 @@ def test_every_replayed_frame_shows_the_recorded_hands(recording):
 
     inactive = partial_hands = 0
     with TeleopSession(config) as session:
-        for frame in range(replay_frame_count(recording)):
+        for frame in range(read_recording(recording).frames):
             shown = view.step(session.step(), 0.0)
             for side in fixtures.SIDES:
                 expected = fixtures.hand(side, frame)
@@ -95,8 +95,11 @@ def test_every_replayed_frame_shows_the_recorded_hands(recording):
     assert partial_hands == len(fixtures.LEFT_INVALID)
 
 
-def test_replay_frame_count_is_the_number_of_recorded_frames(recording):
-    assert replay_frame_count(recording) == FRAMES
+def test_recording_length_and_period_are_read_from_the_file(recording):
+    found = read_recording(recording)
+
+    assert found.frames == FRAMES
+    assert found.period == pytest.approx(fixtures.PERIOD_NS / 1e9)
 
 
 def test_replay_stops_at_the_end_of_the_recording(recording, capsys):

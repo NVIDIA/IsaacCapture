@@ -3,11 +3,17 @@
 
 """The viewer run end to end, with a stand-in session and viser server."""
 
+import io
+import itertools
 import json
 
 import support
 from isaaccapture.teleop_session_manager import SessionMode
-from isaaccapture_examples.teleop_viz.app import main
+from isaaccapture_examples.teleop_viz.app import Limits, Pacer, main, run
+from isaaccapture_examples.teleop_viz.render.viser_view import ViserView
+from isaaccapture_examples.teleop_viz.scene import Scene
+from isaaccapture_examples.teleop_viz.status import StatusLine
+from isaaccapture_examples.teleop_viz.view import ViewFrame
 
 HAND = ["teleop_viz", "--view", "hand"]
 
@@ -151,3 +157,70 @@ def test_loop_is_paced_to_the_frame_rate(capsys):
     )
 
     assert naps == [0.05, 0.05, 0.05]
+
+
+class CountingView:
+    """A view that notes how it was entered and the time step of each frame."""
+
+    name, input_name, plugins, pipeline = "counting", None, [], None
+
+    def __init__(self) -> None:
+        self.entered = 0
+        self.steps: list[float] = []
+
+    def __enter__(self):
+        self.entered += 1
+        return self
+
+    def __exit__(self, *exc_info) -> None:
+        return None
+
+    def step(self, result, dt):
+        self.steps.append(dt)
+        return ViewFrame(Scene(), {})
+
+
+def looped(view, limits: Limits, clock) -> tuple[int, str]:
+    session = support.FakeSession([{}])
+    return run(
+        lambda: session,
+        view,
+        ViserView(support.RecordingServer()),
+        StatusLine("json", io.StringIO(), every=60),
+        limits,
+        Pacer(0.0, clock, lambda seconds: None),
+        clock,
+    )
+
+
+def test_a_replay_steps_the_view_by_the_recorded_period_at_any_pace():
+    slow_loop = itertools.count(step=0.5).__next__  # half a second per clock read
+    view = CountingView()
+
+    frames, reason = looped(
+        view, Limits(session_frames=3, frame_period=0.02), slow_loop
+    )
+
+    assert (frames, reason) == (3, "eof")
+    assert view.steps == [0.02, 0.02, 0.02]
+
+
+def test_a_live_run_steps_the_view_by_the_time_between_frames():
+    ticks = itertools.count(step=0.5).__next__
+    view = CountingView()
+
+    looped(view, Limits(frames=3), ticks)
+
+    assert view.steps[0] == 0.0
+    assert all(step > 0 for step in view.steps[1:])
+
+
+def test_a_looped_replay_enters_the_view_again_for_each_pass():
+    view = CountingView()
+
+    frames, reason = looped(
+        view, Limits(frames=7, session_frames=3, loop=True), itertools.count().__next__
+    )
+
+    assert (frames, reason) == (7, "frames")
+    assert view.entered == 3

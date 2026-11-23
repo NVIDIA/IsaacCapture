@@ -122,9 +122,10 @@ def test_panel_flags_place_and_size_the_panel(capsys):
     viz = FakeViz(head_poses=poses)
     flags = ["--panel-anchor", "world", "--panel-distance", "1.5"]
 
-    run(["--frames", "2", "--panel-width", "0.8", *flags], [tracked()], viz)
+    run(["--frames", "3", "--panel-width", "0.8", *flags], [tracked()], viz)
 
-    first, second = (frame.placement for frame in viz.layer.submitted)
+    # The first frame is drawn before the headset has shown one.
+    _, first, second = (frame.placement for frame in viz.layer.submitted)
     width, height = viz.layer.config.resolution
     assert first.size_meters == pytest.approx((0.8, 0.8 * height / width))
     assert first.pose.position == pytest.approx((0.0, 1.6, -1.5))
@@ -135,9 +136,9 @@ def test_panel_follows_the_head_by_default(capsys):
     poses = [((0.0, 1.6, 0.0), IDENTITY), ((3.0, 1.6, 0.0), IDENTITY)]
     viz = FakeViz(head_poses=poses)
 
-    run(["--frames", "2"], [tracked()], viz)
+    run(["--frames", "3"], [tracked()], viz)
 
-    first, second = (frame.placement.pose.position for frame in viz.layer.submitted)
+    _, first, second = (frame.placement.pose.position for frame in viz.layer.submitted)
     assert first == pytest.approx((0.0, 1.6, -0.9))
     assert second == pytest.approx((3.0, 1.6, -0.9))
 

@@ -28,11 +28,13 @@ from .render.headset_panel import (
 )
 from .render.panel_image import PANEL_SIZE
 from .render.viser_view import ViserView
-from .session import build_config, replay_frame_count
+from .session import Recording, build_config, read_recording
 from .status import StatusLine
 from .view import View
 
 logger = logging.getLogger("isaaccapture.examples.teleop_viz.app")
+
+_LIVE_FPS = 60.0
 
 
 def _viser_server(host: str, port: int) -> Any:
@@ -71,6 +73,9 @@ class Limits:
     frames: int | None = None
     duration: float | None = None  # seconds, counted from the first session's start
     session_frames: int | None = None  # steps one session holds: a replay's length
+    # Seconds a frame stands for, whatever the loop's pace: a replay's recorded
+    # period. None: the time since the last frame.
+    frame_period: float | None = None
     loop: bool = False  # open a new session when one runs out of steps
 
     def reached(self, frames: int, elapsed: float) -> str | None:
@@ -122,29 +127,31 @@ def run(
     frames = 0
     started: float | None = None
     try:
-        with view:
-            while True:
-                with open_session() as session:
-                    if started is None:
-                        started = clock()
-                    played = 0
-                    while played != limits.session_frames:
-                        reason = limits.reached(frames, clock() - started)
-                        if reason is not None:
-                            return frames, reason
-                        dt = pacer.wait()
-                        frame = view.step(session.step(), dt)
-                        renderer.update(frame.scene)
-                        if panel is not None:
-                            panel.show(frame.scene)
-                        frames += 1
-                        played += 1
-                        status.frame(frames, clock() - started, frame.status)
-                        if panel is not None and panel.should_close():
-                            return frames, "headset_closed"
-                reason = limits.reached(frames, clock() - started)
-                if reason is not None or not limits.loop:
-                    return frames, reason or "eof"
+        while True:
+            # The view is entered once per session, so a replay that starts
+            # over starts from the view's first state too.
+            with open_session() as session, view:
+                if started is None:
+                    started = clock()
+                played = 0
+                while played != limits.session_frames:
+                    reason = limits.reached(frames, clock() - started)
+                    if reason is not None:
+                        return frames, reason
+                    waited = pacer.wait()
+                    dt = waited if limits.frame_period is None else limits.frame_period
+                    frame = view.step(session.step(), dt)
+                    renderer.update(frame.scene)
+                    if panel is not None:
+                        panel.show(frame.scene)
+                    frames += 1
+                    played += 1
+                    status.frame(frames, clock() - started, frame.status)
+                    if panel is not None and panel.should_close():
+                        return frames, "headset_closed"
+            reason = limits.reached(frames, clock() - started)
+            if reason is not None or not limits.loop:
+                return frames, reason or "eof"
     except KeyboardInterrupt:
         return frames, "interrupt"
 
@@ -165,6 +172,18 @@ def _headset_panel(args: argparse.Namespace, runtime: Runtime) -> HeadsetPanel:
     return HeadsetPanel(config, viz=viz, upload=upload, sleep=runtime.sleep)
 
 
+def _frame_rate(
+    args: argparse.Namespace, recording: Recording | None, panel: HeadsetPanel | None
+) -> float:
+    """Frames per second the loop is held to. 0: not held."""
+    if panel is not None:
+        # The panel waits for the headset's next frame, which paces the loop.
+        return 0.0
+    if args.fps is not None:
+        return args.fps
+    return _LIVE_FPS if recording is None else 1.0 / recording.period
+
+
 def main(argv: list[str], runtime: Runtime | None = None) -> int:
     runtime = runtime or Runtime()
     args = cli.parse(argv)
@@ -174,7 +193,7 @@ def main(argv: list[str], runtime: Runtime | None = None) -> int:
         cli.usage_error(str(error))
     live = args.replay is None
     try:
-        session_frames = None if live else replay_frame_count(args.replay)
+        recording = None if live else read_recording(args.replay)
     except ValueError as error:
         cli.usage_error(f"--replay: {error}")
     if args.record is not None:
@@ -220,11 +239,11 @@ def main(argv: list[str], runtime: Runtime | None = None) -> int:
             Limits(
                 frames=args.frames,
                 duration=args.duration,
-                session_frames=session_frames,
+                session_frames=recording and recording.frames,
+                frame_period=recording and recording.period,
                 loop=args.loop,
             ),
-            # The panel waits for the headset's next frame, which paces the loop.
-            Pacer(0.0 if panel else args.fps, runtime.clock, runtime.sleep),
+            Pacer(_frame_rate(args, recording, panel), runtime.clock, runtime.sleep),
             runtime.clock,
             panel,
         )

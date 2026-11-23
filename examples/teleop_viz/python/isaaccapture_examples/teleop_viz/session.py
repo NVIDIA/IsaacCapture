@@ -4,6 +4,7 @@
 """The ``TeleopSessionConfig`` a view runs under: live, recording or replay."""
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +17,7 @@ from isaaccapture.teleop_session_manager import SessionMode, TeleopSessionConfig
 from .view import View
 
 APP_NAME = "TeleopViz"
+_DEFAULT_PERIOD = 1 / 60  # seconds, for a recording too short to tell
 
 
 def build_config(
@@ -44,8 +46,16 @@ def build_config(
     )
 
 
-def replay_frame_count(path: Path) -> int:
-    """How many session steps a recording holds.
+@dataclass(frozen=True)
+class Recording:
+    """How long a recording is, in session steps, and how fast it was made."""
+
+    frames: int
+    period: float  # seconds between frames
+
+
+def read_recording(path: Path) -> Recording:
+    """The length and frame period of a recording, from its MCAP summary.
 
     Each step reads one message per channel and a replay session never reports
     the end of the file, so the longest channel is the length of the recording.
@@ -60,7 +70,10 @@ def replay_frame_count(path: Path) -> int:
         raise ValueError(f"{path} is not a readable MCAP file") from error
     if summary is None or summary.statistics is None:
         raise ValueError(f"{path} has no MCAP summary to read its length from")
-    frames = max(summary.statistics.channel_message_counts.values(), default=0)
+    statistics = summary.statistics
+    frames = max(statistics.channel_message_counts.values(), default=0)
     if frames == 0:
         raise ValueError(f"{path} holds no messages")
-    return frames
+    span = (statistics.message_end_time - statistics.message_start_time) / 1e9
+    period = span / (frames - 1) if frames > 1 and span > 0 else _DEFAULT_PERIOD
+    return Recording(frames, period)

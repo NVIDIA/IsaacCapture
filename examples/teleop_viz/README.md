@@ -171,7 +171,8 @@ An incremental gripper input (`keyboard`, `spacemouse`, `gamepad`) moves the
 target at the rate it commands. The target starts at the centre of the
 workspace box and stops at its faces. `--workspace` sets the box. An absolute
 input (`controller`, `hand`, an SE3 tracker) puts the target where the device
-is. A switch between inputs never moves the target.
+is. A switch between inputs never moves the target's pose. The opening follows
+the grip state of the input that takes over.
 
 ## What the status line shows
 
@@ -213,7 +214,7 @@ input tables. The ones you reach for first:
 | Flag | Effect |
 | --- | --- |
 | `--frames N`, `--duration S` | Stop after N frames or S seconds |
-| `--fps HZ` | Frame rate of the loop, 60 by default. 0 runs unpaced |
+| `--fps HZ` | Frame rate of the loop. The default is 60 live and the recording's own rate in a replay. 0 runs unpaced |
 | `--status text\|json`, `--status-every N` | Format and rate of the status line |
 | `--host`, `--port` | viser bind address and port, `0.0.0.0` and 8080 by default. `--host 127.0.0.1` keeps the view local |
 | `--plugin-dir DIR` | Another directory to search for device plugins |
@@ -250,6 +251,13 @@ of the inputs you name, so pass the `--input` and `--collection-id` that the
 recording was made with. A replay that finds no data for the view still runs
 to `eof`, with the fields inactive and a `data not found` warning on stderr.
 
+A replay advances by the recording's own frame period on every frame, so a
+recorded keyboard, SpaceMouse, or gamepad moves the gripper along the same
+path at any `--fps`. A recording holds what the devices sent. A Tab press is
+in it, and a switch made with the browser's Input control is not. With
+`--loop` the gripper target starts each pass from the centre of the
+workspace, and a grip toggle keeps the state it ended the last pass in.
+
 ## Headset panel
 
 `--headset` also shows the view on a panel in the XR headset. It works in a
@@ -275,6 +283,10 @@ has no effect.
 | `--panel-distance M` | Metres from the head to the panel, 0.9 by default |
 | `--panel-width M` | Width of the panel in metres, 0.6 by default |
 | `--xr-wait S` | Seconds to wait for the headset to connect, 60 by default. 0 does not wait and a negative value waits until Ctrl+C |
+
+The panel starts straight ahead of the origin and takes its place from the
+head once the headset shows a frame. Before that the runtime reports a
+placeholder head pose, which the panel ignores.
 
 On an Ubuntu x86_64 workstation with two RTX 6000 Ada cards, drawing the
 panel picture of a two-hand scene took 0.76 ms median and 0.86 ms at the 95th

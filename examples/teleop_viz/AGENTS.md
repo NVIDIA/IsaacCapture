@@ -18,7 +18,10 @@ with `--dry-run` on 2026-11-22 at `cf68d3d20`. The venv itself is set up as in
 ## How to run it as an agent
 
 - Add `--status json`. Stdout then holds one JSON object per line and nothing
-  else. The viser box and the logs go to stderr.
+  else. The viser box and the logs go to stderr. The one exception is a live
+  run that has to start the CloudXR service before the CloudXR EULA has been
+  accepted: the service asks on stdout and waits on stdin. See "Before a live
+  run".
 - A run prints a `start` event, a `frame` event for frame 1 and every 60th
   frame, and an `exit` event. `--status-every N` changes the rate.
 - For a check, add `--frames N` or `--duration S` so that the run ends. For a
@@ -42,7 +45,8 @@ python -m isaaccapture_examples.teleop_viz --view hand \
   --status json --status-every 45 --fps 0 --host 127.0.0.1 --port 8101 2>/dev/null | tail -n 1
 ```
 
-Ran 2026-11-22 at `cf68d3d20`. The check passes when the last line is:
+Ran 2026-11-22 at `cf68d3d20`. `fixtures.py` creates the folder. The check
+passes when the last line is:
 
 ```json
 {"event": "exit", "frames": 300, "reason": "eof"}
