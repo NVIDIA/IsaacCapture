@@ -20,7 +20,6 @@ class PluginSpec:
     root_id: str  # PluginConfig.plugin_root_id
     build_hint: str  # how to get the plugin, naming the CMake flag or SDK step
     args: tuple[str, ...] = ()
-    bundled: bool = False  # ships in the wheel under BUNDLED_PLUGINS_DIR
 
 
 @dataclass(frozen=True)

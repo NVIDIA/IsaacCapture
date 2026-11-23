@@ -52,12 +52,12 @@ def hand(positions=None, invalid=()) -> OptionalTensorGroup:
     return group
 
 
-def head(position=(0.0, 1.6, 0.0), orientation=IDENTITY_XYZW, valid=True):
+def head(position=(0.0, 1.6, 0.0), orientation=IDENTITY_XYZW, valid=True, tracked=None):
     group = OptionalTensorGroup(OptionalType(HeadInput()))
     group[HeadInputIndex.POSITION] = np.float32(position)
     group[HeadInputIndex.ORIENTATION] = np.float32(orientation)
     group[HeadInputIndex.IS_VALID] = valid
-    group[HeadInputIndex.IS_TRACKED] = valid
+    group[HeadInputIndex.IS_TRACKED] = valid if tracked is None else tracked
     return group
 
 

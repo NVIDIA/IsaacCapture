@@ -206,7 +206,7 @@ def main(argv: list[str], runtime: Runtime | None = None) -> int:
         view.setup_gui(server)
         status.start(
             view=view.name,
-            input=view.input_name if live else None,
+            input=view.input_name,
             mode="live" if live else "replay",
             headset=args.headset,
             viser_port=args.port,

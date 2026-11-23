@@ -92,7 +92,7 @@ def test_left_is_green_and_right_is_blue():
     assert blue > red and blue > green
 
 
-def test_head_is_a_frame_only_while_valid():
+def test_head_is_a_frame_only_while_valid_and_tracked():
     pose = dict(position=(0.1, 1.7, -0.2), orientation=(0.0, 0.7071, 0.0, 0.7071))
     frame = step(support.hand_result(head=support.head(**pose)))
 
@@ -102,9 +102,10 @@ def test_head_is_a_frame_only_while_valid():
     np.testing.assert_allclose(drawn.orientation_xyzw, pose["orientation"])
     assert frame.status["head"] is True
 
-    frame = step(support.hand_result(head=support.head(valid=False)))
-    assert frame.scene.frames == ()
-    assert frame.status["head"] is False
+    for absent in (support.head(valid=False), support.head(tracked=False)):
+        frame = step(support.hand_result(head=absent))
+        assert frame.scene.frames == ()
+        assert frame.status["head"] is False
 
 
 def test_controller_draws_a_point_per_valid_pose():

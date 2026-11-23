@@ -103,7 +103,7 @@ class _Driver:
 
 
 def _draw_side(side: str):
-    return next(drawn for drawn in hand_view._SIDES if drawn.name == side)
+    return next(drawn for drawn in hand_view.SIDES if drawn.name == side)
 
 
 def _follow_device(input_device: str) -> Se3RetargeterConfig:
@@ -159,7 +159,7 @@ def _controller(name: str, side: str, collection_id: str) -> _Driver:
         # Source names are the MCAP channel prefixes a recording is read back by.
         ControllersSource(name="controllers").output(f"controller_{side}"),
         tracked=lambda group: bool(group[ControllerInputIndex.GRIP_IS_VALID]),
-        draw=lambda group: hand_view._controller(group, drawn)[0],
+        draw=lambda group: hand_view.controller_scene(group, drawn)[0],
     )
 
 
@@ -173,7 +173,7 @@ def _hand(name: str, side: str, collection_id: str) -> _Driver:
         tracked=lambda group: bool(
             np.asarray(group[HandInputIndex.JOINT_VALID])[HandJointIndex.WRIST]
         ),
-        draw=lambda group: hand_view._hand(group, drawn, upright_frame=False)[0],
+        draw=lambda group: hand_view.hand_scene(group, drawn, upright_frame=False)[0],
     )
 
 

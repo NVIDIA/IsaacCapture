@@ -50,15 +50,12 @@ GRIPPER_INPUTS: dict[str, InputSpec] = {
                 name="spacemouse",
                 root_id="spacemouse",
                 build_hint=_BUNDLED,
-                bundled=True,
             ),
         ),
         InputSpec(
             "gamepad",
             "gamepad: sticks and D-pad move and turn, the west button grips",
-            PluginSpec(
-                name="gamepad", root_id="gamepad", build_hint=_BUNDLED, bundled=True
-            ),
+            PluginSpec(name="gamepad", root_id="gamepad", build_hint=_BUNDLED),
         ),
     )
 }

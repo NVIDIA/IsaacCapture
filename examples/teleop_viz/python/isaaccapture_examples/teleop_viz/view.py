@@ -29,7 +29,7 @@ class View(Protocol):
     """
 
     name: str
-    input_name: str
+    input_name: str | None  # None: a replay that reads the same channels for any input
     pipeline: GraphExecutable
     plugins: list[PluginConfig]  # empty in replay
 

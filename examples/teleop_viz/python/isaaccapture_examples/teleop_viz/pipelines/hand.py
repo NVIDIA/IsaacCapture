@@ -42,7 +42,7 @@ INPUTS = HAND_INPUTS
 
 
 @dataclass(frozen=True)
-class _Side:
+class Side:
     name: str
     color: Color
     upright_origin: np.ndarray  # where --hand-frame upright puts the wrist
@@ -51,14 +51,14 @@ class _Side:
 
 # Upright hands sit side by side at chest height, both palms toward the default
 # camera: the left one needs a half turn about +Y for that.
-_SIDES = (
-    _Side(
+SIDES = (
+    Side(
         "left",
         (0.25, 0.85, 0.35),
         np.array([-0.15, 1.0, 0.0]),
         np.diag([-1.0, 1.0, -1.0]),
     ),
-    _Side("right", (0.35, 0.55, 0.95), np.array([0.15, 1.0, 0.0]), np.eye(3)),
+    Side("right", (0.35, 0.55, 0.95), np.array([0.15, 1.0, 0.0]), np.eye(3)),
 )
 
 _ANCHOR_JOINTS = (
@@ -95,7 +95,9 @@ def build(args: argparse.Namespace, *, replay: bool) -> View:
         [] if replay else plugin_configs(spec, plugin_search_paths(args.plugin_dir))
     )
     return HandView(
-        input_name=spec.name, plugins=plugins, upright=args.hand_frame == "upright"
+        input_name=None if replay else spec.name,
+        plugins=plugins,
+        upright=args.hand_frame == "upright",
     )
 
 
@@ -123,7 +125,7 @@ def _upright_rotation(centered: np.ndarray, valid: np.ndarray) -> np.ndarray:
     return np.stack((across, up, np.cross(across, up)))
 
 
-def _upright(positions: np.ndarray, valid: np.ndarray, side: _Side) -> np.ndarray:
+def _upright(positions: np.ndarray, valid: np.ndarray, side: Side) -> np.ndarray:
     """``positions`` re-centred on the wrist, fingers up, at the side's display spot.
 
     Only valid joints are read; at least one must be valid.
@@ -136,7 +138,7 @@ def _upright(positions: np.ndarray, valid: np.ndarray, side: _Side) -> np.ndarra
     return (centered @ rotation.T + side.upright_origin).astype(np.float32)
 
 
-def _hand(group, side: _Side, *, upright_frame: bool) -> tuple[Scene, dict]:
+def hand_scene(group, side: Side, *, upright_frame: bool) -> tuple[Scene, dict]:
     if group.is_none:
         return Scene(), {"active": False, "joints_valid": 0}
     positions = np.asarray(group[HandInputIndex.JOINT_POSITIONS], dtype=np.float32)
@@ -160,7 +162,11 @@ def _hand(group, side: _Side, *, upright_frame: bool) -> tuple[Scene, dict]:
 
 
 def head_scene(group) -> tuple[Scene, bool]:
-    if group.is_none or not bool(group[HeadInputIndex.IS_VALID]):
+    # A runtime with no headset attached reports a readable placeholder pose
+    # that is not tracked.
+    if group.is_none or not (
+        bool(group[HeadInputIndex.IS_VALID]) and bool(group[HeadInputIndex.IS_TRACKED])
+    ):
         return Scene(), False
     frame = Frame(
         "head",
@@ -190,14 +196,14 @@ def hands_scene(result: RetargeterIO, *, upright: bool = False) -> tuple[Scene, 
     """Both hands of ``result``, with a ``hand_left`` and ``hand_right`` status each."""
     parts: list[Scene] = []
     status: dict = {}
-    for side in _SIDES:
+    for side in SIDES:
         key = f"hand_{side.name}"
-        scene, status[key] = _hand(result[key], side, upright_frame=upright)
+        scene, status[key] = hand_scene(result[key], side, upright_frame=upright)
         parts.append(scene)
     return merge(*parts), status
 
 
-def _controller(group, side: _Side) -> tuple[Scene, bool]:
+def controller_scene(group, side: Side) -> tuple[Scene, bool]:
     if group.is_none:
         return Scene(), False
     points = tuple(
@@ -235,7 +241,11 @@ class HandView(View):
     name = "hand"
 
     def __init__(
-        self, *, input_name: str, plugins: list[PluginConfig], upright: bool = False
+        self,
+        *,
+        input_name: str | None,
+        plugins: list[PluginConfig],
+        upright: bool = False,
     ) -> None:
         self.input_name = input_name
         self.plugins = plugins
@@ -254,8 +264,8 @@ class HandView(View):
         hands, status = hands_scene(result, upright=self._upright)
         head, status["head"] = head_scene(result["head"])
         parts = [hands, head]
-        for side in _SIDES:
+        for side in SIDES:
             key = f"controller_{side.name}"
-            scene, status[key] = _controller(result[key], side)
+            scene, status[key] = controller_scene(result[key], side)
             parts.append(scene)
         return ViewFrame(merge(*parts), status)

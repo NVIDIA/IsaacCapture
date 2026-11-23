@@ -140,6 +140,8 @@ def test_gripper_replay_runs_to_the_end_and_reports_json(recording, capsys):
         json.loads(line) for line in capsys.readouterr().out.splitlines()
     ]
     assert (start["view"], start["mode"]) == ("gripper", "replay")
+    # The gripper needs its input in a replay too: it picks the channels to read.
+    assert start["input"] == "controller"
     position, _aim, _trigger = fixtures.controller("right", 0)
     assert first["view"]["mode"] == "controller"
     assert first["view"]["modes"] == ["controller"]

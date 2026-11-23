@@ -59,7 +59,7 @@ def build(args: argparse.Namespace, *, replay: bool) -> View:
                 hand.INPUTS[hand_input], search_paths, flag="--hand-input"
             )
     return BodyView(
-        input_name=spec.name,
+        input_name=None if replay else spec.name,
         vendor=vendor,
         plugins=plugins,
         hands=hands,
@@ -97,7 +97,7 @@ class BodyView(View):
     def __init__(
         self,
         *,
-        input_name: str,
+        input_name: str | None,
         vendor: TrackerVendor | None,
         plugins: list[PluginConfig],
         hands: bool = True,
