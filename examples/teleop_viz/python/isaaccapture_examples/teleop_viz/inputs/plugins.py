@@ -48,8 +48,10 @@ def plugin_search_paths(extra: Sequence[str | Path] = ()) -> list[Path]:
     return [Path(path) for path in extra] + found
 
 
-def plugin_configs(spec: InputSpec, search_paths: Sequence[Path]) -> list[PluginConfig]:
-    """The plugins to start for ``spec``.
+def plugin_configs(
+    spec: InputSpec, search_paths: Sequence[Path], *, flag: str = "--input"
+) -> list[PluginConfig]:
+    """The plugins to start for ``spec``, which ``flag`` selected.
 
     Raises:
         MissingPluginError: the plugin is in none of ``search_paths``.
@@ -61,7 +63,7 @@ def plugin_configs(spec: InputSpec, search_paths: Sequence[Path]) -> list[Plugin
     if plugin.name not in PluginManager(existing).get_plugin_names():
         searched = ", ".join(str(path) for path in search_paths) or "no directory"
         raise MissingPluginError(
-            f"--input {spec.name} needs the plugin {plugin.name!r}, which is not "
+            f"{flag} {spec.name} needs the plugin {plugin.name!r}, which is not "
             f"installed (searched: {searched}). To get it: {plugin.build_hint}. "
             "Pass --plugin-dir DIR to search another directory."
         )

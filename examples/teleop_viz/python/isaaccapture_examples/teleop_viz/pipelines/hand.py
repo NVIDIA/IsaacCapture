@@ -159,7 +159,7 @@ def _hand(group, side: _Side, *, upright_frame: bool) -> tuple[Scene, dict]:
     return merge(drawn, labels), {"active": True, "joints_valid": count}
 
 
-def _head(group) -> tuple[Scene, bool]:
+def head_scene(group) -> tuple[Scene, bool]:
     if group.is_none or not bool(group[HeadInputIndex.IS_VALID]):
         return Scene(), False
     frame = Frame(
@@ -169,6 +169,32 @@ def _head(group) -> tuple[Scene, bool]:
         axes_length=0.12,
     )
     return Scene(frames=(frame,)), True
+
+
+# Source names are the MCAP channel prefixes a recording is read back by.
+def hand_outputs() -> dict:
+    """Pipeline outputs ``hands_scene`` reads."""
+    hands = HandsSource(name="hands")
+    return {
+        "hand_left": hands.output(HandsSource.LEFT),
+        "hand_right": hands.output(HandsSource.RIGHT),
+    }
+
+
+def head_output() -> dict:
+    """Pipeline output ``head_scene`` reads."""
+    return {"head": HeadSource(name="head").output("head")}
+
+
+def hands_scene(result: RetargeterIO, *, upright: bool = False) -> tuple[Scene, dict]:
+    """Both hands of ``result``, with a ``hand_left`` and ``hand_right`` status each."""
+    parts: list[Scene] = []
+    status: dict = {}
+    for side in _SIDES:
+        key = f"hand_{side.name}"
+        scene, status[key] = _hand(result[key], side, upright_frame=upright)
+        parts.append(scene)
+    return merge(*parts), status
 
 
 def _controller(group, side: _Side) -> tuple[Scene, bool]:
@@ -214,29 +240,20 @@ class HandView(View):
         self.input_name = input_name
         self.plugins = plugins
         self._upright = upright
-        # These names are the MCAP channel prefixes a recording is read back by.
-        hands = HandsSource(name="hands")
-        head = HeadSource(name="head")
         controllers = ControllersSource(name="controllers")
         self.pipeline = OutputCombiner(
             {
-                "hand_left": hands.output(HandsSource.LEFT),
-                "hand_right": hands.output(HandsSource.RIGHT),
-                "head": head.output("head"),
+                **hand_outputs(),
+                **head_output(),
                 "controller_left": controllers.output(ControllersSource.LEFT),
                 "controller_right": controllers.output(ControllersSource.RIGHT),
             }
         )
 
     def step(self, result: RetargeterIO, dt: float) -> ViewFrame:
-        parts: list[Scene] = []
-        status: dict = {}
-        for side in _SIDES:
-            key = f"hand_{side.name}"
-            scene, status[key] = _hand(result[key], side, upright_frame=self._upright)
-            parts.append(scene)
-        scene, status["head"] = _head(result["head"])
-        parts.append(scene)
+        hands, status = hands_scene(result, upright=self._upright)
+        head, status["head"] = head_scene(result["head"])
+        parts = [hands, head]
         for side in _SIDES:
             key = f"controller_{side.name}"
             scene, status[key] = _controller(result[key], side)

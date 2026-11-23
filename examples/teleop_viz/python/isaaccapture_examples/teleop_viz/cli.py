@@ -9,12 +9,12 @@ from typing import NoReturn
 
 from isaaccapture.cloudxr import CloudXRLauncher
 
-from .pipelines import hand
+from .pipelines import body, hand
 from .view import View
 
 # A view module exports INPUTS (name -> InputSpec, the default first),
 # add_arguments(parser) and build(args, *, replay) -> View.
-VIEWS = {"hand": hand}
+VIEWS = {"hand": hand, "body": body}
 
 _DESCRIPTION = """\
 Show an Isaac Capture input device live: in a browser, at the URL viser prints.
@@ -197,6 +197,8 @@ def parse(argv: list[str]) -> argparse.Namespace:
         parser.error("--headset shows a live session; --replay is desktop only")
     if args.replay is not None and not args.replay.is_file():
         parser.error(f"--replay {args.replay}: no such file")
+    if args.hand_input is not None and args.view != "body":
+        parser.error("--hand-input applies to --view body only")
     inputs = VIEWS[args.view].INPUTS
     if args.input is None:
         args.input = next(iter(inputs))

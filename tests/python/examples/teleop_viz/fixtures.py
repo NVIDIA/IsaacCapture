@@ -190,6 +190,102 @@ def write_hand_recording(path: Path, frames: int) -> Path:
 
 RECORDINGS = {"hand": write_hand_recording}
 
+# The body view's recording repeats `CYCLE` frames too. The body is inactive for
+# one stretch, both hand joints (what Xsens always reports) are invalid for
+# another, and a knee and an ankle for a third. Invalid joints are stored at the
+# origin, below the feet, so a reader that trusts them puts the floor at zero.
+BODY_INACTIVE = range(40, 50)
+BODY_NO_HANDS = range(20, 30)
+BODY_NO_HANDS_JOINTS = (22, 23)  # left and right hand
+BODY_LEG_INVALID = range(30, 36)
+BODY_LEG_INVALID_JOINTS = (5, 7)  # right knee, left ankle
+
+# A standing body facing -Z, so RIGHT_* joints sit at +X, in BodyJoint order:
+# each joint's parent and its offset from that parent, in metres.
+_BODY_TREE = (
+    (None, (0.0, 0.98, 0.0)),  # pelvis, where the body stands
+    (0, (-0.09, -0.02, 0.0)),  # left hip
+    (0, (0.09, -0.02, 0.0)),  # right hip
+    (0, (0.0, 0.10, 0.0)),  # spine 1
+    (1, (0.0, -0.42, 0.0)),  # left knee
+    (2, (0.0, -0.42, 0.0)),  # right knee
+    (3, (0.0, 0.12, 0.0)),  # spine 2
+    (4, (0.0, -0.41, 0.0)),  # left ankle
+    (5, (0.0, -0.41, 0.0)),  # right ankle
+    (6, (0.0, 0.13, 0.0)),  # spine 3
+    (7, (0.0, -0.07, -0.12)),  # left foot
+    (8, (0.0, -0.07, -0.12)),  # right foot
+    (9, (0.0, 0.18, 0.0)),  # neck
+    (9, (-0.04, 0.14, 0.0)),  # left collar
+    (9, (0.04, 0.14, 0.0)),  # right collar
+    (12, (0.0, 0.12, 0.0)),  # head
+    (13, (-0.13, 0.02, 0.0)),  # left shoulder
+    (14, (0.13, 0.02, 0.0)),  # right shoulder
+    (16, (-0.03, -0.28, 0.0)),  # left elbow
+    (17, (0.03, -0.28, 0.0)),  # right elbow
+    (18, (0.0, -0.02, -0.25)),  # left wrist
+    (19, (0.0, -0.02, -0.25)),  # right wrist
+    (20, (0.0, 0.0, -0.08)),  # left hand
+    (21, (0.0, 0.0, -0.08)),  # right hand
+)
+
+BODY_PARENT = {
+    joint: parent for joint, (parent, _) in enumerate(_BODY_TREE) if parent is not None
+}
+
+
+def body(frame: int) -> tuple[np.ndarray, np.ndarray] | None:
+    """Joint positions (24, 3) and validity (24,) of the body; None while it is inactive."""
+    phase = frame % CYCLE
+    if phase in BODY_INACTIVE:
+        return None
+    turn = 2 * math.pi * frame / CYCLE
+    positions = np.zeros((24, 3))
+    for joint, (parent, offset) in enumerate(_BODY_TREE):
+        positions[joint] = np.array(offset) + (
+            0.0 if parent is None else positions[parent]
+        )
+    positions[0, 1] += 0.02 * math.sin(turn)  # the whole body bobs
+    positions[[20, 22], 2] += 0.05 * math.sin(turn)  # the left forearm swings
+    valid = np.ones(24, dtype=bool)
+    if phase in BODY_NO_HANDS:
+        valid[list(BODY_NO_HANDS_JOINTS)] = False
+    if phase in BODY_LEG_INVALID:
+        valid[list(BODY_LEG_INVALID_JOINTS)] = False
+    positions[~valid] = 0.0
+    return positions.astype(np.float32), valid
+
+
+def _body_record(frame: int, stamp) -> bytes:
+    tracked = body(frame)
+    if tracked is None:
+        return schema.FullBodyPoseRecord(None, stamp).to_bytes()
+    positions, valid = tracked
+    joints = schema.BodyJoints()
+    joints.positions[:] = positions
+    joints.orientations[:] = IDENTITY_XYZW
+    joints.is_valid[:] = valid
+    pose = schema.FullBodyPose(joints, bool(valid.all()))
+    return schema.FullBodyPoseRecord(pose, stamp).to_bytes()
+
+
+_BODY_CHANNELS = {
+    "full_body/full_body": ("full_body", "FullBodyPoseRecord", _body_record),
+    "head/head": _HAND_CHANNELS["head/head"],
+}
+_BODY_HAND_CHANNELS = {
+    topic: _HAND_CHANNELS[topic] for topic in ("hands/left_hand", "hands/right_hand")
+}
+
+
+def write_body_recording(path: Path, frames: int, hands: bool = True) -> Path:
+    """Body, head and, unless ``hands`` is False, hands, as the body view records them."""
+    channels = {**_BODY_CHANNELS, **(_BODY_HAND_CHANNELS if hands else {})}
+    return _write(Path(path), channels, frames)
+
+
+RECORDINGS["body"] = write_body_recording
+
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])

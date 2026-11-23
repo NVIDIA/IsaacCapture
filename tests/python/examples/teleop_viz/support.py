@@ -13,13 +13,16 @@ import numpy as np
 from isaaccapture.retargeting_engine.interface.tensor_group import OptionalTensorGroup
 from isaaccapture.retargeting_engine.interface.tensor_group_type import OptionalType
 from isaaccapture.retargeting_engine.tensor_types import (
+    NUM_BODY_JOINTS,
     NUM_HAND_JOINTS,
     ControllerInput,
+    FullBodyInput,
     HandInput,
     HeadInput,
 )
 from isaaccapture.retargeting_engine.tensor_types.indices import (
     ControllerInputIndex,
+    FullBodyInputIndex,
     HandInputIndex,
     HeadInputIndex,
 )
@@ -109,6 +112,51 @@ def hand_result(
         key: OptionalTensorGroup(OptionalType(absent[key])) if value is None else value
         for key, value in given.items()
     }
+
+
+def body_positions(offset=(0.0, 0.0, 0.0)) -> np.ndarray:
+    """Distinct positions for every body joint: joint i sits at (i, 2i, 3i) cm."""
+    index = np.arange(NUM_BODY_JOINTS, dtype=np.float32)[:, None]
+    return index * np.float32([0.01, 0.02, 0.03]) + np.float32(offset)
+
+
+def body(positions=None, invalid=()) -> OptionalTensorGroup:
+    """A tracked body; joints listed in ``invalid`` are flagged not valid."""
+    group = OptionalTensorGroup(OptionalType(FullBodyInput()))
+    valid = np.ones(NUM_BODY_JOINTS, dtype=np.uint8)
+    valid[list(invalid)] = 0
+    group[FullBodyInputIndex.JOINT_POSITIONS] = (
+        body_positions() if positions is None else np.float32(positions)
+    )
+    group[FullBodyInputIndex.JOINT_ORIENTATIONS] = np.tile(
+        np.float32(IDENTITY_XYZW), (NUM_BODY_JOINTS, 1)
+    )
+    group[FullBodyInputIndex.JOINT_VALID] = valid
+    return group
+
+
+def body_result(
+    *, body=None, left=None, right=None, head=None, hands: bool = True
+) -> dict:
+    """What a session step returns for the body view. None: that tracker is absent.
+
+    ``hands=False`` is a view run with ``--hand-input none``: it has no hand outputs.
+    """
+    given = hand_result(left=left, right=right, head=head)
+    result = {
+        "body": OptionalTensorGroup(OptionalType(FullBodyInput()))
+        if body is None
+        else body,
+        "head": given["head"],
+    }
+    if hands:
+        result.update(hand_left=given["hand_left"], hand_right=given["hand_right"])
+    return result
+
+
+def leaf_sources(view) -> dict:
+    """The DeviceIO sources of a view's pipeline, by source name."""
+    return {node.name: node for node in view.pipeline.get_leaf_nodes()}
 
 
 class FakeSession:
