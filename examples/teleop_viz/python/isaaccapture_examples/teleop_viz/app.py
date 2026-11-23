@@ -209,7 +209,8 @@ def main(argv: list[str], runtime: Runtime | None = None) -> int:
             input=view.input_name,
             mode="live" if live else "replay",
             headset=args.headset,
-            viser_port=args.port,
+            # viser 1.x binds the next free port when the requested one is taken.
+            viser_port=server.get_port(),
         )
         frames, reason = run(
             open_session,

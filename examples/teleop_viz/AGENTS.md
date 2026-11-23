@@ -25,8 +25,8 @@ with `--dry-run` on 2026-11-22 at `cf68d3d20`. The venv itself is set up as in
   user who wants to watch, leave the run going and give them the URL from the
   viser box. Ctrl+C ends it with reason `interrupt`.
 - Pass a free `--port`. The default is 8080. If the port is taken, viser 1.1
-  binds the next free port and prints it in its box, and the `viser_port`
-  field still shows the port you asked for.
+  binds the next free port. Read the port from the `viser_port` field of the
+  `start` event, not from your own flag.
 - Exit status 0 is a finished run. Exit status 2 is a usage error, with the
   cause on the last line of stderr. Exit status 1 is a failed headset panel.
 
@@ -137,7 +137,7 @@ been observed, because nobody wore the headset. `manus`, `wuji`, `haptikos`,
 | Exit 1, `teleop_viz: the headset panel ...` on stderr | The XR display session did not open, or stopped | Check that the runtime is up. `--xr-wait -1` waits for the headset until Ctrl+C |
 | Exit 2, `--replay FILE: no such file`, or `is not a readable MCAP file` | Wrong path, or the file is not MCAP | Fix the path |
 | A replay exits `eof` with every field inactive and `data not found` on stderr | The file holds no channel for this view or input | Use the `--view`, `--input`, and `--collection-id` of the recording |
-| The browser shows nothing at the port you passed | The port was taken and viser bound the next one | Open the URL in the viser box on stderr |
+| The browser shows nothing at the port you passed | The port was taken and viser bound the next one | Open the port in the `viser_port` field of the `start` event |
 | `body.joints_valid` is 22 with `--input xsens` | MVN has no finger tracking | Nothing. 22 of 24 is correct |
 | The SpaceMouse stays inactive | `/dev/hidraw*` is root-only | The user runs `src/plugins/spacemouse/install_udev_rules.sh` once on the host and replugs the device. It needs root, so do not run it yourself |
 | The gamepad stays inactive over SSH | No local seat grants access to the device | The user adds their account to the `input` group |
@@ -158,4 +158,4 @@ were not reproduced.
 - A recording of a person is human motion data. Keep it out of the
   repository, for example in `~/Downloads/teleop_viz/`.
 - Run the tests with `cd tests/python/examples/teleop_viz && python -m pytest -q`
-  (`249 passed` on 2026-11-22 at `cf68d3d20`).
+  (all passed on 2026-11-22 at `cf68d3d20`).

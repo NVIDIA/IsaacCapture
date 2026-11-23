@@ -222,8 +222,8 @@ input tables. The ones you reach for first:
 | `--collection-id ID` | Gripper view. The collection that an SE3 tracker input reads |
 | `--accept-eula`, `--no-launch-cloudxr-runtime` | CloudXR launcher flags. The second uses the OpenXR runtime already configured in the process |
 
-If the port is taken, viser 1.1 binds the next free port and prints it in its
-box. The `viser_port` field still shows the port you asked for.
+If the port is taken, viser 1.1 binds the next free port. The `viser_port`
+field and the viser box both show the port it bound.
 
 ## Record and replay
 

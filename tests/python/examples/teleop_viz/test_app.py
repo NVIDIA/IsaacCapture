@@ -28,6 +28,7 @@ def json_lines(capsys) -> list[dict]:
 def test_json_status_is_a_start_line_frame_lines_and_an_exit_line(capsys):
     session = support.FakeSession([tracked()])
     server = support.RecordingServer()
+    server.port = 8124  # viser found 8123 taken and bound the next port
 
     code = main(
         [*HAND, "--frames", "5", "--status", "json", "--port", "8123"],
@@ -42,7 +43,7 @@ def test_json_status_is_a_start_line_frame_lines_and_an_exit_line(capsys):
         "input": "optical",
         "mode": "live",
         "headset": False,
-        "viser_port": 8123,
+        "viser_port": 8124,
     }
     assert [line["event"] for line in frames] == ["frame"]
     assert frames[0]["frame"] == 1

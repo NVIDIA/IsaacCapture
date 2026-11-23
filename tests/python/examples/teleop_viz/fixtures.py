@@ -7,7 +7,7 @@ Every value in a recording is a function of the frame number, so a test knows
 what each replayed frame must show. Also a script, for a recording to replay by
 hand:
 
-    python fixtures.py {hand,gripper} OUT.mcap [--frames N]
+    python fixtures.py {hand,body,gripper} OUT.mcap [--frames N]
 """
 
 import argparse

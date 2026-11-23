@@ -202,6 +202,7 @@ class RecordingServer:
         self.clients: dict[int, SimpleNamespace] = {}
         self._on_connect: list = []
         self.stopped = False
+        self.port = 8080  # what the server bound, which may not be the port asked for
         self.scene = SimpleNamespace(
             set_up_direction=lambda direction: None,
             add_grid=self._add,
@@ -234,6 +235,9 @@ class RecordingServer:
 
     def get_clients(self) -> dict:
         return self.clients
+
+    def get_port(self) -> int:
+        return self.port
 
     def stop(self) -> None:
         self.stopped = True
