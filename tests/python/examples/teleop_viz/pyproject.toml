@@ -17,6 +17,8 @@ dev = [
     "mcap>=1.2.0",
     # test_cli_replay.py runs the example as a process, with its real server.
     "viser>=0.2.0",
+    # render/panel_image.py draws the headset panel's picture.
+    "pillow>=10.1",
 ]
 
 [tool.pytest.ini_options]

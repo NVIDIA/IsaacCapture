@@ -18,7 +18,8 @@ dependencies = [
     "isaaccapture[cloudxr]",
     "mcap>=1.2.0",
     "numpy>=1.23.0",
-    "pillow>=10.0",
+    # 10.1 brought the scalable built-in font the panel picture is lettered in.
+    "pillow>=10.1",
     # viser's console, which app.py moves off stdout.
     "rich",
     # Not >=1.1: viser 1.x caps websockets below the 17.3 that CloudXR needs, so
