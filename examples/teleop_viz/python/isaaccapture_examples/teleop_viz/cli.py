@@ -4,6 +4,7 @@
 """Command line of the viewer, and the registry of its views."""
 
 import argparse
+from pathlib import Path
 from typing import NoReturn
 
 from isaaccapture.cloudxr import CloudXRLauncher
@@ -19,6 +20,8 @@ _DESCRIPTION = """\
 Show an Isaac Capture input device live: in a browser, at the URL viser prints.
 
 Pick what to look at with --view and which device feeds it with --input.
+--record FILE also writes the session to an MCAP file, and --replay FILE shows
+such a file again with no headset, CloudXR or device plugin.
 Press Ctrl+C to stop.
 """
 
@@ -76,6 +79,22 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="DIR",
         help="extra directory to search for device plugins (repeatable)",
     )
+    mcap = parser.add_mutually_exclusive_group()
+    mcap.add_argument(
+        "--record",
+        type=Path,
+        metavar="FILE",
+        help="also record the live session to this MCAP file",
+    )
+    mcap.add_argument(
+        "--replay",
+        type=Path,
+        metavar="FILE",
+        help="show this MCAP recording instead of a live device, then stop",
+    )
+    parser.add_argument(
+        "--loop", action="store_true", help="with --replay: start over at the end"
+    )
     parser.add_argument(
         "--frames", type=_positive_int, metavar="N", help="stop after N frames"
     )
@@ -128,6 +147,10 @@ def parse(argv: list[str]) -> argparse.Namespace:
     """Parse ``argv`` (program name first) and settle ``--input`` for the view."""
     parser = build_parser()
     args = parser.parse_args(argv[1:])
+    if args.loop and args.replay is None:
+        parser.error("--loop needs --replay")
+    if args.replay is not None and not args.replay.is_file():
+        parser.error(f"--replay {args.replay}: no such file")
     inputs = VIEWS[args.view].INPUTS
     if args.input is None:
         args.input = next(iter(inputs))
@@ -141,4 +164,4 @@ def parse(argv: list[str]) -> argparse.Namespace:
 
 def build_view(args: argparse.Namespace) -> View:
     """The view ``args`` selects. Raises ``MissingPluginError``."""
-    return VIEWS[args.view].build(args, replay=False)
+    return VIEWS[args.view].build(args, replay=args.replay is not None)

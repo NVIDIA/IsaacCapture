@@ -19,7 +19,7 @@ from isaaccapture.teleop_session_manager import TeleopSession, TeleopSessionConf
 from . import cli
 from .inputs.plugins import MissingPluginError
 from .render.viser_view import ViserView
-from .session import build_config
+from .session import build_config, replay_frame_count
 from .status import StatusLine
 from .view import View
 
@@ -58,6 +58,16 @@ class Limits:
 
     frames: int | None = None
     duration: float | None = None  # seconds, counted from the first session's start
+    session_frames: int | None = None  # steps one session holds: a replay's length
+    loop: bool = False  # open a new session when one runs out of steps
+
+    def reached(self, frames: int, elapsed: float) -> str | None:
+        """The exit reason once a run-wide limit is hit."""
+        if frames == self.frames:
+            return "frames"
+        if self.duration is not None and elapsed >= self.duration:
+            return "duration"
+        return None
 
 
 class Pacer:
@@ -95,21 +105,29 @@ def run(
     pacer: Pacer,
     clock: Callable[[], float],
 ) -> tuple[int, str]:
-    """Step the session into the view and the renderer. Returns (frames, exit reason)."""
+    """Step sessions into the view and the renderer. Returns (frames, exit reason)."""
     frames = 0
+    started: float | None = None
     try:
-        with view, open_session() as session:
-            started = clock()
+        with view:
             while True:
-                if limits.frames is not None and frames >= limits.frames:
-                    return frames, "frames"
-                if limits.duration is not None and clock() - started >= limits.duration:
-                    return frames, "duration"
-                dt = pacer.wait()
-                frame = view.step(session.step(), dt)
-                renderer.update(frame.scene)
-                frames += 1
-                status.frame(frames, clock() - started, frame.status)
+                with open_session() as session:
+                    if started is None:
+                        started = clock()
+                    played = 0
+                    while played != limits.session_frames:
+                        reason = limits.reached(frames, clock() - started)
+                        if reason is not None:
+                            return frames, reason
+                        dt = pacer.wait()
+                        frame = view.step(session.step(), dt)
+                        renderer.update(frame.scene)
+                        frames += 1
+                        played += 1
+                        status.frame(frames, clock() - started, frame.status)
+                reason = limits.reached(frames, clock() - started)
+                if reason is not None or not limits.loop:
+                    return frames, reason or "eof"
     except KeyboardInterrupt:
         return frames, "interrupt"
 
@@ -121,15 +139,23 @@ def main(argv: list[str], runtime: Runtime | None = None) -> int:
         view = cli.build_view(args)
     except MissingPluginError as error:
         cli.usage_error(str(error))
-    config = build_config(view)
+    live = args.replay is None
+    try:
+        session_frames = None if live else replay_frame_count(args.replay)
+    except ValueError as error:
+        cli.usage_error(f"--replay: {error}")
+    if args.record is not None:
+        args.record.parent.mkdir(parents=True, exist_ok=True)
+    config = build_config(view, record=args.record, replay=args.replay)
     status = StatusLine(args.status, sys.stdout, args.status_every)
 
     @contextlib.contextmanager
     def open_session() -> Iterator[Any]:
-        with runtime.cloudxr(args):
-            logger.info("waiting for the headset to connect (Ctrl+C to stop)")
-            with runtime.session(config) as session:
-                yield session
+        with contextlib.ExitStack() as stack:
+            if live:
+                stack.enter_context(runtime.cloudxr(args))
+                logger.info("waiting for the headset to connect (Ctrl+C to stop)")
+            yield stack.enter_context(runtime.session(config))
 
     server = runtime.viser_server(args.host, args.port)
     try:
@@ -137,8 +163,8 @@ def main(argv: list[str], runtime: Runtime | None = None) -> int:
         view.setup_gui(server)
         status.start(
             view=view.name,
-            input=view.input_name,
-            mode="live",
+            input=view.input_name if live else None,
+            mode="live" if live else "replay",
             headset=False,
             viser_port=args.port,
         )
@@ -147,7 +173,12 @@ def main(argv: list[str], runtime: Runtime | None = None) -> int:
             view,
             renderer,
             status,
-            Limits(frames=args.frames, duration=args.duration),
+            Limits(
+                frames=args.frames,
+                duration=args.duration,
+                session_frames=session_frames,
+                loop=args.loop,
+            ),
             Pacer(args.fps, runtime.clock, runtime.sleep),
             runtime.clock,
         )

@@ -13,6 +13,10 @@ dev = [
     # isaaccapture.cloudxr, which the example's command line imports.
     "cryptography>=3.0",
     "websockets>=17.3",
+    # fixtures.py writes recordings; the example reads their length.
+    "mcap>=1.2.0",
+    # test_cli_replay.py runs the example as a process, with its real server.
+    "viser>=0.2.0",
 ]
 
 [tool.pytest.ini_options]
