@@ -77,11 +77,24 @@ class GridBusy(Exception):
 
 
 @dataclass(frozen=True)
+class FrameInput:
+    """Which stereo pair a camera frame came from, and when it travelled."""
+
+    session_id: int  # the camera receiver's session
+    seq: int  # the pair's number in it
+    # When the camera sender sent the pair, the Thor's wall clock; None: not said.
+    sent_robot_wall_s: float | None
+    # When the camera receiver received it, this machine's monotonic clock.
+    received_ws_mono_s: float
+
+
+@dataclass(frozen=True)
 class Evidence:
     """Which grid a check used: its camera-frame time and its stamp."""
 
     wall_s: float  # capture time of the grid's camera frame, the Thor's wall clock
     grid_stamp: tuple[int, int]  # (refreshes, cache_clears) of the grid
+    frame: FrameInput | None = None  # that camera frame; None: not noted
 
 
 @dataclass(frozen=True)
@@ -90,13 +103,15 @@ class Grant:
 
     through_index: int
     evidence_wall_s: float
+    frame: FrameInput | None = None  # the camera frame of the pass's grid
 
 
 class FrameTimes:
     """Capture times of the newest camera frames, by their Frame.t. Thread-safe.
 
     frame_t is the workstation's monotonic time APAI stamped the camera frame
-    with; evidence_wall_s is its capture time on the Thor's wall clock.
+    with; evidence_wall_s is its capture time on the Thor's wall clock; frame
+    says which stereo pair it is.
     """
 
     def __init__(self, keep: int = FRAME_TIMES_KEPT) -> None:
@@ -105,24 +120,44 @@ class FrameTimes:
         self._keep = int(keep)
         self._lock = threading.Lock()
         self._times: OrderedDict[float, float] = OrderedDict()
+        self._frames: dict[float, FrameInput] = {}
+        self._newest: FrameInput | None = None
 
-    def note(self, frame_t: float, evidence_wall_s: float) -> None:
+    def note(
+        self, frame_t: float, evidence_wall_s: float, frame: FrameInput | None = None
+    ) -> None:
         key, wall = float(frame_t), float(evidence_wall_s)
         if not (math.isfinite(key) and math.isfinite(wall)):
             raise ValueError("camera-frame times must be finite")
         with self._lock:
             self._times.pop(key, None)
             self._times[key] = wall
+            self._frames.pop(key, None)
+            if frame is not None:
+                self._frames[key] = frame
+                self._newest = frame
             while len(self._times) > self._keep:
-                self._times.popitem(last=False)
+                self._frames.pop(self._times.popitem(last=False)[0], None)
 
     def lookup(self, frame_t: float) -> float | None:
         with self._lock:
             return self._times.get(float(frame_t))
 
+    def input(self, frame_t: float) -> FrameInput | None:
+        """Which stereo pair the camera frame noted at frame_t is; None: not said."""
+        with self._lock:
+            return self._frames.get(float(frame_t))
+
+    def newest(self) -> FrameInput | None:
+        """The stereo pair noted last with a capture time; None before the first."""
+        with self._lock:
+            return self._newest
+
     def clear(self) -> None:
         with self._lock:
             self._times.clear()
+            self._frames.clear()
+            self._newest = None
 
     def __len__(self) -> int:
         with self._lock:
@@ -208,6 +243,10 @@ class CheckAhead:
     @property
     def harness(self) -> Any:
         return self._harness
+
+    @property
+    def frame_times(self) -> FrameTimes:
+        return self._frame_times
 
     def grid_stamp(self) -> tuple[int, int]:
         return (int(self._grid.refreshes), int(self._grid.cache_clears))
@@ -309,7 +348,7 @@ class CheckAhead:
                 prev = target
             if wall_s is None:
                 raise self._refused(first, NO_FRAME_TIME, count)
-            return Evidence(wall_s=wall_s, grid_stamp=stamp)
+            return Evidence(wall_s=wall_s, grid_stamp=stamp, frame=self._grid_frame())
         finally:
             self._lock.release()
 
@@ -325,6 +364,11 @@ class CheckAhead:
         frame_t = self._grid._last_refresh
         wall_s = None if frame_t is None else self._frame_times.lookup(frame_t)
         return self.grid_stamp(), wall_s
+
+    def _grid_frame(self) -> FrameInput | None:
+        """Which stereo pair the grid's camera frame is (lock held)."""
+        frame_t = self._grid._last_refresh
+        return None if frame_t is None else self._frame_times.input(frame_t)
 
     def _refused(self, index: int, reason: str, count: int) -> BaseException:
         """A CheckRefused, filed in the checker's violations as its own are."""
@@ -419,4 +463,8 @@ class MoveCheck:
             return None
         if self.approved_through < 0:
             return None
-        return Grant(through_index=self.approved_through, evidence_wall_s=wall_s)
+        return Grant(
+            through_index=self.approved_through,
+            evidence_wall_s=wall_s,
+            frame=check._grid_frame(),
+        )

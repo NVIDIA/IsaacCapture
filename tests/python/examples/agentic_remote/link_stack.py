@@ -48,6 +48,14 @@ PEER_TIMEOUT_S = 3.0
 HOST = "127.0.0.1"
 SERVICE_MODULE = "isaaccapture_examples.agentic_remote.link_service"
 READY = "robot link service: waits for the robot app on "
+SERVER_MODULE = "isaaccapture.teleop_session_server"
+# The mode a test starts the Teleop Session Server in: no CloudXR, no OpenXR.
+SERVER_ARGS = ("--no-headset",)
+SERVER_READY = "Teleop Session Server listening on tcp://"
+# Real seconds the server gets to start; it loads the whole Isaac Capture package.
+SERVER_START_S = 60.0
+# The longest reader socket path Isaac Capture takes, in bytes.
+SOCKET_PATH_BYTES = 103
 
 
 def until(done: Callable[[], Any], what: str, wait_s: float = WAIT_S) -> None:
@@ -210,7 +218,10 @@ class Program:
     Its standard input is a pipe the test types into.
     """
 
-    def __init__(self, module: str, *args: str) -> None:
+    def __init__(
+        self, module: str, *args: str, env: dict[str, str] | None = None
+    ) -> None:
+        """`env` is the process's whole environment; None: program_env()."""
         self.lines: list[str] = []  # what the process wrote, both streams
         self._new: queue.SimpleQueue[str | None] = queue.SimpleQueue()
         self.process = subprocess.Popen(
@@ -219,7 +230,7 @@ class Program:
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
-            env=program_env(),
+            env=program_env() if env is None else env,
         )
         self._reader = threading.Thread(target=self._read, daemon=True)
         self._reader.start()
@@ -295,6 +306,68 @@ class ServiceProcess(Program):
         endpoint = line.removeprefix(READY).split()[0]
         self.port = int(endpoint.rpartition(":")[2])
         return self.port
+
+
+class TeleopServer(Program):
+    """Isaac Capture's Teleop Session Server in its own process, for robot state.
+
+    It listens on 127.0.0.1 and a port the system picks, with its reader socket
+    and its log files in `folder`. `port` names the port of a server that is
+    started again. The process leads its own logging and keeps its output on
+    the pipe the test reads.
+    """
+
+    def __init__(self, folder: Path, port: int = 0) -> None:
+        self.socket_path = str(folder / "rs.sock")
+        size = len(os.fsencode(self.socket_path))
+        assert size <= SOCKET_PATH_BYTES, f"socket path too long: {self.socket_path}"
+        self.port = port
+        self.endpoint = ""  # HOST:PORT a robot app dials, once the server listens
+        env = program_env()
+        env.pop("ISAACCAPTURE_LOG_SOCKET", None)
+        env["ISAACCAPTURE_LOG_DIR"] = str(folder / "logs")
+        env["ISAACCAPTURE_NATIVE_CAPTURE"] = "off"
+        super().__init__(
+            SERVER_MODULE,
+            *SERVER_ARGS,
+            "--listen",
+            f"tcp://{HOST}:{port}",
+            "--robot-state-socket",
+            self.socket_path,
+            env=env,
+        )
+
+    def wait_ready(self) -> str:
+        """Wait until the server listens; the HOST:PORT it listens on."""
+        line = self.wait_line(SERVER_READY, SERVER_START_S)
+        self.endpoint = line.partition(SERVER_READY)[2].strip()
+        self.port = int(self.endpoint.rpartition(":")[2])
+        return self.endpoint
+
+    def stop(self) -> int:
+        """End the server with SIGTERM, as Ctrl+C in its pane does; its exit code."""
+        self.signal(signal.SIGTERM)
+        return self.wait_exit()
+
+    def close(self) -> None:
+        end_server(self)
+
+
+def end_server(program: Program) -> None:
+    """End a Teleop Session Server that still runs, also when it is stopped.
+
+    SIGTERM first: the server then removes its reader socket and its log
+    socket. SIGKILL when it has not ended within WAIT_S.
+    """
+    process = program.process
+    if process.poll() is None:
+        process.send_signal(signal.SIGCONT)
+        process.send_signal(signal.SIGTERM)
+        try:
+            process.wait(WAIT_S)
+        except subprocess.TimeoutExpired:
+            pass
+    Program.close(program)
 
 
 class StartScript(Program):

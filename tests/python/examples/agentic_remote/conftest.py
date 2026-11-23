@@ -92,6 +92,15 @@ def _link_unavailable() -> str | None:
     return None
 
 
+def _robot_state_unavailable() -> str | None:
+    """Why tests marked "robot_state" are skipped, or None when they run."""
+    try:
+        importlib.import_module("isaaccapture.robot_state")
+    except ImportError as missing:
+        return f"isaaccapture.robot_state cannot be imported: {missing}"
+    return None
+
+
 def _folder_unavailable(env: str) -> str | None:
     """Why the folder an environment variable names cannot be used, or None."""
     folder = os.environ.get(env)
@@ -126,6 +135,7 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     for marker, unavailable in (
         ("apai", _apai_unavailable),
         ("link", _link_unavailable),
+        ("robot_state", _robot_state_unavailable),
         ("experiment", _experiment_unavailable),
         ("gpu", _gpu_unavailable),
     ):

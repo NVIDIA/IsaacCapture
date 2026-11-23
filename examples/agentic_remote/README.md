@@ -138,6 +138,13 @@ steps for a session on the real arm are in [First run on the rig](#first-run-on-
   socket. Such a program is a **local client**, and it says in which **role** it attaches:
   agent, console, viewer, tool or human. The robot app serves the same local API on a
   socket of its own for one client, the human program on the Thor.
+- **Robot state** (two words, lower case): Isaac Capture's own way to carry what a robot
+  is and its newest readings. A robot app sends it to the Teleop Session Server, a
+  workstation program of Isaac Capture, and that server serves it to programs on the
+  workstation. It is sent in **series**: a series is a named sequence of small records.
+  The **robot description** is the text that says which series a robot sends. The
+  **reader socket** is the Unix socket on which the server serves robot state. Robot
+  state is not ROBOT_STATE, the link message of this example.
 - **Peer timeout**: a link that receives nothing for 3 s is dead. Each end sends a heartbeat
   every 0.5 s when it has nothing else to send.
 - **APAI**: the agent stack the design builds on. It is not part of this repository;
@@ -188,6 +195,21 @@ inside it; [Layout](#layout) shows where.
 - The robot app: commands admitted by session id, owner number and stop number; moves paced at
   one setpoint per 20 ms and gated by permits; commands for the jaws; STOP and fault-stop; the
   assistance wait; the return to rest; the guarded torque release; the state it publishes.
+- Robot state for Isaac Capture (`robot_app/robot_state.py`): with a server address the robot
+  app also sends the arm's joints, the jaw opening and the single joint reads to Isaac
+  Capture's Teleop Session Server, from a thread of its own. Without an address it sends none.
+  See [Robot state through Isaac Capture](#robot-state-through-isaac-capture).
+- The inputs of an action (`protocol/input_times.py`, `robot_app/input_times.py`): a MOVE, a
+  PERMIT and a GRIPPER name the robot state reading and the camera frame they were computed
+  on, with the times these were sent and received. The robot app records how old they were
+  when the action arrived, and decides nothing by it. Not run on the rig. See
+  [What an action was computed on, and how old that was](#what-an-action-was-computed-on-and-how-old-that-was).
+- A reader of that robot state for the workstation (`readings/`): the arm's joints, its jaws
+  and its single joint reads from the Teleop Session Server, compared with ROBOT_STATE. The
+  agent program takes the arm's pose and its jaw reading from it when
+  `robot_state.source` of its file is `library`; no shipped file says so. See
+  [How the workstation reads it](#how-the-workstation-reads-it) and
+  [How the agent program uses it](#how-the-agent-program-uses-it).
 - A simulated arm and a simple joint-space checker (`sim.py`); they need numpy and nothing else.
 - The same ports on APAI, the agent stack of the design (`apai_backend.py`): its checker and arm
   drivers, unmodified, tested on APAI's software arm and on a stand-in for the motor library.
@@ -520,6 +542,383 @@ notices the same way.
   refused. The motors keep holding while the app is down only as far as the drivers do; see
   section 10 of the design.
 
+### Robot state through Isaac Capture
+
+With a server address the robot app sends robot state (see [Terms](#terms)) to Isaac
+Capture's Teleop Session Server on the workstation. Without one it sends none, and the
+program runs as it did before. ROBOT_STATE on the robot connection is the same in both
+cases. The package `readings/` reads robot state on the workstation and compares it
+with ROBOT_STATE (see [How the workstation reads it](#how-the-workstation-reads-it)).
+The agent program uses what it reads only when its file says `robot_state.source:
+library` (see [How the agent program uses it](#how-the-agent-program-uses-it)). Every
+shipped file says `link`. None of this section ran on the rig.
+
+- **One address is the switch.** `robot_state.server` of the robot app's file names the
+  server as `HOST:PORT`. It is empty in every shipped file. `--robot-state-server
+  HOST:PORT` on the command line replaces it. An address counts only with `--connect`:
+  the two self-tests send no robot state.
+- **A session** is one connection from the robot app to the server, held through Isaac
+  Capture's `TeleopSession`. The robot app asks for a session without a headset. It
+  reads no headset and no controller through it, and nothing that comes down on it is
+  used.
+- **The session holder** is one thread of the robot app, named `robot-app-robot-state`.
+  It alone calls Isaac Capture for robot state: it enters the session, publishes, and
+  enters again after a loss. It has no way to reach the arm.
+- **The hand-over.** The **dispatcher** is the robot app's thread that takes the link
+  messages. Once per `robot_state.publish_period_s` it puts one set of readings into a
+  slot for the session holder. That set is a **hand-over**. The dispatcher never waits
+  for the session holder. A newer hand-over takes the place of one that was not sent
+  yet. The session holder publishes each hand-over once, so a dispatcher that stands
+  still sends nothing new and every reading grows old.
+- **What is sent** is three series, in this order:
+
+  | Series | A record holds | The record's time |
+  |---|---|---|
+  | `joint_reads` | The single joint reads of the last `state.recent_window_s`, valid or not, and each joint's newest valid read. It is five lists with one entry per read: the joint's index, the value in rad, the start and the end of the read in seconds, and 1 for valid or 0 for not valid | The newest read end among them |
+  | `arm` | Per joint its newest valid read. A joint that has none is marked not valid | The read end of the oldest of those reads |
+  | `jaws` | The jaw opening, from 0 closed to 1 open, and whether it is valid | When the jaws were read |
+
+  Every time is on the Thor's monotonic clock, a clock that never goes back, in whole
+  nanoseconds. A record carries the time of its measurement, not the time it was sent.
+  A series without a reading is left out.
+- **An old measurement is shown as old.** With the motors off the robot app reads no
+  joint. It still sends records, each with the time of the last measurement. After the
+  stale limit of the series a reader gets no fresh reading. It can still ask for the
+  old one.
+- **The robot description** is made from the robot app's file, so the joint names and
+  the limits are written in one place. The series `arm` has the file's joint names
+  with the joint box of `limits.recovery`. Four attributes go with it: `session_id`,
+  the robot app's session id of this run; `driver` and `profile_id`, as WELCOME has
+  them; and `contract`, the version of the three series' layout, `1`.
+
+The block `robot_state` of the robot app's file:
+
+| Key | Shipped value | What it is |
+|---|---|---|
+| `server` | empty | The server's `HOST:PORT`. Empty: no robot state is sent and the other keys are not used |
+| `publish_period_s` | `0.05` | One hand-over this often, in seconds. Above 0 |
+| `connect_timeout_s` | `2.0` | The longest one attempt to enter a session takes. Above 0 |
+| `retry_s` | `1.0` | From a failed attempt, or a lost session, to the next attempt. Never below 0.2. After each failed attempt the wait doubles, up to 5 s. After a session it is `retry_s` again |
+| `stale_arm_s` | `0.5` | The stale limit of `arm`: without a newer measurement for this long, a reader gets no fresh reading of the series |
+| `stale_jaws_s` | `1.0` | The same for `jaws` |
+| `stale_joint_reads_s` | `0.5` | The same for `joint_reads` |
+
+A stale limit of 0 switches the limit off: the reading of that series never goes
+stale. A stale limit above 0 and below 1e-9 s, one nanosecond, is refused: Isaac
+Capture keeps the limit in whole nanoseconds and would read it as 0.
+
+**What is refused at the start.** Each of these ends the program with exit code 2 and
+one line, before the arm is connected:
+
+| Case | The line, after `robot app: ` |
+|---|---|
+| `--robot-state-server` without `--connect` | `--robot-state-server can be used with --connect only` |
+| The option is not `HOST:PORT` | The usage, then `argument --robot-state-server: '<text>' is not HOST:PORT` |
+| The file's address is not `HOST:PORT` | `the configuration cannot be used: <file>: robot_state.server '<text>' is not HOST:PORT` |
+| An address and `--human-socket` | `--human-socket cannot be used beside a robot state server (<address>): the robot app holds the Teleop Session Server's one place, and a human program's headset session there would be refused as busy` |
+| The Isaac Capture package has no robot state | `robot state cannot run: Isaac Capture's robot state is not in this build (AGENTIC_REMOTE_ISAAC_CAPTURE_PY): <error>` |
+| The file gives no robot description, for example a joint name with a hyphen | `robot state cannot run: the robot description cannot be built: <error>` |
+
+- **Why `--human-socket` is refused.** The Teleop Session Server takes one robot app
+  at a time. On the Thor the human program holds a session of its own at that server,
+  for the headset. Beside the robot app's session it would be refused as busy. So a
+  person cannot drive from the Thor while robot state is sent.
+- **`human.enabled: true` is not refused.** On one machine the human program is a local
+  client of the robot link service and holds no session at the server. The robot app
+  then prints one more line, `robot app: robot state holds the Teleop Session Server's
+  one place; a human program with a headset session there is refused as busy`.
+- **With `--driver real`** the last three cases are checked before the three
+  questions. The line then begins `robot app: the real driver was not connected: `.
+
+**What the robot app prints.** At the Thor terminal, once it has started: `robot app:
+robot state goes to the Teleop Session Server at <address>`. The lines below go to
+its log, under the logger `isaaccapture.examples.agentic_remote.robot_state`. The
+first one is of level INFO, which `--log-level info` shows.
+
+| Line | When |
+|---|---|
+| `robot state: entered a session at <address> as robot '<robot_id>'` | After each entry |
+| `robot state: no session at <address>: <reason>; trying again` | An attempt failed. Each reason is logged once until a session is entered |
+| `robot state: the session at <address> was lost: <reason>; entering again` | Once per loss |
+| `robot state: the Teleop Session Server at <address> takes no robot state; nothing is published` | Once per session, when the server refuses the records of two hand-overs in a row and the session is not lost |
+| `robot state: series '<series>' was not published: <error>` | Isaac Capture refused a record. Logged once, then counted: `robot state: series '<series>' was not published <n> more times: <error>`, at most once a second |
+| `robot state: the session holder ended: <error>; the robot app runs on without robot state` | An error nobody expected, with its traceback. Robot state comes back only with a new start of the robot app |
+| `robot state: the session holder has not ended: a call into Isaac Capture is under way` | The robot app closed while an attempt to enter a session was under way. It waits at most 5 s for it |
+| `robot state: the hand-over failed: <error>` | The dispatcher could not make or give a hand-over. Logged once per error, under the logger of `app.py`. It is no fault-stop |
+
+**When the server goes away, the arm does nothing.**
+
+- The session holder notices a server that ended at once, and a silent one after 3 s,
+  which is Isaac Capture's own limit. It logs the loss, waits `retry_s` and tries
+  again.
+- The dispatcher and the motion work go on as before. A running move runs to its end
+  and gets its RESULT. STOP works. The robot connection stays up. There is no hold and
+  no fault-stop.
+- A reader on the workstation gets no reading while the server is away.
+- When the server is back, the robot app enters a session again by itself. After a
+  silent server the first attempt can be refused once, with `busy: another robot app
+  is connected to this Teleop Session Server`: the server may still hold the session
+  from before. The next attempt is then taken.
+- A second robot app at the same server is refused with that `busy` line and tries
+  again. The first one keeps its session.
+- When the robot connection is lost, robot state goes on. The hand-over is made with
+  and without a robot connection.
+
+**The start script and the Thor terminal.** While a session is entered or left, Isaac
+Capture points the program's standard output and standard error at a file, to catch
+lines that native code writes. `run_robot_app.sh` sets `ISAACCAPTURE_NATIVE_CAPTURE=off`
+unless the variable is set already. With `off` Isaac Capture leaves both alone, and
+the Thor terminal keeps every line. A robot app started without the script needs the
+variable set by hand.
+
+**What ran.** Tests on the workstation, on 2026-11-21, all on `127.0.0.1` and ports the
+system picked:
+
+- The session holder with a stand-in for the session, on a clock the test moves
+  (`test_robot_state_link.py`).
+- The readings of a hand-over, the hand-over in the robot app, and the start of the
+  program with a stand-in for the session holder (`test_state.py`, `test_app.py`,
+  `test_main.py`, `test_real_driver.py`).
+- The robot app on the simulated arm as a process, with Isaac Capture's Teleop Session
+  Server started with `--no-headset`, the robot link service and a reader program
+  (`test_robot_state_programs.py`). The reader got the three series with the session
+  id of WELCOME. With the motors off the `arm` reading went stale and stayed readable.
+  The server was stopped and started again, and the robot app entered again. A second
+  robot app was refused as busy. The robot link service was stopped: the arm held and
+  robot state went on. Three moves ran to their RESULT while the server was frozen.
+  A file with `human.enabled: true` ran. Each refusal ended with exit code 2.
+
+Not run: anything on the rig; a session between two machines; the real driver with a
+server address; a build of this commit on the Thor. Not measured: what the session
+holder costs beside a move's setpoints. `robot_state_bench.py` in the tests' folder
+prints the count of late setpoints of the same moves with and without a server
+address. It was not run.
+
+#### How the workstation reads it
+
+The package `readings/` reads robot state on the workstation. What it hands out is
+called **readings**: the arm's joints, its jaws and its single joint reads, each with
+its times. The agent program takes them when `robot_state.source` of its file is
+`library` (see [How the agent program uses it](#how-the-agent-program-uses-it)). The
+console and the viewer work from ROBOT_STATE. None of this ran on the rig.
+
+- **One module imports Isaac Capture.** It is `readings/library.py`, and the import is
+  inside the function that connects to the reader socket.
+- **The source** is the class `LibrarySource` of that module. It is given the reader
+  socket's path, and the robot name and the session id of the robot connection's
+  WELCOME. One thread, named `agent-robot-state`, asks the server every
+  `robot_state.poll_s`. One answer holds the server's newest record of each series, so
+  the three series of one answer belong together.
+- **Readings** are made from one answer:
+
+  | Part | What it holds | Its times |
+  |---|---|---|
+  | `arm` | One position per joint, in the order of WELCOME's joint names. A joint without a valid read has no position | The record's time, on the Thor's monotonic clock. Its age. When the robot app handed the record to Isaac Capture, on the Thor's monotonic clock. When the record reached the server, on the workstation's monotonic clock |
+  | `jaws` | The jaw opening, from 0 closed to 1 open | The same four |
+  | `window` | The single joint reads of the series `joint_reads`, each with the start and the end of its read | The record's time and its age |
+
+  `jaws` and `window` are missing when the server has no record of their series.
+  Without a record of `arm` there are no readings.
+- **The age** of a reading says how long ago it was measured. Isaac Capture reckons it
+  across the clocks of the two machines, and it is never too small. The source adds
+  the time that passed since the answer.
+- **When a record was sent and when it reached the server** come with the reading
+  from Isaac Capture (`publish_time_ns`, `receive_time_ns`). For a reader that
+  gives no receive time, the source reads the workstation's clock before it reads
+  the record and takes off how long Isaac Capture says the record has been at the
+  server. That result is never later than the true arrival.
+- **New readings** are made when a series has a newer record. A program can ask for
+  the newest readings, wait for the next ones, or give a function that is called with
+  the new readings each time.
+- **Nothing old is kept.** Readings are always those of the newest answer, and nothing
+  of an earlier answer is in them. There are none while the server does not answer
+  and while no robot app is connected to it.
+
+**The comparison with ROBOT_STATE.** The Teleop Session Server takes robot state from
+any machine that reaches its port. The robot link service takes the robot connection
+from listed addresses only. So the source holds its readings against the newest
+ROBOT_STATE, with the rules of `readings/cross_check.py`, and hands them out only
+when the two agree:
+
+| Rule | What is said when it is broken |
+|---|---|
+| Both name the same session id | `another session` |
+| A joint read that both carry has the same value in both, and is valid in both or in neither. A read is known by its joint and the end of its read | `joint <j> read at <end of the read>: <value> here, <value> in ROBOT_STATE` |
+| When ROBOT_STATE carries joint reads, at least one of them is in the readings too | `no joint read in common with ROBOT_STATE` |
+| Each position of `arm` is a valid read of that joint, in the readings' `window` or in ROBOT_STATE. A record of `arm` holds 32-bit numbers, so the read is compared as a 32-bit number | `arm joint <j> (<position>) is no joint read of the robot` |
+
+The two need not be of one moment: each carries the joint reads of the robot app's
+last `state.recent_window_s`. A joint without a valid read is skipped. The jaw
+opening is not compared. While ROBOT_STATE carries joint reads, readings without
+joint reads are refused, so a jaw opening or a pose is handed out only with joint
+reads that agree. `robot_state.cross_check: false` switches the comparison off.
+
+**Why there are no readings.** The source gives one reason, the first of these that
+applies:
+
+| Reason | When |
+|---|---|
+| `Isaac Capture's robot state cannot be imported: <error>` | The package is not on the Python path, or it has no robot state |
+| `nothing serves robot state at <path>: the Teleop Session Server does not run, or no robot app has sent it robot state yet (pane server)` | The server makes its reader socket when the first robot app sends it robot state. A reader cannot tell the two cases apart |
+| `the Teleop Session Server answers, but robot '<name>' sends it no robot state: no robot app is connected, or another robot is (Isaac Capture's log names it)` | The source reads only the robot that WELCOME names |
+| `robot '<name>' sends robot state of layout '<layout>'; this program reads layout '1'`, or `the robot state of robot '<name>' cannot be read: <error>` | The attribute `contract` of the robot description is not `1`, or a series is missing or has another shape |
+| `robot state is of session <its first 8 characters>, the robot connection's WELCOME is of <its first 8 characters>` | The robot app at the server is another run than the one on the robot connection |
+| `robot '<name>' has sent no arm reading yet` | The server has no record of the series `arm` |
+| `the arm reading is <age> s old, over <limit> s`, or `the arm reading has no age: no clock estimate came with it` | The limit is `robot_state.max_age_s` unless the program that asks names its own |
+| `robot state and ROBOT_STATE disagree: <the first rule that is broken>`, or with `no ROBOT_STATE to compare with (<error>)` in that place | The comparison above |
+
+A function that is called with new readings gets only readings of WELCOME's session
+that agree with ROBOT_STATE. When that stops, the source logs `robot state: readings
+are not handed on: <reason>`, at most once a second, under the logger
+`isaaccapture.examples.agentic_remote.readings`. An error nobody expected ends the
+source's thread with `robot state: the reader thread ended: <error>`. The reason is
+then `the robot state reader ended: <error>`.
+
+**What ran.** Tests on the workstation, on 2026-11-21, all on `127.0.0.1` and ports the
+system picked:
+
+- The source with a stand-in for Isaac Capture's reader, on a clock the test moves
+  (`test_readings.py`). The comparison on readings and ROBOT_STATEs made by hand
+  (`test_cross_check.py`).
+- As processes (`test_robot_state_programs.py`): Isaac Capture's Teleop Session Server
+  started with `--no-headset`, the robot link service, the robot app on the simulated
+  arm, and in the test a local client and the source with Isaac Capture's own reader.
+  Every joint read that the readings held was a read of some ROBOT_STATE, with the
+  same value, with the arm at rest and during four moves. In one run the source made 72
+  readings, 60 of them while the arm moved. None disagreed with the newest
+  ROBOT_STATE. A comparison found 22 to 52 joint reads in both and took under
+  0.3 ms. The `arm` reading was 52 to 190 ms old.
+- A false robot (`test_robot_state_programs.py`): the robot app ran without a server
+  address, and a program of the test took its place at the server, with the robot's
+  name, its session id and other joint values. Without the comparison its pose was
+  handed out. With the comparison no readings were handed out: `no joint read in
+  common with ROBOT_STATE`. When it copied the times of the real joint reads, the
+  comparison named a read whose value differed.
+- A false robot that sends no joint reads (`test_robot_state_programs.py`): it sent
+  a jaw opening that was not the real one, and then the pose that ROBOT_STATE held.
+  Without the comparison both were handed out. With the comparison neither was, for
+  the same reason.
+
+Not run: anything on the rig; a reader on a workstation whose robot app is on another
+machine.
+
+#### How the agent program uses it
+
+With `robot_state.source: library` in its file the agent program takes three things
+from the readings instead of from ROBOT_STATE: the arm's pose, the jaw reading, and
+the joint reads for the self mask. Every shipped file says `link`, and with `link` the
+program runs as it did before: it builds no source and imports nothing of Isaac
+Capture. None of this ran on the rig.
+
+**At the start.** After the WELCOME the program builds the source for the robot and
+the session that WELCOME names, and waits up to `robot_state.ready_timeout_s` for
+readings with a valid value of every joint that agree with ROBOT_STATE.
+
+- When they come it says `robot state: reading robot '<name>' of session <its first 8
+  characters> at <socket path>; the arm reading is <n> ms old; it agrees with
+  ROBOT_STATE`. With `robot_state.cross_check: false` the line ends `it was not
+  compared with ROBOT_STATE (robot_state.cross_check is false)`.
+- When they do not come, the program prints `agent program: robot state cannot be
+  read: <reason>` and ends with exit code 1. The reason is one of
+  [Why there are no readings](#how-the-workstation-reads-it). No task was asked for
+  and no link message was sent.
+- A robot app that is started again sends a new WELCOME. The source then takes the
+  session of that WELCOME.
+
+**Where the readings are used.**
+
+| What | With `link` | With `library` |
+|---|---|---|
+| The pose a skill reads | The joints of the newest ROBOT_STATE, at most `link.state_max_age_s` old | The `arm` reading, at most `robot_state.max_age_s` old. Every joint must have a valid value. The pose's time is the workstation's clock less the reading's age |
+| The pose a move starts at | Joint reads that ended after the call began | An `arm` reading whose oldest joint read ended after the call began. The call's begin is the Thor's clock of the newest ROBOT_STATE. The program waits up to `move.fresh_wait_s` for it |
+| The jaw reading | Known when it is valid, at most `jaws.fresh_s` old and not older than the last arm setpoint | The `jaws` reading, with the same three rules. The time of the last arm setpoint comes from a ROBOT_STATE at most `link.state_max_age_s` old; without one the jaws count as unknown |
+| The jaw opening before a jaw command | The jaw reading of ROBOT_STATE, else its last jaw target | The `jaws` reading, else the last jaw target of ROBOT_STATE |
+| The joint reads for the self mask | The joint reads of each ROBOT_STATE | The `window` of each new readings. The source hands on only readings of WELCOME's session that agree with ROBOT_STATE |
+
+- **After a jaw command** the program waits up to 0.3 s until the `jaws` reading is
+  as new as the jaw reading of ROBOT_STATE. The readings arrive later than the
+  ROBOT_STATE of the same moment. Without this wait the next pose could show the jaws
+  as they were before the command. The program waits the same way when a move has
+  ended: the robot app reads its jaws once more right after every move, and without
+  that wait the first pose after a move shows the jaws as unknown.
+- **A pose made for the self mask from the readings says so.** Its record names the
+  source `robot state joint reads at the capture time`. With `link` it names `ROBOT_STATE
+  samples at the capture time`, as before.
+- **The arm record holds 32-bit numbers.** A pose from the readings is the joint
+  reads rounded to 32 bits. A MOVE whose start pose is such a pose was admitted by the
+  robot app in a test, with the start tolerance the agent program quotes.
+
+**What stays on ROBOT_STATE, whatever the source:** who owns the arm, and every number
+a command quotes; the clocks and every expiry; a move's progress; whether the motors
+are on; the rule that no PERMIT is sent on a ROBOT_STATE older than
+`link.state_renew_age_s`. The console and the viewer read ROBOT_STATE only.
+
+**No new rule on a PERMIT.** PERMITs are sent by the same rules with both sources.
+With `library` each pass of the check ahead notes how old the `arm` reading is. The
+move's line in `moves.jsonl` then has `arm_age_last_s`, the age in the last pass, and
+`arm_age_max_s`, the largest age of the move, both in seconds. `arm_age_last_s` is
+`null` when the last pass had no `arm` reading. No PERMIT waits for a young reading
+or is held back for an old one.
+
+**When robot state goes away while the program runs.**
+
+- A pose read fails with `robot state feedback lost: <reason>`. When nothing serves
+  the readings it fails at once. When the readings are too old, lack a joint or
+  disagree with ROBOT_STATE, the program first waits up to `move.fresh_wait_s` for
+  better ones.
+- No new move starts: it ends with `no fresh joint readings (robot state feedback
+  lost: <reason>); no motion sent`, and nothing is sent.
+- A move that already runs is stopped. The self mask gets no newer joint read, the
+  agent's check of the path ahead then refuses, and the agent program cancels the
+  move's permit. In a run on one machine with the simulated arm the cancel went out
+  0.29 s after the server stopped, 65 of 104 setpoints had been sent, and the arm held
+  with the motors on, with no stop and no fault.
+- A jaw command is not refused by the arm adapter for missing readings, as it is not
+  refused for an old ROBOT_STATE with `link`.
+- The robot connection and the robot app are not touched. When the readings are back,
+  the next move starts.
+
+**Isaac Capture on the import path.** With `library` the program needs the Isaac
+Capture package. It reads the variable `AGENTIC_REMOTE_ISAAC_CAPTURE_PY`, the folder
+of that package, and puts the folder on its import path behind APAI's. It does so
+before its first log line, so its log lines then go through Isaac Capture's logging,
+as those of the robot link service do. `run_workstation.sh` gives the variable to
+every pane. `run_agent.sh` puts the folder on no path, so with `link` nothing of Isaac
+Capture is loaded. When the package cannot be found, the program ends with exit code
+2 and `agent program: robot_state.source is library, but Isaac Capture cannot be
+imported; set AGENTIC_REMOTE_ISAAC_CAPTURE_PY to the folder of its Python package (it
+is '<folder>')`, before anything is attached.
+
+**What ran.** Tests on the workstation, on 2026-11-21, all on `127.0.0.1` and ports the
+system picked. APAI is not installed in the test folder's environment, so these tests
+ran without it. On 2026-11-23 the agent program itself ran once with APAI and the mock
+agent on one machine, with `link` and with `library`: 48 moves each, all completed,
+no setpoint more than 6.81e-08 rad apart.
+
+- The arm adapter on a stand-in for the source, with the agent's own link on a
+  scripted robot side whose ROBOT_STATE held another pose (`test_arm_adapter_library.py`):
+  each row of the table above, the wait after a jaw command and after a move, a move
+  that starts at a reading from after the call began, a lost source that sends no
+  move, and a permit loop that went on with an old `arm` reading and with none, and
+  stopped when ROBOT_STATE stopped. A stand-in gave the few names of APAI that the
+  adapter takes.
+- The self mask's joint history fed from readings (`test_self_mask.py`), and the start
+  of the program with `library` and with `link`, on a stand-in for the source and for
+  APAI's run (`test_launcher.py`).
+- As processes (`test_robot_state_programs.py`): Isaac Capture's Teleop Session
+  Server started with `--no-headset`, the robot link service and the robot app on the
+  simulated arm. The arm adapter, on Isaac Capture's own reader, gave a pose from
+  after a move had ended. The test's client sent a MOVE from that pose, and the
+  robot app admitted it and ran it to its end. The server was then stopped: the
+  adapter gave no pose, with `nothing serves robot state at <path>: ...`, and a MOVE
+  of the test's client still ran.
+
+Not run: anything on the rig; the agent program itself with `library`, because that
+needs APAI. One test starts the agent program as a process on APAI's mock arm with
+`library` (`test_the_real_harness_moves_the_mock_arm_from_library_readings`). It is
+skipped without APAI and has not passed anywhere. Whether APAI, torch and Isaac
+Capture load together in the agent's Python was never tried.
+
 ### The real driver
 
 Connecting APAI's driver for a real arm cuts motor torque for a moment (see
@@ -637,7 +1036,10 @@ and the experiment's viewer, whose page is the live view. All of them reach the 
 through the local API. The human
 program, through which a person drives the arm in demo 2, runs on the Thor on the rig; in
 the one-machine recipes it runs beside them and reaches the arm the same way. Nothing under
-`agent/` imports Isaac Capture or a motor driver, and APAI is not edited: the agent program replaces names of APAI's modules while it runs and puts them back when it
+`agent/` imports Isaac Capture or a motor driver. One module outside it does,
+`readings/library.py`, and the agent program loads that module only with
+`robot_state.source: library` (see
+[How the agent program uses it](#how-the-agent-program-uses-it)). APAI is not edited: the agent program replaces names of APAI's modules while it runs and puts them back when it
 ends, also when one of its start steps fails.
 
 ### What runs where
@@ -653,6 +1055,7 @@ ends, also when one of its start steps fails.
 | The experiment's viewer | Workstation | `./run_viewer.sh`; its page is the live view (see [The experiment's viewer](#the-experiments-viewer) and [The live view](#the-live-view)) |
 | Human program | Thor on the rig; the one machine of the one-machine recipes | On the Thor `bash run_human.sh --config configs/human_rebot.yaml`, beside a robot app started with `--human-socket`; on one machine `bash run_human.sh --config configs/human.yaml` (see [The human program](#the-human-program)) |
 | Teleop Session Server, with the headset's streaming service | Workstation, on the rig only | Isaac Capture's own programs, for demo 2 (step F1 of [the checklist](#first-run-on-the-rig)) |
+| Teleop Session Server for robot state, without a headset | Workstation | `bash run_teleop_server.sh`, or the pane `server` of `run_workstation.sh`; only when `AGENTIC_REMOTE_TELEOP_LISTEN` names its address (see [The start scripts](#the-start-scripts)). Not run on the rig |
 | Console command | Workstation | `python -m isaaccapture_examples.agentic_remote.agent.console_cmd COMMAND` |
 | The console, the agent program, the robot link service, the camera receiver and the experiment's viewer of demo 1 on the rig, together | Workstation | `bash run_workstation.sh --env FILE --thor THOR_ADDRESS`: one window of tmux, a program that splits a terminal into panes, with a pane for each of the five (see [The start scripts](#the-start-scripts)) |
 
@@ -717,6 +1120,12 @@ python -m isaaccapture_examples.agentic_remote.agent --config PATH
   below). `--check` prints no `WARNING` for it; the run does.
 - `--run-dir PATH` names this run's folder; `--log-level` is `debug`, `info`, `warning` or
   `error`.
+- **With `robot_state.source: library` in its file** the program reads the arm's pose
+  and its jaw reading from Isaac Capture's robot state. It then waits at its start for
+  readings, says `robot state: reading robot ...` and goes on, or prints `agent
+  program: robot state cannot be read: <reason>` and ends with exit code 1 before any
+  task. See [How the agent program uses it](#how-the-agent-program-uses-it). No shipped
+  file says `library`, and this was not run on the rig.
 - `--debug-map-hz HZ` (default 2) is how many pictures of the obstacle map the debug
   recording of `--record-debug` stores a second; `--debug-map-hz 0` stores every one. It
   decides only what is written: the obstacle map, the checks and the arm are the same at
@@ -761,8 +1170,8 @@ the line names it.
 | Exit code | Meaning |
 |---|---|
 | 0 | `--task`: the task succeeded and the arm was given back. `--interactive`: every task of the session succeeded and the arm was given back. `--check`: the files can be used. One Ctrl+C: the task was cancelled and a STOP sent |
-| 1 | No robot link service, the robot app not ready in time, another camera calibration or arm profile than the robot app's (at the start, or before a later task after the robot app was restarted), a per-joint list of the arm profile or of a `rig` block that is not of the arm's joint count, APAI's runtime not built (for example, with the full stack, no camera frame within 20 s; with the minimal stack, no usable obstacle grid within `task.grid_wait_s`), a task that ended without success (`--interactive`: any task of the session), an owner request at a task's end that was not answered, the agent still control owner when the program ended, invented exposure times or the minimal stack against a robot app that declares no simulated driver (at the start, or before a later task after the robot app was restarted), a task whose session has no WELCOME within `task.owner_wait_s`, a skill stop that was not cleared (the program said `restart the agent program`), or SIGTERM: a STOP was sent first |
-| 2 | The arguments, `agent.yaml` or the environment cannot be used, APAI cannot be imported, or a recording of the experiment cannot start. Nothing was attached |
+| 1 | No robot link service, the robot app not ready in time, another camera calibration or arm profile than the robot app's (at the start, or before a later task after the robot app was restarted), a per-joint list of the arm profile or of a `rig` block that is not of the arm's joint count, APAI's runtime not built (for example, with the full stack, no camera frame within 20 s; with the minimal stack, no usable obstacle grid within `task.grid_wait_s`), a task that ended without success (`--interactive`: any task of the session), an owner request at a task's end that was not answered, the agent still control owner when the program ended, invented exposure times or the minimal stack against a robot app that declares no simulated driver (at the start, or before a later task after the robot app was restarted), a task whose session has no WELCOME within `task.owner_wait_s`, a skill stop that was not cleared (the program said `restart the agent program`), with `robot_state.source: library` no readings of Isaac Capture's robot state at the start, or SIGTERM: a STOP was sent first |
+| 2 | The arguments, `agent.yaml` or the environment cannot be used, APAI cannot be imported, with `robot_state.source: library` Isaac Capture cannot be imported, or a recording of the experiment cannot start. Nothing was attached |
 | 130 | A second Ctrl+C. A STOP was sent again first |
 
 A task the operator cancelled with Ctrl+C does not count as a task without success. Two of
@@ -1187,6 +1596,15 @@ the tests of `test_viewer.py`.
    the arm holds with the motors on. With the motors already off the program says `the
    arm lies at rest with the motors off` and asks nothing.
 
+**Where a task's poses come from.** Before each move the arm adapter reads a start pose
+from joint reads that ended after the call began. A pose that a skill reads carries the
+jaw reading. With `robot_state.source: link`, the shipped value, both come from
+ROBOT_STATE. With `library` both come from Isaac Capture's robot state, and a move
+does not start while that gives no pose (see
+[How the agent program uses it](#how-the-agent-program-uses-it)). The steps above are
+the same with both: who owns the arm and the numbers a command quotes are always those
+of ROBOT_STATE.
+
 The agent program sends OWNER_REQUEST and STOP; its arm adapter sends MOVE, PERMIT, GRIPPER,
 CHECKER_STATE and one OWNER_REQUEST. It sends no RELEASE, SHUTDOWN, RESET or OPEN. Three of
 its OWNER_REQUESTs concern the motors: "motors_off" from the arm adapter at the end of the
@@ -1280,15 +1698,157 @@ torque.
   pair older than `max_frame_age_s` (3 s) once its depth is computed, and no pair within
   `frame_timeout_s` (10 s). The self mask uses the joint samples of ROBOT_STATE on both
   sides of the exposure; a camera frame without them puts nothing into the obstacle
-  grid.
+  grid. With `robot_state.source: library` they are the joint reads of Isaac Capture's
+  robot state (see [How the agent program uses it](#how-the-agent-program-uses-it)).
 - **Against the experiment's capture on the Thor** the pictures travel as a 60 fps HEVC
   stream over TCP in place of single lossless shots: the pixels are not identical, the
   geometry is, and a picture arrives whole or late, never damaged.
 
+#### What an action was computed on, and how old that was
+
+An **action** here is a MOVE, a PERMIT or a GRIPPER. The agent program computes each one
+from two **inputs**: a **robot state reading**, which says where the arm or the jaws were,
+and a camera frame, which says what the camera saw. Each of the three link messages has
+one optional field, `inputs`. It names those two inputs and carries four times of them:
+
+| Time | What happened then | Clock |
+|---|---|---|
+| T1 | The robot app sent the robot state reading | The Thor's monotonic clock |
+| T2 | The camera sender sent the camera frame | The Thor's wall clock |
+| T3 | The camera receiver received the camera frame | The workstation's monotonic clock |
+| T4 | The workstation received the robot state reading | The workstation's monotonic clock |
+
+A **monotonic clock** counts seconds from the machine's start and never goes back. Each
+machine has its own. A **wall clock** tells the time of day, and it can jump.
+
+The robot app works out how old each input was when the action reached it, and records
+that. **It decides nothing by it.** No action is refused, delayed or shortened for an old
+input. A field that is absent, empty or not what this section describes changes nothing:
+the action is handled as if it had named no inputs. The rules on a permit's evidence
+time, on expiry and on who may drive are untouched.
+
+**The keys of `inputs`.** Each key names its machine (`robot` is the Thor, `ws` the
+workstation), its clock (`mono` or `wall`) and its unit (`_s` seconds, `_ns` whole
+nanoseconds). A value that is not known is left out.
+
+| Key | What it is |
+|---|---|
+| `state_source` | `app:ROBOT_STATE`: a ROBOT_STATE of the robot connection. `library:arm` or `library:jaws`: a reading of that series of Isaac Capture's robot state |
+| `state_sequence` | The number of the ROBOT_STATE (`seq`), or of the reading in its series |
+| `state_sample_robot_mono_ns` | When the reading was measured. For a ROBOT_STATE: its `clock_mono_s` |
+| `state_sent_robot_mono_s` | T1. For a ROBOT_STATE: its `clock_mono_s`, which the robot app writes as it sends it. For a reading of robot state: the moment the robot app handed it to Isaac Capture, which sends it at once |
+| `state_received_ws_mono_s` | T4. For a ROBOT_STATE: when the agent program took it in. For a reading of robot state: when the Teleop Session Server received it |
+| `frame_use` | `grid`: the camera frame of the obstacle grid the setpoints were checked on. `newest`: the newest camera frame that has an evidence time |
+| `frame_session_id`, `frame_seq` | Which stereo pair: the camera receiver's session, and the pair's number in it |
+| `frame_sent_robot_wall_s` | T2: when the camera sender queued the stereo pair for sending. It is not the evidence time, which is the start of the exposure |
+| `frame_received_ws_mono_s` | T3: the camera receiver's stamp of the pair's arrival |
+| `action_sent_ws_mono_s` | When the agent program handed the action to the robot link service |
+| `ws_wall_minus_mono_s` | The workstation's wall clock minus its monotonic clock, read at that moment |
+
+Isaac Capture shows T1 and T4 of a reading as `publish_time_ns` and `receive_time_ns`.
+
+**Which inputs an action names.**
+
+| Action | Robot state reading | Camera frame |
+|---|---|---|
+| MOVE | The reading its start pose was taken from: the `arm` reading with `robot_state.source: library`, else the ROBOT_STATE | The camera frame of the grid that the check before the MOVE ran on (`grid`) |
+| PERMIT | The ROBOT_STATE whose count of sent setpoints the pass used, with either source | The camera frame of that pass's grid (`grid`) |
+| The cancel, a PERMIT that reaches setpoint -1 | As the last PERMIT | As the last PERMIT |
+| GRIPPER | The `jaws` reading with `library`, and none when robot state has no jaw reading; else the newest ROBOT_STATE | The newest camera frame with an evidence time (`newest`); none before the first one |
+
+A camera frame whose times were made up, as those of APAI's mock camera are, is not named.
+
+**What the robot app computes.** It reads its two clocks when the action arrives. All
+numbers are in seconds.
+
+| Number | What it is | What must hold for it to be right |
+|---|---|---|
+| `state_age_s` | From T1 to the arrival: how long ago the robot app sent the reading | Nothing: both are the Thor's monotonic clock |
+| `state_sample_age_s` | From the reading's measurement to the arrival | Nothing |
+| `frame_age_s` | From T2 to the arrival | Nothing: both are the Thor's wall clock |
+| `state_up_s`, `frame_up_s` | The way up: from T1 to T4, and from T2 to T3 | The two wall clocks agree |
+| `state_ws_s`, `frame_ws_s` | On the workstation: from T4, and from T3, to the action's send | Nothing: one clock of the workstation |
+| `down_s` | The way down: from the action's send to its arrival | The two wall clocks agree |
+| `wall_gap_s` | The workstation's wall clock minus the Thor's | The robot connection's own clock estimate |
+| `estimate` | Which estimate `wall_gap_s` rests on: `two_way`, `one_way` (the first moments of a connection) or `none` | |
+| `arrived_robot_mono_s` | When the action arrived, on the Thor's monotonic clock | |
+
+- **How old an input was needs no agreement between the two machines.** The Thor sent
+  the reading and the camera frame, and its own clocks say how long ago that was.
+- **Only the split needs it.** An age is its way up, its time on the workstation and its
+  way down added. The way up and the way down compare a time of one machine with a
+  time of the other, on their wall clocks, which chrony keeps together (see
+  [The clocks of the two machines](#11-the-clocks-of-the-two-machines-once-per-machine)).
+  When the wall clocks are apart, the way up is too long by that much and the way
+  down too short by as much, or the other way round. The age stays right.
+- **`wall_gap_s` says how far apart they are.** It needs no chrony: it comes from the
+  clock estimate that the robot connection makes with its own heartbeats. It is left out
+  when the connection has no estimate.
+- A number whose values are absent, of the wrong kind or not finite is left out. The
+  record also repeats `state_source`, `state_sequence`, `frame_use`, `frame_session_id`
+  and `frame_seq`, each only when it is one of the values above.
+
+**Where the numbers go.**
+
+- **The final RESULT of a MOVE and of a GRIPPER** the robot app took: `detail.inputs`.
+  A refused action's RESULT has none.
+- **ROBOT_STATE**: `health.permit.inputs`, beside the held permit's own facts. They are
+  the numbers of the newest PERMIT the robot app took whole, as they were when that
+  PERMIT arrived, and they stay for as long as that permit is held. A refused PERMIT's
+  numbers are never shown there, and neither are those of a PERMIT of which only the
+  shorter reach was taken.
+- **The robot app's log**, at the level DEBUG, also for a refused action:
+  `input times of MOVE <command id>: {...}`, with `PERMIT <move id>` or `GRIPPER
+  <command id>` for the other two.
+- **The run folder of the agent program**: see
+  [What a run records and measures](#what-a-run-records-and-measures).
+
+An error while the numbers are made is one WARNING, `the input times of a MOVE could
+not be computed: <error>` (or `of a PERMIT`, `of a GRIPPER`), at most once a second for
+each of the three. The action goes on as if it had named no inputs. It is no fault-stop.
+
+**The setting.** `link.send_inputs` of the agent's file is `false` in
+`configs/agent.yaml` and `configs/agent_rebot.yaml`; `configs/agent_mock.yaml` does
+not name it and takes `false`. With `false` the three link
+messages carry `"inputs": null` and the robot app records nothing. Set it to `true` to
+have the inputs named and their ages recorded. The robot app has no
+setting for it: it records what arrives. A robot app from before the field ignores it,
+and an agent program from before it sends none. A PERMIT with every key is about 650
+bytes, against about 220 without the field; the robot app parses up to 16 kB of one.
+
+**What a run with no new setting does differently.** The payload of a MOVE, a PERMIT
+and a GRIPPER has one more key, `inputs`, with the value `null`. No RESULT and no
+ROBOT_STATE has `inputs`: they have it only when an action named any. A line of
+`move-paths.jsonl` has `inputs` and `end.input_ages`, both `null`. The camera frame bridge
+adds `sender_tcp_enqueue_wall_ns` to a pair's record when the camera receiver names the
+send time, and a camera frame's capture facts have `sent_thor_wall_s`.
+
+**None of this ran on the rig**, and none of it ran between two machines. What ran, on
+the workstation on 2026-11-21, on `127.0.0.1` and ports the system picked:
+
+- The robot app's arithmetic on two made-up machines whose clocks are known
+  (`test_input_times.py`): each number was the true duration, also with the wall clocks
+  a quarter of a second apart, where only the way up and the way down moved.
+- The robot app on the simulated arm (`test_input_times_app.py`): a MOVE, a PERMIT, a
+  cancel and a GRIPPER were decided the same with no field, with a good one and with six
+  kinds of garbage. An error in the arithmetic was no fault-stop.
+- The agent's link, its reader of robot state, the camera frame bridge and the arm
+  adapter on a scripted robot side (`test_input_times_agent.py`). A stand-in gave the
+  few names of APAI that the adapter takes; APAI is not installed in the test folder's
+  environment, so **the agent program itself never sent the field**.
+- As processes (`test_input_times_programs.py`): Isaac Capture's Teleop Session Server
+  with `--no-headset`, the robot link service and the robot app on the simulated arm.
+  The test's client named readings of Isaac Capture's own reader. In three runs the
+  `arm` record reached the server 0.03 to 0.08 ms after the robot app handed it over,
+  and it was handed over 143 to 177 ms after its oldest joint read. An action arrived
+  0.7 to 1.5 ms after it was sent. `wall_gap_s` was 0.001 to 0.014 ms, on one machine
+  where the true value is 0.
+
 ### `configs/agent.yaml`
 
 Every number in the shipped file is a first value; none was measured on a robot. A relative
-path is taken from the file's folder. A path (`state_dir`, `link.socket_path`, five keys of
+path is taken from the file's folder. A path (`state_dir`, `link.socket_path`,
+`robot_state.socket_path`, five keys of
 `camera`: `bridge_python`, `camera_pr`, `receiver_socket`, `calibration_dir` and
 `hand_eye_json`, and `experiment.codex_bin`) may name `${AGENTIC_REMOTE_EXPERIMENT_DIR}`,
 `${AGENTIC_REMOTE_CAMERA_PR}` or `${AGENTIC_REMOTE_ENV_DIR}`; another `${NAME}`, one that is
@@ -1299,7 +1859,8 @@ refuses the file (exit code 2) when it
 holds a key the program does not know, a key given twice, a block that is not a mapping, a
 number that is not above 0 (`camera.max_skew_ms` may be 0) or above its upper bound,
 `permits.renew_s` not below `permits.life_s`, with the minimal stack
-`task.max_joint_speed` above `thor.agent_max_joint_speed`, or two equal stream names.
+`task.max_joint_speed` above `thor.agent_max_joint_speed`, two equal stream names, or a
+`robot_state.source` that is neither `link` nor `library`.
 The shipped file names each upper
 bound in a comment; for example a wait for a RESULT is at most 60 s and a joint speed at most
 3 rad/s.
@@ -1307,7 +1868,8 @@ bound in a comment; for example a wait for a RESULT is at most 60 s and a joint 
 | Block | Keys |
 |---|---|
 | top | `state_dir` (see below), `log_level` |
-| `link` | `socket_path` of the robot link service (empty: its default); `connect_timeout_s`; `state_max_age_s`, the oldest ROBOT_STATE a pose is read from; `state_renew_age_s`, the oldest ROBOT_STATE a PERMIT is sent on; `expected_profile_id`, which WELCOME must name (empty: any); `calibration_id` and `allow_unnamed_calibration` (above) |
+| `link` | `socket_path` of the robot link service (empty: its default); `connect_timeout_s`; `state_max_age_s`, the oldest ROBOT_STATE a pose is read from; `state_renew_age_s`, the oldest ROBOT_STATE a PERMIT is sent on; `expected_profile_id`, which WELCOME must name (empty: any); `calibration_id` and `allow_unnamed_calibration` (above); `send_inputs` (false): with `true` each MOVE, PERMIT and GRIPPER names the robot state reading and the camera frame it was computed on, with their times (see [What an action was computed on, and how old that was](#what-an-action-was-computed-on-and-how-old-that-was)). Not run on the rig |
+| `robot_state` | Isaac Capture's robot state on the workstation (see [How the workstation reads it](#how-the-workstation-reads-it)). `source` says where the arm's pose, its jaw reading and its joint reads come from: `link` (the shipped value) is ROBOT_STATE on the robot connection, `library` is the Teleop Session Server's reader socket (see [How the agent program uses it](#how-the-agent-program-uses-it)). With `link` the agent program reads none of the other keys. `socket_path`, the reader socket (empty: the variable `AGENTIC_REMOTE_ROBOT_STATE_SOCKET`, else `robot_state.sock` in the folder of the robot link service's socket); `poll_s` (0.01), the pause between two requests to the server, at most 0.05 s; `answer_timeout_s` (0.2), how long one request waits for the server, at most 1 s; `ready_timeout_s` (10), how long a start waits for readings, at most 120 s; `max_age_s` (0.5), the oldest `arm` reading that is handed out, at most 2 s; `cross_check` (true), the comparison with ROBOT_STATE. `configs/agent_mock.yaml` names none and takes these values. Not run on the rig |
 | `thor` | Copies of three robot app settings: `first_wait_s` and `settle_timeout_s`, which WELCOME does not carry, and `agent_max_joint_speed`, which the robot app also names in WELCOME. Keep them equal to the robot app's file. The agent plans its moves at the lowest of the speed of the experiment launcher's speed profile (the minimal stack: `task.max_joint_speed`), `agent_max_joint_speed` and the limit WELCOME names; for a robot app that names none, the key stands for it |
 | `move` | `start_tol_rad`: a MOVE quotes the smaller of this and half a period's travel at the Thor's agent speed limit; `fresh_wait_s`, the longest wait for joint readings taken after a call began; `start_grid_age_s` and `start_grid_wait_s`, read by the minimal stack only: the full stack takes a third of the experiment's `occupancy.max_age_s` and its `thor_motion.route_preflight_s`; `expires_in_s`, how long a MOVE stays valid on the Thor; `cancel_wait_s` |
 | `permits` | `reach_setpoints` (25), `renew_s` (0.05), `life_s` (1.0) |
@@ -1328,6 +1890,7 @@ bound in a comment; for example a wait for a RESULT is at most 60 s and a joint 
 | `AGENTIC_REMOTE_APAI_SRC` | always | The `src` folder of the APAI checkout |
 | `AGENTIC_REMOTE_EXPERIMENT_DIR` | `experiment.stack: full` | The experiment folder |
 | `AGENTIC_REMOTE_CAMERA_PR` | `--camera link` | The camera streamer example folder |
+| `AGENTIC_REMOTE_ISAAC_CAPTURE_PY` | `robot_state.source: library` | The folder of the Isaac Capture Python package. The script puts it on no path: the agent program reads the variable itself, and only with `library` (see [How the agent program uses it](#how-the-agent-program-uses-it)). It must be in the environment, as `run_workstation.sh` gives it to every pane |
 
 Without one of the first two it prints one line that names the variable and exits with
 code 2. It sets no APAI variable: `APAI_REQUIRE_CUDA`, APAI's strict CUDA mode, stays as the
@@ -1364,6 +1927,52 @@ It needs `AGENTIC_REMOTE_AGENT_PYTHON`, `AGENTIC_REMOTE_EXPERIMENT_DIR` and
 the example's launcher `viewer_live`, which adds the camera's live picture to the page
 and tells the robot app how old the picture on that page is: the page is then the live
 view (see [The live view](#the-live-view)).
+
+`run_teleop_server.sh` starts Isaac Capture's Teleop Session Server on the workstation,
+for robot state (see [Terms](#terms)). It sets the environment and then runs
+`python -m isaaccapture.teleop_session_server --no-headset --listen tcp://<address>
+--robot-state-socket <path>`. With `--no-headset` the server serves robot state and no
+headset: it does not start CloudXR, the headset's streaming service, and it does not
+call OpenXR, the interface a headset is read through.
+
+| Variable | Needed | What it names |
+|---|---|---|
+| `AGENTIC_REMOTE_AGENT_PYTHON` | always | The Python of the workstation environment |
+| `AGENTIC_REMOTE_ISAAC_CAPTURE_PY` | always | The folder of the Isaac Capture Python package built for that Python |
+| `AGENTIC_REMOTE_TELEOP_LISTEN` | always | The address of the workstation that the robot reaches: `HOST` or `HOST:PORT`, with an IPv4 address or a host name as `HOST`. Without a port it is the server's own, 47600 |
+| `AGENTIC_REMOTE_ROBOT_STATE_SOCKET` | optional | The reader socket, an absolute path. Without it: `robot_state.sock` in `$XDG_RUNTIME_DIR/agentic_remote`, else in `/tmp/agentic_remote-<uid>`. That is the folder of the robot link service's default socket |
+| `AGENTIC_REMOTE_TELEOP_SERVER_ARGS` | optional | The server's own arguments, split at spaces, in the place of `--no-headset`. A server that serves a headset gets its arguments here. A value that names no argument, empty or blanks alone, is as not set: the server gets `--no-headset` |
+
+- **It has no default address.** Without `AGENTIC_REMOTE_TELEOP_LISTEN` the script ends
+  with exit code 2 and `run_teleop_server.sh: AGENTIC_REMOTE_TELEOP_LISTEN is not set:
+  name the address of this machine that the robot reaches (the server takes any machine
+  that reaches it)`. The server does not check who connects. Name the workstation's
+  address on the wired link to the Thor, not `0.0.0.0`.
+- **What it prints.** First its own line, `run_teleop_server.sh: Teleop Session Server
+  for robot state on <address>; reader socket <path>`. Then the server's lines: it works
+  when it prints `--no-headset: no headset is served; CloudXR and OpenXR are not used`
+  and `Teleop Session Server listening on tcp://<address>`. The server makes the reader
+  socket when the first robot app sends it robot state.
+- **`--check`** prints the script's own line and starts nothing. Any other argument
+  ends the script with exit code 2 and one line. So does an address that is not `HOST`
+  or `HOST:PORT`, a port above 65535 and a reader socket that is not an absolute path.
+- **Who connects to it.** A robot app started with a server address holds a session
+  at it and sends it robot state (see
+  [Robot state through Isaac Capture](#robot-state-through-isaac-capture)). With no
+  address in the robot app's file or on its command line, nothing connects to it. The
+  agent program reads the reader socket when its file says `robot_state.source:
+  library`, through the package `readings/` (see
+  [How the agent program uses it](#how-the-agent-program-uses-it)). With `link`, the
+  shipped value, no program of the workstation reads it.
+- **What ran.** Tests on the workstation, on 2026-11-21: the script with a stand-in for
+  Python; the script as a process, with the server on `127.0.0.1` and a port the system
+  picked; and a reader program of Isaac Capture that got the three series of the robot
+  description from such a server (`test_robot_state_programs.py`). The block
+  `robot_state` and the robot description were loaded and made from each robot app file
+  of `configs/` (`test_config.py`, `test_robot_state_description.py`). What a stale
+  limit of 0 does was seen in one run by hand with such a server, not by a test: a
+  reading 1.5 s old was still fresh. None of it ran on the rig, and no server ran on
+  port 47600.
 
 `run_workstation.sh` starts the workstation's programs of demo 1 on the rig together, in
 one tmux window. **tmux** is a program that splits one terminal into **panes**, each a
@@ -1471,6 +2080,29 @@ bash run_workstation.sh [--env FILE] [--thor ADDRESS] [--session NAME]
   The script's line `viewer: ...` names the page's address in both cases. A
   value that is not an IPv4 address or a host name of letters, digits, dots and hyphens
   is refused with exit code 2 and one line.
+- **A sixth pane, `server`, is optional.** With `AGENTIC_REMOTE_TELEOP_LISTEN` set, in
+  FILE or in the environment, the script makes one more pane, `server`, beside `service`
+  in the second row; `camera` and `viewer` then share the third. Its command is `bash
+  ./run_teleop_server.sh`, the script above, and it is sent first. The script then
+  names six panes, `panes console, agent, service, server, camera, viewer`, and
+  `--print` prints `# server` and its command before the others. Without the variable
+  no such pane is made, and no command and no printed line differs.
+  - **The reader socket's path goes to every pane.** With the pane `server`, each
+    pane's command carries `AGENTIC_REMOTE_ROBOT_STATE_SOCKET`: the variable's value,
+    or without one `robot_state.sock` in the folder of the robot link service's socket.
+    A value of that variable is carried without the pane too, for a server started by
+    hand. `AGENTIC_REMOTE_TELEOP_SERVER_ARGS` goes to the pane `server` only.
+  - **A value the server's script refuses** ends `run_workstation.sh` with exit code 2
+    and that line, and nothing is started.
+  - **One address holds one server.** The Teleop Session Server with a headset, which
+    demo 2 starts by hand, listens on the same port 47600. The two do not run together
+    on one address.
+  - **To end it**, press Ctrl+C in the pane `server`. A robot app that sends it robot
+    state then logs the loss and tries again until the server runs again. Its arm is
+    not affected.
+  - **What ran.** Tests with a stand-in for tmux, which starts nothing
+    (`test_launcher.py`), and `--print`. No tmux window with six panes was started,
+    and none on the rig.
 - **Exit code 2 and nothing started**: an unknown argument, a variable that is not set,
   a Python that cannot be run, a folder that is none, no `tmux` on `PATH`, or a tmux
   session of that name that exists already.
@@ -1538,11 +2170,11 @@ summary.
 
 | File | One line per | What it holds |
 |---|---|---|
-| `robot-state.jsonl` | ROBOT_STATE while the arm moves or one of the program's jaw commands runs; else one a second | What the robot app reports of the motors: the measured joints `q` (the newest reading of each joint) and `sample_span_s`, how far apart those readings ended; `reading_age_s`; `target_q` and `target_t`, the last joint target the Thor sent and when; the jaws (`opening` from 0 closed to 1 open, its time `t`, `valid`, `last_target`, `load`); the move (`move_id`, `move_index`, the count of setpoints sent, `move_total`, `move_stage`); `missed_deadlines`, the Thor's running count of setpoints it sent late; `permit`, the permit the Thor holds; `reads`, the single joint reads since the line before (count, total and longest read time); `arrived_mono_s`, `seq`, the Thor's clock pair, `transit_above_shortest_s`, the control owner and the stop number |
+| `robot-state.jsonl` | ROBOT_STATE while the arm moves or one of the program's jaw commands runs; else one a second | What the robot app reports of the motors: the measured joints `q` (the newest reading of each joint) and `sample_span_s`, how far apart those readings ended; `reading_age_s`; `target_q` and `target_t`, the last joint target the Thor sent and when; the jaws (`opening` from 0 closed to 1 open, its time `t`, `valid`, `last_target`, `load`); the move (`move_id`, `move_index`, the count of setpoints sent, `move_total`, `move_stage`); `missed_deadlines`, the Thor's running count of setpoints it sent late; `permit`, the permit the Thor holds, with `inputs` when its PERMIT named any: how old they were when it arrived; `reads`, the single joint reads since the line before (count, total and longest read time); `arrived_mono_s`, `seq`, the Thor's clock pair, `transit_above_shortest_s`, the control owner and the stop number |
 | `moves.jsonl` | call of the arm's move, also one the checker refused before a MOVE was sent | The stretches of a move, see below |
 | `move-paths.jsonl` | MOVE the agent sent, or could not send | The joint path the agent planned for it: every setpoint, in order, and how the move ended, see below |
-| `jaw-commands.jsonl` | jaw command | What a re-run needs of it: `mode`, the `opening` asked for, `effort`, `scout_opening` (the scout stage of a two-stage close, only then), `timeout_s` (how long the command was good for), `sent_mono_s` and `sent_utc` (when it left), and `skill` and `trace_step` as in `move-paths.jsonl`. Then what came of it: `sent_to_result_s`, from the GRIPPER link message to its final RESULT; `status`, `outcome`, `result_opening`; `waited_s`, with the wait for two later ROBOT_STATEs; under `thor` the ROBOT_STATEs that came meanwhile: `trace`, per ROBOT_STATE the Thor's clock, the measured opening and the last target sent (600 at most), and `target_gap_max`, the largest distance between the two |
-| `camera-deliveries.jsonl` | camera frame the agent's camera returned to APAI | `frame_t`, the camera frame's time; `returned_mono_s`, when the camera handed it to APAI; `age_at_return_s`, the second less the first; `capture`, the camera frame's capture facts as the camera wrote them |
+| `jaw-commands.jsonl` | jaw command | What a re-run needs of it: `mode`, the `opening` asked for, `effort`, `scout_opening` (the scout stage of a two-stage close, only then), `timeout_s` (how long the command was good for), `sent_mono_s` and `sent_utc` (when it left), `skill` and `trace_step` as in `move-paths.jsonl`, and `inputs`, what the GRIPPER named as its inputs (only with `link.send_inputs`). Then what came of it: `input_ages`, how old the robot app found those inputs (only when its RESULT says so); `sent_to_result_s`, from the GRIPPER link message to its final RESULT; `status`, `outcome`, `result_opening`; `waited_s`, with the wait for two later ROBOT_STATEs; under `thor` the ROBOT_STATEs that came meanwhile: `trace`, per ROBOT_STATE the Thor's clock, the measured opening and the last target sent (600 at most), and `target_gap_max`, the largest distance between the two |
+| `camera-deliveries.jsonl` | camera frame the agent's camera returned to APAI | `frame_t`, the camera frame's time; `returned_mono_s`, when the camera handed it to APAI; `age_at_return_s`, the second less the first; `capture`, the camera frame's capture facts as the camera wrote them, among them `sent_thor_wall_s`, when the camera sender sent the stereo pair, on the Thor's wall clock (`null` when the camera receiver names no send time) |
 | `link-latency.jsonl` | second in which a ROBOT_STATE arrived, and a last line at the end | The robot connection: `states` and `seq_missing` (ROBOT_STATEs that arrived, and those that did not, by their numbers), `arrival_gap_max_s`, `transit_above_shortest_s` (median and longest), `clock_offset_s`, `clock_spread_s`, `clock_samples`, `clock_steps`; `joint_reads` and `read_gaps`; `reading_age_s`, `missed_deadlines`, `view_age_s` of the newest ROBOT_STATE; `permit_frame_age_max_s`; and what ended in that second: `first_result_after_s` of a move, `jaw_result_s` of a jaw command, `stop_shown_s` of a STOP |
 | `latency-summary.txt` | kind of duration | count, median, 95th percentile and longest of each kind over the run, and four lines on the clocks, the setpoint pace and the counts |
 
@@ -1571,6 +2203,9 @@ message and the PERMITs behind it. Its line holds, in the order they happen:
   `approved`, `sent_seen`.
 - How it ended: `ended` (`completed`, `not_settled`, or the name of the error APAI got),
   and the robot app's `status`, `outcome` and `sent`.
+- `input_ages`, only when the robot app's RESULT has them: how old it found the
+  MOVE's inputs when the MOVE arrived (see
+  [What an action was computed on, and how old that was](#what-an-action-was-computed-on-and-how-old-that-was)).
 - `path_file`, in a line with a `move_id`: `move-paths.jsonl`, where the line with the same
   `move_id` holds the move's setpoints.
 - Under `thor`, from the ROBOT_STATEs that named the move, on the Thor's clock: `states`,
@@ -1596,7 +2231,9 @@ leaves a line for each MOVE. A line holds:
   `period_s`; `start_q`, the pose it was planned from, and `start_tol_rad`, how far from
   it the robot app may find the arm; `grasp_region` (`center_xy`, `radius_m`, `z_min`,
   `z_max`) or `null`; `evidence_wall_s`, the time of the camera frame behind the check
-  before it was sent; `expires_in_s`.
+  before it was sent; `expires_in_s`; `inputs`, the reading and the camera frame the
+  MOVE named as its inputs, with their times, or `null` with `link.send_inputs: false`.
+  The time the MOVE left is `sent_mono_s` of the line.
 - `skill` and `trace_step`: the tool that asked for the move, and the `step` of that
   tool's row in APAI's `trace.jsonl`. The step is the one the trace had ready for its
   next row when the tool was called. Both are `null` for a move no tool asked for.
@@ -1604,7 +2241,9 @@ leaves a line for each MOVE. A line holds:
   `failed`), `sent`, **how many of the setpoints it sent to the motors**, `reason`, its
   text, `outcome` and `end_q`, the pose it measured at the end; `sent_seen`, the count
   the last ROBOT_STATE before the end showed; `error`, the error APAI got for the move on
-  the workstation, `null` for a move that returned; and `utc` and `mono_s` of the end.
+  the workstation, `null` for a move that returned; `input_ages`, how old the robot
+  app found the MOVE's inputs, `null` when its RESULT does not say; and `utc` and
+  `mono_s` of the end.
   `end` is `null` when the program ended before the move did.
 - `count`, and last in the line `setpoints`: every joint setpoint in order, each value
   as it was sent, so the text reads back as the same number.
@@ -3615,7 +4254,9 @@ one machine with the synthetic controller (`test_human_on_thor.py`).
   API for one client of the role `human`. A second human program is refused there, and
   so is every other role. `socket_path` of `configs/human_rebot.yaml` names the same
   path. Both programs take a path that begins with `~` from the home folder themselves,
-  whether or not a shell expanded it. The socket's folder
+  whether or not a shell expanded it. A robot app that sends robot state to a Teleop
+  Session Server refuses `--human-socket` (see
+  [Robot state through Isaac Capture](#robot-state-through-isaac-capture)). The socket's folder
   must be the user's own with mode 0700, and the robot app makes it when it is not
   there. The socket's file has mode 0600 and goes when the robot app ends.
 - **The teleop connection crosses between the machines.** `teleop.endpoint` of
@@ -4217,6 +4858,10 @@ A sender can be wrong or flood the link, so the robot app trusts nothing that ar
   another id is refused under the id cut to that length. A reason is cut to 256 characters, a
   sender, request, action or mode to 64, and characters that cannot be printed become spaces
   before the text reaches a RESULT, an EVENT, ROBOT_STATE, the log or the Thor terminal.
+- **The field `inputs` is read, never obeyed.** A MOVE, a PERMIT and a GRIPPER may say what
+  they were computed on. The robot app reads the keys it knows, each only when it is of the
+  right kind, and records how old those inputs were. Anything else in the field is ignored. No
+  text of the field reaches a RESULT, ROBOT_STATE or the log but the five names it knows.
 - **A refused permit is named.** A MOVE refused for want of a permit says why its last permit
   was refused, for example `permit evidence is in the future` when the two clocks disagree.
 - **Repeats are counted, not written.** A log line that a link can make repeat, and a refusal
@@ -4541,6 +5186,83 @@ reset, open, close, quit or help`. It prints every operator event of the robot a
 
 What is known not to work as one would wish, and is left as it is. None of these makes a
 program cut torque: where they touch the arm at all, it holds.
+
+On robot state through Isaac Capture:
+
+- **Robot state is used only when a file asks for it.** Every shipped agent file says
+  `robot_state.source: link`, and the agent program then works from ROBOT_STATE alone.
+  With `library` it takes the arm's pose, the jaw reading and the self mask's joint
+  reads from robot state. The console and the viewer work from ROBOT_STATE with
+  either value.
+- **The agent program has not run with `library`.** Its arm adapter, its self mask's
+  joint history and its start were tested with stand-ins, and the arm adapter on
+  Isaac Capture's own reader. The program itself needs APAI, which the test folder's
+  environment does not have. Whether APAI, torch and Isaac Capture load together in
+  the agent's Python was never tried.
+- **With `library` the agent program needs a second connection to be alive.** A move
+  starts only with readings from the Teleop Session Server and with ROBOT_STATE from
+  the robot connection. When the server is away, no move starts until it is back.
+  The robot app and a move that already runs are not affected.
+- **With `library` a pose is older than with `link`.** Robot state reaches the
+  workstation later than the ROBOT_STATE of the same moment: in the tests on one
+  machine the `arm` reading was 52 to 190 ms old. How old it is on the rig, at rest and
+  during a move, is not measured. Each move records it (`arm_age_max_s`). No PERMIT
+  is held back for an old `arm` reading.
+- **What the self mask does when the readings stop during a move was not run.** It then
+  gets no newer joint read. The experiment's joint history decides whether it still
+  gives a pose for a camera frame.
+- **With `library` the agent program's log lines go through Isaac Capture's logging**,
+  as the robot link service's do. With `link` they go through the example's own
+  handler, as before. How the agent's terminal then looks was not run.
+- **The arm adapter refuses no jaw command for missing readings.** With `library` a
+  move does not start without readings. A jaw command is still sent, as it is with
+  `link` on an old ROBOT_STATE. The robot app applies its own rules to it.
+- **The comparison with ROBOT_STATE covers joint reads only.** The jaw opening is not
+  compared. A sender that knows the real joint reads passes it: the robot connection
+  is not encrypted, so a machine that can read it can copy them. While ROBOT_STATE
+  carries no joint read at all (the robot app has read no joint since its start),
+  there is nothing to hold the readings against: a sender with joint reads of its
+  own passes it too.
+- **A person cannot drive from the Thor while robot state is sent.** The robot app
+  refuses `--human-socket` beside a server address, because the Teleop Session Server
+  takes one robot app at a time.
+- **An error nobody expected ends the session holder for the rest of the run.** The
+  robot app runs on and logs one line. Robot state comes back with a new start of the
+  robot app.
+- **The server does not check who connects.** Any machine that reaches its port can
+  send it robot state under any robot name. `run_teleop_server.sh` has no default
+  address for that reason.
+- **Not run on the rig, and its cost is not measured.** No session ran between two
+  machines. What the session holder costs on the Thor beside a move's setpoints is
+  not known; on the workstation three moves of the simulated arm ran to their RESULT
+  while the server was frozen.
+
+On the inputs an action names:
+
+- **Not run on the rig, and not with APAI.** The field `inputs` never travelled between
+  two machines, and the agent program itself never sent it: its link, its camera path and
+  its arm adapter were tested on stand-ins. `link.send_inputs` ships `false`: no run
+  sends the field until that key is `true` in the agent's file.
+- **The ages are recorded and nothing looks at them.** No program warns of an old
+  input, and no limit on an age exists.
+- **The workstation writes the field, and the robot app cannot check it.** A wrong
+  time in it gives a wrong record and nothing else.
+- **The split of an age needs chrony.** The way up and the way down are right only
+  while the two wall clocks agree. `wall_gap_s` shows the difference; nothing corrects
+  the split by it.
+- **T2 is the camera sender's send time, not the exposure.** How long the sender held
+  a stereo pair before it sent it is the difference to the evidence time, and no number
+  of the record gives it.
+- **T1 of a ROBOT_STATE is its own stamp.** The robot app writes that stamp when it
+  builds the ROBOT_STATE, a moment before the link sends it.
+- **A MOVE's ROBOT_STATE may have no T4.** With `robot_state.source: link` the start
+  pose can come from a ROBOT_STATE that a newer one has replaced by the time the
+  MOVE's inputs are made. Its arrival time is then not known, and `state_up_s` and
+  `state_ws_s` are left out.
+- **A camera frame that was noted without its stereo pair is not named.** That is so
+  for APAI's mock camera and for a camera frame without an evidence time.
+- **With a ZED the field names no camera frame.** Its camera frames carry no evidence
+  time.
 
 On the human path:
 
@@ -4879,6 +5601,8 @@ examples/agentic_remote/
                               workstation: its page is the live view
   run_workstation.sh          the workstation's programs of demo 1 on the rig, together
                               in one tmux window
+  run_teleop_server.sh        start script of Isaac Capture's Teleop Session Server for
+                              robot state, for the workstation
   run_human.sh                start script of the human program: for the Thor on the rig,
                               for the one machine of the recipes
   run_robot_app.sh            start script for the Thor
@@ -4888,6 +5612,7 @@ examples/agentic_remote/
     protocol/
       messages.py carrier.py             link messages and the carrier; on both machines
       link_carrier.py local_messages.py  the carrier on a real link; the local API's own messages
+      input_times.py                     the field `inputs`: what an action was computed on, and its times
       confirm.py                         the typed confirmations; an AI agent's environment
     robot_app/
       interfaces.py clock.py config.py   ports, clocks, settings
@@ -4895,6 +5620,8 @@ examples/agentic_remote/
       executor.py gripper.py             moves; jaw commands
       stop.py waits.py rest.py           STOP and fault-stop; assistance wait; rest and release
       state.py app.py connection.py      the published robot state; all of it wired; the dialer
+      robot_state.py                     robot state for Isaac Capture: the description, the session holder
+      input_times.py                     how old the inputs of an action were when it arrived
       human.py                           a person's joint targets and the human drive
       human_socket.py                    the robot app's own socket for the human program
       inbox.py text.py                   the backlog off the link; text cut and lines counted
@@ -4916,6 +5643,9 @@ examples/agentic_remote/
       debug_recording.py                 what the debug recording stores of the obstacle map, and drops at its size
       clear_grid.py                      the clear grid of the one-machine recipe
       console_cmd.py                     the console command
+    readings/
+      model.py library.py                the arm's readings; read from Isaac Capture's robot state
+      cross_check.py                     readings held against a ROBOT_STATE
     human/
       types.py                           the human program's settings and the types its parts share
       retarget.py ik.py                  the retargeting graph; the inverse kinematics
@@ -5043,7 +5773,8 @@ machines, put the workstation's own address in `listen.address`, the Thor's in
 **With a task of the agent**, the agent program needs more than the three programs above:
 the robot app on APAI's software arm with a file whose limit sets fit the profile's speed
 cap, an agent file for APAI's mock scene, and an obstacle grid. The next section is that
-recipe.
+recipe. Its last part, "The same run with robot state", adds Isaac Capture's Teleop
+Session Server and an agent file that says `robot_state.source: library`.
 
 The tests run the agent program inside the test process on APAI's mock scene, with a
 stand-in for the obstacle grid bridge and the typed lines scripted, together with the robot
@@ -5128,6 +5859,25 @@ them. Of steps 7 and 8 the test waits for `stop: taken`, `rest: RESULT completed
 motion `rest_unpowered` with the motors off, the agent's `the arm lies at rest with the
 motors off` and the exit codes; the `[jaws]`, `[release]` and `[shutdown]` lines between
 them are those the robot app prints for every such `rest` and shutdown.
+
+**The same run with robot state**, optional. The agent program then takes the arm's
+pose and its jaw reading from Isaac Capture's robot state (see
+[How the agent program uses it](#how-the-agent-program-uses-it)). **Nobody ran these
+steps**, neither a person nor a test: the test that starts the agent program this way
+needs APAI and was skipped. The lines below are those the programs print in the tests
+of their parts. Three things change in the recipe above:
+
+| Step | What changes | Must show |
+|---|---|---|
+| Before step 1, in a terminal of its own | `AGENTIC_REMOTE_AGENT_PYTHON="$PY" AGENTIC_REMOTE_TELEOP_LISTEN=127.0.0.1 bash run_teleop_server.sh`. It starts the Teleop Session Server without a headset on 127.0.0.1, port 47600 | `run_teleop_server.sh: Teleop Session Server for robot state on 127.0.0.1:47600; reader socket <path>`, then `Teleop Session Server listening on tcp://127.0.0.1:47600` |
+| 2 | Add `--robot-state-server 127.0.0.1:47600` to the robot app's command | Also `robot app: robot state goes to the Teleop Session Server at 127.0.0.1:47600` |
+| 4 | Make a copy of the agent's file with two more lines, and start the agent program with it: `{ cat configs/agent_mock.yaml; printf 'robot_state:\n  source: library\n'; } > configs/demo1_library.yaml`, then `--config configs/demo1_library.yaml` in the command. The copy lies in `configs/`, so its relative paths stay the same. Do not commit it | After `[agent] robot connection up: ...`: `[agent] robot state: reading robot 'apai-mock-arm' of session <its first 8 characters> at <path>; the arm reading is <n> ms old; it agrees with ROBOT_STATE` |
+
+The reader socket needs no setting here: the server's script and the agent program
+both take `robot_state.sock` in the folder of the robot link service's default socket.
+To end, press Ctrl+C in the server's terminal after the other programs have ended.
+While the server is stopped the agent program starts no move and says `robot state
+feedback lost: ...`; the robot app and the console go on.
 
 ## Run demo 2 on one machine
 
@@ -5274,12 +6024,13 @@ AGENTIC_REMOTE_APAI_SRC=/path/to/apai/src .venv/bin/python -m pytest -q
 
 The same variable lets `--arm apai` find APAI.
 
-The tests carry four markers. Each skips its tests, with the reason, when what it needs is
+The tests carry five markers. Each skips its tests, with the reason, when what it needs is
 missing:
 
 | Marker | Needs |
 |---|---|
 | `link` | Isaac Capture's remote link on the Python path |
+| `robot_state` | Isaac Capture's robot state on the Python path (`isaaccapture.robot_state`). The tests of `test_robot_state_programs.py` start Isaac Capture's Teleop Session Server as a process, without a headset, on 127.0.0.1 and a port the system picks, with its reader socket in pytest's temporary folder; those that start the robot app beside it carry the marker `link` too. `test_robot_state_description.py` hands the robot description to Isaac Capture's parser. `test_robot_state_link.py`, the tests of the session holder, needs neither marker: a stand-in takes the session's place. Neither do `test_readings.py`, the tests of the workstation's reader on a stand-in for Isaac Capture's reader, and `test_cross_check.py`, the tests of the comparison with ROBOT_STATE. `test_input_times_programs.py` carries both markers: it starts the server, the robot link service and the robot app and sends actions that name their inputs |
 | `apai` | `AGENTIC_REMOTE_APAI_SRC` and the `apai` extra |
 | `experiment` | `AGENTIC_REMOTE_EXPERIMENT_DIR`; a test whose experiment module needs a package the environment lacks is skipped too |
 | `gpu` | torch with CUDA. The test environment has no torch, so these are always skipped there |
@@ -5291,6 +6042,18 @@ The agent side's tests are `test_agent_link.py`, `test_setpoints.py`, `test_chec
 `test_agent_options.py`, `test_gripper_timeout.py` and
 `test_agent_end_to_end.py`. Where they drive the robot app with the real permit loop, the robot
 app runs on the machine's clock and a move takes its real length.
+`test_arm_adapter_library.py` holds the arm adapter's tests on readings of Isaac
+Capture's robot state. It needs no marker: a stand-in takes the source's place, and
+without APAI another stand-in gives the few names of APAI that the arm adapter takes.
+
+Four files hold the tests of the field `inputs` (see
+[What an action was computed on, and how old that was](#what-an-action-was-computed-on-and-how-old-that-was)):
+`test_input_times.py`, the field as it travels and the robot app's arithmetic, on two
+made-up machines; `test_input_times_app.py`, the robot app on the simulated arm;
+`test_input_times_agent.py`, the agent's link, its reader of robot state, the camera
+path and the arm adapter, with the same stand-ins as `test_arm_adapter_library.py`; and
+`test_input_times_programs.py`, the programs as processes. The first three need no
+marker.
 
 Four files hold what the robot app and the agent program do at four edges:
 
@@ -5717,13 +6480,26 @@ AGENTIC_REMOTE_EXPERIMENT_DIR=<experiment folder>
 AGENTIC_REMOTE_CAMERA_PR=<camera streamer folder>
 # Optional: the address the experiment's viewer listens on, without a token.
 # AGENTIC_REMOTE_VIEWER_HOST=0.0.0.0
+# Optional: the address the Teleop Session Server for robot state listens on.
+# AGENTIC_REMOTE_TELEOP_LISTEN=<workstation address>
 ```
+
+`AGENTIC_REMOTE_CAMERA_PR` names the folder `examples/camera_streamer` of a checkout of
+the camera streamer. Check out commit `4deef30fd` of its branch `rahulsi/zed_streamer`,
+on both machines. No program checks the commit, and whether the rig's camera programs
+run it was not checked.
 
 `AGENTIC_REMOTE_VIEWER_HOST` is optional, and only `run_workstation.sh` reads it. It
 names the address the experiment's viewer listens on: the workstation's address on the
 internal network, or `0.0.0.0` for every interface. With it anyone who can reach that
 address can see the camera pictures, the maps and the timings of the runs, without a
 token. Without it the viewer listens on `127.0.0.1` only and asks for its token.
+
+`AGENTIC_REMOTE_TELEOP_LISTEN` is optional too. It names the workstation's address on
+the wired link to the Thor. With it `run_workstation.sh` starts Isaac Capture's Teleop
+Session Server for robot state in a sixth pane, and `bash run_teleop_server.sh` starts
+it by hand (see [The start scripts](#the-start-scripts)). The server takes any machine that
+reaches that address, so do not write `0.0.0.0`. Not run on the rig.
 
 ```bash
 set -a; source <environment folder>/workstation.env; set +a
@@ -5898,6 +6674,17 @@ of a pane and how to leave. Started by hand, one terminal each, the order is:
 | 4 | The experiment's viewer, whose page is the live view | `./run_viewer.sh` | Its address and how to open the page with its token (see [The experiment's viewer](#the-experiments-viewer)); `viewer: live view: attached to the robot link service at <socket>; ...`. Open the page and keep its tab visible, with the live picture showing: a person's takeover needs it |
 | 5 | Agent program | `./run_agent.sh --config configs/agent_rebot.yaml --interactive` | Only once the console shows the robot connection up: `[agent] robot connection up: ... driver real ...`, `[agent] obstacle grid: live ...` and the prompt `task> ` |
 
+**The Teleop Session Server for robot state** is a sixth program. It is started only
+when `AGENTIC_REMOTE_TELEOP_LISTEN` is in the workstation's file: `run_workstation.sh`
+then starts it first, in the pane `server`. By hand, in a terminal of its own and with
+the file read into that terminal: `bash run_teleop_server.sh`. It works when it prints
+`--no-headset: no headset is served; CloudXR and OpenXR are not used` and `Teleop
+Session Server listening on tcp://<workstation address>:47600`. A robot app started
+with `--robot-state-server` (step 9) sends it robot state; the agent program reads it
+only with `robot_state.source: library` (see
+[Robot state through Isaac Capture](#robot-state-through-isaac-capture)). Not run on
+the rig.
+
 **The address of the viewer's page** is in the line `viewer: ...` that
 `run_workstation.sh` prints. Without `AGENTIC_REMOTE_VIEWER_HOST` in the workstation's file, open
 `http://127.0.0.1:8766/?token=<the token>` in a browser on the workstation, with the
@@ -5972,6 +6759,17 @@ In a terminal of the Thor, in the example's folder:
 | `--apai-profile` | The rig's APAI arm profile: the path of `configs/thor_operation.yaml` in the Thor's experiment folder, without `.yaml` |
 | `--calibration NAME` | The calibration's name of step 6 |
 | `--connect` | Where the robot link service listens: the workstation's address and port 47610 |
+
+**For robot state, one more argument:** `--robot-state-server <workstation
+address>:47600`, the address the Teleop Session Server of step 7 listens on. The same
+address can stand in `robot_state.server` of `configs/robot_app_rebot.yaml` on the
+Thor instead. The robot app then prints `robot app: robot state goes to the Teleop
+Session Server at <workstation address>:47600` and, with `--log-level info`, `robot
+state: entered a session at <workstation address>:47600 as robot 'rebot-thor-can4'`.
+It is not used together with `--human-socket`. Without the argument and with an empty
+`robot_state.server`, no robot state is sent. See
+[Robot state through Isaac Capture](#robot-state-through-isaac-capture). Not run on
+the rig.
 
 **A robot app on the simulated arm takes no task of the rig's agent, on purpose.** The
 checklist starts the robot app once with `--arm sim` (its step 10) to prove the link
@@ -6127,6 +6925,18 @@ sleep 10; chronyc sources -v; chronyc tracking
   `server` line, and that workstation gets the `allow` line.
 - `timedatectl` on either machine shows `System clock synchronized: yes` once chrony has
   a source.
+- **A run shows how far the two wall clocks are apart**, with no call of chrony.
+  The robot app records `wall_gap_s` with each action that names its inputs (the agent
+  program names them with `link.send_inputs: true`): the
+  workstation's wall clock minus the Thor's, in seconds, from the clock estimate of
+  the robot connection. It is in `input_ages` of a move's line in `moves.jsonl` and of
+  a line of `jaw-commands.jsonl`, and in `permit.inputs` of `robot-state.jsonl`. Near 0
+  means that chrony does its work. A value that stays away from 0 means that the Thor
+  does not follow the workstation's time; the way up and the way down of an input's
+  age are then wrong by that much, and the age itself is still right. The value is as
+  good as the estimate: `estimate` beside it says `two_way` once the connection's
+  heartbeats have gone both ways. Not run on the rig: on one machine, where the true
+  value is 0, it was 0.001 to 0.014 ms.
 
 ### Troubleshooting: what a program printed, and what to do
 

@@ -17,6 +17,11 @@
 #                                  path without a "." or ".." component;
 #                                  optional. Without it the agent program keeps
 #                                  the three caches below in its state folder.
+#   AGENTIC_REMOTE_ISAAC_CAPTURE_PY  the folder of the Isaac Capture Python
+#                                  package; needed only with robot_state.source
+#                                  library in the program's file. This script
+#                                  puts it on no path: the program reads the
+#                                  variable itself, and only then.
 #
 # Exit code 2, and nothing is started, when one of these cannot be used, and
 # when TRITON_CACHE_DIR, TORCHINDUCTOR_CACHE_DIR or YOLO_CONFIG_DIR is not an

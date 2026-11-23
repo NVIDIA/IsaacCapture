@@ -30,6 +30,9 @@ PAIR = "pair"  # bridge -> agent program: a verified stereo pair; raw bytes foll
 NONE = "none"  # bridge -> agent program: no pair within the time asked for
 ERROR = "error"  # bridge -> agent program: the bridge gives up; it ends after this
 CLOSE = "close"  # agent program -> bridge: end
+# An optional key of a "pair" record: when the camera sender sent the pair,
+# the Thor's wall clock, whole ns above 0. Absent when the sender gave none.
+SENT_WALL_NS = "sender_tcp_enqueue_wall_ns"
 
 _INT_PAIR = "two whole numbers"
 # Per record type: field name -> the type (or types) its value must have.
@@ -162,6 +165,10 @@ def check(record: Any) -> None:
             raise WireError(f"{record['type']} record: bad field {name}: {value!r}")
     if record["type"] == PAIR and min(record["left_bytes"], record["right_bytes"]) <= 0:
         raise WireError("pair record: no bytes")
+    if record["type"] == PAIR and SENT_WALL_NS in record:
+        sent = record[SENT_WALL_NS]
+        if not (_is(sent, int) and sent > 0):
+            raise WireError(f"pair record: bad field {SENT_WALL_NS}: {sent!r}")
     if record["type"] == NEXT and not 0 <= record["timeout_s"] < float("inf"):
         raise WireError(f"next record: bad timeout_s {record['timeout_s']!r}")
 

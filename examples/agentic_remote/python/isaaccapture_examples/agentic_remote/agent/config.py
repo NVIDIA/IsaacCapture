@@ -64,6 +64,12 @@ CAMERA_MOCK = "mock"
 CAMERA_RECORDED = "recorded:"
 # The profile type of camera/stereo_camera.py.
 LINK_STEREO = "link_stereo"
+# Where the arm's pose, jaw reading and joint reads come from: ROBOT_STATE on
+# the robot connection, or Isaac Capture's robot state at the Teleop Session
+# Server's reader socket.
+SOURCE_LINK = "link"
+SOURCE_LIBRARY = "library"
+SOURCES = (SOURCE_LINK, SOURCE_LIBRARY)
 # Where APAI writes a store: the environment variable and the name in the
 # agent program's store folder. (Its learned-notes library is only read.)
 APAI_STORES = (
@@ -179,6 +185,12 @@ LIMITS: dict[str, dict[str, float | int]] = {
     },
     "camera": {"max_skew_ms": 50.0, "fps": 120.0},
     "rig": {"body_mask_dilate_px": 100},
+    "robot_state": {
+        "poll_s": 0.05,
+        "answer_timeout_s": 1.0,
+        "ready_timeout_s": 120.0,
+        "max_age_s": 2.0,
+    },
 }
 
 
@@ -196,6 +208,9 @@ class LinkSettings:
     # "" names the calibration by the hashes of the camera block's two files.
     calibration_id: str = ""
     allow_unnamed_calibration: bool = False
+    # True: MOVE, PERMIT and GRIPPER name the reading and the camera frame they
+    # were computed on, with their times (the field `inputs`).
+    send_inputs: bool = False
 
 
 @dataclass(frozen=True)
@@ -326,6 +341,21 @@ class RigSettings:
 
 
 @dataclass(frozen=True)
+class RobotStateSettings:
+    """Isaac Capture's robot state on the workstation, and whether it is used."""
+
+    source: str = SOURCE_LINK
+    # The Teleop Session Server's reader socket. "" is the path that
+    # readings/library.py's default_socket_path() gives.
+    socket_path: str = ""
+    poll_s: float = 0.01  # pause between two fetches from the server
+    answer_timeout_s: float = 0.2  # how long one fetch waits for the server
+    ready_timeout_s: float = 10.0  # how long a start waits for readings
+    max_age_s: float = 0.5  # the oldest arm reading a pose is taken from
+    cross_check: bool = True  # readings are held against ROBOT_STATE
+
+
+@dataclass(frozen=True)
 class AgentSettings:
     path: Path
     state_dir: Path
@@ -339,6 +369,7 @@ class AgentSettings:
     camera: CameraSettings = field(default_factory=CameraSettings)
     experiment: ExperimentSettings = field(default_factory=ExperimentSettings)
     rig: RigSettings = field(default_factory=RigSettings)
+    robot_state: RobotStateSettings = field(default_factory=RobotStateSettings)
 
     @property
     def minimal(self) -> bool:
@@ -369,6 +400,7 @@ _SECTIONS: dict[str, type] = {
     "camera": CameraSettings,
     "experiment": ExperimentSettings,
     "rig": RigSettings,
+    "robot_state": RobotStateSettings,
 }
 _TOP = ("state_dir", "log_level", *_SECTIONS)
 # Keys whose value is a path; a relative one is taken from the file's folder.
@@ -382,6 +414,7 @@ _PATHS = {
     ),
     "link": ("socket_path",),
     "experiment": ("codex_bin",),
+    "robot_state": ("socket_path",),
 }
 # May be 0.
 _MAY_BE_ZERO = {"max_skew_ms"}
@@ -469,6 +502,9 @@ def _block(name: str, kind: type, given: Any, folder: Path) -> Any:
             if value[0] == value[1]:
                 raise ConfigError(f"{where} must be two different stream names")
             value = tuple(value)
+        elif where == "robot_state.source":
+            if value not in SOURCES:
+                raise ConfigError(f"{where} must be one of {', '.join(SOURCES)}")
         elif isinstance(default, bool):
             if not isinstance(value, bool):
                 raise ConfigError(f"{where} must be true or false")
@@ -687,6 +723,8 @@ def arm_settings(
         connect_timeout_s=link.connect_timeout_s,
         state_max_age_s=link.state_max_age_s,
         state_renew_age_s=link.state_renew_age_s,
+        send_inputs=link.send_inputs,
+        readings_max_age_s=settings.robot_state.max_age_s,
         first_wait_s=thor.first_wait_s,
         settle_timeout_s=thor.settle_timeout_s,
         agent_max_joint_speed=thor.agent_max_joint_speed,

@@ -1405,6 +1405,376 @@ def test_the_process_outlives_its_terminal_and_ends_with_exit_code_0_on_sigterm(
             os.close(master)
 
 
+# Robot state: --robot-state-server and robot_state.server of the file
+
+SERVER = "192.0.2.9:47999"  # never dialed: a stand-in takes the session holder's place
+FILE_SERVER = "192.0.2.8:47998"  # the same, as the file names it
+GOES_TO = "robot app: robot state goes to the Teleop Session Server at "
+NOT_BESIDE = (
+    "robot app: --human-socket cannot be used beside a robot state server ({}): the "
+    "robot app holds the Teleop Session Server's one place, and a human program's "
+    "headset session there would be refused as busy\n"
+)
+NOT_IN_THIS_BUILD = (
+    "robot app: robot state cannot run: Isaac Capture's robot state is not in this "
+    "build (AGENTIC_REMOTE_ISAAC_CAPTURE_PY): "
+)
+CONNECT = ["--config", str(CONFIG_YAML), "--arm", "sim", "--connect", "127.0.0.1:1"]
+
+
+class Holders:
+    """Stands in for the session holder and the robot description of the program.
+
+    events are what was done, in order; built the arguments of every holder.
+    """
+
+    def __init__(self, monkeypatch) -> None:
+        self.events: list[str] = []
+        self.built: list[dict[str, Any]] = []
+        self.offers = 0
+        noted = self
+
+        class Holder:
+            def __init__(self, endpoint, description, settings, clock) -> None:
+                noted.built.append(
+                    {
+                        "endpoint": endpoint,
+                        "description": description,
+                        "settings": settings,
+                        "clock": clock,
+                    }
+                )
+                noted.events.append("holder built")
+
+            def start(self) -> None:
+                noted.events.append("holder started")
+
+            def offer(self, readings: Any) -> None:
+                noted.offers += 1
+
+            def close(self) -> None:
+                noted.events.append("holder closed")
+
+        def description(config: Any, *, session_id: str, driver: str) -> Any:
+            return ("description", config.robot_id, session_id, driver)
+
+        monkeypatch.setattr(robot_main, "RobotStateLink", Holder)
+        monkeypatch.setattr(robot_main, "build_description", description)
+        monkeypatch.setattr(robot_main, "_robot_state_missing", lambda: None)
+        monkeypatch.setattr(robot_main, "LinkCarrier", Dialed())
+
+
+def with_server(config: RobotAppConfig, server: str = FILE_SERVER) -> RobotAppConfig:
+    """The configuration with robot_state.server set."""
+    block = dataclasses.replace(config.robot_state, server=server)
+    return dataclasses.replace(config, robot_state=block)
+
+
+def nothing_built(monkeypatch) -> None:
+    """Fail the test when the program builds an app, a socket or a session holder."""
+    for name in ("RobotApp", "HumanSocket", "RobotStateLink"):
+        monkeypatch.setattr(robot_main, name, None)
+    monkeypatch.setattr(robot_main, "_remote_link_missing", lambda: None)
+    monkeypatch.setattr(robot_main, "typed_lines", lambda: iter(()))
+
+
+@pytest.mark.parametrize("mode", [[], ["--selftest"], ["--selftest-link"]])
+def test_robot_state_server_needs_connect(mode, capsys, monkeypatch):
+    nothing_built(monkeypatch)
+    for name in ("run_selftest", "run_link_selftest"):
+        monkeypatch.setattr(robot_main, name, None)  # must not be reached
+    argv = ["--config", str(CONFIG_YAML), "--arm", "sim", *mode]
+    assert robot_main.main([*argv, "--robot-state-server", SERVER]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == (
+        "robot app: --robot-state-server can be used with --connect only\n"
+    )
+
+
+@pytest.mark.parametrize("address", ["workstation", "workstation:", ":47999", "w:0"])
+def test_a_robot_state_server_that_is_not_host_and_port_gives_exit_code_2(
+    address, capsys, monkeypatch
+):
+    nothing_built(monkeypatch)
+    assert robot_main.main([*CONNECT, "--robot-state-server", address]) == 2
+    err = capsys.readouterr().err
+    assert f"argument --robot-state-server: {address!r} is not HOST:PORT" in err
+
+
+def test_help_names_the_robot_state_server(capsys):
+    assert robot_main.main(["--help"]) == 0
+    assert "--robot-state-server HOST:PORT" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("named_in", ["the option", "the file"])
+def test_human_socket_beside_a_robot_state_server_is_refused_before_the_arm_connects(
+    named_in, tmp_path, capsys, monkeypatch
+):
+    nothing_built(monkeypatch)
+    socket_path = tmp_path / "human.sock"
+    if named_in == "the option":
+        argv, server = [*CONNECT, "--robot-state-server", SERVER], SERVER
+    else:
+        file = quick_config(tmp_path, {"robot_state.server": FILE_SERVER})
+        argv, server = ["--config", file, *CONNECT[2:]], FILE_SERVER
+    assert robot_main.main([*argv, "--human-socket", str(socket_path)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == NOT_BESIDE.format(server)
+    assert not socket_path.exists()
+    assert left_threads() == []
+
+
+@pytest.mark.parametrize("named_in", ["the option", "the file"])
+def test_a_build_without_robot_state_ends_the_start_with_one_line(
+    named_in, tmp_path, capsys, monkeypatch
+):
+    # Isaac Capture cannot be imported in this file's tests: the build has no
+    # robot state. A module that another test file of the same pytest process
+    # imported stays in sys.modules, so the two that are asked for are named.
+    for module in ("isaaccapture.robot_state", "isaaccapture.teleop_session_manager"):
+        monkeypatch.setitem(sys.modules, module, None)
+    nothing_built(monkeypatch)
+    if named_in == "the option":
+        argv = [*CONNECT, "--robot-state-server", SERVER]
+    else:
+        file = quick_config(tmp_path, {"robot_state.server": FILE_SERVER})
+        argv = ["--config", file, *CONNECT[2:]]
+    assert robot_main.main(argv) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith(NOT_IN_THIS_BUILD)
+    # The import's own error ends the line.
+    assert "isaaccapture" in captured.err.removeprefix(NOT_IN_THIS_BUILD)
+    assert captured.err.count("\n") == 1
+    assert left_threads() == []
+
+
+def test_a_file_whose_joints_give_no_robot_description_ends_the_start_with_one_line(
+    capsys, monkeypatch
+):
+    holders = Holders(monkeypatch)
+    refused = "the robot description cannot be built: joint name 'joint-1' is not taken"
+    # The description is refused: at the check, or only for the app's session id.
+    refused_for = {"the check": True, "the app": True}
+
+    def description(config: Any, *, session_id: str, driver: str) -> Any:
+        if refused_for["the app" if session_id else "the check"]:
+            raise ValueError(refused)
+        return "description"
+
+    monkeypatch.setattr(robot_main, "build_description", description)
+    config, clock = with_server(RobotAppConfig.default()), SystemClock()
+    arm = SimArm(n_joints=6, clock=clock, q0=list(config.rest.rest_q))
+    connects: list[str] = []
+    arm.connect = lambda: connects.append("connected")
+    apps = started_apps(monkeypatch)
+
+    def run() -> tuple[int, str, str]:
+        code = robot_main.run_connected(
+            config,
+            arm,
+            robot_main.sim_checkers(config, clock),
+            clock,
+            "robot-link.invalid:1",
+            typed=iter(()),
+            driver="sim",
+        )
+        captured = capsys.readouterr()
+        return code, captured.out, captured.err
+
+    line = f"robot app: robot state cannot run: {refused}\n"
+    # Refused at the check: no app is built.
+    assert run() == (2, "", line)
+    assert apps == []
+    # Refused for the app that was built: it is closed, its arm never connected.
+    refused_for["the check"] = False
+    assert run() == (2, "", line)
+    (app,) = apps
+    assert app.wait_closed(0.0) and connects == []
+    assert holders.events == [] and left_threads() == []
+
+
+def robot_state_run(
+    config: RobotAppConfig, capsys, server: str | None = None
+) -> list[str]:
+    """run_connected() on the simulated arm until a typed quit; what it printed."""
+    clock = SystemClock()
+    arm = SimArm(n_joints=6, clock=clock, q0=list(config.rest.rest_q))
+    code = robot_main.run_connected(
+        config,
+        arm,
+        robot_main.sim_checkers(config, clock),
+        clock,
+        "robot-link.invalid:1",  # never dialed: Dialed stands in
+        typed=iter(["quit"]),
+        driver="sim",
+        robot_state_server=server,
+    )
+    captured = capsys.readouterr()
+    assert (code, captured.err) == (0, "")
+    return captured.out.splitlines()
+
+
+def test_the_command_line_address_replaces_the_files(capsys, monkeypatch):
+    holders = Holders(monkeypatch)
+    config = with_server(RobotAppConfig.default())
+    said = robot_state_run(config, capsys, SERVER)
+    assert [line for line in said if "robot state" in line] == [GOES_TO + SERVER]
+    said = robot_state_run(config, capsys)
+    assert [line for line in said if "robot state" in line] == [GOES_TO + FILE_SERVER]
+    assert [built["endpoint"] for built in holders.built] == [SERVER, FILE_SERVER]
+    # The file's other settings count with either address.
+    assert all(built["settings"] is config.robot_state for built in holders.built)
+    assert left_threads() == []
+
+
+def test_the_command_line_address_reaches_run_connected(monkeypatch):
+    calls: list[dict[str, Any]] = []
+
+    def run_connected(config, arm, checkers, clock, endpoint, **options) -> int:
+        calls.append(options)
+        return 0
+
+    monkeypatch.setattr(robot_main, "run_connected", run_connected)
+    monkeypatch.setattr(robot_main, "_remote_link_missing", lambda: None)
+    assert robot_main.main([*CONNECT, "--robot-state-server", SERVER]) == 0
+    assert robot_main.main(CONNECT) == 0
+    assert [call["robot_state_server"] for call in calls] == [SERVER, None]
+
+
+def test_without_an_address_no_session_holder_is_built(capsys, monkeypatch):
+    monkeypatch.setattr(robot_main, "LinkCarrier", Dialed())
+    for name in ("RobotStateLink", "build_description", "robot_state_problem"):
+        monkeypatch.setattr(robot_main, name, None)  # none may be called
+    apps = started_apps(monkeypatch)
+    config = RobotAppConfig.default()
+    assert config.robot_state.server == ""
+    said = robot_state_run(config, capsys)
+    assert not [line for line in said if "robot state" in line]
+    (app,) = apps
+    assert app._robot_state is None
+    assert left_threads() == []
+
+
+def test_the_session_holder_starts_after_the_arm_and_closes_after_the_app(
+    capsys, monkeypatch
+):
+    holders = Holders(monkeypatch)
+    events = holders.events
+    apps = started_apps(monkeypatch)
+    for name in ("start", "close"):
+        real = getattr(robot_main.RobotDialer, name)
+
+        def noted(self: Any, real: Any = real, name: str = name) -> None:
+            real(self)
+            events.append(f"dialer {name}")
+
+        monkeypatch.setattr(robot_main.RobotDialer, name, noted)
+    config, clock = with_server(RobotAppConfig.default()), SystemClock()
+    arm = SimArm(n_joints=6, clock=clock, q0=list(config.rest.rest_q))
+    connect = arm.connect
+
+    def connected() -> None:
+        connect()
+        events.append("arm connected")
+
+    arm.connect = connected
+    typed = TypedLines()
+    checkers = robot_main.sim_checkers(config, clock)
+    thread, ended = in_the_background(
+        lambda: robot_main.run_connected(
+            config,
+            arm,
+            checkers,
+            clock,
+            "robot-link.invalid:1",
+            typed=typed,
+            driver="sim",
+            robot_state_server=SERVER,
+        )
+    )
+    try:
+        # The app's dispatcher hands its readings to the holder the program built.
+        until(lambda: holders.offers >= 3, "three hand-overs")
+        (app,) = apps
+        assert events == [
+            "holder built",
+            "arm connected",
+            "dialer start",
+            "holder started",
+        ]
+        closed = app.close
+
+        def close() -> None:
+            closed()
+            if "app closed" not in events:
+                events.append("app closed")
+
+        app.close = close
+        typed.type("quit")
+        thread.join(20.0)
+    finally:
+        typed.end()
+    assert ended == [0]
+    # The typed quit closed the app; the holder is closed last, after the dialer.
+    assert sorted(events[4:-1]) == ["app closed", "dialer close"]
+    assert events[-1] == "holder closed"
+    (built,) = holders.built
+    assert built["endpoint"] == SERVER and built["clock"] is clock
+    # The description is of this app's session and of the driver WELCOME declares.
+    assert built["description"] == ("description", "sim-arm", app.session_id, "sim")
+    said = capsys.readouterr().out.splitlines()
+    order = [line for line in said if line.startswith("robot app: ")]
+    assert order[0].startswith("robot app: session ")
+    assert order[1] == GOES_TO + SERVER
+    assert left_threads() == []
+
+
+def test_a_start_that_fails_closes_a_session_holder_that_was_never_started(
+    capsys, monkeypatch
+):
+    holders = Holders(monkeypatch)
+    config, clock = with_server(RobotAppConfig.default()), SystemClock()
+    code = robot_main.run_connected(
+        config,
+        unconnected_arm(config, clock),
+        robot_main.sim_checkers(config, clock),
+        clock,
+        "robot-link.invalid:1",
+        typed=iter(()),
+        driver="sim",
+    )
+    assert code == 1
+    assert holders.events == ["holder built", "holder closed"]
+    assert GOES_TO not in capsys.readouterr().out
+    assert left_threads() == []
+
+
+def test_a_file_that_lets_a_person_drive_is_told_of_the_servers_one_place(
+    capsys, monkeypatch
+):
+    Holders(monkeypatch)
+    one_place = (
+        "robot app: robot state holds the Teleop Session Server's one place; a "
+        "human program with a headset session there is refused as busy"
+    )
+    assert robot_main.ROBOT_STATE_ONE_PLACE == one_place
+    driven = with_server(human_config(RobotAppConfig.default()))
+    said = robot_state_run(driven, capsys)
+    at = said.index(GOES_TO + FILE_SERVER)
+    assert said[at + 1] == one_place and said.count(one_place) == 1
+    # Not said where no person may drive, and not without robot state.
+    assert one_place not in robot_state_run(
+        with_server(RobotAppConfig.default()), capsys
+    )
+    assert one_place not in robot_state_run(
+        human_config(RobotAppConfig.default()), capsys
+    )
+    assert left_threads() == []
+
+
 # The Thor start script
 
 EXAMPLE = CONFIG_YAML.parents[1]
@@ -1517,3 +1887,60 @@ def test_run_robot_app_sh_reads_its_variables_from_an_env_file(tmp_path):
             "run_robot_app.sh: --env needs a file of KEY=value lines (it is "
             f"'{named}')\n"
         )
+
+
+@pytest.mark.parametrize(("given", "kept"), [(None, "off"), ("on", "on"), ("", "off")])
+def test_run_robot_app_sh_leaves_the_programs_output_to_the_terminal(
+    tmp_path, given, kept
+):
+    """The script switches Isaac Capture's capture of the program's output off.
+
+    While a session with the Teleop Session Server is entered or left, Isaac
+    Capture would point the standard output and error at a file. A value the
+    operator has set is kept.
+    """
+    script = EXAMPLE / "run_robot_app.sh"
+    fake = tmp_path / "python"
+    fake.write_text(
+        '#!/usr/bin/env bash\necho "capture=$ISAACCAPTURE_NATIVE_CAPTURE"\n',
+        encoding="utf-8",
+    )
+    fake.chmod(0o755)
+    package = tmp_path / "isaac_capture_py"
+    package.mkdir()
+    env = {
+        "PATH": os.environ["PATH"],
+        "AGENTIC_REMOTE_THOR_PYTHON": str(fake),
+        "AGENTIC_REMOTE_APAI_SRC": str(tmp_path),
+        "AGENTIC_REMOTE_ISAAC_CAPTURE_PY": str(package),
+    }
+    if given is not None:
+        env["ISAACCAPTURE_NATIVE_CAPTURE"] = given
+    done = subprocess.run(
+        [str(script), "--config", "configs/robot_app.yaml", "--arm", "sim"],
+        check=False,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        cwd=tmp_path,
+    )
+    assert (done.returncode, done.stderr) == (0, "")
+    assert done.stdout == f"capture={kept}\n"
+
+
+def test_the_readme_quotes_the_programs_lines_on_robot_state():
+    readme = (EXAMPLE / "README.md").read_text(encoding="utf-8")
+    section = readme.split("\n### Robot state through Isaac Capture\n")[1]
+    told = " ".join(section.split("\n### ")[0].split())
+    assert f"`{GOES_TO}<address>`" in told
+    assert f"`{robot_main.ROBOT_STATE_ONE_PLACE}`" in told
+    beside = robot_main._human_socket_beside("<address>")
+    assert f"`{beside}`" in told
+    assert f"`robot state cannot run: {robot_main.NO_ROBOT_STATE}: <error>`" in told
+    assert "`--robot-state-server can be used with --connect only`" in told
+    assert f"`robot app: {robot_main.NOT_CONNECTED}: `" in told
+    # The option stands in the step that starts the robot app on the rig.
+    step = readme.split("\n### 9. Start the robot app on the Thor\n")[1]
+    step = " ".join(step.split("\n### ")[0].split())
+    assert "`--robot-state-server <workstation address>:47600`" in step

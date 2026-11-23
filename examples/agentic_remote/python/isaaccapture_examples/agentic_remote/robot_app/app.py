@@ -56,6 +56,7 @@ from ..protocol.messages import (
     command_id_in,
     decode,
 )
+from . import input_times
 from . import rest as rest_module
 from .authority import Authority
 from .executor import HOLD_FAILED, MoveExecutor
@@ -108,6 +109,7 @@ if TYPE_CHECKING:
         JointReading,
         MoveOutcome,
     )
+    from .robot_state import RobotStateLink
 
     # Hears every operator event: (kind, text, data).
     EventListener = Callable[[str, str, dict[str, Any]], None]
@@ -314,6 +316,10 @@ _JOIN_S = 5.0
 _LOG_EVERY = 1000
 # The link is asked whether the pass's time is up after this many link messages.
 _TAKEN_PER_CHECK = 256
+# How many distinct errors of the hand-over of robot state are remembered as logged.
+_HAND_OVER_ERRORS = 16
+# Slack when a period is compared on a floating-point clock.
+_SLACK_S = 1e-6
 _NUMBER = re.compile(r"\d+")
 
 _MOVE_STATUS = {
@@ -505,9 +511,12 @@ class _Results:
 class _JawReply:
     """A jaw command's on_done: its final RESULT never passes its "accepted"."""
 
-    def __init__(self, reply: _Reply, mode: str) -> None:
+    def __init__(
+        self, reply: _Reply, mode: str, inputs: dict[str, Any] | None = None
+    ) -> None:
         self._reply = reply
         self._mode = mode
+        self._inputs = inputs  # the input ages of its GRIPPER, for the detail
         self._lock = threading.Lock()
         self._queued = False
         self._early: GripperOutcome | None = None
@@ -556,6 +565,8 @@ class _JawReply:
         closed = getattr(outcome, "closed", None)
         if closed is not None:
             detail["closed"] = closed
+        if self._inputs:
+            detail["inputs"] = self._inputs
         self._reply.final(result, reason, None, detail)
 
 
@@ -687,6 +698,7 @@ class RobotApp:
         allow_reference: bool = False,
         rest_route: rest_module.RestRoute | None = None,
         rebuild_arm: Callable[[], ArmPort] | None = None,
+        robot_state: RobotStateLink | None = None,
     ) -> None:
         """confirm(prompt) is the Thor terminal's typed confirmation.
 
@@ -702,7 +714,8 @@ class RobotApp:
         serves the Thor terminal until attach_carrier() gives it one. driver
         is what WELCOME declares the arm to be: one of DRIVERS (ValueError
         otherwise). allow_reference is the setting jaws.allow_reference: False
-        refuses request_reference().
+        refuses request_reference(). robot_state is the session holder that
+        gets the readings for Isaac Capture; see attach_robot_state().
         """
         if driver not in DRIVERS:
             names = ", ".join(repr(name) for name in DRIVERS)
@@ -772,6 +785,9 @@ class RobotApp:
         self._human_refusal = ""  # why the newest engaged human target moves nothing
         self._human_input = HumanInput()
         self._permit_refusal: str | None = None
+        # (move id, input ages) of the newest permit the gate took whole; None
+        # when that permit carried no inputs.
+        self._permit_inputs: tuple[str, dict[str, Any]] | None = None
         self._dropped: set[str] = set()  # kinds of link messages not taken
         self._inbox = Inbox()  # taken off the link, not yet handled
         # A human program on the Thor, the program that turns a person's
@@ -790,6 +806,11 @@ class RobotApp:
         self._human_from: tuple[bool, float] | None = None
         self._second_at: float | None = None
         self._lines = LineLimit(clock)  # for log lines a link can make repeat
+        # The session holder that gets the readings for Isaac Capture, when
+        # the next hand-over is due on the app clock, and the errors logged.
+        self._robot_state = robot_state
+        self._hand_over_due = 0.0
+        self._hand_over_errors: set[str] = set()
         longest_move = config.executor.max_setpoints * (
             config.n_joints * MOVE_VALUE_BYTES + len("[],")
         )
@@ -906,7 +927,7 @@ class RobotApp:
             read_failures=self._idle.failures,
             move_stage=self._executor.stage,
             view_age=self.view_age_s,
-            permit_facts=self._gate.held_facts,
+            permit_facts=self._permit_facts,
             permit_refusal=self._gate.last_refusal,
             human_stage=lambda now: self._human_input.stage(
                 now, config.human.stage_keep_s
@@ -1012,6 +1033,19 @@ class RobotApp:
             self._local = carrier
             self._send(self._welcome(), via=carrier)
             self._state_forced = True  # the dispatcher sends a ROBOT_STATE
+
+    def attach_robot_state(self, link: RobotStateLink) -> None:
+        """Take the session holder that gets the readings for Isaac Capture; once.
+
+        The dispatcher offers it the joint and jaw readings once per
+        robot_state.publish_period_s, with the robot connection up or down.
+        It is offered readings only: what it does with them, and whether it
+        works, changes nothing of the arm.
+        """
+        with self._lock:
+            if self._robot_state is not None:
+                raise RuntimeError("a session holder was attached before")
+            self._robot_state = link
 
     @property
     def motion_state(self) -> MotionState:
@@ -1765,6 +1799,7 @@ class RobotApp:
             self._guarded("the local link messages", self._serve_local)
             self._guarded("a STOP request", self._serve_stop_requests)
             self._supervisor_step()
+            self._offer_robot_state()
             with self._pass_cond:
                 self._passes_finished = self._passes_started
                 self._pass_cond.notify_all()
@@ -2031,6 +2066,29 @@ class RobotApp:
         """The wait, one idle read, the fault and connection checks, the state."""
         for what, part in self._supervisor_parts:
             self._guarded(what, part)
+
+    def _offer_robot_state(self) -> None:
+        """Hand the readings to the session holder once per publish period.
+
+        No part of the supervisor step: an error here is logged, once per
+        text, and is no fault-stop.
+        """
+        link = self._robot_state
+        if link is None:
+            return
+        try:
+            now = self._clock.monotonic()
+            if now < self._hand_over_due - _SLACK_S:
+                return
+            self._hand_over_due = now + self._config.robot_state.publish_period_s
+            link.offer(self._publisher.readings(now))
+        except Exception as error:
+            text = repr(error)
+            if text not in self._hand_over_errors:
+                if len(self._hand_over_errors) >= _HAND_OVER_ERRORS:
+                    self._hand_over_errors.clear()
+                self._hand_over_errors.add(text)
+                _log.warning("robot state: the hand-over failed: %s", text)
 
     def _step_wait(self) -> None:
         with self._lock:
@@ -2401,6 +2459,61 @@ class RobotApp:
             line = f"permit for move {m.move_id} refused: {reason}"
             self._note(logging.INFO, line, kind=f"a permit refused: {reason}")
         self._permit_refusal = reason
+        if m.inputs is not None or self._permit_inputs is not None:
+            ages = self._input_ages("PERMIT", m.move_id, m.inputs)
+            if reason is None and self._holds(m):
+                self._permit_inputs = (m.move_id, ages) if ages else None
+
+    def _holds(self, m: Permit) -> bool:
+        """Whether the gate holds this permit whole: its move, reach and expiry.
+
+        A permit the gate took only the reach of leaves the held expiry as it
+        was, and one it ignored leaves everything. Never raises.
+        """
+        try:
+            now = self._clock.monotonic()
+            held = self._gate.held_facts(now)
+            return (
+                held is not None
+                and held["move_id"] == m.move_id
+                and held["through_index"] == m.through_index
+                and held["expires_in_s"] == m.expires_mono_s - now
+            )
+        except Exception:
+            return False
+
+    def _permit_facts(self, now: float) -> dict[str, Any] | None:
+        """The held permit as ROBOT_STATE shows it, with the ages of its inputs."""
+        facts = self._gate.held_facts(now)
+        kept = self._permit_inputs
+        if facts is not None and kept is not None and kept[0] == facts.get("move_id"):
+            facts["inputs"] = kept[1]
+        return facts
+
+    def _input_ages(self, what: str, name: str, inputs: Any) -> dict[str, Any] | None:
+        """How old the inputs of an action were on arrival; None when it names none.
+
+        Called after the action is decided. The numbers are logged and
+        recorded and decide nothing; an error here is one warning.
+        """
+        if inputs is None:
+            return None
+        try:
+            carrier = self._carrier if self._arrived_on is None else self._arrived_on
+            offset = getattr(carrier, "clock_offset", None)
+            now_mono, now_wall = self._clock.monotonic(), self._clock.wall()
+            ages = input_times.ages(
+                inputs,
+                now_mono_s=now_mono,
+                now_wall_s=now_wall,
+                offset=None if offset is None else offset(),
+            )
+            _log.debug("input times of %s %s: %s", what, name, ages)
+            return ages or None
+        except Exception as error:
+            line = f"the input times of a {what} could not be computed"
+            self._note(logging.WARNING, line, f": {error!r}")
+            return None
 
     def _on_move(self, m: Move) -> None:
         reply = self._link_reply(m.command_id)
@@ -2422,6 +2535,7 @@ class RobotApp:
                 evidence_mono, reason = self._move_evidence(m.evidence_wall_s)
             if reason is not None:
                 reply.final(REFUSED, reason)
+                self._input_ages("MOVE", m.command_id, m.inputs)
                 return
             # The numbers the MOVE quoted and admit() found current: the move
             # ends as soon as one of them changes.
@@ -2429,11 +2543,12 @@ class RobotApp:
                 m.session_id, Owner.AGENT, m.owner_number, m.stop_number
             )
             reply.accepted()
+            ages = self._input_ages("MOVE", m.command_id, m.inputs)
             self._queue(
                 _Job(
                     "a move",
                     lambda job: self._run_move(
-                        job, m, admitted, halt_count, evidence_mono
+                        job, m, admitted, halt_count, evidence_mono, ages
                     ),
                     reply,
                     needs_link=True,
@@ -2456,8 +2571,11 @@ class RobotApp:
             )
             if reason is not None:
                 reply.final(REFUSED, reason)
+                self._input_ages("GRIPPER", m.command_id, m.inputs)
                 return
-            done = _JawReply(reply, m.mode)
+            done = _JawReply(
+                reply, m.mode, self._input_ages("GRIPPER", m.command_id, m.inputs)
+            )
             # The worker refuses a GRIPPER whose expiry has passed, now or later.
             done.queued(
                 self._worker.submit(
@@ -3321,6 +3439,7 @@ class RobotApp:
         admitted: AuthorityState,
         halt_count: int,
         evidence_mono: float | None,
+        input_ages: dict[str, Any] | None = None,
     ) -> _Ending:
         permits = self._config.permits.required_for_agent
         if evidence_mono is not None:
@@ -3366,6 +3485,8 @@ class RobotApp:
         }
         if outcome.status == "contact":
             detail["contact"] = outcome.reason
+        if input_ages:
+            detail["inputs"] = input_ages
         status = _MOVE_STATUS.get(outcome.status, FAILED)
         return _Ending(status, reason, outcome.end_q, detail)
 

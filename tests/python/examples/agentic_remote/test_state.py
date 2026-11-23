@@ -29,6 +29,7 @@ from isaaccapture_examples.agentic_remote.robot_app.interfaces import (
     ReadFailed,
     StopLevel,
 )
+from isaaccapture_examples.agentic_remote.robot_app.robot_state import whole_ns
 from isaaccapture_examples.agentic_remote.robot_app.state import (
     IDLE_AFTER_TARGET_S,
     NOT_SENT_LOG_S,
@@ -1700,3 +1701,110 @@ def test_counters_can_be_bumped_from_other_threads(world):
     assert state.seq == 1001
     assert state.health["missed_deadlines"] == 1000
     assert state.health["clamped"] == 1000
+
+
+# --- StatePublisher.readings ------------------------------------------------------
+
+
+def test_readings_gives_what_build_gives_for_the_same_history(world, clock, config):
+    world.read_every_joint()
+    clock.advance(0.5 * config.state.recent_window_s)
+    again = reading(2, clock.monotonic(), value=0.7)
+    failed = reading(4, clock.monotonic(), value=9.0, valid=False)
+    world.history.add(again)
+    world.history.add(failed)
+    world.gripper = GripperState(0.4, 999.0, True, True, 0.35, True, JawLoad.LOADED)
+    now = clock.monotonic()
+
+    readings = world.publisher.readings(now)
+    state = world.publisher.build(now)
+
+    assert list(readings.arm_q) == [sample.value for sample in state.joints]
+    assert list(readings.arm_valid) == [sample.valid for sample in state.joints]
+    assert all(readings.arm_valid) and readings.arm_q[2] == 0.7
+    # Every newest read lies in the recent window: the reads are that window.
+    assert list(readings.reads) == state.recent
+    assert readings.reads[-2:] == (
+        JointSample(**dataclasses.asdict(again)),
+        JointSample(**dataclasses.asdict(failed)),
+    )
+    assert readings.reads_time_ns == whole_ns(now)
+    assert (readings.jaw_opening, readings.jaw_valid) == (0.4, True)
+    assert readings.jaw_time_ns == whole_ns(state.gripper.t)
+    assert readings.made_ns == whole_ns(state.clock_mono_s)
+
+
+def test_readings_keep_each_joints_newest_valid_read_outside_the_recent_window(
+    world, clock, config
+):
+    world.read_every_joint()
+    clock.advance(2.0 * config.state.recent_window_s)
+    failed = reading(1, clock.monotonic(), value=0.0, valid=False)
+    world.history.add(failed)
+    now = clock.monotonic()
+
+    readings = world.publisher.readings(now)
+    state = world.publisher.build(now)
+
+    # The window holds the failed read alone; the joints' reads come before it.
+    assert state.recent == [JointSample(**dataclasses.asdict(failed))]
+    assert list(readings.reads) == [*state.joints, *state.recent]
+    ends = [read.t_end for read in readings.reads]
+    assert ends == sorted(ends)
+    assert readings.reads_time_ns == whole_ns(failed.t_end)
+    assert list(readings.arm_q) == [sample.value for sample in state.joints]
+
+
+def test_readings_takes_no_seq_and_reads_no_joint(world, clock, caplog):
+    world.read_every_joint()
+    # A jaw reading that is not finite: build() names it, readings() says nothing.
+    world.gripper = dataclasses.replace(world.gripper, opening=math.nan)
+    with caplog.at_level(logging.DEBUG, logger=LOGGER):
+        for _ in range(3):
+            readings = world.publisher.readings(clock.monotonic())
+    assert [record for record in caplog.records if record.name == LOGGER] == []
+    assert (readings.jaw_opening, readings.jaw_valid) == (0.0, False)
+    assert readings.jaw_time_ns == whole_ns(world.gripper.t)
+    # The arm of this world fails the test at any joint read.
+    assert world.arm.asked == []
+    assert world.build().seq == 1
+
+
+def test_the_arm_time_is_the_oldest_of_the_newest_valid_read_ends(world, clock):
+    first = world.read_every_joint()
+    clock.advance(0.1)
+    world.history.add(reading(0, clock.monotonic(), value=0.3))
+    # A read that failed makes its joint no younger.
+    world.history.add(reading(1, clock.monotonic(), value=0.0, valid=False))
+    readings = world.publisher.readings(clock.monotonic())
+    assert readings.arm_time_ns == whole_ns(first[1].t_end)
+    assert readings.arm_time_ns < readings.reads_time_ns == whole_ns(clock.monotonic())
+    # Whole nanoseconds of the app clock's seconds.
+    assert type(readings.arm_time_ns) is int
+    assert readings.arm_time_ns == round(first[1].t_end * 1e9)
+
+
+def test_an_arm_with_no_valid_reading_has_no_arm_time(world, clock, config):
+    world.gripper = GripperState(None, None, False, False, None, False, JawLoad.UNKNOWN)
+    readings = world.publisher.readings(clock.monotonic())
+    assert readings.arm_time_ns is None and readings.reads_time_ns is None
+    assert readings.arm_q == (0.0,) * config.n_joints
+    assert readings.arm_valid == (False,) * config.n_joints
+    assert readings.reads == ()
+    assert (readings.jaw_opening, readings.jaw_valid) == (0.0, False)
+    assert readings.jaw_time_ns is None
+    assert readings.made_ns == whole_ns(clock.monotonic())
+    # Reads that failed are single joint reads, and no reading of the arm.
+    failed = reading(3, clock.monotonic(), value=0.0, valid=False)
+    world.history.add(failed)
+    readings = world.publisher.readings(clock.monotonic())
+    assert readings.arm_time_ns is None and not any(readings.arm_valid)
+    assert readings.reads == (JointSample(**dataclasses.asdict(failed)),)
+    assert readings.reads_time_ns == whole_ns(failed.t_end)
+    # One joint with a valid read: the arm's time is that read's end.
+    clock.advance(0.01)
+    good = reading(5, clock.monotonic(), value=0.2)
+    world.history.add(good)
+    readings = world.publisher.readings(clock.monotonic())
+    assert readings.arm_time_ns == whole_ns(good.t_end)
+    assert readings.arm_valid == (False,) * (config.n_joints - 1) + (True,)

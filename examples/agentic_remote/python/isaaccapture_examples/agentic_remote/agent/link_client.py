@@ -23,6 +23,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from ..protocol.input_times import STATE_APP, InputTimes
 from ..protocol.messages import (
     CheckerState,
     Gripper,
@@ -137,9 +138,11 @@ class AgentLink:
         name: str = "agent",
         clock_margin_s: float = 0.02,
         state_timeout_s: float = 1.0,
+        wall: Callable[[], float] = time.time,
     ) -> None:
         self._carrier = carrier
         self._monotonic = monotonic
+        self._wall = wall  # this machine's wall clock, for the inputs of an action
         self._clock_margin_s = float(clock_margin_s)
         self._state_timeout_s = float(state_timeout_s)
         self._cond = threading.Condition()
@@ -477,11 +480,13 @@ class AgentLink:
         grasp_region: GraspRegion | None,
         evidence_wall_s: float | None,
         expires_in_s: float,
+        inputs: InputTimes | None = None,
     ) -> None:
         """Send one MOVE with the pinned numbers; never blocks.
 
         The period is the WELCOME's and the expiry is expires_in_s from now on
-        the Thor's monotonic clock. RuntimeError without a pin; LinkLost;
+        the Thor's monotonic clock. inputs is what the move was computed on;
+        the send time is added here. RuntimeError without a pin; LinkLost;
         StaleState before the WELCOME and the first ROBOT_STATE.
         """
         pinned = self._need_pin("MOVE")
@@ -502,6 +507,7 @@ class AgentLink:
                 if evidence_wall_s is None
                 else float(evidence_wall_s),
                 expires_mono_s=mono + float(expires_in_s),
+                inputs=self._stamped(inputs),
             )
         )
 
@@ -512,11 +518,13 @@ class AgentLink:
         evidence_wall_s: float,
         life_s: float,
         pinned: Pinned | None = None,
+        inputs: InputTimes | None = None,
     ) -> None:
         """Send one PERMIT; never blocks.
 
         It quotes `pinned`, the numbers its move began with, else the pinned
         numbers, and ends life_s from now on the Thor's monotonic clock.
+        inputs is what this pass was computed on; the send time is added here.
         RuntimeError without either; nothing else is raised: a PERMIT that
         cannot go out is dropped, and the robot app then ends the move by
         itself.
@@ -534,6 +542,7 @@ class AgentLink:
                     through_index=int(through_index),
                     evidence_wall_s=float(evidence_wall_s),
                     expires_mono_s=mono + float(life_s),
+                    inputs=self._stamped(inputs),
                 )
             )
         except Exception as error:
@@ -546,11 +555,13 @@ class AgentLink:
         mode: str,
         timeout_s: float,
         scout_opening: float | None = None,
+        inputs: InputTimes | None = None,
     ) -> Result:
         """GRIPPER with the pinned numbers; blocks until its final RESULT.
 
         scout_opening is the scout stage of the driver's two-stage close: the
         opening the jaws close to first, before `opening`; None is one close.
+        inputs is what the command was computed on; the send time is added here.
         It expires timeout_s from now on the Thor's monotonic clock, so the
         robot app starts nothing of it once this wait has ended. RuntimeError
         without a pin; LinkLost; CommandTimeout; StaleState before the first
@@ -568,6 +579,7 @@ class AgentLink:
                 mode=mode,
                 expires_mono_s=mono + float(timeout_s),
                 scout_opening=None if scout_opening is None else float(scout_opening),
+                inputs=self._stamped(inputs),
             )
         )
         return self._take_final(command_id, timeout_s)
@@ -673,6 +685,21 @@ class AgentLink:
             why = status.close_reason
             return LOST + (f": {why}" if why else ": the robot app is not connected")
         return None
+
+    def _stamped(self, inputs: InputTimes | None) -> dict[str, Any] | None:
+        """The field `inputs` of an action at its send; None for no inputs.
+
+        The send time and the pair of this machine's clocks are read here.
+        A failure leaves the field out: it never keeps an action from leaving.
+        """
+        if inputs is None:
+            return None
+        try:
+            mono = self._monotonic()
+            return inputs.sent_at(mono, self._wall() - mono).to_wire()
+        except Exception:
+            _log.warning("the inputs of an action were left out", exc_info=True)
+            return None
 
     def _need_pin(self, what: str) -> Pinned:
         pinned = self.pinned
@@ -807,6 +834,22 @@ class AgentLink:
             self._cond.notify_all()
         # The link keeps its own; the client's copy would stay for ever.
         self._client.forget(result.command_id)
+
+
+def state_input(state: RobotState, arrived_s: float | None) -> InputTimes:
+    """A ROBOT_STATE as the robot state input of an action.
+
+    arrived_s is when the link took it in, on the link's monotonic clock; None
+    when that is not known. The robot app stamps a ROBOT_STATE with its clock
+    as it sends it.
+    """
+    return InputTimes().with_state(
+        STATE_APP,
+        int(state.seq),
+        round(state.clock_mono_s * 1e9),
+        float(state.clock_mono_s),
+        None if arrived_s is None else float(arrived_s),
+    )
 
 
 def _ready(welcome: Welcome | None, state: RobotState | None) -> bool:
