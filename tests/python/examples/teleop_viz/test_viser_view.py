@@ -1,0 +1,182 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""What the viser renderer asks of the server for a sequence of scenes."""
+
+import numpy as np
+import pytest
+
+import support
+from isaaccapture_examples.teleop_viz.render.viser_view import ViserView
+from isaaccapture_examples.teleop_viz.scene import (
+    Frame,
+    PointSet,
+    Scene,
+    SegmentSet,
+    merge,
+    skeleton,
+)
+
+GREEN = (0.0, 1.0, 0.0)
+
+
+def points(name: str, *rows) -> PointSet:
+    return PointSet(name, np.float32(rows), GREEN, size=0.01)
+
+
+def segments(name: str, *pairs) -> SegmentSet:
+    return SegmentSet(name, np.float32(pairs), GREEN, width=2.0)
+
+
+def test_items_are_drawn_under_their_names():
+    server = support.RecordingServer()
+    view = ViserView(server)
+
+    view.update(
+        Scene(
+            points=(points("a/joints", (1, 2, 3)),),
+            segments=(segments("a/bones", ((0, 0, 0), (1, 2, 3))),),
+            frames=(
+                Frame("head", np.float32([0, 1.6, 0]), np.float32([0, 0, 0, 1]), 0.1),
+            ),
+        )
+    )
+
+    np.testing.assert_array_equal(server.nodes["/a/joints"].points, [[1, 2, 3]])
+    np.testing.assert_array_equal(
+        server.nodes["/a/bones"].points, [[[0, 0, 0], [1, 2, 3]]]
+    )
+    np.testing.assert_allclose(server.nodes["/head"].position, [0, 1.6, 0])
+    assert server.nodes["/head"].wxyz == (1.0, 0.0, 0.0, 0.0)
+    assert {"/a/joints", "/a/bones", "/head"} <= server.visible()
+
+
+def test_a_name_absent_from_the_next_scene_is_hidden():
+    server = support.RecordingServer()
+    view = ViserView(server)
+    both = Scene(points=(points("left", (1, 0, 0)), points("right", (2, 0, 0))))
+
+    view.update(both)
+    view.update(Scene(points=(points("left", (1, 1, 0)),)))
+
+    assert server.nodes["/left"].visible
+    assert not server.nodes["/right"].visible
+    np.testing.assert_array_equal(server.nodes["/left"].points, [[1, 1, 0]])
+
+
+def test_a_hidden_name_comes_back_with_its_new_data():
+    server = support.RecordingServer()
+    view = ViserView(server)
+
+    view.update(Scene(points=(points("right", (2, 0, 0)),)))
+    view.update(Scene())
+    view.update(Scene(points=(points("right", (5, 5, 5), (6, 6, 6)),)))
+
+    assert server.nodes["/right"].visible
+    np.testing.assert_array_equal(server.nodes["/right"].points, [[5, 5, 5], [6, 6, 6]])
+
+
+def test_a_joint_dropping_out_redraws_the_set_at_its_new_size():
+    server = support.RecordingServer()
+    view = ViserView(server)
+
+    view.update(Scene(points=(points("hand", (1, 0, 0), (2, 0, 0)),)))
+    view.update(Scene(points=(points("hand", (3, 0, 0), (4, 0, 0)),)))
+    assert server.added.count("/hand") == 1, "same size: moved in place"
+
+    view.update(Scene(points=(points("hand", (5, 0, 0)),)))
+    np.testing.assert_array_equal(server.nodes["/hand"].points, [[5, 0, 0]])
+    assert server.nodes["/hand"].visible
+
+
+def test_a_new_colour_is_drawn():
+    server = support.RecordingServer()
+    view = ViserView(server)
+    red = PointSet("tip", np.float32([(0, 0, 0)]), (1.0, 0.0, 0.0), size=0.01)
+
+    view.update(Scene(points=(points("tip", (0, 0, 0)),)))
+    view.update(Scene(points=(red,)))
+
+    assert server.nodes["/tip"].colors == (1.0, 0.0, 0.0)
+
+
+def test_labels_are_shown_as_lines():
+    server = support.RecordingServer()
+    view = ViserView(server)
+
+    view.update(Scene(labels=("left hand: 26 joints", "trigger 0.42")))
+    assert server.labels.content.split("\n") == [
+        "left hand: 26 joints  ",
+        "trigger 0.42",
+    ]
+
+    view.update(Scene())
+    assert server.labels.content == ""
+
+
+def test_grid_lies_on_the_ground_and_follows_a_known_floor():
+    server = support.RecordingServer()
+    view = ViserView(server)
+    assert server.nodes["/grid"].plane == "xz"
+
+    view.update(Scene(floor_y=-1.4))
+    assert server.nodes["/grid"].position == (0.0, -1.4, 0.0)
+
+    view.update(Scene())
+    assert server.nodes["/grid"].position == (0.0, -1.4, 0.0)
+
+
+@pytest.mark.parametrize("initial_camera", [True, False], ids=["viser1", "viser0.2"])
+def test_a_browser_starts_looking_at_the_scene_from_the_front(initial_camera):
+    server = support.RecordingServer(initial_camera)
+    ViserView(server)
+
+    camera = server.connect_client().camera
+
+    assert camera.position == (0.0, 1.5, 2.5)
+    assert camera.look_at == (0.0, 0.9, 0.0)
+
+
+@pytest.mark.parametrize("initial_camera", [True, False], ids=["viser1", "viser0.2"])
+def test_camera_is_aimed_again_when_the_floor_is_first_known(initial_camera):
+    server = support.RecordingServer(initial_camera)
+    view = ViserView(server)
+    open_page = server.connect_client()
+
+    view.update(Scene(floor_y=-1.0))
+
+    assert open_page.camera.position == (0.0, 0.5, 2.5)
+    assert server.connect_client().camera.look_at == pytest.approx((0.0, -0.1, 0.0))
+
+    open_page.camera.position = (4.0, 4.0, 4.0)
+    view.update(Scene(floor_y=-1.0))
+    assert open_page.camera.position == (4.0, 4.0, 4.0), "the mouse keeps the camera"
+
+
+def test_skeleton_keeps_valid_joints_and_bones_between_them():
+    positions = np.float32([(0, 0, 0), (1, 0, 0), (2, 0, 0), (3, 0, 0)])
+    drawn = skeleton(
+        "arm",
+        positions,
+        valid=[True, True, False, True],
+        bones=[(0, 1), (1, 2), (2, 3)],
+        color=GREEN,
+        point_size=0.01,
+        line_width=2.0,
+    )
+
+    (joints,), (bones,) = drawn.points, drawn.segments
+    assert (joints.name, bones.name) == ("arm/joints", "arm/bones")
+    np.testing.assert_array_equal(joints.positions, [(0, 0, 0), (1, 0, 0), (3, 0, 0)])
+    np.testing.assert_array_equal(bones.segments, [[(0, 0, 0), (1, 0, 0)]])
+
+
+def test_merge_keeps_everything_in_order():
+    first = Scene(points=(points("a", (0, 0, 0)),), labels=("one",))
+    second = Scene(points=(points("b", (1, 1, 1)),), labels=("two",), floor_y=0.2)
+
+    merged = merge(first, second)
+
+    assert [item.name for item in merged.points] == ["a", "b"]
+    assert merged.labels == ("one", "two")
+    assert merged.floor_y == 0.2
