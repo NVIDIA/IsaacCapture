@@ -33,7 +33,7 @@ python -m isaaccapture_examples.teleop_viz --view gripper --input vive-tracker \
 
 Not verified. The plugin was not built on the test machine, where this
 command exits with status 2 and names the plugin (2026-11-22 at
-`cf68d3d20`). The plugin lists the live collection ids in
+`b88939098`). The plugin lists the live collection ids in
 `$XDG_RUNTIME_DIR/vive_se3_collections.txt` while it runs.
 
 ## What to expect

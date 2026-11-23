@@ -23,7 +23,7 @@ python -m isaaccapture_examples.teleop_viz --view hand --input optical
 ```
 
 Started with no headset attached, ran 30 frames, and exited 0 (2026-11-22 at
-`cf68d3d20`). Not verified with a worn headset.
+`b88939098`). Not verified with a worn headset.
 
 ## What to expect
 

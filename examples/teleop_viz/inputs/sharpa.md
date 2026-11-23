@@ -32,7 +32,7 @@ python -m isaaccapture_examples.teleop_viz --view hand --input sharpa --hand-fra
 
 Not verified. The plugin was not built on the test machine, where this
 command exits with status 2 and names the plugin (2026-11-22 at
-`cf68d3d20`).
+`b88939098`).
 
 ## What to expect
 

@@ -32,7 +32,7 @@ python -m isaaccapture_examples.teleop_viz --view gripper --input spacemouse
 ```
 
 Started with no headset attached and no device plugged in, started the
-plugin, ran 30 frames, and exited 0 (2026-11-22 at `cf68d3d20`). Not
+plugin, ran 30 frames, and exited 0 (2026-11-22 at `b88939098`). Not
 verified with a SpaceMouse.
 
 ## What to expect

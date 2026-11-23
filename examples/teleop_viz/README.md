@@ -33,7 +33,7 @@ In a venv set up as in [Running an example](../README.md#running-an-example):
 uv pip install -e ./examples/teleop_viz --no-sources
 ```
 
-Checked 2026-11-22 at `cf68d3d20` with `--dry-run`, in a venv that already
+Checked 2026-11-22 at `b88939098` with `--dry-run`, in a venv that already
 had the example.
 
 Keep `-e`. The example looks for device plugins in `install/plugins` relative
@@ -56,7 +56,7 @@ python -m isaaccapture_examples.teleop_viz --view hand \
   --replay ~/Downloads/teleop_viz/generated_hand.mcap --loop
 ```
 
-Ran 2026-11-22 at `cf68d3d20`, the replay with `--port 8101` added.
+Ran 2026-11-22 at `b88939098`, the replay with `--port 8101` added.
 
 Open the URL that viser prints, <http://localhost:8080> by default. Ctrl+C
 stops the run. The terminal shows the following, here from the run on port
@@ -74,7 +74,7 @@ stops the run. The terminal shows the following, here from the run on port
 ```
 
 `fixtures.py` also takes `body` and `gripper`. All three recordings replay to
-the end and exit with reason `eof` (ran 2026-11-22 at `cf68d3d20`).
+the end and exit with reason `eof` (ran 2026-11-22 at `b88939098`).
 
 ## Show a live device
 
@@ -82,8 +82,8 @@ A live run needs an OpenXR session, which the CloudXR runtime provides. The
 example attaches to a running CloudXR service. If none is running, the
 example starts a detached service, which keeps running after the example
 exits. Pass `--accept-eula` to accept the CloudXR EULA without a prompt, and
-stop that service with `python -m isaaccapture.cloudxr.service stop` (not run
-while writing this page).
+stop that service with `python -m isaaccapture.cloudxr.service stop` (ran
+2026-11-22 at `b88939098`).
 
 The service that the example starts does not set up a headset on a USB cable.
 For a wired headset, start the service yourself first:
@@ -92,8 +92,7 @@ For a wired headset, start the service yourself first:
 python -m isaaccapture.cloudxr.service start --accept-eula --setup-oob --usb-local
 ```
 
-Used for the 2026-11-22 runs. Not run while writing this page. It needs `adb`
-and `coturn`, see
+Ran 2026-11-22 at `b88939098`. It needs `adb` and `coturn`, see
 [USB-local mode](https://nvidia.github.io/IsaacCapture/main/references/oob_teleop_control.html).
 While the headset is asleep and nobody wears it, the service logs that it is
 waiting for the headset to wake and does not open the client page. For a
@@ -109,7 +108,7 @@ python -m isaaccapture_examples.teleop_viz --view gripper --input controller
 ```
 
 Each of the three started against a CloudXR runtime with no headset attached,
-ran 30 frames, and exited 0 (2026-11-22 at `cf68d3d20`). No device data
+ran 30 frames, and exited 0 (2026-11-22 at `b88939098`). No device data
 flowed. Not verified with a worn headset.
 
 With the runtime up and no headset connected, a live run starts and shows
@@ -240,8 +239,7 @@ python -m isaaccapture_examples.teleop_viz --view hand \
 ```
 
 A live `--record` of 60 frames replayed to `eof` on 2026-11-22 at
-`cf68d3d20`. Nobody wore the headset, so that recording holds no hands. Not
-run while writing this page.
+`b88939098`. Nobody wore the headset, so that recording holds no hands.
 
 A recording of a person is human motion data. Keep it out of the repository,
 for example in `~/Downloads/teleop_viz/`.
@@ -270,8 +268,9 @@ python -m isaaccapture_examples.teleop_viz --view hand --headset
 ```
 
 Against a CloudXR runtime with no headset attached, a `--headset` run created
-the XR session, shared it with tracking, presented 30 frames, and exited 0
-(2026-11-22 at `cf68d3d20`). Nobody has seen the panel in a headset.
+the XR session, shared it with tracking, submitted and rendered 30 frames
+without error, and exited 0
+(2026-11-22 at `b88939098`). Nobody has seen the panel in a headset.
 
 The panel is a 1024 by 768 picture of the same scene, with the labels in a
 band along the bottom. The headset's frame rate paces the loop, so `--fps`
@@ -299,6 +298,5 @@ cd tests/python/examples/teleop_viz && python -m pytest -q
 ctest --test-dir build -R teleop_viz
 ```
 
-The first command ran 2026-11-22 at `cf68d3d20` and reported `249 passed`.
-CTest runs the same files. The second command was not run while writing this
-page.
+Both ran 2026-11-22 at `b88939098`. The first reported `256 passed`. CTest
+runs the same files, one test per file, and all passed.

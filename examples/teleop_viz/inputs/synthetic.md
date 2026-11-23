@@ -24,7 +24,7 @@ python -m isaaccapture_examples.teleop_viz --view hand --input synthetic
 ```
 
 Started with no headset attached, started the plugin, ran 30 frames, and
-exited 0 (2026-11-22 at `cf68d3d20`). Not verified with a worn headset.
+exited 0 (2026-11-22 at `b88939098`). Not verified with a worn headset.
 
 ## What to expect
 

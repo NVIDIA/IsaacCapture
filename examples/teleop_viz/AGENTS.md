@@ -10,7 +10,7 @@ example "show my hands". It gives the command for each device and the field
 of the status line that proves the command worked. Run every command from
 the repository root, in the venv that has the example installed. The install
 command is `uv pip install -e ./examples/teleop_viz --no-sources`, checked
-with `--dry-run` on 2026-11-22 at `cf68d3d20`. The venv itself is set up as in
+with `--dry-run` on 2026-11-22 at `b88939098`. The venv itself is set up as in
 [Running an example](../README.md#running-an-example).
 
 `P` below stands for `python -m isaaccapture_examples.teleop_viz`.
@@ -45,7 +45,7 @@ python -m isaaccapture_examples.teleop_viz --view hand \
   --status json --status-every 45 --fps 0 --host 127.0.0.1 --port 8101 2>/dev/null | tail -n 1
 ```
 
-Ran 2026-11-22 at `cf68d3d20`. `fixtures.py` creates the folder. The check
+Ran 2026-11-22 at `b88939098`. `fixtures.py` creates the folder. The check
 passes when the last line is:
 
 ```json
@@ -63,7 +63,7 @@ that the view reads real data. Drop `| tail -n 1` to see them:
 
 The body and gripper rows use the same two commands with `body` or `gripper`
 in place of `hand`, in the file name too. All three ran 2026-11-22 at
-`cf68d3d20`.
+`b88939098`.
 
 ## Pick the command
 
@@ -92,7 +92,7 @@ build step, and what to expect. The gripper input `hand` is on the
 left controller or hand. `--input controller,keyboard` lists several gripper
 inputs. The run starts on the first, and `mode` names the one in control.
 
-On 2026-11-22 at `cf68d3d20` these commands started against a CloudXR runtime
+On 2026-11-22 at `b88939098` these commands started against a CloudXR runtime
 with no headset attached, ran 30 frames, and exited 0: `optical`,
 `synthetic`, `pico`, the `xsens` row, and the gripper inputs `controller`,
 `hand`, `keyboard`, `spacemouse`, `gamepad`, and `controller-se3`. The
@@ -109,19 +109,18 @@ been observed, because nobody wore the headset. `manus`, `wuji`, `haptikos`,
    python -m isaaccapture.cloudxr.service status
    ```
 
-   Ran 2026-11-22 at `cf68d3d20`, with no service up. It reported the
+   Ran 2026-11-22 at `b88939098`, with no service up. It reported the
    CloudXR runtime as `not running` and exited with status 1.
 
 2. If no runtime is running, a live run starts a detached CloudXR service,
    which keeps running after the example exits. Tell the user. Pass
    `--accept-eula` only when the user has accepted the CloudXR EULA. Stop the
-   service with `python -m isaaccapture.cloudxr.service stop` (not run while
-   writing this page).
+   service with `python -m isaaccapture.cloudxr.service stop` (ran 2026-11-22
+   at `b88939098`).
 3. For a headset on a USB cable, the service must be started before the
    example, with
    `python -m isaaccapture.cloudxr.service start --accept-eula --setup-oob --usb-local`.
-   That command needs `adb` and `coturn`. It was used for the 2026-11-22 runs
-   and not run while writing this page.
+   That command needs `adb` and `coturn`. Ran 2026-11-22 at `b88939098`.
 4. Ask the user to put the headset on. While the headset is asleep, the
    service logs that it is waiting for the headset to wake and does not open
    the client page.
@@ -146,7 +145,7 @@ been observed, because nobody wore the headset. `manus`, `wuji`, `haptikos`,
 | The SpaceMouse stays inactive | `/dev/hidraw*` is root-only | The user runs `src/plugins/spacemouse/install_udev_rules.sh` once on the host and replugs the device. It needs root, so do not run it yourself |
 | The gamepad stays inactive over SSH | No local seat grants access to the device | The user adds their account to the `input` group |
 
-Seen on 2026-11-22 at `cf68d3d20`: the live run with nothing active, the
+Seen on 2026-11-22 at `b88939098`: the live run with nothing active, the
 missing-plugin error, the two SE3 tracker errors, `--headset` with
 `--replay`, the two `--replay` file errors, the replay with no data, and the
 taken port. The other rows come from the code and the plugin READMEs and
@@ -162,4 +161,4 @@ were not reproduced.
 - A recording of a person is human motion data. Keep it out of the
   repository, for example in `~/Downloads/teleop_viz/`.
 - Run the tests with `cd tests/python/examples/teleop_viz && python -m pytest -q`
-  (all passed on 2026-11-22 at `cf68d3d20`).
+  (all passed on 2026-11-22 at `b88939098`).

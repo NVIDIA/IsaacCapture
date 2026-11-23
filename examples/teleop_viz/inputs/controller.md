@@ -27,7 +27,7 @@ python -m isaaccapture_examples.teleop_viz --view gripper --input hand
 ```
 
 Each started with no headset attached, ran 30 frames, and exited 0
-(2026-11-22 at `cf68d3d20`). Not verified with a worn headset.
+(2026-11-22 at `b88939098`). Not verified with a worn headset.
 
 `--side left` uses the left controller or hand. The default is `right`.
 
