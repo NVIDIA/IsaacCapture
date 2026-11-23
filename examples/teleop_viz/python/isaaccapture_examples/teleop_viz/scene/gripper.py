@@ -9,9 +9,11 @@ from scipy.spatial.transform import Rotation
 from .model import Color, SegmentSet
 
 # The gripper in its own frame: a palm bar along X through the origin, and two
-# fingers pointing along -Z, the way a held controller points.
-OPEN_WIDTH = 0.08  # metres between the fingers when fully open
-FINGER_LENGTH = 0.08  # metres
+# fingers pointing along -Z, the way a held controller points. It marks a
+# target pose, so it is sized to read inside the workspace box, not to match
+# any robot's gripper.
+OPEN_WIDTH = 0.14  # metres between the fingers when fully open
+FINGER_LENGTH = 0.14  # metres
 
 # Corner i of a box takes low or high on each axis from the bits of i; an edge
 # joins two corners that differ in one bit.

@@ -60,7 +60,7 @@ from ..inputs.gripper import DEFAULT_SE3_COLLECTION, GRIPPER_INPUTS
 from ..inputs.plugins import InputSpec, plugin_configs, plugin_search_paths
 from ..inputs.se3_tracker import Se3TrackerSource
 from ..inputs.terminal_keys import PolledKeySource, TerminalKeySource
-from ..scene import Frame, Scene, merge
+from ..scene import Color, Frame, Scene, merge
 from ..scene.gripper import box_wireframe, gripper_wireframe
 from ..view import View, ViewFrame
 from . import hand as hand_view
@@ -74,7 +74,8 @@ SEVERAL_INPUTS = True
 _SE3_TRACKER_INPUTS = ("vive-tracker", "controller-se3")
 _SWITCH_KEY = EvdevKeyCode.Tab  # no keyboard retargeter binds it
 
-_TARGET_COLOR = (0.95, 0.6, 0.1)
+_CLOSED_COLOR = (0.95, 0.3, 0.25)
+_OPEN_COLOR = (0.3, 0.85, 0.4)
 _WORKSPACE_COLOR = (0.45, 0.45, 0.45)
 
 # ee_delta is a command in a robot base frame: X forward, Y left, Z up. In the
@@ -379,6 +380,12 @@ def _in_openxr(ee_delta: np.ndarray) -> np.ndarray:
     return np.concatenate((_BASE_TO_OPENXR @ delta[:3], _BASE_TO_OPENXR @ delta[3:]))
 
 
+def _opening_color(opening: float) -> Color:
+    """Red closed, green open: readable where the fingers are a few pixels apart."""
+    mixed = (1.0 - opening) * np.array(_CLOSED_COLOR) + opening * np.array(_OPEN_COLOR)
+    return tuple(float(channel) for channel in mixed)
+
+
 def _target_scene(state: GripperState, labels: tuple[str, ...]) -> Scene:
     position, orientation = state.position, state.orientation_xyzw
     return Scene(
@@ -388,8 +395,8 @@ def _target_scene(state: GripperState, labels: tuple[str, ...]) -> Scene:
                 position,
                 orientation,
                 state.opening,
-                color=_TARGET_COLOR,
-                width=3.0,
+                color=_opening_color(state.opening),
+                width=5.0,
             ),
             box_wireframe(
                 "workspace",
@@ -404,7 +411,7 @@ def _target_scene(state: GripperState, labels: tuple[str, ...]) -> Scene:
                 "gripper",
                 position.astype(np.float32),
                 orientation.astype(np.float32),
-                axes_length=0.06,
+                axes_length=0.1,
             ),
         ),
         labels=labels,
@@ -529,9 +536,9 @@ class GripperView(View):
         x, y, z = state.position
         labels = [
             f"input: {state.mode}" + ("" if reading.active else " (no data)"),
-            INPUTS[state.mode].summary,
             f"target: {x:+.3f} {y:+.3f} {z:+.3f} m",
             f"opening: {state.opening:.2f}",
+            INPUTS[state.mode].summary,
         ]
         if len(state.modes) > 1:
             keys = "Tab or " if "keyboard" in self._drivers else ""
