@@ -17,6 +17,7 @@ import hashlib
 import importlib
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -35,6 +36,7 @@ from isaaccapture_examples.agentic_remote.agent.arm_adapter import AGENT_TERMINA
 from isaaccapture_examples.agentic_remote.agent.config import ConfigError
 from isaaccapture_examples.agentic_remote.agent.link_client import AgentLink, LinkLost
 from isaaccapture_examples.agentic_remote.protocol.carrier import loopback_pair, send
+from isaaccapture_examples.agentic_remote.readings import library, model
 from link_bench import until
 
 from conftest import EXPERIMENT_DIR_ENV, FakeGridClient, apai_runtime_env
@@ -136,6 +138,12 @@ def test_the_shipped_file_loads_with_the_first_values() -> None:
     arm = agent_config.arm_settings(settings, "cal-1")
     assert arm.calibration_id == "cal-1" and arm.agent_max_joint_speed == 0.1
     assert arm.reach_setpoints == 25 and arm.life_s == 1.0
+    # The arm's readings are those of ROBOT_STATE.
+    robot_state = settings.robot_state
+    assert (robot_state.source, robot_state.socket_path) == ("link", "")
+    assert (robot_state.poll_s, robot_state.answer_timeout_s) == (0.01, 0.2)
+    assert (robot_state.ready_timeout_s, robot_state.max_age_s) == (10.0, 0.5)
+    assert robot_state.cross_check is True
 
 
 @apai
@@ -2766,3 +2774,651 @@ def test_a_yes_typed_before_the_question_does_not_answer_it() -> None:
     assert on_a_terminal(ask, b"yes\n", b"no\n") == (repr("no\n"), True)
     assert on_a_terminal(ask, b"yes\nyes\n", b"\n") == (repr("\n"), True)
     assert on_a_terminal(ask, b"", b"yes\n") == (repr("yes\n"), True)
+
+
+# run_workstation.sh: the optional pane server. Isaac Capture's Teleop Session
+# Server is the workstation program that takes robot state from the robot app
+# and serves it on the reader socket, a local socket for programs on that
+# machine. The pane is made when AGENTIC_REMOTE_TELEOP_LISTEN names the address
+# the server listens on; its command is that of run_teleop_server.sh.
+
+TELEOP_LISTEN = "AGENTIC_REMOTE_TELEOP_LISTEN"
+READER_SOCKET = "AGENTIC_REMOTE_ROBOT_STATE_SOCKET"
+SERVER_ARGS = "AGENTIC_REMOTE_TELEOP_SERVER_ARGS"
+SIX_PANES = ["console", "agent", "service", "server", "camera", "viewer"]
+# An address of the documentation range: nothing listens there and none is dialed.
+LISTEN_ADDRESS = "192.0.2.1"
+
+
+def test_the_workstation_script_adds_the_server_pane_when_a_listen_address_is_set(
+    tmux_stand: TmuxStand,
+) -> None:
+    stand = tmux_stand
+    before, said = panes_started(stand, "before.log")
+    assert stand.panes() == FIVE_PANES and sorted(before) == sorted(FIVE_PANES)
+    assert "': panes console, agent, service, camera, viewer\n" in said
+    stand.env[TELEOP_LISTEN] = ""  # set and empty is as not set
+    assert panes_started(stand, "empty.log") == (before, said)
+    stand.env[TELEOP_LISTEN] = LISTEN_ADDRESS
+    after, said = panes_started(stand, "after.log")
+    assert stand.panes() == SIX_PANES
+    # One more split, set as tiles: three rows of two.
+    calls = [line.split("\x1f")[0] for line in stand.log.read_text().splitlines()]
+    assert calls.count("split-window") == calls.count("select-layout") == 5
+    assert "': panes console, agent, service, server, camera, viewer\n" in said
+    command, entered = after.pop("server")
+    assert entered
+    assert command.endswith(
+        f" {TELEOP_LISTEN}={LISTEN_ADDRESS} bash ./run_teleop_server.sh"
+    )
+    assert SERVER_ARGS not in command
+    # The other five get the commands they got without it, with the reader
+    # socket's path added.
+    socket = stand.socket.with_name("robot_state.sock")
+    assert sorted(after) == sorted(FIVE_PANES)
+    for pane, (was, was_entered) in before.items():
+        command, entered = after[pane]
+        assert entered is was_entered, pane
+        assert command.replace(f" {READER_SOCKET}={socket}", "", 1) == was, pane
+
+
+def test_the_server_pane_gets_its_command_before_the_service(
+    tmux_stand: TmuxStand, tmp_path: Path
+) -> None:
+    stand = tmux_stand
+    # The two variables come from the file of --env, as on the rig.
+    file = tmp_path / "workstation.env"
+    file.write_text(
+        f"{TELEOP_LISTEN}={LISTEN_ADDRESS}:47611\n"
+        f"{SERVER_ARGS}='--no-headset --verbose'\n"
+    )
+    started, _ = panes_started(stand, "order.log", "--env", str(file))
+    order = [pane for pane, _, _ in stand.keys()]
+    assert order[0] == "server" and order.index("service") == 1
+    assert len(order) == len(SIX_PANES)
+    # The address goes on as it was written, and the server's own arguments
+    # as one value.
+    command, entered = started["server"]
+    assert entered and command.endswith(
+        f" {TELEOP_LISTEN}={LISTEN_ADDRESS}:47611"
+        f" {SERVER_ARGS}=--no-headset\\ --verbose bash ./run_teleop_server.sh"
+    )
+    # The pane lies beside the service's, in the second row.
+    assert stand.panes().index("server") == stand.panes().index("service") + 1
+
+
+def test_every_pane_gets_the_same_reader_socket_path(
+    tmux_stand: TmuxStand, tmp_path: Path
+) -> None:
+    stand = tmux_stand
+    # Without the two variables no command names a reader socket.
+    plain, _ = panes_started(stand, "plain.log")
+    assert not [
+        pane for pane, (command, _) in plain.items() if READER_SOCKET in command
+    ]
+    # With the pane server: beside the robot link service's socket.
+    stand.env[TELEOP_LISTEN] = LISTEN_ADDRESS
+    beside = stand.socket.with_name("robot_state.sock")
+    named = tmp_path / "elsewhere" / "rs.sock"
+    for log, socket in (("beside.log", beside), ("named.log", named)):
+        if socket is named:
+            stand.env[READER_SOCKET] = str(named)
+        started, _ = panes_started(stand, log)
+        assert sorted(started) == sorted(SIX_PANES)
+        for pane, (command, _) in started.items():
+            assert command.count(f" {READER_SOCKET}={socket} ") == 1, pane
+            assert command.count(READER_SOCKET) == 1, pane
+    # A named reader socket goes to every pane without the pane server too: a
+    # server started by hand serves it.
+    del stand.env[TELEOP_LISTEN]
+    started, _ = panes_started(stand, "by-hand.log")
+    assert sorted(started) == sorted(FIVE_PANES)
+    for pane, (command, _) in started.items():
+        assert command.count(f" {READER_SOCKET}={named} ") == 1, pane
+    # --print shows the same path in every command and calls no tmux.
+    stand.env[TELEOP_LISTEN] = LISTEN_ADDRESS
+    stand.log = stand.log.with_name("print.log")
+    stand.env["FAKE_TMUX_LOG"] = str(stand.log)
+    process = stand.start("--print")
+    output, errors = process.communicate(timeout=30)
+    assert (process.returncode, errors) == (0, "")
+    commands = [line for line in output.splitlines()[1:] if not line.startswith("# ")]
+    assert len(commands) == len(SIX_PANES)
+    assert all(f" {READER_SOCKET}={named} " in command for command in commands)
+    assert not stand.log.exists()
+
+
+@pytest.mark.parametrize(
+    ("variable", "value", "told"),
+    [
+        (TELEOP_LISTEN, "192.0.2.1:65536", "names port 65536; a port is at most 65535"),
+        (TELEOP_LISTEN, "192.0.2.1:", "must be HOST or HOST:PORT"),
+        (TELEOP_LISTEN, "tcp://192.0.2.1", "must be HOST or HOST:PORT"),
+        (TELEOP_LISTEN, "192.0.2.1 --verbose", "must be HOST or HOST:PORT"),
+        (TELEOP_LISTEN, "192.0.2.1;id", "must be HOST or HOST:PORT"),
+        (TELEOP_LISTEN, "$(id)", "must be HOST or HOST:PORT"),
+        (TELEOP_LISTEN, "::1", "must be HOST or HOST:PORT"),
+        (READER_SOCKET, "rs.sock", "must be an absolute path (it is 'rs.sock')"),
+    ],
+)
+def test_the_workstation_script_refuses_a_server_variable_that_cannot_be_used(
+    tmux_stand: TmuxStand, variable: str, value: str, told: str
+) -> None:
+    stand = tmux_stand
+    stand.env[TELEOP_LISTEN] = LISTEN_ADDRESS
+    stand.env[variable] = value
+    for arguments in ((), ("--print",)):
+        process = stand.start(*arguments)
+        output, errors = process.communicate(timeout=30)
+        assert (process.returncode, output) == (2, ""), arguments
+        assert errors.startswith(f"run_workstation.sh: {variable} ")
+        assert told in errors and errors.count("\n") == 1
+    assert not stand.log.exists()  # tmux was never called: nothing started
+
+
+# The block robot_state of the agent's file
+
+
+def test_the_robot_state_block_ships_with_source_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in agent_config.PATH_VARIABLES:
+        monkeypatch.setenv(name, "/absolute")
+    defaults = agent_config.RobotStateSettings()
+    assert defaults.source == agent_config.SOURCE_LINK == "link"
+    assert agent_config.SOURCES == ("link", "library")
+    configs = EXAMPLE / "configs"
+    for name in ("agent.yaml", "agent_rebot.yaml"):
+        written = yaml.safe_load((configs / name).read_text(encoding="utf-8"))
+        # The file names every key of the block, each with its default.
+        assert written["robot_state"] == dataclasses.asdict(defaults), name
+        assert agent_config.load_settings(configs / name).robot_state == defaults
+    # The mock scene's file names none of them and takes the same values.
+    mock_file = configs / "agent_mock.yaml"
+    assert "robot_state" not in yaml.safe_load(mock_file.read_text(encoding="utf-8"))
+    assert agent_config.load_settings(mock_file).robot_state == defaults
+    # So does a file without the block, and one with an empty block.
+    assert agent_config.load_settings(settings_file(tmp_path)).robot_state == defaults
+    path = tmp_path / "agent.yaml"
+    path.write_text("robot_state:\n", encoding="utf-8")
+    assert agent_config.load_settings(path).robot_state == defaults
+    # The resolved values of a run name the block.
+    resolved = agent_config.load_settings(SHIPPED).as_dict()["robot_state"]
+    assert resolved == dataclasses.asdict(defaults)
+
+
+@pytest.mark.parametrize("value", ["Library", "isaac", "", None, 1, True, ["link"]])
+def test_a_source_that_is_not_link_or_library_is_refused(
+    tmp_path: Path, value: Any
+) -> None:
+    with pytest.raises(
+        ConfigError, match=r"^robot_state\.source must be one of link, library$"
+    ):
+        agent_config.load_settings(
+            settings_file(tmp_path, robot_state={"source": value})
+        )
+
+
+def test_the_robot_state_block_is_checked_key_by_key(tmp_path: Path) -> None:
+    for source in agent_config.SOURCES:
+        path = settings_file(tmp_path, robot_state={"source": source})
+        assert agent_config.load_settings(path).robot_state.source == source
+    # The reader socket is a path: a relative one is taken from the file's folder.
+    path = settings_file(tmp_path, robot_state={"socket_path": "run/rs.sock"})
+    taken = agent_config.load_settings(path).robot_state.socket_path
+    assert taken == str(tmp_path / "run" / "rs.sock")
+    path = settings_file(tmp_path, robot_state={"socket_path": None})
+    assert agent_config.load_settings(path).robot_state.socket_path == ""
+    for change, message in (
+        ({"poll_s": 0}, r"robot_state\.poll_s must be a finite number above 0"),
+        ({"max_age_s": -0.5}, r"robot_state\.max_age_s must be a finite number"),
+        ({"answer_timeout_s": "0.2"}, r"robot_state\.answer_timeout_s must be a"),
+        ({"ready_timeout_s": True}, r"robot_state\.ready_timeout_s must be a"),
+        ({"cross_check": "yes"}, r"robot_state\.cross_check must be true or false"),
+        ({"socket_path": 7}, r"robot_state\.socket_path must be text"),
+        ({"socket_path": "$HOME/rs.sock"}, r"robot_state\.socket_path: the path"),
+        ({"robot": "sim-arm"}, r"robot_state: unknown key\(s\) robot"),
+    ):
+        with pytest.raises(ConfigError, match=message):
+            agent_config.load_settings(settings_file(tmp_path, robot_state=change))
+    path = tmp_path / "agent.yaml"
+    path.write_text("robot_state: library\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="robot_state must be a mapping"):
+        agent_config.load_settings(path)
+    # Each number's upper bound is in the shipped files, beside the number.
+    limits = agent_config.LIMITS["robot_state"]
+    assert set(limits) == {
+        item.name
+        for item in dataclasses.fields(agent_config.RobotStateSettings)
+        if isinstance(item.default, float)
+    }
+    for name in ("agent.yaml", "agent_rebot.yaml"):
+        text = (EXAMPLE / "configs" / name).read_text(encoding="utf-8")
+        lines = text.split("\nrobot_state:\n")[1].split("\n\n")[0].splitlines()
+        for key, limit in limits.items():
+            [at] = [n for n, line in enumerate(lines) if line.startswith(f"  {key}: ")]
+            # On the key's line, or in the comment line above it.
+            told = f"{lines[at - 1]} {lines[at]}".lower()
+            assert f"at most {limit:g} s" in told, (name, key)
+
+
+def test_the_readme_gives_the_robot_state_keys_of_the_agent_file() -> None:
+    readme = (EXAMPLE / "README.md").read_text(encoding="utf-8")
+    section = readme.split("\n### `configs/agent.yaml`\n")[1].split("\n### ")[0]
+    [row] = [
+        line for line in section.splitlines() if line.startswith("| `robot_state` |")
+    ]
+    defaults = agent_config.RobotStateSettings()
+    limits = agent_config.LIMITS["robot_state"]
+    for item in dataclasses.fields(defaults):
+        value = getattr(defaults, item.name)
+        if item.name in limits:
+            # A number is given with its shipped value and its upper bound.
+            told = f"`{item.name}` ({value:g}), "
+            assert told in row, item.name
+            after = row.split(told)[1].split(";")[0]
+            assert f"at most {limits[item.name]:g} s" in after, item.name
+        else:
+            assert f"`{item.name}`" in row, item.name
+    assert "`link` (the shipped value)" in row and "`library`" in row
+    assert "`cross_check` (true)" in row
+    assert f"`{library.SOCKET_ENV}`" in row and f"`{library.SOCKET_NAME}`" in row
+    text = " ".join(section.split())
+    assert "`robot_state.socket_path`" in text.split("may name")[0]
+    assert "a `robot_state.source` that is neither `link` nor `library`" in text
+
+
+# The start of the program on robot_state.source: the source of Isaac Capture's
+# robot state, or none. APAI is not needed: a stand-in takes the place of its
+# configuration and of the two parts of the launcher that import it.
+
+
+class ReadingsStand:
+    """In place of LibrarySource: how it was made, and what was asked of it."""
+
+    def __init__(self, fails: Exception | None = None) -> None:
+        self.fails = fails  # what wait_ready() raises
+        self.made: list[tuple[Any, ...]] = []
+        self.calls: list[str] = []
+        self.sessions: list[str] = []  # of every expect_session()
+        self.listeners: list[Any] = []
+
+    def make(
+        self, path: str, robot: str, session_id: str, settings: Any, *, state: Any
+    ) -> ReadingsStand:
+        self.made.append((path, robot, session_id, settings, state))
+        self.calls.append("made")
+        return self
+
+    def start(self) -> None:
+        self.calls.append("start")
+
+    def wait_ready(self, timeout_s: float) -> Any:
+        self.calls.append(f"wait_ready {timeout_s:g}")
+        if self.fails is not None:
+            raise self.fails
+        robot, session_id = self.made[-1][1:3]
+        arm = model.ArmReading((0.0,) * 6, (True,) * 6, 0, 0.04, 0, 1, True)
+        return model.Readings(robot, session_id, arm, None, None, time.monotonic_ns())
+
+    def expect_session(self, session_id: str) -> None:
+        self.sessions.append(session_id)
+
+    def add_listener(self, fn: Any) -> None:
+        self.listeners.append(fn)
+
+    def close(self) -> None:
+        self.calls.append("close")
+
+
+class ApaiConfigStand:
+    """In place of APAI's configuration: the three things _drive() reads of it."""
+
+    def __init__(self, data: dict[str, Any] | None = None) -> None:
+        self._data = data or {"safety": {"max_joint_vel": 0.1}}
+        self.arm: dict[str, Any] = {}
+        self.safety = SimpleNamespace(**self._data["safety"])
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"safety": dict(self._data["safety"])}
+
+
+class Drive:
+    """launcher._drive() on a scripted robot side, with a stand-in for APAI's run."""
+
+    def __init__(
+        self, folder: Path, monkeypatch: pytest.MonkeyPatch, *argv: str, **blocks: Any
+    ) -> None:
+        from test_arm_adapter import ScriptedThor, a_welcome
+
+        self.folder = folder
+        self.thor = ScriptedThor()
+        self.thor.fields["owner"] = "nobody"
+        self.welcome = a_welcome
+        self.thor.thor.send(a_welcome(driver="sim"))
+        self.link: AgentLink | None = None
+        self.said: list[str] = []
+        self.hooks: dict[str, Any] = {}  # the keywords agent_hooks() got
+        self.ran: list[list[str]] = []  # the arguments of each run of APAI
+        self.during: Callable[[], None] = lambda: None
+        self.settings = agent_config.load_settings(settings_file(folder, **blocks))
+        self.args = launcher._parser().parse_args(
+            ["--config", str(self.settings.path), "--task", LOOK, *argv]
+        )
+
+        @contextlib.contextmanager
+        def hooks(*args: Any, **keywords: Any) -> Iterator[dict[str, Any]]:
+            self.hooks = keywords
+            yield {}
+
+        monkeypatch.setattr(launcher, "agent_hooks", hooks)
+        monkeypatch.setattr(launcher, "_motion_skills", lambda: frozenset())
+
+    def attach(self, socket_path: str | None = None, *, timeout_s: float) -> AgentLink:
+        self.link = AgentLink(self.thor.agent_end)
+        return self.link
+
+    def main(self, arguments: list[str]) -> int:
+        """In place of apai.apps.demo.main: the tasks would run here."""
+        self.ran.append(arguments)
+        self.during()
+        return 0
+
+    def run(self, stand: ReadingsStand) -> int:
+        invented = agent_config.invented_times(self.settings, self.args.camera)
+        return launcher._drive(
+            SimpleNamespace(main=self.main),
+            self.args,
+            self.settings,
+            (ApaiConfigStand(), self.folder / "run", "", invented),
+            self.attach,
+            lambda prompt: "no",
+            self.said.append,
+            None,
+            lambda prompt: "",
+            None,
+            make_readings=stand.make,
+        )
+
+    def heard(self) -> list[Any]:
+        """Every link message the robot side got that is no plain bookkeeping."""
+        thor = self.thor
+        return [*thor.moves, *thor.permits, *thor.grippers, *thor.stops, *thor.others]
+
+    def close(self) -> None:
+        if self.link is not None:
+            self.link.close()
+        self.thor.close()
+
+
+@pytest.fixture
+def make_drive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[Callable[..., Drive]]:
+    made: list[Drive] = []
+    monkeypatch.delenv(library.SOCKET_ENV, raising=False)
+
+    def make(*argv: str, **blocks: Any) -> Drive:
+        made.append(Drive(tmp_path, monkeypatch, *argv, **blocks))
+        return made[-1]
+
+    yield make
+    for drive in made:
+        drive.close()
+
+
+READING_LINE = (
+    r"robot state: reading robot 'sim-arm' of session s1 at {path}; the arm "
+    r"reading is \d+ ms old; {held}"
+)
+
+
+def test_with_source_library_the_harness_waits_for_the_readings_before_any_task(
+    make_drive: Callable[..., Drive], tmp_path: Path
+) -> None:
+    link_socket = tmp_path / "sockets" / "s.sock"
+    drive = make_drive(
+        robot_state={"source": "library", "ready_timeout_s": 7.0},
+        link={"socket_path": str(link_socket)},
+    )
+    stand = ReadingsStand()
+    seen: dict[str, Any] = {}
+
+    def during() -> None:
+        # What stood when the first task could start.
+        seen["calls"] = list(stand.calls)
+        seen["said"] = list(drive.said)
+        # A robot app that was started again: the source takes its session.
+        drive.thor.thor.send(drive.welcome(session_id="s2", driver="sim"))
+        until(lambda: stand.sessions[-1:] == ["s2"], "the new WELCOME's session")
+        feed = drive.hooks["joint_feed"]
+        states = drive.link._states
+        until(lambda: drive.link._states >= states + 3, "three more ROBOT_STATEs")
+        seen["feed"] = (feed.states, feed.readings)
+
+    drive.during = during
+    assert drive.run(stand) == launcher.EXIT_OK
+    assert seen["calls"] == ["made", "start", "wait_ready 7"]
+    assert stand.calls == ["made", "start", "wait_ready 7", "close"]
+    # The reader socket beside the robot link service's socket; the robot and
+    # the session of WELCOME; the block of the file; the link's ROBOT_STATE.
+    (made,) = stand.made
+    path = str(link_socket.parent / library.SOCKET_NAME)
+    assert made[:3] == (path, "sim-arm", "s1")
+    assert made[3] == drive.settings.robot_state
+    assert made[4] == drive.link.state_and_arrival
+    (line,) = [text for text in seen["said"] if text.startswith("robot state: ")]
+    assert re.fullmatch(
+        READING_LINE.format(path=re.escape(path), held=launcher.READINGS_AGREE), line
+    )
+    assert launcher.READINGS_AGREE == "it agrees with ROBOT_STATE"
+    # One run of APAI, after the line; the arm adapter is given the source.
+    assert len(drive.ran) == 1 and drive.hooks["readings"] is stand
+    # The arm mask's joint history listens to the source and not to the link.
+    feed = drive.hooks["joint_feed"]
+    assert stand.listeners == [feed.on_readings]
+    assert seen["feed"] == (0, 0)
+    assert stand.sessions == ["s1", "s2"]
+    assert drive.heard() == []
+
+
+@pytest.mark.parametrize(
+    ("block", "variable", "path"),
+    [
+        ({"socket_path": "/run/agentic-test/named.sock"}, "/run/agentic-test/env.sock",
+         "/run/agentic-test/named.sock"),
+        ({}, "/run/agentic-test/env.sock", "/run/agentic-test/env.sock"),
+    ],
+)  # fmt: skip
+def test_the_reader_socket_is_the_files_then_the_variables(
+    make_drive: Callable[..., Drive],
+    monkeypatch: pytest.MonkeyPatch,
+    block: dict[str, Any],
+    variable: str,
+    path: str,
+) -> None:
+    drive = make_drive(robot_state={"source": "library", "cross_check": False, **block})
+    monkeypatch.setenv(library.SOCKET_ENV, variable)
+    stand = ReadingsStand()
+    assert drive.run(stand) == launcher.EXIT_OK
+    assert stand.made[0][0] == path
+    # Readings that were held against nothing are not said to agree.
+    (line,) = [text for text in drive.said if text.startswith("robot state: ")]
+    held = re.escape(launcher.READINGS_NOT_COMPARED)
+    assert re.fullmatch(READING_LINE.format(path=re.escape(path), held=held), line)
+    assert "agrees" not in line
+
+
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (
+            model.ReadingsLost(library.NOTHING_SERVES.format(path="/run/x/rs.sock")),
+            "nothing serves robot state at /run/x/rs.sock: the Teleop Session Server "
+            "does not run, or no robot app has sent it robot state yet (pane server)",
+        ),
+        (
+            model.ReadingsStale(library.DISAGREE.format(first="another session")),
+            "robot state and ROBOT_STATE disagree: another session",
+        ),
+    ],
+)
+def test_without_readings_the_harness_ends_with_the_reason_and_has_sent_nothing(
+    make_drive: Callable[..., Drive],
+    capsys: pytest.CaptureFixture[str],
+    error: Exception,
+    reason: str,
+) -> None:
+    drive = make_drive(robot_state={"source": "library"})
+    stand = ReadingsStand(fails=error)
+    assert drive.run(stand) == launcher.EXIT_FAILED == 1
+    assert capsys.readouterr().err == (
+        f"agent program: robot state cannot be read: {reason}\n"
+    )
+    # The source was closed, no task ran, and the robot side heard nothing.
+    assert stand.calls == ["made", "start", "wait_ready 10", "close"]
+    assert drive.ran == [] and drive.hooks == {}
+    assert not [text for text in drive.said if text.startswith("robot state: ")]
+    assert drive.heard() == [] and drive.thor.checker_states == []
+    # The local socket was closed behind it.
+    with pytest.raises(LinkLost):
+        drive.link.state()
+
+
+def test_with_source_link_no_source_is_built(make_drive: Callable[..., Drive]) -> None:
+    drive = make_drive()
+    assert drive.settings.robot_state.source == agent_config.SOURCE_LINK
+    stand = ReadingsStand()
+    seen: dict[str, Any] = {}
+
+    def during() -> None:
+        feed = drive.hooks["joint_feed"]
+        until(lambda: feed.states >= 3, "ROBOT_STATEs at the joint history")
+        seen["feed"] = (feed.states >= 3, feed.readings)
+
+    drive.during = during
+    assert drive.run(stand) == launcher.EXIT_OK
+    assert stand.made == [] and stand.calls == [] and stand.listeners == []
+    assert drive.hooks["readings"] is None
+    # The arm mask's joint history listens to the link, as before.
+    assert seen["feed"] == (True, 0)
+    assert not [text for text in drive.said if "robot state" in text]
+    assert len(drive.ran) == 1 and drive.heard() == []
+    # The function that makes the source gives none, and loads no module for it.
+    made = launcher.open_readings(drive.settings, None, None, drive.said.append)
+    assert made is None
+    source = Path(launcher.__file__).read_text(encoding="utf-8")
+    assert source.count("import library") == 1
+    assert "\n    from ..readings import library\n" in source
+
+
+def test_isaac_capture_goes_on_the_import_path_only_with_source_library(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    asked: list[str] = []
+    found = importlib.util.find_spec
+
+    def find_spec(name: str, *args: Any) -> Any:
+        asked.append(name)
+        return None if name == "isaaccapture" else found(name, *args)
+
+    monkeypatch.setattr(importlib.util, "find_spec", find_spec)
+    package, apai_src = str(tmp_path / "package"), str(tmp_path / "apai-src")
+    monkeypatch.setenv(launcher.ISAAC_CAPTURE_PY_ENV, package)
+    monkeypatch.setenv(launcher.APAI_SRC_ENV, apai_src)
+    monkeypatch.setattr(sys, "path", [str(tmp_path), *sys.path])
+
+    def never(*args: Any, **kwargs: Any) -> AgentLink:
+        raise AssertionError("nothing may be attached")
+
+    # source link: the variable is not read, and nothing asks for the package.
+    file = settings_file(tmp_path)
+    launcher.main(["--config", str(file), "--camera", "mock", "--check"], attach=never)
+    assert package not in sys.path and "isaaccapture" not in asked
+    capsys.readouterr()
+    # source library: the folder goes behind APAI's, once, before the first log
+    # line; a package that cannot be imported ends the start with one line.
+    file = settings_file(tmp_path, robot_state={"source": "library"})
+    for _ in range(2):
+        code = launcher.main(
+            ["--config", str(file), "--camera", "mock", "--check"], attach=never
+        )
+        assert code == launcher.EXIT_NOT_RUN
+        assert capsys.readouterr().err == (
+            "agent program: robot_state.source is library, but Isaac Capture "
+            "cannot be imported; set AGENTIC_REMOTE_ISAAC_CAPTURE_PY to the folder "
+            f"of its Python package (it is {package!r})\n"
+        )
+    assert sys.path.count(package) == 1
+    assert sys.path.index(package) == sys.path.index(apai_src) + 1
+    assert asked.count("isaaccapture") == 2
+    # Without APAI's folder on the path the package's folder goes last.
+    monkeypatch.setattr(sys, "path", [str(tmp_path)])
+    monkeypatch.delenv(launcher.APAI_SRC_ENV)
+    assert launcher._isaac_capture_on_path().endswith(f"(it is {package!r})")
+    assert sys.path == [str(tmp_path), package]
+    monkeypatch.delenv(launcher.ISAAC_CAPTURE_PY_ENV)
+    monkeypatch.setattr(sys, "path", [str(tmp_path)])
+    assert launcher._isaac_capture_on_path().endswith("(it is '')")
+    assert sys.path == [str(tmp_path)]
+
+
+def test_run_agent_puts_isaac_capture_on_no_path(tmp_path: Path) -> None:
+    """The program reads the variable itself: a run on ROBOT_STATE loads none of it."""
+    fake = tmp_path / "python"
+    fake.write_text(
+        "#!/usr/bin/env bash\n"
+        'echo "$PYTHONPATH ${AGENTIC_REMOTE_ISAAC_CAPTURE_PY:-unset}"\n'
+    )
+    fake.chmod(0o755)
+    package = tmp_path / "package"
+    env = {
+        "PATH": os.environ["PATH"],
+        "AGENTIC_REMOTE_AGENT_PYTHON": str(fake),
+        "AGENTIC_REMOTE_APAI_SRC": str(tmp_path),
+        "AGENTIC_REMOTE_ISAAC_CAPTURE_PY": str(package),
+    }
+    done = subprocess.run(
+        [str(EXAMPLE / "run_agent.sh"), "--check"],
+        check=False,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode == 0, done.stderr
+    # The variable reaches the program as it came, and the path is as without it.
+    assert done.stdout.split() == [f"{EXAMPLE}/python:{tmp_path}", str(package)]
+
+
+def test_the_readme_quotes_what_the_agent_program_says_of_robot_state() -> None:
+    from isaaccapture_examples.agentic_remote.agent import arm_adapter, self_mask
+
+    readme = (EXAMPLE / "README.md").read_text(encoding="utf-8")
+    part = readme.split("\n#### How the agent program uses it\n")[1].split("\n### ")[0]
+    told = " ".join(part.split())
+    lost = arm_adapter.STATE_LOST
+    assert lost == "robot state feedback lost"
+    quoted = [
+        "robot state: reading robot '<name>' of session <its first 8 characters> at "
+        f"<socket path>; the arm reading is <n> ms old; {launcher.READINGS_AGREE}",
+        launcher.READINGS_NOT_COMPARED,
+        "agent program: robot state cannot be read: <reason>",
+        f"{lost}: <reason>",
+        f"no fresh joint readings ({lost}: <reason>); no motion sent",
+        "agent program: robot_state.source is library, but Isaac Capture cannot be "
+        f"imported; set {launcher.ISAAC_CAPTURE_PY_ENV} to the folder of its Python "
+        "package (it is '<folder>')",
+        self_mask.READINGS_SOURCE,
+        self_mask.ALIGNMENT_SOURCE,
+        launcher.MOVES_FILE,
+        "arm_age_last_s",
+        "arm_age_max_s",
+    ]
+    for line in quoted:
+        assert f"`{line}`" in told, line
+    # It says what did not run, and that no shipped file asks for the readings
+    # (test_the_robot_state_block_ships_with_source_link holds the files to it).
+    assert "None of this ran on the rig." in told
+    assert "Every shipped file says `link`" in told

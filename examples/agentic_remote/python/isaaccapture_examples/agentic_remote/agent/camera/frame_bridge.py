@@ -470,6 +470,10 @@ class PairTracker:
             "left_bytes": sizes[0],
             "right_bytes": sizes[1],
         }
+        sent = meta.get("sender_tcp_enqueue_ns")
+        if _is_whole(sent) and sent > 0:
+            # When the camera sender queued the pair for sending, its wall clock.
+            record[wire.SENT_WALL_NS] = sent
         self._held = _Held(record, pixels[0], pixels[1], left.session, left.seq, end)
 
     def _refuse(self, counter: str, text: str) -> None:

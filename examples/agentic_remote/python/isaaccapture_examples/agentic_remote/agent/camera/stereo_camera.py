@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from ..checkahead import FrameInput
 from ..link_client import LinkLost, StaleState
 from ..self_mask import LINK_STEREO, experiment_module
 from .frame_source import BridgeSource, CameraError, RecordedPairSource
@@ -149,6 +150,24 @@ def stamp_pair(
         capture_thor_mono_s=float(thor_mono) - late,
         t=float(min(converted, arrival)),
         raw_age_s=raw_age,
+    )
+
+
+def _sent_wall_s(pair: StereoPair) -> float | None:
+    """When the camera sender sent the pair, in s; None when the source gave none."""
+    sent = pair.sent_robot_wall_ns
+    if isinstance(sent, bool) or not isinstance(sent, int) or sent <= 0:
+        return None
+    return sent / 1e9
+
+
+def frame_input(pair: StereoPair) -> FrameInput:
+    """Which stereo pair a camera frame is, and when it was sent and received."""
+    return FrameInput(
+        session_id=int(pair.session_id),
+        seq=int(pair.seq),
+        sent_robot_wall_s=_sent_wall_s(pair),
+        received_ws_mono_s=float(pair.receiver_rx_mono_s),
     )
 
 
@@ -309,6 +328,8 @@ class _LinkStereoInput:
                 # Why the two times above are None; None when they are there.
                 "time_problem": stamp.problem or None,
                 "receipt_monotonic_s": float(pair.receiver_rx_mono_s),
+                # When the camera sender sent the pair, the Thor's wall clock.
+                "sent_thor_wall_s": _sent_wall_s(pair),
                 "clock_raw_age_s": stamp.raw_age_s,
                 "sensor_ids": list(pair.device_index),
                 "sensor_timestamps_ns": list(pair.sof_wall_ns),
@@ -341,7 +362,9 @@ class _LinkStereoInput:
                 self._last_dated = (pair.session_id, min(pair.sof_wall_ns))
                 # Before the camera frame can reach the grid: a permit looks
                 # the evidence time up by exactly this float.
-                self._frame_times.note(stamp.t, stamp.evidence_wall_s)
+                self._frame_times.note(
+                    stamp.t, stamp.evidence_wall_s, frame_input(pair)
+                )
             return Frame(
                 rgb=bgr,
                 depth_m=depth_m,

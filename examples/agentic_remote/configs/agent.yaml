@@ -37,6 +37,34 @@ link:
   calibration_id: ""
   # true takes a robot app that names no camera calibration.
   allow_unnamed_calibration: false
+  # true: each MOVE, PERMIT and GRIPPER names the robot state reading and the
+  # camera frame it was computed on, with the times they were sent and received
+  # (the field `inputs`). The robot app records how old they were when the
+  # action arrived, and decides nothing by them. false: the field is empty.
+  send_inputs: false
+
+# Isaac Capture's robot state: the arm's joints, its jaws and its single joint
+# reads. A robot app that is started with a server address (robot_state.server of
+# its file) sends them to the Teleop Session Server on this machine, which serves
+# them on its reader socket, a local socket for programs on this machine.
+robot_state:
+  # link: the pose, the jaw reading and the joint reads are those of ROBOT_STATE
+  # on the robot connection. library: they are read from the reader socket, and
+  # the program ends at its start when that gives no readings. Who owns the arm,
+  # a move's progress and the motors' state are ROBOT_STATE's with either value.
+  source: link
+  # The reader socket. Empty: the environment variable
+  # AGENTIC_REMOTE_ROBOT_STATE_SOCKET, else robot_state.sock in the folder of the
+  # robot link service's socket.
+  socket_path: ""
+  poll_s: 0.01  # pause between two fetches from the server; at most 0.05 s
+  answer_timeout_s: 0.2  # how long one fetch waits for the server; at most 1 s
+  ready_timeout_s: 10.0  # how long a start waits for readings; at most 120 s
+  # The oldest arm reading a pose is taken from. At most 2 s.
+  max_age_s: 0.5
+  # true: readings are handed out only while every joint read that ROBOT_STATE
+  # carries too is the same in both.
+  cross_check: true
 
 # Copies of the Thor's settings. Keep them equal to the robot app's file.
 thor:

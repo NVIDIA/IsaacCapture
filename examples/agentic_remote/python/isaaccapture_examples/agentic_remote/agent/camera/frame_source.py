@@ -63,6 +63,8 @@ class StereoPair:
     # The receiver's stamp of the pair's arrival, this machine's monotonic clock.
     receiver_rx_mono_s: float
     check: dict[str, Any]  # what the source verified
+    # When the camera sender sent the pair, Thor wall clock; None: not said.
+    sent_robot_wall_ns: int | None = None
 
 
 class PairSource(Protocol):
@@ -325,6 +327,7 @@ class BridgeSource:
             rotation=record["rotation"],
             receiver_rx_mono_s=record["receiver_rx_mono_ns"] / 1e9,
             check={"source": "bridge", **record["check"]},
+            sent_robot_wall_ns=record.get(wire.SENT_WALL_NS),
         )
 
     def _fail(self, text: str) -> CameraError:

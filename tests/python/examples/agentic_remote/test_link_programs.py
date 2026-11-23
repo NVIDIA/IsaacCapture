@@ -3236,3 +3236,194 @@ def test_the_readme_tells_when_a_wait_is_thinned_and_how_a_path_line_is_read():
         assert said in measures, said
     assert "2 to 3 millionths" not in readme
     assert "has been seen yet" not in measures
+
+
+# The Teleop Session Server for robot state. It is Isaac Capture's workstation
+# program that takes robot state from the robot app and serves it on the reader
+# socket, a local socket for programs on that machine. run_teleop_server.sh
+# starts it; run_workstation.sh gives it a pane when
+# AGENTIC_REMOTE_TELEOP_LISTEN names the address it listens on.
+
+SERVER_SCRIPT = CONFIGS.parent / "run_teleop_server.sh"
+TELEOP_LISTEN = "AGENTIC_REMOTE_TELEOP_LISTEN"
+READER_SOCKET = "AGENTIC_REMOTE_ROBOT_STATE_SOCKET"
+SERVER_ARGS = "AGENTIC_REMOTE_TELEOP_SERVER_ARGS"
+NO_LISTEN = (
+    "run_teleop_server.sh: AGENTIC_REMOTE_TELEOP_LISTEN is not set: name the "
+    "address of this machine that the robot reaches (the server takes any machine "
+    "that reaches it)"
+)
+
+
+def test_print_shows_the_server_command_when_a_listen_address_is_set(tmp_path):
+    plain = workstation_script(tmp_path)
+    assert (plain.returncode, plain.stderr) == (0, "")
+    assert "# server" not in plain.stdout and READER_SOCKET not in plain.stdout
+    done = workstation_script(tmp_path, **{TELEOP_LISTEN: "192.0.2.1"})
+    assert (done.returncode, done.stderr) == (0, "")
+    lines = done.stdout.splitlines()
+    # The server's command comes first, after the line that names the folder.
+    assert lines[0] == plain.stdout.splitlines()[0] and lines[1] == "# server"
+    assert lines[2].endswith(f" {TELEOP_LISTEN}=192.0.2.1 bash ./run_teleop_server.sh")
+    for name in workstation_variables():
+        assert f" {name}=" in lines[2], name
+    # The reader socket lies beside the robot link service's socket, and
+    # every command names it. Taken out again, the lines are the plain run's.
+    (once,) = (line for line in lines if line.startswith("# console (once "))
+    service_socket = once.split(" on ")[1].rstrip(")")
+    assert service_socket.endswith("/robot_link.sock")
+    socket = service_socket.removesuffix("robot_link.sock") + "robot_state.sock"
+    assert f" {READER_SOCKET}={socket} " in lines[2]
+    others = [line.replace(f" {READER_SOCKET}={socket}", "", 1) for line in lines[3:]]
+    assert others == plain.stdout.splitlines()[1:]
+    assert done.stdout.count("\n# ") == plain.stdout.count("\n# ") + 1
+    # The README tells the pane and its three variables as the script has them.
+    script = WORKSTATION_SCRIPT.read_text(encoding="utf-8")
+    told = one_line(readme_section(START_SCRIPTS))
+    assert "**A sixth pane, `server`, is optional.**" in told
+    for name in (TELEOP_LISTEN, READER_SOCKET, SERVER_ARGS):
+        assert f"#   {name} " in script and name not in workstation_variables()
+        assert f"`{name}`" in told, name
+    assert "`bash ./run_teleop_server.sh`" in told
+    assert "`panes console, agent, service, server, camera, viewer`" in told
+    step = readme_section("### 3. The variables of each machine, in one file")
+    assert f"\n# {TELEOP_LISTEN}=<workstation address>\n" in step
+
+
+def server_script(folder: Any, *arguments: str, **variables: str) -> Any:
+    """Run run_teleop_server.sh with a stand-in for Python; the process as it ended.
+
+    The stand-in starts no server: it prints its PYTHONPATH and its arguments,
+    one per line. `variables` are added to the two the script always needs.
+    """
+    import subprocess
+
+    stand_in = folder / "python-stand-in"
+    stand_in.write_text(
+        '#!/usr/bin/env bash\nprintf \'%s\\n\' "PYTHONPATH=${PYTHONPATH}" "$@"\n',
+        encoding="utf-8",
+    )
+    stand_in.chmod(0o755)
+    env = {
+        "PATH": os.environ["PATH"],
+        "AGENTIC_REMOTE_AGENT_PYTHON": str(stand_in),
+        "AGENTIC_REMOTE_ISAAC_CAPTURE_PY": str(folder),
+        **variables,
+    }
+    return subprocess.run(
+        ["bash", str(SERVER_SCRIPT), *arguments],
+        env=env,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+
+def test_the_server_script_refuses_to_start_without_a_listen_address(tmp_path):
+    import subprocess
+
+    parsed = subprocess.run(
+        ["bash", "-n", str(SERVER_SCRIPT)], capture_output=True, check=False
+    )
+    assert parsed.returncode == 0, parsed.stderr
+    for variables in ({}, {TELEOP_LISTEN: ""}):
+        for arguments in ((), ("--check",)):
+            refused = server_script(tmp_path, *arguments, **variables)
+            assert (refused.returncode, refused.stdout) == (2, "")
+            assert refused.stderr == f"{NO_LISTEN}\n"
+    # The README quotes the line, and says why there is no default.
+    told = one_line(readme_section(START_SCRIPTS))
+    assert f"`{NO_LISTEN}`" in told
+    assert "It has no default address" in told
+
+
+def test_the_server_script_starts_the_server_without_a_headset_on_the_named_address(
+    tmp_path,
+):
+    socket = tmp_path / "rs.sock"
+    variables = {TELEOP_LISTEN: "192.0.2.1", READER_SOCKET: str(socket)}
+    done = server_script(tmp_path, **variables)
+    assert (done.returncode, done.stderr) == (0, "")
+    # Port 47600, the server's own, when the address names none.
+    assert done.stdout.splitlines() == [
+        "run_teleop_server.sh: Teleop Session Server for robot state on "
+        f"192.0.2.1:47600; reader socket {socket}",
+        f"PYTHONPATH={tmp_path}",
+        "-m",
+        "isaaccapture.teleop_session_server",
+        "--no-headset",
+        "--listen",
+        "tcp://192.0.2.1:47600",
+        "--robot-state-socket",
+        str(socket),
+    ]
+    # A port of its own, and the server's own arguments in --no-headset's place.
+    variables.update(
+        {TELEOP_LISTEN: "ws-1.example:47611", SERVER_ARGS: "--verbose  -x"}
+    )
+    other = server_script(tmp_path, **variables).stdout.splitlines()
+    assert other[4:8] == ["--verbose", "-x", "--listen", "tcp://ws-1.example:47611"]
+    # A value that names no argument, empty or blanks alone, is as not set.
+    for unnamed in ("", " ", " \t "):
+        variables[SERVER_ARGS] = unnamed
+        started = server_script(tmp_path, **variables).stdout.splitlines()
+        assert started[4:6] == ["--no-headset", "--listen"], repr(unnamed)
+    # --check prints the first line and starts nothing.
+    checked = server_script(tmp_path, "--check", **variables)
+    assert (checked.returncode, checked.stderr) == (0, "")
+    assert checked.stdout.splitlines() == other[:1]
+    # The reader socket's default: beside the robot link service's default socket.
+    from isaaccapture_examples.agentic_remote.link_service import local
+
+    del variables[READER_SOCKET]
+    for runtime in (str(tmp_path / "run"), None):
+        if runtime is not None:
+            variables["XDG_RUNTIME_DIR"] = runtime
+            service = os.path.join(runtime, local.SOCKET_FOLDER, local.SOCKET_NAME)
+        else:
+            del variables["XDG_RUNTIME_DIR"]
+            folder = f"{local.SOCKET_FOLDER}-{os.getuid()}"
+            service = os.path.join("/tmp", folder, local.SOCKET_NAME)
+        printed = server_script(tmp_path, "--check", **variables).stdout
+        beside = os.path.join(os.path.dirname(service), "robot_state.sock")
+        assert printed.endswith(f"; reader socket {beside}\n")
+    # The README quotes the line the script prints before it starts the server.
+    told = one_line(readme_section(START_SCRIPTS))
+    line = "Teleop Session Server for robot state on <address>; reader socket <path>"
+    assert f"`run_teleop_server.sh: {line}`" in told
+
+
+@pytest.mark.parametrize(
+    ("variables", "arguments", "told"),
+    [
+        ({TELEOP_LISTEN: "192.0.2.1:65536"}, (), "names port 65536"),
+        ({TELEOP_LISTEN: "192.0.2.1:"}, (), "must be HOST or HOST:PORT"),
+        ({TELEOP_LISTEN: "tcp://192.0.2.1"}, (), "must be HOST or HOST:PORT"),
+        ({TELEOP_LISTEN: "192.0.2.1 x"}, (), "must be HOST or HOST:PORT"),
+        ({TELEOP_LISTEN: "::1"}, (), "must be HOST or HOST:PORT"),
+        ({TELEOP_LISTEN: "192.0.2.1", READER_SOCKET: "rs.sock"}, (), "absolute path"),
+        ({TELEOP_LISTEN: "192.0.2.1"}, ("--verbose",), "unknown argument '--verbose'"),
+        ({TELEOP_LISTEN: "192.0.2.1"}, ("--check", "x"), "unknown argument '--check'"),
+        (
+            {TELEOP_LISTEN: "192.0.2.1", "AGENTIC_REMOTE_AGENT_PYTHON": "/no/python"},
+            (),
+            "AGENTIC_REMOTE_AGENT_PYTHON must name the Python",
+        ),
+        (
+            {TELEOP_LISTEN: "192.0.2.1", "AGENTIC_REMOTE_ISAAC_CAPTURE_PY": "/no/py"},
+            (),
+            "AGENTIC_REMOTE_ISAAC_CAPTURE_PY must name the folder",
+        ),
+    ],
+)
+def test_the_server_script_refuses_what_it_cannot_use_with_one_line(
+    tmp_path, variables, arguments, told
+):
+    refused = server_script(tmp_path, *arguments, **variables)
+    assert (refused.returncode, refused.stdout) == (2, "")
+    assert (
+        refused.stderr.startswith("run_teleop_server.sh: ") and told in refused.stderr
+    )
+    assert refused.stderr.count("\n") == 1

@@ -12,7 +12,9 @@ cuts motor torque: only after its checks and three typed confirmations, and
 APAI's driver itself refuses an arm it does not measure at rest. --human-socket
 PATH, with --connect, serves a Unix socket for a human program on this machine:
 the program through which a person drives the arm with the headset's right
-controller.
+controller. --robot-state-server HOST:PORT, with --connect, sends the arm's
+readings to Isaac Capture's Teleop Session Server at that address, the
+workstation program that serves them to programs on that machine.
 """
 
 from __future__ import annotations
@@ -46,6 +48,7 @@ from .connection import RobotDialer
 from .human_socket import HumanSocket
 from .interfaces import CheckerSet, MotionState, Owner
 from .rest import RestRoute, functional_route, planned_duration_s
+from .robot_state import RobotStateLink, build_description
 from .sim import BasicChecker, SimArm
 from .terminal import (
     CONFIRM_POWER_ON,
@@ -86,6 +89,13 @@ NO_CONNECT = "no --connect HOST:PORT was given"
 NO_REMOTE_LINK = (
     "Isaac Capture's remote link cannot be imported (isaaccapture.remote_link on "
     "the Python path)"
+)
+NO_ROBOT_STATE = (
+    "Isaac Capture's robot state is not in this build (AGENTIC_REMOTE_ISAAC_CAPTURE_PY)"
+)
+ROBOT_STATE_ONE_PLACE = (
+    "robot app: robot state holds the Teleop Session Server's one place; a human "
+    "program with a headset session there is refused as busy"
 )
 NOT_CONFIRMED = "not confirmed: nothing was connected"
 NOT_CONNECTED = "the real driver was not connected"
@@ -290,6 +300,17 @@ def _parser() -> argparse.ArgumentParser:
             "such socket"
         ),
     )
+    parser.add_argument(
+        "--robot-state-server",
+        type=_endpoint,
+        metavar="HOST:PORT",
+        help=(
+            "with --connect: send the arm's readings to Isaac Capture's Teleop "
+            "Session Server at this address; it replaces robot_state.server of "
+            "the file. Without an address no robot state is sent. Not together "
+            "with --human-socket"
+        ),
+    )
     return parser
 
 
@@ -308,6 +329,46 @@ def _remote_link_missing() -> str | None:
         importlib.import_module("isaaccapture.remote_link")
     except ImportError as error:
         return f"{NO_REMOTE_LINK}: {error}"
+    return None
+
+
+def _robot_state_missing() -> str | None:
+    """Why Isaac Capture's robot state cannot be used, or None when it can."""
+    try:
+        importlib.import_module("isaaccapture.robot_state")
+        importlib.import_module("isaaccapture.teleop_session_manager")
+    except ImportError as error:
+        return f"{NO_ROBOT_STATE}: {error}"
+    return None
+
+
+def _human_socket_beside(server: str) -> str:
+    """Why --human-socket cannot be used beside a robot state server."""
+    return (
+        f"--human-socket cannot be used beside a robot state server ({server}): "
+        "the robot app holds the Teleop Session Server's one place, and a human "
+        "program's headset session there would be refused as busy"
+    )
+
+
+def robot_state_problem(
+    config: RobotAppConfig, server: str, human_socket: str | None, driver: str
+) -> str | None:
+    """Why robot state cannot be sent to the server at `server`; None when it can.
+
+    In turn, with nothing built or connected: a --human-socket beside it; a
+    build of Isaac Capture without robot state; a file whose joints give no
+    robot description that Isaac Capture takes.
+    """
+    if human_socket is not None:
+        return _human_socket_beside(server)
+    missing = _robot_state_missing()
+    if missing is not None:
+        return f"robot state cannot run: {missing}"
+    try:
+        build_description(config, session_id="", driver=driver)
+    except ValueError as error:
+        return f"robot state cannot run: {error}"
     return None
 
 
@@ -367,6 +428,7 @@ def _main(argv: Sequence[str] | None) -> int:
         driver=DRIVER_SIM,
         human_socket=args.human_socket,
         rebuild_arm=new_arm,
+        robot_state_server=args.robot_state_server,
     )
 
 
@@ -384,6 +446,11 @@ def _unusable(args: argparse.Namespace) -> str | None:
             return "--human-socket can be used with --connect only"
         if not args.human_socket.strip():
             return "--human-socket needs the path of the socket"
+    if args.robot_state_server is not None:
+        if args.connect is None:
+            return "--robot-state-server can be used with --connect only"
+        if args.human_socket is not None:
+            return _human_socket_beside(args.robot_state_server)
     apai_only = {
         "--driver": args.driver,
         "--apai-profile": args.apai_profile,
@@ -498,6 +565,7 @@ def run_connected(
     human_socket: str | None = None,
     rest_route: RestRoute | None = None,
     rebuild_arm: Callable[[], ArmPort] | None = None,
+    robot_state_server: str | None = None,
 ) -> int:
     """Run the robot app with the Thor terminal and dial the robot link service.
 
@@ -519,11 +587,22 @@ def run_connected(
     through which a person drives the arm with the headset's right controller;
     one that begins with ~ is taken from the home folder; None serves none. A
     socket that cannot be made gives one line and EXIT_NOT_RUN, with nothing
-    connected.
+    connected. robot_state_server is the HOST:PORT of Isaac Capture's Teleop
+    Session Server, which gets the arm's readings; None takes
+    robot_state.server of the file, and with neither no robot state is sent.
+    Robot state that cannot run (robot_state_problem()) gives one line and
+    EXIT_NOT_RUN, with nothing connected.
     """
     lines = typed_lines() if typed is None else typed
     signals = _StartSignals() if signals is None else signals
     tell = _lossy(say)
+    server = robot_state_server or config.robot_state.server
+    if server:
+        problem = robot_state_problem(config, server, human_socket, driver)
+        if problem is not None:
+            _complain(problem)  # before the arm is connected: nothing was
+            _end_input(lines)
+            return EXIT_NOT_RUN
     # The socket comes first: the robot app starts a thread when it is made.
     human: HumanSocket | None = None
     if human_socket is not None:
@@ -548,6 +627,19 @@ def run_connected(
     )
     if human is not None:
         app.attach_local(human.carrier, human.attached)
+    holder: RobotStateLink | None = None
+    if server:
+        try:
+            description = build_description(
+                config, session_id=app.session_id, driver=driver
+            )
+        except ValueError as error:
+            _complain(f"robot state cannot run: {error}")
+            app.close()
+            _end_input(lines)
+            return EXIT_NOT_RUN
+        holder = RobotStateLink(server, description, config.robot_state, clock)
+        app.attach_robot_state(holder)
     terminal = ThorTerminal(app, lines, say)
     dialer = RobotDialer(
         app,
@@ -587,7 +679,15 @@ def run_connected(
         )
         if human is not None:
             tell(f"robot app: the human program's socket is {human.path}")
+        if holder is not None:
+            tell(
+                f"robot app: robot state goes to the Teleop Session Server at {server}"
+            )
+            if config.human.enabled:
+                tell(ROBOT_STATE_ONE_PLACE)
         dialer.start()
+        if holder is not None:
+            holder.start()
         shown = ""
         while not app.wait_closed(_WATCH_S):
             if signals.terminated:
@@ -604,6 +704,8 @@ def run_connected(
     finally:
         dialer.close()
         app.close()
+        if holder is not None:
+            holder.close()
         if human is not None:
             human.close()  # the socket's file goes with it
         _end_input(lines)
@@ -775,6 +877,7 @@ def _run_apai(config: RobotAppConfig, args: argparse.Namespace) -> int:
         human_socket=args.human_socket,
         rest_route=_rest_route(config, profile),
         rebuild_arm=lambda: apai_backend.build_apai_arm(config, profile, clock),
+        robot_state_server=args.robot_state_server,
     )
 
 
@@ -963,6 +1066,13 @@ def _real_driver(
     if missing is not None:
         _complain(f"{NOT_CONNECTED}: --connect cannot run: {missing}")
         return EXIT_NOT_RUN
+    server = args.robot_state_server or config.robot_state.server
+    if server:
+        # Before the questions: a start that cannot run asks nothing.
+        problem = robot_state_problem(config, server, args.human_socket, DRIVER_REAL)
+        if problem is not None:
+            _complain(f"{NOT_CONNECTED}: {problem}")
+            return EXIT_NOT_RUN
     say(
         f"robot app: APAI arm profile {name}, the real driver on "
         f"{apai_backend.hold_bus(profile)}: built, not connected. No hold marker; "
@@ -1011,6 +1121,7 @@ def _real_driver(
             human_socket=args.human_socket,
             rest_route=_rest_route(config, profile),
             rebuild_arm=lambda: apai_backend.build_apai_arm(config, profile, clock),
+            robot_state_server=args.robot_state_server,
         )
     finally:
         signals.restore()

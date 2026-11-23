@@ -3374,3 +3374,138 @@ def test_the_state_behind_a_setpoint_never_waits_for_the_apps_lock(robot_app):
     finally:
         release.set()
         holder.join(WAIT_S)
+
+
+# The hand-over of the readings to the session holder (robot state)
+
+ROBOT_STATE_LOGGER = "isaaccapture.examples.agentic_remote.app"
+
+
+class Offered:
+    """Stands in for the session holder: it keeps what the dispatcher offers it."""
+
+    def __init__(self) -> None:
+        self.readings: list = []
+        self.error: Exception | None = None  # raised by every offer()
+        self.calls = 0
+
+    def offer(self, readings) -> None:
+        self.calls += 1
+        if self.error is not None:
+            raise self.error
+        self.readings.append(readings)
+
+
+def hand_over_lines(caplog) -> list[str]:
+    return [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == ROBOT_STATE_LOGGER and "hand-over" in record.getMessage()
+    ]
+
+
+def test_a_hand_over_that_raises_is_no_fault_stop(make_robot_app, caplog):
+    holder = Offered()
+    holder.error = RuntimeError("the session holder is broken")
+    with caplog.at_level("WARNING", logger=ROBOT_STATE_LOGGER):
+        h = make_robot_app(robot_state=holder)
+        period = h.config.robot_state.publish_period_s
+        h.advance(10 * period, step_s=period)
+        assert holder.calls >= 5 and holder.readings == []
+        # Logged once, however often it fails.
+        assert hand_over_lines(caplog) == [
+            "robot state: the hand-over failed: "
+            "RuntimeError('the session holder is broken')"
+        ]
+        # Readings that cannot be made are told once too, as another error.
+        holder.error = None
+        h.app._publisher.readings = lambda now: 1 / 0
+        h.advance(10 * period, step_s=period)
+        assert hand_over_lines(caplog)[1:] == [
+            "robot state: the hand-over failed: ZeroDivisionError('division by zero')"
+        ]
+    seen = h.client.state.seq
+    h.advance(2 * h.config.state.publish_period_s)
+    state = h.client.wait_state(lambda s: s.seq > seen, WAIT_S)
+    assert (state.stop_number, state.stop_level, state.fault_reason) == (0, "none", "")
+    assert h.heard("fault") == []
+    # The arm is served as before: a task and a move run to their ends.
+    h.new_task()
+    moved = h.client.run_move(PATH, WAIT_S, start_q=REST)
+    assert moved.status == "completed", moved.reason
+    assert h.app.snapshot().stop_level is StopLevel.NONE
+    # The same error in a part of the supervisor step is a fault-stop.
+    h.app._idle.step = lambda now: 1 / 0
+    h.step()
+    assert h.app.snapshot().stop_level is StopLevel.FAULT
+
+
+def test_readings_are_offered_with_the_robot_connection_down(make_robot_app):
+    holder = Offered()
+    h = make_robot_app(connected=False, robot_state=holder)
+    period = h.config.robot_state.publish_period_s
+    assert not h.app.link_alive
+    h.advance(20 * period, step_s=period)
+    before = len(holder.readings)
+    assert before >= 10
+    # The hand-over is the arm's pose, read joint by joint without a connection.
+    newest = holder.readings[-1]
+    assert all(newest.arm_valid) and list(newest.arm_q) == pytest.approx(REST)
+    assert newest.arm_time_ns is not None and newest.jaw_time_ns is not None
+    assert len({read.joint for read in newest.reads}) == h.config.n_joints
+    h.connect()
+    h.advance(10 * period, step_s=period)
+    connected = len(holder.readings)
+    assert connected >= before + 5
+    h.lose_link()
+    h.advance(10 * period, step_s=period)
+    assert len(holder.readings) >= connected + 5
+    assert h.app.snapshot().stop_level is StopLevel.NONE
+
+
+def test_readings_are_offered_once_per_publish_period(make_robot_app, config):
+    holder = Offered()
+    slow = with_config(config, robot_state={"publish_period_s": 0.25})
+    h = make_robot_app(config=slow, robot_state=holder)
+    period = slow.robot_state.publish_period_s
+    h.advance(20 * period, step_s=period / 10)
+    made = [readings.made_ns / 1e9 for readings in holder.readings]
+    gaps = [b - a for a, b in zip(made, made[1:])]
+    assert len(gaps) >= 10
+    # Never sooner than the period, and soon after it: the dispatcher's next pass.
+    assert min(gaps) >= period - 1e-6
+    assert max(gaps) < 1.5 * period
+    # Each hand-over is made new: its time is the dispatcher's clock.
+    assert made == sorted(made) and made[-1] <= h.clock.monotonic()
+
+
+def test_without_a_session_holder_nothing_is_offered(robot_app, caplog):
+    h = robot_app
+    asked: list[float] = []
+    h.app._publisher.readings = asked.append
+    with caplog.at_level("WARNING", logger=ROBOT_STATE_LOGGER):
+        h.advance(20 * h.config.robot_state.publish_period_s, step_s=0.01)
+    assert asked == [] and hand_over_lines(caplog) == []
+    assert "robot_state" in inspect.signature(RobotApp).parameters
+    assert inspect.signature(RobotApp).parameters["robot_state"].default is None
+
+
+def test_a_session_holder_is_attached_once_and_offered_from_then_on(robot_app):
+    h = robot_app
+    period = h.config.robot_state.publish_period_s
+    holder = Offered()
+    h.app.attach_robot_state(holder)
+    h.advance(10 * period, step_s=period)
+    assert len(holder.readings) >= 5
+    with pytest.raises(RuntimeError, match="was attached before"):
+        h.app.attach_robot_state(Offered())
+    # The supervisor's parts are what they were: the hand-over is none of them.
+    assert [what for what, _ in h.app._supervisor_parts] == [
+        "the assistance wait",
+        "the idle joint read",
+        "the fault poll",
+        "the robot connection check",
+        "the jaws under a person's trigger",
+        "the state publisher",
+        "the count of repeated log lines",
+    ]
