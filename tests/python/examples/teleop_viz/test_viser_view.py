@@ -46,9 +46,9 @@ def test_items_are_drawn_under_their_names():
     np.testing.assert_array_equal(
         server.nodes["/a/bones"].points, [[[0, 0, 0], [1, 2, 3]]]
     )
-    np.testing.assert_allclose(server.nodes["/head"].position, [0, 1.6, 0])
-    assert server.nodes["/head"].wxyz == (1.0, 0.0, 0.0, 0.0)
-    assert {"/a/joints", "/a/bones", "/head"} <= server.visible()
+    np.testing.assert_allclose(server.nodes["/head/axes"].position, [0, 1.6, 0])
+    assert server.nodes["/head/axes"].wxyz == (1.0, 0.0, 0.0, 0.0)
+    assert {"/a/joints", "/a/bones", "/head/axes"} <= server.visible()
 
 
 def test_a_name_absent_from_the_next_scene_is_hidden():
@@ -138,19 +138,39 @@ def test_a_browser_starts_looking_at_the_scene_from_the_front(initial_camera):
 
 
 @pytest.mark.parametrize("initial_camera", [True, False], ids=["viser1", "viser0.2"])
-def test_camera_is_aimed_again_when_the_floor_is_first_known(initial_camera):
+def test_camera_is_aimed_once_at_the_first_thing_drawn(initial_camera):
     server = support.RecordingServer(initial_camera)
     view = ViserView(server)
     open_page = server.connect_client()
 
-    view.update(Scene(floor_y=-1.0))
+    view.update(Scene(labels=("nothing to frame yet",)))
+    assert open_page.camera.position == (0.0, 1.5, 2.5)
 
-    assert open_page.camera.position == (0.0, 0.5, 2.5)
-    assert server.connect_client().camera.look_at == pytest.approx((0.0, -0.1, 0.0))
+    # Bounds (-1, 0, -2)..(1, 2, 0): centre (0, 1, -1), half diagonal sqrt(3),
+    # and the camera 2.5 half diagonals behind it, raised by 0.3 of that.
+    subject = points("subject", (-1, 0, -2), (1, 2, 0))
+    view.update(Scene(points=(subject,)))
+
+    distance = 2.5 * np.sqrt(3)
+    behind = pytest.approx((0.0, 1.0 + 0.3 * distance, -1.0 + distance))
+    assert open_page.camera.position == behind
+    assert open_page.camera.look_at == pytest.approx((0.0, 1.0, -1.0))
+    assert server.connect_client().camera.position == behind
 
     open_page.camera.position = (4.0, 4.0, 4.0)
-    view.update(Scene(floor_y=-1.0))
+    view.update(Scene(points=(points("subject", (5, 5, 5), (9, 9, 9)),)))
     assert open_page.camera.position == (4.0, 4.0, 4.0), "the mouse keeps the camera"
+
+
+def test_a_small_subject_is_not_framed_closer_than_a_hand_span():
+    server = support.RecordingServer()
+    view = ViserView(server)
+
+    view.update(Scene(points=(points("tip", (0, 1, 0)),)))
+
+    camera = server.connect_client().camera
+    assert camera.look_at == pytest.approx((0.0, 1.0, 0.0))
+    assert camera.position == pytest.approx((0.0, 1.0 + 0.3 * 0.75, 0.75))
 
 
 def test_skeleton_keeps_valid_joints_and_bones_between_them():
@@ -180,3 +200,27 @@ def test_merge_keeps_everything_in_order():
     assert [item.name for item in merged.points] == ["a", "b"]
     assert merged.labels == ("one", "two")
     assert merged.floor_y == 0.2
+
+
+def test_a_frame_is_a_leaf_beside_the_items_of_its_group():
+    server = support.RecordingServer()
+    view = ViserView(server)
+    wire = SegmentSet("gripper/wire", np.zeros((1, 2, 3), np.float32), (1, 1, 1), 2.0)
+    frame = Frame("gripper", np.float32([1, 2, 3]), np.float32([0, 0, 0, 1]), 0.1)
+
+    view.update(Scene(segments=(wire,), frames=(frame,)))
+
+    # viser applies a node's pose and visibility to every node below it.
+    paths = set(server.nodes)
+    assert not any(other.startswith(f"{path}/") for path in paths for other in paths), (
+        paths
+    )
+
+
+def test_nested_item_names_are_refused():
+    view = ViserView(support.RecordingServer())
+    upper = PointSet("arm", np.zeros((1, 3), np.float32), (1, 1, 1), 0.01)
+    lower = PointSet("arm/tip", np.zeros((1, 3), np.float32), (1, 1, 1), 0.01)
+
+    with pytest.raises(ValueError, match="nest"):
+        view.update(Scene(points=(upper, lower)))

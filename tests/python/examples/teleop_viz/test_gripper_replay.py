@@ -148,5 +148,10 @@ def test_gripper_replay_runs_to_the_end_and_reports_json(recording, capsys):
     assert first["view"]["input_active"] is True
     np.testing.assert_allclose(first["view"]["target"]["position"], position, atol=1e-4)
     assert end == {"event": "exit", "frames": FRAMES, "reason": "eof"}
-    for name in ("/gripper", "/gripper/wire", "/workspace", "/controller_right/grip"):
+    for name in (
+        "/gripper/axes",
+        "/gripper/wire",
+        "/workspace",
+        "/controller_right/grip",
+    ):
         assert name in server.visible()
