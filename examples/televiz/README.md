@@ -108,6 +108,16 @@ without an image, or fifteen at start.
 When the tracker loses tracking, the picture holds its last pose and the log
 says so, and again when tracking is back.
 
+## Recenter
+
+Recentering puts the picture back in front of you. Two inputs do it:
+
+- space, in the terminal the app runs in;
+- a controller button, when the config binds one. Nothing is bound by
+  default. `configs/synthetic.yaml` binds the left primary button (X) while
+  the left grip is held: copy its `bindings` section into your own config.
+  `BindingsConfig` in `pipeline/config.py` names the inputs.
+
 ## Cameras
 
 The tracker needs both eyes of one capture and a stereo calibration. Each
@@ -207,6 +217,7 @@ A config has these sections; `pipeline/config.py` documents every key.
 | `corrections` | What is done to the tracked pose before it is used. Today: aligning the world's vertical with gravity from the camera's IMU. |
 | `render` | The plane's distance, stereo or mono, and who composites it. |
 | `viewpoint` | Recenter and lazy-lock behaviour. |
+| `bindings` | Which controller button triggers which action. |
 | `pipeline` | The statistics interval, a run-time limit and the stop budget. |
 
 A relative path in a config is resolved against the config file's directory.

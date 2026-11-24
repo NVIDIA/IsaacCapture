@@ -17,6 +17,7 @@ import contextlib
 import logging
 import os
 import signal
+import sys
 import threading
 from pathlib import Path
 from typing import Optional
@@ -78,11 +79,32 @@ def _make_session(config: AppConfig, wait_s: int = WAIT_FOR_HEADSET):
     to connect: negative waits until it does, 0 fails at once."""
     import isaaccapture.viz as viz
 
+    from .render.controller_actions import required_extensions_for_controllers
+
     session_cfg = viz.VizSessionConfig()
     session_cfg.mode = viz.DisplayMode.kXr
     session_cfg.xr_system_wait_seconds = wait_s
+    # Controller input needs the tracker's extensions on the XrInstance at
+    # creation. The list is empty when deviceio is unavailable, and the app
+    # then runs without controllers.
+    exts = required_extensions_for_controllers()
+    if exts:
+        session_cfg.required_extensions = exts
     session_cfg.app_name = "televiz"
-    session = viz.VizSession.create(session_cfg)
+    try:
+        session = viz.VizSession.create(session_cfg)
+    except RuntimeError as exc:
+        if not exts:
+            raise
+        # A runtime that lacks them refuses the session: without them the
+        # app runs as it does without controllers.
+        log.warning(
+            "controller input disabled: no session with the controller "
+            "extensions (%s); trying without them",
+            exc,
+        )
+        session_cfg.required_extensions = []
+        session = viz.VizSession.create(session_cfg)
     _require_same_gpu(session)
     return session
 
@@ -128,7 +150,18 @@ def build_pipeline(config: AppConfig, session=None) -> Pipeline:
         from .render.quad_stage import QuadRenderStage
         from .render.viewpoint import Viewpoint
 
-        viewpoint = Viewpoint(config.viewpoint, pose_in=pose)
+        # Controller input rides the display's own OpenXR session. Any
+        # failure leaves the app without controller input and otherwise
+        # unaffected.
+        controller = None
+        try:
+            from .render.controller_actions import ControllerActions
+
+            controller = ControllerActions(session, config.bindings)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("controller input disabled: %s", exc)
+
+        viewpoint = Viewpoint(config.viewpoint, controller=controller, pose_in=pose)
         stages.append(
             QuadRenderStage(
                 session,
@@ -144,6 +177,48 @@ def build_pipeline(config: AppConfig, session=None) -> Pipeline:
             )
         )
     return Pipeline(stages, stop_timeout_s=config.pipeline.stop_timeout_s)
+
+
+def _on_tty_key(ch: str) -> None:
+    """One key typed in the run terminal: space recenters."""
+    from .pipeline.actions import ACTIONS, SOURCE_TTY_KEY, Action
+
+    if ch == " ":
+        ACTIONS.post(Action.RECENTER, SOURCE_TTY_KEY)
+
+
+def _install_recenter_inputs():
+    """The recenter input with a fixed key, alongside the controller
+    binding: space in the run terminal, when stdin is one. It posts a
+    RECENTER action (pipeline/actions.py). Returns what puts the terminal
+    back as it was; that also runs at interpreter exit."""
+    if not sys.stdin.isatty():
+        return lambda: None
+    import atexit
+    import termios
+    import tty
+
+    fd = sys.stdin.fileno()
+    saved = termios.tcgetattr(fd)
+
+    def restore() -> None:
+        termios.tcsetattr(fd, termios.TCSADRAIN, saved)
+
+    atexit.register(restore)
+    tty.setcbreak(fd)  # a bare keypress acts without Enter
+
+    def _read_keys() -> None:
+        while True:
+            ch = sys.stdin.read(1)
+            if not ch:
+                return  # the end of the input
+            _on_tty_key(ch)
+
+    threading.Thread(target=_read_keys, name="tty-recenter", daemon=True).start()
+    log.info(
+        "recenter: space in this terminal, or a controller button the config binds"
+    )
+    return restore
 
 
 def _configure_logging(verbose: bool) -> None:
@@ -267,6 +342,9 @@ def _run(config: AppConfig, args, session) -> int:
     pipeline = None
     try:
         pipeline = build_pipeline(config, session=session)
+        restore_terminal = None
+        if config.display.mode != "none":
+            restore_terminal = _install_recenter_inputs()
     except BaseException:
         # No stage has started, so none is inside the session. Its destroy
         # is native code all the same, so it gets a deadline of its own.
@@ -335,7 +413,13 @@ def _run(config: AppConfig, args, session) -> int:
                 log.warning("skipping session.destroy(): a stage failed to stop")
         if not stopped_clean:
             # Stage threads are not daemons, so a normal return would block
-            # in the interpreter's join on the wedged one.
+            # in the interpreter's join on the wedged one. This exit runs
+            # no exit handler, so the terminal is put back here.
+            if restore_terminal is not None:
+                try:
+                    restore_terminal()
+                except Exception:  # noqa: BLE001 - the terminal is gone
+                    pass
             logging.shutdown()
             os._exit(1)
         return 0 if pipeline.failed_stage is None else 1

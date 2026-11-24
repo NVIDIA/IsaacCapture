@@ -565,6 +565,7 @@ def app(monkeypatch, tmp_path, send_later):
         televiz, "_make_session", lambda config, wait_s: record.session()
     )
     monkeypatch.setattr(televiz, "_cloudxr_runtime", lambda args: no_runtime())
+    monkeypatch.setattr(televiz, "_install_recenter_inputs", lambda: None)
     monkeypatch.setattr(televiz, "_configure_logging", lambda verbose: None)
     monkeypatch.setattr(televiz, "ShutdownWatchdog", record.watchdog)
 
@@ -598,7 +599,8 @@ class Exited(BaseException):
 
 
 def hard_exit(app, monkeypatch) -> None:
-    """os._exit raises Exited instead of ending the test run."""
+    """os._exit raises Exited instead of ending the test run, and the
+    terminal's restoring is on the app's log, as the exit is."""
 
     def exit_now(code):
         app.log.append("exit")
@@ -606,6 +608,11 @@ def hard_exit(app, monkeypatch) -> None:
 
     monkeypatch.setattr(televiz.os, "_exit", exit_now)
     monkeypatch.setattr(televiz.logging, "shutdown", lambda: None)
+    monkeypatch.setattr(
+        televiz,
+        "_install_recenter_inputs",
+        lambda: lambda: app.log.append("terminal restored"),
+    )
 
 
 def assert_stopped_in_order(app, stages) -> None:
@@ -724,6 +731,8 @@ def test_the_app_leaves_the_session_alone_when_a_stage_is_stuck(
         assert exited.value.args == (1,)
         assert "armed" in app.log
         assert "session destroy begins" not in app.log
+        # That exit runs no exit handler: the terminal is put back first.
+        assert app.log.index("terminal restored") < app.log.index("exit")
     finally:
         stages[1].release.set()
         assert stages[1].stop(2.0)
@@ -746,6 +755,7 @@ def test_a_run_that_fails_with_a_stage_stuck_exits_the_same_way(app, monkeypatch
             app.run(stages, "--stats", "0.01", "--max-runtime", str(GIVE_UP_S))
         assert exited.value.args == (1,)
         assert "session destroy begins" not in app.log
+        assert app.log.index("terminal restored") < app.log.index("exit")
     finally:
         stages[1].release.set()
         assert stages[1].stop(2.0)

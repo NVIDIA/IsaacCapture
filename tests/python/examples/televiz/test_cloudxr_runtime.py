@@ -16,6 +16,7 @@ import pytest
 from _app import ZED_SOURCE
 
 from isaaccapture_examples.televiz import app as televiz
+from isaaccapture_examples.televiz.render import controller_actions
 
 
 @pytest.fixture()
@@ -158,3 +159,28 @@ def viz(monkeypatch):
 def test_the_session_is_told_how_long_to_wait_for_the_headset(viz, wait_s):
     assert televiz._make_session(None, wait_s) == "session"
     assert viz.configs[0].xr_system_wait_seconds == wait_s
+
+
+def test_a_runtime_without_the_controller_extensions_still_gets_a_session(
+    viz, monkeypatch, caplog
+):
+    monkeypatch.setattr(
+        controller_actions,
+        "required_extensions_for_controllers",
+        lambda: ["XR_controller_extension"],
+    )
+    viz.refuses = bool  # any session that asks for an extension
+    with caplog.at_level("WARNING"):
+        assert televiz._make_session(None) == "session"
+    assert viz.asked == [["XR_controller_extension"], []]
+    assert "controller input disabled" in caplog.text
+
+
+def test_a_session_refused_without_any_extension_is_not_asked_for_twice(
+    viz, monkeypatch
+):
+    monkeypatch.setattr(controller_actions, "required_extensions_for_controllers", list)
+    viz.refuses = lambda extensions: True
+    with pytest.raises(RuntimeError, match="does not support"):
+        televiz._make_session(None)
+    assert viz.asked == [[]]
