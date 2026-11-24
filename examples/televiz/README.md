@@ -23,7 +23,7 @@ head. For a feed that is simply placed in front of you, see
   (`sudo apt install git build-essential cmake`).
 - A stereo camera from the table under [Cameras](#cameras), or none:
   `synthetic.yaml` draws one.
-- An XR headset that connects through CloudXR.
+- For the headset view, an XR headset that connects through CloudXR.
 
 ## Setup
 
@@ -65,7 +65,7 @@ Run every command from the repository root.
 5. **Check the install.** This needs no camera and no headset:
 
    ```bash
-   python -m isaaccapture_examples.televiz examples/televiz/configs/synthetic.yaml --max-runtime 10 --stats 5
+   python -m isaaccapture_examples.televiz examples/televiz/configs/synthetic.yaml --mode none --max-runtime 10 --stats 5
    ```
 
    It prints the rates of a drawn camera and of the tracker, both about 60 Hz.
@@ -82,8 +82,14 @@ python -m isaaccapture_examples.televiz examples/televiz/configs/synthetic.yaml
 That is the drawn room. For a camera, name its config instead;
 [Cameras](#cameras) lists them.
 
-The app runs the camera and the tracker without a display and prints their
-rates.
+An image plane appears 2 m in front of you. Turn your head and it stays where
+it is; rotate the camera and it turns with the camera. Lean and it follows
+you, with no parallax: the view is stabilized in orientation only.
+
+| Mode | What it does |
+|---|---|
+| headset (the default) | Starts the CloudXR runtime, unless one is already serving, and waits for the headset. The quick start's [headset step](https://nvidia.github.io/IsaacCapture/main/teleop/quick_start.html#connect-xr-headset) says how to connect one. |
+| `--mode none` | Runs without a display and prints the camera's and the tracker's rates. |
 
 Other options:
 
@@ -92,6 +98,9 @@ Other options:
 - `--stats S` prints each stage's rate and latency every S seconds.
 - `--max-runtime S` stops the run after S seconds.
 - `--verbose` turns on debug logging.
+- `--xr-wait S` gives up after S seconds without a headset, and
+  `--no-launch-cloudxr-runtime` leaves starting the runtime to you; `--help`
+  lists the launcher's other options.
 
 A camera that stops delivering ends the run with an error: three seconds
 without an image, or fifteen at start.
@@ -182,9 +191,11 @@ A config has these sections; `pipeline/config.py` documents every key.
 
 | Section | What it sets |
 |---|---|
+| `display` | `xr` or `none` for no display. |
 | `source` | The camera, its calibration file and the rectification. |
 | `pose` | The tracker: odometry only (`vo`) or with loop closure (`slam`). |
 | `corrections` | What is done to the tracked pose before it is used. Today: aligning the world's vertical with gravity from the camera's IMU. |
+| `render` | The plane's distance, stereo or mono, and who composites it. |
 | `viewpoint` | Recenter and lazy-lock behaviour. |
 | `pipeline` | The statistics interval, a run-time limit and the stop budget. |
 

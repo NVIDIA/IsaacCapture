@@ -29,6 +29,8 @@ from isaaccapture_examples.televiz.pipeline.config import (
     SourceConfig,
 )
 from isaaccapture_examples.televiz.pipeline.mailbox import Mailbox
+from isaaccapture_examples.televiz.pipeline.messages import CameraModel, StereoFrame
+from isaaccapture_examples.televiz.render.quad_stage import _texture_model
 from isaaccapture_examples.televiz.sources import _rectify
 from isaaccapture_examples.televiz.sources import stereo_camera as sc
 
@@ -83,6 +85,11 @@ def test_the_camera_entry_reaches_camera_viz_as_it_is_written(tmp_path, monkeypa
     assert seen == [entry] and config.source.camera == entry
 
 
+def test_a_config_without_a_camera_is_refused(tmp_path):
+    with pytest.raises(ConfigError, match=r"televiz\.yaml: source\.camera is missing"):
+        AppConfig.load(_write(tmp_path, "display: {mode: none}\n"))
+
+
 @pytest.mark.parametrize(
     "camera, reason",
     [
@@ -111,6 +118,34 @@ def test_what_camera_viz_refuses_fails_when_the_config_is_loaded(
 ):
     with pytest.raises(ConfigError, match=reason):
         AppConfig.load(_write(tmp_path, f"source:\n  camera: {camera}\n"))
+
+
+def test_the_shipped_oakd_config_is_a_mono_view_of_the_colour_camera():
+    config = AppConfig.load(EXAMPLE_DIR / "configs" / "oakd.yaml")
+    camera = config.source.camera
+    assert (camera["type"], camera["mode"]) == ("oakd", "stereo_rgb")
+    # Three full-size streams do not fit on the USB link at this rate.
+    assert (camera["width"], camera["height"], camera["fps"]) == (640, 400, 45)
+    assert (camera["rgb_width"], camera["rgb_height"]) == (1280, 800)
+    assert config.source.calibration == ""  # the device stores its own
+    assert config.render.stereo is False and config.viewpoint.anchor_eye == "midpoint"
+    assert [s.name for s in televiz.build_pipeline(config).stages] == [
+        "camera:oakd",
+        "pose:cuvslam",
+    ]
+
+
+def test_a_camera_shown_as_its_one_colour_picture_cannot_be_shown_in_stereo(tmp_path):
+    oakd = (
+        "source:\n  camera: {name: oak, type: oakd, mode: stereo_rgb, width: 640, "
+        "height: 400}\n"
+    )
+    with pytest.raises(ConfigError, match=r"render\.stereo must be false"):
+        AppConfig.load(_write(tmp_path, oakd + "render: {stereo: true}\n"))
+    AppConfig.load(_write(tmp_path, oakd + "render: {stereo: false}\n"))
+    # The pair alone is shown as a pair.
+    pair = oakd.replace("mode: stereo_rgb", "stereo: true")
+    AppConfig.load(_write(tmp_path, pair + "render: {stereo: true}\n"))
 
 
 def test_a_rectification_the_camera_s_calibration_lacks_fails_at_load(tmp_path):
@@ -142,6 +177,16 @@ def test_the_shipped_replay_config_names_a_side_by_side_recording(tmp_path):
     assert Path(config.source.calibration).is_file()
 
 
+def test_the_view_is_sized_from_the_camera_whose_image_it_shows():
+    left = CameraModel(1280, 800, 508.0, 508.0, 616.0, 454.0)
+    colour = CameraModel(1280, 800, 477.0, 477.0, 624.8, 391.5)
+    frame = dict(
+        left=None, right=None, timestamp_ns=1, seq=0, left_model=left, baseline_m=0.075
+    )
+    assert _texture_model(StereoFrame(**frame)) is left
+    assert _texture_model(StereoFrame(**frame, color_model=colour)) is colour
+
+
 def test_a_recording_is_found_next_to_the_config(tmp_path):
     (tmp_path / "clips").mkdir()
     (tmp_path / "clips" / "sbs.mp4").touch()
@@ -165,6 +210,19 @@ def test_without_camera_viz_the_config_names_the_install_step(tmp_path, monkeypa
         r"uv pip install -e \./examples/camera_viz --no-sources",
     ):
         AppConfig.load(_write(tmp_path, ZED_SOURCE))
+
+
+@pytest.mark.parametrize(
+    "extra, imu",
+    [
+        ("", True),  # gravity alignment is on by default
+        ("corrections: {gravity_align_s: 0}\n", False),
+        ("display: {mode: none}\npose: {type: none}\n", False),
+    ],
+)
+def test_the_imu_is_asked_for_only_when_gravity_alignment_uses_it(tmp_path, extra, imu):
+    config = AppConfig.load(_write(tmp_path, ZED_SOURCE + extra))
+    assert televiz.build_pipeline(config).stages[0]._imu is imu
 
 
 # -- the stage ---------------------------------------------------------------

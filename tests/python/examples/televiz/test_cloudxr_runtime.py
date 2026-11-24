@@ -1,0 +1,160 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+"""xr mode and the CloudXR runtime: started before the session, stopped
+after the run, and left alone in the other modes. Stand-ins throughout: no
+runtime is started and no headset is waited for."""
+
+import argparse
+import os
+import signal
+import sys
+import time
+import types
+from types import SimpleNamespace
+
+import pytest
+from _app import ZED_SOURCE
+
+from isaaccapture_examples.televiz import app as televiz
+
+
+@pytest.fixture()
+def app(monkeypatch, tmp_path):
+    """televiz.main with stand-ins for the runtime, the session and the
+    run. ``app.run(*args)`` is the exit code; ``app.events`` is what
+    happened, in order."""
+    events = []
+
+    class Runtime:
+        owns_runtime = True
+        wss_log_path = "wss.log"
+
+        def __enter__(self):
+            events.append("runtime started")
+            return self
+
+        def __exit__(self, *exc):
+            events.append("runtime stopped")
+
+    def runtime(args):
+        events.append(("launch", args.launch_cloudxr_runtime))
+        return Runtime()
+
+    def session(config, wait_s):
+        events.append(("session", wait_s))
+        return SimpleNamespace()
+
+    def run(config, args, session):
+        events.append("run")
+        return 0
+
+    monkeypatch.setattr(televiz, "_cloudxr_runtime", runtime)
+    monkeypatch.setattr(televiz, "_make_session", session)
+    monkeypatch.setattr(televiz, "_run", run)
+    monkeypatch.setattr(televiz, "_configure_logging", lambda verbose: None)
+    config = tmp_path / "app.yaml"
+    config.write_text(ZED_SOURCE)  # display.mode is xr unless said otherwise
+    return SimpleNamespace(
+        events=events, run=lambda *args: televiz.main([str(config), *args])
+    )
+
+
+def test_xr_mode_starts_the_runtime_before_the_session_and_stops_it_after_the_run(
+    app,
+):
+    assert app.run() == 0
+    assert app.events == [
+        ("launch", True),
+        "runtime started",
+        ("session", televiz.WAIT_FOR_HEADSET),
+        "run",
+        "runtime stopped",
+    ]
+
+
+def test_a_runtime_that_is_already_up_is_used_when_asked(app):
+    assert app.run("--no-launch-cloudxr-runtime") == 0
+    assert app.events[0] == ("launch", False)
+
+
+def test_told_not_to_launch_the_launcher_starts_nothing():
+    args = argparse.Namespace(launch_cloudxr_runtime=False)
+    with televiz._cloudxr_runtime(args) as runtime:
+        assert not runtime.owns_runtime
+
+
+def test_the_wait_for_the_headset_can_be_bounded(app):
+    assert app.run("--xr-wait", "5") == 0
+    assert ("session", 5) in app.events
+
+
+def test_ctrl_c_before_the_headset_connects_stops_the_runtime_and_exits_cleanly(
+    app, monkeypatch
+):
+    def interrupted(config, wait_s):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(televiz, "_make_session", interrupted)
+    assert app.run() == 0
+    assert app.events == [("launch", True), "runtime started", "runtime stopped"]
+
+
+def test_sigterm_ends_the_wait_for_the_headset_as_ctrl_c_does(app, monkeypatch):
+    def waiting(config, wait_s):
+        os.kill(os.getpid(), signal.SIGTERM)
+        time.sleep(1.0)  # the app's handler raises into this wait
+        raise AssertionError("the wait went on")
+
+    monkeypatch.setattr(televiz, "_make_session", waiting)
+    # A harmless handler first: if the app stopped installing its own, the
+    # signal must fail this test, not end the test run.
+    before = signal.signal(signal.SIGTERM, lambda *args: None)
+    try:
+        assert app.run() == 0
+        assert signal.getsignal(signal.SIGTERM) is not signal.SIG_DFL
+    finally:
+        signal.signal(signal.SIGTERM, before)
+    assert app.events[-1] == "runtime stopped"
+
+
+def test_a_session_that_cannot_be_made_stops_the_runtime(app, monkeypatch):
+    def refused(config, wait_s):
+        raise RuntimeError("no headset")
+
+    monkeypatch.setattr(televiz, "_make_session", refused)
+    with pytest.raises(RuntimeError, match="no headset"):
+        app.run()
+    assert app.events[-1] == "runtime stopped"
+
+
+@pytest.fixture()
+def viz(monkeypatch):
+    """In place of ``isaaccapture.viz``. ``viz.asked`` holds the extensions
+    each session was asked with; ``viz.refuses(extensions)`` says which
+    of those requests the runtime turns down."""
+    viz = types.ModuleType("isaaccapture.viz")
+    viz.asked, viz.configs, viz.refuses = [], [], lambda extensions: False
+
+    def create(cfg):
+        extensions = list(getattr(cfg, "required_extensions", []))
+        viz.asked.append(extensions)
+        viz.configs.append(cfg)
+        if viz.refuses(extensions):
+            raise RuntimeError("the runtime does not support an extension")
+        return "session"
+
+    viz.VizSessionConfig = SimpleNamespace
+    viz.DisplayMode = SimpleNamespace(kXr="xr")
+    viz.VizSession = SimpleNamespace(create=create)
+    package = types.ModuleType("isaaccapture")
+    package.viz = viz
+    monkeypatch.setitem(sys.modules, "isaaccapture", package)
+    monkeypatch.setitem(sys.modules, "isaaccapture.viz", viz)
+    monkeypatch.setattr(televiz, "_require_same_gpu", lambda session: None)
+    return viz
+
+
+@pytest.mark.parametrize("wait_s", [televiz.WAIT_FOR_HEADSET, 7])
+def test_the_session_is_told_how_long_to_wait_for_the_headset(viz, wait_s):
+    assert televiz._make_session(None, wait_s) == "session"
+    assert viz.configs[0].xr_system_wait_seconds == wait_s

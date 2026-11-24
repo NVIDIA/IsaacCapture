@@ -135,3 +135,31 @@ def test_the_stages_stop_budget_is_the_configs(tmp_path):
         _write(tmp_path, ZED_SOURCE + "pipeline: {stop_timeout_s: 20}\n")
     )
     assert televiz.build_pipeline(config).stop_timeout_s == 20.0
+
+
+# A camera alone: no tracker, and no display section, which means xr.
+NO_TRACKER = ZED_SOURCE + "pose: {type: none}\n"
+
+
+def test_the_command_lines_mode_counts_for_the_rules_between_sections(tmp_path):
+    path = _write(tmp_path, NO_TRACKER)
+    with pytest.raises(ConfigError, match=r"display\.mode xr needs a tracker"):
+        AppConfig.load(path)
+    assert AppConfig.load(path, display_mode="none").display.mode == "none"
+
+
+def test_mode_none_runs_a_config_that_has_no_tracker(tmp_path, monkeypatch, capsys):
+    pytest.importorskip("isaaccapture", reason="needs isaaccapture")
+    monkeypatch.setattr(televiz, "_configure_logging", lambda verbose: None)
+    path = _write(tmp_path, NO_TRACKER)
+    assert televiz.main([str(path), "--mode", "none", "--check"]) == 0
+    assert "pipeline stages: camera:zed\n" in capsys.readouterr().out
+    assert televiz.main([str(path), "--check"]) == 2  # xr, by default
+
+
+def test_a_quoted_flag_is_refused_and_not_read_as_true(tmp_path):
+    config = ZED_SOURCE + 'render: {stereo: "false"}\n'
+    with pytest.raises(
+        ConfigError, match=r"render\.stereo takes true or false, got 'false'"
+    ):
+        AppConfig.load(_write(tmp_path, config))

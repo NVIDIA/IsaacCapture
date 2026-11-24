@@ -3,15 +3,17 @@
 """televiz entry point.
 
 Usage:
-    python -m isaaccapture_examples.televiz CONFIG [--check]
+    python -m isaaccapture_examples.televiz CONFIG [--mode xr|none] [--check]
 
 ``--check`` resolves the config and builds the pipeline without starting
-it, which needs neither a camera nor a headset.
+it, which needs neither a camera nor a headset. In xr mode the app starts
+the CloudXR runtime as the other examples do, and waits for the headset.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import logging
 import os
 import signal
@@ -32,14 +34,85 @@ log = logging.getLogger("isaaccapture.televiz.app")
 #: could not find a partner anyway.
 POSE_HISTORY = 16
 
+#: Time allowed for destroying the display session, on top of the stages'
+#: stop budget, before the shutdown watchdog ends the process.
+SESSION_DESTROY_ALLOWANCE_S = 3.0
 
-def build_pipeline(config: AppConfig) -> Pipeline:
-    """Wire the mailboxes and stages: camera -> tracker."""
+#: Wait for the headset as long as it takes: the runtime is up well before
+#: the operator has the headset on.
+WAIT_FOR_HEADSET = -1
+
+
+def _cloudxr_runtime(args):
+    """The CloudXR runtime the headset connects through, as a context:
+    started here unless one is already serving or the command line says
+    ``--no-launch-cloudxr-runtime``, and stopped on leaving if started."""
+    from isaaccapture.cloudxr import CloudXRLauncher
+
+    return CloudXRLauncher.launch_context(args)
+
+
+@contextlib.contextmanager
+def _signals_interrupt():
+    """While the main thread waits inside native code for the headset,
+    SIGTERM ends the wait as Ctrl-C does: both raise KeyboardInterrupt."""
+
+    def interrupt(signum, frame):
+        raise KeyboardInterrupt
+
+    handled = (
+        (signal.SIGINT, signal.SIGTERM)
+        if threading.current_thread() is threading.main_thread()
+        else ()
+    )
+    previous = {signum: signal.signal(signum, interrupt) for signum in handled}
+    try:
+        yield
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+
+
+def _make_session(config: AppConfig, wait_s: int = WAIT_FOR_HEADSET):
+    """Create the XR VizSession, waiting ``wait_s`` seconds for the headset
+    to connect: negative waits until it does, 0 fails at once."""
+    import isaaccapture.viz as viz
+
+    session_cfg = viz.VizSessionConfig()
+    session_cfg.mode = viz.DisplayMode.kXr
+    session_cfg.xr_system_wait_seconds = wait_s
+    session_cfg.app_name = "televiz"
+    session = viz.VizSession.create(session_cfg)
+    _require_same_gpu(session)
+    return session
+
+
+def _require_same_gpu(session) -> None:
+    """The stages allocate on CuPy's current device, and their frames are
+    shared with the session's GPU. Sharing across two GPUs faults the
+    driver, so a mismatch stops the app here."""
+    import cupy
+
+    stages_device = cupy.cuda.Device().id
+    if session.cuda_device_id != stages_device:
+        display_device = session.cuda_device_id
+        session.destroy()
+        raise RuntimeError(
+            f"the display is on CUDA device {display_device} and the camera "
+            f"stages on device {stages_device}; set CUDA_VISIBLE_DEVICES to "
+            "the display's GPU"
+        )
+
+
+def build_pipeline(config: AppConfig, session=None) -> Pipeline:
+    """Wire the mailboxes and stages: camera -> tracker -> view. The view
+    is the headset's with a ``session``."""
     frames = Mailbox("stereo_frames")
     # The IMU is read for the gravity alignment only.
     imu = config.pose.type != "none" and config.corrections.gravity_align_s > 0
     stages = [build_source(config.source, frames, imu=imu)]
 
+    pose = None
     if config.pose.type != "none":
         from .stages import build_pose_stage
 
@@ -49,6 +122,26 @@ def build_pipeline(config: AppConfig) -> Pipeline:
         pose = Mailbox("pose_samples", history_size=POSE_HISTORY)
         stages.append(
             build_pose_stage(config.pose, frames, pose, corrections=config.corrections)
+        )
+
+    if session is not None:
+        from .render.quad_stage import QuadRenderStage
+        from .render.viewpoint import Viewpoint
+
+        viewpoint = Viewpoint(config.viewpoint, pose_in=pose)
+        stages.append(
+            QuadRenderStage(
+                session,
+                frames,
+                pose,
+                viewpoint,
+                distance_m=config.render.distance_m,
+                stereo=config.render.stereo,
+                composition=config.render.composition,
+                # The head latch uses the same key, so both agree on the
+                # anchor by construction.
+                anchor_eye=config.viewpoint.anchor_eye,
+            )
         )
     return Pipeline(stages, stop_timeout_s=config.pipeline.stop_timeout_s)
 
@@ -71,6 +164,12 @@ def main(argv: Optional[list] = None) -> int:
     )
     parser.add_argument("config", type=Path, help="YAML config file")
     parser.add_argument(
+        "--mode",
+        choices=("xr", "none"),
+        default=None,
+        help="Override display.mode from the config.",
+    )
+    parser.add_argument(
         "--check",
         action="store_true",
         help="Resolve the config, build the pipeline, print both, and exit.",
@@ -84,6 +183,17 @@ def main(argv: Optional[list] = None) -> int:
     )
     parser.add_argument("--max-runtime", type=float, default=None, metavar="S")
     parser.add_argument("--verbose", action="store_true", help="Debug logging.")
+    parser.add_argument(
+        "--xr-wait",
+        type=int,
+        default=WAIT_FOR_HEADSET,
+        metavar="S",
+        help="In xr mode, wait S seconds for the headset to connect. "
+        "Negative waits until it does (the default); 0 fails at once.",
+    )
+    from isaaccapture.cloudxr import CloudXRLauncher
+
+    CloudXRLauncher.add_launcher_arguments(parser)
     args = parser.parse_args(argv)
     if args.stats is not None and not args.stats > 0:
         parser.error("--stats takes a time above 0")
@@ -92,23 +202,75 @@ def main(argv: Optional[list] = None) -> int:
     _configure_logging(args.verbose)
 
     try:
-        config = AppConfig.load(args.config)
+        config = AppConfig.load(args.config, display_mode=args.mode)
     except ConfigError as exc:
         log.error("%s", exc)
         return 2
 
     if args.check:
         print(config.describe())
-        pipeline = build_pipeline(config)
+        pipeline = build_pipeline(config, session=None)
         print("pipeline stages:", " -> ".join(s.name for s in pipeline.stages))
+        if config.display.mode != "none":
+            print(
+                f"(display.mode {config.display.mode}: the view stage attaches "
+                "at run time)"
+            )
         print("check ok")
         return 0
 
-    return _run(config, args)
+    session = None
+    # Left after the session is destroyed: the session lives in the runtime.
+    runtime = contextlib.ExitStack()
+    if config.display.mode == "xr":
+        try:
+            with _signals_interrupt():
+                launcher = runtime.enter_context(_cloudxr_runtime(args))
+                if launcher.owns_runtime:
+                    log.info(
+                        "CloudXR runtime started (WSS log: %s)", launcher.wss_log_path
+                    )
+                if args.xr_wait < 0:
+                    log.info("waiting for the headset to connect; Ctrl-C stops")
+                session = _make_session(config, args.xr_wait)
+        except KeyboardInterrupt:
+            log.info("stopped before the headset connected")
+            runtime.close()
+            return 0
+        except BaseException:
+            runtime.close()
+            raise
+
+    try:
+        return _run(config, args, session)
+    finally:
+        # Not reached after an unclean stop, which exits inside _run: the
+        # runtime is then left up, like the session, under the stuck stage.
+        runtime.close()
 
 
-def _run(config: AppConfig, args) -> int:
-    pipeline = build_pipeline(config)
+def _destroy_session(session, pipeline) -> None:
+    """Destroy the display session, after the inputs that ride on it: a
+    stage whose thread never ran has not released its own."""
+    if session is None:
+        return
+    for stage in pipeline.stages if pipeline is not None else ():
+        release = getattr(stage, "release_inputs", None)
+        if release is not None:
+            release()
+    session.destroy()
+
+
+def _run(config: AppConfig, args, session) -> int:
+    """Run the pipeline, and destroy the session once no stage can be
+    inside it."""
+    pipeline = None
+    try:
+        pipeline = build_pipeline(config, session=session)
+    except BaseException:
+        # No stage has started, so none is inside the session.
+        _destroy_session(session, pipeline)
+        raise
 
     # Ctrl-C and SIGTERM both ask the pipeline to stop by setting a flag.
     # The handler raises nothing into the main thread, so once shutdown is
@@ -125,7 +287,7 @@ def _run(config: AppConfig, args) -> int:
     }
     # If shutdown hangs in native code, the watchdog ends the process with
     # every thread's stack on stderr.
-    watchdog = ShutdownWatchdog(pipeline.stop_timeout_s)
+    watchdog = ShutdownWatchdog(pipeline.stop_timeout_s + SESSION_DESTROY_ALLOWANCE_S)
     try:
         try:
             stopped_clean = pipeline.run_until_interrupt(
@@ -145,12 +307,23 @@ def _run(config: AppConfig, args) -> int:
             )
         except Exception as exc:  # noqa: BLE001
             if pipeline.last_stop_clean is not False:
+                # With no stage left that could be inside the session, it
+                # is destroyed here: main closes the runtime it lives in.
+                if not any(s.running for s in pipeline.stages):
+                    _destroy_session(session, pipeline)
                 raise
             # Raising past a stage that did not stop would end in the
             # interpreter's join on its thread.
             log.error("the run failed, and a stage failed to stop: %s", exc)
             stopped_clean = False
 
+        if session is not None:
+            if stopped_clean:
+                _destroy_session(session, pipeline)
+            else:
+                # A wedged stage may still be inside a session or layer
+                # call; destroying the session under it is a use-after-free.
+                log.warning("skipping session.destroy(): a stage failed to stop")
         if not stopped_clean:
             # Stage threads are not daemons, so a normal return would block
             # in the interpreter's join on the wedged one.

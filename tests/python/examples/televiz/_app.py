@@ -1,10 +1,14 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""What the tests share about the example: where it lives."""
+"""What the tests share about the example: where it lives and a stand-in
+display session."""
 
 from __future__ import annotations
 
+import contextlib
+import dataclasses
 from pathlib import Path
+from types import SimpleNamespace
 
 import isaaccapture_examples.televiz as televiz
 
@@ -25,8 +29,43 @@ def runtime_sources() -> list[Path]:
     return files
 
 
+def stand_in_session():
+    """Enough of a display session for ``build_pipeline`` to wire the view
+    stage. Controller input needs a real session and degrades to "no
+    controllers" here, as it does in the app."""
+    return SimpleNamespace(is_xr_mode=lambda: True)
+
+
+def no_runtime():
+    """In place of the CloudXR runtime's context: starts and stops nothing."""
+    return contextlib.nullcontext(
+        SimpleNamespace(owns_runtime=False, wss_log_path=None)
+    )
+
+
+@dataclasses.dataclass(frozen=True)
+class Setup:
+    """One way the example is started: ``CONFIG ARGS``."""
+
+    config: str  # relative to the example's root
+    args: tuple
+
+    @property
+    def path(self) -> Path:
+        return EXAMPLE_DIR / self.config
+
+
 #: A ``source`` section for a config a test writes: a ZED, as camera_viz
 #: describes one.
 ZED_SOURCE = (
     "source: {camera: {name: zed, type: zed, stereo: true, width: 1280, height: 720}}\n"
 )
+
+#: A ZED on the desk.
+ZED = Setup("configs/zed.yaml", ("--mode", "xr"))
+#: An OAK-D on the desk: the mono colour view.
+OAKD = Setup("configs/oakd.yaml", ("--mode", "xr"))
+#: No camera: the room camera_viz draws.
+SYNTHETIC = Setup("configs/synthetic.yaml", ("--mode", "xr"))
+SETUPS = [ZED, OAKD, SYNTHETIC]
+SETUP_IDS = ["zed", "oakd", "synthetic"]

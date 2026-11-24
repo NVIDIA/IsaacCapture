@@ -76,6 +76,17 @@ def _wrong_type(cls, data: dict, context: str) -> str:
 
 
 @dataclass(frozen=True)
+class DisplayConfig:
+    # xr: the stabilized stereo view in a headset. none: no display, to
+    # read the stages' rates.
+    mode: str = "xr"
+
+    def __post_init__(self) -> None:
+        if self.mode not in ("xr", "none"):
+            raise ConfigError(f"display.mode must be xr|none, got {self.mode!r}")
+
+
+@dataclass(frozen=True)
 class SourceConfig:
     # The camera: one camera entry in the camera_viz example's format, handed
     # to camera_viz as it is. Its Camera Streaming guide documents the keys.
@@ -145,6 +156,25 @@ class CorrectionsConfig:
 
 
 @dataclass(frozen=True)
+class RenderConfig:
+    # The image rides a flat stereo plane this far in front of the camera.
+    distance_m: float = 2.0
+    # True textures the right eye from the right camera.
+    stereo: bool = True
+    # openxr: the runtime composites the plane. builtin: Isaac Capture's
+    # compositor draws it, for a runtime that shows a native quad black.
+    composition: str = "openxr"
+
+    def __post_init__(self) -> None:
+        if self.distance_m <= 0.0:
+            raise ConfigError(f"render.distance_m must be > 0, got {self.distance_m}")
+        if self.composition not in ("openxr", "builtin"):
+            raise ConfigError(
+                f"render.composition must be openxr|builtin, got {self.composition!r}"
+            )
+
+
+@dataclass(frozen=True)
 class ViewpointConfig:
     # Recenter and lazy-lock both move the one transform between the
     # tracker's map and the headset's world (render/viewpoint.py).
@@ -207,9 +237,11 @@ class PipelineRunConfig:
 
 
 _SECTIONS = {
+    "display": DisplayConfig,
     "source": SourceConfig,
     "pose": PoseConfig,
     "corrections": CorrectionsConfig,
+    "render": RenderConfig,
     "viewpoint": ViewpointConfig,
     "pipeline": PipelineRunConfig,
 }
@@ -220,14 +252,18 @@ _SOURCE_PATHS = ("calibration",)
 
 @dataclass(frozen=True)
 class AppConfig:
+    display: DisplayConfig = field(default_factory=DisplayConfig)
     source: SourceConfig = field(default_factory=SourceConfig)
     pose: PoseConfig = field(default_factory=PoseConfig)
     corrections: CorrectionsConfig = field(default_factory=CorrectionsConfig)
+    render: RenderConfig = field(default_factory=RenderConfig)
     viewpoint: ViewpointConfig = field(default_factory=ViewpointConfig)
     pipeline: PipelineRunConfig = field(default_factory=PipelineRunConfig)
 
     @staticmethod
-    def load(path: str | Path) -> "AppConfig":
+    def load(path: str | Path, display_mode: Optional[str] = None) -> "AppConfig":
+        """``display_mode`` replaces ``display.mode``, as ``--mode`` on the
+        command line does, before the rules that span sections apply."""
         path = Path(path)
         try:
             raw = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -264,6 +300,9 @@ class AppConfig:
             resolved["camera"] = resolve_camera(cfg.source.camera, base)
         cfg = replace(cfg, source=replace(cfg.source, **resolved))
         context = str(path)
+        if display_mode is not None:
+            cfg = replace(cfg, display=replace(cfg.display, mode=display_mode))
+            context = f"{path} (--mode {display_mode})"
         validate_cross_section(cfg, context)
         return cfg
 
@@ -304,9 +343,19 @@ def validate_cross_section(cfg: AppConfig, path) -> None:
     from ..sources.stereo_camera import check_camera
 
     try:
-        check_camera(
+        picture = check_camera(
             cfg.source.camera, cfg.source.calibration, cfg.source.rectify_alpha
         )
         _check_recording(cfg.source.camera)
     except ConfigError as exc:
         raise ConfigError(f"{path}: {exc}") from exc
+    if picture and cfg.render.stereo:
+        raise ConfigError(
+            f"{path}: this camera is shown as the picture of its one colour "
+            "sensor, so render.stereo must be false"
+        )
+    if cfg.display.mode != "none" and cfg.pose.type == "none":
+        raise ConfigError(
+            f"{path}: display.mode {cfg.display.mode} needs a tracker "
+            "(pose.type cuvslam): a frame is shown once it has its pose"
+        )
