@@ -21,6 +21,8 @@ head. For a feed that is simply placed in front of you, see
 - Ubuntu 22.04 or 24.04 on x86_64, an NVIDIA GPU and the CUDA Toolkit 12 or 13.
 - git, a C++ compiler, CMake and make
   (`sudo apt install git build-essential cmake`).
+- A stereo camera from the table under [Cameras](#cameras), or none:
+  `synthetic.yaml` draws one.
 - An XR headset that connects through CloudXR.
 
 ## Setup
@@ -36,9 +38,11 @@ Run every command from the repository root.
    source .venv/bin/activate
    ```
 
-2. **This example.**
+2. **The examples.** The camera is opened by the code of
+   [camera_viz](../camera_viz), so install both:
 
    ```bash
+   uv pip install -e ./examples/camera_viz --no-sources
    uv pip install -e ./examples/televiz --no-sources
    ```
 
@@ -57,6 +61,91 @@ Run every command from the repository root.
    ```bash
    python -m isaaccapture_examples.televiz.fetch_cuvslam --accept-license
    ```
+
+5. **Check the install.** This needs no camera and no headset:
+
+   ```bash
+   python -m isaaccapture_examples.televiz examples/televiz/configs/synthetic.yaml --max-runtime 10 --stats 5
+   ```
+
+   It prints the rate of a drawn camera, about 60 Hz.
+
+6. **Your camera.** A ZED or an OAK-D needs its own package:
+   see [Cameras](#cameras).
+
+## Run
+
+```bash
+python -m isaaccapture_examples.televiz examples/televiz/configs/synthetic.yaml
+```
+
+That is the drawn room. For a camera, name its config instead;
+[Cameras](#cameras) lists them.
+
+The app runs the camera without a display and prints its rate.
+
+Other options:
+
+- `--check` resolves the config and prints the pipeline without starting
+  anything.
+- `--stats S` prints each stage's rate and latency every S seconds.
+- `--max-runtime S` stops the run after S seconds.
+- `--verbose` turns on debug logging.
+
+A camera that stops delivering ends the run with an error: three seconds
+without an image, or fifteen at start.
+
+## Cameras
+
+The tracker needs both eyes of one capture and a stereo calibration. Each
+camera has a config in `configs/` to start from.
+
+| Camera | Config | Notes |
+|---|---|---|
+| A ZED stereo camera on USB | `zed.yaml` | Needs the ZED SDK, which also gives the calibration and the IMU. |
+| An OAK-D on USB 3 | `oakd.yaml` | A model ending in 97, whose colour camera is frame-synced with the stereo pair. The picture is the colour camera's, mono, at 45 fps. |
+| A side-by-side stereo recording | `replay.yaml` | No recording is shipped: name your own, with its calibration file. |
+| None: a drawn room | `synthetic.yaml` | Checks the install, the tracker and the display without hardware. |
+
+**OAK-D.** Install camera_viz with its `oakd` extra, which adds depthai:
+
+```bash
+uv pip install -e "./examples/camera_viz[oakd]" --no-sources
+```
+
+The machine also needs the Luxonis udev rule; the Camera Streaming guide gives
+it under
+[OAK-D USB permissions](https://nvidia.github.io/IsaacCapture/main/references/camera_streaming.html#oak-d-usb-permissions).
+
+**ZED.** Install the ZED SDK on the machine, then its Python API into the
+environment. The SDK's `get_python_api.py` downloads the wheel but installs
+it with `pip`, which a uv environment lacks, so from a directory outside this
+repository:
+
+```bash
+uv pip install requests
+python /usr/local/zed/get_python_api.py
+uv pip install ./pyzed-*.whl
+```
+
+The ZED SDK is not part of Isaac Capture either and has its own license; see
+[External materials](#external-materials).
+
+**A recording.** One video with the left and the right eye of each capture
+side by side, as captured. Set `source.camera.path` to it and
+`source.calibration` to its calibration file; a config whose recording is
+missing is refused. `configs/calibrations/shw5g_calib.yaml` shows the
+format: `K1`, `D1`, `K2`, `D2`, `R` and `T` in OpenCV's conventions, `T` in
+metres, and one eye's `image_width` and `image_height`. Two frame-aligned
+recordings, one per eye, become one with
+`ffmpeg -i left.mp4 -i right.mp4 -filter_complex hstack sbs.mp4`.
+
+**The camera entry.** `source.camera` is one entry of camera_viz's `cameras:`
+list, passed on as it is, so the keys of its
+[Camera Streaming guide](https://nvidia.github.io/IsaacCapture/main/references/camera_streaming.html)
+work here. An entry that does not give both eyes of one capture is refused:
+a single camera, a camera received over RTP, a single-view recording. View
+those with [camera_viz](../camera_viz). One camera is shown at a time.
 
 ## cuVSLAM
 
@@ -81,10 +170,22 @@ dated February 25, 2026, which includes a restriction to NVIDIA Platforms;
 apply to cuVSLAM. Read [External materials](#external-materials) before
 running the script.
 
+## Configuration
+
+A config has these sections; `pipeline/config.py` documents every key.
+
+| Section | What it sets |
+|---|---|
+| `source` | The camera, its calibration file and the rectification. |
+| `pipeline` | The statistics interval, a run-time limit and the stop budget. |
+
+A relative path in a config is resolved against the config file's directory.
+
 ## External materials
 
-The cuVSLAM script retrieves software from its own project. It keeps its own
-license; the Apache-2.0 license of Isaac Capture does not apply to it.
+The cuVSLAM script and the ZED SDK's `get_python_api.py` retrieve software
+from their own projects. Each keeps its own license; the Apache-2.0 license of
+Isaac Capture does not apply to it.
 
 NOTICE AND DISCLAIMER: This software automatically retrieves, accesses or
 interacts with external materials. Those retrieved materials are not

@@ -1,0 +1,137 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+"""The config file: what the loader refuses by name, and what the pipeline
+and the command line take from it."""
+
+from __future__ import annotations
+
+import dataclasses
+import re
+
+import pytest
+from _app import ZED_SOURCE
+
+from isaaccapture_examples.televiz import app as televiz
+from isaaccapture_examples.televiz.pipeline import config as config_module
+from isaaccapture_examples.televiz.pipeline.config import AppConfig, ConfigError
+
+CAMERA = "camera: {name: zed, type: zed, stereo: true, width: 1280, height: 720}"
+
+
+def _write(tmp_path, text):
+    path = tmp_path / "televiz.yaml"
+    path.write_text(text)
+    return path
+
+
+@pytest.mark.parametrize(
+    "config, message",
+    [
+        (
+            f'source: {{{CAMERA}, rectify_alpha: "0.5"}}\n',
+            r"source\.rectify_alpha takes a number, got '0\.5'",
+        ),
+        (
+            f"source: {{{CAMERA}, calibration: 5}}\n",
+            r"source\.calibration takes text, got 5",
+        ),
+        (
+            ZED_SOURCE + 'pipeline: {max_runtime_s: "1"}\n',
+            r"pipeline\.max_runtime_s takes a number, got '1'",
+        ),
+        (
+            ZED_SOURCE + "pipeline: {stop_timeout_s: true}\n",
+            r"pipeline\.stop_timeout_s takes a number, got True",
+        ),
+        (
+            ZED_SOURCE + "pipeline: {stop_timeout_s: null}\n",
+            r"pipeline\.stop_timeout_s takes a number, got None",
+        ),
+    ],
+    ids=["quoted-number", "number-for-text", "quoted-optional", "flag", "nothing"],
+)
+def test_a_value_of_another_type_than_its_key_takes_is_refused_by_name(
+    tmp_path, config, message
+):
+    with pytest.raises(ConfigError, match=message):
+        AppConfig.load(_write(tmp_path, config))
+
+
+@pytest.mark.parametrize(
+    "pipeline, message",
+    [
+        ("{stats_interval_s: 0}", r"stats_interval_s must be above 0"),
+        ("{max_runtime_s: -1}", r"max_runtime_s must be 0 or above"),
+        ("{stop_timeout_s: 0}", r"stop_timeout_s must be a time above 0"),
+        ("{stop_timeout_s: .inf}", r"stop_timeout_s must be a time above 0"),
+    ],
+)
+def test_a_time_the_run_cannot_use_is_refused(tmp_path, pipeline, message):
+    with pytest.raises(ConfigError, match=message):
+        AppConfig.load(_write(tmp_path, ZED_SOURCE + f"pipeline: {pipeline}\n"))
+
+
+def test_a_run_time_of_zero_is_a_time(tmp_path):
+    config = ZED_SOURCE + "pipeline: {max_runtime_s: 0}\n"
+    assert AppConfig.load(_write(tmp_path, config)).pipeline.max_runtime_s == 0
+
+
+@pytest.mark.parametrize("option", [["--stats", "0"], ["--max-runtime", "-1"]])
+def test_a_time_the_run_cannot_use_is_refused_on_the_command_line(tmp_path, option):
+    with pytest.raises(SystemExit):
+        televiz.main([str(_write(tmp_path, ZED_SOURCE)), *option])
+
+
+def test_a_whole_number_is_a_number_and_an_optional_key_can_be_empty(tmp_path):
+    config = ZED_SOURCE + "pipeline: {stats_interval_s: 5, max_runtime_s: null}\n"
+    pipeline = AppConfig.load(_write(tmp_path, config)).pipeline
+    assert (pipeline.stats_interval_s, pipeline.max_runtime_s) == (5, None)
+
+
+def test_every_key_has_its_type_checked_or_is_left_to_the_code_that_reads_it():
+    for name, section in config_module._SECTIONS.items():
+        for key in dataclasses.fields(section):
+            full = f"{name}.{key.name}"
+            wrong = config_module._wrong_type(section, {key.name: object()}, name)
+            left = {full, name} & set(config_module._OWN_CHECK)
+            assert bool(wrong) != bool(left), full
+
+
+@pytest.mark.parametrize(
+    "config, message",
+    [
+        (ZED_SOURCE + "7: x\ntypo: y\n", r"unknown top-level key\(s\) \[7, 'typo'\]"),
+        (
+            f"source: {{{CAMERA}, 7: x, typo: y}}\n",
+            r"source: unknown key\(s\) \[7, 'typo'\]",
+        ),
+    ],
+    ids=["top-level", "in-a-section"],
+)
+def test_unknown_keys_are_named_whatever_their_types(tmp_path, config, message):
+    with pytest.raises(ConfigError, match=message):
+        AppConfig.load(_write(tmp_path, config))
+
+
+def test_a_recording_that_is_not_there_fails_when_the_config_is_loaded(tmp_path):
+    """As the shipped replay config does until it names the user's own."""
+    recording = tmp_path / "clips" / "pair.mp4"
+    config = _write(
+        tmp_path,
+        "source:\n"
+        "  camera: {name: clip, type: video, stereo: true, path: clips/pair.mp4}\n"
+        "  calibration: rig.yaml\n",
+    )
+    complaint = rf"no recording at {re.escape(str(recording))}: none ships with"
+    with pytest.raises(ConfigError, match=complaint):
+        AppConfig.load(config)
+    recording.parent.mkdir()
+    recording.touch()
+    assert AppConfig.load(config).source.camera["path"] == str(recording)
+
+
+def test_the_stages_stop_budget_is_the_configs(tmp_path):
+    config = AppConfig.load(
+        _write(tmp_path, ZED_SOURCE + "pipeline: {stop_timeout_s: 20}\n")
+    )
+    assert televiz.build_pipeline(config).stop_timeout_s == 20.0
