@@ -26,6 +26,9 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from capture_server.client import CaptureClient, ServerStatusQueryError
+from capture_server.livekit_receiver import RECEIVER_FRAMES_PER_STREAM
+from capture_server.livekit_token import API_KEY_ENV, API_SECRET_ENV, subscriber_token
 from capture_server.protocol import CaptureMode
 from egocap.core.data_root import calibration_dir, glove_calibration_dir
 from egocap.recording.capture_qc_policy import (
@@ -60,7 +63,7 @@ from .calibration_service import (
     stored_camera_type,
 )
 from .capture_preview import MAX_CAMERA_JPEG_BYTES
-from .capture_status import CaptureStatusMonitor
+from .capture_status import CaptureStatusMonitor, status_snapshot_to_json
 from .config import VisualizationConfig, config_from_env, visualization_from_env
 from .day_report_routes import router as day_report_router
 from .glove_offset_routes import hold_for_a_take as hold_glove_work_for_a_take
@@ -68,9 +71,7 @@ from .glove_offset_routes import router as glove_offset_router
 from .glove_routes import router as glove_router
 from .glove_service import GloveService
 from .host_addresses import headset_addresses
-from .livekit_preview import API_KEY_ENV, API_SECRET_ENV, subscriber_token
 from .livekit_preview import router as livekit_preview_router
-from .livekit_receiver import RECEIVER_FRAMES_PER_STREAM
 from .livekit_recording import (
     LiveKitRecordingSource,
     recordable_livekit_streams,
@@ -79,6 +80,7 @@ from .livekit_recording import (
 )
 from .livekit_sightings import LiveKitSightings
 from .operator_settings import CAMERA_ROLES, OperatorSettingsStore, operator_settings_path
+from .network_gate import network_check_block, tested_tracks
 from .operator_settings import router as operator_settings_router
 from .preview_protocol import capture_session_facts
 from .preview_routes import router as preview_router
@@ -861,6 +863,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.operator_settings_store = OperatorSettingsStore(operator_settings_file)
     # Catalogs the operator imports from the page sit beside that file, apart from the shipped ones.
     app.state.imported_task_file_root = operator_settings_file.parent / "taskfiles"
+    app.state.capture_server_url = config.capture_server_url
     monitor = CaptureStatusMonitor(config, backend_instance_id=str(uuid.uuid4()))
     # The frames the recorder is fed over LiveKit are noted on their way into a take, for the calibration
     # tools' live guide: the backend holds no other picture of a camera that arrives that way.
@@ -869,6 +872,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         LiveKitRecordingSource(
             lambda: recordable_livekit_streams(monitor.native.started),
             _recorder_livekit_token,
+            tested_tracks=lambda: tested_tracks(monitor.native),
         ),
         decoded_frames,
         # A take and the live check never run together: the check ends before a take's video begins. The
@@ -979,6 +983,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # A practice batch stays one across a restart of the backend: nothing recorded after it becomes data
         # until the operator starts a real batch.
         practice_marker=recording_output_root / PRACTICE_MARKER,
+        network_gate=lambda: network_check_block(monitor.native),
     )
     # A copy that went away since the backend started is written again before each session opens. That is file
     # work, so the coordinator does it in a thread, not in the configuration it reads on the event loop.
@@ -1080,6 +1085,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         setup_gate=setup_service.block_reason,
         # Under the last take's outcome the page says whether its time-aligned copy was made.
         alignment=aligner.last_take_state if aligner is not None else None,
+        network_gate=lambda: network_check_block(monitor.native),
+        run_network_check=monitor.run_network_check,
     )
     # The calibration tools record their takes through the same coordinator and gate as any other take.
     calibration = CalibrationService(
@@ -1340,6 +1347,26 @@ async def get_capture_status(request: Request) -> JSONResponse:
     healthy HTTP server is distinct from healthy capture."""
     monitor: CaptureStatusMonitor = request.app.state.monitor
     return JSONResponse(monitor.snapshot().to_json(), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/server-status")
+async def get_server_status(request: Request) -> JSONResponse:
+    """CaptureServer's own general status, read from CaptureServer and not from the recording monitor.
+
+    A read-only relay of its query route: it starts no capture, joins no media and runs no check. When the server
+    cannot be reached this is a 503, never an empty successful answer.
+    """
+    headers = {"Cache-Control": "no-store"}
+    try:
+        reply = await CaptureClient(request.app.state.capture_server_url).query_status()
+    except ServerStatusQueryError as exc:
+        return JSONResponse({"detail": str(exc)}, status_code=503, headers=headers)
+    body = reply.to_json()
+    if reply.status is not None:
+        # The browser reads JSON numbers as float64, which loses the nanosecond clock; the recording page's status
+        # endpoint converts it the same way at this boundary.
+        body["status"] = status_snapshot_to_json(reply.status)
+    return JSONResponse(body, headers=headers)
 
 
 @app.api_route("/api/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])

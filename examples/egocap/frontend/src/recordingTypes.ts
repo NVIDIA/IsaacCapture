@@ -241,7 +241,8 @@ export type RecordingActionName =
   | "discard_episode"
   | "new_batch"
   | "recover_pending"
-  | "discard_pending";
+  | "discard_pending"
+  | "run_network_check";
 
 /** The real, awaited result of one recording command: the backend's own
  * handler accepted it ("ok") or rejected it with a real, specific reason
@@ -276,4 +277,6 @@ export interface RecordingActions {
   onRecoverPending?: (target: RecordingEpisodeIdentity) => Promise<RecordingCommandResult>;
   /** Removes a pending take's unfinished data for good. Callers ask the operator first. */
   onDiscardPending?: (target: RecordingEpisodeIdentity) => Promise<RecordingCommandResult>;
+  /** Asks CaptureServer to run its camera delivery check again; the result arrives in the capture status. */
+  onRunNetworkCheck?: (target: RecordingBatchIdentity) => Promise<RecordingCommandResult>;
 }

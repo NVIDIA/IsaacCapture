@@ -25,6 +25,7 @@ import { CameraGrid } from "./CameraGrid";
 import { GloveCalibrationDialog } from "./GloveCalibrationDialog";
 import { GloveOffsetDialog } from "./GloveOffsetDialog";
 import { HeadsetCalibrationDialog } from "./HeadsetCalibrationDialog";
+import { NetworkCheckPanel } from "./NetworkCheckPanel";
 import { OperatorBar } from "./OperatorBar";
 import { SidebarResizer } from "./SidebarResizer";
 import { SidebarToggle } from "./SidebarToggle";
@@ -761,6 +762,19 @@ export default function App() {
                 uptimeKey={`${recordingSnapshot?.episodePhase ?? ""}|${recordingSnapshot?.notReadyReason ?? ""}|${takesOfBatch}`}
               />
               <StaleOrErrorBanner presentation={presentation} feedHealth={feedHealth} diagnostic={diagnostic} onRetry={retry} />
+              {/* The server's camera delivery check, shown whether or not a take is running. */}
+              <NetworkCheckPanel
+                check={response?.status?.network_check ?? null}
+                live={presentation.live}
+                onRun={
+                  recordingSnapshot !== null && recordingActions.onRunNetworkCheck !== undefined
+                    ? () => recordingActions.onRunNetworkCheck!({ batchId: recordingSnapshot.batchId })
+                    : undefined
+                }
+                runBlockedReason={
+                  recording || panelPhase !== "idle" ? "Finish the current take before checking the connection" : null
+                }
+              />
               {/* What became of the last take, where the operator is looking when it ends; filled by the recording panel. */}
               <div className="op-outcome" ref={setOutcomeSlot} />
               {/* The cameras are the page: they take every pixel the status bar above and the controls below leave. */}
