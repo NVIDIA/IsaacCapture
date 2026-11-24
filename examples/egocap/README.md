@@ -500,15 +500,15 @@ plus twice the take's length, and whether an alignment running during a take cos
 (which owns the recorder), the camera receiver and the bridge, and stops them all on Ctrl-C:
 
 ```bash
-uv run python tools/start_system.py --orin user@orin --deploy-script PATH --livekit-server PATH --bridge PATH --open
+uv run python tools/start_system.py --orin user@192.0.2.10 --livekit-server PATH --bridge PATH --open
 ```
 
 It prints the page URL and the recording control token, and writes what it and its helpers print to
 `launcher.log` in its run directory, which its first line names; its output need not be piped into `tee` or a
 file to be kept, and where it is piped all the same, the stop still runs to its end when the program at the other
-end of the pipe ends first. CaptureServer runs real acquisition, which needs a built
-IsaacCapture checkout (`ISAAC_ROOT`), tracking hardware and a running CloudXR service (the launcher says whether
-one is running; [`tools/cloudxr_session.py`](#the-cloudxr-service-status-start-stop) starts and stops it), and it opens only the cameras it is given with
+end of the pipe ends first. CaptureServer runs real acquisition, which needs the `isaaccapture` wheel installed in this environment (see the
+CaptureServer README), tracking hardware and a running CloudXR service (the launcher says whether one is running;
+[`tools/cloudxr_session.py`](#the-cloudxr-service-status-start-stop) starts and stops it), and it opens only the cameras it is given with
 `--capture-camera NAME=DEVICE_ID`. The default station file (`--station-config`) is the shipped example, which
 requests three cameras, so the launcher refuses to start unless each one is given; use a station file whose
 `video_sources` name no CaptureServer cameras when the video comes from the Orin through LiveKit.
@@ -522,21 +522,17 @@ EGOCAP_CAPTURE_PLUGINS=manus uv run python tools/start_system.py --orin user@ori
 ```
 
 `--mock` runs without hardware: CaptureServer gives synthetic tracking and cameras, and a local mock sender replaces
-the Orin, so nothing real is started and `--orin` is refused. The mock sender is `camera_streamer`'s `mock_sender.py`,
-`examples/camera_streamer/mock_sender/mock_sender.py` in this repository; give its path with
-`--mock-sender` or `EGOCAP_MOCK_SENDER`; it needs `ffmpeg` with `libx265`. With `--bridge`, `--livekit-server` and the
+the Orin, so nothing real is started and `--orin` is refused. The mock sender is `camera_streamer`'s `mock_sender.py`
+(`--mock-sender` overrides the path); it needs `ffmpeg` with `libx265`. With `--bridge`, `--livekit-server` and the
 mock sender the mock video goes through the same receiver, bridge and page, with the frame-ready time as its
 timestamp because the mock sender has no clock to measure. A recording made in this mode is synthetic data.
 
 Without `--orin` or `--mock` only the PC side starts. `--skip-deploy` reuses the previous release. The sender runs
 for `--seconds` (default one hour) and the launcher stops the whole stack when it ends, so a take in progress is
-cut off; the launcher prints the stop time at startup. The sender, its deploy tool, the mock sender, the bridge and
-the timesync tool are all in this repository; a LiveKit server is not. The launcher is told where two programs are
-that it cannot find by itself: the LiveKit server (`--livekit-server` or `EGOCAP_LIVEKIT_SERVER`) and the bridge,
-which is built from `examples/camera_livekit_bridge` (`--bridge` or `EGOCAP_BRIDGE`). The deploy tool is
-`examples/camera_streamer/argus_sender/deploy/deploy_sender.py`, named with `--deploy-script` (or
-`EGOCAP_DEPLOY_SCRIPT`). The timesync tool is `src/core/timesync/tools/timesync_tool.py`, which the launcher uses
-unless `--timesync-tool` (or `EGOCAP_TIMESYNC_TOOL`) names another; `--orin` needs it and refuses to start without it. `--orin` also needs an IPv4 address, because the bridge finds the sender's chrony
+cut off; the launcher prints the stop time at startup. The deploy tool and the timesync tool are found in this repository
+(`--deploy-script` and `--timesync-tool` override them); `--orin` needs the timesync tool and refuses to start without it.
+The LiveKit server and the bridge are built separately, so pass their paths (or set `EGOCAP_LIVEKIT_SERVER`,
+`EGOCAP_BRIDGE`). `--orin` also needs an IPv4 address, because the bridge finds the sender's chrony
 by it. After the bridge starts, the launcher runs time sync through `src/core/timesync/tools/timesync_tool.py` (see that
 module's README): `ensure-local` (which may install chrony on this PC), an unprivileged chronyd on this PC that measures
 the Orin's clock, and `configure-remote` on the Orin; each step has a timeout. These steps run before the page address
@@ -662,12 +658,8 @@ recording admission, recovery and shutdown); until then it is the supported way 
 
 ## Real hardware
 
-CaptureServer's real mode needs its own Python bindings built in an
-[IsaacCapture](https://github.com/NVIDIA/IsaacCapture) checkout (`ISAAC_ROOT`, the checkout root)
-for tracking, and the `oak` extra plus a camera's device ID for OAK-D cameras. The bindings have to be built for
-this example's Python, 3.12: configure the checkout with `-DISAAC_TELEOP_PYTHON_VERSION=3.12`, since its default
-is 3.11 and bindings built for another Python are not found when this example imports them. A build directory
-that was already configured for another Python cannot be switched; remove it and configure again. See
+CaptureServer's real mode needs the built `isaaccapture` wheel from this repository installed in its
+environment for tracking, and the `oak` extra plus a camera's device ID for OAK-D cameras. See
 [`capture_server/README.md`](capture_server/README.md) for exact setup and validated hardware.
 The backend and frontends are unchanged between mock and real mode — CaptureServer is the only
 process that differs.
