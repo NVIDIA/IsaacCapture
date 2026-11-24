@@ -35,5 +35,12 @@ render:
   distance_m: 2.0
   stereo: true
 
+# A controller button for recenter, as an example to copy into a config of
+# your own: the action fires when its button is pressed while `hold` is
+# held. BindingsConfig in pipeline/config.py names the inputs.
+bindings:
+  hold: left_squeeze
+  recenter: left_primary    # hold the left grip and press X
+
 pipeline:
   stats_interval_s: 5.0
