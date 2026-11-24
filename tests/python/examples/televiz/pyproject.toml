@@ -9,6 +9,7 @@ requires-python = ">=3.11,<3.14"
 [project.optional-dependencies]
 dev = [
     "pytest",
+    "numpy",
 ]
 
 [tool.pytest.ini_options]

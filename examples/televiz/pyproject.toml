@@ -17,6 +17,7 @@ requires-python = ">=3.11,<3.14"
 # (README).
 dependencies = [
     "isaaccapture[cloudxr]",
+    "numpy>=1.23",
 ]
 
 [project.optional-dependencies]
