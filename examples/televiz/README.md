@@ -68,7 +68,7 @@ Run every command from the repository root.
    python -m isaaccapture_examples.televiz examples/televiz/configs/synthetic.yaml --max-runtime 10 --stats 5
    ```
 
-   It prints the rate of a drawn camera, about 60 Hz.
+   It prints the rates of a drawn camera and of the tracker, both about 60 Hz.
 
 6. **Your camera.** A ZED or an OAK-D needs its own package:
    see [Cameras](#cameras).
@@ -82,7 +82,8 @@ python -m isaaccapture_examples.televiz examples/televiz/configs/synthetic.yaml
 That is the drawn room. For a camera, name its config instead;
 [Cameras](#cameras) lists them.
 
-The app runs the camera without a display and prints its rate.
+The app runs the camera and the tracker without a display and prints their
+rates.
 
 Other options:
 
@@ -94,6 +95,9 @@ Other options:
 
 A camera that stops delivering ends the run with an error: three seconds
 without an image, or fifteen at start.
+
+When the tracker loses tracking, the picture holds its last pose and the log
+says so, and again when tracking is back.
 
 ## Cameras
 
@@ -139,6 +143,8 @@ format: `K1`, `D1`, `K2`, `D2`, `R` and `T` in OpenCV's conventions, `T` in
 metres, and one eye's `image_width` and `image_height`. Two frame-aligned
 recordings, one per eye, become one with
 `ffmpeg -i left.mp4 -i right.mp4 -filter_complex hstack sbs.mp4`.
+When a looped recording starts over, tracking starts over with it and the
+picture returns to where it was at the start.
 
 **The camera entry.** `source.camera` is one entry of camera_viz's `cameras:`
 list, passed on as it is, so the keys of its
@@ -177,6 +183,8 @@ A config has these sections; `pipeline/config.py` documents every key.
 | Section | What it sets |
 |---|---|
 | `source` | The camera, its calibration file and the rectification. |
+| `pose` | The tracker: odometry only (`vo`) or with loop closure (`slam`). |
+| `corrections` | What is done to the tracked pose before it is used. Today: aligning the world's vertical with gravity from the camera's IMU. |
 | `pipeline` | The statistics interval, a run-time limit and the stop budget. |
 
 A relative path in a config is resolved against the config file's directory.

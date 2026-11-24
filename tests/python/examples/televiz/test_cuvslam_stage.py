@@ -1,0 +1,159 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+"""The tracker stage (stages/pose_cuvslam.py), stepped frame by frame with
+a stand-in for cuVSLAM."""
+
+from __future__ import annotations
+
+import logging
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from isaaccapture_examples.televiz.pipeline.config import CorrectionsConfig, PoseConfig
+from isaaccapture_examples.televiz.pipeline.mailbox import Mailbox
+from isaaccapture_examples.televiz.pipeline.messages import (
+    CameraModel,
+    PoseFlags,
+    StereoFrame,
+)
+from isaaccapture_examples.televiz.stages import pose_cuvslam
+
+FRAME_NS = 33_333_333
+STEP_M = 0.1
+# Narrow enough that the stage tracks the pair as it is.
+MODEL = CameraModel(width=640, height=400, fx=300.0, fy=300.0, cx=320.0, cy=200.0)
+
+
+class Tracker:
+    """Stands in for cuVSLAM. It moves ``STEP_M`` along x with every frame
+    it tracks, from where it was built, and has no pose for the frames
+    whose number is in ``lost``."""
+
+    def __init__(self, first: StereoFrame, lost) -> None:
+        self.first = first
+        self._lost = lost
+        self._tracked = 0
+
+    def track(self, timestamp_ns, images):
+        x = STEP_M * self._tracked
+        self._tracked += 1
+        if timestamp_ns // FRAME_NS in self._lost:
+            return SimpleNamespace(world_from_rig=None), None
+        pose = SimpleNamespace(rotation=(0.0, 0.0, 0.0, 1.0), translation=(x, 0.0, 0.0))
+        return SimpleNamespace(world_from_rig=SimpleNamespace(pose=pose)), None
+
+
+class Rig:
+    """The stage between a frames mailbox and a pose mailbox, with every
+    tracker it builds in ``trackers``."""
+
+    def __init__(self, monkeypatch, lost=()):
+        self.trackers = []
+
+        def make_tracker(frame, mode, sync=False):
+            self.trackers.append(Tracker(frame, lost))
+            return self.trackers[-1]
+
+        monkeypatch.setattr(pose_cuvslam, "make_tracker", make_tracker)
+        monkeypatch.setattr(pose_cuvslam.CuvslamPoseStage, "STEP_WAIT_S", 0.0)
+        self.frames = Mailbox("frames")
+        self.poses = Mailbox("poses", history_size=64)
+        self.stage = pose_cuvslam.CuvslamPoseStage(
+            PoseConfig(mode="vo"),
+            self.frames,
+            self.poses,
+            corrections=CorrectionsConfig(gravity_align_s=0.0),
+        )
+
+    def publish(self, n, **fields):
+        self.frames.publish(
+            StereoFrame(
+                left=None,
+                right=None,
+                timestamp_ns=n * FRAME_NS,
+                seq=n,
+                left_model=MODEL,
+                baseline_m=0.07,
+                **fields,
+            )
+        )
+
+    def track(self, n, **fields):
+        """Frame ``n`` through the stage. Returns the pose published for
+        it, or None."""
+        self.publish(n, **fields)
+        assert self.stage.step() is True
+        return self.pose_of(n)
+
+    def pose_of(self, n):
+        for sample, _ in self.poses.newer_than(0):
+            if sample.timestamp_ns == n * FRAME_NS:
+                return sample
+        return None
+
+
+def x_of(sample) -> float:
+    """How far along the tracker's x axis a published pose is."""
+    return float(
+        (np.linalg.inv(pose_cuvslam.WORLD_ALIGN) @ sample.T_map_from_cam)[0, 3]
+    )
+
+
+def test_frames_without_a_pose_publish_nothing_and_show_in_the_statistics(monkeypatch):
+    rig = Rig(monkeypatch, lost={2, 3})
+    assert rig.track(0) is not None and rig.track(1) is not None
+    assert rig.stage.stats_extra() is None
+    assert rig.track(2) is None
+    assert "no pose for 1 frame (tracking lost)" in rig.stage.stats_extra()
+    assert rig.track(3) is None
+    assert x_of(rig.track(4)) == pytest.approx(4 * STEP_M)
+    assert "no pose for 2 frames (tracking lost)" in rig.stage.stats_extra()
+
+
+def new_map(*samples) -> list:
+    """Which of the published poses say that the map is a new one."""
+    return [bool(sample.flags & PoseFlags.DISCONTINUITY) for sample in samples]
+
+
+def test_a_stream_that_starts_over_is_tracked_by_a_new_tracker(monkeypatch, caplog):
+    rig = Rig(monkeypatch)
+    with caplog.at_level(logging.INFO, logger="isaaccapture.televiz.stages"):
+        before = [rig.track(n) for n in range(3)]
+        over = rig.track(3, restarts=1)
+        after = rig.track(4, restarts=1)
+    assert [x_of(sample) for sample in before] == pytest.approx([0.0, 0.1, 0.2])
+    # Built on the frame the stream started over with: the pose is back
+    # where tracking starts.
+    assert [tracker.first.timestamp_ns for tracker in rig.trackers] == [0, 3 * FRAME_NS]
+    assert x_of(over) == 0.0 and x_of(after) == pytest.approx(STEP_M)
+    assert new_map(*before, over, after) == [False, False, False, True, False]
+    said = [r.getMessage() for r in caplog.records if "started over" in r.getMessage()]
+    assert len(said) == 1 and "tracking starts again" in said[0]
+
+
+def test_a_restart_is_seen_by_a_tracker_that_skipped_its_first_frame(monkeypatch):
+    rig = Rig(monkeypatch)
+    rig.track(0), rig.track(1)
+    rig.publish(2, restarts=1)  # replaced in the mailbox before the stage reads it
+    after = rig.track(3, restarts=1)
+    assert rig.pose_of(2) is None and len(rig.trackers) == 2
+    assert x_of(after) == 0.0 and new_map(after) == [True]
+
+
+def test_a_restart_on_a_frame_without_a_pose_marks_the_next_pose(monkeypatch):
+    rig = Rig(monkeypatch, lost={2})
+    rig.track(0), rig.track(1)
+    assert rig.track(2, restarts=1) is None
+    assert new_map(rig.track(3, restarts=1), rig.track(4, restarts=1)) == [True, False]
+
+
+def test_a_stream_that_started_over_before_tracking_began_is_one_map(
+    monkeypatch, caplog
+):
+    rig = Rig(monkeypatch)
+    with caplog.at_level(logging.INFO, logger="isaaccapture.televiz.stages"):
+        samples = [rig.track(n, restarts=2) for n in range(2)]
+    assert len(rig.trackers) == 1 and new_map(*samples) == [False, False]
+    assert "started over" not in caplog.text

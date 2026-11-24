@@ -1,6 +1,9 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
+# No camera: the camera_viz example draws one. A pair of eyes turns slowly
+# in a furnished room, and the tracker follows it.
+#
 #   python -m isaaccapture_examples.televiz configs/synthetic.yaml
 
 source:
@@ -12,6 +15,13 @@ source:
     width: 1280
     height: 720
     fps: 60
+
+pose:
+  type: cuvslam
+  mode: slam
+
+corrections:
+  gravity_align_s: 0.0   # the drawn camera has no IMU
 
 pipeline:
   stats_interval_s: 5.0

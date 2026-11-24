@@ -19,5 +19,12 @@ source:
     gain: auto
     white_balance: auto
 
+pose:
+  type: cuvslam
+  mode: slam
+
+corrections:
+  gravity_align_s: 2.0   # skipped with a warning on a ZED without an IMU
+
 pipeline:
   stats_interval_s: 5.0

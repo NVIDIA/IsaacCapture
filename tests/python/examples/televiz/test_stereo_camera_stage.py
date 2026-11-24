@@ -22,6 +22,7 @@ from isaaccapture_examples.camera_viz.pipeline import (
     PictureCalibration,
     StereoCalibration,
 )
+from isaaccapture_examples.televiz import app as televiz
 from isaaccapture_examples.televiz.pipeline.config import (
     AppConfig,
     ConfigError,
@@ -31,6 +32,7 @@ from isaaccapture_examples.televiz.pipeline.mailbox import Mailbox
 from isaaccapture_examples.televiz.sources import _rectify
 from isaaccapture_examples.televiz.sources import stereo_camera as sc
 
+CONFIG = EXAMPLE_DIR / "configs" / "zed.yaml"
 CALIBRATION = EXAMPLE_DIR / "configs" / "calibrations" / "shw5g_calib.yaml"
 ZED_ENTRY = {"name": "zed", "type": "zed", "stereo": True, "width": 1280, "height": 720}
 #: What a stand-in for camera_viz says of any entry: a camera that stores
@@ -44,6 +46,26 @@ def _write(tmp_path, text):
     path = tmp_path / "televiz.yaml"
     path.write_text(text, encoding="utf-8")
     return path
+
+
+def test_the_shipped_zed_config_names_a_camera_that_camera_viz_takes():
+    config = AppConfig.load(CONFIG)
+    assert config.source.camera["type"] == "zed" and config.source.camera["stereo"]
+    assert [s.name for s in televiz.build_pipeline(config).stages] == [
+        "camera:zed",
+        "pose:cuvslam",
+    ]
+
+
+def test_the_shipped_no_camera_config_asks_camera_viz_to_draw_a_room():
+    config = AppConfig.load(EXAMPLE_DIR / "configs" / "synthetic.yaml")
+    assert config.source.camera["type"] == "synthetic"
+    assert config.source.camera["scene"] == "room"
+    assert config.source.calibration == ""  # the drawn camera knows its own
+    assert [s.name for s in televiz.build_pipeline(config).stages] == [
+        "camera:synthetic",
+        "pose:cuvslam",
+    ]
 
 
 def test_the_camera_entry_reaches_camera_viz_as_it_is_written(tmp_path, monkeypatch):

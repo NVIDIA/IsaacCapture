@@ -1,14 +1,20 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""The cuVSLAM release is named in the fetch script and the README."""
+"""The cuVSLAM release is named in the fetch script and the README, and
+the tracker is built with that release's Python API."""
 
 from __future__ import annotations
 
 import re
+import sys
+import types
 
+import pytest
 from _app import EXAMPLE_DIR
 
 from isaaccapture_examples.televiz import fetch_cuvslam
+from isaaccapture_examples.televiz.pipeline.messages import CameraModel, StereoFrame
+from isaaccapture_examples.televiz.stages import pose_cuvslam
 
 
 def test_the_readme_names_the_release_the_script_fetches():
@@ -24,3 +30,68 @@ def test_every_sdk_archive_is_of_the_pinned_release_with_a_sha256():
         assert file.startswith(prefix)
         assert re.fullmatch(r"[0-9a-f]{64}", sha256)
     assert re.fullmatch(r"[0-9a-f]{40}", fetch_cuvslam.CUVSLAM_COMMIT)
+
+
+class _Config:
+    def __init__(self):
+        self.odometry_mode = None
+        self.async_sba = True
+        self.sync_mode = False
+        self.throttling_time_ms = 0
+
+
+class _Tracker:
+    """Records how make_tracker calls the 17.0.1 constructor."""
+
+    OdometryConfig = _Config
+    SlamConfig = _Config
+    OdometryMode = types.SimpleNamespace(Multicamera="multicamera")
+
+    def __init__(self, rig, odom_config=None, slam_config=None):
+        self.rig, self.odom, self.slam = rig, odom_config, slam_config
+
+
+@pytest.fixture
+def fake_cuvslam(monkeypatch):
+    module = types.ModuleType("cuvslam")
+    module.Tracker = _Tracker
+    module.Camera = lambda **kw: types.SimpleNamespace(**kw)
+    module.Pose = lambda rotation, translation: (rotation, translation)
+    module.Rig = lambda cameras: cameras
+    monkeypatch.setitem(sys.modules, "cuvslam", module)
+    # Nothing here needs the real cuBLAS loaded into the test process.
+    monkeypatch.setattr(pose_cuvslam, "_cublas_preloaded", True)
+    return module
+
+
+def _frame():
+    model = CameraModel(width=640, height=400, fx=300.0, fy=300.0, cx=320.0, cy=200.0)
+    return StereoFrame(
+        left=None, right=None, timestamp_ns=1, seq=0, left_model=model, baseline_m=0.075
+    )
+
+
+def test_odometry_only_passes_no_slam_config(fake_cuvslam):
+    tracker = pose_cuvslam.make_tracker(_frame(), "vo")
+    assert tracker.slam is None
+    assert tracker.odom.odometry_mode == "multicamera"
+    left, right = tracker.rig
+    assert right.rig_from_camera == ([0.0, 0.0, 0.0, 1.0], [0.075, 0.0, 0.0])
+    assert not hasattr(left, "rig_from_camera")
+
+
+@pytest.mark.parametrize("sync", [False, True])
+def test_slam_keeps_bundle_adjustment_and_loop_closure_on_one_side(fake_cuvslam, sync):
+    tracker = pose_cuvslam.make_tracker(_frame(), "slam", sync=sync)
+    assert tracker.slam.sync_mode is sync
+    assert tracker.odom.async_sba is (not sync)
+    assert (tracker.slam.throttling_time_ms > 0) is sync
+
+
+def test_another_cuvslam_api_is_refused_with_the_fetch_command(monkeypatch):
+    module = types.ModuleType("cuvslam")
+    module.Tracker = type("Tracker", (), {})
+    module.__version__ = "18.0.0"
+    monkeypatch.setitem(sys.modules, "cuvslam", module)
+    with pytest.raises(RuntimeError, match=r"18\.0\.0.*fetch_cuvslam --accept-license"):
+        pose_cuvslam.make_tracker(_frame(), "vo")

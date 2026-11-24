@@ -24,5 +24,12 @@ source:
     # device_id: ""         # as depthai lists it; the first found otherwise
   rectify_alpha: 0.0        # valid pixels only; these lenses are very wide
 
+pose:
+  type: cuvslam
+  mode: slam
+
+corrections:
+  gravity_align_s: 2.0   # hold the camera still for this long at start
+
 pipeline:
   stats_interval_s: 5.0

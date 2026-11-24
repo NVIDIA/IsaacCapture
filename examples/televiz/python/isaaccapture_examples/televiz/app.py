@@ -27,11 +27,29 @@ from .sources import build_source
 
 log = logging.getLogger("isaaccapture.televiz.app")
 
+#: How many of the newest poses the pose mailbox keeps for the join. The
+#: join keeps at most this many unmatched images, so a longer history
+#: could not find a partner anyway.
+POSE_HISTORY = 16
+
 
 def build_pipeline(config: AppConfig) -> Pipeline:
-    """Wire the mailboxes and stages: camera."""
+    """Wire the mailboxes and stages: camera -> tracker."""
     frames = Mailbox("stereo_frames")
-    stages = [build_source(config.source, frames)]
+    # The IMU is read for the gravity alignment only.
+    imu = config.pose.type != "none" and config.corrections.gravity_align_s > 0
+    stages = [build_source(config.source, frames, imu=imu)]
+
+    if config.pose.type != "none":
+        from .stages import build_pose_stage
+
+        # Poses are joined to images by exact timestamp, by a consumer that
+        # polls. A short history lets it still find a pose that a later one
+        # has replaced, as when two frames arrive in a burst.
+        pose = Mailbox("pose_samples", history_size=POSE_HISTORY)
+        stages.append(
+            build_pose_stage(config.pose, frames, pose, corrections=config.corrections)
+        )
     return Pipeline(stages, stop_timeout_s=config.pipeline.stop_timeout_s)
 
 
