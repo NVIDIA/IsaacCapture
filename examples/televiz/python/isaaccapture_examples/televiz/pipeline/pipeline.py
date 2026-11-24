@@ -91,6 +91,7 @@ class Pipeline:
         max_runtime_s: Optional[float] = None,
         stop_event=None,  # a StopFlag, or a threading.Event
         on_shutdown=None,
+        main_thread_work=None,
     ) -> bool:
         """Start, watch the stages, and stop on ``stop_event``, Ctrl-C, a
         stage's death or the optional deadline. Returns what stop() returns.
@@ -101,10 +102,12 @@ class Pipeline:
         shutdown, so no signal can cut it short. A ``threading.Event`` does
         for a stop that another thread sets. Without either, Ctrl-C
         arrives as KeyboardInterrupt. ``on_shutdown()`` is called
-        once, before any stage is stopped.
+        once, before any stage is stopped. ``main_thread_work()`` replaces
+        the idle pause for work that must run on this thread, such as a
+        desktop window; it paces itself and returns False to stop.
 
-        The stages are stopped however the watching ends. If it
-        or ``on_shutdown()`` raises, they are stopped
+        The stages are stopped however the watching ends. If it,
+        ``main_thread_work()`` or ``on_shutdown()`` raises, they are stopped
         first and the exception propagates; ``last_stop_clean`` then tells
         whether all of them stopped. So it is when the start fails, except
         that ``on_shutdown()`` is not called.
@@ -134,7 +137,11 @@ class Pipeline:
                     if next_stats is not None and time.monotonic() >= next_stats:
                         print(self.stats_report(), flush=True)
                         next_stats += stats_interval_s
-                    pause(0.05)
+                    if main_thread_work is None:
+                        pause(0.05)
+                    elif not main_thread_work():
+                        log.info("window closed, stopping")
+                        break
                 failed = self.failed_stage
                 if failed is not None:
                     log.error("stage %s failed: %s", failed.name, failed.error)

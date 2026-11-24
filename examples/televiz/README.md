@@ -89,6 +89,7 @@ you, with no parallax: the view is stabilized in orientation only.
 | Mode | What it does |
 |---|---|
 | headset (the default) | Starts the CloudXR runtime, unless one is already serving, and waits for the headset. The quick start's [headset step](https://nvidia.github.io/IsaacCapture/main/teleop/quick_start.html#connect-xr-headset) says how to connect one. |
+| `--mode window` | Shows the plane in a desktop window, from outside, with a floor grid and a marker for the headset. Left-drag orbits, right-drag pans, scroll zooms, and R or the middle button resets. |
 | `--mode none` | Runs without a display and prints the camera's and the tracker's rates. |
 
 Other options:
@@ -112,7 +113,7 @@ says so, and again when tracking is back.
 
 Recentering puts the picture back in front of you. Two inputs do it:
 
-- space, in the terminal the app runs in;
+- space, in the terminal the app runs in or in the window of `--mode window`;
 - a controller button, when the config binds one. Nothing is bound by
   default. `configs/synthetic.yaml` binds the left primary button (X) while
   the left grip is held: copy its `bindings` section into your own config.
@@ -201,7 +202,7 @@ A config has these sections; `pipeline/config.py` documents every key.
 
 | Section | What it sets |
 |---|---|
-| `display` | `xr` or `none` for no display. |
+| `display` | `xr`, `window` for a desktop window (with its size and field of view), or `none` for no display. |
 | `source` | The camera, its calibration file and the rectification. |
 | `pose` | The tracker: odometry only (`vo`) or with loop closure (`slam`). |
 | `corrections` | What is done to the tracked pose before it is used. Today: aligning the world's vertical with gravity from the camera's IMU. |

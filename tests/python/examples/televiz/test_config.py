@@ -146,6 +146,10 @@ def test_the_command_lines_mode_counts_for_the_rules_between_sections(tmp_path):
     with pytest.raises(ConfigError, match=r"display\.mode xr needs a tracker"):
         AppConfig.load(path)
     assert AppConfig.load(path, display_mode="none").display.mode == "none"
+    with pytest.raises(
+        ConfigError, match=r"\(--mode window\): display\.mode window needs a tracker"
+    ):
+        AppConfig.load(path, display_mode="window")
 
 
 def test_mode_none_runs_a_config_that_has_no_tracker(tmp_path, monkeypatch, capsys):
