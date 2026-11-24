@@ -1,0 +1,217 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+"""YAML to typed config dataclasses.
+
+Strict: an unknown key is an error, so a typo fails at startup instead of
+being ignored. Relative paths resolve against the config file's directory.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field, fields, replace
+from pathlib import Path
+from typing import Any, Optional, Type, TypeVar
+
+import yaml
+
+D = TypeVar("D")
+
+
+class ConfigError(ValueError):
+    pass
+
+
+def _from_mapping(cls: Type[D], data: Any, context: str) -> D:
+    """Instantiate dataclass ``cls`` from a YAML mapping, strictly."""
+    if data is None:
+        data = {}
+    if not isinstance(data, dict):
+        raise ConfigError(f"{context}: expected a mapping, got {type(data).__name__}")
+    known = {f.name for f in fields(cls)}
+    unknown = set(data) - known
+    if unknown:
+        raise ConfigError(
+            f"{context}: unknown key(s) {sorted(unknown, key=str)}; "
+            f"known: {sorted(known)}"
+        )
+    # A dataclass checks no types: it would keep a quoted number as text.
+    wrong = _wrong_type(cls, data, context)
+    if wrong:
+        raise ConfigError(wrong)
+    return cls(**data)
+
+
+#: What a key's annotation accepts, and how the message names it.
+_TYPES = {
+    "float": ((int, float), "a number"),
+    "int": (int, "a whole number"),
+    "bool": (bool, "true or false"),
+    "str": (str, "text"),
+}
+
+#: Keys and whole sections the type check leaves alone, because the code
+#: that reads them refuses a wrong value in words of its own: resolve_camera.
+_OWN_CHECK = ("source.camera",)
+
+
+def _wrong_type(cls, data: dict, context: str) -> str:
+    """``context.key takes ..., got ...`` for the first value in ``data``
+    that is of another type than its key's annotation, or an empty string."""
+    for f in fields(cls):
+        key = f"{context}.{f.name}"
+        if f.name not in data or key in _OWN_CHECK or context in _OWN_CHECK:
+            continue
+        value, kind = data[f.name], str(f.type)
+        if kind.startswith("Optional["):
+            if value is None:
+                continue
+            kind = kind[len("Optional[") : -1]
+        accepted, name = _TYPES[kind]
+        # True and False are ints to Python, but not numbers to a config.
+        is_flag = isinstance(value, bool) and kind != "bool"
+        if is_flag or not isinstance(value, accepted):
+            return f"{key} takes {name}, got {value!r}"
+    return ""
+
+
+@dataclass(frozen=True)
+class SourceConfig:
+    # The camera: one camera entry in the camera_viz example's format, handed
+    # to camera_viz as it is. Its Camera Streaming guide documents the keys.
+    camera: Optional[dict] = None
+    # Stereo calibration YAML, for a camera that stores none, such as a
+    # recording. A camera that stores its own does not use it.
+    calibration: str = ""
+    # cv2.stereoRectify free scaling, for images this example rectifies; the
+    # result is cropped to the rectangle valid in both eyes. 0 zooms in
+    # until valid pixels fill the frame: the sensor's resolution, less of
+    # the view at the edges. 1 zooms out until every source pixel is
+    # inside: all of the valid view in fewer pixels, far fewer with a wide
+    # lens. -1 uses the rectification stored in the calibration file.
+    rectify_alpha: float = 0.0
+
+    def __post_init__(self) -> None:
+        if self.rectify_alpha != -1.0 and not 0.0 <= self.rectify_alpha <= 1.0:
+            raise ConfigError(
+                "source.rectify_alpha must be -1 (use the stored rectification) "
+                f"or in [0, 1], got {self.rectify_alpha}"
+            )
+
+
+@dataclass(frozen=True)
+class PipelineRunConfig:
+    stats_interval_s: Optional[float] = None
+    max_runtime_s: Optional[float] = None
+    stop_timeout_s: float = 5.0
+
+    def __post_init__(self) -> None:
+        if self.stats_interval_s is not None and not self.stats_interval_s > 0:
+            raise ConfigError(
+                "pipeline.stats_interval_s must be above 0; leave it out for "
+                "no statistics"
+            )
+        if self.max_runtime_s is not None and not self.max_runtime_s >= 0:
+            raise ConfigError("pipeline.max_runtime_s must be 0 or above")
+        if not (math.isfinite(self.stop_timeout_s) and self.stop_timeout_s > 0):
+            raise ConfigError("pipeline.stop_timeout_s must be a time above 0")
+
+
+_SECTIONS = {
+    "source": SourceConfig,
+    "pipeline": PipelineRunConfig,
+}
+
+# Source keys that name a file, resolved against the config's directory.
+_SOURCE_PATHS = ("calibration",)
+
+
+@dataclass(frozen=True)
+class AppConfig:
+    source: SourceConfig = field(default_factory=SourceConfig)
+    pipeline: PipelineRunConfig = field(default_factory=PipelineRunConfig)
+
+    @staticmethod
+    def load(path: str | Path) -> "AppConfig":
+        path = Path(path)
+        try:
+            raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            raise ConfigError(f"config not found: {path}") from None
+        except yaml.YAMLError as exc:
+            raise ConfigError(f"{path}: invalid YAML: {exc}") from exc
+        if raw is None:
+            raw = {}
+        if not isinstance(raw, dict):
+            raise ConfigError(f"{path}: top level must be a mapping")
+        unknown = set(raw) - set(_SECTIONS)
+        if unknown:
+            raise ConfigError(
+                f"{path}: unknown top-level key(s) {sorted(unknown, key=str)}; "
+                f"known: {sorted(_SECTIONS)}"
+            )
+        cfg = AppConfig(
+            **{
+                name: _from_mapping(cls, raw.get(name), name)
+                for name, cls in _SECTIONS.items()
+            }
+        )
+        base = path.resolve().parent
+        resolved = {
+            key: str(_resolve(base, getattr(cfg.source, key)))
+            for key in _SOURCE_PATHS
+            if getattr(cfg.source, key)
+        }
+        if cfg.source.camera is not None:
+            # Imported late: the sources import this module.
+            from ..sources.stereo_camera import resolve_camera
+
+            resolved["camera"] = resolve_camera(cfg.source.camera, base)
+        cfg = replace(cfg, source=replace(cfg.source, **resolved))
+        context = str(path)
+        validate_cross_section(cfg, context)
+        return cfg
+
+    def describe(self) -> str:
+        """The resolved config, as --check prints it."""
+        lines = ["resolved config:"]
+        for section_name in (f.name for f in fields(self)):
+            section = getattr(self, section_name)
+            lines.append(f"  {section_name}:")
+            for f in fields(section):
+                lines.append(f"    {f.name}: {getattr(section, f.name)}")
+        return "\n".join(lines)
+
+
+def _resolve(base: Path, p: str) -> Path:
+    path = Path(p).expanduser()
+    return path if path.is_absolute() else base / path
+
+
+def _check_recording(camera: dict) -> None:
+    """Raise ConfigError when the camera is a recording whose file is not
+    there, which the camera stage would be the first to find, at its start."""
+    if camera.get("type") != "video":
+        return
+    recording = Path(str(camera["path"]))
+    if not recording.is_file():
+        raise ConfigError(
+            f"source.camera: no recording at {recording}: none ships with this "
+            "example, so name a side-by-side stereo recording of your own in "
+            "the entry's path"
+        )
+
+
+def validate_cross_section(cfg: AppConfig, path) -> None:
+    """Rules that span two sections."""
+    # Here, so an entry camera_viz refuses fails --check and not the first
+    # frame. Imported late: the sources import this module.
+    from ..sources.stereo_camera import check_camera
+
+    try:
+        check_camera(
+            cfg.source.camera, cfg.source.calibration, cfg.source.rectify_alpha
+        )
+        _check_recording(cfg.source.camera)
+    except ConfigError as exc:
+        raise ConfigError(f"{path}: {exc}") from exc

@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+#   python -m isaaccapture_examples.televiz configs/zed.yaml
+
+source:
+  # The camera, as the camera_viz example describes one: its Camera
+  # Streaming guide documents the keys.
+  camera:
+    name: zed
+    type: zed
+    stereo: true
+    width: 1280
+    height: 720
+    fps: 60
+    # The camera keeps the settings of the last application that used it.
+    # These hand exposure, gain and white balance back to it at start.
+    exposure: auto
+    gain: auto
+    white_balance: auto
+
+pipeline:
+  stats_interval_s: 5.0

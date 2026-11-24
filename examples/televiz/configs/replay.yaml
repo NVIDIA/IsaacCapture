@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Replay of a side-by-side stereo recording: no camera needed.
+#
+#   python -m isaaccapture_examples.televiz configs/replay.yaml
+
+source:
+  # The camera, as the camera_viz example describes one: its Camera
+  # Streaming guide documents the keys.
+  camera:
+    name: replay
+    type: video
+    stereo: true          # each frame holds the left and the right eye
+    # No recording is shipped: name your own here, or the config is
+    # refused. It holds both eyes of each capture next to each other, as
+    # captured (unrectified). Two files, one per eye, become one with
+    #   ffmpeg -i left.mp4 -i right.mp4 -filter_complex hstack sbs.mp4
+    path: ../test_data/stereo_sbs.mp4
+    loop: true
+    fps: 30
+  # The recording's stereo calibration. Replace it with your rig's.
+  calibration: calibrations/shw5g_calib.yaml
+  rectify_alpha: 0.0
+
+pipeline:
+  stats_interval_s: 5.0

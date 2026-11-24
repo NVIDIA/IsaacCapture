@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+#   python -m isaaccapture_examples.televiz configs/synthetic.yaml
+
+source:
+  camera:
+    name: synthetic
+    type: synthetic
+    stereo: true
+    scene: room
+    width: 1280
+    height: 720
+    fps: 60
+
+pipeline:
+  stats_interval_s: 5.0
