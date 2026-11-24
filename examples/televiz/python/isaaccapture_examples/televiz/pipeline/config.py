@@ -145,6 +145,50 @@ class CorrectionsConfig:
 
 
 @dataclass(frozen=True)
+class ViewpointConfig:
+    # Recenter and lazy-lock both move the one transform between the
+    # tracker's map and the headset's world (render/viewpoint.py).
+    #
+    # Recenter onto the first tracked pose, so the view starts in front of
+    # the operator.
+    recenter_on_first_pose: bool = True
+    # Lazy-lock: re-anchor the view after the head has drifted past either
+    # threshold for lazy_delay_s. The lazy_toggle action switches it.
+    lazy_enabled: bool = False
+    lazy_angle_deg: float = 1.0
+    lazy_translation_m: float = 0.10  # <= 0 ignores translation
+    lazy_delay_s: float = 0.3
+    lazy_transition_s: float = 0.1  # <= 0 snaps
+    # Recenter when the headset's own origin jumps, which is what a
+    # recenter on the client looks like from here.
+    auto_relatch: bool = True
+    # Recenter when the head stays farther than this from the anchor. 0 off.
+    auto_recenter_threshold_m: float = 0.0
+    # gravity: a recenter changes heading and position only, so it can
+    # never tilt the world. It assumes the map's vertical is true, which
+    # corrections.gravity_align_s provides. 6dof: match the full head and
+    # camera attitudes; any disagreement between them tilts the world.
+    latch: str = "gravity"
+    # The eye placed at the camera's optical centre: left|right|midpoint.
+    anchor_eye: str = "left"
+
+    def __post_init__(self) -> None:
+        if self.lazy_delay_s < 0 or self.lazy_angle_deg < 0:
+            raise ConfigError("viewpoint.lazy_delay_s/lazy_angle_deg must be >= 0")
+        if self.auto_recenter_threshold_m < 0:
+            raise ConfigError("viewpoint.auto_recenter_threshold_m must be >= 0")
+        if self.latch not in ("gravity", "6dof"):
+            raise ConfigError(
+                f"viewpoint.latch must be gravity|6dof, got {self.latch!r}"
+            )
+        if self.anchor_eye not in ("left", "right", "midpoint"):
+            raise ConfigError(
+                f"viewpoint.anchor_eye must be left|right|midpoint, got "
+                f"{self.anchor_eye!r}"
+            )
+
+
+@dataclass(frozen=True)
 class PipelineRunConfig:
     stats_interval_s: Optional[float] = None
     max_runtime_s: Optional[float] = None
@@ -166,6 +210,7 @@ _SECTIONS = {
     "source": SourceConfig,
     "pose": PoseConfig,
     "corrections": CorrectionsConfig,
+    "viewpoint": ViewpointConfig,
     "pipeline": PipelineRunConfig,
 }
 
@@ -178,6 +223,7 @@ class AppConfig:
     source: SourceConfig = field(default_factory=SourceConfig)
     pose: PoseConfig = field(default_factory=PoseConfig)
     corrections: CorrectionsConfig = field(default_factory=CorrectionsConfig)
+    viewpoint: ViewpointConfig = field(default_factory=ViewpointConfig)
     pipeline: PipelineRunConfig = field(default_factory=PipelineRunConfig)
 
     @staticmethod

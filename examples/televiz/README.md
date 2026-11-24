@@ -185,6 +185,7 @@ A config has these sections; `pipeline/config.py` documents every key.
 | `source` | The camera, its calibration file and the rectification. |
 | `pose` | The tracker: odometry only (`vo`) or with loop closure (`slam`). |
 | `corrections` | What is done to the tracked pose before it is used. Today: aligning the world's vertical with gravity from the camera's IMU. |
+| `viewpoint` | Recenter and lazy-lock behaviour. |
 | `pipeline` | The statistics interval, a run-time limit and the stop budget. |
 
 A relative path in a config is resolved against the config file's directory.
