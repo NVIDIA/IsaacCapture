@@ -38,9 +38,7 @@ def test_curl_is_relative_to_wrist():
     joints[probe.WRIST_SLOT, :3, 3] = [0.5, 0.0, 0.0]
     curl, n_set = probe.fingertips_curl(joints)
     assert n_set == 25
-    assert curl == pytest.approx(
-        float(np.linalg.norm(TIP - np.array([0.5, 0.0, 0.0])))
-    )
+    assert curl == pytest.approx(float(np.linalg.norm(TIP - np.array([0.5, 0.0, 0.0]))))
 
 
 def test_unfilled_index_tip_has_no_curl():

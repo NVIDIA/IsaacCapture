@@ -206,9 +206,7 @@ def test_flat_curl_is_not_estimated(tmp_path: Path) -> None:
 def test_unusable_input_exits_2_without_traceback(
     tmp_path: Path, curl_fn, seconds: float, side: str
 ) -> None:
-    bridge_csv, probe_csv = write_case(
-        tmp_path, 110, 2, 25, curl_fn, seconds=seconds
-    )
+    bridge_csv, probe_csv = write_case(tmp_path, 110, 2, 25, curl_fn, seconds=seconds)
     rc, out, err = run_cli(bridge_csv, probe_csv, side)
     assert rc == 2
     assert out == ""

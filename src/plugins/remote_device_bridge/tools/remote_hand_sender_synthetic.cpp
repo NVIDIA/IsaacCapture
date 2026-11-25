@@ -105,7 +105,7 @@ Options parse_args(int argc, char** argv)
         const std::string arg = argv[i];
         if (auto value = flag_value(arg, "--remote"))
         {
-            options.remote = remote_plugin_session::parse_bridge_remote(*value);
+            options.remote = remote_plugin_session::parse_remote(*value, remote_plugin_session::kDefaultBridgePort);
         }
         else if (auto value = flag_value(arg, "--rate-hz"))
         {
