@@ -1000,6 +1000,68 @@ TEST_CASE("Startup failures end the run with the failing component", "[unit][pos
     CHECK(provider->wait_timeout() == 0ms);
 }
 
+TEST_CASE("Without an input, the first update creates one from the camera source through the factory",
+          "[unit][pose_provider]")
+{
+    auto script = std::make_shared<Script>();
+    auto camera = std::make_shared<FakeCameraSource>();
+    ProviderConfig config;
+    config.camera_source = "head:left=head/a,right=head/b";
+    std::vector<std::string> requested;
+    std::optional<PoseProvider> provider;
+
+    SECTION("the input it creates is used from then on")
+    {
+        provider.emplace(config, fake_engine(script), nullptr, nullptr,
+                         [&](const std::string& source)
+                         {
+                             requested.push_back(source);
+                             return std::make_unique<FakeCameraInput>(camera);
+                         });
+        provider->update();
+        provider->update();
+        CHECK(provider->status().state == ProviderState::Preparing);
+        camera->push(fake_stereo_description());
+        provider->update();
+        CHECK(provider->status().state == ProviderState::Ready);
+        provider->abort();
+        CHECK(camera->input_destroyed());
+    }
+    SECTION("a factory that throws fails the run")
+    {
+        auto output = fake_output(script, camera);
+        config.output_collection = kPoseCollection;
+        config.plugin_root_id = "pose_root";
+        provider.emplace(config, fake_engine(script), nullptr, open_on(output),
+                         [&](const std::string& source) -> std::unique_ptr<ICameraInput>
+                         {
+                             requested.push_back(source);
+                             throw std::invalid_argument("bad source");
+                         });
+        provider->update();
+        CHECK(provider->status().failed_component == ProviderComponent::CameraInput);
+        CHECK(provider->status().failure_reason == "the camera input could not be created: bad source");
+        REQUIRE_FALSE(output->statuses.empty());
+        check_status(output->statuses.back(), core::PluginDeviceState_FAILED, core::PluginDeviceReason_DEVICE_ERROR,
+                     "CameraInput: the camera input could not be created: bad source");
+    }
+    SECTION("a factory that returns no input fails the run")
+    {
+        provider.emplace(config, fake_engine(script), nullptr, nullptr,
+                         [&](const std::string& source) -> std::unique_ptr<ICameraInput>
+                         {
+                             requested.push_back(source);
+                             return nullptr;
+                         });
+        provider->update();
+        CHECK(provider->status().failed_component == ProviderComponent::CameraInput);
+        CHECK(provider->status().failure_reason == "the camera input factory returned no input");
+    }
+
+    CHECK(provider->status().state == ProviderState::Finished);
+    CHECK(requested == std::vector<std::string>{ config.camera_source });
+}
+
 TEST_CASE("The setup is resolved from the camera's description", "[unit][pose_provider]")
 {
     auto script = std::make_shared<Script>();

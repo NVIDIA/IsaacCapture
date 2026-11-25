@@ -10,6 +10,7 @@ include(${CMAKE_SOURCE_DIR}/cmake/PoseEngine.cmake)
 
 add_subdirectory(engine_api)
 add_subdirectory(camera_input)
+add_subdirectory(camera_reader)
 add_subdirectory(undistort)
 add_subdirectory(engines/stub)
 

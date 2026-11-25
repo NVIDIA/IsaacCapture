@@ -18,10 +18,11 @@ stream through an interchangeable pose estimation engine.
 | --- | --- | --- |
 | `engine_api/` | `pose_provider::pose_engine_api` | Header-only engine interface: `IPoseEngine`, its records and `ResolvedPoseSetup`; standard library only |
 | `camera_input/` | `pose_provider::pose_camera_input` | Header-only camera input interface: `ICameraInput`, its events and `StereoFrame`, for one stereo camera source read without blocking |
+| `camera_reader/` | `pose_provider::pose_camera_reader` | The camera input over the camera interface's `CameraReader`: one camera group's left and right streams, in host memory |
 | `undistort/` | `pose_provider::pose_undistort` | Undistortion of one camera image to a distortion-free pinhole of the same size and optical frame: the widest valid output calibration, its map and bilinear `Gray8` resampling |
 | `engines/stub/` | `pose_provider::pose_engine_stub` | Adapter of the full contract with no engine library behind it |
 | `core/` | `pose_provider::pose_provider_core` | `PoseProvider`: one run's lifecycle, camera input, setup resolution, input preparation, pose output, run log, status and failure handling around one engine adapter; links no adapter |
-| `app/` | `pose_provider_plugin` | The plugin executable; links the adapter that `POSE_ENGINE_TARGET` names. Its manifest is [`plugin.yaml`](plugin.yaml) |
+| `app/` | `pose_provider_plugin` | The plugin executable; links the adapter that `POSE_ENGINE_TARGET` names and the `CameraReader` camera input. Its manifest is [`plugin.yaml`](plugin.yaml) |
 
 ## Build
 
@@ -38,13 +39,14 @@ To use an engine adapter instead of the stub, also pass
 
 `POSE_ENGINE_TARGET` names the adapter that `pose_provider_plugin` links: the one enabled
 adapter, or the stub. `pose_provider_tests` checks the stub against the engine contract, a
-scripted camera input against the camera input contract and the undistortion on synthetic
-lenses, and runs `PoseProvider` on a scripted camera input with the stub and with a scripted
-engine, with an output that records what it would publish and a run log it reads back; the
-`pose_engine_*` tests check adapter registration. The build places `pose_provider_plugin`
-beside a copy of `plugin.yaml` in `build/src/plugins/pose_provider/`, so `build/src/plugins`
-works as a `PluginManager` search path. No target here has install rules, and a pip build
-with `BUILD_PLUGIN_POSE_PROVIDER` on stops at configuration.
+scripted camera input and the `CameraReader` input against the camera input contract, the
+latter against a `Publisher` and an `Endpoint` in the test process, and the undistortion on
+synthetic lenses, and runs `PoseProvider` on a scripted camera input with the stub and with
+a scripted engine, with an output that records what it would publish and a run log it reads
+back; the `pose_engine_*` tests check adapter registration. The build places
+`pose_provider_plugin` beside a copy of `plugin.yaml` in `build/src/plugins/pose_provider/`,
+so `build/src/plugins` works as a `PluginManager` search path. No target here has install
+rules, and a pip build with `BUILD_PLUGIN_POSE_PROVIDER` on stops at configuration.
 
 ## Run
 
@@ -54,6 +56,7 @@ as soon as the engine is ready; an application cannot start it separately.
 
 | Option | Meaning |
 | --- | --- |
+| `--camera-source=<source>` | Required. The camera group to read and its left and right streams. See [Camera input](#camera-input) |
 | `--output-collection=<id>` | Required. The `se3_tracker` collection that receives the poses, 1 to 255 bytes; use a new one for each run. See [Output](#output) |
 | `--episode-dir=<dir>` | An existing directory, as an absolute path, in which the run creates its run log; use a new one for each run. See [Run log](#run-log) |
 | `--startup-timeout=<seconds>` | Time allowed from launch for the camera input to become ready and the run to start; engine initialization is not interrupted, but a camera source description or initialization that completes after it fails the run |
@@ -69,12 +72,50 @@ After its SIGINT, `PluginManager` waits `shutdown_timeout_seconds` from
 [`plugin.yaml`](plugin.yaml) and then sends SIGKILL. Keep that value above the longest
 finish: `--drain-timeout` plus the engine's stop time, the camera input's release, the
 output's close and the run log's close, plus the rest of engine initialization and start if
-a stop can arrive while the engine initializes. When `PluginManager` stops the plugin
-itself, it reports the plugin as stopped and drops its exit status; the plugin's last log
-line still gives the outcome.
+a stop can arrive while the engine initializes. The camera input's release takes under a
+millisecond once it is subscribed. Before that, it waits for the camera interface call in
+progress: up to 2 s for a camera plugin that took the connection and has not answered, or,
+with none named, 0.5 s for each camera plugin of this user that does not answer, if that is
+longer. When `PluginManager` stops the plugin itself, it reports the plugin as stopped and
+drops its exit status; the plugin's last log line still gives the outcome.
 
-The plugin executable creates no camera input, so it waits in Preparing until it is stopped
-or the startup timeout fails it.
+## Camera input
+
+The plugin reads one stereo pair from a camera plugin through the camera interface's
+`CameraReader` ([`src/core/camera`](../../core/camera/README.md)); it does not open the
+camera itself. `--camera-source` selects the pair:
+
+```text
+--camera-source=GROUP[:OPTION,...]
+```
+
+`GROUP` is the camera group. `left=STREAM` and `right=STREAM` name its streams that are the
+left and right eyes, by default `GROUP/left` and `GROUP/right`. `instance=NAME` names the
+camera plugin by its instance name and `endpoint=PATH` by its socket path; without either,
+the plugin asks every camera plugin of this user. The options come in any order. No value
+contains `,`, and the group contains no `:`.
+
+- **Start order:** either plugin may start first. Pose Provider keeps trying to subscribe
+  within `--startup-timeout` and logs what it waits for. A named camera plugin that does not
+  publish the group or its streams, and a group that two camera plugins publish, fail the run
+  at once. With no camera plugin named, a group that none publishes is waited for until the
+  startup timeout, and the log names what is published.
+- **Stop order:** stop Pose Provider first. Before a finish request, a camera plugin that
+  stops, a camera restart, or, after the first frame set, no frame set for ten frame periods
+  of the left stream, within 1 s to 60 s, fails the run with `CameraInput`. A camera plugin
+  that stops cleanly looks the same as one that crashed.
+- **Frame numbers:** a frame's number is its left image's capture number, one more for each
+  capture: the camera SDK's where it counts that way, otherwise the camera plugin's own count.
+  Captures missing between two frames are reported as lost before the later one, whether the
+  camera plugin dropped them before publishing or Pose Provider skipped them.
+- **Times:** both eyes' common-clock time is the frame set's capture time; each eye's
+  device-clock time is its image's camera SDK timestamp. The camera interface leaves the
+  moment of the exposure that the capture time marks, and the clock of the timestamp, to each
+  camera plugin's README.
+- **Not supported:** formats other than `GRAY8` and `RGBA8`, more than one camera, and IMU
+  input; streams in GPU memory are not supported yet. The camera interface does not carry a
+  stream's shutter, timed event, lens or pose in the rig. Setup needs the lens and pose, so
+  a run on any camera plugin fails with `Setup` until the camera interface carries them.
 
 The built-in camera profile takes `Gray8` global-shutter stereo. A stream that states a
 rolling shutter, or states no shutter or no timed event, fails the run with `Setup`; a

@@ -1,0 +1,610 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+// The CameraReader camera input against a Publisher with host pools behind an Endpoint on a socket of the test's own.
+
+#include "fake_camera_input.hpp"
+
+#include <camera/endpoint.hpp>
+#include <camera/endpoint_path.hpp>
+#include <camera/host_pool.hpp>
+#include <camera/message_socket.hpp>
+#include <camera/publisher.hpp>
+#include <camera/types.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+#include <pose_camera_input/camera_input.hpp>
+#include <pose_camera_reader/camera_reader_input.hpp>
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <poll.h>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <system_error>
+#include <thread>
+#include <utility>
+#include <variant>
+
+using namespace pose_provider;
+using namespace std::chrono_literals;
+using Catch::Matchers::ContainsSubstring;
+using pose_provider::testing::readable;
+
+namespace
+{
+
+namespace camera = core::camera;
+
+constexpr uint32_t kWidth = 8;
+constexpr uint32_t kHeight = 4;
+constexpr uint32_t kOffset = 16; // Bytes before the plane in each slot.
+constexpr uint32_t kStride = 32; // Padded rows, wide enough for BGRA8.
+constexpr uint64_t kSlotBytes = kOffset + kStride * kHeight;
+constexpr uint32_t kSlots = 4;
+constexpr auto kWait = 5s;
+
+class TemporaryDirectory
+{
+public:
+    TemporaryDirectory()
+    {
+        std::string pattern = (std::filesystem::temp_directory_path() / "pose_camera_XXXXXX").string();
+        REQUIRE(::mkdtemp(pattern.data()) != nullptr);
+        path_ = pattern;
+    }
+
+    ~TemporaryDirectory()
+    {
+        std::error_code ignored;
+        std::filesystem::remove_all(path_, ignored);
+    }
+
+    TemporaryDirectory(const TemporaryDirectory&) = delete;
+    TemporaryDirectory& operator=(const TemporaryDirectory&) = delete;
+
+    const std::filesystem::path& path() const
+    {
+        return path_;
+    }
+
+    std::string socket_path() const
+    {
+        return (path_ / "camera.sock").string();
+    }
+
+private:
+    std::filesystem::path path_;
+};
+
+// This user's endpoint directory for one test, as the camera library's own tests make it: XDG_RUNTIME_DIR points at a
+// temporary directory, and what the variable held is put back afterwards.
+class EndpointDirectory
+{
+public:
+    EndpointDirectory()
+    {
+        if (const char* previous = std::getenv("XDG_RUNTIME_DIR"))
+        {
+            previous_ = previous;
+        }
+        ::setenv("XDG_RUNTIME_DIR", runtime_.path().c_str(), 1);
+        camera::prepare_endpoint_directory(camera::default_endpoint_path("test"));
+    }
+
+    ~EndpointDirectory()
+    {
+        if (previous_)
+        {
+            ::setenv("XDG_RUNTIME_DIR", previous_->c_str(), 1);
+        }
+        else
+        {
+            ::unsetenv("XDG_RUNTIME_DIR");
+        }
+    }
+
+    EndpointDirectory(const EndpointDirectory&) = delete;
+    EndpointDirectory& operator=(const EndpointDirectory&) = delete;
+
+private:
+    TemporaryDirectory runtime_;
+    std::optional<std::string> previous_;
+};
+
+// Streams GROUP/cam0 and GROUP/cam1 at 60 Hz, each plane kOffset bytes into its slot with padded rows.
+camera::GroupDescription stereo_group(const std::string& id, camera::PixelFormat format = camera::PixelFormat::GRAY8)
+{
+    camera::GroupDescription group;
+    group.id = id;
+    group.session_id = 42;
+    for (const char* name : { "cam0", "cam1" })
+    {
+        camera::StreamDescription stream;
+        stream.id = id + "/" + name;
+        stream.pixel_format = format;
+        stream.width = kWidth;
+        stream.height = kHeight;
+        stream.plane_count = 1;
+        stream.planes[0] = { kOffset, kStride };
+        stream.slot_bytes = kSlotBytes;
+        stream.slot_count = kSlots;
+        stream.frame_rate = 60.0;
+        group.streams.push_back(stream);
+    }
+    return group;
+}
+
+// Stands in for a camera plugin: one group in host memory behind an endpoint on the given path.
+struct Plugin
+{
+    explicit Plugin(const std::string& path, const camera::GroupDescription& description = stereo_group("head"))
+        : group(publisher.add_group(description)), endpoint(publisher, path)
+    {
+        endpoint.set_group_memory(group, { first.descriptor(), second.descriptor() });
+        endpoint.start();
+    }
+
+    // One frame set: 0xee before each plane, then 0x10 in the first stream's pixels and 0x60 in the second's. The
+    // second stream's capture number is `capture`, which moves on by one, and the first's 1000 more. Returns the
+    // second's; skipping `capture` ahead drops captures before publication.
+    uint64_t publish(int64_t capture_ns = 0, std::array<int64_t, 2> device_ns = { 0, 0 })
+    {
+        std::array<camera::ImageInfo, 2> images{};
+        const std::array<camera::HostPool*, 2> pools{ &first, &second };
+        for (std::size_t i = 0; i < pools.size(); ++i)
+        {
+            const std::optional<uint32_t> slot = publisher.acquire_slot(group, i);
+            REQUIRE(slot.has_value());
+            const std::span<std::byte> bytes = pools[i]->slot(*slot);
+            std::fill(bytes.begin(), bytes.begin() + kOffset, std::byte{ 0xee });
+            std::fill(bytes.begin() + kOffset, bytes.end(), static_cast<std::byte>(i == 0 ? 0x10 : 0x60));
+            images[i].slot = *slot;
+            images[i].device_frame_id = capture + (i == 0 ? 1000 : 0);
+            images[i].device_time_ns = device_ns[i];
+        }
+        publisher.publish(group, images, camera::FrameTimeline{ capture_ns });
+        return capture++;
+    }
+
+    // Whether the endpoint's thread comes to count this many readers within kWait.
+    bool readers_become(std::size_t count) const
+    {
+        const auto deadline = std::chrono::steady_clock::now() + kWait;
+        while (endpoint.reader_count() != count && std::chrono::steady_clock::now() < deadline)
+        {
+            std::this_thread::yield();
+        }
+        return endpoint.reader_count() == count;
+    }
+
+    uint64_t capture = 100; // Far from the frame sets' sequences, which count from 1.
+    camera::Publisher publisher;
+    camera::GroupId group;
+    camera::HostPool first{ kSlots, kSlotBytes, "pose_camera_0" };
+    camera::HostPool second{ kSlots, kSlotBytes, "pose_camera_1" };
+    camera::Endpoint endpoint;
+};
+
+// Group "head" from the plugin at @p path, its second stream as the left eye: roles never follow stream order.
+std::string named_source(const std::string& path)
+{
+    return "head:left=head/cam1,right=head/cam0,endpoint=" + path;
+}
+
+// Waits for the input's descriptor before every poll(). An event that does not make it readable, and a descriptor that
+// stays readable without one, fail at kWait.
+CameraEvent next_event(ICameraInput& input)
+{
+    const auto deadline = std::chrono::steady_clock::now() + kWait;
+    for (;;)
+    {
+        const auto left = std::chrono::ceil<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
+        REQUIRE(left.count() > 0);
+        pollfd entry{ input.wait_fd(), POLLIN, 0 };
+        REQUIRE(::poll(&entry, 1, static_cast<int>(left.count())) == 1);
+        CameraEvent event;
+        if (input.poll(event))
+        {
+            return event;
+        }
+    }
+}
+
+template <typename Event>
+Event expect(ICameraInput& input)
+{
+    CameraEvent event = next_event(input);
+    REQUIRE(std::holds_alternative<Event>(event));
+    return std::get<Event>(std::move(event));
+}
+
+std::string failure(ICameraInput& input)
+{
+    return expect<InputFailed>(input).reason;
+}
+
+// Nothing to take, and nothing wakes the descriptor.
+void idle(ICameraInput& input)
+{
+    CameraEvent event;
+    CHECK_FALSE(input.poll(event));
+    CHECK_FALSE(readable(input.wait_fd()));
+}
+
+// Takes one connection and closes it unanswered, as a plugin that goes away while it is asked.
+void turn_away(camera::MessageListener& listener)
+{
+    REQUIRE(listener.accept(kWait).has_value());
+}
+
+} // namespace
+
+TEST_CASE("parse_camera_source reads a group, its two streams or their defaults, and the plugin, and nothing else",
+          "[unit][pose_provider]")
+{
+    const CameraSource plain = parse_camera_source("head:left=head/a,right=head/b");
+    CHECK(plain.group == "head");
+    CHECK(plain.left_stream == "head/a");
+    CHECK(plain.right_stream == "head/b");
+    CHECK(plain.instance.empty());
+    CHECK(plain.endpoint.empty());
+
+    const CameraSource reordered = parse_camera_source("head:instance=stereo_1,right=b,left=a");
+    CHECK(reordered.left_stream == "a");
+    CHECK(reordered.right_stream == "b");
+    CHECK(reordered.instance == "stereo_1");
+    CHECK(parse_camera_source("head:left=a,right=b,endpoint=/run/cam:1.sock").endpoint == "/run/cam:1.sock");
+
+    const CameraSource defaults = parse_camera_source("head");
+    CHECK(defaults.left_stream == "head/left");
+    CHECK(defaults.right_stream == "head/right");
+    const CameraSource one_default = parse_camera_source("head:instance=stereo_1,right=b");
+    CHECK(one_default.left_stream == "head/left");
+    CHECK(one_default.right_stream == "b");
+
+    for (const char* text :
+         { "", ":left=a,right=b", "head:", "head:left=head/right", "head:left=a,right=a", "head:left=a,right=b,side=c",
+           "head:left=a,left=b,right=c", "head:left=,right=b", "head:left=a,right=b,",
+           "head:left=a,right=b,instance=x,endpoint=/x.sock", "head:left=a,right=b,instance=a/b" })
+    {
+        INFO(text);
+        CHECK_THROWS_AS(parse_camera_source(text), std::invalid_argument);
+    }
+}
+
+TEST_CASE("The input keeps trying until its camera plugin is there, then describes the configured pair first",
+          "[unit][pose_provider]")
+{
+    TemporaryDirectory directory;
+    const std::string path = directory.socket_path();
+    std::optional<camera::MessageListener> listener(std::in_place, path);
+    listener->listen();
+    const std::unique_ptr<ICameraInput> input = make_camera_reader_input(named_source(path));
+    // The plugin starts only after the first attempt was taken, so that attempt cannot succeed.
+    turn_away(*listener);
+    listener.reset();
+    // The left eye's rate is not known.
+    camera::GroupDescription group = stereo_group("head");
+    group.streams[1].frame_rate = 0.0;
+    Plugin plugin(path, group);
+
+    const SourceDescription description = expect<SourceDescription>(*input);
+    CHECK(description.backend.empty());
+    CHECK(description.device_id.empty());
+    CHECK(description.session_id == "42");
+    CHECK(description.left.stream_id == "head/cam1");
+    CHECK(description.right.stream_id == "head/cam0");
+    for (const StreamDescription* stream : { &description.left, &description.right })
+    {
+        CHECK(stream->width == kWidth);
+        CHECK(stream->height == kHeight);
+        CHECK(stream->format == PixelFormat::Gray8);
+        CHECK(stream->shutter == Shutter::Unknown);
+        CHECK(stream->timed_event == TimedEvent::Unknown);
+        CHECK_FALSE(stream->intrinsics.has_value());
+        CHECK_FALSE(stream->T_rig_camera.has_value());
+    }
+    CHECK_FALSE(description.left.rate_hz.has_value());
+    CHECK(description.right.rate_hz == 60.0);
+    idle(*input);
+}
+
+TEST_CASE("A named camera plugin without the configured pair fails the input with the reason", "[unit][pose_provider]")
+{
+    TemporaryDirectory directory;
+    const std::string path = directory.socket_path();
+    std::optional<EndpointDirectory> endpoints;
+    std::optional<Plugin> plugin;
+    std::unique_ptr<ICameraInput> input;
+    std::string reason;
+
+    SECTION("the group is not published")
+    {
+        plugin.emplace(path, stereo_group("tail"));
+        input = make_camera_reader_input(named_source(path));
+        reason = "no camera plugin publishes camera group 'head'; published: 'tail' on '" + path + "'";
+    }
+    SECTION("the plugin named by its instance does not publish the group")
+    {
+        endpoints.emplace();
+        plugin.emplace(camera::default_endpoint_path("cams"), stereo_group("tail"));
+        input = make_camera_reader_input("head:left=head/cam1,right=head/cam0,instance=cams");
+        reason = "no camera plugin publishes camera group 'head'; published: 'tail' on '" +
+                 camera::default_endpoint_path("cams") + "'";
+    }
+    SECTION("the plugin refuses the subscription")
+    {
+        camera::GroupDescription small = stereo_group("head");
+        for (camera::StreamDescription& stream : small.streams)
+        {
+            stream.slot_count = 2;
+        }
+        plugin.emplace(path, small);
+        input = make_camera_reader_input(named_source(path));
+        reason = "camera group 'head' on '" + path +
+                 "': subscription does not fit the pool of camera group 'head': it needs 3 slots (1 ring history, 1 for "
+                 "reader windows, 1 for the backend) and the pool has 2";
+    }
+    SECTION("a stream is missing")
+    {
+        plugin.emplace(path);
+        input = make_camera_reader_input("head:endpoint=" + path);
+        reason =
+            "camera group 'head' on '" + path + "' has no stream 'head/left'; its streams are 'head/cam0', 'head/cam1'";
+    }
+    SECTION("a stream's format has no exact form")
+    {
+        plugin.emplace(path, stereo_group("head", camera::PixelFormat::BGRA8));
+        input = make_camera_reader_input(named_source(path));
+        reason = "camera group 'head' on '" + path + "' has stream 'head/cam1' in BGRA8, which has no exact form here";
+    }
+
+    CHECK(failure(*input) == reason);
+    idle(*input);
+}
+
+TEST_CASE("A frame has its left image's capture number, the capture time on both eyes and each image's device time",
+          "[unit][pose_provider]")
+{
+    TemporaryDirectory directory;
+    Plugin plugin(directory.socket_path());
+    const std::unique_ptr<ICameraInput> input = make_camera_reader_input(named_source(directory.socket_path()));
+    expect<SourceDescription>(*input);
+
+    // Device times in stream order; the left eye is the second stream.
+    const uint64_t first = plugin.publish(0, { 7, camera::TIME_UNKNOWN });
+    {
+        const StereoFrame frame = expect<StereoFrame>(*input);
+        CHECK(frame.sequence() == first);
+        for (const StreamImage* image : { &frame.left(), &frame.right() })
+        {
+            CHECK(image->layout.width == kWidth);
+            CHECK(image->layout.height == kHeight);
+            CHECK(image->layout.format == PixelFormat::Gray8);
+            CHECK(image->layout.stride_bytes == kStride);
+            CHECK(image->size_bytes == kSlotBytes - kOffset);
+            CHECK(image->data[-1] == std::byte{ 0xee });
+            CHECK(image->local_common_clock_ns == 0);
+        }
+        CHECK(frame.left().data[0] == std::byte{ 0x60 });
+        CHECK(frame.right().data[0] == std::byte{ 0x10 });
+        CHECK_FALSE(frame.left().raw_device_clock_ns.has_value());
+        CHECK(frame.right().raw_device_clock_ns == 7);
+    }
+
+    plugin.publish(camera::TIME_UNKNOWN, { 5, 6 });
+    const StereoFrame frame = expect<StereoFrame>(*input);
+    CHECK(frame.sequence() == first + 1);
+    CHECK_FALSE(frame.left().local_common_clock_ns.has_value());
+    CHECK_FALSE(frame.right().local_common_clock_ns.has_value());
+    CHECK(frame.left().raw_device_clock_ns == 6);
+    CHECK(frame.right().raw_device_clock_ns == 5);
+}
+
+TEST_CASE("While a frame is held no more arrive, and a gap in capture numbers is a FrameLoss before the next frame",
+          "[unit][pose_provider]")
+{
+    TemporaryDirectory directory;
+    Plugin plugin(directory.socket_path());
+    // A running camera: the input starts with the newest frame set, and nothing before it is a loss.
+    plugin.publish();
+    const uint64_t first = plugin.publish();
+    const std::unique_ptr<ICameraInput> input = make_camera_reader_input(named_source(directory.socket_path()));
+    expect<SourceDescription>(*input);
+
+    std::optional<StereoFrame> held(expect<StereoFrame>(*input));
+    CHECK(held->sequence() == first);
+    // Both before the release, so the plugin keeps only the newest for this input; two captures between them are
+    // dropped before publication. One gap counts all three.
+    plugin.publish();
+    plugin.capture += 2;
+    const uint64_t last = plugin.publish();
+    idle(*input);
+
+    held.reset();
+    CHECK(readable(input->wait_fd()));
+    const FrameLoss loss = expect<FrameLoss>(*input);
+    CHECK(loss.first_sequence == first + 1);
+    CHECK(loss.count == 3);
+    CHECK(expect<StereoFrame>(*input).sequence() == last);
+
+    // A capture dropped before publication alone, while the frame sets' sequences stay consecutive.
+    ++plugin.capture;
+    const uint64_t next = plugin.publish();
+    const FrameLoss dropped = expect<FrameLoss>(*input);
+    CHECK(dropped.first_sequence == last + 1);
+    CHECK(dropped.count == 1);
+    CHECK(expect<StereoFrame>(*input).sequence() == next);
+
+    // A repeated or a smaller number is no loss; 0 is a number like any other.
+    for (const uint64_t capture : { next, uint64_t{ 0 } })
+    {
+        plugin.capture = capture;
+        plugin.publish();
+        CHECK(expect<StereoFrame>(*input).sequence() == capture);
+    }
+    plugin.capture = 2;
+    plugin.publish();
+    CHECK(expect<FrameLoss>(*input).first_sequence == 1);
+    CHECK(expect<StereoFrame>(*input).sequence() == 2);
+}
+
+TEST_CASE("A camera restart fails the input before any frame after it", "[unit][pose_provider]")
+{
+    TemporaryDirectory directory;
+    Plugin plugin(directory.socket_path());
+    const std::unique_ptr<ICameraInput> input = make_camera_reader_input(named_source(directory.socket_path()));
+    expect<SourceDescription>(*input);
+
+    // A restart before the first frame is the camera the input starts with.
+    plugin.publisher.restart_group(plugin.group);
+    plugin.publish();
+    expect<StereoFrame>(*input);
+
+    plugin.publisher.restart_group(plugin.group);
+    plugin.publish();
+    CHECK(failure(*input) == "camera group 'head' restarted: generation 1, then 2");
+    idle(*input);
+    CHECK(plugin.readers_become(0));
+}
+
+TEST_CASE("A camera plugin that goes away fails the input, also while a frame is held", "[unit][pose_provider]")
+{
+    TemporaryDirectory directory;
+    std::optional<Plugin> plugin(std::in_place, directory.socket_path());
+    const std::unique_ptr<ICameraInput> input = make_camera_reader_input(named_source(directory.socket_path()));
+    expect<SourceDescription>(*input);
+    const std::string closed = "camera group 'head': the camera plugin closed the connection";
+
+    SECTION("without a frame")
+    {
+        plugin.reset();
+        CHECK(failure(*input) == closed);
+    }
+    SECTION("with a frame held")
+    {
+        plugin->publish();
+        std::optional<StereoFrame> held(expect<StereoFrame>(*input));
+        plugin.reset();
+        // The hang-up does not wake a consumer that holds the window, and the frame's memory stays.
+        idle(*input);
+        CHECK(held->left().data[0] == std::byte{ 0x60 });
+        held.reset();
+        CHECK(failure(*input) == closed);
+    }
+    idle(*input);
+}
+
+TEST_CASE("detach() ends the input with a requested InputEnded, and a frame outlives its input", "[unit][pose_provider]")
+{
+    TemporaryDirectory directory;
+    const std::string path = directory.socket_path();
+    std::unique_ptr<ICameraInput> input;
+
+    SECTION("before the camera plugin is there")
+    {
+        input = make_camera_reader_input(named_source(path));
+        input->detach();
+        CHECK(readable(input->wait_fd()));
+        CHECK(expect<InputEnded>(*input).requested);
+        idle(*input);
+    }
+    SECTION("after the subscription is handed over, before it is taken")
+    {
+        Plugin plugin(path);
+        input = make_camera_reader_input(named_source(path));
+        // Only the hand-over makes the descriptor readable before the first poll().
+        pollfd entry{ input->wait_fd(), POLLIN, 0 };
+        REQUIRE(::poll(&entry, 1, static_cast<int>(std::chrono::milliseconds(kWait).count())) == 1);
+        input->detach();
+        CHECK(expect<InputEnded>(*input).requested);
+        idle(*input);
+        CHECK(plugin.readers_become(0));
+    }
+    SECTION("with a frame behind its loss report")
+    {
+        Plugin plugin(path);
+        input = make_camera_reader_input(named_source(path));
+        expect<SourceDescription>(*input);
+        plugin.publish();
+        std::optional<StereoFrame> held(expect<StereoFrame>(*input));
+        plugin.publish();
+        const uint64_t last = plugin.publish();
+        held.reset();
+        expect<FrameLoss>(*input);
+        input->detach();
+        // Held, so that its release cannot be what wakes the descriptor for the end.
+        const StereoFrame pending = expect<StereoFrame>(*input);
+        CHECK(pending.sequence() == last);
+        CHECK(expect<InputEnded>(*input).requested);
+        idle(*input);
+    }
+    SECTION("with a frame held")
+    {
+        Plugin plugin(path);
+        input = make_camera_reader_input(named_source(path));
+        expect<SourceDescription>(*input);
+        plugin.publish();
+        const StereoFrame held = expect<StereoFrame>(*input);
+        input->detach();
+        input->detach();
+        CHECK(expect<InputEnded>(*input).requested);
+        idle(*input);
+        input.reset();
+        CHECK(held.left().data[0] == std::byte{ 0x60 });
+        CHECK(held.right().data[0] == std::byte{ 0x10 });
+    }
+}
+
+TEST_CASE("A source that sends no frame set for its stall limit fails the input, and its descriptor wakes for it",
+          "[unit][pose_provider]")
+{
+    TemporaryDirectory directory;
+    Plugin plugin(directory.socket_path());
+    const std::unique_ptr<ICameraInput> input = make_camera_reader_input(named_source(directory.socket_path()));
+    expect<SourceDescription>(*input);
+    plugin.publish();
+    expect<StereoFrame>(*input);
+    const auto released = std::chrono::steady_clock::now();
+
+    // Ten periods at 60 Hz are under the floor of one second, which therefore applies.
+    CHECK(failure(*input) == "camera group 'head' sent no frame set for 1000 ms");
+    CHECK(std::chrono::steady_clock::now() - released >= 1s);
+    idle(*input);
+}
+
+TEST_CASE("Looking through this user's camera plugins, the input waits for its group and fails if two publish it",
+          "[unit][pose_provider]")
+{
+    const EndpointDirectory endpoints;
+    Plugin tail(camera::default_endpoint_path("tail"), stereo_group("tail"));
+    const std::string source = "head:left=head/cam1,right=head/cam0";
+
+    SECTION("a group that no camera plugin publishes is waited for")
+    {
+        std::optional<camera::MessageListener> listener(std::in_place, camera::default_endpoint_path("away"));
+        listener->listen();
+        const std::unique_ptr<ICameraInput> input = make_camera_reader_input(source);
+        // The first look read the directory before it asked this listener, so it cannot see the plugin started next.
+        turn_away(*listener);
+        listener.reset();
+        Plugin head(camera::default_endpoint_path("head"));
+        CHECK(expect<SourceDescription>(*input).left.stream_id == "head/cam1");
+    }
+    SECTION("a group two camera plugins publish fails the input")
+    {
+        Plugin first(camera::default_endpoint_path("first"));
+        Plugin second(camera::default_endpoint_path("second"));
+        const std::unique_ptr<ICameraInput> input = make_camera_reader_input(source);
+        CHECK_THAT(failure(*input), ContainsSubstring("camera group 'head' is published by more than one camera plugin"));
+    }
+}

@@ -1319,9 +1319,11 @@ bool PoseProvider::call_engine(const char* call, Work&& work)
 PoseProvider::PoseProvider(ProviderConfig config,
                            std::unique_ptr<IPoseEngine> engine,
                            std::unique_ptr<ICameraInput> camera_input,
-                           core::PluginSessionFactory session_factory)
+                           core::PluginSessionFactory session_factory,
+                           CameraInputFactory camera_factory)
     : config_(std::move(config)),
       session_factory_(std::move(session_factory)),
+      camera_factory_(std::move(camera_factory)),
       camera_(std::move(camera_input)),
       engine_(std::move(engine))
 {
@@ -1539,6 +1541,25 @@ void PoseProvider::prepare()
         {
             fail(ProviderComponent::Output,
                  std::string("the plugin session or the device status could not open: ") + e.what());
+            return;
+        }
+    }
+    // After the session, so that the device status covers the wait for the camera. A failure ends the run, so the
+    // factory is called once.
+    if (!camera_ && camera_factory_)
+    {
+        try
+        {
+            camera_ = camera_factory_(config_.camera_source);
+        }
+        catch (const std::exception& e)
+        {
+            fail(ProviderComponent::CameraInput, std::string("the camera input could not be created: ") + e.what());
+            return;
+        }
+        if (!camera_)
+        {
+            fail(ProviderComponent::CameraInput, "the camera input factory returned no input");
             return;
         }
     }
