@@ -24,8 +24,8 @@ namespace core
 namespace
 {
 
-// A send may stall as long as the peer timeout tolerates silence; liveness is decided by the receive side.
-constexpr std::chrono::milliseconds kSendTimeout{ 3000 };
+// A send may stall as long as a started read may; liveness is decided by the receive side.
+constexpr std::chrono::milliseconds kSendTimeout = kMidReadStall;
 constexpr int kSocketBufferBytes = 4 * 1024 * 1024;
 
 std::string errno_string(const char* what)
@@ -141,6 +141,8 @@ void try_listen(int fd, const addrinfo& ai, int backlog)
     {
         throw std::runtime_error(errno_string("listen"));
     }
+    // accept() after poll() must not block when the pending connection was reset in between.
+    set_blocking(fd, false);
 }
 
 //! Runs `attempt` on a fresh socket for each resolved address; the first that does not throw wins. `what` names
@@ -225,7 +227,7 @@ TcpSocket TcpSocket::accept(std::chrono::milliseconds timeout, std::string* peer
     const int fd = ::accept4(m_fd, nullptr, nullptr, SOCK_CLOEXEC);
     if (fd < 0)
     {
-        if (errno == ECONNABORTED || errno == EINTR)
+        if (errno == ECONNABORTED || errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)
         {
             return TcpSocket();
         }
