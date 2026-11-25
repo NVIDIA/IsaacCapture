@@ -9,7 +9,3 @@ endif()
 add_subdirectory(session)
 add_subdirectory(server)
 add_subdirectory(app)
-
-install(FILES plugin.yaml
-    DESTINATION plugins/remote_device_bridge
-)

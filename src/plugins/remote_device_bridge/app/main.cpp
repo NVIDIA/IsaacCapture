@@ -136,10 +136,6 @@ remote_device_bridge::BridgeOptions parse_args(int argc, char** argv)
         {
             options.stats_csv = *value;
         }
-        else if (flag_value(arg, "--plugin-root-id"))
-        {
-            // Injected by the PluginManager; not used by the bridge.
-        }
         else if (arg == "--help" || arg == "-h")
         {
             print_usage();
