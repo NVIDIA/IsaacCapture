@@ -41,12 +41,6 @@ public:
     //! Timeout covers the wait for the first byte; Ok means `frame` holds exactly one complete message.
     virtual ReceiveResult receive(std::vector<uint8_t>& frame, std::chrono::milliseconds timeout) = 0;
     virtual void shutdown() = 0;
-    //! Server side: finishes the transport's own handshake so send() works without waiting for a frame. Ok at once
-    //! when there is none (TCP).
-    virtual ReceiveResult wait_ready(std::chrono::milliseconds /*timeout*/)
-    {
-        return ReceiveResult::Ok;
-    }
 };
 
 } // namespace remote_plugin_session
