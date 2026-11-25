@@ -109,7 +109,6 @@ bool SampleCsv::write(const SampleCsvRow& row) const
     {
         return false;
     }
-    // One write(2) per row, so rows from concurrent clients never interleave.
     return ::write(m_fd, line, static_cast<size_t>(size)) == size;
 }
 

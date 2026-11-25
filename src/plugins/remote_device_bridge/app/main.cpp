@@ -58,8 +58,8 @@ T parse_integer(std::string_view flag, const std::string& value, T min)
     if (used == 0 || used != value.size() || parsed < static_cast<long long>(min) ||
         static_cast<unsigned long long>(parsed) > static_cast<unsigned long long>(std::numeric_limits<T>::max()))
     {
-        throw std::invalid_argument(std::string(flag) + " must be an integer >= " + std::to_string(min) + ", got '" +
-                                    value + "'");
+        throw std::invalid_argument(std::string(flag) + " must be an integer in [" + std::to_string(min) + ", " +
+                                    std::to_string(std::numeric_limits<T>::max()) + "], got '" + value + "'");
     }
     return static_cast<T>(parsed);
 }

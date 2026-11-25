@@ -65,10 +65,10 @@ constexpr std::chrono::nanoseconds kPeerTimeout{ 3'000'000'000 };
 //! After a failed send, how long the reader gets to see the hang-up and apply the client's last frames before the
 //! session ends anyway (a stalled link).
 constexpr std::chrono::milliseconds kSendFailureGrace{ 500 };
-// A refused client gets "bridge full" at once, then the connection lingers this long so the ACK is delivered and a
-// late HELLO is read, not reset.
+//! A refused client gets "bridge full" at once, then the connection lingers this long so the ACK is delivered and a
+//! late HELLO is read, not reset.
 constexpr std::chrono::milliseconds kLingerWait{ 1000 };
-// Refusal children alive at once; past this a refused client gets a best-effort ACK and an immediate close.
+//! Refusal children alive at once; past this a refused client gets a best-effort ACK and an immediate close.
 constexpr size_t kMaxRefusing = 16;
 constexpr std::chrono::milliseconds kReapPoll{ 100 };
 constexpr std::chrono::seconds kStopGrace{ 3 };
@@ -137,11 +137,9 @@ public:
     using std::runtime_error::runtime_error;
 };
 
-//! The handshake did not produce a session; the reason is already logged.
-class HandshakeRefused : public std::runtime_error
+//! The handshake did not produce a session; the reason is already logged and sent to the client.
+struct HandshakeRefused
 {
-public:
-    using std::runtime_error::runtime_error;
 };
 
 //! An owner outside this bridge (a local plugin) makes xrCreatePushDeviceNV fail with XR_ERROR_RUNTIME_FAILURE (-2,
@@ -275,6 +273,12 @@ public:
     }
 
 private:
+    struct PullChannel
+    {
+        core::IPluginPullChannel* channel; //!< owned by m_session
+        uint16_t id;
+    };
+
     struct HandChannel
     {
         std::unique_ptr<core::IHandTrackingPushChannel> channel;
@@ -305,7 +309,7 @@ private:
         logger()->warn("{} {}; dropping connection", m_tag, reason);
         send(protocol::FrameType::HelloAck, protocol::kSessionChannelId,
              protocol::encode_hello_ack(protocol::HelloAck{ false, reason }));
-        throw HandshakeRefused(reason);
+        throw HandshakeRefused{};
     }
 
     void handshake(const SessionFactory& session_factory)
@@ -347,11 +351,7 @@ private:
         }
         catch (const std::exception& e)
         {
-            logger()->error("{} plugin session creation failed: {}", m_tag, e.what());
-            send(protocol::FrameType::HelloAck, protocol::kSessionChannelId,
-                 protocol::encode_hello_ack(
-                     protocol::HelloAck{ false, std::string("plugin session creation failed: ") + e.what() }));
-            throw HandshakeRefused(e.what());
+            refuse_handshake(std::string("plugin session creation failed: ") + e.what());
         }
         logger()->info("{} plugin session ready", m_tag);
         m_wrist_declared = hello.requirements.wrist_tracking_pull.has_value();
@@ -769,12 +769,11 @@ private:
     //! Deltas since the previous line; all counters live on the run thread.
     void log_stats()
     {
-        logger()->info("{} {:g}s: rx hand={} schema={} | applied={} coalesced={} stale={} | tx wrist={} | offset_ns={}{}",
-                       m_tag, std::chrono::duration<double>(m_options.stats_period).count(),
-                       m_counts.rx_hand - m_logged.rx_hand, m_counts.rx_schema - m_logged.rx_schema,
-                       m_counts.applied - m_logged.applied, m_counts.coalesced - m_logged.coalesced,
-                       m_counts.stale - m_logged.stale, m_counts.tx_wrist - m_logged.tx_wrist, m_clock.offset_ns(),
-                       format_clock_stats(std::move(m_ages_ns), m_clock));
+        logger()->info("{} {:g}s: rx hand={} schema={} | applied={} coalesced={} stale={} | tx wrist={}{}", m_tag,
+                       std::chrono::duration<double>(m_options.stats_period).count(), m_counts.rx_hand - m_logged.rx_hand,
+                       m_counts.rx_schema - m_logged.rx_schema, m_counts.applied - m_logged.applied,
+                       m_counts.coalesced - m_logged.coalesced, m_counts.stale - m_logged.stale,
+                       m_counts.tx_wrist - m_logged.tx_wrist, format_clock_stats(std::move(m_ages_ns), m_clock));
         m_logged = m_counts;
         m_ages_ns.clear();
     }
@@ -788,11 +787,6 @@ private:
     std::unique_ptr<core::IPluginSession> m_session;
     std::map<uint16_t, HandChannel> m_hand_channels;
     std::map<uint16_t, SchemaChannel> m_schema_channels;
-    struct PullChannel
-    {
-        core::IPluginPullChannel* channel; //!< owned by m_session
-        uint16_t id;
-    };
     std::optional<PullChannel> m_pull; //!< set while OPEN_PULL is open
     bool m_wrist_declared = false;
     std::set<uint16_t> m_refused_channels; //!< until the client's CLOSE
@@ -846,19 +840,21 @@ bool serve_client(std::unique_ptr<ITransport> transport,
     return ok;
 }
 
-std::vector<uint8_t> bridge_full_ack()
+//! HELLO_ACK "bridge full"; false when the send failed.
+bool send_bridge_full_ack(ITransport& client)
 {
-    return protocol::encode_frame(protocol::FrameType::HelloAck, protocol::kSessionChannelId,
-                                  protocol::encode_hello_ack(protocol::HelloAck{ false, "bridge full" }));
+    std::vector<uint8_t> ack =
+        protocol::encode_frame(protocol::FrameType::HelloAck, protocol::kSessionChannelId,
+                               protocol::encode_hello_ack(protocol::HelloAck{ false, "bridge full" }));
+    protocol::stamp_header(ack, 0, core::os_monotonic_now_ns());
+    return client.send(ack.data(), ack.size());
 }
 
 //! Runs in a refusal child: HELLO_ACK first, then read until the client hangs up (it does once it reads the
 //! ACK) or kLingerWait passes, so the close is a FIN even when the HELLO arrives late.
 void send_bridge_full(ITransport& client)
 {
-    std::vector<uint8_t> ack = bridge_full_ack();
-    protocol::stamp_header(ack, 0, core::os_monotonic_now_ns());
-    if (!client.send(ack.data(), ack.size()))
+    if (!send_bridge_full_ack(client))
     {
         return;
     }
@@ -1030,9 +1026,7 @@ void BridgeServer::admit_client(std::unique_ptr<ITransport> client, const std::s
         logger()->warn("[bridge] client {} refused: bridge full ({})", peer, active);
         if (refusing >= kMaxRefusing)
         {
-            std::vector<uint8_t> ack = bridge_full_ack();
-            protocol::stamp_header(ack, 0, core::os_monotonic_now_ns());
-            client->send(ack.data(), ack.size());
+            send_bridge_full_ack(*client);
             return;
         }
         // A child answers so the accept loop never waits on a slow client (the linger).
@@ -1046,6 +1040,7 @@ void BridgeServer::admit_client(std::unique_ptr<ITransport> client, const std::s
         if (pid < 0)
         {
             logger()->error("[bridge] fork failed ({}); closing refused client {}", std::strerror(errno), peer);
+            send_bridge_full_ack(*client);
             return;
         }
         m_clients.push_back(ClientRecord{ id, std::chrono::steady_clock::now(), pid, true });

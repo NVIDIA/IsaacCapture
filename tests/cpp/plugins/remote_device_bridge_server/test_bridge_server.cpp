@@ -1050,7 +1050,7 @@ TEST_CASE("The 5 s status line carries age, RTT, offset and clock", "[remote_dev
     const std::string log = bridge.log();
     const std::regex pattern(
         "\\[bridge c1\\] 5s: rx hand=[0-9]+ schema=0 \\| applied=[0-9]+ coalesced=[0-9]+ "
-        "stale=[0-9]+ \\| tx wrist=[1-9][0-9]* \\| offset_ns=-?[0-9]+ \\| age_ms p50=-?[0-9.]+ "
+        "stale=[0-9]+ \\| tx wrist=[1-9][0-9]* \\| age_ms p50=-?[0-9.]+ "
         "p99=-?[0-9.]+ max=-?[0-9.]+ \\| rtt_ms min=[0-9.]+ last=[0-9.]+ \\| "
         "offset_ms=-?[0-9.]+ clock=two-way\n");
     std::smatch match;
