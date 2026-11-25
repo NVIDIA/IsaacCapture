@@ -11,11 +11,13 @@
 // std::cout like manus_hand_tracker_printer; warnings and the fatal handlers go to the logger.
 
 #include <log_bridge/logger.hpp>
+#include <oxr_utils/math.hpp>
 #include <oxr_utils/os_time.hpp>
 #include <remote_plugin_session/bridge_limits.hpp>
 #include <remote_plugin_session/remote_address.hpp>
 #include <remote_plugin_session/remote_plugin_session.hpp>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -88,39 +90,46 @@ std::string mode_string(const Options& options)
     return count == 1 ? mode + "-only" : mode;
 }
 
+//! The value of "--name=value", or nothing when `arg` is another flag.
+std::optional<std::string> flag_value(const std::string& arg, const std::string& name)
+{
+    const std::string prefix = name + "=";
+    return arg.starts_with(prefix) ? std::optional(arg.substr(prefix.size())) : std::nullopt;
+}
+
 Options parse_args(int argc, char** argv)
 {
     Options options;
     for (int i = 1; i < argc; ++i)
     {
         const std::string arg = argv[i];
-        if (arg.starts_with("--remote="))
+        if (auto value = flag_value(arg, "--remote"))
         {
-            options.remote = remote_plugin_session::parse_bridge_remote(arg.substr(std::string("--remote=").size()));
+            options.remote = remote_plugin_session::parse_bridge_remote(*value);
         }
-        else if (arg.starts_with("--rate-hz="))
+        else if (auto value = flag_value(arg, "--rate-hz"))
         {
-            options.rate_hz = std::stoi(arg.substr(std::string("--rate-hz=").size()));
+            options.rate_hz = std::stoi(*value);
         }
-        else if (arg.starts_with("--duration-s="))
+        else if (auto value = flag_value(arg, "--duration-s"))
         {
-            options.duration_s = std::stod(arg.substr(std::string("--duration-s=").size()));
+            options.duration_s = std::stod(*value);
         }
-        else if (arg.starts_with("--schema-bytes="))
+        else if (auto value = flag_value(arg, "--schema-bytes"))
         {
-            options.schema_bytes = std::stoul(arg.substr(std::string("--schema-bytes=").size()));
+            options.schema_bytes = std::stoul(*value);
         }
-        else if (arg.starts_with("--schema-rate-hz="))
+        else if (auto value = flag_value(arg, "--schema-rate-hz"))
         {
-            options.schema_rate_hz = std::stoi(arg.substr(std::string("--schema-rate-hz=").size()));
+            options.schema_rate_hz = std::stoi(*value);
         }
-        else if (arg.starts_with("--hands="))
+        else if (auto value = flag_value(arg, "--hands"))
         {
-            options.hands = parse_bool("--hands", arg.substr(std::string("--hands=").size()));
+            options.hands = parse_bool("--hands", *value);
         }
-        else if (arg.starts_with("--wrist="))
+        else if (auto value = flag_value(arg, "--wrist"))
         {
-            options.wrist = parse_bool("--wrist", arg.substr(std::string("--wrist=").size()));
+            options.wrist = parse_bool("--wrist", *value);
         }
         else if (arg == "--help" || arg == "-h")
         {
@@ -145,33 +154,11 @@ Options parse_args(int argc, char** argv)
     return options;
 }
 
-XrQuaternionf quat_multiply(const XrQuaternionf& a, const XrQuaternionf& b)
-{
-    return { a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y, a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
-             a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w, a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z };
-}
-
-XrVector3f quat_rotate(const XrQuaternionf& q, const XrVector3f& v)
-{
-    const float t1 = 2.0f * (q.y * v.z - q.z * v.y);
-    const float t2 = 2.0f * (q.z * v.x - q.x * v.z);
-    const float t3 = 2.0f * (q.x * v.y - q.y * v.x);
-    return { v.x + q.w * t1 + (q.y * t3 - q.z * t2), v.y + q.w * t2 + (q.z * t1 - q.x * t3),
-             v.z + q.w * t3 + (q.x * t2 - q.y * t1) };
-}
-
 XrQuaternionf quat_from_axis_angle(const XrVector3f& axis, float angle)
 {
     const float half = 0.5f * angle;
     const float s = std::sin(half);
     return { axis.x * s, axis.y * s, axis.z * s, std::cos(half) };
-}
-
-XrPosef compose(const XrPosef& parent, const XrPosef& local)
-{
-    const XrVector3f p = quat_rotate(parent.orientation, local.position);
-    return { quat_multiply(parent.orientation, local.orientation),
-             { parent.position.x + p.x, parent.position.y + p.y, parent.position.z + p.z } };
 }
 
 // Resting hand in the wrist frame (OpenXR: +X right of the left palm, +Y back of hand, -Z fingers).
@@ -232,14 +219,15 @@ void generate_hand(XrHandJointLocationEXT* joints, const XrPosef& wrist, bool is
             // Curl is applied progressively along the chain so tips bend most.
             const float pitch = is_thumb ? 0.35f * curl : (0.55f + 0.20f * static_cast<float>(s)) * curl;
             const XrQuaternionf bend = quat_from_axis_angle({ 1.0f, 0.0f, 0.0f }, -pitch);
-            cursor = compose(cursor, XrPosef{ bend, { 0.0f, 0.0f, -finger.lengths[static_cast<size_t>(s)] } });
+            cursor = oxr_utils::multiply_poses(
+                cursor, XrPosef{ bend, { 0.0f, 0.0f, -finger.lengths[static_cast<size_t>(s)] } });
             local[finger.first_joint + 1 + s] = cursor;
         }
     }
 
     for (int j = 0; j < XR_HAND_JOINT_COUNT_EXT; ++j)
     {
-        joints[j].pose = compose(wrist, local[static_cast<size_t>(j)]);
+        joints[j].pose = oxr_utils::multiply_poses(wrist, local[static_cast<size_t>(j)]);
         joints[j].radius = joint_radius(j);
         joints[j].locationFlags = XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_POSITION_VALID_BIT |
                                   XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT | XR_SPACE_LOCATION_POSITION_TRACKED_BIT;
@@ -285,8 +273,8 @@ try
         if (options.schema_bytes > remote_plugin_session::kDefaultMaxSchemaBytes)
         {
             logger()->warn(
-                "--schema-bytes={} exceeds the bridge's default cap ({} bytes); expect a 'bridge error: ... "
-                "channel refused' disconnect",
+                "--schema-bytes={} exceeds the bridge's default cap ({} bytes); expect the bridge to refuse the "
+                "schema channel",
                 options.schema_bytes, remote_plugin_session::kDefaultMaxSchemaBytes);
         }
         schema_channel = session.create_schema_push_channel(config);

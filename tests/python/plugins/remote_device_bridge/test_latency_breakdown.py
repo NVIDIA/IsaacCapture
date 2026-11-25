@@ -9,11 +9,10 @@ from __future__ import annotations
 import contextlib
 import csv
 import io
-import tempfile
-import unittest
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 import latency_breakdown
 
@@ -126,127 +125,92 @@ def write_pair(directory: Path) -> tuple[Path, Path]:
     level = lambda t_s: 0.08 + 0.05 * (np.searchsorted(switch_s, t_s) % 2)  # noqa: E731
 
     capture_s = np.arange(0.0, 60.0, 1 / 90)
-    capture_sender = (1_000 * 1e9 + capture_s * 1e9).astype(np.int64)
-    capture_mapped = capture_sender + OFFSET_NS
+    capture_mapped = (1_000 * 1e9 + capture_s * 1e9).astype(np.int64) + OFFSET_NS
     recv = capture_mapped + (
         NETWORK_MS * MS + rng.normal(0, 2 * MS, len(capture_s))
     ).astype(np.int64)
     push = recv + BRIDGE_MS * MS
     curl = level(capture_s)
-
-    bridge = directory / "bridge.csv"
-    with open(bridge, "w", newline="") as f:
-        w = csv.writer(f)
-        w.writerow(BRIDGE_HEADER)
-        for i in range(len(capture_s)):
-            age = (push[i] - capture_mapped[i]) / 1e6
-            w.writerow(
-                [
-                    push[i],
-                    recv[i],
-                    capture_sender[i],
-                    capture_mapped[i],
-                    f"{age:.3f}",
-                    "right",
-                    i,
-                    f"{curl[i]:.5f}",
-                ]
-            )
-
-    probe = directory / "probe.csv"
     probe_t = np.arange(push[0], push[-1], 5 * MS, dtype=np.int64)
     seen = latency_breakdown.hold(push, curl, probe_t - CONSUMER_MS * MS)
-    with open(probe, "w", newline="") as f:
+    bridge, probe = write_csvs(
+        directory, capture_mapped, recv, push, curl, probe_t, seen
+    )
+    # The probe also writes the other hand; an empty curl there must not disturb the right hand.
+    with open(probe, "a", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["mono_ns", "side", "curl", "n_set"])
-        for t, c in zip(probe_t, seen):
-            w.writerow([t, "right", f"{c:.5f}", 25])
+        for t in probe_t:
             w.writerow([t, "left", "", 0])
     return bridge, probe
 
 
-class LatencyBreakdownTest(unittest.TestCase):
-    def test_recovers_70_3_40_ms(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            bridge_csv, probe_csv = write_pair(Path(tmp))
-            r = latency_breakdown.breakdown(
-                latency_breakdown.load_bridge(str(bridge_csv), "right"),
-                latency_breakdown.load_probe(str(probe_csv), "right"),
-            )
-        self.assertAlmostEqual(r.network_p50, NETWORK_MS, delta=5)
-        self.assertAlmostEqual(r.bridge_p50, BRIDGE_MS, delta=5)
-        self.assertAlmostEqual(r.consumer_p50, CONSUMER_MS, delta=5)
-        self.assertAlmostEqual(r.edge_p50, CONSUMER_MS, delta=5)
-        self.assertGreater(len(r.edge_delays_ms), 40)
-        self.assertAlmostEqual(
-            r.total_p50, NETWORK_MS + BRIDGE_MS + CONSUMER_MS, delta=5
-        )
-        self.assertAlmostEqual(r.offset_ms, OFFSET_NS / 1e6, delta=1e-3)
-        self.assertTrue(r.estimated)
-
-    def test_recovers_110_2_25_ms_with_three_edges(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            bridge_csv, probe_csv = write_case(Path(tmp), 110, 2, 25, three_steps)
-            r = latency_breakdown.breakdown(
-                latency_breakdown.load_bridge(str(bridge_csv), "right"),
-                latency_breakdown.load_probe(str(probe_csv), "right"),
-            )
-        self.assertTrue(r.estimated)
-        self.assertEqual(len(r.edge_delays_ms), 3)
-        self.assertAlmostEqual(r.network_p50, 110, delta=5)
-        self.assertAlmostEqual(r.bridge_p50, 2, delta=5)
-        self.assertAlmostEqual(r.consumer_p50, 25, delta=5)
-        self.assertAlmostEqual(r.edge_p50, 25, delta=5)
-        self.assertAlmostEqual(r.total_p50, 137, delta=5)
-
-    def test_static_hand_with_uncorrelated_noise_is_not_estimated(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            rc, out, _ = run_cli(
-                *write_case(Path(tmp), 110, 2, 25, static_noise, probe_noise=True)
-            )
-        self.assertEqual(rc, 0)
-        self.assertIn(latency_breakdown.NOT_ESTIMATED, out)
-        self.assertIn("(a) network", out)
-        self.assertNotIn("(c)", out)
-        self.assertNotIn("(d)", out)
-
-    def test_flat_curl_is_not_estimated(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            rc, out, _ = run_cli(*write_case(Path(tmp), 110, 2, 25, flat))
-        self.assertEqual(rc, 0)
-        self.assertIn(latency_breakdown.NOT_ESTIMATED, out)
-        self.assertNotIn("(c)", out)
-
-    def test_unusable_input_exits_2_without_traceback(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            cases = {
-                "empty side": (
-                    write_case(Path(tmp) / "a", 110, 2, 25, three_steps),
-                    "left",
-                ),
-                "all-NaN curl": (
-                    write_case(
-                        Path(tmp) / "b",
-                        110,
-                        2,
-                        25,
-                        lambda t, rng: np.full(len(t), np.nan),
-                    ),
-                    "right",
-                ),
-                "short overlap": (
-                    write_case(Path(tmp) / "c", 110, 2, 25, three_steps, seconds=1.5),
-                    "right",
-                ),
-            }
-            for name, ((bridge_csv, probe_csv), side) in cases.items():
-                with self.subTest(name):
-                    rc, out, err = run_cli(bridge_csv, probe_csv, side)
-                    self.assertEqual(rc, 2)
-                    self.assertEqual(out, "")
-                    self.assertEqual(len(err.strip().splitlines()), 1)
-                    self.assertNotIn("Traceback", err)
+def test_recovers_70_3_40_ms(tmp_path: Path) -> None:
+    bridge_csv, probe_csv = write_pair(tmp_path)
+    r = latency_breakdown.breakdown(
+        latency_breakdown.load_bridge(str(bridge_csv), "right"),
+        latency_breakdown.load_probe(str(probe_csv), "right"),
+    )
+    assert r.network_p50 == pytest.approx(NETWORK_MS, abs=5)
+    assert r.bridge_p50 == pytest.approx(BRIDGE_MS, abs=5)
+    assert r.consumer_p50 == pytest.approx(CONSUMER_MS, abs=5)
+    assert r.edge_p50 == pytest.approx(CONSUMER_MS, abs=5)
+    assert len(r.edge_delays_ms) > 40
+    assert r.total_p50 == pytest.approx(NETWORK_MS + BRIDGE_MS + CONSUMER_MS, abs=5)
+    assert r.offset_ms == pytest.approx(OFFSET_NS / 1e6, abs=1e-3)
+    assert r.estimated
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_recovers_110_2_25_ms_with_three_edges(tmp_path: Path) -> None:
+    bridge_csv, probe_csv = write_case(tmp_path, 110, 2, 25, three_steps)
+    r = latency_breakdown.breakdown(
+        latency_breakdown.load_bridge(str(bridge_csv), "right"),
+        latency_breakdown.load_probe(str(probe_csv), "right"),
+    )
+    assert r.estimated
+    assert len(r.edge_delays_ms) == 3
+    assert r.network_p50 == pytest.approx(110, abs=5)
+    assert r.bridge_p50 == pytest.approx(2, abs=5)
+    assert r.consumer_p50 == pytest.approx(25, abs=5)
+    assert r.edge_p50 == pytest.approx(25, abs=5)
+    assert r.total_p50 == pytest.approx(137, abs=5)
+
+
+def test_static_hand_with_uncorrelated_noise_is_not_estimated(tmp_path: Path) -> None:
+    rc, out, _ = run_cli(
+        *write_case(tmp_path, 110, 2, 25, static_noise, probe_noise=True)
+    )
+    assert rc == 0
+    assert latency_breakdown.NOT_ESTIMATED in out
+    assert "(a) network" in out
+    assert "(c)" not in out
+    assert "(d)" not in out
+
+
+def test_flat_curl_is_not_estimated(tmp_path: Path) -> None:
+    rc, out, _ = run_cli(*write_case(tmp_path, 110, 2, 25, flat))
+    assert rc == 0
+    assert latency_breakdown.NOT_ESTIMATED in out
+    assert "(c)" not in out
+
+
+@pytest.mark.parametrize(
+    ("curl_fn", "seconds", "side"),
+    [
+        pytest.param(three_steps, 60.0, "left", id="empty side"),
+        pytest.param(
+            lambda t, rng: np.full(len(t), np.nan), 60.0, "right", id="all-NaN curl"
+        ),
+        pytest.param(three_steps, 1.5, "right", id="short overlap"),
+    ],
+)
+def test_unusable_input_exits_2_without_traceback(
+    tmp_path: Path, curl_fn, seconds: float, side: str
+) -> None:
+    bridge_csv, probe_csv = write_case(
+        tmp_path, 110, 2, 25, curl_fn, seconds=seconds
+    )
+    rc, out, err = run_cli(bridge_csv, probe_csv, side)
+    assert rc == 2
+    assert out == ""
+    assert len(err.strip().splitlines()) == 1
+    assert "Traceback" not in err
