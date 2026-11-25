@@ -201,7 +201,7 @@ runs the plugin; they differ in where the OpenXR runtime is.
 - **Local** (default): the plugin runs on the machine with the OpenXR runtime
   and pushes to the runtime itself. Use it when the gloves and the runtime
   are on the same machine.
-- **Remote** (``--remote=<host:port>``): the plugin runs on a machine without
+- **Remote** (``--remote=<host>[:<port>]``): the plugin runs on a machine without
   an OpenXR runtime and sends the same data over TCP to
   ``remote_device_bridge`` on the runtime machine, which pushes it to the
   runtime on the plugin's behalf. Use it when the gloves are on another

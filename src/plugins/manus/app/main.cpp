@@ -15,7 +15,6 @@
 #include <cmath>
 #include <csignal>
 #include <cstdio>
-#include <memory>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
@@ -138,6 +137,10 @@ AppArgs parse_args(int argc, char** argv)
         else if (starts_with(arg, "--remote="))
         {
             args.remote_endpoint = arg.substr(std::string("--remote=").size());
+            if (args.remote_endpoint.empty())
+            {
+                throw std::runtime_error("ManusHandPlugin: --remote= needs host[:port]");
+            }
         }
         else if (starts_with(arg, "--left-calibration="))
         {
@@ -225,9 +228,10 @@ try
     if (!args.remote_endpoint.empty())
     {
 #if defined(MANUS_HAVE_REMOTE_PLUGIN_SESSION)
-        // Parsed here so a malformed --remote fails at startup, not when ManusTracker opens its session.
+        // Parsed here, not in the factory: ManusTracker logs a failing factory and keeps running without a session,
+        // while a malformed --remote must stop the plugin.
         remote_session_factory = remote_plugin_session::make_remote_plugin_session_factory(
-            "ManusHandPlugin", remote_plugin_session::parse_bridge_remote(args.remote_endpoint));
+            config.app_name, remote_plugin_session::parse_bridge_remote(args.remote_endpoint));
         logger->info("Using remote plugin session at {}", args.remote_endpoint);
 #else
         throw std::invalid_argument(
