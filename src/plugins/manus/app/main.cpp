@@ -230,9 +230,10 @@ try
 #if defined(MANUS_HAVE_REMOTE_PLUGIN_SESSION)
         // Parsed here, not in the factory: ManusTracker logs a failing factory and keeps running without a session,
         // while a malformed --remote must stop the plugin.
-        remote_session_factory = remote_plugin_session::make_remote_plugin_session_factory(
-            config.app_name, remote_plugin_session::parse_bridge_remote(args.remote_endpoint));
-        logger->info("Using remote plugin session at {}", args.remote_endpoint);
+        const remote_plugin_session::RemoteAddress remote =
+            remote_plugin_session::parse_remote(args.remote_endpoint, remote_plugin_session::kDefaultBridgePort);
+        remote_session_factory = remote_plugin_session::make_remote_plugin_session_factory(config.app_name, remote);
+        logger->info("Using remote plugin session at {}:{}", remote.endpoint.host, remote.endpoint.port);
 #else
         throw std::invalid_argument(
             "ManusHandPlugin: --remote requires a build with BUILD_PLUGIN_REMOTE_DEVICE_BRIDGE=ON");

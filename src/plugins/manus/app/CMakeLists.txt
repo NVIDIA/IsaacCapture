@@ -10,7 +10,7 @@ target_link_libraries(manus_hand_plugin
     manus_plugin_core
 )
 
-# --remote=<host:port> needs the RemotePluginSession library (BUILD_PLUGIN_REMOTE_DEVICE_BRIDGE, non-Windows);
+# --remote=<host>[:<port>] needs the RemotePluginSession library (BUILD_PLUGIN_REMOTE_DEVICE_BRIDGE, non-Windows);
 # without it the flag is rejected at startup.
 if(TARGET Teleop::remote_plugin_session)
   target_link_libraries(manus_hand_plugin PRIVATE Teleop::remote_plugin_session)

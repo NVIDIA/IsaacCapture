@@ -30,8 +30,6 @@ struct RemoteAddress
 
 //! Parses "host[:port]"; throws std::invalid_argument, also for any "scheme://" prefix.
 RemoteAddress parse_remote(const std::string& text, uint16_t default_port);
-//! parse_remote with the bridge's default port.
-RemoteAddress parse_bridge_remote(const std::string& text);
 //! Connects within `timeout`; throws std::runtime_error.
 std::unique_ptr<ITransport> connect_transport(const RemoteAddress& remote,
                                               std::chrono::milliseconds timeout = kConnectTimeout);
