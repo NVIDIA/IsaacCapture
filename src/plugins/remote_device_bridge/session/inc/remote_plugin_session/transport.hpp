@@ -11,10 +11,8 @@
 namespace remote_plugin_session
 {
 
-//! Default connect/upgrade timeout for client transports.
+//! Default connect timeout for client transports.
 constexpr std::chrono::milliseconds kConnectTimeout{ 3000 };
-//! A frame that has started arriving must finish within this window, or the peer counts as gone.
-constexpr std::chrono::milliseconds kMidMessageStall{ 3000 };
 
 enum class ReceiveResult
 {

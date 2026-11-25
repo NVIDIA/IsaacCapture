@@ -41,7 +41,7 @@ ReceiveResult TcpTransport::receive(std::vector<uint8_t>& frame, std::chrono::mi
     }
     frame.resize(protocol::kHeaderSize + payload_size);
     // A header without its payload within the stall window is a broken peer, not a quiet one.
-    return m_socket.recv_all(frame.data() + protocol::kHeaderSize, payload_size, kMidMessageStall) ==
+    return m_socket.recv_all(frame.data() + protocol::kHeaderSize, payload_size, core::kMidReadStall) ==
                    core::RecvResult::Ok ?
                ReceiveResult::Ok :
                ReceiveResult::Closed;

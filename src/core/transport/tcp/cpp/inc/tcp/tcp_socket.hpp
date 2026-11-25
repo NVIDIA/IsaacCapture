@@ -24,6 +24,9 @@ enum class RecvResult
     Closed,
 };
 
+//! Once a read has started, a longer silence counts as the peer gone (RecvResult::Closed).
+constexpr std::chrono::milliseconds kMidReadStall{ 3000 };
+
 //! Minimal RAII wrapper over a blocking POSIX TCP socket (IPv4/IPv6 via getaddrinfo).
 class TcpSocket
 {
@@ -46,7 +49,6 @@ public:
     TcpSocket accept(std::chrono::milliseconds timeout, std::string* peer = nullptr);
 
     bool valid() const;
-    int fd() const;
     uint16_t local_port() const;
 
     //! False when the peer closed or the send stalled past the socket send timeout.

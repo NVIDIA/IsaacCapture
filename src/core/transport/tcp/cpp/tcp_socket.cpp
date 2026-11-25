@@ -26,9 +26,6 @@ namespace
 
 // A send may stall as long as the peer timeout tolerates silence; liveness is decided by the receive side.
 constexpr std::chrono::milliseconds kSendTimeout{ 3000 };
-// Once a read has started, a longer silence means the peer is gone.
-constexpr std::chrono::milliseconds kMidReadStall{ 3000 };
-// Best effort: the kernel clamps to its rmem/wmem maximum.
 constexpr int kSocketBufferBytes = 4 * 1024 * 1024;
 
 std::string errno_string(const char* what)
@@ -106,41 +103,41 @@ AddrInfoList resolve(const Endpoint& endpoint, bool passive)
 }
 
 //! Non-blocking connect with a deadline. Throws std::runtime_error with the reason.
-void try_connect(TcpSocket& socket, const addrinfo& ai, std::chrono::milliseconds timeout)
+void try_connect(int fd, const addrinfo& ai, std::chrono::milliseconds timeout)
 {
-    set_blocking(socket.fd(), false);
-    const int rc = ::connect(socket.fd(), ai.ai_addr, ai.ai_addrlen);
+    set_blocking(fd, false);
+    const int rc = ::connect(fd, ai.ai_addr, ai.ai_addrlen);
     if (rc < 0 && errno != EINPROGRESS)
     {
         throw std::runtime_error(errno_string("connect"));
     }
     if (rc < 0)
     {
-        const int ready = poll_fd(socket.fd(), POLLOUT, timeout);
+        const int ready = poll_fd(fd, POLLOUT, timeout);
         if (ready <= 0)
         {
             throw std::runtime_error(ready == 0 ? "connect timed out" : errno_string("poll"));
         }
         int so_error = 0;
         socklen_t len = sizeof(so_error);
-        if (getsockopt(socket.fd(), SOL_SOCKET, SO_ERROR, &so_error, &len) < 0 || so_error != 0)
+        if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_error, &len) < 0 || so_error != 0)
         {
             throw std::runtime_error(std::string("connect: ") + std::strerror(so_error != 0 ? so_error : errno));
         }
     }
-    set_blocking(socket.fd(), true);
-    configure_stream(socket.fd());
+    set_blocking(fd, true);
+    configure_stream(fd);
 }
 
 //! Throws std::runtime_error with the reason.
-void try_listen(TcpSocket& socket, const addrinfo& ai, int backlog)
+void try_listen(int fd, const addrinfo& ai, int backlog)
 {
-    set_option(socket.fd(), SOL_SOCKET, SO_REUSEADDR, 1, "setsockopt(SO_REUSEADDR)");
-    if (::bind(socket.fd(), ai.ai_addr, ai.ai_addrlen) < 0)
+    set_option(fd, SOL_SOCKET, SO_REUSEADDR, 1, "setsockopt(SO_REUSEADDR)");
+    if (::bind(fd, ai.ai_addr, ai.ai_addrlen) < 0)
     {
         throw std::runtime_error(errno_string("bind"));
     }
-    if (::listen(socket.fd(), backlog) < 0)
+    if (::listen(fd, backlog) < 0)
     {
         throw std::runtime_error(errno_string("listen"));
     }
@@ -158,13 +155,13 @@ TcpSocket for_each_address(const Endpoint& endpoint, bool passive, const char* w
     {
         try
         {
-            const int fd = ::socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+            const int fd = ::socket(ai->ai_family, ai->ai_socktype | SOCK_CLOEXEC, ai->ai_protocol);
             if (fd < 0)
             {
                 throw std::runtime_error(errno_string("socket"));
             }
             TcpSocket socket(fd);
-            attempt(socket, *ai);
+            attempt(fd, *ai);
             return socket;
         }
         catch (const std::runtime_error& e)
@@ -204,14 +201,14 @@ TcpSocket& TcpSocket::operator=(TcpSocket&& other) noexcept
 
 TcpSocket TcpSocket::connect(const Endpoint& endpoint, std::chrono::milliseconds timeout)
 {
-    return for_each_address(endpoint, false, "connect",
-                            [timeout](TcpSocket& socket, const addrinfo& ai) { try_connect(socket, ai, timeout); });
+    return for_each_address(
+        endpoint, false, "connect", [timeout](int fd, const addrinfo& ai) { try_connect(fd, ai, timeout); });
 }
 
 TcpSocket TcpSocket::listen(const Endpoint& endpoint, int backlog)
 {
-    return for_each_address(endpoint, true, "listen",
-                            [backlog](TcpSocket& socket, const addrinfo& ai) { try_listen(socket, ai, backlog); });
+    return for_each_address(
+        endpoint, true, "listen", [backlog](int fd, const addrinfo& ai) { try_listen(fd, ai, backlog); });
 }
 
 TcpSocket TcpSocket::accept(std::chrono::milliseconds timeout, std::string* peer)
@@ -225,7 +222,7 @@ TcpSocket TcpSocket::accept(std::chrono::milliseconds timeout, std::string* peer
     {
         throw std::runtime_error(errno_string("poll(accept)"));
     }
-    const int fd = ::accept(m_fd, nullptr, nullptr);
+    const int fd = ::accept4(m_fd, nullptr, nullptr, SOCK_CLOEXEC);
     if (fd < 0)
     {
         if (errno == ECONNABORTED || errno == EINTR)
@@ -246,11 +243,6 @@ TcpSocket TcpSocket::accept(std::chrono::milliseconds timeout, std::string* peer
 bool TcpSocket::valid() const
 {
     return m_fd >= 0;
-}
-
-int TcpSocket::fd() const
-{
-    return m_fd;
 }
 
 uint16_t TcpSocket::local_port() const
