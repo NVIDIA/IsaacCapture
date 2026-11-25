@@ -117,7 +117,7 @@ XrPosef parse_aim_to_wrist(const std::string& arg, spdlog::logger& logger)
 struct AppArgs
 {
     ManusPluginConfig config;
-    //! host[:port] or ws://host[:port][/path] of a remote_device_bridge; empty selects the local OpenXR session.
+    //! host[:port] of a remote_device_bridge; empty selects the local OpenXR session.
     std::string remote_endpoint;
 };
 

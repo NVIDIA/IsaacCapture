@@ -195,14 +195,33 @@ haptic read. Restrict datasets with ``--datasets=`` (comma-separated):
    ./install/plugins/manus/manus_hand_plugin --datasets=human          # skeleton only
    ./install/plugins/manus/manus_hand_plugin --datasets=sensors        # flex sensors only
 
-To run the plugin on a machine without an OpenXR runtime, point it at a
-``remote_device_bridge`` running next to the runtime with ``--remote=``
-(``haptic`` is not available over the remote session):
+The plugin runs in one of two modes. Both need the gloves on the machine that
+runs the plugin; they differ in where the OpenXR runtime is.
+
+- **Local** (default): the plugin runs on the machine with the OpenXR runtime
+  and pushes to the runtime itself. Use it when the gloves and the runtime
+  are on the same machine.
+- **Remote** (``--remote=<host:port>``): the plugin runs on a machine without
+  an OpenXR runtime and sends the same data over TCP to
+  ``remote_device_bridge`` on the runtime machine, which pushes it to the
+  runtime on the plugin's behalf. Use it when the gloves are on another
+  machine.
+
+In remote mode:
+
+- Start the runtime, then the bridge, then the plugin. The plugin connects
+  once at startup; if the bridge is not reachable then, it pushes nothing
+  until it is restarted.
+- Only ``human`` and ``sensors`` are available, and they are the default;
+  ``haptic`` is not, and ``--datasets=`` naming it is rejected.
+- Without ``:port`` the plugin dials 47500, the bridge's default port.
 
 .. code-block:: bash
 
-   ./install/plugins/manus/manus_hand_plugin --remote=<host:port>  # human,sensors only
-   ./install/plugins/manus/manus_hand_plugin --remote=ws://<host:port>  # bridge started with --ws-listen
+   # On the runtime machine, in a shell that sourced cloudxr.env:
+   ./install/plugins/remote_device_bridge/remote_device_bridge
+   # On the glove machine:
+   ./install/plugins/manus/manus_hand_plugin --remote=<runtime-host>:47500
 
 4. Load glove calibration files (optional)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
