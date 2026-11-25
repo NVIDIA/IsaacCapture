@@ -4,33 +4,19 @@
 #include "inc/remote_plugin_session/remote_address.hpp"
 
 #include "inc/remote_plugin_session/tcp_transport.hpp"
-#include "inc/remote_plugin_session/websocket_transport.hpp"
 
 #include <algorithm>
 #include <charconv>
 #include <stdexcept>
 #include <string>
 #include <system_error>
-#include <utility>
 
 namespace remote_plugin_session
 {
 
-namespace
+core::Endpoint parse_endpoint(const std::string& text, uint16_t default_port)
 {
-
-//! HTTP Host value: IPv6 literals need brackets before the port.
-std::string host_header(const Endpoint& endpoint)
-{
-    const bool v6 = endpoint.host.find(':') != std::string::npos;
-    return (v6 ? "[" + endpoint.host + "]" : endpoint.host) + ":" + std::to_string(endpoint.port);
-}
-
-} // namespace
-
-Endpoint parse_endpoint(const std::string& text, uint16_t default_port)
-{
-    Endpoint endpoint;
+    core::Endpoint endpoint;
     endpoint.port = default_port;
     std::string port_text;
     bool has_port = false;
@@ -77,37 +63,17 @@ Endpoint parse_endpoint(const std::string& text, uint16_t default_port)
 
 RemoteAddress parse_remote(const std::string& text, uint16_t default_port)
 {
-    const std::string scheme = "ws://";
-    if (text.starts_with("wss://"))
+    if (const size_t scheme_end = text.find("://"); scheme_end != std::string::npos)
     {
-        throw std::invalid_argument("wss:// is not supported ('" + text + "'); terminate TLS in a proxy, use ws://");
+        throw std::invalid_argument("unsupported scheme '" + text.substr(0, scheme_end + 3) + "' in '" + text +
+                                    "'; give the bridge as host:port (TCP)");
     }
-    RemoteAddress remote;
-    if (!text.starts_with(scheme))
-    {
-        remote.endpoint = parse_endpoint(text, default_port);
-        return remote;
-    }
-    std::string authority = text.substr(scheme.size());
-    const size_t slash = authority.find('/');
-    remote.ws_path = slash == std::string::npos ? "/" : authority.substr(slash);
-    if (slash != std::string::npos)
-    {
-        authority.resize(slash);
-    }
-    remote.endpoint = parse_endpoint(authority, default_port);
-    return remote;
+    return RemoteAddress{ parse_endpoint(text, default_port) };
 }
 
 std::unique_ptr<ITransport> connect_transport(const RemoteAddress& remote, std::chrono::milliseconds timeout)
 {
-    TcpSocket socket = TcpSocket::connect(remote.endpoint, timeout);
-    if (!remote.ws_path)
-    {
-        return std::make_unique<TcpTransport>(std::move(socket));
-    }
-    return std::make_unique<WebSocketTransport>(
-        std::move(socket), host_header(remote.endpoint), *remote.ws_path, timeout);
+    return std::make_unique<TcpTransport>(core::TcpSocket::connect(remote.endpoint, timeout));
 }
 
 } // namespace remote_plugin_session

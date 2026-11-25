@@ -36,6 +36,11 @@ add_subdirectory(oxr)
 # Build PusherIO library (depends on oxr for session management)
 add_subdirectory(pusherio)
 
+# TCP byte-stream sockets (POSIX sockets; not built on Windows)
+if(NOT WIN32)
+    add_subdirectory(transport/tcp)
+endif()
+
 #   4. deviceio_session        — DeviceIOSession (wires trackers to live factory)
 include(${CMAKE_SOURCE_DIR}/cmake/GenerateTrackers.cmake)
 isaac_teleop_generate_trackers()

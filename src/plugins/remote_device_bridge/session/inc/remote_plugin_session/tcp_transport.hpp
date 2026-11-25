@@ -3,8 +3,9 @@
 
 #pragma once
 
-#include "tcp_socket.hpp"
 #include "transport.hpp"
+
+#include <tcp/tcp_socket.hpp>
 
 #include <chrono>
 #include <cstddef>
@@ -20,11 +21,11 @@ namespace remote_plugin_session
 class TcpTransport final : public ITransport
 {
 public:
-    explicit TcpTransport(TcpSocket socket);
+    explicit TcpTransport(core::TcpSocket socket);
 
     //! One transport per connection accepted on `listener`; null when the poll expires. `peer`, when given,
     //! receives the client's numeric host:port.
-    static std::unique_ptr<ITransport> accept(TcpSocket& listener,
+    static std::unique_ptr<ITransport> accept(core::TcpSocket& listener,
                                               std::chrono::milliseconds poll,
                                               std::string* peer = nullptr);
 
@@ -33,7 +34,7 @@ public:
     void shutdown() override;
 
 private:
-    TcpSocket m_socket;
+    core::TcpSocket m_socket;
 };
 
 } // namespace remote_plugin_session

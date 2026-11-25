@@ -21,11 +21,11 @@ namespace
 constexpr std::chrono::milliseconds kWait{ 2000 };
 constexpr std::chrono::milliseconds kShort{ 300 };
 
-std::pair<TcpSocket, TcpSocket> socket_pair()
+std::pair<core::TcpSocket, core::TcpSocket> socket_pair()
 {
     int fds[2];
     REQUIRE(socketpair(AF_UNIX, SOCK_STREAM, 0, fds) == 0);
-    return { TcpSocket(fds[0]), TcpSocket(fds[1]) };
+    return { core::TcpSocket(fds[0]), core::TcpSocket(fds[1]) };
 }
 
 //! A wire frame of exactly `message_size` bytes.
@@ -35,7 +35,7 @@ std::vector<uint8_t> frame_of_size(size_t message_size)
         protocol::FrameType::SchemaSample, 3, std::vector<uint8_t>(message_size - protocol::kHeaderSize, 0x5A));
 }
 
-void raw_send(TcpSocket& socket, const std::vector<uint8_t>& bytes)
+void raw_send(core::TcpSocket& socket, const std::vector<uint8_t>& bytes)
 {
     REQUIRE(socket.send_all(bytes.data(), bytes.size()));
 }

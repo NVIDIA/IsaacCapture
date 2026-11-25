@@ -1,9 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-#include "inc/remote_plugin_session/tcp_socket.hpp"
-
-#include "inc/remote_plugin_session/transport.hpp"
+#include "inc/tcp/tcp_socket.hpp"
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -20,15 +18,16 @@
 #include <unistd.h>
 #include <utility>
 
-namespace remote_plugin_session
+namespace core
 {
 
 namespace
 {
 
-// A send may stall as long as the peer timeout tolerates silence; liveness is decided by the receive side. It
-// is independent of kConnectTimeout and kMidMessageStall, which only share its value.
+// A send may stall as long as the peer timeout tolerates silence; liveness is decided by the receive side.
 constexpr std::chrono::milliseconds kSendTimeout{ 3000 };
+// Once a read has started, a longer silence means the peer is gone.
+constexpr std::chrono::milliseconds kMidReadStall{ 3000 };
 // Best effort: the kernel clamps to its rmem/wmem maximum.
 constexpr int kSocketBufferBytes = 4 * 1024 * 1024;
 
@@ -307,19 +306,19 @@ bool TcpSocket::send_all(const uint8_t* data, size_t size)
     return true;
 }
 
-ReceiveResult TcpSocket::recv_all(uint8_t* data, size_t size, std::chrono::milliseconds timeout)
+RecvResult TcpSocket::recv_all(uint8_t* data, size_t size, std::chrono::milliseconds timeout)
 {
     size_t received = 0;
     while (received < size)
     {
-        const int ready = poll_fd(m_fd, POLLIN, received == 0 ? timeout : kMidMessageStall);
+        const int ready = poll_fd(m_fd, POLLIN, received == 0 ? timeout : kMidReadStall);
         if (ready == 0)
         {
-            return received == 0 ? ReceiveResult::Timeout : ReceiveResult::Closed;
+            return received == 0 ? RecvResult::Timeout : RecvResult::Closed;
         }
         if (ready < 0)
         {
-            return ReceiveResult::Closed;
+            return RecvResult::Closed;
         }
         const ssize_t n = ::recv(m_fd, data + received, size - received, 0);
         if (n < 0)
@@ -328,15 +327,15 @@ ReceiveResult TcpSocket::recv_all(uint8_t* data, size_t size, std::chrono::milli
             {
                 continue;
             }
-            return ReceiveResult::Closed;
+            return RecvResult::Closed;
         }
         if (n == 0)
         {
-            return ReceiveResult::Closed;
+            return RecvResult::Closed;
         }
         received += static_cast<size_t>(n);
     }
-    return ReceiveResult::Ok;
+    return RecvResult::Ok;
 }
 
 void TcpSocket::shutdown()
@@ -356,4 +355,4 @@ void TcpSocket::close()
     }
 }
 
-} // namespace remote_plugin_session
+} // namespace core

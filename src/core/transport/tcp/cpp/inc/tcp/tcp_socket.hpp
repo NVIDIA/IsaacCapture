@@ -3,23 +3,25 @@
 
 #pragma once
 
-#include "transport.hpp"
-
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <memory>
 #include <string>
-#include <utility>
-#include <vector>
 
-namespace remote_plugin_session
+namespace core
 {
 
 struct Endpoint
 {
     std::string host;
     uint16_t port = 0;
+};
+
+enum class RecvResult
+{
+    Ok,
+    Timeout,
+    Closed,
 };
 
 //! Minimal RAII wrapper over a blocking POSIX TCP socket (IPv4/IPv6 via getaddrinfo).
@@ -49,9 +51,8 @@ public:
 
     //! False when the peer closed or the send stalled past the socket send timeout.
     bool send_all(const uint8_t* data, size_t size);
-    //! Timeout applies to the wait for the first byte; a stall mid-message reports Closed.
-    //! Ok, Timeout or Closed.
-    ReceiveResult recv_all(uint8_t* data, size_t size, std::chrono::milliseconds timeout);
+    //! Reads exactly `size` bytes. Timeout applies to the wait for the first byte; a stall mid-read reports Closed.
+    RecvResult recv_all(uint8_t* data, size_t size, std::chrono::milliseconds timeout);
 
     //! Unblocks recv/send on other threads; the descriptor stays open until close().
     void shutdown();
@@ -64,13 +65,4 @@ private:
     int m_fd = -1;
 };
 
-//! Accepts one connection on `listener` and wraps it in `Transport`; null when the poll expires. `peer`, when
-//! given, receives the client's numeric host:port.
-template <typename Transport>
-std::unique_ptr<ITransport> accept_transport(TcpSocket& listener, std::chrono::milliseconds poll, std::string* peer)
-{
-    TcpSocket client = listener.accept(poll, peer);
-    return client.valid() ? std::make_unique<Transport>(std::move(client)) : nullptr;
-}
-
-} // namespace remote_plugin_session
+} // namespace core

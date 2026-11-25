@@ -12,7 +12,7 @@ namespace remote_plugin_session
 
 namespace protocol = remote_plugin_protocol;
 
-TcpTransport::TcpTransport(TcpSocket socket) : m_socket(std::move(socket))
+TcpTransport::TcpTransport(core::TcpSocket socket) : m_socket(std::move(socket))
 {
 }
 
@@ -24,10 +24,10 @@ bool TcpTransport::send(const uint8_t* frame, size_t size)
 ReceiveResult TcpTransport::receive(std::vector<uint8_t>& frame, std::chrono::milliseconds timeout)
 {
     frame.resize(protocol::kHeaderSize);
-    if (const ReceiveResult header = m_socket.recv_all(frame.data(), protocol::kHeaderSize, timeout);
-        header != ReceiveResult::Ok)
+    if (const core::RecvResult header = m_socket.recv_all(frame.data(), protocol::kHeaderSize, timeout);
+        header != core::RecvResult::Ok)
     {
-        return header;
+        return header == core::RecvResult::Timeout ? ReceiveResult::Timeout : ReceiveResult::Closed;
     }
 
     uint32_t payload_size = 0;
@@ -41,7 +41,8 @@ ReceiveResult TcpTransport::receive(std::vector<uint8_t>& frame, std::chrono::mi
     }
     frame.resize(protocol::kHeaderSize + payload_size);
     // A header without its payload within the stall window is a broken peer, not a quiet one.
-    return m_socket.recv_all(frame.data() + protocol::kHeaderSize, payload_size, kMidMessageStall) == ReceiveResult::Ok ?
+    return m_socket.recv_all(frame.data() + protocol::kHeaderSize, payload_size, kMidMessageStall) ==
+                   core::RecvResult::Ok ?
                ReceiveResult::Ok :
                ReceiveResult::Closed;
 }
@@ -51,9 +52,12 @@ void TcpTransport::shutdown()
     m_socket.shutdown();
 }
 
-std::unique_ptr<ITransport> TcpTransport::accept(TcpSocket& listener, std::chrono::milliseconds poll, std::string* peer)
+std::unique_ptr<ITransport> TcpTransport::accept(core::TcpSocket& listener,
+                                                 std::chrono::milliseconds poll,
+                                                 std::string* peer)
 {
-    return accept_transport<TcpTransport>(listener, poll, peer);
+    core::TcpSocket client = listener.accept(poll, peer);
+    return client.valid() ? std::make_unique<TcpTransport>(std::move(client)) : nullptr;
 }
 
 } // namespace remote_plugin_session

@@ -9,13 +9,9 @@ add_library(remote_plugin_session STATIC
     inc/remote_plugin_session/protocol_payloads.hpp
     remote_address.cpp
     inc/remote_plugin_session/remote_address.hpp
-    tcp_socket.cpp
-    inc/remote_plugin_session/tcp_socket.hpp
     tcp_transport.cpp
     inc/remote_plugin_session/tcp_transport.hpp
     inc/remote_plugin_session/transport.hpp
-    websocket_transport.cpp
-    inc/remote_plugin_session/websocket_transport.hpp
 )
 
 target_include_directories(remote_plugin_session
@@ -26,6 +22,7 @@ target_include_directories(remote_plugin_session
 target_link_libraries(remote_plugin_session
     PUBLIC
         pusherio::pusherio
+        transport::tcp
 )
 
 add_library(Teleop::remote_plugin_session ALIAS remote_plugin_session)
