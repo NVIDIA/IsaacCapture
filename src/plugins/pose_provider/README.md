@@ -315,17 +315,26 @@ finds (`CUDAToolkit_ROOT` selects one). Without a toolkit, set `CUVSLAM_CUDA_LIB
 directory holding those libraries, such as the `nvidia/cu13/lib` directory that NVIDIA's CUDA 13
 Python wheels install. `CUDA_VISIBLE_DEVICES` selects the GPU.
 
-With the adapter, the build also has `pose_provider_cuvslam_tests`, which runs `PoseProvider`
-with cuVSLAM on a scripted camera input of synthetic stereo images; it needs a GPU. Build it with
-`cmake --build build --target pose_provider_cuvslam_tests` and run it with
-`ctest --test-dir build -L gpu`.
+With the adapter, the build also has `pose_provider_cuvslam_tests`: unit tests of the adapter's
+trust check and anchoring, and cases that run `PoseProvider` with cuVSLAM on a scripted camera input
+of synthetic stereo images, which need a GPU. Build it with
+`cmake --build build --target pose_provider_cuvslam_tests`.
+`ctest --test-dir build -L pose_provider` runs it with the plugin's other tests, and `-L gpu`
+selects the GPU cases.
 
 - **Input:** Stereo mode without IMU, packed `Gray8` (stride equal to width), distortion
   `none`, `radtan5` or `rational8`. The plugin undistorts both images and passes `none`.
 - **Frames:** Body is cuVSLAM's rig frame, and SlamWorld, the run's map frame, is Body at the
-  first image group. cuVSLAM reports a pose for that group even when the view has no features, so
-  a view it cannot track from the second group on, start-up included, fails the run.
-- **Lost tracking** after the first `Tracking` pose is a fatal error, because cuVSLAM odometry
-  may then continue in a new world frame.
+  first `Tracking` pose. SlamWorld is not gravity-aligned (the left camera's optical frame,
+  +Y down, at that pose).
+- **Start-up:** cuVSLAM can return a pose for a view it cannot track, such as covered lenses,
+  so the adapter reports `Initializing` until 15 consecutive image groups have a pose whose
+  covariance diagonal is finite and non-negative and whose x, y and z variances sum to at most
+  25 square meters, half a second at 30 Hz. An all-zero diagonal after a fresh odometry's first
+  group fails this check, and a group that fails it restarts cuVSLAM's odometry for the next
+  group.
+- **Lost tracking:** after the first `Tracking` pose, the run fails on a group without a pose, with
+  a negative or non-finite variance on its covariance diagonal, or with an all-zero diagonal, which
+  cuVSLAM reports when its map is empty; cuVSLAM odometry may then continue in a new world frame.
 - **`engine_settings`:** `image_capacity=<n>` (default 4) and `pose_capacity=<n>` (default 16),
   separated by `;` or newlines. The plugin sets no `engine_settings` yet, so the defaults apply.

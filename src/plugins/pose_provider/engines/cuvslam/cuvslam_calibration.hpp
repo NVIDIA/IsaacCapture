@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// Canonical calibration to cuVSLAM types. The cuVSLAM rig frame is Body, so world_from_rig is T_slamworld_body.
+// Canonical calibration to cuVSLAM types. The cuVSLAM rig frame is Body, so world_from_rig is Body's pose in
+// cuVSLAM's world.
 #pragma once
 
 #include <cuvslam/cuvslam2.h>

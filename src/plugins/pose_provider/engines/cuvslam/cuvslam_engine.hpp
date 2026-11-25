@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // In-process adapter for cuVSLAM stereo visual odometry on packed host Gray8 images. One worker thread calls
-// Odometry::Track() per accepted group in admission order. A lost track after the first Tracking pose is a fatal
-// error, because cuVSLAM odometry may then continue in a new world frame.
+// Odometry::Track() per accepted group in admission order; CuvslamTrust decides what each result reports.
 #pragma once
+
+#include "inc/pose_engine_cuvslam/cuvslam_trust.hpp"
 
 #include <cuvslam/cuvslam2.h>
 #include <pose_engine_api/pose_engine.hpp>
@@ -79,7 +80,8 @@ private:
 
     // Worker thread only, after start().
     std::unique_ptr<cuvslam::Odometry> odometry_;
-    bool tracked_ = false;
+    CuvslamTrust trust_;
+    Transform T_cuvslamworld_slamworld_; // Body at the first Tracking pose, in cuVSLAM's world.
 
     mutable std::mutex mutex_;
     std::condition_variable input_ready_;

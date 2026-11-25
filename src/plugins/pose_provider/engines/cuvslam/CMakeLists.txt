@@ -49,9 +49,12 @@ if(POSE_ENGINE_CUVSLAM)
         cuvslam_calibration.hpp
         cuvslam_engine.cpp
         cuvslam_engine.hpp
+        inc/pose_engine_cuvslam/cuvslam_trust.hpp
     )
 
     target_include_directories(pose_engine_cuvslam
+        INTERFACE
+            $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/inc>
         PRIVATE
             ${POSE_ENGINE_CUVSLAM_INCLUDE_DIRS}
     )

@@ -384,19 +384,32 @@ std::optional<EnginePose> CuvslamPoseEngine::track(const EngineImageGroup& group
     }
     // Track() is synchronous: it has finished reading the host pixels when it returns.
     const cuvslam::PoseEstimate estimate = odometry_->Track(images);
-    if (estimate.world_from_rig)
+    switch (trust_.next(estimate.world_from_rig ? &estimate.world_from_rig->covariance_xyz_rpy : nullptr))
     {
-        tracked_ = true;
-        return EnginePose{ group.group_id, group.anchor, from_cuvslam(estimate.world_from_rig->pose),
-                           TrackingState::Tracking };
-    }
-    if (tracked_)
-    {
+    case CuvslamTrustStep::Restart:
+        // cuVSLAM 17.0.1 has no reset call: a new Odometry tracks the next group in a new world.
+        odometry_.reset();
+        odometry_ = std::make_unique<cuvslam::Odometry>(make_cuvslam_rig(setup_), cuvslam::Odometry::GetDefaultConfig());
+        return EnginePose{ group.group_id, group.anchor, Transform{}, TrackingState::Initializing };
+    case CuvslamTrustStep::Hold:
+        return EnginePose{ group.group_id, group.anchor, Transform{}, TrackingState::Initializing };
+    case CuvslamTrustStep::Fail:
         failure = "cuVSLAM lost tracking at image group " + std::to_string(group.group_id) +
                   "; its odometry may continue in a new world frame";
         return std::nullopt;
+    case CuvslamTrustStep::FailZeroCovariance:
+        failure = "cuVSLAM lost tracking at image group " + std::to_string(group.group_id) +
+                  "; its pose covariance is all zero, as cuVSLAM reports for an empty map";
+        return std::nullopt;
+    case CuvslamTrustStep::Anchor:
+        T_cuvslamworld_slamworld_ = from_cuvslam(estimate.world_from_rig->pose);
+        break;
+    case CuvslamTrustStep::Track:
+        break;
     }
-    return EnginePose{ group.group_id, group.anchor, Transform{}, TrackingState::Initializing };
+    return EnginePose{ group.group_id, group.anchor,
+                       cuvslam_detail::relative(T_cuvslamworld_slamworld_, from_cuvslam(estimate.world_from_rig->pose)),
+                       TrackingState::Tracking };
 }
 
 void CuvslamPoseEngine::run_worker()

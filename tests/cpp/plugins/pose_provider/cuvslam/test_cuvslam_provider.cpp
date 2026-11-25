@@ -45,6 +45,7 @@ constexpr double kStepM = 0.005; // Camera motion along +X per frame, one pixel 
 constexpr int kCellPx = 4; // Texture lattice spacing.
 constexpr double kPositionToleranceM = 0.02;
 constexpr double kRotationToleranceRad = 0.01;
+constexpr std::ptrdiff_t kInitializingGroups = 14; // The adapter reports Tracking from its 15th trusted group.
 constexpr std::chrono::seconds kRunDeadline{ 30 }; // A hang guard; a run takes about a second.
 constexpr const char* kPoseCollection = "pose/cuvslam";
 
@@ -359,8 +360,8 @@ TEST_CASE("PoseProvider publishes the cuVSLAM adapter's track of a moving stereo
     CHECK(run.camera->input_destroyed());
     CHECK(run.camera->frames_released() == kFrames);
 
-    // One estimate per frame, in order, at its frame's times. SlamWorld is Body at the first Tracking pose, and every
-    // later one is Tracking.
+    // One estimate per frame, in order, at its frame's times. The first kInitializingGroups are Initializing, SlamWorld
+    // is Body at the first Tracking pose, and every later one is Tracking.
     REQUIRE(run.published.size() == kFrames);
     for (std::size_t i = 0; i < kFrames; ++i)
     {
@@ -371,6 +372,9 @@ TEST_CASE("PoseProvider publishes the cuVSLAM adapter's track of a moving stereo
     const auto first =
         std::find_if(run.published.begin(), run.published.end(), [](const PublishedPose& pose) { return pose.valid; });
     REQUIRE(first != run.published.end());
+    CHECK(first - run.published.begin() == kInitializingGroups);
+    CHECK(std::hypot(first->position[0], first->position[1], first->position[2]) < 1e-6);
+    CHECK(std::hypot(first->orientation[0], first->orientation[1], first->orientation[2]) < 1e-6);
     double worst_position = 0.0;
     double worst_rotation = 0.0;
     for (auto pose = first; pose != run.published.end(); ++pose)
@@ -391,7 +395,7 @@ TEST_CASE("PoseProvider publishes the cuVSLAM adapter's track of a moving stereo
 TEST_CASE("Lost tracking under the cuVSLAM adapter fails the run with Engine and releases everything",
           "[gpu][pose_provider]")
 {
-    constexpr uint64_t kTextured = 20;
+    constexpr uint64_t kTextured = 20; // More than the adapter's 15-group start-up.
     PlaneRun run;
     const ProviderStatus status = drive(run, plane_frames(kTextured + 10, kTextured + 1));
     log_timings(run, "lost-tracking run");

@@ -1,0 +1,181 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+// The cuVSLAM adapter's trust rules on hand-written covariances, and its anchoring on hand-written poses. Needs no GPU.
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <pose_engine_cuvslam/cuvslam_trust.hpp>
+
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <limits>
+#include <vector>
+
+using namespace pose_provider;
+
+namespace
+{
+
+constexpr int kStartupGroups = 15;
+
+// x, y and z variances in m^2, and one variance in rad^2 for each rotation.
+CuvslamCovariance covariance(float x, float y, float z, float rotation)
+{
+    CuvslamCovariance result{};
+    result[0] = x;
+    result[7] = y;
+    result[14] = z;
+    result[21] = rotation;
+    result[28] = rotation;
+    result[35] = rotation;
+    return result;
+}
+
+// cuVSLAM's "no estimate yet" value with, at each diagonal position in turn, a negative, NaN or infinite term.
+std::vector<CuvslamCovariance> invalid_diagonals()
+{
+    std::vector<CuvslamCovariance> result;
+    for (std::size_t i = 0; i < 6; ++i)
+    {
+        for (float term : { -1e-6F, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity() })
+        {
+            result.push_back(covariance(1, 1, 1, 1));
+            result.back()[i * 7] = term;
+        }
+    }
+    return result;
+}
+
+// After kStartupGroups - 1 trusted groups, @p untrusted restarts the count, so Tracking starts kStartupGroups later.
+void check_restart(const CuvslamCovariance* untrusted)
+{
+    const CuvslamCovariance prior = covariance(1, 1, 1, 1);
+    CuvslamTrust trust;
+    for (int i = 1; i < kStartupGroups; ++i)
+    {
+        REQUIRE(trust.next(&prior) == CuvslamTrustStep::Hold);
+    }
+    CHECK(trust.next(untrusted) == CuvslamTrustStep::Restart);
+    for (int i = 1; i < kStartupGroups; ++i)
+    {
+        CHECK(trust.next(&prior) == CuvslamTrustStep::Hold);
+    }
+    CHECK(trust.next(&prior) == CuvslamTrustStep::Anchor);
+}
+
+} // namespace
+
+TEST_CASE("The cuVSLAM adapter starts Tracking at the 15th consecutive trusted group", "[unit][pose_provider]")
+{
+    CuvslamCovariance correlated = covariance(1, 1, 1, 1);
+    correlated[1] = -0.5F;
+    correlated[6] = -0.5F;
+    const std::vector<CuvslamCovariance> trusted{
+        covariance(1, 1, 1, 1), // The "no estimate yet" value.
+        covariance(10, 10, 4.99F, 1), // x, y and z just under 25 m^2,
+        covariance(10, 10, 5, 1), // and exactly 25 m^2.
+        covariance(1, 1, 1, 1000), // Rotation is not bounded.
+        correlated, // Off the diagonal, a negative term is a correlation.
+    };
+    for (const CuvslamCovariance& group : trusted)
+    {
+        CuvslamTrust trust;
+        for (int i = 1; i < kStartupGroups; ++i)
+        {
+            CHECK(trust.next(&group) == CuvslamTrustStep::Hold);
+        }
+        CHECK(trust.next(&group) == CuvslamTrustStep::Anchor);
+        CHECK(trust.next(&group) == CuvslamTrustStep::Track);
+    }
+}
+
+TEST_CASE("A group that fails the cuVSLAM adapter's start-up check restarts the count", "[unit][pose_provider]")
+{
+    check_restart(nullptr);
+    const CuvslamCovariance over = covariance(10, 10, 5.01F, 1); // x, y and z just over 25 m^2.
+    check_restart(&over);
+    const CuvslamCovariance zero{};
+    check_restart(&zero);
+    for (const CuvslamCovariance& invalid : invalid_diagonals())
+    {
+        check_restart(&invalid);
+    }
+}
+
+TEST_CASE("Once Tracking the cuVSLAM adapter fails the run only on a missing pose or an invalid or all-zero diagonal",
+          "[unit][pose_provider]")
+{
+    const CuvslamCovariance prior = covariance(1, 1, 1, 1);
+    CuvslamTrust trust;
+    for (int i = 1; i < kStartupGroups; ++i)
+    {
+        REQUIRE(trust.next(&prior) == CuvslamTrustStep::Hold);
+    }
+    REQUIRE(trust.next(&prior) == CuvslamTrustStep::Anchor);
+
+    // The "no estimate yet" value far from cuVSLAM's origin: far over the start-up bound, and still Tracking.
+    const CuvslamCovariance far = covariance(5000, 5000, 5000, 1);
+    CHECK(trust.next(&far) == CuvslamTrustStep::Track);
+    for (std::size_t i = 0; i < 6; ++i)
+    {
+        CuvslamCovariance one_zero = prior;
+        one_zero[i * 7] = 0.0F;
+        CHECK(trust.next(&one_zero) == CuvslamTrustStep::Track);
+        CuvslamCovariance one_nonzero{};
+        one_nonzero[i * 7] = 1.0F;
+        CHECK(trust.next(&one_nonzero) == CuvslamTrustStep::Track);
+    }
+    CHECK(trust.next(nullptr) == CuvslamTrustStep::Fail);
+    for (const CuvslamCovariance& invalid : invalid_diagonals())
+    {
+        CHECK(trust.next(&invalid) == CuvslamTrustStep::Fail);
+    }
+    const CuvslamCovariance zero{};
+    CHECK(trust.next(&zero) == CuvslamTrustStep::FailZeroCovariance);
+}
+
+TEST_CASE("An all-zero diagonal counts toward the cuVSLAM adapter's start-up only as a fresh odometry's first group",
+          "[unit][pose_provider]")
+{
+    const CuvslamCovariance zero{};
+    const CuvslamCovariance prior = covariance(1, 1, 1, 1);
+    CuvslamTrust trust;
+    CHECK(trust.next(&zero) == CuvslamTrustStep::Hold);
+    for (int i = 2; i < kStartupGroups; ++i)
+    {
+        CHECK(trust.next(&prior) == CuvslamTrustStep::Hold);
+    }
+    CHECK(trust.next(&prior) == CuvslamTrustStep::Anchor);
+
+    CuvslamTrust restarted;
+    CHECK(restarted.next(&zero) == CuvslamTrustStep::Hold);
+    CHECK(restarted.next(&zero) == CuvslamTrustStep::Restart);
+    CHECK(restarted.next(&zero) == CuvslamTrustStep::Hold);
+    for (int i = 2; i < kStartupGroups; ++i)
+    {
+        CHECK(restarted.next(&prior) == CuvslamTrustStep::Hold);
+    }
+    CHECK(restarted.next(&prior) == CuvslamTrustStep::Anchor);
+}
+
+TEST_CASE("The cuVSLAM adapter's poses are relative to Body at the first Tracking pose", "[unit][pose_provider]")
+{
+    // The anchor is turned 90 degrees about Z; the pose is turned a further 90 degrees about the anchor's X axis and
+    // moved 1 m along the world's X and Z axes.
+    const double s = std::sqrt(0.5);
+    const Transform anchor{ { 1, 2, 3 }, { 0, 0, s, s } };
+    const Transform pose{ { 2, 2, 4 }, { 0.5, 0.5, 0.5, 0.5 } };
+    const Transform result = cuvslam_detail::relative(anchor, pose);
+    const std::array<double, 3> translation{ 0, -1, 1 };
+    const std::array<double, 4> rotation{ s, 0, 0, s };
+    for (std::size_t i = 0; i < 3; ++i)
+    {
+        CHECK_THAT(result.translation_m[i], Catch::Matchers::WithinAbs(translation[i], 1e-12));
+    }
+    for (std::size_t i = 0; i < 4; ++i)
+    {
+        CHECK_THAT(result.rotation_xyzw[i], Catch::Matchers::WithinAbs(rotation[i], 1e-12));
+    }
+}

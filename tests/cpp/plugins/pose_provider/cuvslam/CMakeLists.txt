@@ -3,6 +3,7 @@
 
 add_executable(pose_provider_cuvslam_tests
     test_cuvslam_provider.cpp
+    test_cuvslam_trust.cpp
 )
 
 target_link_libraries(pose_provider_cuvslam_tests
