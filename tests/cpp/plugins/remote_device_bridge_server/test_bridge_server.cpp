@@ -12,7 +12,6 @@
 #include <remote_plugin_session/protocol_payloads.hpp>
 #include <remote_plugin_session/remote_plugin_session.hpp>
 #include <remote_plugin_session/tcp_transport.hpp>
-#include <remote_plugin_session/websocket_transport.hpp>
 #include <sys/wait.h>
 #include <tcp/tcp_socket.hpp>
 
@@ -334,12 +333,10 @@ public:
         }
         close(ready[1]);
         pollfd fd{ ready[0], POLLIN, 0 };
-        std::array<uint16_t, 2> ports{};
-        if (poll(&fd, 1, static_cast<int>(kWait.count())) == 1 &&
-            read(ready[0], ports.data(), sizeof(ports)) == sizeof(ports))
+        uint16_t port = 0;
+        if (poll(&fd, 1, static_cast<int>(kWait.count())) == 1 && read(ready[0], &port, sizeof(port)) == sizeof(port))
         {
-            m_port = ports[0];
-            m_ws_port = ports[1];
+            m_port = port;
         }
         close(ready[0]);
         REQUIRE(m_port != 0);
@@ -368,12 +365,6 @@ public:
     uint16_t port() const
     {
         return m_port;
-    }
-
-    //! 0 unless the options set ws_listen.
-    uint16_t ws_port() const
-    {
-        return m_ws_port;
     }
 
     std::string log() const
@@ -411,7 +402,7 @@ private:
         dup2(log_fd, STDERR_FILENO);
         close(log_fd);
         std::signal(SIGTERM, on_sigterm);
-        std::array<uint16_t, 2> ports{};
+        uint16_t port = 0;
         try
         {
             BridgeServer server(options,
@@ -421,15 +412,15 @@ private:
                                                       std::vector<std::shared_ptr<core::ITracker>>)
                                     { return std::make_unique<FakeSession>(app_name, requirements); };
                                 });
-            ports = { server.port(), server.ws_port().value_or(0) };
-            (void)!write(ready_fd, ports.data(), sizeof(ports));
+            port = server.port();
+            (void)!write(ready_fd, &port, sizeof(port));
             close(ready_fd);
             server.run(g_bridge_stop);
         }
         catch (const std::exception& e)
         {
             std::cerr << "bridge failed: " << e.what() << std::endl;
-            (void)!write(ready_fd, ports.data(), sizeof(ports));
+            (void)!write(ready_fd, &port, sizeof(port));
         }
         std::cout.flush();
         std::cerr.flush();
@@ -439,7 +430,6 @@ private:
     std::string m_log_path;
     pid_t m_pid = -1;
     uint16_t m_port = 0;
-    uint16_t m_ws_port = 0;
 };
 
 //! Speaks the wire protocol by hand: optionally no HELLO, any capture time, no PONGs. Heartbeats keep the bridge's
@@ -837,7 +827,6 @@ TEST_CASE("A refused client whose HELLO is 400 ms late still gets 'bridge full'"
 {
     BridgeOptions options;
     options.max_clients = 1;
-    options.ws_listen = Endpoint{ "127.0.0.1", 0 };
     BridgeProcess bridge(options);
     auto first = connect(bridge.port(), "first");
     REQUIRE(bridge.wait_log("session open app=first"));
@@ -848,28 +837,13 @@ TEST_CASE("A refused client whose HELLO is 400 ms late still gets 'bridge full'"
         protocol::encode_frame(protocol::FrameType::Hello, protocol::kSessionChannelId, protocol::encode_hello(hello));
     protocol::stamp_header(hello_frame, 0, core::os_monotonic_now_ns());
 
-    std::unique_ptr<ITransport> late;
+    // The ACK is there before the HELLO is sent.
+    TcpSocket socket = TcpSocket::connect(Endpoint{ "127.0.0.1", bridge.port() }, kWait);
+    std::this_thread::sleep_for(Ms(400));
+    auto late = std::make_unique<TcpTransport>(std::move(socket));
     std::vector<uint8_t> bytes;
-    SECTION("tcp: the ACK is there before the HELLO is sent")
-    {
-        TcpSocket socket = TcpSocket::connect(Endpoint{ "127.0.0.1", bridge.port() }, kWait);
-        std::this_thread::sleep_for(Ms(400));
-        late = std::make_unique<TcpTransport>(std::move(socket));
-        REQUIRE(late->receive(bytes, Ms(0)) == ReceiveResult::Ok);
-    }
-    SECTION("ws: the upgrade itself arrives 400 ms late")
-    {
-        REQUIRE(bridge.ws_port() != 0);
-        TcpSocket socket = TcpSocket::connect(Endpoint{ "127.0.0.1", bridge.ws_port() }, kWait);
-        std::this_thread::sleep_for(Ms(400));
-        late = std::make_unique<WebSocketTransport>(
-            std::move(socket), "127.0.0.1:" + std::to_string(bridge.ws_port()), "/", kWait);
-    }
+    REQUIRE(late->receive(bytes, Ms(0)) == ReceiveResult::Ok);
     REQUIRE(late->send(hello_frame.data(), hello_frame.size()));
-    if (bytes.empty())
-    {
-        REQUIRE(late->receive(bytes, kWait) == ReceiveResult::Ok);
-    }
     const protocol::Frame frame = protocol::split_frame(std::move(bytes));
     REQUIRE(frame.header.type == protocol::FrameType::HelloAck);
     const protocol::HelloAck ack = protocol::decode_hello_ack(frame.payload);
@@ -884,9 +858,7 @@ TEST_CASE("A refused client whose HELLO is 400 ms late still gets 'bridge full'"
 TEST_CASE("A HELLO from a protocol version 0 sender gets HELLO_ACK(false) with the logged reason, then the close",
           "[remote_device_bridge][unit]")
 {
-    BridgeOptions options;
-    options.ws_listen = Endpoint{ "127.0.0.1", 0 };
-    BridgeProcess bridge(options);
+    BridgeProcess bridge;
 
     // A version-0 frame as the previous wire format sent it: HELLO payload led by its own u16 version (2).
     protocol::Hello hello;
@@ -898,17 +870,7 @@ TEST_CASE("A HELLO from a protocol version 0 sender gets HELLO_ACK(false) with t
     hello_frame[protocol::kVersionOffset] = 0;
     protocol::stamp_header(hello_frame, 0, core::os_monotonic_now_ns());
 
-    std::unique_ptr<ITransport> old_client;
-    SECTION("tcp")
-    {
-        old_client = std::make_unique<TcpTransport>(TcpSocket::connect(Endpoint{ "127.0.0.1", bridge.port() }, kWait));
-    }
-    SECTION("ws")
-    {
-        old_client =
-            std::make_unique<WebSocketTransport>(TcpSocket::connect(Endpoint{ "127.0.0.1", bridge.ws_port() }, kWait),
-                                                 "127.0.0.1:" + std::to_string(bridge.ws_port()), "/", kWait);
-    }
+    auto old_client = std::make_unique<TcpTransport>(TcpSocket::connect(Endpoint{ "127.0.0.1", bridge.port() }, kWait));
     REQUIRE(old_client->send(hello_frame.data(), hello_frame.size()));
     std::vector<uint8_t> bytes;
     REQUIRE(old_client->receive(bytes, kWait) == ReceiveResult::Ok);

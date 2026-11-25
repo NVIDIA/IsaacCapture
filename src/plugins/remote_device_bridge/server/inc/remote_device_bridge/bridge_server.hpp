@@ -43,8 +43,6 @@ enum class ClockSource
 struct BridgeOptions
 {
     core::Endpoint listen{ "0.0.0.0", remote_plugin_session::kDefaultBridgePort };
-    //! Second listener speaking WebSocket (same frames, same --max-clients budget).
-    std::optional<core::Endpoint> ws_listen;
     //! Overrides the HELLO app name.
     std::optional<std::string> app_name;
     int wrist_rate_hz = 90;
@@ -74,9 +72,8 @@ public:
     BridgeServer(BridgeOptions options, SessionFactory session_factory);
     ~BridgeServer();
 
-    //! Bound ports (useful with port 0).
+    //! Bound port (useful with port 0).
     uint16_t port() const;
-    std::optional<uint16_t> ws_port() const;
 
     //! Accept loop; returns once stop becomes true and every client has been reaped.
     void run(const std::atomic<bool>& stop);
@@ -98,7 +95,6 @@ private:
     BridgeOptions m_options;
     SessionFactory m_session_factory;
     core::TcpSocket m_listener;
-    core::TcpSocket m_ws_listener;
     std::unique_ptr<detail::HandOwners, detail::HandOwnersUnmap> m_hand_owners;
     std::unique_ptr<SampleCsv> m_csv; //!< --stats-csv, opened before the first fork
     std::list<ClientRecord> m_clients;

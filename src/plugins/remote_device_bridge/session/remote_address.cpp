@@ -73,7 +73,7 @@ RemoteAddress parse_remote(const std::string& text, uint16_t default_port)
 
 RemoteAddress parse_bridge_remote(const std::string& text)
 {
-    return parse_remote(text, text.starts_with("ws://") ? kDefaultBridgeWsPort : kDefaultBridgePort);
+    return parse_remote(text, kDefaultBridgePort);
 }
 
 std::unique_ptr<ITransport> connect_transport(const RemoteAddress& remote, std::chrono::milliseconds timeout)

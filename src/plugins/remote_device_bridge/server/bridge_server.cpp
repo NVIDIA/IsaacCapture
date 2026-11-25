@@ -12,7 +12,6 @@
 #include <remote_plugin_session/protocol_frame.hpp>
 #include <remote_plugin_session/protocol_payloads.hpp>
 #include <remote_plugin_session/tcp_transport.hpp>
-#include <remote_plugin_session/websocket_transport.hpp>
 #include <sys/mman.h>
 #include <sys/wait.h>
 #include <tcp/tcp_socket.hpp>
@@ -33,7 +32,6 @@
 #include <mutex>
 #include <new>
 #include <optional>
-#include <poll.h>
 #include <set>
 #include <stdexcept>
 #include <system_error>
@@ -67,8 +65,8 @@ constexpr std::chrono::nanoseconds kPeerTimeout{ 3'000'000'000 };
 //! After a failed send, how long the reader gets to see the hang-up and apply the client's last frames before the
 //! session ends anyway (a stalled link).
 constexpr std::chrono::milliseconds kSendFailureGrace{ 500 };
-// A refused client gets "bridge full" as soon as its transport is up (ws://: after the upgrade, waited for this
-// long), then the connection lingers this long so the ACK is delivered and a late HELLO is read, not reset.
+// A refused client gets "bridge full" at once, then the connection lingers this long so the ACK is delivered and a
+// late HELLO is read, not reset.
 constexpr std::chrono::milliseconds kLingerWait{ 1000 };
 // Refusal children alive at once; past this a refused client gets a best-effort ACK and an immediate close.
 constexpr size_t kMaxRefusing = 16;
@@ -857,10 +855,6 @@ std::vector<uint8_t> bridge_full_ack()
 //! ACK) or kLingerWait passes, so the close is a FIN even when the HELLO arrives late.
 void send_bridge_full(ITransport& client, std::vector<uint8_t> ack)
 {
-    if (client.wait_ready(kLingerWait) != ReceiveResult::Ok)
-    {
-        return;
-    }
     protocol::stamp_header(ack, 0, core::os_monotonic_now_ns());
     if (!client.send(ack.data(), ack.size()))
     {
@@ -916,12 +910,6 @@ BridgeServer::BridgeServer(BridgeOptions options, SessionFactory session_factory
         throw std::invalid_argument("BridgeOptions: max_schema_bytes must be positive");
     }
     m_listener = core::TcpSocket::listen(m_options.listen, m_options.max_clients);
-    if (m_options.ws_listen)
-    {
-        m_ws_listener = core::TcpSocket::listen(*m_options.ws_listen, m_options.max_clients);
-        logger()->info(
-            "remote_device_bridge listening for ws:// on {}:{}", m_options.ws_listen->host, m_ws_listener.local_port());
-    }
     if (m_options.stats_csv)
     {
         m_csv = std::make_unique<SampleCsv>(*m_options.stats_csv);
@@ -949,15 +937,6 @@ BridgeServer::~BridgeServer() = default;
 uint16_t BridgeServer::port() const
 {
     return m_listener.local_port();
-}
-
-std::optional<uint16_t> BridgeServer::ws_port() const
-{
-    if (!m_ws_listener.valid())
-    {
-        return std::nullopt;
-    }
-    return m_ws_listener.local_port();
 }
 
 void BridgeServer::release_hands(const ClientRecord& client)
@@ -1055,12 +1034,11 @@ void BridgeServer::admit_client(std::unique_ptr<ITransport> client, const std::s
             client->send(ack.data(), ack.size());
             return;
         }
-        // A child answers so the accept loop never waits on a slow client (the ws:// upgrade, the linger).
+        // A child answers so the accept loop never waits on a slow client (the linger).
         const pid_t pid = fork();
         if (pid == 0)
         {
             m_listener.close();
-            m_ws_listener.close();
             send_bridge_full(*client, bridge_full_ack());
             _exit(0);
         }
@@ -1082,7 +1060,6 @@ void BridgeServer::admit_client(std::unique_ptr<ITransport> client, const std::s
     if (pid == 0)
     {
         m_listener.close();
-        m_ws_listener.close();
         const bool ok =
             serve_client(std::move(client), id, m_options, m_session_factory, *m_hand_owners, m_csv.get(), stop);
         // _exit skips stdio teardown: flush the logger's file sink and stdout first.
@@ -1099,32 +1076,11 @@ void BridgeServer::run(const std::atomic<bool>& stop)
     while (!stop.load())
     {
         reap_finished();
-        std::array<pollfd, 2> listeners{ pollfd{ m_listener.fd(), POLLIN, 0 }, pollfd{ m_ws_listener.fd(), POLLIN, 0 } };
-        const nfds_t count = m_ws_listener.valid() ? 2 : 1;
-        const int ready = ::poll(listeners.data(), count, static_cast<int>(kAcceptPoll.count()));
-        if (ready < 0 && errno != EINTR)
+        std::string peer;
+        if (std::unique_ptr<ITransport> client =
+                remote_plugin_session::TcpTransport::accept(m_listener, kAcceptPoll, &peer))
         {
-            throw std::runtime_error(std::string("poll(accept): ") + std::strerror(errno));
-        }
-        if (ready <= 0)
-        {
-            continue;
-        }
-        for (nfds_t i = 0; i < count; ++i)
-        {
-            if ((listeners[i].revents & POLLIN) == 0)
-            {
-                continue;
-            }
-            std::string peer;
-            std::unique_ptr<ITransport> client =
-                i == 0 ? remote_plugin_session::TcpTransport::accept(m_listener, std::chrono::milliseconds{ 0 }, &peer) :
-                         remote_plugin_session::WebSocketTransport::accept(
-                             m_ws_listener, std::chrono::milliseconds{ 0 }, &peer);
-            if (client)
-            {
-                admit_client(std::move(client), i == 0 ? peer : "ws://" + peer, stop);
-            }
+            admit_client(std::move(client), peer, stop);
         }
     }
     stop_and_reap_all();

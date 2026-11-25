@@ -68,13 +68,11 @@ void print_usage()
 {
     const remote_device_bridge::BridgeOptions defaults;
     std::cout
-        << "Usage: remote_device_bridge [--listen=<ip:port>] [--ws-listen=<ip:port>] [--app-name=<str>]\n"
+        << "Usage: remote_device_bridge [--listen=<ip:port>] [--app-name=<str>]\n"
            "                            [--wrist-rate-hz=<n>] [--max-clients=<n>] [--max-sample-age-ms=<n>]\n"
            "                            [--max-schema-bytes=<n>] [--clock-source=two-way|one-way]\n"
            "                            [--stats-csv=<path>]\n"
         << "  --listen             bind address (default " << defaults.listen.host << ":" << defaults.listen.port << ")\n"
-        << "  --ws-listen          also accept WebSocket clients (--remote=ws://...) here; no TLS (default off,\n"
-        << "                       port " << remote_plugin_session::kDefaultBridgeWsPort << " when omitted)\n"
         << "  --app-name           OpenXR app name; defaults to the name the client sends in HELLO\n"
         << "  --wrist-rate-hz      wrist sample rate towards the client (default " << defaults.wrist_rate_hz << ")\n"
         << "  --max-clients        concurrent clients; further ones get HELLO_ACK 'bridge full' (default "
@@ -98,11 +96,6 @@ remote_device_bridge::BridgeOptions parse_args(int argc, char** argv)
         if (auto value = flag_value(arg, "--listen"))
         {
             options.listen = remote_plugin_session::parse_endpoint(*value, remote_plugin_session::kDefaultBridgePort);
-        }
-        else if (auto value = flag_value(arg, "--ws-listen"))
-        {
-            options.ws_listen =
-                remote_plugin_session::parse_endpoint(*value, remote_plugin_session::kDefaultBridgeWsPort);
         }
         else if (auto value = flag_value(arg, "--app-name"))
         {
