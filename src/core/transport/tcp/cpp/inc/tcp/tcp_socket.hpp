@@ -44,8 +44,8 @@ public:
     static TcpSocket connect(const Endpoint& endpoint, std::chrono::milliseconds timeout);
     //! Throws std::runtime_error when bind/listen fails. Port 0 picks an ephemeral port.
     static TcpSocket listen(const Endpoint& endpoint, int backlog);
-    //! Returns an invalid socket when the timeout expires; throws on a hard error. `peer`, when given, receives
-    //! the client's numeric host:port.
+    //! Returns an invalid socket when no connection is taken (timeout, interrupted wait, aborted connection);
+    //! throws on a hard error. `peer`, when given, receives the client's numeric host:port.
     TcpSocket accept(std::chrono::milliseconds timeout, std::string* peer = nullptr);
 
     bool valid() const;

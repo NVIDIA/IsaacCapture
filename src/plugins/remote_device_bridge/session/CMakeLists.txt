@@ -22,7 +22,7 @@ target_include_directories(remote_plugin_session
 target_link_libraries(remote_plugin_session
     PUBLIC
         pusherio::pusherio
-        transport::tcp
+        transport::transport_tcp
 )
 
 add_library(Teleop::remote_plugin_session ALIAS remote_plugin_session)

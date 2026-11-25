@@ -8,7 +8,7 @@ add_executable(transport_tcp_tests
 )
 
 target_link_libraries(transport_tcp_tests PRIVATE
-    transport::tcp
+    transport::transport_tcp
     Catch2::Catch2WithMain
 )
 
