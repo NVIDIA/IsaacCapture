@@ -116,8 +116,8 @@ XrPosef parse_aim_to_wrist(const std::string& arg, spdlog::logger& logger)
 struct AppArgs
 {
     ManusPluginConfig config;
-    //! host[:port] of a remote_device_bridge; empty selects the local OpenXR session.
-    std::string remote_endpoint;
+    //! host[:port] of a remote_device_bridge; unset selects the local OpenXR session.
+    std::optional<std::string> remote_endpoint;
 };
 
 AppArgs parse_args(int argc, char** argv)
@@ -137,10 +137,6 @@ AppArgs parse_args(int argc, char** argv)
         else if (starts_with(arg, "--remote="))
         {
             args.remote_endpoint = arg.substr(std::string("--remote=").size());
-            if (args.remote_endpoint.empty())
-            {
-                throw std::runtime_error("ManusHandPlugin: --remote= needs host[:port]");
-            }
         }
         else if (starts_with(arg, "--left-calibration="))
         {
@@ -197,7 +193,7 @@ AppArgs parse_args(int argc, char** argv)
     }
 
     // RemotePluginSession's pull channel exposes no trackers, so the haptic reader cannot run over --remote.
-    if (!args.remote_endpoint.empty() && config.haptic)
+    if (args.remote_endpoint && config.haptic)
     {
         if (datasets_arg)
         {
@@ -225,13 +221,13 @@ try
 
     // Empty for the local path: ManusTracker then opens its own OpenXR session, so this executable links no loader.
     core::PluginSessionFactory remote_session_factory;
-    if (!args.remote_endpoint.empty())
+    if (args.remote_endpoint)
     {
 #if defined(MANUS_HAVE_REMOTE_PLUGIN_SESSION)
         // Parsed here, not in the factory: ManusTracker logs a failing factory and keeps running without a session,
         // while a malformed --remote must stop the plugin.
         const remote_plugin_session::RemoteAddress remote =
-            remote_plugin_session::parse_remote(args.remote_endpoint, remote_plugin_session::kDefaultBridgePort);
+            remote_plugin_session::parse_remote(*args.remote_endpoint, remote_plugin_session::kDefaultBridgePort);
         remote_session_factory = remote_plugin_session::make_remote_plugin_session_factory(config.app_name, remote);
         logger->info("Using remote plugin session at {}:{}", remote.endpoint.host, remote.endpoint.port);
 #else
