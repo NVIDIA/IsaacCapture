@@ -8,7 +8,8 @@ SPDX-License-Identifier: Apache-2.0
 For manual testing and debugging of `remote_device_bridge`; nothing in the runtime path uses them.
 
 Commands run from the repository root. `remote_device_bridge` is the bridge from
-`install/plugins/remote_device_bridge/`, started next to the OpenXR runtime (default port 47500).
+`install/plugins/remote_device_bridge/`, started next to the OpenXR runtime in a shell that sourced the runtime's
+`cloudxr.env` (default port 47500).
 
 ## remote_hand_sender_synthetic
 
@@ -29,12 +30,13 @@ Expected output:
 ```text
 remote_hand_sender_synthetic: connecting to <bridge-host>:47500
 connected; mode=hands+wrist, tick 90 Hz
-[sender] mode=hands+wrist frames=<n> schema=0 wrist L(valid=1,tracked=1) R(valid=1,tracked=1) offset_ns=<n>
+[sender] mode=hands+wrist frames=<n> schema=0 wrist L(valid=0,tracked=0) R(valid=0,tracked=0) offset_ns=<n>
 ...
 stopping after <n> frames, 0 schema samples
 ```
 
-The `[sender]` line repeats once per second; the bridge logs a matching `5s: rx hand=...` line per client.
+The `[sender]` line repeats once per second; the bridge logs a matching `5s: rx hand=...` line per client. The wrist
+fields read `valid=1,tracked=1` only while a headset or controller gives the runtime a wrist pose.
 
 ## latency_probe_xrclient.py
 
