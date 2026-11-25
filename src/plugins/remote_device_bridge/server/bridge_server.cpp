@@ -769,8 +769,9 @@ private:
     //! Deltas since the previous line; all counters live on the run thread.
     void log_stats()
     {
-        logger()->info("{} 5s: rx hand={} schema={} | applied={} coalesced={} stale={} | tx wrist={} | offset_ns={}{}",
-                       m_tag, m_counts.rx_hand - m_logged.rx_hand, m_counts.rx_schema - m_logged.rx_schema,
+        logger()->info("{} {:g}s: rx hand={} schema={} | applied={} coalesced={} stale={} | tx wrist={} | offset_ns={}{}",
+                       m_tag, std::chrono::duration<double>(m_options.stats_period).count(),
+                       m_counts.rx_hand - m_logged.rx_hand, m_counts.rx_schema - m_logged.rx_schema,
                        m_counts.applied - m_logged.applied, m_counts.coalesced - m_logged.coalesced,
                        m_counts.stale - m_logged.stale, m_counts.tx_wrist - m_logged.tx_wrist, m_clock.offset_ns(),
                        format_clock_stats(std::move(m_ages_ns), m_clock));
@@ -853,8 +854,9 @@ std::vector<uint8_t> bridge_full_ack()
 
 //! Runs in a refusal child: HELLO_ACK first, then read until the client hangs up (it does once it reads the
 //! ACK) or kLingerWait passes, so the close is a FIN even when the HELLO arrives late.
-void send_bridge_full(ITransport& client, std::vector<uint8_t> ack)
+void send_bridge_full(ITransport& client)
 {
+    std::vector<uint8_t> ack = bridge_full_ack();
     protocol::stamp_header(ack, 0, core::os_monotonic_now_ns());
     if (!client.send(ack.data(), ack.size()))
     {
@@ -887,7 +889,6 @@ double uptime_s(std::chrono::steady_clock::time_point started)
 struct BridgeServer::ClientRecord
 {
     uint32_t id = 0;
-    std::string peer;
     std::chrono::steady_clock::time_point started;
     pid_t pid = 0;
     bool refusal = false; //!< only sends "bridge full"; not counted against --max-clients
@@ -1039,7 +1040,7 @@ void BridgeServer::admit_client(std::unique_ptr<ITransport> client, const std::s
         if (pid == 0)
         {
             m_listener.close();
-            send_bridge_full(*client, bridge_full_ack());
+            send_bridge_full(*client);
             _exit(0);
         }
         if (pid < 0)
@@ -1047,7 +1048,7 @@ void BridgeServer::admit_client(std::unique_ptr<ITransport> client, const std::s
             logger()->error("[bridge] fork failed ({}); closing refused client {}", std::strerror(errno), peer);
             return;
         }
-        m_clients.push_back(ClientRecord{ id, peer, std::chrono::steady_clock::now(), pid, true });
+        m_clients.push_back(ClientRecord{ id, std::chrono::steady_clock::now(), pid, true });
         return;
     }
 
@@ -1068,7 +1069,7 @@ void BridgeServer::admit_client(std::unique_ptr<ITransport> client, const std::s
         _exit(ok ? 0 : 1);
     }
     logger()->info("[bridge] client {} started (pid {}, c{})", peer, pid, id);
-    m_clients.push_back(ClientRecord{ id, peer, std::chrono::steady_clock::now(), pid });
+    m_clients.push_back(ClientRecord{ id, std::chrono::steady_clock::now(), pid });
 }
 
 void BridgeServer::run(const std::atomic<bool>& stop)

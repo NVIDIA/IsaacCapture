@@ -6,7 +6,6 @@
 #include <openxr/openxr.h>
 #include <remote_plugin_session/clock_offset_estimator.hpp>
 
-#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>

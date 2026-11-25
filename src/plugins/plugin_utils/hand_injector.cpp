@@ -99,6 +99,7 @@ void HandInjector::create_device(XrSession session, XrHandEXT hand, XrSpace base
     strncpy(create_info.serial, hand == XR_HAND_LEFT_EXT ? "LEFT" : "RIGHT", sizeof(create_info.serial) - 1);
     create_info.serial[sizeof(create_info.serial) - 1] = '\0';
 
+    // remote_device_bridge recognizes a hand owned by another process by this "xrCreatePushDeviceNV(" prefix.
     CheckXrResult(pfn_create_(session, &create_info, nullptr, &device_),
                   (std::string("xrCreatePushDeviceNV(") + (hand == XR_HAND_LEFT_EXT ? "left" : "right") + ")").c_str());
 }

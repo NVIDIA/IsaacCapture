@@ -280,7 +280,7 @@ size_t count(const std::string& text, const std::string& needle)
 //! Sum of every "<key>=<n>" on the bridge's status lines.
 uint64_t status_sum(const std::string& log, const std::string& key)
 {
-    const std::regex pattern(" 5s: (?:.*[ |])?" + key + "=([0-9]+)");
+    const std::regex pattern(" [0-9.]+s: (?:.*[ |])?" + key + "=([0-9]+)");
     uint64_t sum = 0;
     std::istringstream lines(log);
     for (std::string line; std::getline(lines, line);)
