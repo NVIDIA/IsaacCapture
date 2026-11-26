@@ -49,7 +49,8 @@ temporary wiring. The processing path keeps input and output on the GPU. The bri
 completion; the receiver's input slot is read without a lease (see the slot-overwrite limitation described in this README), so reading
 it safely depends on an ownership contract on the receiver side. When processing moves behind the camera reader
 interface it must keep GPU-resident buffers and completion-based lifetime. The sine-warp step demonstrates kernel
-integration; it is not a calibrated rectification implementation.
+integration; it is not a calibrated rectification implementation. The rectify step remaps each picture through a table
+that a separate planning tool writes from the camera calibration; the bridge reads no calibration itself.
 
 The `chrony_clock/` adapter connects the reusable timing library to the current video publication path and is intended
 to converge on the receiver backend's clock-mapping contract. With `capture_monotonic_us`, a mapping that cannot be
@@ -59,20 +60,34 @@ precision target keeps its timestamp. `monotonic_us` is a separate, declared bas
 ## GPU steps (per-frame image operations)
 
 Between the receiver's IPC buffer and the encoder the picture can pass through a series of GPU steps, with no host
-copy. None run by default. `--gpu-step NAME[=ARGS]` adds one, repeatable; steps run in the order given, at the source
-size, and a stream's own `:DIV` downscale shrinks the result afterwards.
+copy. None run by default. `--gpu-step [STREAM:]NAME[=ARGS]` adds one, repeatable; steps run in the order given, each
+on the picture the one before it produces, and a stream's own `:DIV` downscale shrinks the result afterwards. With
+`STREAM:` (the `NAME` of a `--stream`) the step is added to that stream only; without it, to every stream. A step for
+a stream that no `--stream` names is an error at start.
 
 | Step | Arguments | Purpose |
 | --- | --- | --- |
 | `sine-warp` | `AMPLITUDE_PX,WAVELENGTH_PX,PHASE_RAD` (all optional) | An EXAMPLE horizontal ripple. It is not calibrated rectification; it exists to show the shape of a step. |
+| `rectify` | `PATH` (required) | Lens rectification as a table-driven remap. `PATH` is a remap table file for that camera and picture size, and may contain colons, commas and equals signs. The step produces the table's output size, which a stream's `:DIV` then divides. |
 
-The system and how to add a step (with a walk-through of writing lens rectification) are described in
+A remap table is written by a separate planning tool, which folds undistortion, crop and resize into it. The bridge
+does not interpret calibration files or lens models. Cameras differ, so give each stream its own table:
+
+```bash
+camera_livekit_bridge ... --stream head=sensing-head --stream wrist1=sensing-wrist1 \
+  --gpu-step head:rectify=tables/head.icrmap --gpu-step wrist1:rectify=tables/wrist1.icrmap
+```
+
+A table that is missing, damaged or made for another picture size stops the bridge at start with the stream and the
+reason. Where a table names no source pixel the step writes black for the picture's range (see `--source-full-range`).
+
+The system, the rectify step with its table file format, and how to add a step are described in
 [`GPU_PROCESSING.md`](GPU_PROCESSING.md). A step is a class deriving from `GpuStep` (`gpu_ops/inc/gpu_ops/gpu_step.hpp`) with `prepare()` (once per picture size:
 allocate and upload) and `enqueue()` (per frame: launch kernels on the given stream). To add one, write the class and
 add a line to `make_gpu_step()` in `gpu_ops/gpu_pipeline.cpp`. `SineWarpStep` (`gpu_ops/inc/gpu_ops/sine_warp.hpp`) is
-the template, and its comment explains how lens rectification would be written the same way: a remap table computed
-once from the camera calibration and uploaded in `prepare()`, and a per-frame kernel that samples the source through it
-(luma and chroma), with the fill for positions outside the image.
+the template for a step that computes its mapping per pixel. `RectifyStep` (`gpu_ops/inc/gpu_ops/rectify.hpp`) is the
+one to copy for a step that uploads a table in `prepare()` and changes the picture size; its per-pixel sampling lives
+in `remap_table/`, which needs no CUDA and is tested on the host.
 
 ## Build
 
@@ -102,7 +117,8 @@ build/bridge/camera_livekit_bridge \
 `--stream NAME=TRACK[:DIV]` publishes the receiver's stream `NAME` as the
 LiveKit track `TRACK`, shrunk by the integer `DIV` on the GPU (the size must
 divide to even dimensions). Track names, the join token's identity and the
-published sizes must match the streams file egocap is given. The token needs
+published sizes must match the streams file egocap is given; with a `rectify`
+step the published size is the table's output size, divided by `DIV`. The token needs
 publish permission. Every 5 s it prints each track's frame rate, keyframes,
 skipped, rejected and slot-overrun frames and mean encode time.
 
@@ -160,7 +176,8 @@ then signals full range, so players and recordings keep the black and white leve
 limited range (16-235). The receiver's IPC catalog does not carry the range, so it is set here and must match the
 source: a full-range picture published as limited range has crushed blacks and clipped whites, and the reverse
 looks washed out. The encoder copies levels as they are and does no range conversion. The stream signals no colour
-primaries, transfer or matrix, so a player assumes its default (BT.709 for HD).
+primaries, transfer or matrix, so a player assumes its default (BT.709 for HD). GPU steps are told the range too: the
+`rectify` step fills what its table leaves without a source pixel with luma 0 for full range and 16 otherwise.
 
 `--bitrate-mbps` is the maximum. The encoder starts at 2 Mbps and follows the target bitrate that LiveKit's
 congestion control reports for each track (90% of the target, never above the maximum or below 0.5 Mbps), so a
