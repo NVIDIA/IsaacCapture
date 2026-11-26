@@ -10,8 +10,9 @@ date and commit. `wired, not verified` means the code path exists and nobody
 has checked it on that hardware.
 
 On 2026-11-23 a person wore a PICO 4 Ultra and then a Quest 3, each on a USB
-cable, and looked at every result below that names a headset. The other
-inputs have had no device data.
+cable, and looked at every result below that names a headset. On 2026-11-25
+the same person wore the PICO 4 Ultra with a Wuji glove. The other inputs
+have had no device data.
 
 ## Live inputs
 
@@ -29,7 +30,7 @@ The columns are:
 | --- | --- | --- | --- | --- |
 | hand | `optical` | 30 frames, exit 0 (2026-11-22, `b88939098`) | PICO 4 Ultra: both hands at 26 joints followed the person, 60 Hz (2026-11-23, `82dd3730f`) | PICO 4 Ultra: panel clear and stable with `--panel-anchor head` and `world`, 55 to 57 Hz (2026-11-23, `82dd3730f`). Quest 3: the same with `head`, 71 Hz (2026-11-23, `def637849`). Quest 3: the picture is drawn from the head and stayed the same while the person turned around (2026-11-23, `864b73213`) |
 | hand | `manus` | Without the udev rule the plugin logged `LIBUSB_ERROR_ACCESS` and found no license (2026-11-23, `def637849`) | wired, not verified | PICO 4 Ultra, two Metaglove Pro Haptics: the fingers on the panel matched the gloves, both hands at 26 joints, 57 Hz (2026-11-23, `def637849`) |
-| hand | `wuji` | Plugin started and found no glove. The glove was on a USB cable and the host saw no device from it (2026-11-23, `def637849`) | wired, not verified | wired, not verified |
+| hand | `wuji` | With the glove unreachable the plugin started, found no glove, and the run drew the headset's own hand tracking (2026-11-23, `def637849`) | PICO 4 Ultra, in the browser of a `--headset` run: the right hand followed the glove, together with the panel (2026-11-25, `d2d1bda27`) | PICO 4 Ultra, one right glove on Ethernet: the fingers on the panel followed the glove, right hand at 21 joints, 52 Hz (2026-11-25, `212f6cf25`) |
 | hand | `haptikos` | Plugin not built. Missing-plugin error, exit 2 (2026-11-22, `b88939098`) | wired, not verified | wired, not verified |
 | hand | `sharpa` | Plugin not built. Missing-plugin error, exit 2 (2026-11-22, `b88939098`) | wired, not verified | wired, not verified |
 | hand | `synthetic` | 30 frames, exit 0, plugin started (2026-11-22, `b88939098`) | wired, not verified | PICO 4 Ultra: both hands at 26 joints followed the controllers, 56 Hz (2026-11-23, `def637849`) |
@@ -53,10 +54,10 @@ stdout with `--status json`.
 | What | Result |
 | --- | --- |
 | Replay of a generated recording, `--view hand`, `body`, and `gripper` | Each runs 300 frames and exits 0 with reason `eof` (2026-11-22, `b88939098`) |
-| Test suite, `cd tests/python/examples/teleop_viz && python -m pytest -q` | `276 passed` (2026-11-23, `864b73213`) |
+| Test suite, `cd tests/python/examples/teleop_viz && python -m pytest -q` | `278 passed` (2026-11-25, `d2d1bda27`) |
 | `--headset` against a CloudXR runtime with no headset attached | XR session created and shared with tracking, 30 frames submitted and rendered without error, exit 0, with `--panel-anchor head` and `world`. The runtime has no headset to show them on. Ctrl+C ended a longer run with reason `interrupt` (2026-11-22, `b88939098`) |
 | Headset panel GPU path, offscreen (Pillow image, cupy upload, quad layer, render, readback) | Test passes (2026-11-22, `b88939098`) |
-| Live `--record` with a worn headset, then `--replay` | Hand, gripper, body, and Manus recordings each replayed to `eof` with the data in them. The gripper replay printed the same status as the live run (2026-11-23, `82dd3730f` and `def637849`) |
+| Live `--record` with a worn headset, then `--replay` | Hand, gripper, body, and Manus recordings each replayed to `eof` with the data in them. The gripper replay printed the same status as the live run (2026-11-23, `82dd3730f` and `def637849`). A Wuji recording did the same (2026-11-25, `212f6cf25`) |
 | Ctrl+C on a live run | Every run ended with reason `interrupt` and exit status 0, and its plugin stopped with it. A `--headset` recording held one frame more than the `exit` event counted (2026-11-23, `def637849`) |
 
 ## Machine
@@ -65,6 +66,7 @@ Ubuntu x86_64 workstation, two RTX 6000 Ada cards, source build with
 `BUILD_VIZ=ON`, Python 3.12. A PICO 4 Ultra and a Quest 3 were connected
 over USB, one at a time. The CloudXR service was started with
 `python -m isaaccapture.cloudxr.service start --accept-eula --setup-oob --usb-local`.
+The Wuji glove was on a second Ethernet port of the workstation.
 
 ## Add a result
 

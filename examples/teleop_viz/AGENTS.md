@@ -100,8 +100,9 @@ keyboard moved the target in a pseudo-terminal. On 2026-11-23 at `82dd3730f` and
 `def637849`, with a PICO 4 Ultra worn, the proof column was seen for `optical`,
 `synthetic`, `manus`, `pico`, the gripper inputs `controller`, `hand`, and
 `keyboard`, `--headset`, and the recording row. `optical`, `controller`,
-and `--headset` were seen on a Quest 3 too. `wuji` started and found no
-glove. `haptikos`, `sharpa`, `noitom`, and `vive-tracker` were not built.
+and `--headset` were seen on a Quest 3 too. On 2026-11-25 at `212f6cf25` and
+`d2d1bda27` the proof column was seen for `wuji`, with one right glove.
+`haptikos`, `sharpa`, `noitom`, and `vive-tracker` were not built.
 [HARDWARE_MATRIX.md](HARDWARE_MATRIX.md) holds the results.
 
 ## Before a live run
@@ -146,6 +147,7 @@ glove. `haptikos`, `sharpa`, `noitom`, and `vive-tracker` were not built.
 | The browser shows nothing at the port you passed | The port was taken and viser bound the next one | Open the port in the `viser_port` field of the `start` event |
 | `body.joints_valid` is 22 with `--input xsens` | MVN has no finger tracking | Nothing. 22 of 24 is correct |
 | The `manus` plugin logs `LIBUSB_ERROR_ACCESS` and then `No license found` | The udev rule for the dongle is not installed | The user runs `src/plugins/manus/install_udev_rules.sh` once on the host and replugs the dongle. It needs root, so do not run it yourself |
+| `--input wuji` runs and the plugin never logs `connected` | The scan does not reach the glove: the host port has no address in the glove's subnet, or a firewall drops the replies | See "Network" in [inputs/wuji.md](inputs/wuji.md). The firewall rule needs root, so give the command to the user |
 | With `--headset`, `target.position` has a negative `y` | A `--headset` run measures from the head, not from the floor | Nothing. See "Headset panel" in the README |
 | The SpaceMouse stays inactive | `/dev/hidraw*` is root-only | The user runs `src/plugins/spacemouse/install_udev_rules.sh` once on the host and replugs the device. It needs root, so do not run it yourself |
 | The gamepad stays inactive over SSH | No local seat grants access to the device | The user adds their account to the `input` group |
@@ -154,7 +156,9 @@ Seen on 2026-11-22 at `b88939098`: the live run with nothing active, the
 missing-plugin error, the two SE3 tracker errors, `--headset` with
 `--replay`, the two `--replay` file errors, the replay with no data, and the
 taken port. Seen on 2026-11-23 at `82dd3730f` and `def637849`: the `manus`
-udev row and the negative `y` row. The other rows come from the code and
+udev row and the negative `y` row. Seen on 2026-11-25 at `212f6cf25`, with
+the SDK's own scan and not with the example: the `wuji` row. The other rows
+come from the code and
 the plugin READMEs and were not reproduced.
 
 ## If you change the example or these docs

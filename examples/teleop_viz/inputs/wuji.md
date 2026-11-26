@@ -11,7 +11,10 @@ injects the joints into the OpenXR hand layer.
 ## What it needs
 
 - Linux, x86_64 or aarch64, with the Wuji data glove on the same LAN as
-  the host.
+  the host. The glove's adapter has an Ethernet port, and the glove keeps a
+  static address and takes none from DHCP. The host port it is cabled to
+  needs a static address in the glove's subnet, and a host firewall has to
+  let UDP from that subnet in. See "Network" below.
 - A connected headset. The glove reports joints relative to the wrist, and
   the plugin places them at a wrist pose from optical hand tracking or from
   a controller. `WUJI_GLOVE_WRIST_SOURCE` picks the source.
@@ -33,13 +36,31 @@ build passes `-DBUILD_PLUGIN_WUJI_GLOVE=ON` and ends with
 python -m isaaccapture_examples.teleop_viz --view hand --input wuji
 ```
 
-Not verified with a glove. On 2026-11-23 at `def637849` the plugin started and found no
-glove: the glove was on a USB cable, and the host saw no USB device from it.
-The run went on and drew the headset's own hand tracking. With the plugin
-not built, the command exits with status 2 and names the plugin (2026-11-22
-at `b88939098`).
+Ran 2026-11-25 with `--headset` on a PICO 4 Ultra and one right glove. At
+`212f6cf25` the fingers on the panel followed the glove, the loop ran at
+52 Hz, and the recording replayed to `eof`. At `d2d1bda27` the browser and
+the panel showed the hand together. With the plugin not built, the command
+exits with status 2 and names the plugin (2026-11-22 at `b88939098`).
+
+## Network
+
+On the test machine the right glove answered at `192.168.1.101`, and the
+host port had `192.168.1.50/24` with no gateway. The plugin finds a glove by
+a scan. With `ufw` on, the scan found nothing until this rule was added,
+where `eno2np1` is the port the glove is on:
+
+```bash
+sudo ufw allow in on eno2np1 proto udp from 192.168.1.0/24
+```
+
+Until the plugin logs `connected <serial> (left|right)`, the run draws the
+headset's own hand tracking (2026-11-23 at `def637849`, with the glove
+unreachable).
 
 ## What to expect
 
-The status line shows a glove with data as `hand_left=Y/26`, and the browser
-draws the hand at the wrist pose that the plugin chose.
+The status line shows a glove with data as `hand_right=21/26`: the glove
+reports 21 joints. The browser draws the hand at the wrist pose that the
+plugin chose. A glove that connects before the headset is worn has no wrist
+pose yet and is drawn at the origin of the tracking space, then moves to
+the wrist.
