@@ -10,20 +10,42 @@ import hmac
 import importlib.util
 import json
 import os
+import re
 import shlex
 import signal
+import stat
 import sys
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 import yaml
 
+from egocap.calibration.files import (
+    HEAD_EXTRINSICS,
+    HEAD_INTRINSICS,
+    LEFT_WRIST_INTRINSICS,
+    WRIST_OFFSETS,
+    load_intrinsics,
+)
+from egocap.calibration.rectification_files import STREAMS_STATE_ENV, plan_path, read_streams_state, write_plan
+from egocap.calibration.rectify import OutputGeometry, RemapTableError, plan_rectification, read_remap_table
+
+EGOCAP = Path(__file__).resolve().parents[2]
 # tools/ is a plain scripts directory, not a package.
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+sys.path.insert(0, str(EGOCAP / "tools"))
 import start_system as ss  # noqa: E402
+
+# The library's test helpers are not a package either, so the synthetic lenses are loaded by their path.
+_helpers = importlib.util.spec_from_file_location(
+    "start_system_rectify_helpers", EGOCAP / "tests" / "recording" / "unit" / "calibration_rectify_helpers.py"
+)
+rectify_helpers = importlib.util.module_from_spec(_helpers)
+_helpers.loader.exec_module(rectify_helpers)
 
 EXAMPLE_STATION = ss.DEFAULT_STATION_CONFIG
 EXAMPLE_CAMERAS = [
@@ -34,6 +56,14 @@ TIMESYNC_STUB = (
     "def lan_address_toward(host):\n    return '192.0.2.2'\n\n\ndef reference_id_for(host):\n    return 'REFID'\n"
 )
 CAMERA_ARGS = [arg for name in EXAMPLE_CAMERAS for arg in ("--capture-camera", f"{name}=dev0")]
+
+
+@pytest.fixture(autouse=True)
+def station_calibration(monkeypatch, tmp_path: Path) -> Path:
+    # The launcher reads the station's rectification plan, and no test may meet the one this machine holds.
+    directory = tmp_path / "station-calibration"
+    monkeypatch.setenv("EGOCAP_CALIBRATION_DIR", str(directory))
+    return directory
 
 
 def _decode(segment: str) -> bytes:
@@ -500,12 +530,16 @@ def recorded_main(monkeypatch, tmp_path: Path):
     frontend.write_text("")
     children: list[SimpleNamespace] = []
     deploys: list[list[str]] = []
+    tables: dict[str, object] = {}
 
     def fake_start(
         self, name, command, env=None, cwd=None, grace_s=ss.DEFAULT_GRACE_S, leader_only=False, optional=False
     ):
         log = self.workdir / f"{name}.log"
         log.write_text("")
+        if name == "bridge":
+            # The launcher removes its remap tables when it exits, so what the bridge would load is read here.
+            tables.update({path.name: read_remap_table(path) for path in self.workdir.glob("*.icrmap")})
         children.append(
             SimpleNamespace(name=name, command=list(command), env=env, leader_only=leader_only, optional=optional)
         )
@@ -539,7 +573,7 @@ def recorded_main(monkeypatch, tmp_path: Path):
         ),
     )
     monkeypatch.setattr(ss.time, "sleep", interrupt)
-    return SimpleNamespace(children=children, deploys=deploys, workdir=workdir, installed=installed)
+    return SimpleNamespace(children=children, deploys=deploys, workdir=workdir, installed=installed, tables=tables)
 
 
 def _command(recorded, name: str) -> str:
@@ -1113,3 +1147,930 @@ def test_run_supervised_kills_the_helper_when_a_required_child_exits(monkeypatch
     with pytest.raises(ss.StartupError, match="bridge exited with 1"):
         ss.run_supervised(stack, ["sleep", "30"])
     assert helpers[0].poll() is not None
+
+
+#: The synthetic fisheye's own picture size, so its calibration is for the picture the bridge receives.
+FISHEYE_SENSOR = ["--width", "640", "--height", "496"]
+TABLE = f"rectify_ego{ss.REMAP_TABLE_SUFFIX}"
+
+
+def _entry(**changes) -> dict:
+    """One camera's entry of the rectification plan, as the Rectification tool saves it."""
+    entry = {"enabled": True, "output_size_wh": [480, 360], "balance": 0.0, "fov_scale": 1.0}
+    return {**entry, "allow_border": False, "K": None, **changes}
+
+
+def _save_plan(directory: Path, cameras, version=1) -> Path:
+    path = plan_path(directory)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"version": version, "cameras": cameras}))
+    return path
+
+
+def _calibrate(directory: Path, name: str = HEAD_INTRINSICS, **changes) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / name).write_text(json.dumps(rectify_helpers.fisheye_record(**changes)))
+    return directory / name
+
+
+def _mock_chain(tmp_path: Path) -> list[str]:
+    mock_sender = tmp_path / "mock_sender.py"
+    mock_sender.write_text("")
+    return ["--mock", "--bridge", "b", "--livekit-server", "l", "--mock-sender", str(mock_sender)]
+
+
+def _child(recorded, name: str) -> SimpleNamespace:
+    return next(child for child in recorded.children if child.name == name)
+
+
+def _state(recorded) -> dict:
+    return json.loads((recorded.workdir / ss.STREAMS_STATE_FILE).read_text())
+
+
+def test_a_rectified_head_stream_reaches_the_bridge_as_its_own_rectify_step_and_is_not_shrunk_again(
+    recorded_main, station_calibration
+):
+    _calibrate(station_calibration)
+    _save_plan(station_calibration, {"ego": _entry()})
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR]) == 0
+    workdir = recorded_main.workdir
+    assert _child(recorded_main, "bridge").command == [
+        "b",
+        "--livekit-url",
+        "ws://127.0.0.1:7880",
+        "--livekit-token-file",
+        str(workdir / "publisher-token.txt"),
+        "--socket",
+        str(workdir / "camera_receiver.sock"),
+        "--stream",
+        "head=sensing-head:1",
+        "--gpu-step",
+        f"head:rectify={workdir / TABLE}",
+        "--fps",
+        "30",
+        "--timestamp-basis",
+        "capture_monotonic_us",
+        "--chrony-sender",
+        "192.0.2.10",
+        "--chrony-sender-refid",
+        "C000020A",
+        "--chrony-pc-port",
+        "12301",
+        "--source-full-range",
+    ]
+
+
+def test_the_descriptor_declares_the_rectified_size_and_the_receiver_still_expects_the_sensor_size(
+    recorded_main, station_calibration
+):
+    _calibrate(station_calibration)
+    _save_plan(station_calibration, {"ego": _entry()})
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR]) == 0
+    declared = yaml.safe_load((recorded_main.workdir / "streams.yaml").read_text())["livekit"]["streams"][0]
+    received = yaml.safe_load((recorded_main.workdir / "receiver.yaml").read_text())["streams"][0]
+    assert (declared["name"], declared["width"], declared["height"]) == ("head", 480, 360)
+    assert (received["width"], received["height"]) == (640, 496)
+
+
+def test_the_table_handed_to_the_bridge_is_the_plan_of_the_installed_calibration_for_the_source_size(
+    recorded_main, station_calibration
+):
+    calibration = _calibrate(station_calibration)
+    _save_plan(station_calibration, {"ego": _entry()})
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR]) == 0
+    table = recorded_main.tables[TABLE]
+    plan = plan_rectification(load_intrinsics(calibration), (640, 496), OutputGeometry((480, 360)))
+    assert (table.source_size_wh, table.output_size_wh) == ((640, 496), (480, 360))
+    assert np.array_equal(table.map_x, plan.map_x) and np.array_equal(table.map_y, plan.map_y)
+    applied = _state(recorded_main)["cameras"]["head"]["rectification"]
+    assert applied["table"] == {"file": TABLE, "fnv1a64": table.fnv1a64, "bytes": 48 + 8 * 480 * 360}
+    assert applied["plan_id"] == plan.plan_id
+    # A table is of no use once the bridge is gone, and is not left to pile up among the logs.
+    assert list(recorded_main.workdir.glob("*.icrmap")) == []
+
+
+def test_the_streams_state_says_what_each_bridged_camera_is_published_as_and_the_backend_is_given_its_path(
+    recorded_main, station_calibration
+):
+    calibration = _calibrate(station_calibration)
+    _save_plan(station_calibration, {"ego": _entry(balance=0.2, allow_border=True)})
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR]) == 0
+    assert _child(recorded_main, "backend").env[ss.STREAMS_STATE_ENV] == str(
+        recorded_main.workdir / "streams_state.json"
+    )
+    state = _state(recorded_main)
+    assert state["version"] == 1 and state["no_rectify"] is False and list(state["cameras"]) == ["head"]
+    assert time.time() - 60 < datetime.fromisoformat(state["written_at"]).timestamp() <= time.time() + 1
+    camera = state["cameras"]["head"]
+    applied = camera.pop("rectification")
+    assert camera == {
+        "stream": "head",
+        "role": "ego",
+        "source_size_wh": [640, 496],
+        "divisor": 1,
+        "published_size_wh": [480, 360],
+    }
+    plan = plan_rectification(
+        load_intrinsics(calibration), (640, 496), OutputGeometry((480, 360), balance=0.2, allow_border=True)
+    )
+    digest = hashlib.sha256(calibration.read_bytes()).hexdigest()
+    table = applied.pop("table")
+    assert applied == plan.metadata(calibration_file=HEAD_INTRINSICS, calibration_sha256=digest)
+    assert applied["rectified"] is True and applied["balance"] == 0.2 and applied["outside_share"] > 0
+    assert sorted(table) == ["bytes", "file", "fnv1a64"]
+
+
+def test_without_a_plan_the_stream_is_shrunk_by_the_bridge_and_the_state_says_it_is_published_as_received(
+    recorded_main, station_calibration, capsys
+):
+    # A calibration alone corrects nothing: the plan is the operator's choice.
+    _calibrate(station_calibration)
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 0
+    bridge = _child(recorded_main, "bridge").command
+    assert bridge[bridge.index("--stream") + 1] == "head=sensing-head:2" and "--gpu-step" not in bridge
+    assert _state(recorded_main)["cameras"] == {
+        "head": {
+            "stream": "head",
+            "role": "ego",
+            "source_size_wh": [2560, 1984],
+            "divisor": 2,
+            "published_size_wh": [1280, 992],
+            "rectification": None,
+        }
+    }
+    assert (
+        "stream 'head': published as received; no rectification is switched on for it" in capsys.readouterr().out
+    )
+
+
+@pytest.mark.parametrize("entry", [None, _entry(enabled=False)])
+def test_a_role_whose_plan_entry_is_null_or_switched_off_is_not_rectified(
+    recorded_main, station_calibration, entry
+):
+    _calibrate(station_calibration)
+    _save_plan(station_calibration, {"ego": entry})
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR]) == 0
+    assert "--gpu-step" not in _child(recorded_main, "bridge").command
+    assert _state(recorded_main)["cameras"]["head"]["rectification"] is None
+
+
+def test_no_rectify_starts_without_reading_the_plan_and_the_state_says_it_was_switched_off(
+    recorded_main, station_calibration, capsys
+):
+    # A plan that could not be built: its calibration is missing. With the switch it is not looked at.
+    _save_plan(station_calibration, {"ego": _entry()})
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR, "--no-rectify"]) == 0
+    bridge = _child(recorded_main, "bridge").command
+    assert bridge[bridge.index("--stream") + 1] == "head=sensing-head:2" and "--gpu-step" not in bridge
+    state = _state(recorded_main)
+    assert state["no_rectify"] is True
+    assert state["cameras"]["head"]["rectification"] is None and state["cameras"]["head"]["divisor"] == 2
+    declared = yaml.safe_load((recorded_main.workdir / "streams.yaml").read_text())["livekit"]["streams"][0]
+    assert (declared["width"], declared["height"]) == (320, 248)
+    assert "rectification is off (--no-rectify): the video is published as received" in capsys.readouterr().out
+
+
+def test_the_mock_chain_is_rectified_by_the_same_rule(recorded_main, station_calibration, tmp_path: Path):
+    _calibrate(station_calibration)
+    _save_plan(station_calibration, {"ego": _entry()})
+    assert ss.main([*_mock_chain(tmp_path), *FISHEYE_SENSOR]) == 0
+    bridge = _child(recorded_main, "bridge").command
+    assert bridge[bridge.index("--stream") + 1] == "head=sensing-head:1"
+    assert bridge[bridge.index("--gpu-step") + 1] == f"head:rectify={recorded_main.workdir / TABLE}"
+
+
+def test_without_the_camera_chain_nothing_is_bridged_and_the_backend_still_gets_a_state_with_no_cameras(
+    recorded_main, station_calibration
+):
+    # Nothing is planned for a bridge that is not started, though the plan could not be built.
+    _save_plan(station_calibration, {"ego": _entry()})
+    assert ss.main(["--mock"]) == 0
+    assert [child.name for child in recorded_main.children] == ["capture-server", "backend"]
+    assert _child(recorded_main, "backend").env[ss.STREAMS_STATE_ENV] == str(
+        recorded_main.workdir / "streams_state.json"
+    )
+    state = _state(recorded_main)
+    assert state["cameras"] == {} and state["version"] == 1 and state["no_rectify"] is False
+
+
+def _refused(recorded, capsys, *argv) -> str:
+    """Run a start that rectification must stop; returns what it said, having started nothing."""
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR, *argv]) == 1
+    assert recorded.children == [] and recorded.deploys == []
+    assert list(recorded.workdir.glob("*.icrmap")) == []
+    return capsys.readouterr().err
+
+
+WAY_OUT = (
+    "; change the plan in the Rectification tool or calibrate the camera again, or pass --no-rectify to publish "
+    "the video as received\n"
+)
+
+
+def test_a_plan_without_its_calibration_stops_the_start_before_anything_runs(
+    recorded_main, station_calibration, capsys
+):
+    _save_plan(station_calibration, {"ego": _entry()})
+    assert _refused(recorded_main, capsys) == (
+        f"error: cannot rectify stream 'head' (role ego, calibration {HEAD_INTRINSICS}): {HEAD_INTRINSICS} could "
+        f"not be read{WAY_OUT}"
+    )
+
+
+def test_a_view_the_planner_refuses_stops_the_start_with_the_planners_sentence(
+    recorded_main, station_calibration, capsys
+):
+    _calibrate(station_calibration)
+    # The whole field of view of a fisheye leaves corners no source pixel fills, and borders are not allowed.
+    _save_plan(station_calibration, {"ego": _entry(balance=1.0)})
+    err = _refused(recorded_main, capsys)
+    assert err.startswith(f"error: cannot rectify stream 'head' (role ego, calibration {HEAD_INTRINSICS}): ")
+    assert "of the corrected picture has no source pixel; lower the balance" in err and err.endswith(WAY_OUT)
+
+
+def test_a_calibration_the_gates_do_not_trust_stops_the_start(recorded_main, station_calibration, capsys):
+    _calibrate(station_calibration, rms_calibrate_camera=0.8)
+    _save_plan(station_calibration, {"ego": _entry()})
+    assert "the solve error is 0.80 px, and rectification needs one under 0.5 px" in _refused(
+        recorded_main, capsys
+    )
+
+
+def test_a_calibration_for_another_picture_size_is_refused_and_its_scale_is_never_guessed(
+    recorded_main, station_calibration, capsys
+):
+    _calibrate(station_calibration)
+    _save_plan(station_calibration, {"ego": _entry()})
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, "--width", "1280", "--height", "992"]) == 1
+    assert "the calibration was solved at 640x496, which is not the 1280x992 picture" in capsys.readouterr().err
+    assert recorded_main.children == []
+
+
+def _solved_on_the_halved_stream(**changes) -> dict:
+    """The synthetic fisheye as a solve on the stream after the bridge's box downscale by two would state it."""
+    K = rectify_helpers.FISHEYE_K.copy()
+    K[:2, :] /= 2.0
+    K[:2, 2] -= 0.25
+    return {"K": K.tolist(), "image_size_wh": [320, 248], **changes}
+
+
+def test_a_calibration_solved_on_the_shrunk_stream_is_scaled_by_the_divisor_its_stream_stamp_declares(
+    recorded_main, station_calibration
+):
+    stamp = {"divisor": 2, "source_size_wh": [640, 496]}
+    _calibrate(station_calibration, **_solved_on_the_halved_stream(stream=stamp))
+    _save_plan(station_calibration, {"ego": _entry()})
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR]) == 0
+    applied = _state(recorded_main)["cameras"]["head"]["rectification"]
+    assert applied["calibration_divisor"] == 2 and applied["source_image_size_wh"] == [640, 496]
+    assert np.allclose(applied["source_K"], rectify_helpers.FISHEYE_K)
+
+
+@pytest.mark.parametrize(
+    ("stamp", "reason"),
+    [
+        (None, "the calibration was solved at 320x248, which is not the 640x496 picture"),
+        (
+            {"source_size_wh": [640, 496]},
+            "the calibration was solved at 320x248, which is not the 640x496 picture",
+        ),
+        ({"divisor": 4}, "the calibration was solved at 320x248, which is not the 640x496 picture divided by 4"),
+        ({"divisor": "2"}, "the calibration divisor must be a whole number of at least 1"),
+        # A stamp that names a divisor and gives none is not read as no stamp: the table command refuses it too.
+        ({"divisor": None}, "the calibration divisor must be a whole number of at least 1"),
+    ],
+)
+def test_without_a_stamp_that_gives_the_exact_relation_a_calibration_of_another_size_is_refused(
+    recorded_main, station_calibration, capsys, stamp, reason
+):
+    _calibrate(station_calibration, **_solved_on_the_halved_stream(stream=stamp))
+    _save_plan(station_calibration, {"ego": _entry()})
+    assert reason + WAY_OUT in _refused(recorded_main, capsys)
+
+
+def test_a_large_reduction_is_planned_and_the_planners_warning_is_printed(
+    recorded_main, station_calibration, capsys
+):
+    _calibrate(station_calibration)
+    _save_plan(station_calibration, {"ego": _entry(output_size_wh=[160, 120])})
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR]) == 0
+    out = capsys.readouterr().out
+    assert "stream 'head': rectified as ego, 640x496 to 160x120, field of view " in out
+    assert f"degrees; table {recorded_main.workdir / TABLE}\n" in out
+    plan = plan_rectification(
+        load_intrinsics(station_calibration / HEAD_INTRINSICS), (640, 496), OutputGeometry((160, 120))
+    )
+    (aliasing,) = plan.warnings
+    # The planner's own sentence, which names the oversample to save in the plan.
+    assert (
+        aliasing.endswith(f"an oversample of {plan.suggested_oversample} avoids it")
+        and plan.suggested_oversample > 1
+    )
+    assert f"WARNING: stream 'head': {aliasing}\n" in out
+    # Planned as saved all the same: one pass, published as the table makes it.
+    bridge = _child(recorded_main, "bridge").command
+    assert bridge[bridge.index("--stream") + 1] == "head=sensing-head:1"
+    assert recorded_main.tables[TABLE].output_size_wh == (160, 120)
+
+
+def test_an_oversampled_plan_has_the_table_make_a_larger_picture_and_the_bridge_shrink_it_to_the_one_published(
+    recorded_main, station_calibration, capsys
+):
+    calibration = _calibrate(station_calibration)
+    _save_plan(station_calibration, {"ego": _entry(output_size_wh=[160, 120], oversample=3)})
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR]) == 0
+    workdir = recorded_main.workdir
+    plan = plan_rectification(load_intrinsics(calibration), (640, 496), OutputGeometry((160, 120), oversample=3))
+
+    # The stream's divisor runs after its steps: the table's 480x360 picture comes out 160x120.
+    bridge = _child(recorded_main, "bridge").command
+    at = bridge.index("--stream")
+    assert bridge[at : at + 4] == [
+        "--stream",
+        "head=sensing-head:3",
+        "--gpu-step",
+        f"head:rectify={workdir / TABLE}",
+    ]
+    table = recorded_main.tables[TABLE]
+    assert (table.source_size_wh, table.output_size_wh) == ((640, 496), (480, 360))
+    assert np.array_equal(table.map_x, plan.map_x) and np.array_equal(table.map_y, plan.map_y)
+
+    # What is declared, published and recorded is the size the operator chose.
+    declared = yaml.safe_load((workdir / "streams.yaml").read_text())["livekit"]["streams"][0]
+    received = yaml.safe_load((workdir / "receiver.yaml").read_text())["streams"][0]
+    assert (declared["width"], declared["height"]) == (160, 120)
+    assert (received["width"], received["height"]) == (640, 496)
+
+    camera = _state(recorded_main)["cameras"]["head"]
+    applied = camera.pop("rectification")
+    assert camera == {
+        "stream": "head",
+        "role": "ego",
+        "source_size_wh": [640, 496],
+        "divisor": 3,
+        "published_size_wh": [160, 120],
+    }
+    digest = hashlib.sha256(calibration.read_bytes()).hexdigest()
+    assert applied.pop("table") == {"file": TABLE, "fnv1a64": table.fnv1a64, "bytes": 48 + 8 * 480 * 360}
+    assert applied == plan.metadata(calibration_file=HEAD_INTRINSICS, calibration_sha256=digest)
+    assert (applied["oversample"], applied["table_size_wh"], applied["image_size_wh"]) == (
+        3,
+        [480, 360],
+        [160, 120],
+    )
+    assert applied["K"] == plan.K.tolist()
+
+    out = capsys.readouterr().out
+    assert (
+        "stream 'head': rectified as ego, 640x496 to 160x120 (corrected at 480x360, then shrunk by 3), field of "
+        in out
+    )
+    # The oversample is what the warning asked for, so nothing is left to warn of.
+    assert plan.warnings == () and "covers up to" not in out
+
+    # The library reads the same facts back for the backend.
+    state = read_streams_state(workdir / ss.STREAMS_STATE_FILE)
+    head = state.camera("head")
+    assert (head.divisor, head.source_size_wh, head.published_size_wh) == (3, (640, 496), (160, 120))
+    corrected = state.corrected_camera("head")
+    assert corrected.image_size_wh == (160, 120) and corrected.K.tolist() == plan.K.tolist()
+    # A lens solved from this picture is not a solve of the received picture divided by 3.
+    assert state.stamp("head") is None
+
+
+def test_a_plan_without_an_oversample_is_one_pass_and_says_nothing_of_a_larger_picture(
+    recorded_main, station_calibration, capsys
+):
+    _calibrate(station_calibration)
+    # As a plan saved before the key existed.
+    _save_plan(station_calibration, {"ego": _entry()})
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR]) == 0
+    applied = _state(recorded_main)["cameras"]["head"]["rectification"]
+    assert (applied["oversample"], applied["table_size_wh"]) == (1, [480, 360])
+    assert _state(recorded_main)["cameras"]["head"]["divisor"] == 1
+    out = capsys.readouterr().out
+    assert "stream 'head': rectified as ego, 640x496 to 480x360, field of view " in out and "shrunk by" not in out
+
+
+def test_the_smallest_oversample_is_already_said_with_the_size_the_table_makes(
+    recorded_main, station_calibration, capsys
+):
+    _calibrate(station_calibration)
+    _save_plan(station_calibration, {"ego": _entry(oversample=2)})
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR]) == 0
+    assert "640x496 to 480x360 (corrected at 960x720, then shrunk by 2), field of view " in capsys.readouterr().out
+    bridge = _child(recorded_main, "bridge").command
+    assert bridge[bridge.index("--stream") + 1] == "head=sensing-head:2" and "--gpu-step" in bridge
+    assert recorded_main.tables[TABLE].output_size_wh == (960, 720)
+
+
+@pytest.mark.parametrize(
+    "entry, reason",
+    [
+        (_entry(oversample=9), "the oversample must be a whole number from 1 to 8"),
+        (_entry(oversample="2"), "the oversample must be a whole number from 1 to 8"),
+        (_entry(oversample=None), "the oversample must be a whole number from 1 to 8"),
+        (
+            _entry(output_size_wh=[1024, 768], oversample=5),
+            "the output size times the oversample may be at most 4096 pixels a side, and 1024x768 times 5 is more",
+        ),
+    ],
+)
+def test_an_oversample_the_planner_refuses_stops_the_start_with_the_planners_sentence(
+    recorded_main, station_calibration, capsys, entry, reason
+):
+    _calibrate(station_calibration)
+    _save_plan(station_calibration, {"ego": entry})
+    assert _refused(recorded_main, capsys) == (
+        f"error: cannot rectify stream 'head' (role ego, calibration {HEAD_INTRINSICS}): {reason}{WAY_OUT}"
+    )
+
+
+def test_an_oversampled_table_that_reads_back_at_the_published_size_is_not_the_one_planned(
+    recorded_main, station_calibration, capsys, monkeypatch
+):
+    def published_size(path):
+        table = read_remap_table(path)
+        return SimpleNamespace(
+            source_size_wh=table.source_size_wh, output_size_wh=(160, 120), fnv1a64=table.fnv1a64
+        )
+
+    monkeypatch.setattr(ss, "read_remap_table", published_size)
+    _calibrate(station_calibration)
+    _save_plan(station_calibration, {"ego": _entry(output_size_wh=[160, 120], oversample=3)})
+    # The bridge would shrink a 160x120 table to a third of the declared size.
+    assert "does not read back as planned for stream 'head'" in _refused(recorded_main, capsys)
+
+
+def test_the_bridge_divides_a_stream_by_its_plans_oversample_and_an_unrectified_one_by_the_fixed_factor(tmp_path):
+    stream = ss.BridgedStream("head", "sensing-head", (640, 496), "ego")
+    table = tmp_path / "t.icrmap"
+    for oversample in (1, 2, 8):
+        planned = ss.StreamRectification(table, (160, 120), oversample, {}, ())
+        assert ss.bridge_divisor(planned) == oversample
+        assert ss.published_size(stream, planned) == (160, 120)
+        assert ss.bridge_stream_arguments(stream, planned) == [
+            "--stream",
+            f"head=sensing-head:{oversample}",
+            "--gpu-step",
+            f"head:rectify={table}",
+        ]
+        (camera,) = ss.published_cameras([stream], {"head": planned})
+        assert (camera.divisor, camera.published_size_wh, camera.source_size_wh) == (
+            oversample,
+            (160, 120),
+            (640, 496),
+        )
+    assert ss.bridge_divisor(None) == ss.BRIDGE_DOWNSCALE == 2
+    assert ss.published_size(stream, None) == (320, 248)
+    assert ss.bridge_stream_arguments(stream, None) == ["--stream", "head=sensing-head:2"]
+
+
+def test_a_view_past_where_the_calibration_saw_the_board_is_a_warning_and_the_stream_is_still_rectified(
+    recorded_main, station_calibration, capsys
+):
+    _calibrate(station_calibration, max_field_angle_deg=20.0)
+    _save_plan(station_calibration, {"ego": _entry()})
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR]) == 0
+    out = capsys.readouterr().out
+    assert "WARNING: stream 'head': the corrected picture looks up to " in out
+    assert "the calibration saw the board only out to 20 degrees" in out
+    # Said and not refused: the bridge still gets the table.
+    assert "--gpu-step" in _child(recorded_main, "bridge").command
+    assert _state(recorded_main)["cameras"]["head"]["rectification"]["field_angle_deg"]["calibrated"] == 20.0
+
+
+def test_a_stream_given_a_wrist_role_is_rectified_with_that_roles_calibration_and_plan_entry(
+    recorded_main, station_calibration, capsys
+):
+    # The head camera's own calibration and entry are there too, and are not the ones this stream is given.
+    _calibrate(station_calibration, rms_calibrate_camera=0.9)
+    _calibrate(station_calibration, LEFT_WRIST_INTRINSICS)
+    _save_plan(station_calibration, {"ego": _entry(), "wrist_left": _entry(output_size_wh=[320, 240])})
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR, "--stream-role", "head=wrist_left"]) == 0
+    table = recorded_main.workdir / f"rectify_wrist_left{ss.REMAP_TABLE_SUFFIX}"
+    bridge = _child(recorded_main, "bridge").command
+    assert bridge[bridge.index("--gpu-step") + 1] == f"head:rectify={table}"
+    camera = _state(recorded_main)["cameras"]["head"]
+    assert camera["role"] == "wrist_left" and camera["published_size_wh"] == [320, 240]
+    assert camera["rectification"]["calibration"]["file"] == LEFT_WRIST_INTRINSICS
+    # The head camera's entry has no bridged stream to apply to, which is said and does not stop the start.
+    assert (
+        "WARNING: the rectification plan switches on ego, which no bridged stream fills; that camera is not "
+        "rectified"
+    ) in capsys.readouterr().out
+
+
+def test_stream_roles_default_to_the_head_camera_for_a_single_stream_and_follow_what_is_given():
+    assert ss.stream_roles([], ["head"]) == {"head": "ego"}
+    # With more than one stream nothing says which is which, so none has a role until it is given one.
+    assert ss.stream_roles([], ["head", "wrist1"]) == {}
+    assert ss.stream_roles(["wrist1=wrist_left", "head=ego"], ["head", "wrist1", "wrist2"]) == {
+        "wrist1": "wrist_left",
+        "head": "ego",
+    }
+
+
+@pytest.mark.parametrize(
+    ("pairs", "said"),
+    [
+        (["head"], "needs STREAM=ROLE"),
+        (["=ego"], "needs STREAM=ROLE"),
+        (["head=nose"], "ROLE one of ego, wrist_left, wrist_right"),
+        (["haed=ego"], "names a stream that is not bridged (head, wrist1)"),
+        (["head=ego", "head=wrist_left"], "each stream and each role may be given once"),
+        (["head=ego", "wrist1=ego"], "each stream and each role may be given once"),
+        # The first "=" ends the stream's name, which holds none, so what follows it is no role.
+        (["head==ego"], "needs STREAM=ROLE"),
+        (["head=ego=ego"], "needs STREAM=ROLE"),
+    ],
+)
+def test_a_stream_role_that_is_malformed_unknown_or_given_twice_is_a_startup_error(pairs, said):
+    with pytest.raises(ss.StartupError, match=re.escape(said)):
+        ss.stream_roles(pairs, ["head", "wrist1"])
+
+
+def test_main_refuses_a_stream_role_for_a_stream_the_profile_does_not_have(recorded_main, capsys):
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, "--stream-role", "wrist1=wrist_left"]) == 1
+    assert "--stream-role 'wrist1=wrist_left' names a stream that is not bridged (head)" in capsys.readouterr().err
+    assert recorded_main.children == []
+
+
+def test_a_station_without_a_plan_file_or_without_a_calibration_directory_rectifies_nothing(tmp_path: Path):
+    assert ss.enabled_rectifications(tmp_path / "absent") == {}
+    (tmp_path / "file").write_text("")
+    # A calibration directory that is a file holds no plan either.
+    assert ss.enabled_rectifications(tmp_path / "file") == {}
+
+
+def test_the_enabled_entries_of_a_plan_are_returned_by_role_as_they_are_saved(tmp_path: Path):
+    on, off = _entry(), _entry(enabled=False)
+    _save_plan(tmp_path, {"ego": on, "wrist_left": off, "wrist_right": None})
+    assert ss.enabled_rectifications(tmp_path) == {"ego": on}
+
+
+@pytest.mark.parametrize(
+    ("content", "said"),
+    [
+        ("{", "plan.json is not valid JSON"),
+        ("[]", "plan.json does not hold a JSON object"),
+        (json.dumps({"version": 2, "cameras": {}}), "plan.json is not a version 1 plan with a cameras object"),
+        # True and 1.0 only equal 1: a plan that states either is not one this launcher knows how to read.
+        (
+            json.dumps({"version": True, "cameras": {"ego": _entry()}}),
+            "plan.json is not a version 1 plan with a cameras object",
+        ),
+        (
+            json.dumps({"version": 1.0, "cameras": {"ego": _entry()}}),
+            "plan.json is not a version 1 plan with a cameras object",
+        ),
+        (json.dumps({"cameras": {}}), "plan.json is not a version 1 plan with a cameras object"),
+        (json.dumps({"version": 1, "cameras": []}), "plan.json is not a version 1 plan with a cameras object"),
+        (
+            json.dumps({"version": 1, "cameras": {"ego": True}}),
+            "plan.json does not say whether its entry for ego is enabled",
+        ),
+        (
+            json.dumps({"version": 1, "cameras": {"ego": {"output_size_wh": [480, 360]}}}),
+            "plan.json does not say whether its entry for ego is enabled",
+        ),
+        (
+            json.dumps({"version": 1, "cameras": {"ego": _entry(enabled="false")}}),
+            "plan.json does not say whether its entry for ego is enabled",
+        ),
+        # A role no stream fills is read by the same rule: the file is one the page cannot show either.
+        (
+            json.dumps({"version": 1, "cameras": {"ego": _entry(), "wrist_right": "on"}}),
+            "plan.json does not say whether its entry for wrist_right is enabled",
+        ),
+    ],
+)
+def test_a_plan_file_that_cannot_be_understood_stops_the_start_and_never_passes_for_no_plan(
+    recorded_main, station_calibration, capsys, content, said
+):
+    _calibrate(station_calibration)
+    path = _save_plan(station_calibration, {})
+    path.write_text(content)
+    # The library's sentence, with the file's whole path before it and the ways out after it.
+    assert _refused(recorded_main, capsys) == (
+        f"error: the rectification plan {path} cannot be used: {said}; save it again from the Rectification "
+        "tool, or pass --no-rectify to publish the video as received\n"
+    )
+
+
+def test_a_plan_file_that_is_a_directory_is_not_taken_for_no_plan(tmp_path: Path):
+    plan_path(tmp_path).mkdir(parents=True)
+    with pytest.raises(ss.StartupError, match="plan.json could not be read"):
+        ss.enabled_rectifications(tmp_path)
+
+
+@pytest.mark.skipif(
+    os.geteuid() == 0, reason="the superuser reaches a file whatever its directory's permissions say"
+)
+def test_a_plan_file_that_is_out_of_reach_is_not_taken_for_no_plan(tmp_path: Path):
+    path = _save_plan(tmp_path, {"ego": _entry()})
+    path.parent.chmod(0)
+    try:
+        with pytest.raises(ss.StartupError, match="plan.json could not be read"):
+            ss.enabled_rectifications(tmp_path)
+    finally:
+        path.parent.chmod(0o700)
+
+
+def test_a_table_that_is_damaged_on_its_way_to_the_disk_stops_the_start(
+    recorded_main, station_calibration, capsys, monkeypatch
+):
+    def write_then_damage(path, plan):
+        facts = ss_write_remap_table(path, plan)
+        with open(path, "r+b") as file:
+            file.seek(-1, os.SEEK_END)
+            last = file.read(1)
+            file.seek(-1, os.SEEK_END)
+            file.write(bytes([last[0] ^ 0xFF]))
+        return facts
+
+    ss_write_remap_table = ss.write_remap_table
+    monkeypatch.setattr(ss, "write_remap_table", write_then_damage)
+    _calibrate(station_calibration)
+    _save_plan(station_calibration, {"ego": _entry()})
+    # Neither the plan nor the calibration is at fault, so neither is named as the way out.
+    assert _refused(recorded_main, capsys) == (
+        f"error: cannot rectify stream 'head' (role ego): {TABLE} is damaged: its payload does not match its "
+        f"hash{_table_way_out(recorded_main)}"
+    )
+
+
+def _table_way_out(recorded) -> str:
+    """How the refusal of a table that could not be put down or picked up again ends."""
+    return (
+        f"; make sure {recorded.workdir} can be written and has room for the table, or pass --no-rectify to "
+        "publish the video as received\n"
+    )
+
+
+def test_a_table_that_cannot_be_written_stops_the_start_and_points_at_the_run_directory(
+    recorded_main, station_calibration, capsys, monkeypatch
+):
+    def disk_full(path, plan):
+        raise RemapTableError(f"{Path(path).name} could not be written")
+
+    monkeypatch.setattr(ss, "write_remap_table", disk_full)
+    _calibrate(station_calibration)
+    _save_plan(station_calibration, {"ego": _entry()})
+    assert _refused(recorded_main, capsys) == (
+        f"error: cannot rectify stream 'head' (role ego): {TABLE} could not be written"
+        f"{_table_way_out(recorded_main)}"
+    )
+
+
+def test_a_table_that_reads_back_as_another_than_the_one_planned_stops_the_start(
+    recorded_main, station_calibration, capsys, monkeypatch
+):
+    def another_size(path):
+        table = read_remap_table(path)
+        return SimpleNamespace(
+            source_size_wh=(1280, 992), output_size_wh=table.output_size_wh, fnv1a64=table.fnv1a64
+        )
+
+    monkeypatch.setattr(ss, "read_remap_table", another_size)
+    _calibrate(station_calibration)
+    _save_plan(station_calibration, {"ego": _entry()})
+    assert _refused(recorded_main, capsys) == (
+        f"error: the remap table {recorded_main.workdir / TABLE} does not read back as planned for stream "
+        "'head': it changed on its way to the disk; start again, or pass --no-rectify to publish the video as "
+        "received\n"
+    )
+
+
+def test_a_calibration_solved_for_another_camera_is_not_applied_to_the_stream_that_fills_the_role_now(
+    recorded_main, station_calibration, capsys
+):
+    # The same picture size, so nothing else would stop another camera's lens model being applied.
+    _calibrate(station_calibration, camera="wrist1")
+    _save_plan(station_calibration, {"ego": _entry()})
+    assert _refused(recorded_main, capsys) == (
+        f"error: cannot rectify stream 'head' (role ego, calibration {HEAD_INTRINSICS}): {HEAD_INTRINSICS} was "
+        "solved for camera 'wrist1', and 'head' fills the role now; calibrate this camera to replace it, or pass "
+        "--no-rectify to publish the video as received\n"
+    )
+
+
+def test_the_other_camera_is_said_before_a_size_that_does_not_fit_either(
+    recorded_main, station_calibration, capsys
+):
+    _calibrate(station_calibration, camera="wrist1", **_solved_on_the_halved_stream())
+    _save_plan(station_calibration, {"ego": _entry()})
+    err = _refused(recorded_main, capsys)
+    assert "was solved for camera 'wrist1'" in err and "which is not the" not in err
+
+
+UNSTAMPED_LENS = (
+    f"WARNING: stream 'head': {HEAD_INTRINSICS} is not stamped for a camera, so it cannot be checked against the "
+    "camera in this role\n"
+)
+
+
+@pytest.mark.parametrize("stamp", ["head", None, 7])
+def test_a_calibration_stamped_for_the_streams_own_camera_or_for_none_is_applied(
+    recorded_main, station_calibration, stamp, capsys
+):
+    # The stream is reported to the backend under its name, which is the name a solve stamps.
+    _calibrate(station_calibration, camera=stamp)
+    _save_plan(station_calibration, {"ego": _entry()})
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR]) == 0
+    assert _state(recorded_main)["cameras"]["head"]["rectification"] is not None
+    assert _state(recorded_main)["cameras"]["head"]["role"] == "ego"
+    # A file that names no camera, as another tool's does, is applied and said to be unchecked; one that names
+    # this stream's camera is applied without a word.
+    warned = [line + "\n" for line in capsys.readouterr().out.splitlines() if line.startswith("WARNING: ")]
+    assert warned == ([] if stamp == "head" else [UNSTAMPED_LENS])
+
+
+def test_a_lens_file_that_names_no_camera_is_said_after_the_planners_own_warnings(
+    recorded_main, station_calibration, capsys
+):
+    _calibrate(station_calibration, max_field_angle_deg=20.0)
+    _save_plan(station_calibration, {"ego": _entry()})
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR]) == 0
+    warnings = [line for line in capsys.readouterr().out.splitlines() if line.startswith("WARNING: stream 'head'")]
+    assert len(warnings) == 2 and "the calibration saw the board only out to 20 degrees" in warnings[0]
+    assert warnings[1] + "\n" == UNSTAMPED_LENS
+    # Not part of what the run records of the correction: the record is the plan's.
+    assert "warnings" not in _state(recorded_main)["cameras"]["head"]["rectification"]
+
+
+def test_a_stream_that_is_not_rectified_has_no_lens_file_to_speak_of(recorded_main, station_calibration, capsys):
+    _calibrate(station_calibration)
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR]) == 0
+    assert "is not stamped for a camera" not in capsys.readouterr().out
+
+
+# --- files made with another tracking source ------------------------------------------------------------------
+
+
+def _pose_warnings(capsys) -> list[str]:
+    return [line for line in capsys.readouterr().out.splitlines() if line.startswith("WARNING: ")]
+
+
+@pytest.mark.parametrize("name", [HEAD_EXTRINSICS, WRIST_OFFSETS])
+@pytest.mark.parametrize(
+    "stamp",
+    [
+        pytest.param({}, id="no stamp"),
+        pytest.param({"pose_source": "another tracker"}, id="another source"),
+        pytest.param({"pose_source": None}, id="null"),
+    ],
+)
+def test_a_position_or_offsets_file_not_stamped_for_openxr_poses_is_warned_of_and_the_stack_still_starts(
+    recorded_main, station_calibration, capsys, name, stamp
+):
+    station_calibration.mkdir(parents=True)
+    (station_calibration / name).write_text(json.dumps({"T_headset_camera": np.eye(4).tolist(), **stamp}))
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 0
+    assert _pose_warnings(capsys) == [
+        f"WARNING: {name} was made with another tracking source or another tool: calibrate again"
+    ]
+    assert [child.name for child in recorded_main.children][:3] == ["sender", "livekit", "capture-server"]
+
+
+def test_files_that_say_their_poses_are_the_openxr_ones_and_a_station_without_them_are_not_warned_of(
+    recorded_main, station_calibration, capsys
+):
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 0
+    assert _pose_warnings(capsys) == []
+    station_calibration.mkdir(parents=True)
+    for name in (HEAD_EXTRINSICS, WRIST_OFFSETS):
+        (station_calibration / name).write_text(json.dumps({"pose_source": "openxr"}))
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 0
+    assert _pose_warnings(capsys) == []
+
+
+def test_both_files_are_each_warned_of_and_one_that_cannot_be_read_is_said_as_that(
+    recorded_main, station_calibration, capsys
+):
+    station_calibration.mkdir(parents=True)
+    (station_calibration / HEAD_EXTRINSICS).write_text("{}")
+    (station_calibration / WRIST_OFFSETS).write_text("{not json")
+    # A lens file is not asked which tracking it was made with: a lens is a lens.
+    (station_calibration / HEAD_INTRINSICS).write_text(json.dumps(rectify_helpers.fisheye_record()))
+    assert ss.main(["--mock"]) == 0
+    assert _pose_warnings(capsys) == [
+        f"WARNING: {HEAD_EXTRINSICS} was made with another tracking source or another tool: calibrate again",
+        f"WARNING: {WRIST_OFFSETS} is not valid JSON",
+    ]
+
+
+def test_a_position_file_out_of_reach_is_said_to_be_unreadable_and_is_not_taken_for_none(
+    recorded_main, station_calibration, capsys
+):
+    station_calibration.mkdir(parents=True)
+    # A link that leads back to itself stands there and cannot be read.
+    (station_calibration / HEAD_EXTRINSICS).symlink_to(station_calibration / HEAD_EXTRINSICS)
+    assert ss.main(["--mock"]) == 0
+    assert _pose_warnings(capsys) == [f"WARNING: {HEAD_EXTRINSICS} could not be read"]
+
+
+def _profile_with_stream_id(tmp_path: Path, stream_id: str) -> Path:
+    return _profile_with(tmp_path, lambda config: config["streams"][0].update(id=stream_id))
+
+
+@pytest.mark.parametrize("stream_id", ["cam=a", "a:b=c", "="])
+def test_a_stream_name_the_bridge_cannot_parse_is_refused_before_anything_is_started(
+    recorded_main, station_calibration, capsys, tmp_path: Path, stream_id
+):
+    _calibrate(station_calibration)
+    _save_plan(station_calibration, {"ego": _entry()})
+    profile = _profile_with_stream_id(tmp_path, stream_id)
+    # Also with a role given for it, which could only be told from the name by where the "=" is cut.
+    for extra in ([], ["--stream-role", f"{stream_id}=ego"]):
+        assert _refused(recorded_main, capsys, "--sender-config", str(profile), *extra) == (
+            f'error: the sender config\'s stream id {stream_id!r} holds "=", which the camera bridge cannot take '
+            "in a stream's name; rename the stream in the sender config\n"
+        )
+
+
+@pytest.mark.parametrize("stream_id", ["cam 0", "left/wrist", "a:b", "-x"])
+def test_stream_names_the_bridge_parses_as_meant_are_passed_to_it_as_they_are(
+    recorded_main, station_calibration, tmp_path: Path, stream_id
+):
+    _calibrate(station_calibration, camera=stream_id)
+    _save_plan(station_calibration, {"ego": _entry()})
+    profile = _profile_with_stream_id(tmp_path, stream_id)
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR, "--sender-config", str(profile)]) == 0
+    bridge = _child(recorded_main, "bridge").command
+    assert bridge[bridge.index("--stream") + 1] == f"{stream_id}=sensing-head:1"
+    assert bridge[bridge.index("--gpu-step") + 1] == f"{stream_id}:rectify={recorded_main.workdir / TABLE}"
+
+
+def test_a_stream_name_is_only_held_to_what_the_bridge_takes_when_the_bridge_is_started(recorded_main, tmp_path):
+    profile = _profile_with_stream_id(tmp_path, "cam=a")
+    assert ss.main(["--mock", "--sender-config", str(profile)]) == 0
+    assert [child.name for child in recorded_main.children] == ["capture-server", "backend"]
+
+
+def test_a_calibration_directory_named_by_a_relative_path_is_one_directory_for_the_launcher_and_the_backend(
+    recorded_main, monkeypatch, tmp_path: Path
+):
+    started_in = tmp_path / "started here"
+    _calibrate(started_in / "calib")
+    _save_plan(started_in / "calib", {"ego": _entry()})
+    monkeypatch.chdir(started_in)
+    monkeypatch.setenv("EGOCAP_CALIBRATION_DIR", "calib")
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR]) == 0
+    # The launcher planned from the directory under its own working directory.
+    assert _state(recorded_main)["cameras"]["head"]["rectification"] is not None
+    # The backend is started elsewhere, so it is told the same directory by its whole path.
+    backend = _child(recorded_main, "backend")
+    assert backend.env["EGOCAP_CALIBRATION_DIR"] == str((started_in / "calib").resolve())
+    assert Path(backend.env["EGOCAP_CALIBRATION_DIR"]).is_absolute()
+
+
+def test_the_backend_is_told_the_calibration_directory_also_when_nothing_is_bridged_or_rectified(
+    recorded_main, station_calibration
+):
+    for argv in (["--mock"], [*ORIN_ARGV, *CAMERA_ARGS, "--no-rectify"]):
+        recorded_main.children.clear()
+        assert ss.main(argv) == 0
+        assert _child(recorded_main, "backend").env["EGOCAP_CALIBRATION_DIR"] == str(station_calibration.resolve())
+
+
+def test_the_streams_state_has_the_permissions_of_any_new_file_so_a_backend_under_another_account_reads_it(
+    recorded_main, station_calibration
+):
+    previous = os.umask(0o022)
+    try:
+        assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 0
+    finally:
+        os.umask(previous)
+    state = recorded_main.workdir / ss.STREAMS_STATE_FILE
+    assert stat.S_IMODE(state.stat().st_mode) == 0o644
+
+
+def test_the_launcher_reads_the_plan_the_page_saves_and_names_the_state_it_writes_to_the_backend(
+    recorded_main, station_calibration
+):
+    # Both ends of a start are the library's: the page saves with its writer, and the backend is handed the
+    # launcher's file under the library's name for the environment, to read with the library's reader.
+    assert ss.STREAMS_STATE_ENV is STREAMS_STATE_ENV
+    _calibrate(station_calibration)
+    write_plan(station_calibration, {"ego": _entry()})
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR]) == 0
+    environment = _child(recorded_main, "backend").env
+    assert environment[STREAMS_STATE_ENV] == str(recorded_main.workdir / ss.STREAMS_STATE_FILE)
+    state = read_streams_state(Path(environment[STREAMS_STATE_ENV]))
+    assert state.no_rectify is False
+    head = state.camera("head")
+    assert (head.stream, head.role, head.divisor) == ("head", "ego", 1)
+    assert (head.source_size_wh, head.published_size_wh) == ((640, 496), (480, 360))
+    assert state.rectified("head") and state.corrected_camera("head").image_size_wh == (480, 360)
+
+
+def test_a_run_started_without_rectification_says_so_to_the_reader_of_its_streams_state(
+    recorded_main, station_calibration
+):
+    _calibrate(station_calibration)
+    write_plan(station_calibration, {"ego": _entry()})
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR, "--no-rectify"]) == 0
+    state = read_streams_state(recorded_main.workdir / ss.STREAMS_STATE_FILE)
+    # Told apart from a plan that asked for nothing: started the same way again, the saved choice stays unused.
+    assert state.no_rectify is True and not state.rectified("head") and state.camera("head").divisor == 2

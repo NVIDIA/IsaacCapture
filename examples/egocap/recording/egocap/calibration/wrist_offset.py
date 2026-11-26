@@ -1,0 +1,461 @@
+# SPDX-FileCopyrightText: 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""The controller-to-glove wrist offset: the fixed transform from a tracked PICO controller worn at the wrist
+to the glove's wrist frame, and the fit that finds it from fingertips clicked in head-camera frames.
+
+Everything here is math on plain arrays, with every pose in forward-left-up world axes (see ``frames``).
+Choosing the frames of a take, the overlay a browser draws and the live recording guide are in ``hand_view``.
+"""
+
+from __future__ import annotations
+
+import itertools
+import logging
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+
+import numpy as np
+from scipy.optimize import least_squares
+from scipy.spatial.transform import Rotation
+
+from egocap.calibration.camera_model import project
+from egocap.calibration.files import OPENXR_POSES, POSE_SOURCE_KEY, WRIST_OFFSETS, CalibrationFileError, Intrinsics
+from egocap.calibration.frames import R_FLU_FROM_OPENXR, euler_pose, homogeneous, invert_pose
+
+_LOG = logging.getLogger("isaaccapture.egocap.wrist_offset")
+
+SIDES = ("left", "right")
+
+#: Slots of each finger's joints in the recorded skeleton, from the palm out to the tip; slot 0 is the wrist.
+FINGER_SLOTS = {
+    "thumb": (1, 2, 3, 4),
+    "index": (5, 6, 7, 8, 9),
+    "middle": (10, 11, 12, 13, 14),
+    "ring": (15, 16, 17, 18, 19),
+    "little": (20, 21, 22, 23, 24),
+}
+FINGERS = tuple(FINGER_SLOTS)
+#: The fingertip slot of each finger, in the order of ``FINGERS``.
+TIP_SLOTS = tuple(slots[-1] for slots in FINGER_SLOTS.values())
+#: Joint slot pairs to join with a line when drawing the skeleton.
+BONES = tuple(bone for slots in FINGER_SLOTS.values() for bone in zip((0, *slots[:-1]), slots))
+JOINT_COUNT = 1 + sum(len(slots) for slots in FINGER_SLOTS.values())
+
+#: The turn (fixed-axis xyz Euler, degrees) from the offset controller frame to the hand frame that readers of
+#: the saved file treat as the wrist. A convention shared with those readers and the same for both hands.
+CORR_DEG = (0.0, -90.0, 0.0)
+_CORR = euler_pose(*CORR_DEG)
+
+# The recorder stores the skeleton relative to the wrist joint and re-oriented from the OpenXR hand-joint axes
+# (x, y, z) to (-y, -x, -z): +Z runs from the wrist toward the fingers, +X points out of the palm and +Y to the
+# left of a palm-down hand (the little-finger side of a left hand, the thumb side of a right one). These
+# half and quarter turns seat that skeleton in the wrist frame. The left pair undoes the re-orientation, so the
+# left wrist frame has the OpenXR wrist joint's axes, and the right mirrors the Z turn; for both hands wrist X
+# points to the thumb side and wrist Z back along the forearm. They are conventions, not measurements.
+_SKELETON_FLIP = euler_pose(0.0, 180.0, 0.0)
+_SKELETON_Z_TURN_DEG = {"left": 90.0, "right": -90.0}
+#: The recorded skeleton's frame expressed in the wrist frame, per hand.
+SKELETON_IN_WRIST = {
+    side: euler_pose(0.0, 0.0, turn) @ _SKELETON_FLIP for side, turn in _SKELETON_Z_TURN_DEG.items()
+}
+
+# The fit's limits. The translation bound keeps the hand from being pushed into the camera plane, where a
+# fingertip's pixel runs off to infinity. It is measured from the controller pose's own origin, so a mounting
+# that puts the wrist further out is not fitted: the fit stops on the bound and its result says so.
+_ROTATION_BOUND_DEG = 180.0
+#: How far along each controller axis, in meters, a fitted wrist origin can lie from the controller's origin.
+#: Wide enough that a controller worn on a bracket well up the forearm is still fitted.
+TRANSLATION_BOUND_M = 0.20
+_BOUNDS = np.array([_ROTATION_BOUND_DEG] * 3 + [TRANSLATION_BOUND_M] * 3)
+#: A fitted shift this near the bound, in meters, is on it: the solver keeps every unknown just inside.
+_ON_BOUND_M = 1e-6
+#: The size of a typical change in each unknown, which is what makes degrees and meters comparable steps.
+_STEP_SCALE = np.array([60.0, 60.0, 60.0, 0.1, 0.1, 0.1])
+#: Pixel error beyond which a click counts as an outlier and pulls on the fit only linearly.
+_OUTLIER_SCALE_PX = 50.0
+#: How many times one start may evaluate the residuals before it is taken as it stands.
+_MAX_EVALUATIONS = 400
+#: What a fingertip the camera cannot place during the fit (behind it, or past its lens model's reach)
+#: contributes in place of a pixel error.
+_NO_PIXEL_RESIDUAL_PX = 1e4
+#: Fewer clicks than this cannot pin down a hand's six unknowns.
+_MIN_CLICKS = 3
+
+#: A click: the sample's index, the hand, the finger's index in ``FINGERS``, and the true pixel ``u, v``.
+Click = tuple[int, str, int, float, float]
+#: What identifies a click across optimisations: sample index, hand, finger index.
+ClickKey = tuple[int, str, int]
+
+_NOTE = (
+    "Controller-to-wrist offsets solved by least squares on the pixel distance between projected glove "
+    "fingertips and operator clicks in head-camera frames; per hand, T_world_wrist = T_world_controller @ "
+    "inv([R|t]) @ R_corr, where R and t are that hand's pico rotation and translation entries and R_corr is "
+    "the fixed-axis xyz Euler turn in its corr entry. T_world_controller is the recorded controller aim pose "
+    "re-expressed from OpenXR axes (X right, Y up, Z back) in X-forward, Y-left, Z-up axes, in meters: "
+    f"R_flu = C @ R_openxr @ C^T and t_flu = C @ t_openxr with C = {R_FLU_FROM_OPENXR.astype(int).tolist()}. "
+    "T_world_wrist is then in the same forward-left-up world axes."
+)
+
+
+@dataclass(frozen=True)
+class WristOffset:
+    """One hand's offset, the six numbers a fit solves for; the default is the zero offset a station starts at."""
+
+    #: Turn of the hand about its wrist origin: fixed-axis xyz Euler angles in degrees.
+    rot_deg: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    #: Shift of the wrist origin along the controller's axes, in meters.
+    trans_m: tuple[float, float, float] = (0.0, 0.0, 0.0)
+
+
+@dataclass(frozen=True)
+class HandSample:
+    """One head-camera frame of a take and what was tracked at its time, in forward-left-up world axes."""
+
+    frame_index: int
+    #: The head camera as it delivered this frame: its lens model, and its matrix at the frame's size.
+    intrinsics: Intrinsics
+    #: Maps a world point into the camera's optical frame.
+    T_camera_world: np.ndarray
+    #: Hand -> the 4x4 pose of its controller in the world.
+    controller_world: Mapping[str, np.ndarray]
+    #: Hand -> its (25, 4, 4) recorded skeleton, relative to the wrist.
+    hand_local: Mapping[str, np.ndarray]
+    #: Hand -> whether the glove delivered a pose for this frame.
+    hand_valid: Mapping[str, bool]
+
+
+@dataclass(frozen=True)
+class FitResult:
+    """A hand's fitted offset and how well it explains the clicks it was fitted to."""
+
+    offset: WristOffset
+    #: Unweighted pixel distance between each clicked fingertip and its projection, as a root mean square.
+    rms_px: float
+    n_clicks: int
+    #: Whether the fit stopped on ``TRANSLATION_BOUND_M``. The wrist may then lie further from the controller
+    #: than is fitted, and the offset is the nearest one allowed, not a solution to trust.
+    at_translation_limit: bool = False
+
+
+def wrist_in_controller(offset: WristOffset) -> np.ndarray:
+    """The wrist frame in the controller frame: ``T_world_wrist = T_world_controller @ wrist_in_controller``.
+
+    The rotation comes last, at the wrist origin, so it turns the hand in place; the translation moves that
+    origin along the controller's axes.
+    """
+    shift = homogeneous(np.eye(3), -np.asarray(offset.trans_m, dtype=np.float64))
+    return shift @ _CORR @ euler_pose(*offset.rot_deg)
+
+
+def offset_from_wrist_in_controller(pose: np.ndarray) -> WristOffset:
+    """The offset whose ``wrist_in_controller`` is ``pose``, with the canonical Euler angles of its rotation."""
+    turn = Rotation.from_matrix(_CORR[:3, :3].T @ pose[:3, :3])
+    # At a quarter turn about Y the angles are not unique. Any of them is the same wrist, so the warning
+    # scipy gives there would only alarm.
+    angles = turn.as_euler("xyz", degrees=True, suppress_warnings=True)
+    return WristOffset(rot_deg=tuple(float(a) for a in angles), trans_m=tuple(float(-v) for v in pose[:3, 3]))
+
+
+def export_offset(offset: WristOffset) -> tuple[np.ndarray, np.ndarray]:
+    """The rotation ``R`` and translation ``t`` the saved file carries for an offset.
+
+    Readers of the file rebuild the wrist as ``T_world_wrist = T_world_controller @ inv([R | t]) @ CORR``.
+    """
+    exported = invert_pose(wrist_in_controller(offset) @ invert_pose(_CORR))
+    return exported[:3, :3], exported[:3, 3]
+
+
+def offset_from_export(rotation: np.ndarray, translation: np.ndarray) -> WristOffset:
+    """The offset an exported rotation and translation stand for, whatever tool produced them."""
+    return offset_from_wrist_in_controller(invert_pose(homogeneous(rotation, translation)) @ _CORR)
+
+
+def joints_in_wrist(side: str, hand_local: np.ndarray) -> np.ndarray:
+    """Positions (25, 3) of a recorded skeleton's joints in the wrist frame; NaN for a joint the glove left out."""
+    local = np.asarray(hand_local, dtype=np.float64)
+    positions = local[:, :3, 3] @ SKELETON_IN_WRIST[side][:3, :3].T
+    # The recorder zeroes the whole matrix of a joint it has no pose for; that is not a joint at the wrist.
+    positions[~np.isclose(local[:, 3, 3], 1.0)] = np.nan
+    return positions
+
+
+def fingers_run_outward(hand_local: np.ndarray) -> bool | None:
+    """Whether every finger's joints in a recorded skeleton lie successively further from the wrist; None for
+    a skeleton with a joint missing, which cannot be judged.
+
+    True of a hand in most poses: only a finger curled far back on itself brings a joint nearer the wrist
+    than the one before it. A skeleton whose joints arrive in another order than ``FINGER_SLOTS`` assumes
+    breaks it in every pose, where one finger's tip is followed by the next finger's first joint.
+    """
+    local = np.asarray(hand_local, dtype=np.float64)
+    # The recorder zeroes the whole matrix of a joint it has no pose for.
+    if not np.isclose(local[:, 3, 3], 1.0).all():
+        return None
+    # The skeleton is relative to the wrist joint, so a joint's distance from the wrist is its own length.
+    reach = np.linalg.norm(local[:, :3, 3], axis=1)
+    return all(bool(np.all(np.diff(reach[list(slots)]) > 0.0)) for slots in FINGER_SLOTS.values())
+
+
+def joints_px(sample: HandSample, side: str, offset: WristOffset) -> np.ndarray:
+    """Pixels (25, 2) of a hand's joints in a sample under an offset; NaN where a joint has no pixel."""
+    camera_from_wrist = sample.T_camera_world @ sample.controller_world[side] @ wrist_in_controller(offset)
+    joints = joints_in_wrist(side, sample.hand_local[side])
+    return project(joints @ camera_from_wrist[:3, :3].T + camera_from_wrist[:3, 3], sample.intrinsics)
+
+
+def _axis_aligned_rotations() -> tuple[np.ndarray, ...]:
+    """Every rotation that maps the coordinate axes onto one another: the signed permutations that are proper."""
+    rotations = []
+    for order in itertools.permutations(range(3)):
+        for signs in itertools.product((1.0, -1.0), repeat=3):
+            matrix = np.zeros((3, 3))
+            matrix[range(3), order] = signs
+            # Half of the signed permutations are reflections, which no mounting can produce.
+            if np.linalg.det(matrix) > 0:
+                rotations.append(matrix)
+    return tuple(rotations)
+
+
+#: Where a fit asked for many starts also starts from, so that some start is within reach of any mounting of
+#: the controller.
+AXIS_ALIGNED_ROTATIONS = _axis_aligned_rotations()
+
+
+def _click_weights(earlier: np.ndarray) -> np.ndarray:
+    """Per-click weights with mean 1, given which clicks an earlier optimisation already used.
+
+    When both kinds are present each kind shares half the weight, so clicks piling up over many rounds never
+    outvote the ones just added. A mean of 1 keeps residuals at pixel scale, where the outlier scale applies.
+    """
+    weights = np.ones(len(earlier))
+    # With one kind only there is nothing to balance, and every click weighs the same.
+    if earlier.any() and not earlier.all():
+        weights[earlier] = 0.5 / earlier.sum()
+        weights[~earlier] = 0.5 / (~earlier).sum()
+    return weights / weights.mean()
+
+
+@dataclass(frozen=True)
+class _ClickSet:
+    """One hand's usable clicks as arrays with a row per click, so a wrist pose is scored against all at once."""
+
+    camera_from_controller: np.ndarray
+    tip_in_wrist: np.ndarray
+    clicked_px: np.ndarray
+    sqrt_weight: np.ndarray
+    #: ``(intrinsics, rows)`` for each distinct camera: the rows it saw, projected in a single call.
+    cameras: tuple[tuple[Intrinsics, np.ndarray], ...]
+
+    def pixels(self, wrist_pose: np.ndarray) -> np.ndarray:
+        """Where each clicked fingertip projects when the wrist sits at ``wrist_pose`` in its controller."""
+        in_controller = self.tip_in_wrist @ wrist_pose[:3, :3].T + wrist_pose[:3, 3]
+        rotation, translation = self.camera_from_controller[:, :3, :3], self.camera_from_controller[:, :3, 3]
+        in_camera = np.einsum("nij,nj->ni", rotation, in_controller) + translation
+        pixels = np.full((len(in_camera), 2), np.nan)
+        # Each camera has its own intrinsics, so each projects the rows it saw.
+        for intrinsics, rows in self.cameras:
+            pixels[rows] = project(in_camera[rows], intrinsics)
+        return pixels
+
+    def residuals(self, wrist_pose: np.ndarray) -> np.ndarray:
+        """Weighted pixel errors, u then v per click, with a constant where a fingertip has no pixel."""
+        errors = (self.pixels(wrist_pose) - self.clicked_px) * self.sqrt_weight[:, None]
+        # A NaN would stop the solver; a large constant makes leaving the camera's view costly instead.
+        return np.nan_to_num(errors, nan=_NO_PIXEL_RESIDUAL_PX).ravel()
+
+    def rms_px(self, wrist_pose: np.ndarray) -> float:
+        """The unweighted per-fingertip pixel error at ``wrist_pose``, as a root mean square."""
+        errors = np.nan_to_num(self.pixels(wrist_pose) - self.clicked_px, nan=_NO_PIXEL_RESIDUAL_PX)
+        return float(np.sqrt(2.0 * np.mean(errors**2)))
+
+
+def _usable_clicks(
+    samples: Sequence[HandSample], clicks: Sequence[Click], side: str, start: WristOffset
+) -> list[Click]:
+    """The clicks of ``side`` that a fit starting at ``start`` can use."""
+    usable = []
+    for click in clicks:
+        sample, finger = samples[click[0]], click[2]
+        # A click on a hand whose glove gave no pose in that frame points at a placeholder skeleton.
+        if click[1] != side or not sample.hand_valid[side]:
+            continue
+        # A fingertip with no pixel at the start gives the solver a constant to chase, not an error to shrink.
+        if np.isfinite(joints_px(sample, side, start)[TIP_SLOTS[finger]]).all():
+            usable.append(click)
+    return usable
+
+
+def _click_set(
+    samples: Sequence[HandSample], clicks: Sequence[Click], side: str, earlier: Collection[ClickKey]
+) -> _ClickSet:
+    """Lay out one hand's clicks for scoring, weighted by which of them an earlier optimisation used."""
+    cameras: dict[tuple[str, bytes, bytes], tuple[Intrinsics, list[int]]] = {}
+    camera_from_controller, tips = [], []
+    for row, (sample_index, _, finger, _, _) in enumerate(clicks):
+        sample = samples[sample_index]
+        camera_from_controller.append(sample.T_camera_world @ sample.controller_world[side])
+        tips.append(joints_in_wrist(side, sample.hand_local[side])[TIP_SLOTS[finger]])
+        # Samples of one take share a camera; grouping by its model and numbers lets one call project all of
+        # them. The model is part of what tells cameras apart: the same numbers mean another lens under it.
+        camera = sample.intrinsics
+        key = (camera.model, np.asarray(camera.K).tobytes(), np.asarray(camera.dist).tobytes())
+        cameras.setdefault(key, (camera, []))[1].append(row)
+    used_before = np.array([tuple(click[:3]) in earlier for click in clicks])
+    return _ClickSet(
+        camera_from_controller=np.array(camera_from_controller),
+        tip_in_wrist=np.array(tips),
+        clicked_px=np.array([click[3:5] for click in clicks], dtype=np.float64),
+        sqrt_weight=np.sqrt(_click_weights(used_before)),
+        cameras=tuple((camera, np.array(rows)) for camera, rows in cameras.values()),
+    )
+
+
+def _solve(clicks: _ClickSet, base: np.ndarray, translation: np.ndarray) -> tuple[float, np.ndarray, bool]:
+    """Fit from the wrist rotation ``base``: the robust cost reached, the wrist pose that reaches it, and
+    whether that pose's translation ended on its bound.
+
+    The rotation unknowns are the Euler angles of a turn applied after ``base``, starting at zero, where
+    they are well behaved. Do not solve for the offset's own angles instead: an answer across the half-turn
+    bound from the start is then out of reach, and near a quarter turn about Y two of the angles merge.
+    """
+
+    def wrist_pose(unknowns: np.ndarray) -> np.ndarray:
+        """The wrist in its controller for a turn after ``base`` and a translation."""
+        return homogeneous(np.eye(3), -unknowns[3:]) @ base @ euler_pose(*unknowns[:3])
+
+    # A start beyond the bound, which a file from another tool can hold, begins on the bound; a fit that
+    # stays there is reported as stopped by it.
+    start = np.concatenate([np.zeros(3), np.clip(translation, -TRANSLATION_BOUND_M, TRANSLATION_BOUND_M)])
+    # The soft loss keeps one badly placed click, or a start that throws fingertips far off, from trapping
+    # the fit the way a plain sum of squares does.
+    solution = least_squares(
+        lambda unknowns: clicks.residuals(wrist_pose(unknowns)),
+        start,
+        bounds=(-_BOUNDS, _BOUNDS),
+        x_scale=_STEP_SCALE,
+        loss="soft_l1",
+        f_scale=_OUTLIER_SCALE_PX,
+        max_nfev=_MAX_EVALUATIONS,
+    )
+    # A shift resting on the bound was stopped by it, and neither the cost nor the pose shows that.
+    on_bound = bool(np.any(np.abs(solution.x[3:]) > TRANSLATION_BOUND_M - _ON_BOUND_M))
+    return float(solution.cost), wrist_pose(solution.x), on_bound
+
+
+def optimize(
+    samples: Sequence[HandSample],
+    clicks: Sequence[Click],
+    side: str,
+    start: WristOffset,
+    *,
+    earlier: Collection[ClickKey] = frozenset(),
+    multi_start: bool = False,
+) -> FitResult | None:
+    """Fit one hand's offset to its clicked fingertips, or ``None`` with fewer than three usable clicks.
+
+    ``earlier`` holds the keys of clicks an earlier optimisation already used, which then share half the
+    weight. ``multi_start`` also tries every axis-aligned rotation and keeps the lowest robust cost: one
+    start, a zero offset or an installed one the controller no longer sits at, can be too far from the
+    answer in rotation to reach it. A fit that the translation bound stopped is returned with
+    ``at_translation_limit`` set.
+    """
+    usable = _usable_clicks(samples, clicks, side, start)
+    # Too few clicks leave the offset free to slide; the caller keeps the offset it had.
+    if len(usable) < _MIN_CLICKS:
+        return None
+    scored = _click_set(samples, usable, side, earlier)
+    turns = [euler_pose(*start.rot_deg)]
+    # The controller can be strapped on any way round, and some axis-aligned turn is near every way.
+    if multi_start:
+        turns += [homogeneous(rotation, np.zeros(3)) for rotation in AXIS_ALIGNED_ROTATIONS]
+    translation = np.asarray(start.trans_m, dtype=np.float64)
+    # Every start scores the same clicks with the same weights, so their costs compare directly.
+    _, pose, on_bound = min((_solve(scored, _CORR @ turn, translation) for turn in turns), key=lambda fit: fit[0])
+    result = FitResult(
+        offset=offset_from_wrist_in_controller(pose),
+        rms_px=scored.rms_px(pose),
+        n_clicks=len(usable),
+        at_translation_limit=on_bound,
+    )
+    _LOG.info("wrist offset fit, %s hand: %d clicks, %.2f px RMS", side, result.n_clicks, result.rms_px)
+    # The RMS of a fit the bound stopped can look ordinary, so the log names what the number hides.
+    if on_bound:
+        _LOG.warning(
+            "wrist offset fit, %s hand: stopped on the %.2f m translation bound", side, TRANSLATION_BOUND_M
+        )
+    return result
+
+
+def offsets_record(
+    offsets: Mapping[str, WristOffset], *, n_samples: int, now: datetime | None = None
+) -> dict[str, Any]:
+    """The saved file's content for both hands' offsets, fitted on ``n_samples`` frames.
+
+    ``now`` is the calibration time and defaults to the present; it is written with its offset from UTC.
+    """
+    # A time without a zone is taken as local, so the stamp always says how far it is from UTC.
+    moment = (datetime.now() if now is None else now).astimezone()
+    record: dict[str, Any] = {
+        "calibrated_at": moment.isoformat(timespec="seconds"),
+        # The offsets are from the OpenXR controller pose, and are wrong for any other tracking of the wrist.
+        POSE_SOURCE_KEY: OPENXR_POSES,
+        "note": _NOTE,
+        "n_samples": int(n_samples),
+        "corr_left_deg": list(CORR_DEG),
+        "corr_right_deg": list(CORR_DEG),
+    }
+    for side in SIDES:
+        rotation, translation = export_offset(offsets[side])
+        # The first two are this tool's own unknowns; readers use only the exported pair after them.
+        record[side] = {
+            "rot_about_origin_deg": list(offsets[side].rot_deg),
+            "trans_offset_m": list(offsets[side].trans_m),
+            f"hand_{side}_pico_rotation": rotation.tolist(),
+            f"hand_{side}_pico_translation": translation.tolist(),
+        }
+    return record
+
+
+def _numbers(entry: Mapping[str, Any], key: str, shape: tuple[int, ...], name: str) -> np.ndarray:
+    """A finite array of the given shape from one hand's entry of the saved file."""
+    # Text or ragged lists cannot become numbers at all, nor can a whole number too large for a float; the
+    # operator is told which key, not shown a trace.
+    try:
+        values = np.asarray(entry.get(key), dtype=np.float64)
+    except (TypeError, ValueError, OverflowError):
+        raise CalibrationFileError(f"{name}: {key} is not numeric") from None
+    # A missing key arrives here as a lone NaN and fails on shape like any other wrong size.
+    if values.shape != shape or not np.all(np.isfinite(values)):
+        size = "x".join(str(n) for n in shape)
+        raise CalibrationFileError(f"{name}: {key} must hold {size} finite numbers")
+    return values
+
+
+def offsets_from_record(record: Mapping[str, Any], name: str = WRIST_OFFSETS) -> dict[str, WristOffset]:
+    """Both hands' offsets from a saved file's record; ``name`` is the file named in an error.
+
+    They are read through the exported rotation and translation, which mean the same whatever produced the
+    file; its ``rot_about_origin_deg`` and ``trans_offset_m`` depend on the base their producer started from.
+    The correction applied is this module's own, whatever the file's ``corr_*_deg`` say.
+
+    Only the record's shape is read here. Whether its numbers are for this project's controller pose is the
+    record's ``pose_source`` stamp to say, and ``files.pose_source_problem`` reads it: a caller that builds
+    on the offsets asks that first, since another tracking source's offsets have this very shape.
+    """
+    offsets = {}
+    for side in SIDES:
+        entry = record.get(side)
+        # A file holding one hand, or something else under a hand's name, is not a calibration to start from.
+        if not isinstance(entry, dict):
+            raise CalibrationFileError(f"{name}: the {side} hand's entry is missing")
+        rotation = _numbers(entry, f"hand_{side}_pico_rotation", (3, 3), name)
+        translation = _numbers(entry, f"hand_{side}_pico_translation", (3,), name)
+        # Anything else would be bent into the nearest rotation without a word: an offset nobody solved.
+        if not np.allclose(rotation @ rotation.T, np.eye(3), atol=1e-6) or np.linalg.det(rotation) < 0:
+            raise CalibrationFileError(f"{name}: hand_{side}_pico_rotation is not a rotation matrix")
+        offsets[side] = offset_from_export(rotation, translation)
+    return offsets
