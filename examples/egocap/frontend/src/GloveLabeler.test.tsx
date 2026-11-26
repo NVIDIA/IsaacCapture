@@ -1,0 +1,1544 @@
+// SPDX-FileCopyrightText: 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+//
+// SPDX-License-Identifier: Apache-2.0
+
+/** The labelling surface: what it draws over a frame, placing and undoing clicks, moving between frames, and the fit, reset and install. */
+import { useState } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { GloveLabeler, clicksFitted, imagePointFromClick, offsetWords, type GloveSessionChange } from "./GloveLabeler";
+import type { GloveClick, GloveSample, GloveSession } from "./gloveOffsetApi";
+import {
+  BATCH_ENDED,
+  BATCH_NOT_ENDED,
+  FITTED_OFFSET_WORDS,
+  FIT_SHIFT_PX,
+  GLOVE_SESSION_FIXTURE,
+  GLOVE_SESSION_FROM_INSTALLED,
+  GLOVE_SESSION_ID,
+  INSTALLED_UNLOGGED,
+  JOINT_ORDER_WARNING,
+  NEW_BATCH_NEEDED,
+  NO_OFFSET_WORDS,
+  UNTRACKED_HAND,
+  UNTRUSTED_OFFSETS_WARNING,
+  click,
+  fakeGloveBackend,
+  frameBlob,
+  outlastRenderSlice,
+  sampleFixture,
+  stubObjectUrls,
+} from "./gloveOffsetTestDoubles";
+import { NO_ANSWER } from "./requestTimeout";
+import { SettingsHttpError } from "./settingsApi";
+
+let revoked: string[] = [];
+beforeEach(() => {
+  ({ revoked } = stubObjectUrls());
+});
+afterEach(cleanup);
+
+type FakeBackend = ReturnType<typeof fakeGloveBackend>;
+
+interface Rendered {
+  backend: FakeBackend;
+  /** Every click list the surface handed up, oldest first. */
+  lists: GloveClick[][];
+  /** Every session change the surface reported. */
+  changes: Array<{ session: GloveSession; change: GloveSessionChange }>;
+  /** What the surface last said about holding Escape. */
+  escapeHeld: ReturnType<typeof vi.fn<(held: boolean) => void>>;
+  /** Called each time the surface reported a change refused as a conflict. */
+  conflict: ReturnType<typeof vi.fn<() => void>>;
+  unmount: () => void;
+}
+
+/** The surface with the click list and the session held above it, as the dialog holds them. */
+function renderLabeler(options: { backend?: FakeBackend; session?: GloveSession; clicks?: GloveClick[]; offsetsInstalled?: boolean } = {}): Rendered {
+  const backend = options.backend ?? fakeGloveBackend({ session: options.session });
+  const lists: GloveClick[][] = [];
+  const changes: Rendered["changes"] = [];
+  const escapeHeld = vi.fn<(held: boolean) => void>();
+  const conflict = vi.fn<() => void>();
+  function Holder() {
+    const [clicks, setClicks] = useState(options.clicks ?? []);
+    const [session, setSession] = useState(options.session ?? GLOVE_SESSION_FIXTURE);
+    return (
+      <GloveLabeler
+        session={session}
+        controlToken="tok"
+        operator="alex"
+        clicks={clicks}
+        onClicksChange={(next) => {
+          lists.push(next);
+          setClicks(next);
+        }}
+        onSessionChange={(next, change) => {
+          changes.push({ session: next, change });
+          setSession(next);
+        }}
+        onEscapeHeld={escapeHeld}
+        onConflict={conflict}
+        offsetsInstalled={options.offsetsInstalled ?? false}
+        backend={backend}
+      />
+    );
+  }
+  const { unmount } = render(<Holder />);
+  return { backend, lists, changes, escapeHeld, conflict, unmount };
+}
+
+/** The overlay, given the box jsdom cannot lay out: half the image's size, 100 px in and 50 px down the page. */
+function overlay(): SVGSVGElement {
+  const svg = screen.getByRole("group", { name: "Hands and clicks" }) as unknown as SVGSVGElement;
+  svg.getBoundingClientRect = () => ({ left: 100, top: 50, width: 320, height: 240, right: 420, bottom: 290, x: 100, y: 50, toJSON: () => ({}) });
+  return svg;
+}
+
+/** Click the picture at a position given in image pixels. */
+const clickPicture = (u: number, v: number, target: Element = overlay()) => {
+  overlay();
+  fireEvent.click(target, { clientX: 100 + u / 2, clientY: 50 + v / 2 });
+};
+const tip = (name: string) => screen.getByRole("button", { name: `${name} fingertip` });
+const findTip = (name: string) => screen.findByRole("button", { name: `${name} fingertip` });
+const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
+const held = (control: HTMLElement) => control.getAttribute("aria-disabled") === "true";
+const instruction = () => document.querySelector(".glove-instruction")?.textContent;
+const frameSrc = () => screen.getByRole("img").getAttribute("src");
+const lines = (selector: string) => Array.from(overlay().querySelectorAll(selector)).map((line) => ["x1", "y1", "x2", "y2"].map((name) => Number(line.getAttribute(name))));
+const handRows = () => within(screen.getByRole("list", { name: "Hands" })).getAllByRole("listitem").map((row) => Array.from(row.children).map((part) => part.textContent));
+
+/** Select a fingertip and place it at a position in image pixels. */
+function placeTip(name: string, u: number, v: number) {
+  fireEvent.click(tip(name));
+  clickPicture(u, v);
+}
+
+/** Three clicks for the left hand on the first frame, which is what a fit needs. */
+const THREE_LEFT = [click(0, "left", 0, 150, 190), click(0, "left", 1, 180, 190), click(0, "left", 2, 210, 190)];
+
+const picture = () => document.querySelector(".glove-picture");
+
+/** A promise a test settles by hand, with the frame it was asked for. */
+interface Pending<T> {
+  index: number;
+  resolve: (value: T) => void;
+  reject: (reason: Error) => void;
+}
+
+/** Make a backend call answer only when the test says so. */
+function deferred<T>(mock: { mockImplementation: (implementation: (token: string, index: number, signal: AbortSignal) => Promise<T>) => unknown }): Pending<T>[] {
+  const pending: Pending<T>[] = [];
+  mock.mockImplementation((_token, index) => new Promise<T>((resolve, reject) => pending.push({ index, resolve, reject })));
+  return pending;
+}
+
+describe("what is read before the first click", () => {
+  const before = () => screen.getByRole("group", { name: "Before you click" });
+  const CHECK =
+    "Before the first click, go through a few frames with the axes shown and check that the faint controller axes sit on the real controllers and move with them. If they do not, the head camera's position on the headset is off: repeat the headset calibration first, because offsets fitted here would only hide it.";
+
+  it("says to check the drawn controller axes against the controllers, ahead of the picture", async () => {
+    renderLabeler();
+    await findTip("Left index");
+    expect(within(before()).getByText(CHECK).className).toBe("settings-note glove-check");
+    expect(before().compareDocumentPosition(picture() as Element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Nothing is warned of for a session that warns of nothing.
+    expect(within(before()).queryByRole("note")).toBeNull();
+  });
+
+  it("shows what the session warns of, each as a sentence of its own, before the check and the picture", async () => {
+    renderLabeler({ session: { ...GLOVE_SESSION_FIXTURE, warnings: [JOINT_ORDER_WARNING, UNTRUSTED_OFFSETS_WARNING] } });
+    // There before the hands are drawn: no click can come first.
+    const notes = within(before()).getAllByRole("note");
+    expect(notes.map((note) => [note.textContent, note.className])).toEqual([
+      // A sentence that starts in lower case is given its capital; one that leads with a file's name is shown as sent.
+      [`T${JOINT_ORDER_WARNING.slice(1)}`, "calib-notice calib-notice--pending"],
+      [UNTRUSTED_OFFSETS_WARNING, "calib-notice calib-notice--pending"],
+    ]);
+    expect(notes[1].compareDocumentPosition(within(before()).getByText(CHECK)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await findTip("Left index");
+    // Nothing a warning says stops a click or a fit.
+    placeTip("Left thumb", 150, 190);
+    placeTip("Left index", 180, 190);
+    placeTip("Left middle", 210, 190);
+    expect(held(button("Fit"))).toBe(false);
+    expect(within(before()).getAllByRole("note")).toHaveLength(2);
+  });
+
+  it("takes a session whose warnings are not a list as one with none", async () => {
+    renderLabeler({ session: { ...GLOVE_SESSION_FIXTURE, warnings: "soon" as unknown as string[] } });
+    await findTip("Left index");
+    expect(within(before()).queryByRole("note")).toBeNull();
+    const { warnings: _warnings, ...silent } = GLOVE_SESSION_FIXTURE;
+    cleanup();
+    renderLabeler({ session: silent });
+    await findTip("Left index");
+    expect(within(before()).queryByRole("note")).toBeNull();
+  });
+});
+
+describe("a hand's offset in words", () => {
+  it("names each axis, the turn in degrees and the shift in millimetres", () => {
+    expect(offsetWords({ rot_deg: [1.5, -2.2, 0.46], trans_m: [0.004, -0.0127, 0.0213] })).toBe(FITTED_OFFSET_WORDS);
+    expect(offsetWords({ rot_deg: [0, 0, 0], trans_m: [0, 0, 0] })).toBe(NO_OFFSET_WORDS);
+  });
+
+  it("does not show a turn or a shift too small to show as minus nothing", () => {
+    expect(offsetWords({ rot_deg: [-0.04, 0.04, -0], trans_m: [-0.0004, 0.0004, -0] })).toBe(NO_OFFSET_WORDS);
+  });
+
+  it("says nothing of an offset that did not come whole", () => {
+    expect(offsetWords(undefined)).toBeNull();
+    expect(offsetWords({ rot_deg: [1, 2], trans_m: [0, 0, 0] } as unknown as Parameters<typeof offsetWords>[0])).toBeNull();
+    expect(offsetWords({ rot_deg: [1, 2, Number.NaN], trans_m: [0, 0, 0] })).toBeNull();
+    expect(offsetWords({ rot_deg: [1, 2, 3], trans_m: "near" } as unknown as Parameters<typeof offsetWords>[0])).toBeNull();
+  });
+});
+
+describe("converting a click to image pixels", () => {
+  const box = { left: 100, top: 50, width: 320, height: 240 };
+
+  it("scales each axis from the picture's box on screen to the image's size", () => {
+    expect(imagePointFromClick(100, 50, box, [640, 480])).toEqual([0, 0]);
+    expect(imagePointFromClick(260, 170, box, [640, 480])).toEqual([320, 240]);
+    expect(imagePointFromClick(420, 290, box, [640, 480])).toEqual([640, 480]);
+    // The picture can be shown larger than the image, and the axes scale independently.
+    expect(imagePointFromClick(350, 50 + 60, { ...box, width: 1000 }, [640, 480])).toEqual([160, 120]);
+  });
+
+  it("keeps a tenth of a pixel", () => {
+    expect(imagePointFromClick(101, 51, { left: 100, top: 50, width: 300, height: 300 }, [640, 480])).toEqual([2.1, 1.6]);
+  });
+
+  it("has no answer while the picture has no size on screen", () => {
+    expect(imagePointFromClick(10, 10, { left: 0, top: 0, width: 0, height: 240 }, [640, 480])).toBeNull();
+    expect(imagePointFromClick(10, 10, { left: 0, top: 0, width: 320, height: 0 }, [640, 480])).toBeNull();
+  });
+});
+
+describe("the picture", () => {
+  it("is the frame as an image under an overlay in image pixels, with no canvas", async () => {
+    const { backend } = renderLabeler();
+    await findTip("Left index");
+    // Both reads name the session being labelled, so that one built since cannot answer with its own frames.
+    expect(backend.frame).toHaveBeenCalledWith("tok", 0, expect.any(AbortSignal), GLOVE_SESSION_ID);
+    expect(backend.sample).toHaveBeenCalledWith("tok", 0, expect.any(AbortSignal), GLOVE_SESSION_ID);
+    expect(screen.getByRole("img", { name: "Frame 1 as recorded" }).getAttribute("src")).toBe("blob:frame-0");
+    expect(overlay().getAttribute("viewBox")).toBe("0 0 640 480");
+    // Stretched over the picture: the click conversion relies on it.
+    expect(overlay().getAttribute("preserveAspectRatio")).toBe("none");
+    expect(document.querySelector("canvas")).toBeNull();
+  });
+
+  it("says the frame is loading until it arrives", async () => {
+    const backend = fakeGloveBackend();
+    const frames = deferred<Blob>(backend.frame);
+    renderLabeler({ backend });
+    expect(screen.getByText("Loading the frame…")).toBeTruthy();
+    expect(screen.queryByRole("img")).toBeNull();
+    await act(async () => frames[0].resolve(frameBlob(0)));
+    expect(screen.queryByText("Loading the frame…")).toBeNull();
+    expect(frameSrc()).toBe("blob:frame-0");
+  });
+
+  it("draws each tracked hand's skeleton, a lettered control on every fingertip, and both sets of axes", async () => {
+    renderLabeler();
+    await findTip("Left index");
+    // The fixture skeleton: two bones per finger, wrist to knuckle to tip.
+    expect(lines(".glove-hand--left .glove-bone")).toHaveLength(10);
+    expect(lines(".glove-hand--left .glove-bone").slice(0, 2)).toEqual([
+      [200, 330, 140, 250],
+      [140, 250, 140, 180],
+    ]);
+    expect(lines(".glove-hand--right .glove-bone")).toHaveLength(10);
+    for (const side of ["Left", "Right"]) {
+      const letters = ["thumb", "index", "middle", "ring", "little"].map((finger) => tip(`${side} ${finger}`).querySelector("text")?.textContent);
+      expect(letters).toEqual(["T", "I", "M", "R", "L"]);
+    }
+    expect(tip("Left index").getAttribute("transform")).toBe("translate(170 180)");
+    expect(tip("Right little").getAttribute("transform")).toBe("translate(500 180)");
+    // Every marker is a control a keyboard can reach, and none is pressed yet.
+    expect(screen.getAllByRole("button", { name: /fingertip$/ }).map((marker) => [marker.getAttribute("tabindex"), marker.getAttribute("aria-pressed")])).toEqual(Array(10).fill(["0", "false"]));
+    expect(lines(".glove-hand--left .glove-axes--wrist .glove-axis")).toEqual([
+      [200, 330, 230, 330],
+      [200, 330, 200, 300],
+      [200, 330, 180, 345],
+    ]);
+    expect(lines(".glove-hand--left .glove-axes--controller .glove-axis")).toEqual([
+      [210, 350, 240, 350],
+      [210, 350, 210, 320],
+      [210, 350, 190, 365],
+    ]);
+    // One class per axis carries its colour, the same for the wrist and the controller.
+    expect(Array.from(overlay().querySelectorAll(".glove-hand--right .glove-axes--wrist .glove-axis")).map((axis) => axis.getAttribute("class"))).toEqual(["glove-axis glove-axis--x", "glove-axis glove-axis--y", "glove-axis glove-axis--z"]);
+  });
+
+  it("skips a bone that ends at a joint with no pixel, a fingertip with none, and an axis with none", async () => {
+    const backend = fakeGloveBackend();
+    const sample = sampleFixture(0);
+    // The thumb's tip (joint 2) is behind the camera, and so is the end of the wrist's z axis.
+    sample.overlay.left.joints_px[2] = null;
+    sample.overlay.left.tips_px[0] = null;
+    sample.overlay.left.wrist_axes_px = { ...sample.overlay.left.wrist_axes_px!, z: null };
+    sample.overlay.left.controller_axes_px = null;
+    backend.sample.mockResolvedValue(sample);
+    renderLabeler({ backend });
+    await findTip("Left index");
+    expect(lines(".glove-hand--left .glove-bone")).toHaveLength(9);
+    expect(screen.queryByRole("button", { name: "Left thumb fingertip" })).toBeNull();
+    expect(lines(".glove-hand--left .glove-axes--wrist .glove-axis")).toHaveLength(2);
+    expect(overlay().querySelector(".glove-hand--left .glove-axes--controller")).toBeNull();
+    expect(lines(".glove-hand--right .glove-bone")).toHaveLength(10);
+  });
+
+  it("draws nothing for a hand that was not tracked, and says so when neither was", async () => {
+    const backend = fakeGloveBackend();
+    backend.sample.mockResolvedValueOnce({ ...sampleFixture(0), overlay: { left: sampleFixture(0).overlay.left, right: UNTRACKED_HAND } });
+    // A hand the backend leaves out or sends as null was not tracked either.
+    backend.sample.mockResolvedValueOnce({ ...sampleFixture(1), overlay: { left: null } });
+    renderLabeler({ backend });
+    await findTip("Left index");
+    expect(overlay().querySelector(".glove-hand--right")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Right index fingertip" })).toBeNull();
+    expect(screen.queryByText(/Neither glove was tracked/)).toBeNull();
+    fireEvent.click(button("Next"));
+    expect(await screen.findByText("Neither glove was tracked in this frame; go to another one.")).toBeTruthy();
+    expect(screen.queryAllByRole("button", { name: /fingertip$/ })).toEqual([]);
+  });
+
+  it("keeps the marker of a fingertip projected outside the picture at its edge, so it can still be selected", async () => {
+    const backend = fakeGloveBackend();
+    const sample = sampleFixture(0);
+    sample.overlay.left.tips_px[0] = [-40, 500];
+    sample.overlay.left.tips_px[1] = [320, 6];
+    backend.sample.mockResolvedValue(sample);
+    renderLabeler({ backend });
+    await findTip("Left thumb");
+    expect(tip("Left thumb").getAttribute("transform")).toBe("translate(12 468)");
+    expect(tip("Left thumb").getAttribute("class")).toContain("glove-tip--outside");
+    // A fingertip inside the picture but at its top edge keeps room for its ring, with the letter beneath.
+    expect(tip("Left index").getAttribute("transform")).toBe("translate(320 12)");
+    expect(tip("Left index").getAttribute("class")).not.toContain("glove-tip--outside");
+    expect(Number(tip("Left index").querySelector("text")?.getAttribute("y"))).toBeGreaterThan(0);
+    expect(Number(tip("Left middle").querySelector("text")?.getAttribute("y"))).toBeLessThan(0);
+  });
+
+  it("scales the markers with the frame, so they look alike on a larger picture", async () => {
+    const session = { ...GLOVE_SESSION_FIXTURE, image_size_wh: [1280, 960] as [number, number] };
+    renderLabeler({ session });
+    await findTip("Left index");
+    expect(overlay().getAttribute("viewBox")).toBe("0 0 1280 960");
+    expect(tip("Left index").querySelector(".glove-tip-ring")?.getAttribute("r")).toBe("12");
+  });
+
+  it("hides both sets of axes with the toggle and nothing else", async () => {
+    renderLabeler();
+    await findTip("Left index");
+    const toggle = screen.getByRole("checkbox", { name: "Show axes" }) as HTMLInputElement;
+    expect(toggle.checked).toBe(true);
+    fireEvent.click(toggle);
+    expect(overlay().querySelectorAll(".glove-axes")).toHaveLength(0);
+    expect(lines(".glove-bone")).toHaveLength(20);
+    expect(screen.getAllByRole("button", { name: /fingertip$/ })).toHaveLength(10);
+    fireEvent.click(toggle);
+    expect(overlay().querySelectorAll(".glove-axes")).toHaveLength(4);
+  });
+
+  it("shows the backend's reason when the frame or its hands cannot be read, and reads them again when asked", async () => {
+    const backend = fakeGloveBackend();
+    backend.sample.mockRejectedValueOnce(new SettingsHttpError("there is no labelling session", 404));
+    backend.frame.mockRejectedValueOnce(new SettingsHttpError("no such sample", 404));
+    renderLabeler({ backend });
+    const failure = await screen.findByRole("alert");
+    expect(Array.from(failure.children).map((part) => part.textContent)).toEqual(["The frame is unavailable: no such sample", "The hands are unavailable for this frame: there is no labelling session", "Read again"]);
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(screen.queryByText("Loading the frame…")).toBeNull();
+    const again = within(failure).getByRole("button", { name: "Read again" });
+    again.focus();
+    fireEvent.click(again);
+    await findTip("Left index");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(frameSrc()).toBe("blob:frame-0");
+    // The button went with the failure; the focus it held stays on the labelling surface.
+    expect(document.activeElement).toBe(picture());
+  });
+});
+
+describe("reading a frame again after a failure", () => {
+  it("reads only the hands again when the picture arrived, and leaves the picture on screen", async () => {
+    const backend = fakeGloveBackend();
+    backend.sample.mockRejectedValueOnce(new SettingsHttpError("the backend did not answer in time"));
+    renderLabeler({ backend });
+    const failure = await screen.findByRole("alert");
+    expect(Array.from(failure.children).map((part) => part.textContent)).toEqual(["The hands are unavailable for this frame: the backend did not answer in time", "Read again"]);
+    await waitFor(() => expect(frameSrc()).toBe("blob:frame-0"));
+    const again = within(failure).getByRole("button", { name: "Read again" });
+    again.focus();
+    fireEvent.click(again);
+    await findTip("Left index");
+    expect(backend.sample).toHaveBeenCalledTimes(2);
+    expect(backend.frame).toHaveBeenCalledTimes(1);
+    expect(revoked).toEqual([]);
+    expect(frameSrc()).toBe("blob:frame-0");
+    expect(document.activeElement).toBe(picture());
+  });
+
+  it("keeps Read again in place, focused and busy, while the read is made again and when it fails again", async () => {
+    const backend = fakeGloveBackend();
+    backend.frame.mockRejectedValueOnce(new SettingsHttpError("no such sample", 404));
+    renderLabeler({ backend });
+    const again = (await screen.findByRole("button", { name: "Read again" })) as HTMLButtonElement;
+    const frames = deferred<Blob>(backend.frame);
+    again.focus();
+    fireEvent.click(again);
+    // The same button under the same failure: taking either away would drop the focus out of the dialog.
+    expect(button("Reading…")).toBe(again);
+    expect([again.disabled, again.getAttribute("aria-busy"), held(again)]).toEqual([false, "true", true]);
+    expect(screen.getByText("The frame is unavailable: no such sample")).toBeTruthy();
+    expect(document.activeElement).toBe(again);
+    // A read asked for again is not sent twice.
+    fireEvent.click(again);
+    expect(frames).toHaveLength(1);
+    await act(async () => frames[0].reject(new SettingsHttpError("the backend did not answer in time")));
+    expect(screen.getByText("The frame is unavailable: the backend did not answer in time")).toBeTruthy();
+    expect(button("Read again")).toBe(again);
+    expect([again.getAttribute("aria-busy"), held(again)]).toEqual(["false", false]);
+    expect(document.activeElement).toBe(again);
+  });
+
+  it("keeps the button while one of the two reads still fails, and reads only that one the next time", async () => {
+    const backend = fakeGloveBackend();
+    backend.sample.mockRejectedValueOnce(new SettingsHttpError("there is no labelling session", 404));
+    backend.frame.mockRejectedValueOnce(new SettingsHttpError("no such sample", 404)).mockRejectedValueOnce(new SettingsHttpError("no such sample", 404));
+    renderLabeler({ backend });
+    const again = await screen.findByRole("button", { name: "Read again" });
+    again.focus();
+    fireEvent.click(again);
+    await findTip("Left index");
+    expect(Array.from((await screen.findByRole("alert")).children).map((part) => part.textContent)).toEqual(["The frame is unavailable: no such sample", "Read again"]);
+    expect(document.activeElement).toBe(again);
+    fireEvent.click(again);
+    await waitFor(() => expect(frameSrc()).toBe("blob:frame-0"));
+    expect(backend.frame).toHaveBeenCalledTimes(3);
+    expect(backend.sample).toHaveBeenCalledTimes(2);
+    expect(document.activeElement).toBe(picture());
+  });
+
+  it("hands the focus Read again held to the picture with the render that takes the button away, not in an effect after it", async () => {
+    const backend = fakeGloveBackend();
+    backend.sample.mockRejectedValueOnce(new SettingsHttpError("the backend did not answer in time"));
+    renderLabeler({ backend });
+    const again = await screen.findByRole("button", { name: "Read again" });
+    // The hands that arrive are slow to draw, so the effects of the render that draws them run in a later task.
+    backend.sample.mockImplementation(async (_token, index) => {
+      const sample = sampleFixture(index);
+      const tips = sample.overlay.left.tips_px;
+      Object.defineProperty(sample.overlay.left, "tips_px", {
+        get: () => {
+          outlastRenderSlice();
+          return tips;
+        },
+      });
+      return sample;
+    });
+    again.focus();
+    // Where focus is when the button has just gone from the page: the first moment anything else can look.
+    const seen: Array<Element | null> = [];
+    const observer = new MutationObserver(() => {
+      if (!again.isConnected) seen.push(document.activeElement);
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    fireEvent.click(again);
+    await waitFor(() => expect(again.isConnected).toBe(false));
+    observer.disconnect();
+    expect(seen[0]).toBe(picture());
+  });
+
+  it("leaves focus where the operator put it when the read succeeds and Read again no longer held it", async () => {
+    const backend = fakeGloveBackend();
+    backend.sample.mockRejectedValueOnce(new SettingsHttpError("the backend did not answer in time"));
+    const samples: Array<(sample: GloveSample) => void> = [];
+    renderLabeler({ backend });
+    const again = await screen.findByRole("button", { name: "Read again" });
+    backend.sample.mockImplementation(() => new Promise<GloveSample>((resolve) => samples.push(resolve)));
+    again.focus();
+    fireEvent.click(again);
+    button("Next").focus();
+    await act(async () => samples[0](sampleFixture(0)));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(document.activeElement).toBe(button("Next"));
+  });
+
+  it("takes a failed read's message away when its frame is left, and the focus Read again held to the picture", async () => {
+    const backend = fakeGloveBackend();
+    backend.frame.mockRejectedValueOnce(new SettingsHttpError("no such sample", 404));
+    renderLabeler({ backend });
+    const again = await screen.findByRole("button", { name: "Read again" });
+    deferred<Blob>(backend.frame);
+    again.focus();
+    fireEvent.keyDown(again, { key: "ArrowRight" });
+    // The failure was the first frame's; the second is read for itself.
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("Frame 2 of 40")).toBeTruthy();
+    expect(screen.getByText("Loading the frame…")).toBeTruthy();
+    expect(document.activeElement).toBe(picture());
+  });
+
+  it("reads only the picture again when the hands arrived", async () => {
+    const backend = fakeGloveBackend();
+    backend.frame.mockRejectedValueOnce(new SettingsHttpError("no such sample", 404));
+    renderLabeler({ backend });
+    const failure = await screen.findByRole("alert");
+    expect(Array.from(failure.children).map((part) => part.textContent)).toEqual(["The frame is unavailable: no such sample", "Read again"]);
+    await findTip("Left index");
+    fireEvent.click(within(failure).getByRole("button", { name: "Read again" }));
+    await waitFor(() => expect(frameSrc()).toBe("blob:frame-0"));
+    expect(backend.frame).toHaveBeenCalledTimes(2);
+    expect(backend.sample).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes the hands off the picture when reading them again after a fit fails", async () => {
+    const backend = fakeGloveBackend();
+    renderLabeler({ backend, clicks: THREE_LEFT });
+    await findTip("Left index");
+    backend.sample.mockRejectedValueOnce(new SettingsHttpError("there is no labelling session", 404));
+    fireEvent.click(button("Fit"));
+    expect(await screen.findByText("The hands are unavailable for this frame: there is no labelling session")).toBeTruthy();
+    // Hands left on screen would be the ones the offsets before the fit gave.
+    expect(screen.queryAllByRole("button", { name: /fingertip$/ })).toEqual([]);
+  });
+});
+
+describe("placing clicks", () => {
+  it("selects a fingertip, says where to click, and takes the next click on the picture as its true position", async () => {
+    const { lists } = renderLabeler();
+    await findTip("Left index");
+    expect(instruction()).toMatch(/^Select a fingertip letter/);
+    fireEvent.click(tip("Left index"));
+    expect(tip("Left index").getAttribute("aria-pressed")).toBe("true");
+    expect(tip("Right index").getAttribute("aria-pressed")).toBe("false");
+    expect(instruction()).toBe("Click where the left index fingertip really is");
+    expect(lists).toEqual([]);
+    clickPicture(301.5, 212);
+    expect(lists).toEqual([[click(0, "left", 1, 301.5, 212)]]);
+    // The selection is used up: the next click on the picture places nothing.
+    expect(tip("Left index").getAttribute("aria-pressed")).toBe("false");
+    expect(instruction()).toMatch(/^Select a fingertip letter/);
+    clickPicture(10, 10);
+    expect(lists).toHaveLength(1);
+  });
+
+  it("does nothing when the picture is clicked with no fingertip selected", async () => {
+    const { lists } = renderLabeler();
+    await findTip("Left index");
+    clickPicture(320, 240);
+    expect(lists).toEqual([]);
+    expect(overlay().querySelectorAll(".glove-click")).toHaveLength(0);
+  });
+
+  it("draws each click as a cross joined to where the offsets put that fingertip", async () => {
+    renderLabeler();
+    await findTip("Left index");
+    placeTip("Right thumb", 400, 200);
+    const mark = overlay().querySelector(".glove-click") as SVGGElement;
+    expect(mark.getAttribute("class")).toBe("glove-click glove-hand--right");
+    // From the projected right thumb at (380, 180) to the click.
+    expect(lines(".glove-click-link")).toEqual([[380, 180, 400, 200]]);
+    expect(lines(".glove-click-arm")).toEqual([
+      [395, 195, 405, 205],
+      [395, 205, 405, 195],
+    ]);
+  });
+
+  it("replaces an earlier click for the same frame, hand and finger", async () => {
+    const { lists } = renderLabeler();
+    await findTip("Left index");
+    placeTip("Left index", 100, 100);
+    placeTip("Left thumb", 120, 120);
+    placeTip("Left index", 300, 200);
+    // The corrected click counts as the latest one placed.
+    expect(lists[lists.length - 1]).toEqual([click(0, "left", 0, 120, 120), click(0, "left", 1, 300, 200)]);
+    expect(overlay().querySelectorAll(".glove-click")).toHaveLength(2);
+  });
+
+  it("takes a click on a marker as a placement while a fingertip is selected, since real fingertips end up under markers", async () => {
+    const { lists } = renderLabeler();
+    await findTip("Left index");
+    fireEvent.click(tip("Left index"));
+    clickPicture(200, 180, tip("Left middle"));
+    expect(lists).toEqual([[click(0, "left", 1, 200, 180)]]);
+    expect(tip("Left middle").getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("selects with Enter or Space on a focused marker, and lets go of it the same way", async () => {
+    renderLabeler();
+    const marker = await findTip("Right ring");
+    fireEvent.keyDown(marker, { key: "Enter" });
+    expect(instruction()).toBe("Click where the right ring fingertip really is");
+    fireEvent.keyDown(tip("Right little"), { key: " " });
+    expect(instruction()).toBe("Click where the right little fingertip really is");
+    fireEvent.keyDown(tip("Right little"), { key: " " });
+    expect(instruction()).toMatch(/^Select a fingertip letter/);
+    fireEvent.keyDown(marker, { key: "a" });
+    expect(marker.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("places nothing while the picture has no size on screen", async () => {
+    const { lists } = renderLabeler();
+    await findTip("Left index");
+    fireEvent.click(tip("Left index"));
+    const svg = screen.getByRole("group", { name: "Hands and clicks" });
+    svg.getBoundingClientRect = () => ({ left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0, x: 0, y: 0, toJSON: () => ({}) });
+    fireEvent.click(svg, { clientX: 10, clientY: 10 });
+    expect(lists).toEqual([]);
+    expect(tip("Left index").getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("cancels a selection on Escape and tells the dialog while it holds the key", async () => {
+    const { escapeHeld, lists } = renderLabeler();
+    await findTip("Left index");
+    expect(escapeHeld).toHaveBeenLastCalledWith(false);
+    fireEvent.click(tip("Left index"));
+    expect(escapeHeld).toHaveBeenLastCalledWith(true);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(tip("Left index").getAttribute("aria-pressed")).toBe("false");
+    expect(escapeHeld).toHaveBeenLastCalledWith(false);
+    clickPicture(320, 240);
+    expect(lists).toEqual([]);
+  });
+
+  it("removes the last click placed on the current frame with Undo, and leaves other frames' clicks alone", async () => {
+    const { lists } = renderLabeler({ clicks: [click(0, "left", 0, 150, 190), click(1, "right", 4, 510, 170)] });
+    await findTip("Left index");
+    placeTip("Left index", 180, 190);
+    expect(held(button("Undo"))).toBe(false);
+    fireEvent.click(button("Undo"));
+    expect(lists[lists.length - 1]).toEqual([click(0, "left", 0, 150, 190), click(1, "right", 4, 510, 170)]);
+    fireEvent.click(button("Undo"));
+    expect(lists[lists.length - 1]).toEqual([click(1, "right", 4, 510, 170)]);
+    // Nothing is left on this frame: the button is held, and pressing it changes nothing.
+    expect(held(button("Undo"))).toBe(true);
+    const before = lists.length;
+    fireEvent.click(button("Undo"));
+    expect(lists).toHaveLength(before);
+  });
+
+  it("draws a click without its link while the hand is not tracked or its fingertip has no pixel", async () => {
+    const backend = fakeGloveBackend();
+    const sample = { ...sampleFixture(0), overlay: { left: sampleFixture(0).overlay.left, right: UNTRACKED_HAND } };
+    sample.overlay.left.tips_px[0] = null;
+    backend.sample.mockResolvedValue(sample);
+    renderLabeler({ backend, clicks: [click(0, "right", 1, 400, 200), click(0, "left", 0, 150, 190), click(0, "left", 1, 180, 190)] });
+    await findTip("Left index");
+    expect(overlay().querySelectorAll(".glove-click")).toHaveLength(3);
+    expect(lines(".glove-click-link")).toEqual([[170, 180, 180, 190]]);
+  });
+});
+
+describe("moving between frames", () => {
+  it("moves with Previous and Next, says which frame is shown, and holds the buttons at either end", async () => {
+    const { backend } = renderLabeler({ session: { ...GLOVE_SESSION_FIXTURE, samples: 3 } });
+    await findTip("Left index");
+    expect(screen.getByText("Frame 1 of 3")).toBeTruthy();
+    expect([held(button("Previous")), held(button("Next"))]).toEqual([true, false]);
+    fireEvent.click(button("Previous"));
+    expect(screen.getByText("Frame 1 of 3")).toBeTruthy();
+    fireEvent.click(button("Next"));
+    fireEvent.click(button("Next"));
+    expect(screen.getByText("Frame 3 of 3")).toBeTruthy();
+    expect([held(button("Previous")), held(button("Next"))]).toEqual([false, true]);
+    // Held, not disabled: the button that got the operator here keeps focus.
+    expect(button("Next").disabled).toBe(false);
+    fireEvent.click(button("Next"));
+    expect(screen.getByText("Frame 3 of 3")).toBeTruthy();
+    await waitFor(() => expect(frameSrc()).toBe("blob:frame-2"));
+    expect(backend.sample.mock.calls.map((call) => call[1])).toEqual([0, 1, 2]);
+    expect(backend.frame.mock.calls.map((call) => call[1])).toEqual([0, 1, 2]);
+    fireEvent.click(button("Previous"));
+    expect(screen.getByText("Frame 2 of 3")).toBeTruthy();
+  });
+
+  it("says frame 3 of 40 on the third of forty frames", async () => {
+    renderLabeler();
+    fireEvent.click(button("Next"));
+    fireEvent.click(button("Next"));
+    expect(screen.getByText("Frame 3 of 40")).toBeTruthy();
+    expect((await screen.findByRole("img")).getAttribute("alt")).toBe("Frame 3 as recorded");
+  });
+
+  it("moves with the left and right arrow keys, but not with a modifier or while typing in a field", async () => {
+    renderLabeler();
+    await findTip("Left index");
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(screen.getByText("Frame 3 of 40")).toBeTruthy();
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    expect(screen.getByText("Frame 2 of 40")).toBeTruthy();
+    fireEvent.keyDown(window, { key: "ArrowRight", altKey: true });
+    fireEvent.keyDown(window, { key: "ArrowRight", metaKey: true });
+    fireEvent.keyDown(window, { key: "ArrowRight", ctrlKey: true });
+    fireEvent.keyDown(window, { key: "ArrowRight", shiftKey: true });
+    fireEvent.keyDown(window, { key: "a" });
+    expect(screen.getByText("Frame 2 of 40")).toBeTruthy();
+    const field = document.createElement("input");
+    document.body.append(field);
+    fireEvent.keyDown(field, { key: "ArrowRight" });
+    expect(screen.getByText("Frame 2 of 40")).toBeTruthy();
+    field.remove();
+    // The axes toggle is a field nobody types in: the arrows still change frame from it.
+    fireEvent.keyDown(screen.getByRole("checkbox", { name: "Show axes" }), { key: "ArrowRight" });
+    expect(screen.getByText("Frame 3 of 40")).toBeTruthy();
+  });
+
+  it("keeps the clicks of every frame, shows only the current frame's, and counts the frames that carry any", async () => {
+    const { lists } = renderLabeler();
+    await findTip("Left index");
+    expect(screen.getByText("No frame has clicks yet")).toBeTruthy();
+    placeTip("Left index", 180, 190);
+    placeTip("Left thumb", 150, 190);
+    expect(screen.getByText("1 frame with clicks")).toBeTruthy();
+    fireEvent.click(button("Next"));
+    await findTip("Left index");
+    expect(overlay().querySelectorAll(".glove-click")).toHaveLength(0);
+    placeTip("Right index", 420, 190);
+    expect(lists[lists.length - 1]).toEqual([click(0, "left", 1, 180, 190), click(0, "left", 0, 150, 190), click(1, "right", 1, 420, 190)]);
+    expect(screen.getByText("2 frames with clicks")).toBeTruthy();
+    fireEvent.click(button("Previous"));
+    await findTip("Left index");
+    expect(overlay().querySelectorAll(".glove-click")).toHaveLength(2);
+  });
+
+  it("lets go of a selection when the frame changes", async () => {
+    const { lists, escapeHeld } = renderLabeler();
+    await findTip("Left index");
+    fireEvent.click(tip("Left index"));
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(instruction()).toMatch(/^Select a fingertip letter/);
+    expect(escapeHeld).toHaveBeenLastCalledWith(false);
+    await findTip("Left index");
+    clickPicture(100, 100);
+    expect(lists).toEqual([]);
+  });
+
+  it("moves focus from a marker to the picture when its frame is left, so focus stays in the dialog", async () => {
+    renderLabeler();
+    const marker = await findTip("Left index");
+    marker.focus();
+    expect(document.activeElement).toBe(marker);
+    fireEvent.keyDown(marker, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(document.querySelector(".glove-picture"));
+    // Focus on a control that stays is left where it is.
+    button("Next").focus();
+    fireEvent.click(button("Next"));
+    expect(document.activeElement).toBe(button("Next"));
+  });
+
+  it("shows the newer frame's picture and hands when an older frame's answers arrive late", async () => {
+    const backend = fakeGloveBackend();
+    const samples = deferred<GloveSample>(backend.sample);
+    const frames = deferred<Blob>(backend.frame);
+    renderLabeler({ backend });
+    fireEvent.click(button("Next"));
+    expect(samples.map((pending) => pending.index)).toEqual([0, 1]);
+    expect(frames.map((pending) => pending.index)).toEqual([0, 1]);
+    // The second frame's hands are 100 px across from the first's, so the two can be told apart.
+    await act(async () => {
+      samples[1].resolve(sampleFixture(1, 100));
+      frames[1].resolve(frameBlob(1));
+    });
+    await act(async () => {
+      samples[0].resolve(sampleFixture(0));
+      frames[0].resolve(frameBlob(0));
+    });
+    expect(screen.getByText("Frame 2 of 40")).toBeTruthy();
+    expect(frameSrc()).toBe("blob:frame-1");
+    expect(tip("Left thumb").getAttribute("transform")).toBe("translate(240 180)");
+  });
+
+  it("shows nothing of the frame that was left while the new frame's answers are on their way", async () => {
+    const backend = fakeGloveBackend();
+    renderLabeler({ backend });
+    await findTip("Left index");
+    await screen.findByRole("img");
+    deferred<GloveSample>(backend.sample);
+    deferred<Blob>(backend.frame);
+    fireEvent.click(button("Next"));
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(screen.queryAllByRole("button", { name: /fingertip$/ })).toEqual([]);
+    expect(screen.getByText("Loading the frame…")).toBeTruthy();
+  });
+
+  it("takes no failure from a frame that was left", async () => {
+    const backend = fakeGloveBackend();
+    const samples = deferred<GloveSample>(backend.sample);
+    const frames = deferred<Blob>(backend.frame);
+    renderLabeler({ backend });
+    fireEvent.click(button("Next"));
+    await act(async () => {
+      samples[0].reject(new SettingsHttpError("no such sample", 404));
+      frames[0].reject(new SettingsHttpError("no such sample", 404));
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+    await act(async () => {
+      samples[1].resolve(sampleFixture(1));
+      frames[1].resolve(frameBlob(1));
+    });
+    expect(frameSrc()).toBe("blob:frame-1");
+  });
+
+  it("revokes a frame's object URL when another frame replaces it and when the surface goes away", async () => {
+    const { unmount } = renderLabeler();
+    await waitFor(() => expect(frameSrc()).toBe("blob:frame-0"));
+    expect(revoked).toEqual([]);
+    fireEvent.click(button("Next"));
+    expect(revoked).toEqual(["blob:frame-0"]);
+    await waitFor(() => expect(frameSrc()).toBe("blob:frame-1"));
+    unmount();
+    expect(revoked).toEqual(["blob:frame-0", "blob:frame-1"]);
+  });
+
+  it("shows a frame as loading, not its revoked picture, when the operator comes back before another picture arrived", async () => {
+    const backend = fakeGloveBackend();
+    renderLabeler({ backend });
+    await waitFor(() => expect(frameSrc()).toBe("blob:frame-0"));
+    const frames = deferred<Blob>(backend.frame);
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    // The first frame's URL was revoked when the frame was left: an image on it would be a broken one.
+    expect(revoked).toEqual(["blob:frame-0"]);
+    expect(screen.getByText("Frame 1 of 40")).toBeTruthy();
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(screen.getByText("Loading the frame…")).toBeTruthy();
+    expect(frames.map((pending) => pending.index)).toEqual([1, 0]);
+    await act(async () => frames[1].resolve(frameBlob(0)));
+    expect(screen.queryByText("Loading the frame…")).toBeNull();
+    expect(screen.getByRole("img", { name: "Frame 1 as recorded" })).toBeTruthy();
+  });
+
+  it("shows no picture of a frame that was left and cannot be read when the operator comes back", async () => {
+    const backend = fakeGloveBackend();
+    renderLabeler({ backend });
+    await waitFor(() => expect(frameSrc()).toBe("blob:frame-0"));
+    backend.frame.mockRejectedValue(new SettingsHttpError("the backend did not answer in time"));
+    fireEvent.click(button("Next"));
+    expect(await screen.findByText("The frame is unavailable: the backend did not answer in time")).toBeTruthy();
+    fireEvent.click(button("Previous"));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(await screen.findByText("The frame is unavailable: the backend did not answer in time")).toBeTruthy();
+    expect(screen.getByText("Frame 1 of 40")).toBeTruthy();
+    expect(screen.queryByRole("img")).toBeNull();
+  });
+
+  it("makes no object URL for a frame that arrives after the surface went away", async () => {
+    const backend = fakeGloveBackend();
+    const frames = deferred<Blob>(backend.frame);
+    const { unmount } = renderLabeler({ backend });
+    unmount();
+    await act(async () => frames[0].resolve(frameBlob(0)));
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+  });
+});
+
+describe("fitting", () => {
+  const NONE_INSTALLED = "No offsets are installed on this station, so the fit starts from zero.";
+  /** What the Fit card says of where the fit starts: the notes ahead of its list of hands. */
+  const startSaid = () => Array.from(screen.getByRole("region", { name: "Fit" }).querySelectorAll(":scope > p.settings-note")).map((note) => note.textContent);
+
+  it("says where the fit starts from", async () => {
+    const { unmount } = renderLabeler();
+    expect(startSaid()).toEqual([NONE_INSTALLED]);
+    unmount();
+    renderLabeler({ session: GLOVE_SESSION_FROM_INSTALLED, offsetsInstalled: true });
+    expect(startSaid()).toEqual(["The fit starts from the offsets installed on this station."]);
+  });
+
+  it("leaves the session's warning as the one statement when offsets are installed and the fit does not start from them", async () => {
+    // Offsets made with another tracking source: installed, and not started from. The band above says why.
+    renderLabeler({ session: { ...GLOVE_SESSION_FIXTURE, warnings: [UNTRUSTED_OFFSETS_WARNING] }, offsetsInstalled: true });
+    expect(within(screen.getByRole("group", { name: "Before you click" })).getByRole("note").textContent).toBe(UNTRUSTED_OFFSETS_WARNING);
+    expect(startSaid()).toEqual([]);
+    expect(screen.queryByText(NONE_INSTALLED)).toBeNull();
+    // Said once on the whole surface: the page adds no sentence of its own on why the fit starts from zero.
+    expect(document.querySelector(".glove-labeler")?.textContent?.match(/starts from zero/g)).toHaveLength(1);
+  });
+
+  it("still says that none are installed beside a warning of another kind, since none are", async () => {
+    renderLabeler({ session: { ...GLOVE_SESSION_FIXTURE, warnings: [JOINT_ORDER_WARNING] }, offsetsInstalled: false });
+    expect(startSaid()).toEqual([NONE_INSTALLED]);
+  });
+
+  it("says only that installed offsets could not be started from when the session gives no reason", async () => {
+    // As with a file that is there and cannot be read: the session warns of nothing.
+    renderLabeler({ offsetsInstalled: true });
+    expect(startSaid()).toEqual(["The offsets installed on this station could not be started from, so the fit starts from zero."]);
+  });
+
+  it("no longer says that none are installed once this fit's offsets were installed, whatever a later fit makes of them", async () => {
+    const sound = { ...GLOVE_SESSION_FIXTURE, fits: { left: { rms_px: 0.04, clicks: 9, frames: 3 }, right: { rms_px: 0.04, clicks: 15, frames: 3 } }, install: { allowed: true, reason: null } };
+    renderLabeler({ session: sound, clicks: THREE_LEFT });
+    await findTip("Left index");
+    expect(startSaid()).toEqual([NONE_INSTALLED]);
+    fireEvent.click(button("Install"));
+    await screen.findByText("✓ wrist_calibration_offsets.json was installed.");
+    expect(startSaid()).toEqual([]);
+    // A later fit changes the offsets as they stand; the station still has the ones installed before it.
+    fireEvent.click(button("Fit"));
+    await waitFor(() => expect(screen.queryByText("✓ wrist_calibration_offsets.json was installed.")).toBeNull());
+    expect(startSaid()).toEqual([]);
+    cleanup();
+    // A session whose offsets were installed before the tool was opened again starts the same way.
+    renderLabeler({ session: { ...sound, installed: true } });
+    expect(startSaid()).toEqual([]);
+  });
+
+  it("holds Fit until one hand has three clicks, counting clicks on every frame", async () => {
+    const { backend } = renderLabeler({ clicks: [click(0, "left", 0, 150, 190), click(5, "left", 1, 180, 190), click(0, "right", 0, 390, 190), click(2, "right", 1, 420, 190)] });
+    await findTip("Left index");
+    expect(held(button("Fit"))).toBe(true);
+    expect(screen.getByText("Place at least three clicks for one hand to fit.")).toBeTruthy();
+    expect(handRows()).toEqual([
+      ["Left hand", "2 clicks placed", "not fitted yet"],
+      ["Right hand", "2 clicks placed", "not fitted yet"],
+    ]);
+    fireEvent.click(button("Fit"));
+    expect(backend.fit).not.toHaveBeenCalled();
+    placeTip("Left middle", 210, 190);
+    expect(held(button("Fit"))).toBe(false);
+    expect(screen.queryByText("Place at least three clicks for one hand to fit.")).toBeNull();
+    expect(handRows()[0]).toEqual(["Left hand", "3 clicks placed", "not fitted yet"]);
+  });
+
+  it("flags a fit that lands far from its own clicks, and not one that agrees with them", async () => {
+    const poor = { ...GLOVE_SESSION_FIXTURE, fits: { left: { rms_px: 118.8, clicks: 12 }, right: { rms_px: 4.3, clicks: 9 } } };
+    renderLabeler({ session: poor });
+    await findTip("Left index");
+    const [left, right] = handRows();
+    expect(left.slice(0, 3)).toEqual(["Left hand", "0 clicks placed", "RMS 118.8 px over 12 clicks"]);
+    expect(left[3]).toMatch(/^Does not match the clicks well/);
+    // The offset the fit left the hand with comes after what is said of the fit itself.
+    expect(left.slice(4)).toEqual([NO_OFFSET_WORDS]);
+    expect(right).toEqual(["Right hand", "0 clicks placed", "RMS 4.3 px over 9 clicks", NO_OFFSET_WORDS]);
+  });
+
+  it("sends every click, shows each fitted hand's RMS, the clicks and frames it rests on and its offset, and reads the frame's hands again with the new offsets", async () => {
+    const all = [...THREE_LEFT, click(7, "right", 2, 450, 170)];
+    const { backend, changes } = renderLabeler({ clicks: all });
+    await findTip("Left index");
+    expect(backend.sample).toHaveBeenCalledTimes(1);
+    fireEvent.click(button("Fit"));
+    await waitFor(() => expect(handRows()[0]).toEqual(["Left hand", "3 clicks placed", "RMS 4.3 px over 3 clicks on 1 frame", FITTED_OFFSET_WORDS]));
+    expect(handRows()[1]).toEqual(["Right hand", "1 click placed", "not fitted yet"]);
+    expect(backend.fit).toHaveBeenCalledTimes(1);
+    // With the id of the session the clicks were placed on, so one built since would refuse them.
+    expect(backend.fit).toHaveBeenCalledWith("tok", all, GLOVE_SESSION_ID);
+    expect(changes).toHaveLength(1);
+    expect(changes[0].change).toEqual({ kind: "fit", clicks: all });
+    // The overlay is not kept across the fit: the same frame is read again, and the hands move.
+    await waitFor(() => expect(tip("Left thumb").getAttribute("transform")).toBe(`translate(${140 + FIT_SHIFT_PX} 180)`));
+    expect(backend.sample.mock.calls.map((call) => call[1])).toEqual([0, 0]);
+    // The picture itself does not depend on the offsets, so it is not fetched again.
+    expect(backend.frame).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads the hands of the frame on screen when the fit lands after the operator moved on", async () => {
+    const backend = fakeGloveBackend();
+    let finish: (session: GloveSession) => void = () => undefined;
+    backend.fit.mockImplementation(() => new Promise<GloveSession>((resolve) => (finish = resolve)));
+    renderLabeler({ backend, clicks: THREE_LEFT });
+    await findTip("Left index");
+    fireEvent.click(button("Fit"));
+    fireEvent.click(button("Next"));
+    await findTip("Left index");
+    await act(async () => finish({ ...GLOVE_SESSION_FIXTURE, fits: { left: { rms_px: 2, clicks: 3 }, right: null } }));
+    expect(backend.sample.mock.calls.map((call) => call[1])).toEqual([0, 1, 1]);
+  });
+
+  it("drops hands computed before a fit that answer after it", async () => {
+    const backend = fakeGloveBackend();
+    const samples = deferred<GloveSample>(backend.sample);
+    renderLabeler({ backend, clicks: THREE_LEFT });
+    fireEvent.click(button("Fit"));
+    await waitFor(() => expect(samples).toHaveLength(2));
+    await act(async () => samples[1].resolve(sampleFixture(0, FIT_SHIFT_PX)));
+    await act(async () => samples[0].resolve(sampleFixture(0)));
+    expect(tip("Left thumb").getAttribute("transform")).toBe(`translate(${140 + FIT_SHIFT_PX} 180)`);
+  });
+
+  it("keeps Fit focusable and busy while the fit is on its way, and sends it once", async () => {
+    const backend = fakeGloveBackend();
+    let finish: (session: GloveSession) => void = () => undefined;
+    backend.fit.mockImplementation(() => new Promise<GloveSession>((resolve) => (finish = resolve)));
+    renderLabeler({ backend, clicks: THREE_LEFT });
+    await findTip("Left index");
+    const fit = button("Fit");
+    fit.focus();
+    fireEvent.click(fit);
+    expect(fit.textContent).toBe("Fitting…");
+    // A disabled button gives up keyboard focus, which would leave the operator outside the dialog.
+    expect([fit.disabled, fit.getAttribute("aria-busy"), held(fit)]).toEqual([false, "true", true]);
+    expect(document.activeElement).toBe(fit);
+    fireEvent.click(fit);
+    expect(backend.fit).toHaveBeenCalledTimes(1);
+    // The session's other changes wait for this one.
+    expect([held(button("Reset")), held(button("Install"))]).toEqual([true, true]);
+    fireEvent.click(button("Reset"));
+    expect(screen.queryByRole("group", { name: "Reset the fit?" })).toBeNull();
+    await act(async () => finish({ ...GLOVE_SESSION_FIXTURE, fits: { left: { rms_px: 2, clicks: 3 }, right: null }, install: { allowed: true, reason: null } }));
+    expect(fit.textContent).toBe("Fit");
+    expect([fit.getAttribute("aria-busy"), held(fit)]).toEqual(["false", false]);
+    expect(document.activeElement).toBe(fit);
+  });
+
+  it("shows the backend's reason when the fit is refused, and keeps the clicks", async () => {
+    const backend = fakeGloveBackend();
+    backend.fit.mockRejectedValueOnce(new SettingsHttpError("the fit did not converge; place more clicks", 409));
+    const { lists, changes } = renderLabeler({ backend, clicks: THREE_LEFT });
+    await findTip("Left index");
+    fireEvent.click(button("Fit"));
+    expect(await screen.findByText("Not fitted: the fit did not converge; place more clicks")).toBeTruthy();
+    expect(changes).toEqual([]);
+    expect(lists).toEqual([]);
+    expect(backend.sample).toHaveBeenCalledTimes(1);
+    expect(handRows()[0]).toEqual(["Left hand", "3 clicks placed", "not fitted yet"]);
+  });
+});
+
+describe("whether a fit rests on enough to be installed", () => {
+  /** What the backend holds an install back with while a fit rests on too few clicks or frames. */
+  const LOOSE = "Label the left hand in more frames before installing: at least 8 clicks over 3 frames";
+
+  it("is the backend's to say: its reason stands beside a held Install, and the page keeps no count of its own", async () => {
+    // Three frames and nine clicks satisfy the backend; the page has no other number to hold against them.
+    const sound = { ...GLOVE_SESSION_FIXTURE, fits: { left: { rms_px: 0.04, clicks: 9, frames: 3 }, right: { rms_px: 0.04, clicks: 15, frames: 3 } }, install: { allowed: true, reason: null } };
+    const { unmount } = renderLabeler({ session: sound });
+    await findTip("Left index");
+    expect(handRows()).toEqual([
+      ["Left hand", "0 clicks placed", "RMS 0.0 px over 9 clicks on 3 frames", NO_OFFSET_WORDS],
+      ["Right hand", "0 clicks placed", "RMS 0.0 px over 15 clicks on 3 frames", NO_OFFSET_WORDS],
+    ]);
+    expect(held(button("Install"))).toBe(false);
+    expect(screen.queryByText(/before trusting/)).toBeNull();
+    unmount();
+    // A fit on one frame is the backend's to refuse, in its words.
+    const loose = { ...GLOVE_SESSION_FIXTURE, fits: { left: { rms_px: 0.0, clicks: 3, frames: 1 }, right: { rms_px: 0.04, clicks: 15, frames: 3 } }, install: { allowed: false, reason: LOOSE } };
+    const { backend } = renderLabeler({ session: loose });
+    await findTip("Left index");
+    // What the fit rests on is shown as the backend counted it, beside the backend's word on whether that is enough.
+    expect(handRows()[0]).toEqual(["Left hand", "0 clicks placed", "RMS 0.0 px over 3 clicks on 1 frame", NO_OFFSET_WORDS]);
+    expect([held(button("Install")), screen.getByText(LOOSE).className]).toEqual([true, "settings-note tone-warning"]);
+    fireEvent.click(button("Install"));
+    expect(backend.install).not.toHaveBeenCalled();
+  });
+
+  it("shows a fit without the frames it rests on, or without its offset, when the backend sends neither", async () => {
+    const { offsets: _offsets, ...unplaced } = GLOVE_SESSION_FIXTURE;
+    renderLabeler({ session: { ...unplaced, fits: { left: { rms_px: 4.3, clicks: 9 }, right: null } } as GloveSession });
+    await findTip("Left index");
+    expect(handRows()).toEqual([
+      ["Left hand", "0 clicks placed", "RMS 4.3 px over 9 clicks"],
+      ["Right hand", "0 clicks placed", "not fitted yet"],
+    ]);
+  });
+
+  it("shows no offset for a hand that was not fitted: the offset is shown with the fit that made it", async () => {
+    renderLabeler({ session: { ...GLOVE_SESSION_FROM_INSTALLED, offsets: { left: { rot_deg: [3, 2, 1], trans_m: [0.01, 0.02, 0.03] }, right: { rot_deg: [0, 0, 0], trans_m: [0, 0, 0] } } } });
+    await findTip("Left index");
+    expect(handRows()[0]).toEqual(["Left hand", "0 clicks placed", "not fitted yet"]);
+  });
+
+  it("says nothing of frames while clicks are placed, on however few frames: the fit's reply says what it rests on", async () => {
+    /** One click of the left thumb on each of the first `frames` frames. */
+    const onFrames = (frames: number) => Array.from({ length: frames }, (_unused, sample) => click(sample, "left", 0, 150, 190));
+    for (const frames of [1, 5, 6]) {
+      const { unmount } = renderLabeler({ clicks: onFrames(frames) });
+      expect(handRows()[0]).toEqual(["Left hand", `${frames} click${frames === 1 ? "" : "s"} placed`, "not fitted yet"]);
+      unmount();
+    }
+  });
+});
+
+describe("the clicks a fit covered", () => {
+  const right = [click(0, "right", 0, 390, 190), click(1, "right", 1, 420, 190)];
+  const fittedLeft = { ...GLOVE_SESSION_FIXTURE, fits: { left: { rms_px: 4.26, clicks: 3 }, right: null } };
+
+  it("are those of each hand that had three clicks in the request and has a fit in the reply", () => {
+    expect(clicksFitted([...THREE_LEFT, ...right], fittedLeft)).toEqual(THREE_LEFT);
+    // The very objects that were sent, so the dialog can tell them from clicks placed since.
+    expect(clicksFitted([...THREE_LEFT, ...right], fittedLeft)[0]).toBe(THREE_LEFT[0]);
+    const both = { ...fittedLeft, fits: { ...fittedLeft.fits, right: { rms_px: 2, clicks: 3 } } };
+    expect(clicksFitted([...THREE_LEFT, ...right, click(2, "right", 2, 450, 190)], both)).toHaveLength(6);
+  });
+
+  it("leave out a hand below three clicks even when the reply still carries its earlier fit", () => {
+    const both = { ...fittedLeft, fits: { ...fittedLeft.fits, right: { rms_px: 2, clicks: 5 } } };
+    expect(clicksFitted([...THREE_LEFT, ...right], both)).toEqual(THREE_LEFT);
+  });
+
+  it("leave out a hand the reply holds no fit for", () => {
+    expect(clicksFitted(THREE_LEFT, GLOVE_SESSION_FIXTURE)).toEqual([]);
+    expect(clicksFitted(THREE_LEFT, { ...GLOVE_SESSION_FIXTURE, fits: {} as GloveSession["fits"] })).toEqual([]);
+  });
+});
+
+describe("resetting", () => {
+  const question = () => screen.queryByRole("group", { name: "Reset the fit?" });
+
+  it("asks first, with focus on the answer that changes nothing, and resets nothing when that is chosen", async () => {
+    const { backend, escapeHeld } = renderLabeler({ clicks: THREE_LEFT });
+    await findTip("Left index");
+    button("Reset").focus();
+    fireEvent.click(button("Reset"));
+    expect(question()?.textContent).toBe("Return to the starting offsets and clear every click?ResetKeep");
+    expect(document.activeElement).toBe(button("Keep"));
+    expect(escapeHeld).toHaveBeenLastCalledWith(true);
+    fireEvent.click(button("Keep"));
+    expect(question()).toBeNull();
+    expect(document.activeElement).toBe(button("Reset"));
+    expect(escapeHeld).toHaveBeenLastCalledWith(false);
+    expect(backend.reset).not.toHaveBeenCalled();
+  });
+
+  it("takes the question away on Escape", async () => {
+    const { backend } = renderLabeler();
+    await findTip("Left index");
+    fireEvent.click(button("Reset"));
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(question()).toBeNull();
+    expect(backend.reset).not.toHaveBeenCalled();
+  });
+
+  it("returns to the starting offsets, clears every click and reads the frame's hands again", async () => {
+    const { backend, lists, changes } = renderLabeler({ clicks: [...THREE_LEFT, click(3, "right", 0, 390, 190)] });
+    await findTip("Left index");
+    fireEvent.click(button("Fit"));
+    await waitFor(() => expect(tip("Left thumb").getAttribute("transform")).toBe(`translate(${140 + FIT_SHIFT_PX} 180)`));
+    fireEvent.click(button("Reset"));
+    fireEvent.click(within(question() as HTMLElement).getByRole("button", { name: "Reset" }));
+    await waitFor(() => expect(question()).toBeNull());
+    expect(backend.reset).toHaveBeenCalledWith("tok", GLOVE_SESSION_ID);
+    expect(lists[lists.length - 1]).toEqual([]);
+    expect(changes[changes.length - 1].change).toEqual({ kind: "reset" });
+    expect(handRows()).toEqual([
+      ["Left hand", "0 clicks placed", "not fitted yet"],
+      ["Right hand", "0 clicks placed", "not fitted yet"],
+    ]);
+    await waitFor(() => expect(tip("Left thumb").getAttribute("transform")).toBe("translate(140 180)"));
+    expect(backend.sample.mock.calls.map((call) => call[1])).toEqual([0, 0, 0]);
+    expect(overlay().querySelectorAll(".glove-click")).toHaveLength(0);
+    expect(document.activeElement).toBe(button("Reset"));
+  });
+
+  it("keeps the confirming button focusable and busy while the reset is on its way, and Escape does not take it back", async () => {
+    const backend = fakeGloveBackend();
+    let finish: (session: GloveSession) => void = () => undefined;
+    backend.reset.mockImplementation(() => new Promise<GloveSession>((resolve) => (finish = resolve)));
+    renderLabeler({ backend, clicks: THREE_LEFT });
+    await findTip("Left index");
+    fireEvent.click(button("Reset"));
+    const confirm = within(question() as HTMLElement).getByRole("button", { name: "Reset" }) as HTMLButtonElement;
+    confirm.focus();
+    fireEvent.click(confirm);
+    expect([confirm.textContent, confirm.disabled, confirm.getAttribute("aria-busy")]).toEqual(["Resetting…", false, "true"]);
+    expect(document.activeElement).toBe(confirm);
+    fireEvent.click(confirm);
+    fireEvent.click(button("Keep"));
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(question()).not.toBeNull();
+    expect(backend.reset).toHaveBeenCalledTimes(1);
+    expect(held(button("Fit"))).toBe(true);
+    await act(async () => finish(GLOVE_SESSION_FIXTURE));
+    expect(question()).toBeNull();
+  });
+
+  it("shows the backend's reason when the reset is refused, and keeps the clicks and the question", async () => {
+    const backend = fakeGloveBackend();
+    backend.reset.mockRejectedValueOnce(new SettingsHttpError("there is no labelling session", 404));
+    const { lists } = renderLabeler({ backend, clicks: THREE_LEFT });
+    await findTip("Left index");
+    fireEvent.click(button("Reset"));
+    fireEvent.click(within(question() as HTMLElement).getByRole("button", { name: "Reset" }));
+    expect(await screen.findByText("Not reset: there is no labelling session")).toBeTruthy();
+    expect(lists).toEqual([]);
+    expect(question()).not.toBeNull();
+  });
+});
+
+describe("installing", () => {
+  it("holds Install and says why while the session may not be installed", async () => {
+    const { backend } = renderLabeler();
+    await findTip("Left index");
+    expect(held(button("Install"))).toBe(true);
+    expect(screen.getByText("Fit the left hand first")).toBeTruthy();
+    fireEvent.click(button("Install"));
+    expect(backend.install).not.toHaveBeenCalled();
+  });
+
+  it("says in its own words that the offsets cannot be installed when the backend gives no reason", async () => {
+    renderLabeler({ session: { ...GLOVE_SESSION_FIXTURE, install: { allowed: false, reason: null } } });
+    expect(screen.getByText("These offsets cannot be installed yet")).toBeTruthy();
+  });
+
+  it("installs under the operator's name and says which file was installed", async () => {
+    const { backend, changes } = renderLabeler({ session: GLOVE_SESSION_FROM_INSTALLED });
+    await findTip("Left index");
+    expect(held(button("Install"))).toBe(false);
+    expect(screen.queryByText(/was installed/)).toBeNull();
+    fireEvent.click(button("Install"));
+    expect(await screen.findByText("✓ wrist_calibration_offsets.json was installed.")).toBeTruthy();
+    expect(backend.install).toHaveBeenCalledWith("tok", "alex", GLOVE_SESSION_ID);
+    expect(changes).toEqual([{ session: expect.objectContaining({ installed: true }), change: { kind: "install" } }]);
+  });
+
+  it("no longer says the offsets are installed once a later fit changed them", async () => {
+    renderLabeler({ session: { ...GLOVE_SESSION_FROM_INSTALLED, installed: true }, clicks: THREE_LEFT });
+    await findTip("Left index");
+    expect(screen.getByText("✓ wrist_calibration_offsets.json was installed.")).toBeTruthy();
+    fireEvent.click(button("Fit"));
+    await waitFor(() => expect(handRows()[0][2]).toBe("RMS 4.3 px over 3 clicks on 1 frame"));
+    expect(screen.queryByText(/was installed/)).toBeNull();
+  });
+
+  it("keeps Install focusable and busy while it is on its way, and sends it once", async () => {
+    const backend = fakeGloveBackend({ session: GLOVE_SESSION_FROM_INSTALLED });
+    let finish: (session: GloveSession) => void = () => undefined;
+    backend.install.mockImplementation(() => new Promise<GloveSession>((resolve) => (finish = resolve)));
+    renderLabeler({ backend, session: GLOVE_SESSION_FROM_INSTALLED, clicks: THREE_LEFT });
+    await findTip("Left index");
+    const install = button("Install");
+    install.focus();
+    fireEvent.click(install);
+    expect([install.textContent, install.disabled, install.getAttribute("aria-busy")]).toEqual(["Installing…", false, "true"]);
+    expect(document.activeElement).toBe(install);
+    fireEvent.click(install);
+    expect(backend.install).toHaveBeenCalledTimes(1);
+    expect(held(button("Fit"))).toBe(true);
+    fireEvent.click(button("Fit"));
+    expect(backend.fit).not.toHaveBeenCalled();
+    await act(async () => finish({ ...GLOVE_SESSION_FROM_INSTALLED, installed: true }));
+    expect(install.textContent).toBe("Install");
+    expect(document.activeElement).toBe(install);
+  });
+
+  it("shows the backend's reason when the install is refused", async () => {
+    const backend = fakeGloveBackend({ session: GLOVE_SESSION_FROM_INSTALLED });
+    backend.install.mockRejectedValueOnce(new SettingsHttpError("a take is being written", 409));
+    const { changes } = renderLabeler({ backend, session: GLOVE_SESSION_FROM_INSTALLED });
+    await findTip("Left index");
+    fireEvent.click(button("Install"));
+    expect(await screen.findByText("Not installed: a take is being written")).toBeTruthy();
+    expect(screen.queryByText(/was installed/)).toBeNull();
+    expect(changes).toEqual([]);
+    // A refusal is the backend's word that nothing was written: the session is not asked whether it was.
+    expect(backend.session).not.toHaveBeenCalled();
+  });
+});
+
+describe("what an install means for the takes recorded next", () => {
+  const installedLine = () => screen.queryByText("✓ wrist_calibration_offsets.json was installed.");
+  const installNotes = () => Array.from(within(screen.getByRole("region", { name: "Install" })).getByRole("button", { name: "Install" }).parentElement!.querySelectorAll(".settings-note")).map((note) => note.textContent);
+
+  /** The surface over a session that may be installed as it stands, with its first frame's hands drawn. */
+  async function installable(clicks: GloveClick[] = []) {
+    const backend = fakeGloveBackend({ session: GLOVE_SESSION_FROM_INSTALLED });
+    const rendered = renderLabeler({ backend, session: GLOVE_SESSION_FROM_INSTALLED, clicks });
+    await findTip("Left index");
+    return rendered;
+  }
+
+  /** Have the next install be carried out and then answer with a failure, as when its reply breaks or is lost. */
+  function failAfterInstalling(backend: FakeBackend, failure: Error) {
+    const carryOut = backend.install.getMockImplementation() as FakeBackend["install"];
+    backend.install.mockImplementationOnce(async (token, operator, held) => {
+      await carryOut(token, operator, held);
+      throw failure;
+    });
+  }
+
+  it("says nothing of batches when the install's reply has no note, as when none was open", async () => {
+    await installable();
+    fireEvent.click(button("Install"));
+    await screen.findByText("✓ wrist_calibration_offsets.json was installed.");
+    expect(installNotes()).toEqual(["✓ wrist_calibration_offsets.json was installed."]);
+  });
+
+  it("tells the operator to start a new batch, as a warning, when the batch that is open does not carry the offsets", async () => {
+    const { backend } = await installable();
+    backend.batch = NEW_BATCH_NEEDED;
+    fireEvent.click(button("Install"));
+    const warning = await screen.findByRole("alert");
+    expect(warning.textContent).toBe("The batch that is open does not carry this calibration: start a new batch on the recording page, and the takes after it will.");
+    expect(warning.className).toBe("settings-note tone-warning");
+    expect(installNotes()).toEqual(["✓ wrist_calibration_offsets.json was installed.", warning.textContent]);
+  });
+
+  it("says a new batch was started in the install's own tone, since nothing is left for the operator to do", async () => {
+    const { backend } = await installable();
+    backend.batch = BATCH_ENDED;
+    fireEvent.click(button("Install"));
+    const note = await screen.findByText("A new batch was started, so the takes recorded from now on carry this calibration.");
+    expect(note.className).toBe("settings-note tone-positive");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps the warning to start a new batch when a later fit changes the offsets, and takes the word that one was started away", async () => {
+    const first = await installable(THREE_LEFT);
+    first.backend.batch = NEW_BATCH_NEEDED;
+    fireEvent.click(button("Install"));
+    await screen.findByRole("alert");
+    fireEvent.click(button("Fit"));
+    await waitFor(() => expect(installedLine()).toBeNull());
+    // The file on the station is still the installed one, and the open batch still does not hold it.
+    expect(installNotes()).toEqual([NEW_BATCH_NEEDED.note]);
+    // The next install's reply is the newer word on the batch.
+    first.backend.batch = BATCH_ENDED;
+    fireEvent.click(button("Install"));
+    await screen.findByText(BATCH_ENDED.note as string);
+    expect(installNotes()).toEqual(["✓ wrist_calibration_offsets.json was installed.", BATCH_ENDED.note]);
+    fireEvent.click(button("Fit"));
+    await waitFor(() => expect(installedLine()).toBeNull());
+    // "This calibration" would no longer be the offsets on screen.
+    expect(installNotes()).toEqual([]);
+  });
+
+  it("counts the offsets as installed when the backend wrote them and then answered that the batch could not be ended", async () => {
+    const { backend, changes } = await installable();
+    failAfterInstalling(backend, new SettingsHttpError(BATCH_NOT_ENDED, 500));
+    fireEvent.click(button("Install"));
+    const warning = await screen.findByRole("alert");
+    // The backend's sentence stands as it is: under "Not installed" it would deny its own first words.
+    expect(warning.textContent).toBe(BATCH_NOT_ENDED);
+    expect(installNotes()).toEqual(["✓ wrist_calibration_offsets.json was installed.", BATCH_NOT_ENDED]);
+    // The session was asked whether the install was carried out, and the dialog is told it was.
+    expect(backend.session).toHaveBeenCalledTimes(1);
+    expect(changes).toEqual([{ session: expect.objectContaining({ id: GLOVE_SESSION_ID, installed: true }), change: { kind: "install" } }]);
+  });
+
+  it("shows the offsets as installed, with the backend's sentence, when the file went in and the calibration log could not be written", async () => {
+    const { backend, changes } = await installable();
+    backend.unlogged = true;
+    fireEvent.click(button("Install"));
+    const warning = await screen.findByRole("alert");
+    // The backend's sentence leads with the file's name and stands as sent: "Not installed" would deny it.
+    expect([warning.textContent, warning.className]).toEqual([`${INSTALLED_UNLOGGED}.`, "settings-note tone-warning"]);
+    expect(installNotes()).toEqual(["✓ wrist_calibration_offsets.json was installed.", `${INSTALLED_UNLOGGED}.`]);
+    expect(screen.queryByText(/^Not installed/)).toBeNull();
+    expect(screen.queryByText(/not known whether it was carried out/)).toBeNull();
+    // The session is read again for the dialog, which is told the offsets are installed.
+    expect(backend.session).toHaveBeenCalledTimes(1);
+    expect(changes).toEqual([{ session: expect.objectContaining({ id: GLOVE_SESSION_ID, installed: true }), change: { kind: "install" } }]);
+  });
+
+  it("says with it what became of the recording batch, as the refusal does", async () => {
+    const { backend } = await installable();
+    backend.unlogged = true;
+    backend.batch = NEW_BATCH_NEEDED;
+    fireEvent.click(button("Install"));
+    const warning = await screen.findByRole("alert");
+    expect(warning.textContent).toBe(`${INSTALLED_UNLOGGED}. ${NEW_BATCH_NEEDED.note}`);
+    expect(installNotes()).toEqual(["✓ wrist_calibration_offsets.json was installed.", warning.textContent]);
+  });
+
+  it("takes the refusal's word that the offsets went in when the session cannot be read after it, or was installed before", async () => {
+    const { backend, changes } = await installable();
+    backend.unlogged = true;
+    backend.session.mockRejectedValueOnce(new SettingsHttpError(NO_ANSWER));
+    fireEvent.click(button("Install"));
+    await screen.findByRole("alert");
+    expect(installNotes()).toEqual(["✓ wrist_calibration_offsets.json was installed.", `${INSTALLED_UNLOGGED}.`]);
+    expect(changes).toEqual([{ session: expect.objectContaining({ id: GLOVE_SESSION_ID, installed: true }), change: { kind: "install" } }]);
+    // A second install that fails the same way is no less carried out for the first one's mark.
+    fireEvent.click(button("Install"));
+    await waitFor(() => expect(changes).toHaveLength(2));
+    expect(installNotes()).toEqual(["✓ wrist_calibration_offsets.json was installed.", `${INSTALLED_UNLOGGED}.`]);
+    expect(screen.queryByText(/not known whether it was carried out/)).toBeNull();
+    // An install that is logged takes the warning away.
+    backend.unlogged = false;
+    fireEvent.click(button("Install"));
+    await waitFor(() => expect(installNotes()).toEqual(["✓ wrist_calibration_offsets.json was installed."]));
+  });
+
+  it("counts the offsets as installed when the install's answer never arrived and the session says they are", async () => {
+    const { backend, changes } = await installable();
+    failAfterInstalling(backend, new SettingsHttpError(NO_ANSWER));
+    fireEvent.click(button("Install"));
+    const warning = await screen.findByRole("alert");
+    // Nothing is known of the batch, so the page says that and what makes the next takes carry the offsets.
+    expect(warning.textContent).toBe("What became of the recording batch is not known (the backend did not answer in time): start a new batch on the recording page before recording.");
+    expect(installNotes()).toEqual(["✓ wrist_calibration_offsets.json was installed.", warning.textContent]);
+    expect(changes).toHaveLength(1);
+  });
+
+  it("says the offsets were not installed when the backend broke and the session does not say they are", async () => {
+    const { backend, changes } = await installable();
+    backend.install.mockRejectedValueOnce(new SettingsHttpError("the offsets could not be installed", 500));
+    fireEvent.click(button("Install"));
+    expect(await screen.findByText("Not installed: the offsets could not be installed")).toBeTruthy();
+    expect(backend.session).toHaveBeenCalledTimes(1);
+    expect(installedLine()).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(changes).toEqual([]);
+  });
+
+  it("takes a refusal for what it is, though the session's offsets were installed before it", async () => {
+    const installedBefore = { ...GLOVE_SESSION_FROM_INSTALLED, installed: true };
+    const backend = fakeGloveBackend({ session: installedBefore });
+    const busy = "a fit or an install of this session is still running; try again in a moment";
+    backend.install.mockRejectedValueOnce(new SettingsHttpError(busy, 409));
+    const { changes } = renderLabeler({ backend, session: installedBefore });
+    await findTip("Left index");
+    expect(installedLine()).not.toBeNull();
+    fireEvent.click(button("Install"));
+    expect(await screen.findByText(`Not installed: ${busy}`)).toBeTruthy();
+    // The session would say its offsets are the installed ones, as they were: that is not this install's doing.
+    expect(installNotes()).toEqual([`Not installed: ${busy}`]);
+    expect(changes).toEqual([]);
+  });
+
+  it("does not take the session's word for a failed install when it already said its offsets were installed before it", async () => {
+    const installedBefore = { ...GLOVE_SESSION_FROM_INSTALLED, installed: true };
+    const backend = fakeGloveBackend({ session: installedBefore });
+    backend.install.mockRejectedValueOnce(new SettingsHttpError("the offsets could not be installed", 500));
+    const { changes } = renderLabeler({ backend, session: installedBefore });
+    await findTip("Left index");
+    expect(installedLine()).not.toBeNull();
+    fireEvent.click(button("Install"));
+    expect(await screen.findByText("This install failed, and it is not known whether it was carried out: the offsets could not be installed")).toBeTruthy();
+    // The session would say "installed", as it did before: that is an earlier install's doing. The mark is held
+    // back with every failure, so the page says in words that these offsets are on the station all the same.
+    expect(installNotes()).toEqual(["This install failed, and it is not known whether it was carried out: the offsets could not be installed", "The offsets as they stand were installed before this attempt."]);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(backend.session).not.toHaveBeenCalled();
+    expect(changes).toEqual([]);
+    // The next install that answers is the newer word.
+    fireEvent.click(button("Install"));
+    await waitFor(() => expect(installNotes()).toEqual(["✓ wrist_calibration_offsets.json was installed."]));
+  });
+
+  it("says the same of a second install here that failed, and keeps what the first one said of the batch", async () => {
+    const { backend } = await installable();
+    backend.batch = NEW_BATCH_NEEDED;
+    fireEvent.click(button("Install"));
+    await screen.findByRole("alert");
+    failAfterInstalling(backend, new SettingsHttpError(NO_ANSWER));
+    fireEvent.click(button("Install"));
+    await screen.findByText(`This install failed, and it is not known whether it was carried out: ${NO_ANSWER}`);
+    expect(installNotes()).toEqual([`This install failed, and it is not known whether it was carried out: ${NO_ANSWER}`, "The offsets as they stand were installed before this attempt.", NEW_BATCH_NEEDED.note]);
+    expect(backend.session).not.toHaveBeenCalled();
+  });
+
+  it("lets the failure stand when the session cannot be read either, or is another one by now", async () => {
+    const { backend, changes } = await installable();
+    for (const read of [() => Promise.reject(new SettingsHttpError(NO_ANSWER)), async () => ({ ...GLOVE_SESSION_FROM_INSTALLED, id: "another-session", installed: true })]) {
+      backend.session.mockImplementationOnce(read);
+      backend.install.mockRejectedValueOnce(new SettingsHttpError(BATCH_NOT_ENDED, 500));
+      fireEvent.click(button("Install"));
+      await waitFor(() => expect(button("Install").getAttribute("aria-busy")).toBe("false"));
+      expect(installNotes()).toEqual([`Not installed: ${BATCH_NOT_ENDED}`]);
+    }
+    expect(backend.session).toHaveBeenCalledTimes(2);
+    expect(changes).toEqual([]);
+  });
+});
+
+describe("a change the backend refuses as a conflict", () => {
+  const replaced = () => new SettingsHttpError("the labelling session was replaced by another", 409);
+
+  it("is passed on to the dialog for a fit, a reset and an install, since a session that was replaced answers that way", async () => {
+    const backend = fakeGloveBackend({ session: GLOVE_SESSION_FROM_INSTALLED });
+    const { conflict, changes } = renderLabeler({ backend, session: GLOVE_SESSION_FROM_INSTALLED, clicks: THREE_LEFT });
+    await findTip("Left index");
+    backend.fit.mockRejectedValueOnce(replaced());
+    fireEvent.click(button("Fit"));
+    expect(await screen.findByText("Not fitted: the labelling session was replaced by another")).toBeTruthy();
+    expect(conflict).toHaveBeenCalledTimes(1);
+    backend.install.mockRejectedValueOnce(replaced());
+    fireEvent.click(button("Install"));
+    expect(await screen.findByText("Not installed: the labelling session was replaced by another")).toBeTruthy();
+    expect(conflict).toHaveBeenCalledTimes(2);
+    backend.reset.mockRejectedValueOnce(replaced());
+    fireEvent.click(button("Reset"));
+    fireEvent.click(within(screen.getByRole("group", { name: "Reset the fit?" })).getByRole("button", { name: "Reset" }));
+    expect(await screen.findByText("Not reset: the labelling session was replaced by another")).toBeTruthy();
+    expect(conflict).toHaveBeenCalledTimes(3);
+    expect(changes).toEqual([]);
+  });
+
+  it("is passed on for a read of the frame and of its hands too, which a session that was replaced refuses alike", async () => {
+    const backend = fakeGloveBackend();
+    const { conflict } = renderLabeler({ backend });
+    await findTip("Left index");
+    expect(conflict).not.toHaveBeenCalled();
+    backend.replaceSession("session_20261124-140000_fed789/episode_1");
+    fireEvent.click(button("Next"));
+    const failure = await screen.findByRole("alert");
+    expect(Array.from(failure.children).map((part) => part.textContent)).toEqual([
+      "The frame is unavailable: the labelling session was replaced by another",
+      "The hands are unavailable for this frame: the labelling session was replaced by another",
+      "Read again",
+    ]);
+    expect(conflict).toHaveBeenCalledTimes(2);
+    // Nothing of the other session's second frame is drawn under this session's clicks.
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(screen.queryAllByRole("button", { name: /fingertip$/ })).toEqual([]);
+  });
+
+  it("is not what a sample the session does not have is", async () => {
+    const backend = fakeGloveBackend();
+    backend.sample.mockRejectedValueOnce(new SettingsHttpError("there is no such sample in this session", 404));
+    backend.frame.mockRejectedValueOnce(new SettingsHttpError("there is no such sample in this session", 404));
+    const { conflict } = renderLabeler({ backend });
+    await screen.findByRole("alert");
+    expect(conflict).not.toHaveBeenCalled();
+  });
+
+  it("is not what a missing session, a malformed click or a silent backend is", async () => {
+    const backend = fakeGloveBackend();
+    const { conflict } = renderLabeler({ backend, clicks: THREE_LEFT });
+    await findTip("Left index");
+    for (const refusal of [new SettingsHttpError("there is no labelling session", 404), new SettingsHttpError("a click names a finger that does not exist", 400), new SettingsHttpError("the backend did not answer in time"), new Error("offline")]) {
+      backend.fit.mockRejectedValueOnce(refusal);
+      fireEvent.click(button("Fit"));
+      expect(await screen.findByText(`Not fitted: ${refusal.message}`)).toBeTruthy();
+    }
+    expect(conflict).not.toHaveBeenCalled();
+  });
+
+  it("goes to the listener the dialog gave last, not to the one the request was sent under", async () => {
+    const backend = fakeGloveBackend();
+    const [first, second] = [vi.fn(), vi.fn()];
+    const labeler = (onConflict: () => void) => (
+      <GloveLabeler session={GLOVE_SESSION_FIXTURE} controlToken="tok" operator="alex" clicks={THREE_LEFT} onClicksChange={() => undefined} onSessionChange={() => undefined} onEscapeHeld={() => undefined} onConflict={onConflict} offsetsInstalled={false} backend={backend} />
+    );
+    const { rerender } = render(labeler(first));
+    await findTip("Left index");
+    let refuse: (reason: Error) => void = () => undefined;
+    backend.fit.mockImplementationOnce(() => new Promise<GloveSession>((_resolve, reject) => (refuse = reject)));
+    fireEvent.click(button("Fit"));
+    rerender(labeler(second));
+    await act(async () => refuse(replaced()));
+    expect(first).not.toHaveBeenCalled();
+    expect(second).toHaveBeenCalledTimes(1);
+  });
+
+  it("is shown all the same when nobody asked to be told", async () => {
+    const backend = fakeGloveBackend();
+    backend.fit.mockRejectedValueOnce(replaced());
+    render(<GloveLabeler session={GLOVE_SESSION_FIXTURE} controlToken="tok" operator="alex" clicks={THREE_LEFT} onClicksChange={() => undefined} onSessionChange={() => undefined} onEscapeHeld={() => undefined} offsetsInstalled={false} backend={backend} />);
+    await findTip("Left index");
+    fireEvent.click(button("Fit"));
+    expect(await screen.findByText("Not fitted: the labelling session was replaced by another")).toBeTruthy();
+  });
+
+  it("names no session in a change to one the backend gave no id", async () => {
+    const { id: _id, ...unnamed } = GLOVE_SESSION_FROM_INSTALLED;
+    const { backend } = renderLabeler({ session: unnamed, clicks: THREE_LEFT });
+    await findTip("Left index");
+    fireEvent.click(button("Fit"));
+    await waitFor(() => expect(handRows()[0][2]).toBe("RMS 4.3 px over 3 clicks on 1 frame"));
+    expect(backend.fit).toHaveBeenCalledWith("tok", THREE_LEFT, undefined);
+    expect(backend.sample).toHaveBeenCalledWith("tok", 0, expect.any(AbortSignal), undefined);
+    expect(backend.frame).toHaveBeenCalledWith("tok", 0, expect.any(AbortSignal), undefined);
+  });
+});

@@ -9,16 +9,27 @@
 import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import App from "./App";
+import { OVERVIEW_FIXTURE, RECTIFICATION_FIXTURE } from "./calibrationTestDoubles";
+import type { CalibrationDialogProps } from "./calibrationTypes";
 import type { PreviewSnapshot } from "./captureProtocol";
 import { DAY_REPORT_FIXTURE, UPTIME_FIXTURE } from "./dayReportTestDoubles";
 import type { RecordingSnapshot } from "./recordingTypes";
-import { OPERATOR_SETTINGS_FIXTURE, STATIONS_FIXTURE } from "./settingsTestDoubles";
+import { OPERATOR_SETTINGS_FIXTURE, STATIONS_FIXTURE, TOOLS_FIXTURE } from "./settingsTestDoubles";
 import { SETUP_HELD, SETUP_READY } from "./setupTestDoubles";
 import { useCaptureSession, type CaptureSessionState } from "./useCaptureSession";
 
 vi.mock("./useCaptureSession", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./useCaptureSession")>();
   return { ...actual, useCaptureSession: vi.fn() };
+});
+
+// The glove tool has its own tests; the page's part is only to mount it and what it hands it, shown here as text.
+vi.mock("./GloveOffsetDialog", async () => {
+  const { createElement } = await import("react");
+  return {
+    GloveOffsetDialog: ({ onClose, controlToken, operatorName }: CalibrationDialogProps) =>
+      createElement("div", { role: "dialog", "aria-label": "Controller–glove offset" }, createElement("p", null, `token ${controlToken} operator ${operatorName}`), createElement("button", { type: "button", onClick: onClose }, "Close")),
+  };
 });
 
 afterEach(() => {
@@ -339,6 +350,176 @@ describe("start-of-day rail", () => {
     const { container } = mount();
     await waitFor(() => expect(readsOf(fetched, "/api/setup")).toBe(1));
     expect(container.querySelector(".step-rail")).toBeNull();
+  });
+});
+
+describe("calibration tools", () => {
+  /** What Settings and the tools read, with every tool available. */
+  const ROUTES = {
+    "/api/setup": SETUP_READY,
+    "/api/stations": STATIONS_FIXTURE,
+    "/api/operator-settings": OPERATOR_SETTINGS_FIXTURE,
+    "/api/tools": { tools: TOOLS_FIXTURE },
+    "/api/task-files": { files: [], imported: [] },
+    "/api/calibration": OVERVIEW_FIXTURE,
+    "/api/calibration/rectification": RECTIFICATION_FIXTURE,
+  };
+
+  /** The named tool's Open button, once the Devices tab of the open Settings dialog lists the tools. */
+  async function openButtonOf(name: string) {
+    const tools = await screen.findByRole("region", { name: "Calibration tools" });
+    const row = within(tools).getAllByRole("listitem").find((item) => item.querySelector(".settings-list-name")?.textContent === name) as HTMLElement;
+    return within(row).getByRole("button", { name: "Open" });
+  }
+
+  /**
+   * Have every effect of what is on the page run, so that a look at focus sees where the list's arrival leaves
+   * it whenever the hand-over runs: React may run a render's effects in a later task than the one that put the
+   * render on the page, and on a busy machine a look straight after the list appears can come between the two.
+   * It always runs them before it renders again, so rendering again waits for exactly that, however long the
+   * machine takes. That focus arrives with the list itself is shown where the Settings dialog is tested alone.
+   */
+  const settleEffects = (rerender: ReturnType<typeof mount>["rerender"]) => rerender(<App />);
+
+  /** Open Settings on the Devices tab and press the named tool's Open button. */
+  async function openTool(name: string) {
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Settings" })).getByRole("button", { name: "Devices" }));
+    fireEvent.click(await openButtonOf(name));
+  }
+
+  it("opens a tool in place of Settings, over a page that takes no input, and gives it the control token", async () => {
+    const fetched = stubRoutes(ROUTES);
+    const { container } = mount();
+    await openTool("Headset calibration");
+    expect(screen.getAllByRole("dialog").map((dialog) => dialog.getAttribute("aria-label"))).toEqual(["Headset calibration"]);
+    expect(container.querySelector(".op-body")?.hasAttribute("inert")).toBe(true);
+    // The tool reads the station's calibration itself, with the page's control token.
+    expect(await screen.findByRole("button", { name: "Continue to recording" })).toBeTruthy();
+    const [, init] = fetched.mock.calls.find(([url]) => url === "/api/calibration") ?? [];
+    expect(new Headers(init?.headers).get("X-Control-Token")).toBe("token");
+  });
+
+  it("goes back to Settings on the Devices tab, focus on the tool's Open button, when the tool is closed, and to the page when Settings is", async () => {
+    stubRoutes(ROUTES);
+    const { container, rerender } = mount();
+    const settingsButton = screen.getByRole("button", { name: "Settings" });
+    settingsButton.focus();
+    await openTool("Rectification");
+    const tool = screen.getByRole("dialog", { name: "Rectification" });
+    expect(document.activeElement).toBe(tool);
+    expect(await within(tool).findByRole("region", { name: "Ego (head)" })).toBeTruthy();
+    fireEvent.click(within(tool).getByRole("button", { name: "Close" }));
+    const settings = screen.getByRole("dialog", { name: "Settings" });
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(settings.querySelector(".settings-tab--on")?.textContent).toBe("Devices");
+    expect(container.querySelector(".op-body")?.hasAttribute("inert")).toBe(true);
+    // The dialog holds focus until the tab lists the tools again; then it is back on the control the tool was opened from.
+    expect(document.activeElement).toBe(settings);
+    const reopenedFrom = await openButtonOf("Rectification");
+    settleEffects(rerender);
+    expect(document.activeElement).toBe(reopenedFrom);
+    fireEvent.click(within(settings).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(container.querySelector(".op-body")?.hasAttribute("inert")).toBe(false);
+    // Focus is back on the control the first dialog was opened from.
+    expect(document.activeElement).toBe(settingsButton);
+  });
+
+  it("hands focus to a tool's Open button only when Settings is reopened by closing that tool", async () => {
+    stubRoutes(ROUTES);
+    const { rerender } = mount();
+    await openTool("Headset calibration");
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Headset calibration" })).getByRole("button", { name: "Close" }));
+    const reopenedFrom = await openButtonOf("Headset calibration");
+    settleEffects(rerender);
+    expect(document.activeElement).toBe(reopenedFrom);
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Settings" })).getByRole("button", { name: "Close" }));
+    // Opened from the page, on the same tab, Settings keeps focus on itself as any opening does.
+    fireEvent.click(await screen.findByRole("button", { name: /Step 2, Devices/ }));
+    const settings = screen.getByRole("dialog", { name: "Settings" });
+    await openButtonOf("Headset calibration");
+    // Looked at once the list's effects have run, so that focus left where it was is not just focus not yet moved.
+    settleEffects(rerender);
+    expect(document.activeElement).toBe(settings);
+  });
+
+  it("closes a tool on Escape like any dialog, back to Settings", async () => {
+    stubRoutes(ROUTES);
+    mount();
+    await openTool("Headset calibration");
+    await screen.findByRole("button", { name: "Continue to recording" });
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.getAllByRole("dialog").map((dialog) => dialog.getAttribute("aria-label"))).toEqual(["Settings"]);
+  });
+
+  it("hands the glove tool the control token and the operator's name, and a way back to Settings", async () => {
+    stubRoutes(ROUTES);
+    mount({ controlToken: "token", operatorToken: "alex" });
+    await openTool("Controller–glove offset");
+    const tool = screen.getByRole("dialog", { name: "Controller–glove offset" });
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(within(tool).getByText("token token operator alex")).toBeTruthy();
+    fireEvent.click(within(tool).getByRole("button", { name: "Close" }));
+    expect(screen.getByRole("dialog", { name: "Settings" }).querySelector(".settings-tab--on")?.textContent).toBe("Devices");
+  });
+
+  it("opens a tool without an operator name or a control token, which then says what to enter", async () => {
+    const fetched = stubRoutes(ROUTES);
+    mount({ controlToken: null, operatorToken: null });
+    await openTool("Headset calibration");
+    const tool = screen.getByRole("dialog", { name: "Headset calibration" });
+    expect(within(tool).getByText("Enter the operator name and the control token in the recording panel to use this tool.")).toBeTruthy();
+    expect(readsOf(fetched, "/api/calibration")).toBe(0);
+    cleanup();
+    mount({ controlToken: "token", operatorToken: null });
+    await openTool("Rectification");
+    // No call of the rectification tool carries an operator name, so it asks for none and reads its listing.
+    const rectification = screen.getByRole("dialog", { name: "Rectification" });
+    expect(await within(rectification).findByRole("region", { name: "Ego (head)" })).toBeTruthy();
+    expect(within(rectification).queryByText(/^Enter the operator name/)).toBeNull();
+  });
+
+  it("mounts a tool only while it is open, so each opening reads the station's calibration afresh", async () => {
+    const fetched = stubRoutes(ROUTES);
+    mount();
+    await openTool("Headset calibration");
+    await waitFor(() => expect(readsOf(fetched, "/api/calibration")).toBe(1));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Headset calibration" })).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog", { name: "Headset calibration" })).toBeNull();
+    expect(readsOf(fetched, "/api/calibration")).toBe(1);
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Settings" })).getByRole("button", { name: "Close" }));
+    await openTool("Headset calibration");
+    await waitFor(() => expect(readsOf(fetched, "/api/calibration")).toBe(2));
+  });
+
+  it("reads the flow again when a tool closes, so the rail shows at once what an installed calibration changed", async () => {
+    // Read at each request, so what the backend answers can change while the tool is open.
+    const routes: Record<string, unknown> = { ...ROUTES, "/api/setup": SETUP_HELD };
+    stubRoutes(routes);
+    mount();
+    await screen.findByRole("button", { name: /Step 2, Devices: needs attention/ });
+    await openTool("Rectification");
+    routes["/api/setup"] = SETUP_READY;
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Rectification" })).getByRole("button", { name: "Close" }));
+    // The Devices tab reads the flow for its own list; only the page's read reaches the rail.
+    expect(await screen.findByRole("button", { name: /Step 2, Devices: done/ })).toBeTruthy();
+  });
+
+  it("suspends the recording shortcuts while a tool is open", async () => {
+    stubRoutes(ROUTES);
+    const send = vi.fn().mockResolvedValue({ outcome: "ok", reason: null });
+    mount({ sendRecordingCommand: send, recordingSnapshot: recording({ episodePhase: "RECORDING", currentEpisodeId: "e1", currentEpisodeElapsedMs: 0 }) });
+    await openTool("Headset calibration");
+    for (const key of ["a", "w", "s", "r", "t", " "]) fireEvent.keyDown(window, { key });
+    expect(send).not.toHaveBeenCalled();
+    // Back in Settings they stay suspended; only the page itself takes them.
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Headset calibration" })).getByRole("button", { name: "Close" }));
+    fireEvent.keyDown(window, { key: "w" });
+    expect(send).not.toHaveBeenCalled();
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Settings" })).getByRole("button", { name: "Close" }));
+    fireEvent.keyDown(window, { key: "w" });
+    expect(send).toHaveBeenCalledTimes(1);
   });
 });
 

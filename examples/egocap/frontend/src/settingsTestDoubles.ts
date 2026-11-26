@@ -2,10 +2,12 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-/** A complete `/api/settings` body for tests: a development default with one camera. */
+/** Settings bodies for tests, as the backend sends them: a development default with one camera, its operator
+ * settings, task files, calibration tools, and an in-memory station registry. */
 import type { EffectiveSettings, OperatorSettings, TaskFileContents, TaskFileListing, ToolInfo } from "./settingsApi";
 import type { StationChange, StationListing, StationRecord } from "./stationsApi";
 
+/** The operator settings of a site with no camera type or roles chosen, no task file, and calibration not required. */
 export const OPERATOR_SETTINGS_FIXTURE: OperatorSettings = {
   camera_type: null,
   camera_types: ["sensing_gmsl", "oak_d"],
@@ -26,8 +28,10 @@ export const STATIONS_FIXTURE: StationListing = {
   locked_reason: null,
 };
 
+/** A task-file directory holding one catalog, with nothing imported. */
 export const TASK_FILES_FIXTURE: TaskFileListing = { files: ["Kitchen.csv"], imported: [] };
 
+/** That catalog's contents: two tasks of one studio. */
 export const KITCHEN_FIXTURE: TaskFileContents = {
   name: "Kitchen.csv",
   format: "studio_csv",
@@ -37,33 +41,35 @@ export const KITCHEN_FIXTURE: TaskFileContents = {
   ],
 };
 
+/** The calibration tools as the backend lists them: every one can be opened, on any station. */
 export const TOOLS_FIXTURE: ToolInfo[] = [
   {
     id: "headset_calibration",
     name: "Headset calibration",
-    description: "Intrinsics and extrinsics of the headset cameras.",
+    description: "Record a ChArUco board with live guidance, then solve, grade and install a camera's intrinsics and the head camera's position on the headset.",
     applies_to: null,
-    available: false,
-    unavailable_reason: "not wired in this build",
+    available: true,
+    unavailable_reason: null,
   },
   {
-    id: "glove_calibration",
-    name: "Glove calibration",
-    description: "Hand-tracking glove calibration against the headset controllers.",
+    id: "glove_offset",
+    name: "Controller–glove offset",
+    description: "Record both gloved hands in the head camera's view, click the true fingertips on sampled frames, then fit and install where each glove's wrist sits relative to its controller.",
     applies_to: null,
-    available: false,
-    unavailable_reason: "not wired in this build",
+    available: true,
+    unavailable_reason: null,
   },
   {
-    id: "fisheye_rectification",
-    name: "Fisheye rectification",
-    description: "Rectification maps for the three SENSING GMSL cameras. Only fisheye lenses need this; rectilinear cameras do not.",
-    applies_to: "sensing_gmsl",
-    available: false,
-    unavailable_reason: "not wired in this build",
+    id: "rectification",
+    name: "Rectification",
+    description: "Choose, preview and save how each camera's picture is corrected; the camera bridge applies it when the capture stack is next started.",
+    applies_to: null,
+    available: true,
+    unavailable_reason: null,
   },
 ];
 
+/** A complete `/api/settings` body: a development default with one camera. */
 export const SETTINGS_FIXTURE: EffectiveSettings = {
   capture: {
     server_url: "ws://127.0.0.1:8082",

@@ -19,8 +19,11 @@ import {
   type DeviceStatus,
   type ProviderStatus,
 } from "./captureStatus";
+import { CALIBRATION_TOOL_IDS, type CalibrationToolId } from "./calibrationTypes";
 import { CaptureTree } from "./CaptureTree";
 import { CameraGrid } from "./CameraGrid";
+import { GloveOffsetDialog } from "./GloveOffsetDialog";
+import { HeadsetCalibrationDialog } from "./HeadsetCalibrationDialog";
 import { OperatorBar } from "./OperatorBar";
 import { SidebarResizer } from "./SidebarResizer";
 import {
@@ -34,6 +37,7 @@ import {
 import { deviceTone, retainedTone, type Tone } from "./deviceHealth";
 import { PoseViserPanel } from "./PoseViserPanel";
 import { RecordingPanel } from "./RecordingPanel";
+import { RectificationDialog } from "./RectificationDialog";
 import { SettingsPanel, type SettingsTab } from "./SettingsPanel";
 import { StepRail, type OpenableStep } from "./StepRail";
 import { UptimeChip } from "./UptimeChip";
@@ -213,7 +217,7 @@ function providerTone(status: ProviderStatus["status"]): Tone {
 /** The page's top bar: app title, capture mode, feed-health status and the Settings button.
  * There is no page/tab navigation -- the generic capture display and the
  * Ego Capture UI recording panel are always-present siblings on one page, and
- * Settings and the end-of-day report open as dialogs over them rather than replacing them. */
+ * Settings, the end-of-day report and the calibration tools open as dialogs over them rather than replacing them. */
 function AppHeader({
   response,
   feedHealthLabel,
@@ -487,11 +491,15 @@ export default function App() {
     return () => window.removeEventListener("resize", refit);
   }, []);
   const unavailable = response === null && feedHealth === "unavailable";
-  // At most one dialog is open over the page; while one is, the page behind it takes no input.
-  const [dialog, setDialog] = useState<"settings" | "wrap_up" | null>(null);
+  // At most one dialog is open over the page; while one is, the page behind it takes no input. A calibration
+  // tool is one of them: it is opened from Settings and takes its place.
+  const [dialog, setDialog] = useState<"settings" | "wrap_up" | CalibrationToolId | null>(null);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("station");
   // Counts Settings openings: each one starts the dialog afresh on the tab that was asked for.
   const [settingsOpenings, countSettingsOpening] = useReducer((n: number) => n + 1, 0);
+  // The calibration tool Settings was last left for. Settings reopened by closing that tool hands focus back to
+  // the tool's Open button, as a dialog returns focus to the control that opened it; any other opening has none.
+  const [leftForTool, setLeftForTool] = useState<CalibrationToolId | null>(null);
   const settingsOpen = dialog === "settings";
   const modalOpen = dialog !== null;
   // The operator settings the page itself uses (camera roles). Re-read each time Settings closes, so a change
@@ -506,6 +514,7 @@ export default function App() {
   /** Open Settings on the given tab, as a fresh dialog. */
   const openSettings = (tab: SettingsTab) => {
     setSettingsTab(tab);
+    setLeftForTool(null);
     countSettingsOpening();
     setDialog("settings");
   };
@@ -515,6 +524,22 @@ export default function App() {
     setSettingsGeneration((n) => n + 1);
     refreshSetup();
   };
+  /** Show a calibration tool in place of Settings; a tool this page does not have opens nothing. */
+  const openTool = (toolId: string) => {
+    const tool = CALIBRATION_TOOL_IDS.find((id) => id === toolId);
+    if (tool === undefined) return;
+    setLeftForTool(tool);
+    setDialog(tool);
+  };
+  /** Close a calibration tool and go back to where it was opened from: Settings, on the Devices tab, with focus
+   * on the tool's Open button. */
+  const closeTool = useCallback(() => {
+    // Installing a calibration changes the checklist the flow is derived from.
+    refreshSetup();
+    setSettingsTab("devices");
+    countSettingsOpening();
+    setDialog("settings");
+  }, []);
   /** Close End of day and read the flow again: a correction or a saved report can change the Wrap up step. */
   const closeWrapUp = useCallback(() => {
     setDialog(null);
@@ -534,9 +559,14 @@ export default function App() {
       <StepRail steps={setup?.steps ?? null} onOpen={openStep} />
       {/* Mounted only while open, so every opening starts from a fresh report and an empty notes draft. */}
       {dialog === "wrap_up" && <WrapUpDialog open onClose={closeWrapUp} controlToken={controlToken} />}
+      {/* A tool is mounted only while open too: each opening reads afresh what is installed and what is in progress. */}
+      {dialog === "headset_calibration" && <HeadsetCalibrationDialog onClose={closeTool} controlToken={controlToken} operatorName={operatorToken} />}
+      {dialog === "glove_offset" && <GloveOffsetDialog onClose={closeTool} controlToken={controlToken} operatorName={operatorToken} />}
+      {dialog === "rectification" && <RectificationDialog onClose={closeTool} controlToken={controlToken} operatorName={operatorToken} />}
       <SettingsPanel
         key={settingsOpenings}
         initialTab={settingsTab}
+        initialFocusTool={leftForTool}
         open={settingsOpen}
         onClose={closeSettings}
         sidebarWidth={sidebarWidth}
@@ -545,6 +575,7 @@ export default function App() {
         controlToken={controlToken}
         cameraSources={cameraSources}
         setup={setup}
+        onOpenTool={openTool}
       />
       <div
         inert={modalOpen}

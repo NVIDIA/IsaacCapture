@@ -108,7 +108,14 @@ export interface SettingsPanelProps {
   cameraSources?: string[];
   /** The start-of-day flow as the page last read it; null while it could not be read. */
   setup?: SetupStatus | null;
+  /** Asked for when the operator opens a calibration tool from the Devices tab, by the tool's id. The page shows
+   * the tool in place of this dialog, since only one dialog is open at a time. */
+  onOpenTool: (toolId: string) => void;
   initialTab?: SettingsTab;
+  /** The calibration tool the operator has just closed, by its id, when the dialog is opened by closing it. Its
+   * Open button on the Devices tab takes focus once listed, so focus returns to the control the tool was opened
+   * from. Null for any other opening. */
+  initialFocusTool?: string | null;
   backend?: SettingsBackend;
 }
 
@@ -561,11 +568,16 @@ export function SettingsPanel({
   controlToken,
   cameraSources = [],
   setup = null,
+  onOpenTool,
   initialTab = "station",
+  initialFocusTool = null,
   backend = REAL_SETTINGS_BACKEND,
 }: SettingsPanelProps) {
   const dialogRef = useModalFocus(open);
   const [tab, setTab] = useState<SettingsTab>(initialTab);
+  // The tool whose Open button takes focus when the Devices tab lists it. Given up at the first change of section:
+  // from then on focus is where the operator's own navigation puts it.
+  const [focusTool, setFocusTool] = useState(initialFocusTool);
   /** Reload restricted details when the active credential changes. */
   const loadDeployment = useCallback((signal: AbortSignal) => backend.loadDeployment(signal, controlToken), [backend, controlToken]);
   const [deployment] = useLoaded(open && controlToken !== null, loadDeployment);
@@ -631,7 +643,10 @@ export function SettingsPanel({
               type="button"
               className={`settings-tab${tab === entry.id ? " settings-tab--on" : ""}`}
               aria-current={tab === entry.id ? "page" : undefined}
-              onClick={() => setTab(entry.id)}
+              onClick={() => {
+                setTab(entry.id);
+                setFocusTool(null);
+              }}
             >
               {entry.label}
             </button>
@@ -647,7 +662,7 @@ export function SettingsPanel({
           <div className="settings-content-body">
             {stationSetup.kind === "loaded" && stationSetup.value.operator.warning && <p className="settings-note tone-warning">{stationSetup.value.operator.warning}</p>}
             {tab === "station" && <StationTab stationSetup={stationSetup} setup={setup} controlToken={controlToken} backend={backend} cameraSources={cameraSources} setupUnread={setupUnread} onReload={reloadStationSetup} onStations={setStations} onSetup={updateStationSetup} />}
-            {tab === "devices" && <DevicesTab setup={setup} controlToken={controlToken} loadSetup={backend.loadSetup} stationSetup={stationSetup} saveRequireCalibration={saveRequireCalibration} />}
+            {tab === "devices" && <DevicesTab setup={setup} controlToken={controlToken} loadSetup={backend.loadSetup} stationSetup={stationSetup} saveRequireCalibration={saveRequireCalibration} onOpenTool={onOpenTool} focusTool={focusTool} />}
             {tab === "tasks" && <TasksTab stationSetup={stationSetup} controlToken={controlToken} backend={backend} onSetup={updateStationSetup} />}
             {tab === "display" && <DisplayTab sidebarWidth={sidebarWidth} sidebarDefault={sidebarDefault} onResetSidebar={onResetSidebar} />}
             {tab === "advanced" && (controlToken === null ? <p className="settings-note">Enter the control token in the recording panel to view deployment settings.</p> : <AdvancedTab deployment={deployment} />)}

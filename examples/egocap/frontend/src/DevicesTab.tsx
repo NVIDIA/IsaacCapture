@@ -9,9 +9,10 @@
  * The backend judges every device continuously and holds recording while a required one fails. This tab shows
  * that verdict and never judges a device itself, and nothing here runs a test: the list is read again every
  * couple of seconds while the tab is shown. The dialog is over the page, so the cameras and the 3D view stay
- * live behind it while a device is being fixed.
+ * live behind it while a device is being fixed. A calibration tool is its own dialog, which the page opens in
+ * place of this one.
  */
-import { useReducer, useState } from "react";
+import { useLayoutEffect, useReducer, useRef, useState } from "react";
 import { sentence } from "./sentence";
 import { CAMERA_TYPE_LABELS, type OperatorSettings, type ToolInfo } from "./settingsApi";
 import { Card, LoadState, TokenHint, useAction, type Loaded } from "./settingsParts";
@@ -132,8 +133,21 @@ function CalibrationRequirement({
 /** What the tab reads from the dialog's station setup: the tools, and the settings they and the checklist go by. */
 type ToolSetup = Loaded<{ tools: ToolInfo[]; operator: Pick<OperatorSettings, "camera_type" | "require_calibration"> }>;
 
-/** The calibration tools this build knows about, and why an unavailable one cannot be opened. */
-function CalibrationTools({ stationSetup }: { stationSetup: ToolSetup }) {
+/** The calibration tools this build knows about, each opened from here, and why an unavailable one cannot be.
+ * The Open button of `focusTool` takes focus when the list first shows. */
+function CalibrationTools({ stationSetup, onOpenTool, focusTool }: { stationSetup: ToolSetup; onOpenTool: (toolId: string) => void; focusTool: string | null }) {
+  // The Open button of `focusTool`, once the list holds it.
+  const returnTo = useRef<HTMLButtonElement | null>(null);
+  const listed = stationSetup.kind === "loaded";
+  // With the render that puts the list on the page, not in an effect after it: an effect may run in a later
+  // task, and a key pressed in between would find focus on the dialog while the button is already in view.
+  useLayoutEffect(() => {
+    const button = returnTo.current;
+    // The list arrives after the dialog took focus for itself. Only focus still resting there is handed on:
+    // once the operator has moved it, a late list must not put it on a button that Enter would press. A tool
+    // that can no longer be opened has a disabled button, which takes no focus.
+    if (button !== null && document.activeElement === button.closest('[role="dialog"]')) button.focus();
+  }, [listed]);
   if (stationSetup.kind !== "loaded") return <LoadState state={stationSetup} what="Calibration tools" />;
   const { tools, operator } = stationSetup.value;
   return (
@@ -151,7 +165,7 @@ function CalibrationTools({ stationSetup }: { stationSetup: ToolSetup }) {
                   {reason !== null && ` — ${reason}.`}
                 </span>
               </div>
-              <button type="button" className="settings-quiet" disabled={!tool.available || forOtherCameras} aria-describedby={`tool-${tool.id}-why`}>
+              <button ref={tool.id === focusTool ? returnTo : undefined} type="button" className="settings-quiet" disabled={!tool.available || forOtherCameras} aria-describedby={`tool-${tool.id}-why`} onClick={() => onOpenTool(tool.id)}>
                 Open
               </button>
             </li>
@@ -162,20 +176,28 @@ function CalibrationTools({ stationSetup }: { stationSetup: ToolSetup }) {
   );
 }
 
+/** What the Settings dialog gives its Devices tab. */
 export interface DevicesTabProps {
   /** The flow as the page last read it, shown only until this tab's own, faster read first answers. */
   setup: SetupStatus | null;
+  /** The run's control token; null until the operator has entered it, and the calibration requirement is read-only until then. */
   controlToken: string | null;
+  /** Reads the station setup flow; the tab calls it on its own timer while it is shown. */
   loadSetup: (signal: AbortSignal, controlToken?: string | null) => Promise<SetupStatus>;
   /** The dialog's station setup: the tools, the camera type they are judged against, and the calibration choice. */
   stationSetup: ToolSetup;
   /** Saves whether calibration files are required; resolves once `stationSetup` carries the saved value. */
   saveRequireCalibration: (required: boolean) => Promise<void>;
+  /** Asked for when the operator opens a calibration tool, by the tool's id; the page shows it in place of Settings. */
+  onOpenTool: (toolId: string) => void;
+  /** The tool the operator has just come back from, by its id: its Open button takes the dialog's focus when the
+   * tools are first listed, as a closed dialog returns focus to the control that opened it. Null or absent otherwise. */
+  focusTool?: string | null;
 }
 
 /** Show whether station setup holds recording, each device and check as it stands now, the calibration
  * requirement, and the calibration tools. */
-export function DevicesTab({ setup, controlToken, loadSetup, stationSetup, saveRequireCalibration }: DevicesTabProps) {
+export function DevicesTab({ setup, controlToken, loadSetup, stationSetup, saveRequireCalibration, onOpenTool, focusTool = null }: DevicesTabProps) {
   // Bumped when the calibration requirement is saved: it changes what the checklist says, so the list is read
   // at once instead of on its timer.
   const [saves, countSave] = useReducer((n: number) => n + 1, 0);
@@ -198,7 +220,7 @@ export function DevicesTab({ setup, controlToken, loadSetup, stationSetup, saveR
       {stationSetup.kind === "loaded" && (
         <CalibrationRequirement required={stationSetup.value.operator.require_calibration} controlToken={controlToken} save={(required) => saveRequireCalibration(required).then(countSave)} />
       )}
-      <CalibrationTools stationSetup={stationSetup} />
+      <CalibrationTools stationSetup={stationSetup} onOpenTool={onOpenTool} focusTool={focusTool} />
     </>
   );
 }

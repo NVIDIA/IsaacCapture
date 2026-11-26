@@ -40,6 +40,8 @@ livekit:
 - Automatic time alignment of a kept episode needs the stream's time to be the sensor's capture event, so use
   `capture_monotonic_us`. With `monotonic_us`, which is when the frame was ready, the take is recorded but not
   aligned.
+- `width` and `height` are the size the publisher publishes, which is the size recorded. The backend records a
+  LiveKit stream as it is published and applies no correction of its own (see "Corrected video" below).
 
 Start CaptureServer with the file (add `--mock` for synthetic tracking):
 
@@ -104,3 +106,22 @@ uv run uvicorn egocap_web.app:app --app-dir backend --port 8000
 - Recording maps the publisher's monotonic timestamps onto the PC's clock by sending the publisher clock-sync
   requests (data messages on topic `isaaccapture.clock-sync`) and reading its replies. The publisher must stay
   in the room and answer them; without replies the mapping goes stale.
+
+## Corrected video
+
+A LiveKit stream is recorded as it is published. When the publisher is the camera bridge started by
+`tools/start_system.py`, the published picture is corrected (rectified) whenever the station's rectification plan
+is switched on for that camera: the launcher gives the bridge a remap table, declares the corrected size in the
+streams file, and tells the backend what it applied through `EGOCAP_STREAMS_STATE`. The backend then adds
+`rectification.json`, the corrected camera and the lens it was corrected from to every session, and its
+calibration tools refuse to calibrate a lens from that video. See
+[`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md#rectification).
+
+The backend holds no picture of a LiveKit camera outside a take: the page shows the stream itself. While a
+calibration take records, the calibration tools' live guide looks at the frames the recorder is fed for the take,
+so such a camera is guided from the take's first frame on (see
+[`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md#live-guidance)).
+
+A backend started by hand, as in step 4, is told nothing about the streams and takes every one for uncorrected: its
+sessions carry no `rectification.json`. Publish corrected video to it only when that is understood; recording
+corrected video is what the launcher is for.

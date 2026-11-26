@@ -83,8 +83,10 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
   where it stands. The rail shows what `GET /api/setup` reports and is read again when a dialog closes, when the
   recording readiness reason changes, and ten seconds after each read answers (a slow read is waited for, never
   cut short by the timer); it is absent when that cannot be read.
-- **Dialogs.** Settings and End of day open over the page, so the cameras stay live behind them. While either is
-  open the page behind it is inert and the recording shortcuts and voice commands are suspended.
+- **Dialogs.** Settings, End of day and the calibration tools open over the page, so the cameras stay live behind
+  them. At most one is open, and while one is the page behind it is inert and the recording shortcuts and voice
+  commands are suspended; a calibration tool depends on that, since it records a take of its own while it is open.
+  A calibration tool takes Settings' place, and closing it returns to Settings on the Devices tab.
 - **Settings (dialog).** Tabs: Station, Devices, Tasks, Display, Advanced (`SettingsPanel.tsx`).
   - *Station* is the Stations card (`StationsCard.tsx`): each station with a radio that puts it in use, the camera
     filling each role, and why it cannot record yet. *Edit* opens the row's inline editor for its name, camera type and
@@ -107,7 +109,75 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
   - Under the checklist, *Require calibration files before recording* is the deployment's choice
     (`require_calibration` in the operator settings, off by default, changed with the control token). Off, missing
     calibration files are an advisory item and takes are allowed; on, they fail and hold recording. A change is
-    followed by an immediate read of the checklist. The calibration tools are listed beneath it.
+    followed by an immediate read of the checklist. The calibration tools are listed beneath it, each opening its
+    own dialog (see "Calibration tools" below).
+- **Calibration tools (dialogs).** Opened from the Devices tab; each needs the control token, the tools that
+  record a take or install a file need the operator name as well (Rectification does not), and each says what to
+  enter when something is missing. How to use them is in [`../CALIBRATION_TOOLS.md`](../CALIBRATION_TOOLS.md).
+  - *Headset calibration* (`HeadsetCalibrationDialog.tsx`, with the shared take recorder `CalibrationRecorder.tsx`):
+    Set up, Record, Solve, Result. Set up chooses the camera, what to solve, the lens model and the board. The lens
+    model is *Fisheye* or *Standard (radial-tangential)*, preselected from the default the backend names for the
+    station's camera type, and is sent with the take and with its solve; no lens model is sent when only the
+    position on the headset is solved. A camera whose video is being corrected in this run cannot have its lens
+    calibrated from it: Set up says so, holds the choices that solve the lens, and leaves the head camera's
+    position. Set up leads with the overview's notes on the run as sent (`rectification.notes`); while the
+    launcher's report could not be read (`rectified: null`) the camera is taken neither for corrected nor for
+    uncorrected, and the choices that solve the lens are held with the reason. An installed file's `problem` is
+    shown under it as a warning. The list of how to move, on Set up and above the recorder, follows what is
+    solved: a take the position is solved from is told to stand about a meter from the board, a lens-only take
+    to come close and go far. The result shows the lens model, its coefficients by name, and how far from the
+    optical axis a corner was seen beside the angle of the picture's own corner, and names the take it is of. A
+    refusal from the backend is shown in the backend's words.
+  - *The take recorder* (`CalibrationRecorder.tsx`), shared by the headset and the glove tool. While a take
+    records it shows the guide's record and keeps no limits of its own: one large lead line (the guide's first
+    hint, its ready line, or why there is no live guidance); the live picture with the clock and, laid over it,
+    how many views sampled each area (`coverage.density`); the measures under Board, Picture, Head and Hands,
+    each a name, a figure with what the guide asks of it, and a bar only where the guide states a target
+    (`views_needed`, `board_corners`, `coverage.asked`, `evidence.asked`, `head.asked`,
+    `head.health.sound_seconds_wanted`); the head-tracking line from `head.health` (the figure in millimeters per
+    degree beside `lost_below_mm_per_degree`, with a sentence that it is the coarse figure when `dense` is false)
+    and when and how often the position was lost; the devices as chips; and the next hints, numbered. The list of
+    how to record is hidden while a live guide leads. A take's start, its being kept and its being discarded make
+    a sound (`calibrationCues.ts`: spoken where the browser has a voice, tones where it has none); a checkbox
+    under the buttons switches the sounds off, kept per browser in `localStorage` under `egocap.calibrationCues`.
+  - *Controller–glove offset* (`GloveOffsetDialog.tsx`, `GloveLabeler.tsx`): record a take, click the true
+    fingertips on sampled frames, fit, install. The labelling step says which description of the head camera the
+    hands are projected with: the corrected picture's for a take recorded corrected, else the camera as calibrated.
+    Before any click, a band across the top of the labelling surface shows the session's `warnings` as sent and
+    the instruction to check that the controller axes sit on the real controllers. Each fitted hand's row shows
+    the clicks and frames its fit rests on, as the backend counted them, and the offset the fit left. The Fit
+    card says where the fit starts: from the installed offsets, from zero because none are installed (by the
+    overview's list of files), or from zero because the installed ones could not be started from; where the
+    session warns of its offsets, the warning is the only statement. An install
+    whose file went in while the calibration log could not be written (a 503 that carries `installed: true`) is
+    shown as installed, with the backend's sentence beside it.
+  - *Rectification* (`RectificationDialog.tsx`) chooses how each camera's picture is corrected. Above the cards it
+    shows the listing's notes on the station as sent (a plan file that cannot be understood, a launcher's report
+    that could not be read, a run started with rectification switched off, a backend with no report of the camera
+    streams, a role the launcher took another camera for). Each camera role has a card: the calibration the
+    correction rests on (lens model, error, date) or why there is none, the sizes the camera bridge receives and
+    publishes (with the size the correction is made at, for a stream with an oversample), the correction this run
+    applies (its stated camera matrix, when the run was started from one) and whether it is what is saved and
+    built from the calibration installed now, that the camera bridge does not carry the camera when it does not,
+    the planner's warnings for the choice that is saved and switched on, its refusal of that choice
+    (`plan_problem`, with every control left in place), and the controls: on or off, output width and height, a
+    balance slider from "only pixels the camera supplies" to "the whole field of view", the field-of-view scale,
+    the oversample, the view (fitted from the balance and the scale, or a stated camera matrix entered as fx, fy,
+    cx and cy, which a pasted row of four numbers or a whole 3 × 3 matrix fills) and allow borders. Under a
+    stated matrix the balance and the scale are held. *Preview* sends the card's values and shows the picture as
+    received with the area kept outlined, the corrected picture at its published size, the planner's figures
+    (with the size the correction is made at, above an oversample of 1) and warnings, the oversample the planner
+    suggests when that is above the one previewed, with a button that takes it, and whether the picture is live
+    or from a recorded take; a plan the planner refuses is shown in its own words and the earlier pictures are
+    cleared. One preview per camera is on its way at a time, and an answer for values the operator has moved
+    on from is never shown. *Save* sends every role's plan in one request, a switched-off role with its values and
+    `enabled: false`, and is held, with the reason, while a value is invalid; while the plan file cannot be
+    understood it is offered with nothing changed, since saving replaces the file. Saving changes no picture of
+    the run in progress: the camera bridge applies what is saved when the capture stack is next started. The
+    dialog says that a saved choice takes effect then only for the cameras the backend says it waits for
+    (`restart_needed` on each camera), naming them, and never for a camera the bridge does not carry. Recordings
+    then hold the corrected picture and say so. Closing over unsaved choices asks "Discard unsaved changes?"
+    first.
 - **End of day (dialog).** Opened from the rail's last step (`WrapUpDialog.tsx`); it always shows today for the station
   in use and needs the control token. Top to bottom: the day's takes by outcome; the station's active and down time,
   the stretches that blocked it, and a notes field; each session with its takes (outcome, duration, task, operator,

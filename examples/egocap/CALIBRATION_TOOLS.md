@@ -1,0 +1,1629 @@
+<!--
+SPDX-FileCopyrightText: 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+
+SPDX-License-Identifier: Apache-2.0
+-->
+
+# Calibration tools
+
+A station's recordings can be related to the tracked headset and hands only when the station is calibrated: each
+camera's intrinsics, where the head camera sits on the headset, and where each glove's wrist sits relative to the
+controller strapped to it. The tools on the recording page make those calibrations from ordinary recorded takes
+and install them into the station's calibration directory. A further tool chooses how each camera's picture is
+corrected into the picture of an ideal pinhole camera (rectified); the capture stack applies that choice to the
+video when it starts, before the video is shown and recorded. A command-line tool runs the same camera solve
+offline, writes rectified copies of takes and builds the remap table a camera bridge corrects with.
+
+This guide is for the operator calibrating a station, and after that for whoever maintains the code. The vendor's
+own glove calibration (the finger tracking itself) is a separate thing: see
+[`capture_server/CALIBRATION.md`](capture_server/CALIBRATION.md).
+
+## The tools
+
+Open Settings, the Devices tab, then "Calibration tools".
+
+| Tool | What it does | Installs |
+| --- | --- | --- |
+| Headset calibration | Records a take of a ChArUco board with live guidance, solves a camera's intrinsics (head or wrist camera) and the head camera's position on the headset, grades the result. | A camera's intrinsics file; the head camera's extrinsics file. |
+| Controller–glove offset | Records a take of both gloved hands in the head camera's view, then has you click the true fingertips on frames from it and fits where each glove's wrist sits relative to its controller. | The wrist-offsets file. |
+| Rectification | Chooses, previews and saves how each camera's picture is corrected into an ideal pinhole picture. The capture stack applies what is saved the next time it starts. | No calibration file; it saves the station's rectification plan. |
+
+Every tool needs the run's control token, and the tools that record a take or install a file need an operator
+name as well; both are entered in the recording panel. Without what it needs, a tool says what to enter and offers
+no actions. The Rectification tool asks for the control token alone: nothing it does carries a name. The name is
+stored with every calibration take and every install. An install records it as the takes carry it, each run of
+white space an underscore, and every install refuses a name the station's rule refuses: one longer than
+`MAX_OPERATOR_LENGTH` characters or holding a control character.
+
+The station is one physical place, so at most one calibration recording, one camera solve and one labelling session
+exist at a time, whichever browser started them. A tool that is closed and opened again resumes; a labelling
+session whose calibration or take changed meanwhile says that it is over (see "Controller–glove offset"). That
+state lives in the backend's memory: a restarted backend has forgotten it, while the takes, the review files and
+everything installed remain. The Rectification tool holds its unsaved choices in the page alone.
+
+## The calibration directory
+
+One flat directory for the machine the backend runs on: `EGOCAP_CALIBRATION_DIR`, else `<data root>/calibration`
+(see [`recording/README.md`](recording/README.md)). It belongs to the backend, not to an entry of the Station tab:
+putting another station in use there leaves the directory, and the files in it, where they are. The page's tools
+write nowhere else, and never inside a recording.
+
+| File | Holds | Installed by |
+| --- | --- | --- |
+| `head_camera_intrinsics.json` | The head camera's matrix `K`, its lens model (`model`) and that model's distortion coefficients, the image size they were solved at, the board and the solve's error. A solve from the page also states the stream it was made on (`stream`) when the launcher bridges the camera. | Headset calibration, head camera |
+| `head_camera_extrinsics.json` | `T_headset_camera`: the camera's optical frame in the headset frame (X forward, Y left, Z up, meters), with each hand-eye solver's result, the camera lag it was solved under (`camera_latency_s`), when the take states it the tracking latency that lag was measured against (`tracking_latency_s`), the tracking its head poses came from (`pose_source`) and what became of the head tracking during the take (`head_tracking`). | Headset calibration, head camera |
+| `left_wrist_camera_intrinsics.json` | As the head intrinsics, for the left wrist camera. | Headset calibration, left wrist camera |
+| `right_wrist_camera_intrinsics.json` | As the head intrinsics, for the right wrist camera. | Headset calibration, right wrist camera |
+| `wrist_calibration_offsets.json` | Per hand, the fixed transform from the controller to the glove's wrist, and the tracking its controller poses came from (`pose_source`). The file's `note` says how a reader applies it. | Controller–glove offset |
+
+**The tracking a pose file was made with.** The head camera's position and the wrist offsets are transforms between
+tracked poses, right only for the poses they were made with, so both files state `"pose_source": "openxr"`. A file
+without that stamp reads like any other and is wrong here by a fixed transform nothing shows, so nothing builds
+on it, and each reader says *head_camera_extrinsics.json was made with another tracking source or another tool:
+calibrate again* (or the same of `wrist_calibration_offsets.json`):
+
+- the checklist's calibration item reports the file as it reports a missing one;
+- the tools' overview lists the sentence as the file's problem, and Headset calibration's Set up shows it under
+  the file among those installed;
+- the Controller–glove offset tool records no take and prepares no labelling against such a position, and does not
+  start its fit from such offsets (see "Controller–glove offset");
+- the launcher prints the sentence as a `WARNING:` line when the capture stack starts, and starts all the same,
+  since recording reads neither file;
+- the time aligner takes no camera lag from such a position file (see "Camera lag in aligned takes").
+
+A lens file is not asked for the stamp: a lens is the same whatever tracks the headset.
+
+Beside them the tools keep:
+
+- `history/<YYYY-MM-DD>/`: the archive. Every file installed is copied here as `<HHMMSS>_<file name>` before it goes
+  live. A file about to be replaced that is not already the archive's newest copy of it (one placed by hand, or by
+  another tool) is kept first, as `<HHMMSS>_replaced_<file name>`. A second install of the same file within one
+  second gets `<HHMMSS>-2`, and so on, so no copy is overwritten. An earlier calibration is brought back by copying
+  its file from here.
+- `.calibration_log.json`: the ledger. For each kind of calibration (`headset`, `wrist_left_camera`,
+  `wrist_right_camera`, `wrist`) it holds the day, the time, the operator and the files of the last install. Files
+  one operator installs under one kind on one day are listed together; another operator's install, or another
+  day's, starts the entry afresh. A damaged ledger is ignored and written afresh by the next install.
+- `.calibration_board.json`: the board the last camera calibration take from the page was recorded with, so the form
+  opens with it.
+- `runs/<YYYYmmdd-HHMMSS>_camera_<role>/`: the review files of one camera solve. `picks.json` is the frame search,
+  `pick_<frame>.jpg` each picked frame with its corners drawn, `intrinsics.json` and `extrinsics.json` what was
+  solved, `summary.json` the grade and the log. Nothing removes these folders; delete old ones when they are no
+  longer wanted.
+- `rectification/plan.json`: the Rectification tool's saved choice for each camera role, which the launcher reads
+  when the capture stack starts:
+  `{"version": 1, "cameras": {"ego": {"enabled": true, "output_size_wh": [1920, 1440], "balance": 0.0,
+  "fov_scale": 1.0, "allow_border": false, "K": null, "oversample": 1}}}`. A role with no entry, with `null`, or
+  with `"enabled": false` is not corrected, and an entry without `oversample` means 1. The file is written whole
+  at each save; it is not archived and has no ledger entry. Nothing else of a rectification is stored: the remap
+  tables are built at each start.
+
+An install replaces a file by one rename, so a recorder copying it never reads half a file. Installs take turns,
+whether they come from the page, from the command line or from both at once.
+
+### How recordings get the files
+
+The recorder copies whichever of these files exist into each new session and records their hashes, then copies
+them from the session into each routed group. A file that is absent is skipped and takes are still recorded. A
+session keeps the copies it was created with, so an install reaches the sessions created after it, not one that is
+already open.
+
+An install from the page therefore ends the recording batch that is open, as a change of station does, and says
+so: the next take opens a session that holds the new files. A take being written is never interrupted for it, and a
+batch with an interrupted take waiting is left alone; the install then says to start a new batch on the recording
+page, and until that is done the takes recorded go on carrying the earlier files. When an install of both head
+files fails on the second, the first is installed all the same: the batch is ended for it, and the refusal names
+the file that went in. A file that went live before the ledger could be written is installed too: the batch is
+ended for it and the tool says *head_camera_intrinsics.json is installed, but the calibration log was not updated*
+(with the file's own name). An install from the command line cannot reach the recorder: start a new batch on the
+recording page after it.
+
+When the capture stack corrects a camera's video in this run, a session's files describe what was recorded, not
+only the station:
+
+| In the session | Holds |
+| --- | --- |
+| `rectification.json` | The record of what was done to which camera (see "What is recorded"). |
+| the corrected camera's intrinsics file (`head_camera_intrinsics.json` for the head camera) | The camera of the recorded, corrected video: a pinhole camera without distortion. It takes the place of the station's file of that name. |
+| the corrected camera's lens file (`head_camera_lens_intrinsics.json`, `left_wrist_camera_lens_intrinsics.json`, `right_wrist_camera_lens_intrinsics.json`) | The station's lens calibration the correction was built from, byte for byte. |
+
+A camera the run does not correct keeps the station's file under its own name, as in a run that corrects nothing.
+Unlike the station's calibration files these are required: the recorder opens no session without them, and
+the tools say why when one cannot be had (see "What is recorded").
+
+### "Require calibration files before recording"
+
+The setting is on the same Devices tab. Off, which is the default, a missing file is a warning. On, the checklist's
+calibration item fails and holds every take until the files of the roles in use exist: the head camera's intrinsics
+and extrinsics, each assigned wrist camera's intrinsics, and the wrist offsets once a wrist camera is assigned. A
+position file or an offsets file that is there and is not stamped with the tracking it was made with, or cannot be
+read, counts like a missing one, and the item says which.
+
+A calibration take is never held for that item, since the take is what produces the files. Everything else that
+holds a take (a station camera that delivers nothing, no tracking, a full disk) holds a calibration take too.
+
+## The ChArUco board
+
+A ChArUco board is a chessboard with an ArUco marker in every white square. Its inner corners are identified one by
+one, so a view that shows only part of the board still counts.
+
+- **Default:** 14 x 9 squares, 40 mm squares, 30 mm markers, dictionary `DICT_5X5_1000`.
+- **Another board:** enter its squares across and down, square size, marker size and dictionary on the tool's Set up
+  step, or give `--squares`, `--square-mm`, `--marker-mm` and `--dictionary` on the command line. The page remembers
+  the last board used on the station. Accepted are 3 to 64 squares a side, a square under 1 m, a marker smaller than
+  its square, and an OpenCV `DICT_...` dictionary holding at least half as many markers as the board has squares.
+- **Measure the print.** Measure a square and a marker on the printed board itself: a printer that scales the page
+  changes both. The camera's position on the headset is solved in the board's units, so a wrong square size gives a
+  wrong position. Intrinsics do not depend on it.
+- **Legacy layout.** Boards generated before OpenCV 4.6 with an even number of rows carry their markers on the other
+  squares. The detector tries both layouts and settles on the one that keeps finding more corners, so nothing has to
+  be set; the solve's log says when it was the legacy one. The default board has an odd number of rows, for which
+  the two layouts are the same.
+- **Flat and still.** Fix the board to something flat and rigid: a board that bends is not the board the solver
+  assumes. For the camera's position on the headset it must also stand perfectly still for the whole take. Move the
+  camera, never the board.
+
+## Lens models
+
+A camera's intrinsics are its matrix `K` and the distortion coefficients of a lens model, and the file states which
+model in `model`. The same numbers mean another lens under the other model, so nothing reads the coefficients
+without it.
+
+| `model` | The model | Coefficients (`distortion_model`) | On the page |
+| --- | --- | --- | --- |
+| `pinhole` | OpenCV's radial-tangential model, for an ordinary lens. | `k1 k2 p1 p2 k3` (`k1_k2_p1_p2_k3`) | *Standard (radial-tangential)* |
+| `fisheye` | OpenCV's fisheye model, for a wide-angle lens. | `k1 k2 k3 k4` (`k1_k2_k3_k4`) | *Fisheye* |
+
+A file without `model` is read as `pinhole` when it holds 5, 8, 12 or 14 coefficients and is refused when it holds
+four: a fisheye is never guessed from a count. Rectification refuses any file that does not state its model.
+
+**Which model a solve uses.** On the page, Set up offers *Lens model*, preselected from the station's camera type:
+*Fisheye* for `sensing_gmsl`, *Standard (radial-tangential)* for `oak_d` and for a station that names no type. On
+the command line `--model` chooses it, and the default is `pinhole`. A solve of the position alone solves no lens:
+it takes the model of the camera it is solved against.
+
+**How to choose.** A wide-angle lens needs the fisheye model, an ordinary lens the standard one. A wide lens solved
+under the wrong model shows it in the result: it fits worse, and its model can stop short of the picture's corners
+(the last sample under "`camera`: solve a camera from a take" is such a solve).
+
+**What a fisheye solve asks of the take.**
+
+- **More views.** A fisheye model fits a handful of views whatever the lens, at the same error. So the solve needs
+  more usable views than a pinhole solve before it runs at all, and its grade asks for more of them (see "What the
+  solve does" and "Grades"). The live guide asks for the same number of views under each model, which is more than
+  either grade asks for.
+- **The board at the picture's edge.** The model is measured only as far from the optical axis as a corner was
+  seen; beyond that it is a guess. Take the board into every corner of the picture, partly out of frame if need be.
+  The live guide counts a corner of the picture as reached only once a sharp frame showed a corner of the board
+  most of the way from the picture's middle to it, and the solve keeps, beside the frames it picks, the frame that
+  shows the board furthest into each corner. The result says how far out the corners were seen and where the
+  picture's own corners lie, and the grade holds a fisheye solve to it (see "Grades").
+- **Tilt, as for any lens.** Through a fisheye the corners alone do not show how a view is tilted, so the live guide
+  does not measure tilt there; tilt the camera between views all the same. The solve's grade judges it from the
+  poses it solved.
+
+## Headset calibration
+
+One take of the board gives a camera's intrinsics and, for the head camera, its position on the headset.
+
+Before you start: the board flat, well lit and without glare, and **the headset and both controllers on and
+tracked**. The recorder stores a tracking row, and with it the head pose, only while all three are tracked, and a
+take with no tracking row at all is not kept. That holds for every tool and for every choice below, a wrist camera's
+intrinsics included. When the position is solved, keep all three tracked for the whole take: a frame that falls in a
+tracking gap longer than 0.25 s cannot be used for it. For the position, also stand where the headset keeps
+tracking itself: about a meter from the board, with part of the room in the headset's view (see "When the headset
+loses its position").
+
+1. **Set up.** Choose the camera (head, left wrist or right wrist; only roles the station assigns a camera to are
+   offered), what to solve and the lens model:
+   - intrinsics and position, the default for the head camera: both from one take;
+   - intrinsics only, the only choice for a wrist camera;
+   - position only, which keeps the installed head intrinsics. They must be installed, be for the image size of
+     the take, and have been solved for the camera that fills the role now.
+
+   The lens model (see "Lens models") is offered whenever intrinsics are solved. For a camera whose video is being
+   corrected in this run the choices that solve its lens are held (see "A camera whose video is being corrected").
+
+   Check the board's numbers against the print. The step lists the installed files, each with when it was
+   calibrated and its headline figure, and under them a line for each kind of calibration the ledger holds, such
+   as *Head camera calibration: last installed by* the operator *on* the day and time.
+
+   Beside *Continue to recording* the step offers to solve a take without recording again, and says under the
+   button which take that is:
+   - *Solve the last take* when a camera take was kept that has not been solved. The camera, the parts and the lens
+     model on the form are set from what that take was recorded for. The backend remembers the camera take kept
+     last, whatever the glove tool recorded after it, until it is restarted.
+   - *Solve the last take again* once a solve has finished or failed and no newer camera take was kept.
+2. **Record.** Start the recording and move the camera for 30 to 60 seconds:
+   - slowly, so the picture stays sharp;
+   - for intrinsics alone, close to the board and far from it; when the position is solved, from about a meter
+     away, with part of the room in the headset's view;
+   - so that the board reaches every corner and every edge of the picture (it may hang partly out of frame);
+   - tilted and rolled between views;
+   - for the position, moving and turning your head in every direction, not only side to side: nod and tilt it
+     as well as turning it, while the board is in view.
+
+   Set up's *How to move* card and the list above the recorder say the same, for what is being solved. Follow the
+   live guidance described below. Stop and keep the take, or discard it. Closing the tool while a take
+   is recording asks first: *Stop and keep*, *Discard* or *Keep recording*. It asks the same while a take is still
+   starting; *Stop and keep* and *Discard* are then held until the take records. When the backend cannot end the
+   take, *Close anyway* leaves it recording, to be ended from the recording panel.
+3. **Solve.** The backend searches the take for the board and solves from the frames it picks, and the page shows
+   how far it is. The tool may be closed meanwhile: the solve carries on. In a long take the board is looked for
+   in evenly spaced frames only, at most 3,600 of them, so the search does not grow with the take. The video is
+   still read through, so a longer take does take longer. The page has no button that stops a running solve; the
+   backend's `POST /api/calibration/camera/job/cancel` does.
+4. **Result.** The overall grade, which camera, lens model and take the result is of, each part's numbers and
+   grade, the line on how far out the lens was seen, the camera lag when the take showed one, advice for whatever
+   fell short, and the picked frames with their corners drawn. Install what the policy allows, or record again.
+   After an install the page says what became of the recording batch (see "How recordings get the files").
+
+   The backend holds one solve for the whole station, and another browser can have had a take solved since the
+   result was read. An install therefore names the solve on the page and first checks that the backend still holds
+   it. When it holds another, the page shows that one and says what became of the install: *Nothing was installed:
+   the backend no longer holds the solve that was shown here, because another was started since. What it holds now
+   is shown instead.*, or, when the solve changed while the install was on its way, that the files are from the
+   solve shown now, or that they are from the solve that was shown and nothing is installed from the newer one.
+
+### Live guidance
+
+About three times a second the guide looks at the newest live picture and the newest tracking, and says what to do
+next: a verdict, hints with the most useful first, and figures with what is asked of each. The picture is the one the
+capture server delivers for the camera, or, for a camera whose video reaches the recorder over LiveKit, the newest
+frame the take itself is being fed; either counts while it is under two seconds old. When the position is solved,
+each look also hands the guide every head pose that arrived since the last one, at the spacing the poses were
+captured at, so the guide reads the head's track as the solve will. It only advises. The solve later
+picks its own frames from the recorded take, and nothing the guide counted is used as data. A take may be stopped
+before the guide says it is ready, and a take the guide called ready can still grade badly: how well the views will
+fit, and how tightly they pin the focal length, only the solve can say.
+
+"Ready" means the take holds what the solve and its grade ask for, as far as that shows while recording. The guide
+measures the views it counted with the solve's own measures, and asks for one and a half times what the solve or an
+excellent grade stops at, because the solve picks other frames than the guide counted. A measure that has reached
+what is asked goes on counting as enough while it stays above the solve's own limit, so a pause does not take
+"ready" back.
+
+The guide also says whether the take is getting its tracking rows. While the headset or a controller is not tracked,
+the first hint names it and why it matters (*The left controller is not tracked: the recorder stores tracking only
+while the headset and both controllers are tracked, and a take without any is not kept.*) and the guide never says
+ready. When the position is solved, nothing is counted meanwhile, no view, no coverage and no head motion, and the
+guide says so: the position is solved only from moments the take holds tracking for. A take for intrinsics alone
+keeps counting, since its solve uses every frame. The tracking hint is given with or without a live picture of the
+camera, for every tool and mode.
+
+| What the guide follows | Meaning | "Ready" needs | How it reaches you |
+| --- | --- | --- | --- |
+| Views | Frames that showed enough of the board (a fifth of its inner corners, and at least six), were not blurred, came at least a second after the last one counted, and differ from it: the board has moved in the picture. | 30 views, under each lens model. | *Views of the board*; *Corners in view now* says how much of the board this frame shows. |
+| Coverage grid | The picture in 8 x 6 cells. A cell is covered once a corner was seen in it, in a frame that was not blurred and that the solve could use: at least four corners not all on one line; under the fisheye model at least five, two of them off the board row or column that holds most. | All four corners of the picture, 80% of all cells and 80% of the cells along the edges. A corner of the picture is reached, under the pinhole model, once its cell is covered; under the fisheye model, once such a frame showed a corner of the board 82% of the way from the picture's middle to that corner (`_CORNER_REACH`). Not needed when only the position is solved. | Tinted in the picture. *Picture covered*, *Corners of the picture*, *Edges of the picture* and, under the fisheye model, *Reach into each corner* with each corner under it. Over the picture, a grid of how many views sampled each area, summed up in *Picture sampled twice*, which is shown and not asked for. |
+| What the views amount to | Over the views counted, taken as the solve picks its own: the share of the picture their corners reach, and how much they differ in tilt. | 75% of the picture and a tilt spread of 0.03, which is one and a half times what an excellent grade asks. Under the fisheye model only the share of the picture: tilt is not measured there. Not needed when only the position is solved. | *Picture the counted views reach* and *Tilt between the counted views*, and hints. |
+| Blur | The board in this frame is less than half as sharp as in the sharpest frame remembered that showed it at about the same size. A size remembers its frames for 30 seconds of watching the board at it; time spent at another size does not count. A blurred frame adds no view and covers no cell. A frame in which the board is not found is not judged. | | The hint *The picture is smeared: move more slowly.* |
+| Head motion | Over the frames that showed the board, in the sound tracking the position can be solved from: how far the head's position has spread (its standard deviation along an axis), how far it has turned from where it started, and how its turning is spread about two axes. | A spread of 4.5 cm, a turn of about 30 degrees, and enough turning about a second axis to pin the camera's position. Not needed when only intrinsics are solved. | *Head moved*, *Head turned*, *Turned about two axes* and *Position uncertainty*. |
+| Sound head tracking | Whether the headset still knows where it is while it sends poses: how many millimeters its position moved for each degree it turned over the last two seconds, against the limit under which the position counts as lost, and the seconds of sound tracking with a whole view of the board in the picture (see "When the headset loses its position"). | As many seconds of sound tracking as one and a half times the views the position's excellent grade asks for take to count. With the views a second apart that is met before the views are, unless the position was lost. Not needed when only intrinsics are solved. | The lead while the position is lost; *Sound head tracking, seconds*, *Position lost* and the *Head tracking:* line. |
+| Tracking | Whether the headset and both controllers are tracked, which is when the recorder stores a tracking row. | All three tracked. | The lead, and the device chips. Under the head's figures: *Head movement is not counted while the left controller is not tracked.*, or *Head tracking is not arriving, so head movement is not counted.* when it is the headset. |
+
+**On the page.** The recorder is laid out for someone who is watching a board, not the screen:
+
+- **The lead**, one large line across the top: the guide's first hint as it is sent, or *Ready: enough has been
+  captured. Stop and keep the take.*, or *Not ready yet: keep going.* when the guide sends no hint. Its edge
+  marks which it is: keep going, nothing counts (a device not tracked, the headset's position lost), or ready.
+  Without a live guide it reads *No live guidance: ... The take is still being recorded: follow the instructions,
+  then stop and keep it.*, with the guide's reason in the middle.
+- **The picture**, with the clock on it and what the guide found drawn in. Over it lies the grid of how many views
+  of the board sampled each area: *Each area of the picture shows how many views of the board sampled it.*
+- **The measures**, under *Board*, *Picture*, *Head* and *Hands* (the glove take's *Left hand seen* and *Right
+  hand seen*): each a name, a figure and a bar. The figure carries what the guide asks of it: *Views of the board*
+  reads *12 of 30*, *Picture covered* reads *60% of at least 80%*, *Head moved* reads *3.4 of at least 4.5 cm*,
+  *Position uncertainty* reads *0.9 of at most 0.67 times the board's wander*, and *Tilt between the counted
+  views* reads *40% of what is needed*. Under the fisheye model *Reach into each corner* reads *at least 82% of
+  the way*, with the four corners under it (*Top left 60%*, and so on). Where the guide asks nothing of a figure,
+  as of the picture's figures in a take that solves only the position, the figure stands alone. A bar is drawn
+  only where the guide states what the figure is held to; the page keeps no limits of its own. A bar can go down,
+  and the bars step back while nothing counts. Once the tracking is split, the head's figures are headed *Over the
+  longest of N stretches of tracking*.
+- **The head-tracking line**: *Head tracking: tracked, its position moving N mm for each degree turned; under N mm
+  it counts as lost.*, *Head tracking: lost, its position moving N mm for each degree turned; under N mm it counts
+  as lost.*, or *Head tracking: the head turned too little in the last 2 s to tell whether its position is
+  followed.* When the guide is given only one head pose a picture it adds *That is the coarse figure, from one
+  head pose a picture: it shows only a position that stands still.* The measure *Position lost* says when and how
+  often: *now; once in this take*, *12 s ago; 3 times in this take*. What a loss costs, and what to do about one,
+  the page leaves to the guide's hints.
+- **The devices**, as chips: *Headset tracked* or *Headset not tracked*, and likewise each controller, each glove
+  (*delivering*) and each hand (*in view*).
+- **What comes next**: the next two hints, numbered, under *After that*.
+
+The list of how to record is shown before the take and for a take without a live guide; while a guide leads, its
+lead is what to read. A take's start, its being kept and its being discarded each make a sound (spoken
+*Recording*, *Take kept* or *Take discarded* where the browser has a voice, a short tone pattern where it has
+none); the checkbox *Make a sound when a take starts, is kept or is discarded* under the recorder's buttons
+switches that off, for this browser.
+
+The hints, most useful first; the page shows the first as its lead and the next two under it:
+
+- *... is not tracked: the recorder stores tracking only while the headset and both controllers are tracked, and a
+  take without any is not kept.* Wake or re-acquire the device it names. When the position is being solved,
+  *Nothing is counted meanwhile: the camera's position is solved only from moments the take holds tracking for.*
+  follows it.
+- *The board is not found in the picture: point the camera at it, and move slowly.* The board is out of the picture
+  or smeared past reading, and the frame does not say which. *The picture is smeared: move more slowly.* when the
+  board is found but blurred.
+- *Take the board into the ... corner of the picture by moving the camera; it may hang partly out of frame.*, *Run
+  the board along the ... edge of the picture by moving the camera.*, *Sweep the board over the rest of the picture
+  by moving the camera: N% is covered.* Where the board should appear next, by moving the camera, since the board
+  stays where it is. Under the fisheye model the first goes on *So far it was seen N% of the way there, and N% is
+  needed.*, with a figure for each corner it names.
+- *Too little of the board is readable for this view to count: show more of it, and move slowly.* *This view is the
+  same as the last one counted: move or tilt the camera.*
+- *N of 30 views collected: keep going, tilting the camera and changing its distance to the board between views.*
+  for intrinsics alone. When the position is solved it reads *N of 30 views collected: keep going, tilting the
+  camera between views, from about a meter away, with part of the room in the headset's view.*
+- *Move the camera more slowly over the picture: the views counted so far reach N% of what is needed of it.*, *Tilt
+  the camera more between views, up, down and to each side: the views counted so far differ in tilt by N% of what
+  is needed.* The views counted so far reach too little of the picture, or are too alike in tilt, for intrinsics
+  that may be installed. The second is not given under the fisheye model.
+- *The headset has lost its position: look around the room until it finds it again, then go on from about a meter
+  back from the board, with part of the room in view.* comes first while the position is lost, and *Keep going
+  with the board in view: N of the M seconds of sound head tracking needed are in.* with the head hints, followed
+  after a loss by what the loss cost (see "When the headset loses its position").
+- *Move your head more: lean and step from side to side and up and down.*, *Turn and tilt your head more, in every
+  direction.*, *Turn your head about a second axis as well: look up and down, left and right, and tilt it
+  sideways.* The position cannot be solved from a head that held still, or that turned one way only.
+- *Enough has been captured: you can stop the take.*
+
+A camera that arrives over LiveKit has no picture in the backend until a take records, so its guide begins with
+the take's first frame. While no picture of the camera is young enough the guide says so (*waiting for the first
+live picture*, then *there is no live picture from this camera*) and still gives the tracking hint. The take is
+recorded and can be solved.
+
+**The guide's status.** The backend passes the guide's record on whole in the take's status
+(`GET /api/calibration/recording`, under `guide`); the page draws part of it. Beside the verdict, the hints and
+the figures above it holds:
+
+| Key | Meaning |
+| --- | --- |
+| `corners`, `board_corners` | Corners of the board found in this frame, and how many the board has in all. |
+| `views`, `views_needed`, `ready` | The views counted, the views asked for, and the verdict. |
+| `coverage` | The coverage grid and its shares (`fraction`, `edge_fraction`, `corners`, `corner_reach`). `coverage.density` says how often each part of the picture was sampled, on a grid half as fine: `counts[row][column]` is the number of counted views that had a corner in that cell, row 0 at the top, and `fraction_twice` the share of those cells that two or more views sampled, which is shown and not asked for. |
+| `coverage.asked` | What "ready" holds each coverage figure to, under the figure's own name: at least that share for `fraction` and `edge_fraction`, each corner of the picture for `corners`, and, under the fisheye model only, at least that reach into each corner for `corner_reach`. Null for a figure nothing is asked of: `corner_reach` under the pinhole model, and every figure when only the position is solved. |
+| `evidence` | Null unless a lens is solved. `corner_coverage` and `tilt_spread` are what the counted views amount to, `enough` the verdict, and `evidence.asked` at least how much of each the guide asks for; `tilt_spread` is null in both under the fisheye model. A figure that has reached what is asked keeps its verdict while it stays above the solve's own limit, so `enough` can be true with a figure a little under what is asked. |
+| `head` | Null unless the position is solved. `tracking`, `position_spread_m`, `rotation_deg`, `turn_spread_deg`, `uncertainty_per_wander` and `enough` are the head-motion figures; `head.asked` holds what the guide asks of each under the same names (at least the value for each, at most for `uncertainty_per_wander`). |
+| `head.health.state` | `no_pose`: no usable head pose came with this picture. `lost`: the figure of the last two seconds is under the limit, or the moment lies in a span the guide has found lost or in a leap. `still`: the head turned too little in those two seconds to tell. `tracked`: otherwise. |
+| `head.health.mm_per_degree`, `window_s` | How far the head's position moved for each degree it turned over the last `window_s` seconds, in millimeters; null when the head turned too little in them. |
+| `head.health.lost_below_mm_per_degree`, `dense` | The limit `mm_per_degree` is held to, and whether the figure is taken over every head pose that arrived (`dense` true, the solve's own rule) or over the one pose of each picture. The backend's tools hand over every pose. A guide given one pose a picture can tell only a position that stands still, and states the lower limit that goes with that. |
+| `head.health.lost_seconds_ago`, `losses` | Seconds since the position could last not be used: 0 while it cannot, null when it always could. And how many separate spans it could not be used over. |
+| `head.health.stretches` | How many stretches the tracking is split into: 1 unless the position leapt. Above 1 only the longest counts for `sound_seconds` and for the head-motion figures. |
+| `head.health.sound_seconds`, `sound_seconds_wanted` | Seconds of sound tracking with a whole view of the board in the picture, in the longest stretch, and the seconds "ready" asks for. |
+
+### What the solve does
+
+- It picks about 30 frames spread evenly over the take, each the frame near its place that shows the most corners.
+  The position is solved from frames that have a head pose the solve may use (see "When the headset loses its
+  position"). The intrinsics need none, so when a run of both parts has such poses for only part of the take it
+  picks two sets of views in one pass over the video: the intrinsics' from every frame, the position's from the
+  frames the position may use. A picked frame shows as much of the board as any near it,
+  which at the rim of a wide lens is never the frame that reaches furthest out. So under the fisheye model the
+  intrinsics are solved from a few more frames as well: for each corner of the picture, the scanned frame that
+  shows the board furthest into it. The position is not solved from those.
+- Intrinsics are solved under the lens model chosen (see "Lens models"). Views that disagree with the solve (their
+  own error above twice the median, and above 1.5 px) are dropped and the camera is solved again from the rest:
+  once under the pinhole model, and under the fisheye model until the views left agree, a few times at most
+  (`_OUTLIER_ROUNDS`). A view is used when its corners span the board's plane and number at least four
+  (`MIN_CORNERS`); under the fisheye model at least five, two of them off the board row or column that holds
+  most. At least four usable views are needed, or eight under the fisheye model (`MIN_VIEWS`). OpenCV's solvers
+  settle near where they are started, so each is started from several focal lengths: the fisheye solver in two
+  stages from each start, keeping the best fit; the pinhole solver from OpenCV's own start, which is kept unless
+  another start fits clearly better. When no start gets anywhere the solve fails with *The intrinsics could not
+  be solved from these views.*
+- Beside the solve, the intrinsics record keeps what the grade judges the views by: how much of the picture their
+  corners reached, how much the views differ in tilt (read from the solved poses under the fisheye model), how
+  tightly they pin the focal length, how far from the optical axis a used corner was seen (`max_field_angle_deg`),
+  where the picture's own furthest corner lies under the solved model (`picture_corner_angle_deg`, null when the
+  model gives that corner no direction) and how far from the axis the solved model describes a lens at all
+  (`field_limit_deg`, 90 at most).
+- The position is a hand-eye solve between the board's pose in each view and the head pose at that frame's time.
+  What it asks of the head, each refused in its own words:
+  - Over the whole take, found before the search: its position spread at least 3 cm along some axis, or it turned
+    at least about 20 degrees. Otherwise *The headset hardly moved during the take*.
+  - Over the views of the board: it turned, as a root-mean-square angle, at least 2 degrees about the axis it
+    turned most about. Moving without turning fixes nothing, and neither does motion made while the board was
+    out of view. Otherwise *The headset hardly turned while the board was in view*.
+  - Over the same views: at least 1 degree about a second axis. Turns about one axis leave the camera's place
+    along that axis free. Otherwise *The headset turned about one axis only while the board was in view*.
+
+  Views that put the board somewhere else than the others do are dropped. How far "somewhere else" is follows the
+  views themselves: three times their median distance from their median board position, never under
+  `MIN_BOARD_SHIFT_M` (the wander the grade calls excellent) and never over `MAX_BOARD_SHIFT_M`; a view is also
+  dropped when it turns the board more than `MAX_BOARD_TURN_DEG` from the others. When fewer than half agree the
+  position fails with *The board seemed to move*; a take in which the headset lost its position says that instead
+  (see "When the headset loses its position"). The turning is asked again of the views that are kept. Every
+  OpenCV hand-eye solver is run and the one that leaves the board stillest is kept. The record keeps how the head
+  turned over the views used and how far off the camera's position may therefore be.
+- The camera's lag is found with the position. A camera's frames are taken a little before the times recorded for
+  them, and a lag that is off pairs every frame with the head pose of another moment. The position is solved with
+  the frames taken to be up to 200 ms older and up to 200 ms newer than recorded, in 10 ms steps, and each lag is
+  judged by how far it leaves the board wandering. A lag is adopted only when the take cannot be solved at the
+  recorded times, or when it cuts the board's wander by at least a fifth and at least a millimeter; among lags the
+  take does not tell apart, the one nearest the recorded times is taken. Otherwise the recorded times stand. The
+  lag used is stored in the extrinsics file, with the tracking latency the take was recorded under when the take
+  states it; the time aligner takes it off the pictures' times (see "Camera lag in aligned takes"). When the lag
+  adopted cannot be told apart from the first or the last one tried, the result says that the true lag may lie
+  beyond the range searched.
+- When a run of both parts solves the intrinsics but not the position, the result keeps the intrinsics and says why
+  the position failed. A run of the position alone fails as a whole.
+- A solve from the page of a camera the launcher bridges records in the intrinsics which stream it was made on:
+  `"stream": {"divisor": 2, "source_size_wh": [2560, 1984]}`, the whole number the bridge divided the picture by
+  and the size it receives. It is written only when the take's picture is that stream's published one, and the
+  solve's log says which way it went (`Stream: ...`). Rectification scales the lens by that declared number (see
+  "The picture the calibration is for"). The command line writes no such stamp.
+
+### When the headset loses its position
+
+A headset reports a pose whether or not it still knows where it is. One that has lost its position goes on
+reporting where it looks, and a position that only follows its turning: about a millimeter for each degree, where
+a tracked head's position moves several times as far, by its own motion and by the jitter of tracking. When the
+headset finds its position again, the position leaps there. The head poses reported meanwhile are wrong, and a
+camera position solved through them is wrong without any sign in the fit.
+
+**Where to stand.** About a meter from the board, with part of the room in the headset's view. In the tools' words,
+*close up, with the board filling its view, the headset loses its position*.
+
+**How a loss is told.** By one figure: how many millimeters the head's position moved for each degree the head
+turned, the length of the position's path over the length of the turning's path, each summed from pose to pose
+over the head poses as they were recorded.
+
+- The figure is taken over windows of two seconds (`TRACK_WINDOW_S`), a quarter of a second apart.
+- A window says something only when the head turned at least 4 degrees in it (`TRACK_MIN_TURN_DEG`). A head that
+  holds still shows neither a tracked nor a lost position.
+- In such a window a figure under 2 mm per degree (`TRACK_FROZEN_M_PER_DEG`) is a lost position. A position that
+  stands still while the head turns is the same rule reading 0.
+- A step from one pose to the next that takes longer than a quarter of a second is a hole in the track and counts
+  for neither path.
+- A leap is told apart: the position steps `HEAD_JUMP_M` (1 cm) or more within a few hundredths of a second, by
+  several times what the head moved just before and just after. A leap is left out of both paths.
+
+**What a loss costs.**
+
+- The poses of the lost span itself, and of a moment after it, are not used. The span is taken a step wide at
+  each end, which errs towards leaving sound frames out.
+- What lies before and after a lost span is one stretch of tracking, solved from together, unless the position
+  leapt.
+- A leap made while the position was lost, or as it was found again, begins another stretch: the headset found
+  itself in a frame of reference nothing ties to the one before.
+- A leap in tracked motion moves the frame by the leap, so a position that leaps away and back joins its first
+  stretch again.
+- Where the take is split, the position is solved from the stretch that holds the most camera frames, and from
+  nothing outside it. The stretch is chosen before any view is looked for.
+- In a run of both parts the lens is still solved from every frame.
+
+Behind that reading, the views that disagree about where the board stands are still dropped (see "What the solve
+does"), which is what catches a single stray pose.
+
+**While recording.** The backend hands the live guide every head pose that arrived since its last look, not only
+the pose that came with the picture, so the guide tells a loss by the solve's own rule.
+
+- The first hint, while the position is lost: *The headset has lost its position: look around the room until it
+  finds it again, then go on from about a meter back from the board, with part of the room in view.*
+- The figure against its limit: the guide's status carries the figure of the last two seconds
+  (`head.health.mm_per_degree`) and the limit it is held to (`lost_below_mm_per_degree`).
+- The seconds of sound tracking. "Ready" needs enough seconds of sound tracking with a whole view of the board in
+  the picture (`sound_seconds` against `sound_seconds_wanted`: one and a half times the time the views of the
+  position's excellent grade take to count). A loss that split nothing takes out its own seconds only; where the
+  take is split, only the longest stretch counts, and the head-motion figures are measured over that stretch.
+  While those seconds are short, and either a loss happened or the views are already in, the guide says *Keep
+  going with the board in view: N of the M seconds of sound head tracking needed are in.* After a loss one of
+  these follows:
+  - *The headset's position is lost now: what is recorded meanwhile does not count.*
+  - *The headset's position was last lost N s ago: what was recorded meanwhile does not count.*
+  - *The headset's position was last lost N s ago and was found again somewhere else, so only the longest stretch
+    of tracking counts.*
+
+**In the solve's log**, after *Head tracking covers N of the frames.*:
+
+- Always, when the position is solved: *While the head turned, its position moved X mm for each degree at the
+  least and Y mm at the median: under 2 mm the position counts as lost.* When the take holds too little turning
+  to say: *No two seconds of the take hold enough turning to say how the head's position followed it.*
+- After a loss that did not split the take: *Head tracking lost its position during the take, first N s in, for
+  L s in all: what was recorded meanwhile is left out, and the camera's position is solved from the other M s and
+  K of the frames.*
+- After a loss that did: *Head tracking lost its position during the take, first N s in, and found it again
+  somewhere else: the camera's position is solved from the longest stretch of sound tracking, M s and K of the
+  frames.*
+
+**In the result.** A position solved after a loss is graded like any other: what was solved from sound tracking
+is judged on its own numbers. The advice gains one of:
+
+- *Head tracking lost its position during the take, first N s in, for L s in all: what was recorded meanwhile was
+  left out, and the camera's position was solved from the other M s. Stand about a meter from the board with part
+  of the room in the headset's view: close up, with the board filling its view, the headset loses its position.*
+- *Head tracking lost its position during the take, first N s in, and found it again somewhere else: the camera's
+  position was solved from the longest stretch of sound tracking, M s. Stand about a meter from the board with
+  part of the room in the headset's view: close up, with the board filling its view, the headset loses its
+  position.*
+
+**When the position cannot be solved after a loss**, the refusal says that tracking was lost, and views that
+disagree are not put down to a board that moved:
+
+- *Head tracking lost its position during the take, first N s in, and the views from the M s of sound tracking
+  that are left do not agree on where the board stands, so the camera's position was not solved. Record again
+  standing about a meter from the board, with part of the room in the headset's view: close up, with the board
+  filling its view, the headset loses its position. Stop the take when it does.*
+- For any other failure the solve's own sentence is kept inside: *Head tracking lost its position during the take,
+  first N s in, and the camera's position could not be solved from the M s of sound tracking that are left: ...
+  Stand about a meter from the board, with part of the room in the headset's view: close up, with the board
+  filling its view, the headset loses its position. Stop the take when it does.*
+
+Without a loss every sentence is the solve's own, *The board seemed to move* among them.
+
+**In the extrinsics record**, `head_tracking`:
+
+| Key | Meaning |
+| --- | --- |
+| `lost` | How many separate spans of time the position could not be used over: lost spans and leaps. |
+| `first_lost_s` | Seconds into the take at which the first of them begins; null when there is none. |
+| `lost_s` | The seconds those spans come to. |
+| `stretches` | How many stretches the tracking is split into: 1 unless the position leapt. |
+| `tracked_s` | Seconds of the take that have a head pose. |
+| `sound_s` | Seconds of the stretch the position is solved from. |
+| `lowest_mm_per_degree`, `median_mm_per_degree` | The lowest and the median figure of the take's windows of turning, in millimeters per degree; null when no window held enough turning. |
+
+None of this has been tried on a headset: see "Not yet verified on hardware".
+
+### Camera lag in aligned takes
+
+The lag stored in `head_camera_extrinsics.json` is not only the solve's own: the time aligner pairs each picture
+with the tracking of the moment the picture shows, so it takes that lag off the times of every camera of the take
+before it aligns. It reads the copy of the file the take's session carries:
+
+- No file, a file that cannot be read, a file not stamped `"pose_source": "openxr"`, or one that states no usable
+  `camera_latency_s`: nothing is taken off, and the take is aligned on its recorded times.
+- A lag stated without the `tracking_latency_s` it was measured under: the lag is used as stored.
+- Both stated: the lag is moved by the difference between the tracking latency the take was recorded under and
+  the one the lag was measured under, so a station whose `alignment.tracking_latency_s` changed since the headset
+  was calibrated is still aligned right.
+- Both stated, and the take does not say which tracking latency it was recorded under: the take is refused, with
+  nothing written. *The take does not say which tracking latency it was recorded under, so the camera lag stored
+  with the headset calibration cannot be applied to it. Record the take again.*
+
+An aligned episode that had a lag taken off says so in its `camera_lag` attribute (see
+[`recording/README.md`](recording/README.md)); one without the attribute was aligned on its recorded times. The one
+lag is taken off every camera of the take, the wrist cameras included: nothing measures a lag for each camera.
+On a station whose extrinsics file does not state `tracking_latency_s`, calibrate the headset again after changing
+`alignment.tracking_latency_s`.
+
+### Grades
+
+A solve is graded on its fit and on its evidence. Its fit says how well it matches the views it used, and gets
+better, not worse, as those views get fewer or more alike. Its evidence says whether the views pin the answer: how
+many there are, how much they differ, and the uncertainty that follows.
+
+| Part | Number | Excellent | Acceptable | Bad |
+| --- | --- | --- | --- | --- |
+| Intrinsics | Reprojection error | under 0.5 px | under 1.0 px | 1.0 px or more |
+| Intrinsics | Views the solve used | 10 or more; fisheye 15 or more | 6 or more; fisheye 10 or more | fewer |
+| Intrinsics | Share of the picture, in 8 x 6 cells, that the used views' corners reached | 50% or more | 25% or more | less |
+| Intrinsics | Tilt spread: how much the used views differ in tilt, about the axis they differ least about | 0.02 or more | 0.01 or more | less |
+| Intrinsics | Uncertainty of the focal length | under 0.5% | under 1% | 1% or more, or not pinned at all |
+| Intrinsics, fisheye only | Reach: how far from the optical axis the used corners were seen, as a share of the angle of the picture's own furthest corner under the solved model; where those corners lie past the 90 degrees a fisheye model describes, as a share of that | 85% or more | 75% or more | less, or a model whose curve turns short of the picture's corners |
+| Position | Board spread: how far the board, which never moved, appears to wander under the solved pose | under 5 mm | under 10 mm | 10 mm or more |
+| Position | Pose fit: how well the board's poses fit the picture | under 1.0 px | under 2.0 px | 2.0 px or more |
+| Position | Uncertainty of the camera's position, along the direction the head's turning pins least | under 5 mm | under 10 mm | 10 mm or more, or not pinned at all |
+| Position | Views the solve used | 15 or more | 8 or more | fewer |
+| Position | Views dropped for disagreeing about where the board stands | a quarter or fewer | more than a quarter | never bad by itself |
+
+A part's grade is the worst of its numbers, and the overall grade is the worse of the parts. The page words a bad
+grade as *Needs repeating*; the command line prints `bad`. Each number that is not excellent comes with a sentence
+of advice. The limits are constants of `grading.py`, each with what was measured for it.
+
+**What may be installed.** Intrinsics when excellent: a camera matrix shapes everything computed from the
+recordings made with it. One shortfall does not block the install by itself: a fisheye solve whose fit is
+excellent, whose every other number is excellent and whose reach is acceptable is graded *acceptable* and may be
+installed all the same (see the next paragraph). The position when excellent or acceptable. A position solved in
+the same run as intrinsics is right only for that camera matrix, so the two go in together or the position not at
+all: installing the position installs those intrinsics with it, and when they may not be installed the position is
+refused too, whatever its own grade. A position solved alone was solved against the installed intrinsics and is
+installed alone. A part that was not solved is not installed, and the result says why a part may not be.
+
+**How far out the lens was seen.** With the intrinsics, the result carries one line: *Corners seen out to N degrees
+from the axis; the picture's corners lie at M degrees.* The lens model is measured out to N and is a guess from
+there to M. The line ends otherwise in two cases:
+
+- *...; the lens model does not reach the picture's corners.* The solved model's curve turns over short of the
+  picture's corners.
+- *...; the picture's corners lie beyond the 90 degrees this lens model reaches.* Under the fisheye model, the
+  picture's corners look 90 degrees or more off the axis, which no fisheye model describes: a very wide lens, or
+  a narrower one whose axis is well off the picture's middle. No solve can reach such corners, so the reach is
+  judged against those 90 degrees.
+
+*Field of view: not assessed.* is shown only when the run solved no intrinsics.
+
+- Under the pinhole model none of this costs a grade: what the grade holds a pinhole solve to is the share of the
+  picture its corners reached. A model that does not reach the picture's corners is said in the advice, with both
+  of its possible causes: *The lens model does not reach the picture's corners: past N degrees from the axis it
+  folds the picture back over itself. If the board was not taken into each of them, record again taking it there.
+  If it was, this lens is too wide for the pinhole model: solve it under the fisheye model.*
+- Under the fisheye model the reach is graded, by the row above. An acceptable reach beside an otherwise excellent
+  solve is installable, and its advice says what the solve is good for: *Corners were seen out to 65 degrees from
+  the axis and the picture's corners lie at 81 (excellent is at least 85% of the way). These intrinsics can be
+  installed: the lens model is trustworthy out to the 65 degrees that were seen and a guess beyond, and the
+  Rectification tool warns when a corrected picture looks further out than that.* (with the solve's own angles).
+  A reach graded bad, and a fisheye model whose curve turns short of the picture's corners, are refused: record
+  again taking the board into every corner of the picture. A fisheye refusal states the rule with its exception:
+  *Intrinsics are installed only when excellent, or acceptable in nothing but how far out the corners were seen,
+  and this solve is ...*
+
+### What to do about the feedback
+
+| The result says | Do this |
+| --- | --- |
+| *Intrinsics error is ... px* | Record again more slowly so the board stays sharp, tilting the camera between views and changing its distance to the board. For a wide-angle lens, check that the fisheye model was chosen. |
+| *The intrinsics rest on only N views of the board* | Record for longer, keeping the board in view. |
+| *The board's corners reached only N% of the picture* | Record again pointing the camera so that the board passes through every part of the picture. |
+| *The views of the board hardly differ in tilt* | Record again tilting the camera up, down and to each side between views. Views that are alike fit almost any focal length. Come close to the board as well: in simulation a well-tilted board held one to two meters away at times read under the limit. |
+| *The focal length is pinned only to N%*, *is not pinned by the views* | Record again from nearer and further, tilting the camera between views. |
+| *Corners were seen out to N degrees from the axis and the picture's corners lie at M ...: beyond what was seen the lens model is a guess.* (or *... and this lens model reaches 90, short of the picture's corners ...*) | Record again taking the board into every corner of the picture, partly out of frame if need be. |
+| *Corners were seen out to N degrees ... These intrinsics can be installed: ...* | Nothing has to be done. A corrected picture that looks further out than N degrees draws a warning from the Rectification tool; record again with the board further out to be rid of it. |
+| *The lens model does not reach the picture's corners: the board was not seen far enough out to say how the lens bends there.* (fisheye model) | Record again taking the board into every corner of the picture. Nothing is installed until then. |
+| *The lens model does not reach the picture's corners: past N degrees from the axis it folds the picture back over itself.* (pinhole model) | When the board was not taken into each corner, record again taking it there. When it was, the lens is too wide for the pinhole model: solve the take under the fisheye model. |
+| *The intrinsics could not be solved from these views.* | Record again, viewing the board from different angles. |
+| *The camera's position was solved with this run's intrinsics, which are not good enough to install* | Record again for better intrinsics (the rows above), or solve the position alone against the intrinsics that are installed. |
+| *The board wanders ... mm under the solved camera pose* | Record again with the board perfectly still, moving your head slowly. |
+| *The board's poses fit the picture to ... px* | Fix the board to something rigid and move your head more slowly, so the frames stay sharp. |
+| *The camera's position is pinned only to about N mm*, *is not pinned along one direction* | The sentence says how far your head turned about its two main axes. Record again, nodding and tilting your head as well as turning it, or turning it further in every direction, whichever it names. |
+| *The position rests on only N views of the board* | Record again keeping the board in view for the whole take. |
+| *N of M views of the board disagreed with the rest about where it stands and were left out* | Check that the board stood still and the headset stayed tracked throughout. |
+| *Head tracking lost its position during the take, first N s in, ...: ... the camera's position was solved from ...* | Nothing has to be done when the grade allows the install: what was recorded while the position was lost was left out. To be rid of it, record again standing about a meter from the board, with part of the room in the headset's view. |
+| *Head tracking lost its position during the take, first N s in, and ...* (the position was not solved) | Record again standing about a meter from the board, with part of the room in the headset's view, and stop the take when the guide says the headset has lost its position. When the sentence carries one of the solve's own refusals, the row for that refusal applies as well. |
+| *The camera lag found, N ms, lies at or next to the end of the range searched* | Solve the take again from the command line with a wider `--latency-search-ms`. |
+| *The board was not found in any frame* | Check the squares and the dictionary entered match the print, and that the board is in view, sharp and well lit. When it adds *that has head tracking*, the board was in view only while the headset or a controller was not tracked. |
+| *Only N usable views of the board were found*, *Only N views agreed with each other* | Show the board for longer and from more angles, moving slowly so it stays sharp. |
+| *The take has no head tracking at the camera's frames*, *Only N of M views of the board have a head pose*, *The board was not seen in any frame that has head tracking* | Check the headset and both controllers were on and tracked while the board was in view, and record again. |
+| *The headset hardly moved during the take* | Move and turn your head around the board. If you did, check the headset was tracked. |
+| *The headset hardly turned while the board was in view* | Record again, turning your head in every direction while you look at the board. Moving without turning is not enough. |
+| *The headset turned about one axis only while the board was in view* | Record again, nodding and tilting your head as well as turning it. |
+| *The board seemed to move: only N of M views agree* | Said only of a take in which no loss of the headset's position was found. Fix the board to something rigid. With a board that did stand still, the frames' times may be off by more than the lag search looks: solve the take from the command line with a wider `--latency-search-ms`. |
+| *The installed intrinsics are for a WxH image but this take is WxH* | Solve both parts from this take, not the position alone. |
+
+### Wrist cameras
+
+A wrist camera is solved for intrinsics only: it is not fixed to anything tracked, so it has no position to solve.
+Record the same way, sweeping the board over the whole picture. Because no position is solved, the board may be
+moved instead of the camera, as long as it stays flat and the picture stays sharp. The solve does not use the
+tracking, but the take is kept only if it holds some: keep the headset and both controllers tracked.
+
+### A camera whose video is being corrected
+
+A lens is calibrated from the picture as the camera delivers it. Solved from video the capture stack has already
+corrected, a lens model would describe a lens that barely bends light, so:
+
+- **In a run that corrects the camera's video**, Set up says so, holds the choices that solve the lens and leaves
+  the head camera's position: *This camera's video is being corrected in this run, so its lens cannot be calibrated
+  from it. To calibrate the lens, switch its correction off in the Rectification tool, or start the launcher with
+  --no-rectify, and start the capture stack again.* The backend refuses such a take and such a solve, whichever
+  take is named: *this camera's video is being corrected; start the capture stack without rectification to
+  calibrate its lens*.
+- **In a run whose launcher report cannot be read**, whether a camera's video is being corrected is not known, and
+  the tool takes it neither for corrected nor for uncorrected. Set up leads with the backend's note (*The launcher's
+  report of this run's camera streams could not be read, so what this run applies to each camera is unknown and no
+  take is recorded. Start the capture stack again.*) and holds the choices that solve the lens: *This camera's lens
+  cannot be calibrated while it is not known whether its video is being corrected.* The backend refuses a lens
+  take and a lens solve, whichever take is named: *whether this camera's video is being corrected is not known,
+  because the launcher's report of the camera streams could not be read; start the capture stack again to
+  calibrate its lens*. No take of any kind is recorded in such a run (see "What the launcher does at start").
+- **A take recorded corrected** is refused for a lens solve in any run: *this take's video was recorded already
+  corrected, so the lens cannot be calibrated from it; record a take with the capture stack started without
+  rectification*. A take whose `rectification.json` cannot be read is refused for every solve, since whether its
+  video was corrected is then unknown; so is a take whose session holds a lens file under a lens name and no
+  `rectification.json` (*rectification.json of this take is missing though its session holds the lens file of a
+  corrected run, so whether its video was recorded corrected is unknown*).
+- **The position alone** can be solved in such a run and from such a take. It is solved against the camera as the
+  take saw it: the corrected pinhole camera its session's `rectification.json` describes, with no distortion and
+  the corrected picture's size. The lens file takes no part in that solve. A record that states another picture
+  size than the take's video is refused: *this take's rectification.json says its corrected picture is WxH, and
+  its video is WxH: the record is not of this video*.
+
+The command line's `camera` treats a take recorded corrected the same way, with the same sentences.
+
+"Start the capture stack without rectification" means the launcher's `--no-rectify`, or switching the camera's
+correction off in the Rectification tool before the next start.
+
+## Controller–glove offset
+
+The controllers are tracked in the room and the gloves give the fingers relative to the wrist. This tool finds, for
+each hand, the fixed transform from the controller to the glove's wrist, by matching the glove's fingertips, drawn
+through the head camera's calibration, to where the fingertips really are in the head camera's picture.
+
+It needs the head camera's intrinsics and extrinsics installed; without them it says to calibrate the headset first
+and offers nothing else. It refuses them too when they were solved for another camera than the one that fills the
+head role now, and it refuses a position file that is not stamped with the tracking it was made with (see "The
+calibration directory"): *calibrate the headset first: head_camera_extrinsics.json was made with another tracking
+source or another tool: calibrate again*. When it pairs each frame with the tracking, it takes off the camera lag
+stored in those extrinsics (none, when the file states none). So calibrate the headset and install the result
+before fitting the glove offsets. The headset, both controllers and both gloves must be on and tracked. Strap the
+controllers on the way they are worn for recording: the offset holds for that mounting only.
+
+The hands are projected through the camera as the take saw it. For a take recorded corrected that is the corrected
+pinhole camera its session's `rectification.json` describes, and the labelling step says so: *This take was
+recorded corrected, so the hands are projected with the corrected picture's camera.* Otherwise it is the installed
+lens: *The hands are projected with the head camera as calibrated, with the ... lens model.* While a run corrects
+the head camera's video, the live guide projects through the corrected camera as well.
+
+The stored lag was measured against the tracking times of the headset take, and the recorder moves tracking times
+earlier by the station's `alignment.tracking_latency_s`. The headset solve writes the latency its take was recorded
+under into the extrinsics file (`tracking_latency_s`) whenever the take states it. A file that has it has the lag
+moved by what that latency has changed by in the take being labelled, and a take that does not say its own latency
+is then refused. A file without it (placed by hand, or solved from a take that does not say) has its lag used as
+stored: after changing `alignment.tracking_latency_s` on such a station, calibrate the headset again before fitting
+the glove offsets. The time aligner applies the same rule to the takes it aligns (see "Camera lag in aligned
+takes").
+
+1. **Record.** 30 to 60 seconds with both gloved hands where the head camera sees them, slowly through varied poses
+   (open hands, fists, pinches, palms up and palms down), near the headset and far from it. The guide counts a hand
+   at most every half second, while its controller is tracked, its glove sends finger joints and the controller is
+   inside the picture. It counts neither hand in a moment the take stores no rows for, and says so (*Neither hand
+   is counted meanwhile: only a moment the take holds the headset, both controllers and both gloves for can be
+   labelled.*): the recorder writes a tracking row only while the headset and both controllers are tracked, and a
+   glove row only while both gloves' wrists are. The take is ready when each hand has been counted 40 times. The
+   hints name what is missing: the headset or a controller not tracked, a glove not sending joints, the hands out
+   of view.
+2. **Label.** The tool samples 40 frames spread over those that show a gloved hand; a take with fewer than 20 such
+   frames is refused. The installed intrinsics are scaled to the take's picture when it is the calibrated picture
+   at another size; a picture of another shape is refused, since no scaling describes a crop or a stretch. Each
+   frame shows the picture as recorded, the skeleton of each hand where the current offsets put it, the fingertip
+   letters T I M R L (thumb, index, middle, ring, little), the calibrated wrist axes and the raw controller axes.
+   The axes can be switched off.
+
+   Before any click, a band across the top of the labelling surface shows what the session warns of
+   (`warnings`), then what to check first: *Before the first click, go through a few frames with the axes shown
+   and check that the faint controller axes sit on the real controllers and move with them. If they do not, the
+   head camera's position on the headset is off: repeat the headset calibration first, because offsets fitted here
+   would only hide it.*
+
+   A click is matched to a fingertip by that fingertip's place in the glove's skeleton, so the session checks that
+   the recorded skeleton runs as a hand does: each finger's joints successively further from the wrist. A hand
+   whose joints do not, in most of the sampled frames where they can be judged, is named in the warnings: *The
+   left glove's skeleton is not in the expected joint order: in most frames its fingers' joints do not lie
+   successively further from the wrist. Do not click on it: offsets fitted to this skeleton would be wrong.* The
+   check is by take, not by frame, because a fist breaks the order in a sound skeleton.
+   - Click a fingertip letter to select it, then click where that fingertip really is.
+   - A click for the same frame, hand and finger replaces the earlier one. Undo removes the last click on the frame.
+     Escape lets go of a selected fingertip; it does not close the tool.
+   - Previous and Next, or the left and right arrow keys, change frame.
+   - Spread the clicks over several frames, both hands and several fingers.
+3. **Fit.** Fit is offered once a hand has three clicks. Each hand with at least three usable clicks is fitted; a
+   hand with fewer keeps the offsets it had.
+   - Three clicks are the least that can fix a hand's six unknowns, and clicks on one frame, however many, can be
+     matched exactly by an offset that is wrong everywhere else. So an install needs at least 8 clicks over 3
+     frames for each hand it fitted; until then Install is held with the backend's reason beside it (*Label both
+     hands in more frames before installing: at least 8 clicks over 3 frames*).
+   - Each fitted hand's row reads *RMS N px over N clicks on N frames*, the clicks and the frames as the backend
+     counted them, and under it the offset the fit left: *Offset from the controller: turned x N°, y N°, z N°;
+     shifted x N mm, y N mm, z N mm.*, so an offset no strap would leave is seen before it is installed. The RMS is
+     the root-mean-square distance, in pixels, between each clicked fingertip and where the fitted offset draws it.
+     No limit is enforced on it, though the page flags a fit above 20 px (*Does not match the clicks well: check
+     for a click on the wrong fingertip, and that the controller axes follow the controllers. If they do not,
+     repeat the headset calibration.*): after a fit the skeletons are drawn again, so page through the frames and
+     check that the fingertips sit on the fingers.
+   - A station with no offsets installed starts from zero: *No offsets are installed on this station, so the fit
+     starts from zero.* So does one whose installed offsets are not stamped with the tracking they were made with,
+     and the band of warnings says so: *wrist_calibration_offsets.json was made with another tracking source or
+     another tool: calibrate again. The fit starts from zero, and installing replaces that file.* Installed
+     offsets that cannot be read are not started from either: *The offsets installed on this station could not be
+     started from, so the fit starts from zero.* Otherwise *The fit starts from the offsets installed on this
+     station.* A controller can be strapped on any way round, so a hand
+     at zero is searched for from every axis-aligned orientation, which takes longer, at each fit until one over
+     clicks that pin it down (8 clicks over 3 frames) has settled it. A hand with installed offsets is fitted from
+     them, and searched for once when its clicks pin it down. After that a hand is searched for again only when its
+     offset leaves such clicks further off than 1% of the picture's longer side.
+   - Clicks an earlier fit already used and new ones share the weight equally, and a click far off (beyond about
+     50 px) counts for less than its distance. Replace a wrong click all the same.
+   - A fitted wrist lies within `TRANSLATION_BOUND_M` (20 cm) of the controller's origin along each of its axes. A
+     fit that stopped on that limit is not the offset the clicks ask for and cannot be installed: strap the
+     controller nearer the wrist and record again.
+   - Reset returns to the starting offsets and clears every click and fit.
+4. **Install.** Allowed once both hands have a fit, or when the fit started from installed offsets (one hand may
+   then be fitted again alone), and once each fitted hand rests on enough clicks and frames; the tool says what is
+   missing. It writes `wrist_calibration_offsets.json`, archives it and stamps the ledger under `wrist`, and ends
+   the open recording batch as the headset install does. When the file went in and the ledger could not be
+   written, the offsets are installed and the batch is ended all the same. The tool then shows *✓
+   wrist_calibration_offsets.json was installed.* beside the backend's sentence, *wrist_calibration_offsets.json is
+   installed, but the calibration log was not updated*, with what became of the batch, and the warning stays until
+   an install that is logged.
+
+A labelling session stands for what it was prepared from. When the head camera's calibration, the installed offsets
+it started from, the take or the calibration directory has changed since, the tool refuses to fit or install, says
+which (*The headset calibration changed since this session was prepared. Prepare the frames again.*) and offers
+*Prepare the frames again*. A tool that is closed and opened again finds the session it left; when that session is
+over, its first step says so and offers *Prepare the frames again* in place of *Continue labelling*. When another
+browser has prepared a newer session, the older page is told its session was replaced and offers to open the newer
+one; nothing placed in the older one is fitted or installed.
+
+## Rectification
+
+Rectifying a picture resamples it into the picture an ideal pinhole camera would have taken from the same place:
+straight lines come out straight, and a camera matrix with no distortion describes the result. The Rectification
+tool chooses that corrected picture for each camera role and saves the choice. Nothing in the backend or the page
+corrects video: when the capture stack starts, the launcher plans each saved choice for the picture the camera
+bridge receives, writes it as a remap table and starts the bridge with it, and the bridge's GPU step applies the
+table to every frame before the video is published. Where the choice states an oversample, the table makes a
+picture that many times the size and the bridge's own downscale shrinks it to the size chosen. What is published is
+what is shown and recorded.
+
+The order of work on a station whose camera's picture is to be corrected:
+
+1. Start the capture stack with that camera's video as received: with nothing saved for it yet, or with the
+   launcher's `--no-rectify`.
+2. Calibrate the camera's lens with Headset calibration and install the result.
+3. In the Rectification tool, switch the camera's correction on, choose the corrected picture, preview it (the
+   calibration take just kept serves as the picture) and save.
+4. Start the capture stack again. The video is corrected from then on, and the tools that look through the
+   camera (a position-only solve, the glove tool) use the corrected camera.
+
+Calibrating that lens again later needs a run started as in step 1.
+
+### The tool
+
+The tool opens with *This tool chooses how each camera's picture is corrected. The correction is applied by the
+camera bridge when the capture stack starts; recordings then hold the corrected picture and say so.* Each camera
+role has a card. This tool needs the control token only; no operator name is recorded with a saved choice.
+
+**Notes on the station.** Above the cards the tool shows what holds for the station's rectification as a whole,
+in the backend's words:
+
+- *The saved rectification choices are not used: plan.json is not valid JSON. Saving from this tool replaces the
+  file with what its controls show.* The plan file is there and cannot be understood (the middle is the reader's
+  reason). The launcher refuses to start on such a file. Nothing is listed as saved, and Save is offered with
+  nothing changed (*The saved plan file cannot be used: Save replaces it with what the controls show.*), so one
+  press writes the file again.
+- *This run was started with rectification switched off: saved corrections are not applied until the capture
+  stack is started without that option.* The launcher was given `--no-rectify`.
+- *This tool cannot tell what this run applies: the backend was given no report of the camera streams, as when it
+  is not started by the launcher.* The cards then say nothing of what this run corrects.
+- *The launcher's report of this run's camera streams could not be read, so what this run applies to each camera
+  is unknown and no take is recorded. Start the capture stack again.* The launcher named its report
+  (`EGOCAP_STREAMS_STATE`) and the backend could not use the file. Unknown is never taken for "nothing is
+  corrected": recording is held for the whole run, on the recording page too (*the launcher's report of the camera
+  streams could not be read, so a take could not say whether its video is corrected; start the capture stack
+  again*), no lens is calibrated, and a preview uses no live picture, since that picture may be the corrected one.
+  Of the notes above, only the one about the plan file is given beside it.
+- *The launcher takes camera 'head' for the head camera and applies that role's correction to it, and the station's
+  roles give the head camera to camera 'cam0'. The rectification tool shows the launcher's camera for the role.*
+  (with the station's own names, or *to no camera.*) The launcher's report decides which camera a bridged role is:
+  the listing, the preview and the save work on that camera, and the role's lens file is held against it.
+
+**What a card says.**
+
+- The calibration the correction rests on: *Rests on head_camera_intrinsics.json: Fisheye lens model, error 0.13
+  px, calibrated ...*, or *Not calibrated yet: ... is not installed. Calibrate this camera's lens with Headset
+  calibration first.*
+- The stream, when the launcher bridges the camera: *The camera bridge receives 2560 × 1984 px and publishes 1280 ×
+  992 px, the picture divided by 2.* For a corrected stream with an oversample it names both sizes: *The camera
+  bridge receives 2560 × 1984 px and publishes 640 × 480 px, corrected at 1920 × 1440 px and shrunk by 3.*
+- What this run does, when the launcher's report was read: *Not corrected in this run: its picture is shown and
+  recorded as it is received.*, or *Corrected in this run to 1920 × 1440 px (balance 0, field-of-view scale 1):
+  113.1° across, 97.3° down, 0% of the picture without a source pixel.* The parenthesis names the oversample when
+  it is above 1 (*balance 0, field-of-view scale 1, oversample 3*), and, for a run started from a stated view, the
+  matrix in place of balance and scale: *(stated camera matrix: fx N, fy N, cx N, cy N)*.
+- For a camera the launcher does not bridge: *The camera bridge does not carry this camera in this run, so a saved
+  correction is not applied to it.* It is said before anything is saved, so that the switch is not taken for one
+  that does something in this run.
+- Whether what this run applies is still what is saved and installed (see "Saving, and what "restart needed"
+  looks like").
+- *This calibration cannot be corrected with:* and every reason, when the installed calibration fails a gate (see
+  "Why a calibration or a choice is refused"), was solved for another camera than the one in the role, or is not
+  for the picture the bridge receives by the divisor it declares. Such a card keeps only the switch, so that a
+  correction saved for it can be switched off: *A correction is switched on for this camera, but its calibration
+  cannot be used: the capture stack will not start with it. Switch it off, or calibrate the lens again.* (for a
+  camera the launcher does not bridge, without the clause about the start).
+- *The planner warns of the correction saved for this camera:* and the planner's warnings for the choice that is
+  saved and switched on (see "What a plan reports"). They are there without a preview, and after the capture
+  stack has applied the choice.
+- *The planner refuses the correction saved for this camera: ... The capture stack will not start with it. Change
+  it and save, or switch it off.* when the choice that is saved and switched on cannot be planned from a
+  calibration that is sound (the listing's `plan_problem`; the middle is the planner's sentence, and the sentence
+  about the start is left out for a camera the launcher does not bridge). Every control of the card stays, since
+  changing the choice is the cure.
+
+**The controls.**
+
+| Control | Meaning |
+| --- | --- |
+| *Correct this camera's picture* | On or off. A role that is switched off is saved with its other values all the same (`"enabled": false`), so that they are there the day it is switched on. |
+| *Output width (px)*, *Output height (px)* | The size of the corrected picture, which becomes the size published and recorded. Both even, and no larger than `MAX_OUTPUT_SIDE_PX`. A card with nothing saved starts at the size the launcher publishes the camera at, when it reported one. |
+| *Balance* | A slider from *0: only pixels the camera supplies* to *1: the whole field of view*. At 0 the corrected view just stays inside the border of the camera's picture; towards 1 it widens to hold more of what the lens sees, and the corrected picture gets regions no source pixel fills. |
+| *Field-of-view scale* | *A field-of-view scale above 1 widens the corrected view, and one below 1 narrows it.* It acts on the view the balance chose. |
+| *Oversample* | A whole number of at least 1 (see "Oversample"): *With an oversample above 1 the correction is made that many times larger each way, and the camera bridge shrinks it to the output size: fine texture then does not shimmer where the corrected picture is much smaller than the camera's. The output size stays the size that is published and recorded.* The page holds Preview and Save for a value that is not one (*The oversample must be a whole number of at least 1.*); the upper bound is the planner's, whose refusal is shown. |
+| *View* | *Fitted from the balance and the field-of-view scale*, or *Stated camera matrix* (see "The stated view"). The second opens the fields *fx (px)*, *fy (px)*, *cx (px)* and *cy (px)*, empty: *The corrected camera's focal lengths and principal point, in pixels of the output size above. The matrix has no skew and its last row is 0 0 1. Paste four numbers (fx fy cx cy) or a whole 3 × 3 matrix into any of the fields. The balance and the field-of-view scale do not apply to a stated matrix.* The balance and the scale are held meanwhile, and Preview and Save wait for the four numbers (*The stated camera matrix needs fx, fy, cx and cy as numbers, with fx and fy above 0.*). A pasted matrix that is no pinhole camera's fills nothing: *Not pasted: that matrix has a skew, or a last row other than 0 0 1, which a stated view cannot have.* A saved plan that states a matrix opens in these fields. |
+| *Allow borders* | *Off, a plan that would leave part of the corrected picture without a source pixel is refused. On, that part stays empty.* Empty means black, in the published and recorded video too. The bridge's step fills a chroma sample only when one of the two luma entries it is derived from has no source pixel; where both have one, a position past the source's chroma plane is clamped into it, so a view that reaches the source's border keeps its colour there (the **Chroma** rule of [`GPU_PROCESSING.md`](../camera_livekit_bridge/GPU_PROCESSING.md)). |
+
+**Preview.** *Preview* plans the card's values as the launcher will and shows:
+
+- *As received, with the area kept outlined*: the picture as the camera delivers it, with the outline of the area
+  the corrected picture is taken from, and *Corrected*: that picture as it would be published, made by one
+  bilinear pass through the plan's maps and, above an oversample of 1, a box filter by the oversample, which are
+  the rules of the GPU step and of the bridge's downscale. The backend computes the preview with OpenCV; the bridge
+  takes no part in it. Each picture is shown with its size.
+- Where the picture came from: *The picture is from the live camera.* or *The picture is a frame of the newest
+  recorded take that holds this camera's picture uncorrected: the backend has no live picture of it.* The backend
+  holds a live picture only of cameras CaptureServer delivers to it directly, and never previews on the live
+  picture of a camera whose video this run corrects. Otherwise it uses the middle frame of the newest kept take
+  that holds the camera's video as received at the size the calibration was solved at, so a preview of a camera the
+  bridge publishes needs a take recorded while its video was not corrected; the calibration take serves. A take
+  of another size is passed over. Without either the card says *No picture to
+  preview with: there is no live picture of this camera as it is received, and no recorded take that holds its
+  picture uncorrected. Record a take with the capture stack started without rectification.*
+- The planner's figures: *Without a source pixel* (the share of the corrected picture), *Field of view* (across and
+  down), *Source pixels per output pixel* (at the centre and at the worst place, for the one pass through the
+  maps) and *Principal point*. Above an oversample of 1 a row *Corrected at* gives the size the table makes: *1920 ×
+  1440 px, then shrunk by 3 to the output size*, while the corrected picture keeps the published size under it.
+- The planner's warnings, in its own words (see "What a plan reports").
+- *The planner suggests an oversample of 3 for this view.* with the button *Set the oversample to 3*, when the
+  plan's `suggested_oversample` is above the oversample that was previewed.
+
+A choice the planner refuses is shown as its one sentence and the earlier pictures are cleared. The picture must
+be of the size the calibration was solved at; a calibration stamped with a divisor has it enlarged by that divisor
+to stand for the bridge's picture, so the figures are those of the plan the launcher will build. When the controls
+are moved after a preview, the pictures stay with the note *These pictures are of other values than the controls
+hold now. Preview again to see what the controls give.*
+
+**Saving, and what "restart needed" looks like.** *Save* sends every role's choice in one request. The backend
+plans each choice that is switched on before it writes anything, because a choice that cannot be planned would
+stop the next start; a refusal names the camera (*Not saved — Ego (head): ...*) and nothing is written. Closing
+over unsaved choices asks *Discard unsaved changes?*
+
+Saving changes no picture of the run in progress: the bridge reads its table once, when it starts. A saved choice
+waits for the next start of the capture stack only where that start would apply it, and the page names the
+cameras it holds for:
+
+- beside Save: *✓ Saved. What is saved for Ego (head) takes effect when the capture stack is next started.*; for a
+  camera the launcher does not bridge, *✓ Saved. The camera bridge does not carry Left wrist in this run, so what
+  is saved for it is not applied.*; with nothing waiting, *✓ Saved. It is what this run applies.*; and *✓ Saved.*
+  alone when the backend has no report of the streams;
+- at the top of the tool: *Saved, not applied yet: what is saved for Ego (head) takes effect when the capture
+  stack is next started. Until then each camera's picture is as this run corrects it.*;
+- on the card: *A correction is saved for this camera and not applied in this run.*, *What is saved for this camera
+  is not what this run applies.* or *The calibration installed now is not the one this run's correction was built
+  from.*, each followed, where the camera waits, by when that changes (*It takes effect when the capture stack is
+  next started.*, *What is saved takes effect when the capture stack is next started.*, *The installed one is used
+  when the capture stack is next started.*). A card with nothing waiting reads *This is what is saved, built from
+  the calibration installed now.*;
+- in Headset calibration's Set up, for a camera that is being corrected and has a change waiting: *A rectification
+  change is saved already: it takes effect when the capture stack is next started.*
+
+The backend's word for this is `restart_needed`, for each camera and for the station: whether starting the
+capture stack again would change what is applied. It is true for a bridged camera whose saved choice differs from
+what this run applies: switched on and not applied (as in a run started with `--no-rectify`), or applied and no
+longer the saved choice built from the calibration installed now; the oversample is part of the choice compared.
+It is false for a camera the launcher does not bridge, when the backend has no report of the streams or could not
+read it, and for a switched-on choice whose calibration is missing or cannot be corrected with: the launcher
+refuses to start on that one, so no start applies it. The same holds for a saved, switched-on choice the planner
+refuses for a calibration that is sound: the listing carries the planner's sentence as the camera's
+`plan_problem`, and the camera's controls stay, since changing the choice is the cure.
+
+### How the corrected view is chosen
+
+The geometry of the corrected picture is stated, never searched for: an output size, a balance, a field-of-view
+scale and whether borders are allowed, or the output camera matrix itself, and an oversample. Nothing is tried at
+another setting when the one asked for cannot be planned: the plan is refused with the reason, and no video is
+corrected in some other way.
+
+The corrected picture is that of an ideal pinhole camera at the lens's place, looking along the lens's own axis,
+with no distortion. Its camera matrix comes about step by step:
+
+1. **Where the view is centred** follows OpenCV's rule for the lens model. For a pinhole lens OpenCV is asked
+   (`cv2.getOptimalNewCameraMatrix`, at the balance). For a fisheye lens the rule of
+   `cv2.fisheye.estimateNewCameraMatrixForUndistortRectify`, the mean direction of the picture's edge midpoints,
+   is applied by the planner with the library's own inverse of the lens model: that function takes the midpoints
+   at whole pixels, and its inverse answers with numbers that mean nothing for a midpoint next to the angle where
+   the model turns over.
+2. **How far it is zoomed** is fitted by the planner. OpenCV's own focal lengths are not taken: it fits them to a
+   few points of the border and each direction apart, which at balance 0 leaves slivers without a source pixel and
+   stretches the picture. The planner uses one zoom factor on the lens's own focal lengths, fitted to the border of
+   the source picture. At balance 0 the view just stays inside every border pixel, so that at a field-of-view
+   scale of 1 no corrected pixel is without a source pixel. At balance 1 it just holds the whole border; of a
+   fisheye it holds the midpoints of the four edges, because no pinhole picture holds a fisheye's corners. In
+   between the zoom runs linearly from the one to the other, and the field-of-view scale divides it.
+3. **The output size** is reached by one rule, "cover": the view, fitted for a picture of the source's size, is
+   scaled by the larger of output width over source width and output height over source height, and centred on
+   the output. The output is filled and pixels stay square; what does not fit an output of another shape is cut
+   equally from both sides.
+
+**The stated view.** A matrix stated in place of balance and scale (the tool's *Stated camera matrix*, `K` in the
+plan entry, `--matrix FX FY CX CY` on the command line) is used exactly as given: it is the camera matrix of the
+published picture, whatever the oversample. It has to be an ideal pinhole camera's: *the output camera matrix must
+be 3x3 with positive focal lengths, no skew and a last row of 0 0 1*. No view is fitted and the centring is not judged; a stated view that
+folds, looks past what the lens model holds to, or leaves pixels without a source is refused like any other.
+
+#### Oversample
+
+The correction samples each pixel of its picture once, between four source pixels. Where the corrected picture is
+much smaller than the camera's, one such pass steps over source pixels, and fine texture shimmers in the video.
+An oversample of `n` cures it with the bridge's own means: the plan's maps, and the table file, make a picture `n`
+times the output size a side, and the bridge's box downscale, which runs after its steps, averages each `n` by `n`
+block down to the output size.
+
+- The output size, the stated matrix, the field of view and the recorded camera matrix are those of the published
+  picture, the same at every oversample. The picture the table makes has the camera of the box-filter relation:
+  focal lengths times `n`, principal point `n * c + (n - 1) / 2`.
+- The plan reports `table_size_wh`, the size the table makes, and `suggested_oversample`, the smallest oversample
+  at which the pass stays under `ALIASING_RATIO`, as far as the size allows. The warning about skipped detail names
+  it (see "What a plan reports").
+- It is a whole number from 1 to `MAX_OVERSAMPLE`, the most the bridge's downscale divides by, and the table's
+  picture may be at most `MAX_OUTPUT_SIDE_PX` a side: *the oversample must be a whole number from 1 to 8*, *the
+  output size times the oversample may be at most 4096 pixels a side, and 1024x768 times 5 is more*. A value that
+  is not a whole number is refused, never read as 1.
+- Another oversample is another plan: the plan's id covers the table's camera and size.
+
+#### The picture the calibration is for
+
+A plan corrects one picture size, and the calibration has to be for that picture. The bridge publishes an
+uncorrected stream divided by a whole number, a calibration take records the published stream, and the corrected
+picture is made from the undivided one. The planner accepts exactly these relations between the calibration's
+image size and the source picture:
+
+- **The same size**, with no divisor declared: the camera matrix is used as it is.
+- **The source is the calibration's size times a declared divisor `d`**: the calibration was solved on this
+  picture after the bridge's box downscale by `d`. The focal lengths are multiplied by `d` and the principal point
+  becomes `d * c + (d - 1) / 2`, since a box-filtered pixel's centre sits `(d - 1) / 2` source pixels past `d`
+  times its index.
+
+Anything else is refused (*the calibration was solved at 1280x992, which is not the 2560x1984 picture*): no scale,
+crop or orientation is guessed. The divisor is declared by the intrinsics file's `stream` stamp, which a solve
+from the page writes (see "What the solve does"); the `table` command also takes it as `--calibration-divisor`.
+
+#### What a plan reports
+
+Every plan carries the share of output pixels with no source pixel, the horizontal and vertical field of view, how
+many source pixels one pixel of the pass covers at the centre and at the worst place, the principal point, the
+output camera matrix, the oversample with the size the table makes and the oversample suggested, and how far off
+the lens's axis the corrected picture looks beside how far out the calibration saw the board.
+
+A plan that is sound can still carry warnings. They are said, on the page, by the launcher and by the `table`
+command, and refuse nothing:
+
+- *one pass of the correction covers up to N source pixels a pixel: it skips detail there, so fine texture will
+  shimmer; an oversample of M avoids it* (above `ALIASING_RATIO`). Where no oversample the size takes is enough it
+  ends *...; the largest oversample this size takes, M, leaves N, so a larger output or a narrower view is needed
+  as well*;
+- *the corrected picture looks up to N degrees off the lens's axis, and the calibration saw the board only out to M
+  degrees: beyond that the lens model is a guess, so the picture's rim may be bent; calibrate again taking the
+  board further out, or narrow the view* (when the view looks more than a degree past what the calibration records
+  having seen; a calibration that does not record it is not held to it).
+
+### Why a calibration or a choice is refused
+
+Raw video can always be corrected later, and a wrongly corrected video cannot be undone. So a calibration or a
+choice that would bake an error into video is refused, never adjusted. Each refusal is one sentence, the same on
+the page, from the launcher and on the command line. The limits are constants of `rectify.py`.
+
+| Refused when | The sentence |
+| --- | --- |
+| The file records no solve error. | *the calibration does not record its solve error, so its quality is unknown* |
+| The solve error is `MAX_RECTIFICATION_RMS_PX` or more. | *the solve error is N px, and rectification needs one under ... px* |
+| The file records no ChArUco board: it was made some other way, or edited by hand. | *the calibration does not record a ChArUco board, so how it was made is unknown* |
+| The file does not state its lens model. | *the calibration does not say which lens model it was solved with* |
+| The lens hardly bends light: three quarters of the picture move less than `MIN_LENS_DISPLACEMENT_PX` for every 640 pixels of the picture's longer side from where a lens without distortion would put them. Measured by how far the model moves points, not by the size of its coefficients, so it holds for each lens model; the limit grows with the picture, since the same lens moves a point more pixels in a larger one. | *the lens model moves three quarters of the picture less than N px from where a lens without distortion would put it, and a lens to correct moves it ... px or more at this picture size: the calibration was probably made on video that was already corrected, and a lens that bends this little needs no correcting* |
+| The calibration is not for the source picture (see "The picture the calibration is for"). | *the calibration was solved at ..., which is not the ... picture* |
+| The output size is odd, empty or larger than `MAX_OUTPUT_SIDE_PX` a side. | *the output size must be even in both directions, and 641x481 is not* |
+| The oversample is not a whole number from 1 to `MAX_OVERSAMPLE`, or makes the table's picture larger than `MAX_OUTPUT_SIDE_PX` a side. | *the oversample must be a whole number from 1 to 8*, *the output size times the oversample may be at most 4096 pixels a side, and ... times N is more* |
+| The balance or the scale is out of range. | *the balance must be a number from 0 (only what the camera supplies) to 1 (the camera's whole view)*, *the field-of-view scale must be a number above 0* |
+| The lens model does not reach the border pixels the view is fitted to. | *the lens model cannot be followed to the picture's edge (it turns over first, or the edge is 90 degrees or more off the axis), so no view can be fitted from a balance; state the output camera matrix, or calibrate again taking the board to the picture's edge* (under the pinhole model it goes on *, or solve the lens under the fisheye model*) |
+| The view is centred far off the lens's axis: the principal point lies further than `MAX_PRINCIPAL_POINT_OFFSET` of the output's size from its centre. Not asked of a stated matrix, and said before the symptoms it would cause below. | *the corrected picture would be centred far off the lens's axis (its principal point N% of the picture from the centre, and at most ...% is accepted); raise the balance, or state the output camera matrix* (at balance 1 only *state the output camera matrix*) |
+| A stated matrix looks past the lens's view. | *no part of the corrected picture comes from the camera's picture* |
+| The map folds: the picture would be mirrored somewhere. | *part of the corrected picture would show the scene mirrored: the lens model turns over inside the view; narrow the view, or calibrate again taking the board to the picture's edge* (under the pinhole model, *..., or solve the lens under the fisheye model*) |
+| The view looks further off the lens's axis than the lens model holds to. | *the corrected picture looks up to N degrees off the lens's axis, and the lens model holds only out to M degrees; narrow the view, or calibrate again taking the board to the picture's edge* (under the pinhole model, *..., or solve the lens under the fisheye model*) |
+| Output pixels have no source pixel and borders are not allowed. | *N% of the corrected picture has no source pixel; lower the balance or the field-of-view scale, or allow borders*. The middle names only what the view was made from: *lower the field-of-view scale* at balance 0, *change the output camera matrix* for a stated matrix. |
+
+Every reason a calibration cannot be used is given at once, joined by semicolons, since each needs another fix. A
+share is printed in plain digits, and one too small to show reads *under 0.01%*, never as none. The clause about
+the fisheye model is given for a radial-tangential calibration only: more of the board at the edge extends a
+fisheye model, while a radial-tangential model of a wide lens turns over inside the picture whatever it is shown.
+
+### What the launcher does at start
+
+`tools/start_system.py` starts the camera bridge for the stream of its sender profile (see the root
+[`README.md`](README.md)). With the camera chain running it also:
+
+1. **Gives each bridged stream a camera role.** The profile's stream is the head camera, `ego`, unless
+   `--stream-role STREAM=ROLE` says otherwise (`ego`, `wrist_left`, `wrist_right`; repeatable). A malformed value,
+   an unknown role, a stream that is not bridged, and a stream or a role given twice are startup errors, and so is
+   a stream id in the sender config that holds `=`, which the bridge could not take in a stream's name.
+2. **Reads the plan** `rectification/plan.json` in the calibration directory: `EGOCAP_CALIBRATION_DIR` as the
+   launcher's own environment has it, resolved once. The backend it starts is given that directory by its whole
+   path, so the page saves the plan where the launcher reads it. No file means nothing is corrected.
+3. **Plans each stream whose role is switched on**, before any process is started: it loads the role's intrinsics,
+   refuses them when they were solved for another camera than the stream's, takes the divisor from the file's
+   `stream` stamp (1 without one), plans the saved choice for the size the bridge receives, writes the table as
+   `rectify_<role>.icrmap` into its run directory (the `egocap-start-*` temporary directory that also holds the
+   logs) and reads it back.
+4. **Starts the bridge with the table**: `--stream head=sensing-head:1 --gpu-step head:rectify=<table>`. The
+   stream's own divisor, which the bridge applies after its steps, is the plan's oversample: 1 when the table makes
+   the published picture itself, and `--stream head=sensing-head:3` for an oversample of 3, whose table makes a
+   picture three times the size. An uncorrected stream is started with `--stream head=sensing-head:2` and no
+   step. The stream descriptor CaptureServer offers declares the published size, so that is the size shown and
+   recorded.
+5. **Writes `streams_state.json`** into the run directory, always, and names it to the backend in
+   `EGOCAP_STREAMS_STATE`. For each bridged camera, under the name CaptureServer offers it by: the stream, the
+   role, the size the bridge receives (`source_size_wh`), the bridge's divisor (for a corrected stream the
+   plan's oversample, which divides the table's picture and not the received one), the size published
+   (`published_size_wh`) and `rectification`: null, or the plan's record with the table file's name, hash and
+   length. The top level also says whether the run was started with `--no-rectify` (`no_rectify`). The backend
+   reads the file once at startup. A file it was named and cannot use (missing, damaged, of another version, or
+   one that corrects a camera as no role or two cameras as one role) leaves the run unknown: no take is recorded
+   until the capture stack is started again (see "Notes on the station").
+6. **Says when a pose file was made with other tracking.** For an installed `head_camera_extrinsics.json` or
+   `wrist_calibration_offsets.json` that is not stamped `"pose_source": "openxr"`, or cannot be read, it prints a
+   `WARNING:` line and starts all the same (see "The calibration directory").
+
+It prints what becomes of each stream:
+
+```text
+stream 'head': rectified as ego, 2560x1984 to 1920x1440, field of view 113.1 by 97.3 degrees; table <run dir>/rectify_ego.icrmap
+stream 'head': rectified as ego, 2560x1984 to 640x480 (corrected at 1920x1440, then shrunk by 3), field of view 113.1 by 97.3 degrees; table <run dir>/rectify_ego.icrmap
+WARNING: stream 'head': <a warning of the plan>
+WARNING: stream 'head': head_camera_intrinsics.json is not stamped for a camera, so it cannot be checked against the camera in this role
+WARNING: head_camera_extrinsics.json was made with another tracking source or another tool: calibrate again
+stream 'head': published as received; no rectification is switched on for it
+WARNING: the rectification plan switches on wrist_left, which no bridged stream fills; that camera is not rectified
+rectification is off (--no-rectify): the video is published as received
+```
+
+**A plan that cannot be built stops the start**, before anything is running, with exit status 1. There is no
+fallback to uncorrected video: starting without the correction would publish, and record, video the operator chose
+to have corrected. Each refusal is one line that ends with the ways out:
+
+```text
+error: cannot rectify stream 'head' (role ego, calibration head_camera_intrinsics.json): <the planner's or the file reader's sentence>; change the plan in the Rectification tool or calibrate the camera again, or pass --no-rectify to publish the video as received
+error: cannot rectify stream 'head' (role ego, calibration head_camera_intrinsics.json): head_camera_intrinsics.json was solved for camera 'wrist1', and 'head' fills the role now; calibrate this camera to replace it, or pass --no-rectify to publish the video as received
+error: the rectification plan <path> cannot be used: <reason>; save it again from the Rectification tool, or pass --no-rectify to publish the video as received
+error: cannot rectify stream 'head' (role ego): rectify_ego.icrmap could not be written; make sure <run dir> can be written and has room for the table, or pass --no-rectify to publish the video as received
+error: the remap table <path> does not read back as planned for stream 'head': it changed on its way to the disk; start again, or pass --no-rectify to publish the video as received
+```
+
+A plan file cannot be used when it cannot be read, is not valid JSON, is not a version 1 plan with a `cameras`
+object, or holds an entry that does not say whether it is enabled with a real true or false. The Rectification
+tool says so in a note at its top, lists nothing as saved, and offers Save with nothing changed: one press writes
+the file again whole, which is the "save it again" of the message.
+
+**`--no-rectify`** publishes the video as received whatever the plan says; the plan file is not read. It is the way
+to record a calibration take of a camera whose correction is saved, and the way to start a station whose plan
+cannot be built. The other way out is to change what is saved (the Rectification tool) or installed (Headset
+calibration) and start again. In a run started with it the Rectification tool says so in a note, and a correction
+saved for a bridged camera is applied by the next start made without it.
+
+The tables are removed when the launcher exits; a table for a 1920 x 1440 picture is about 22 MB, and nothing reads
+it once the bridge has stopped. The logs and `streams_state.json` stay. With `--mock` and the camera chain, the mock
+sender's video is planned and corrected the same way when a plan is switched on. The bridge binary given with
+`--bridge` has to be built from this tree's bridge, which has the `rectify` step: see
+[`../camera_livekit_bridge/README.md`](../camera_livekit_bridge/README.md) and, for the step and the table file's
+format, [`../camera_livekit_bridge/GPU_PROCESSING.md`](../camera_livekit_bridge/GPU_PROCESSING.md).
+
+Keep the corrected picture at an ordinary video size, hundreds of pixels a side or more. The planner accepts any
+even size, and whether the video encoder can make a very small one is found only when the bridge creates it, once
+the rest of the stack is up: the bridge then exits and the launcher stops the stack, naming the bridge's log. That
+has not been tried.
+
+### What is recorded
+
+The recorder stores each picture as it receives it and applies no correction of its own. For a camera the bridge
+publishes, that is the picture as the bridge publishes it: corrected, at the plan's output size, when the launcher
+applied a plan to its stream, and otherwise as the camera delivers it, shrunk by the bridge's divisor. A camera
+CaptureServer delivers directly never passes through the bridge and is recorded as received.
+
+A session says which, and its files describe the video it holds. When any camera's video is corrected in a run,
+every session recorded in it holds these files for it:
+
+| To know | Read | It holds |
+| --- | --- | --- |
+| The camera of the recorded video | The role's intrinsics file in the session: `head_camera_intrinsics.json`, `left_wrist_camera_intrinsics.json`, `right_wrist_camera_intrinsics.json`. | For a corrected camera, the corrected picture's camera: `model` `pinhole`, `dist_coeffs` all zero, `image_size_wh` the recorded size, `K` the corrected camera's matrix. **Apply this one to the recorded pictures.** For a camera that was not corrected it is the station's lens calibration, as in any session. |
+| The lens the video was corrected from | The role's lens file: `head_camera_lens_intrinsics.json`, `left_wrist_camera_lens_intrinsics.json`, `right_wrist_camera_lens_intrinsics.json` (`ROLE_LENS_INTRINSICS` in `calibration/files.py`). Present for a corrected camera only. | The station's lens calibration the correction was built from, byte for byte. It describes the camera's own picture, which the session does not hold; do not apply it to the recorded pictures. |
+| What was done, in full | `rectification.json`: `{"version": 1, "cameras": {"<camera>": {...}}}`. | For each corrected camera, by the name its video is recorded under, the corrected camera again and everything it was made from. |
+
+Of `rectification.json`:
+
+- It lists the corrected cameras only, by the name their video is recorded under. A camera that is not listed was
+  recorded as received, and a session with no `rectification.json` holds no corrected video.
+- Each entry's top level reads as an intrinsics record of the corrected picture, the same camera the session's
+  intrinsics file of that role holds: `model` `pinhole`, `dist_coeffs` all zero, `image_size_wh` the recorded size,
+  `K` the corrected camera's matrix, `R` the identity.
+- The rest says how it was made: the lens (`source_model`, `source_image_size_wh`, `source_K` in the pixels of the
+  picture the bridge received, `source_dist_coeffs`, `calibration_divisor`), the choice (`balance`, `fov_scale`,
+  `allow_border`, `explicit_K`; balance and scale are null when the matrix was stated; `oversample` and the size
+  the table made, `table_size_wh`), the plan's figures (`outside_share`, `field_of_view_deg`,
+  `source_pixels_per_output_pixel`, `field_angle_deg`), the calibration it rests on (`calibration`: `file`,
+  `sha256`, `identity`, `calibrated_at`, `rms_px`), `plan_id`, `opencv_version` and the table file (`table`:
+  `file`, `fnv1a64`, `bytes`).
+
+A session written by a run that corrected nothing holds only the station's own files: its intrinsics files are
+lens calibrations and describe the recorded video. So the two kinds of session are told apart by
+`rectification.json`. A session that holds a lens-named file and no `rectification.json` is not read as either: the
+tools refuse it as unknown (see "A camera whose video is being corrected").
+
+They are copied and hashed like the calibration files and are required: a session of corrected video that
+did not say so would be taken for raw video by everything that reads it later, so the recorder opens no session
+without them. The backend makes the run's copies once, beside the launcher's report, and looks for them again
+when a session opens and before each calibration take. The lens is copied only while the station's file is still
+the one the launcher built the correction from (by its SHA-256), and a lens installed later in the run does not
+replace the copy. When a copy cannot be had no take is recorded, from the tools or from the recording page, and
+the sentence says which:
+
+- *the record of this run's rectification is missing, so no take can be recorded; start the capture stack again*
+- *head_camera_intrinsics.json is no longer the lens calibration this run's correction was built from, so no take
+  can be recorded; start the capture stack again*
+
+The time aligner carries them into the aligned session as they are.
+
+The calibration tools read the same record. A position-only solve and the glove tool take the corrected camera for
+a take recorded corrected, a lens solve of such a take is refused (see "A camera whose video is being corrected"),
+and the offline `rectify` leaves such a video out. The offline `rectify` finds a role's lens under its lens name
+where the session holds one, and under the role's own name otherwise.
+
+## Command line
+
+`recording/tools/calibrate_station.py` runs from this example's `egocap/` directory and needs no backend. `camera`
+and `rectify` only read the take and write nothing into the take's recorded session, which is the directory that
+holds the episode and the calibration files the recorder copied in with it. `--calibration-dir` defaults to the
+station's calibration directory. `--verbose` shows the log on stderr: the library's own account of the work, down
+to its debug records.
+
+**Name a take in the session it was recorded in.** That session is where the record of a corrected run is kept
+(`rectification.json`), and `camera` and `rectify` ask it whether the take's video was recorded corrected. A take
+copied without its session, or named by the place a link in its session leads to, cannot say, and is refused:
+*this take is not in the session it was recorded in, so whether its video was recorded corrected is unknown; pass
+--video-as-received if it was recorded without rectification*. `--video-as-received` states exactly that, and the
+command then goes on. A corrected copy made by `rectify` carries its own record and needs no flag.
+
+### `camera`: solve a camera from a take
+
+```sh
+uv run python recording/tools/calibrate_station.py camera <recordings>/<session>/episode_3 \
+    --camera head_human_camera --role ego --model fisheye
+```
+
+This runs the solve the Headset calibration tool runs. `--camera` is the camera's name in the take and `--role`
+(`ego`, `wrist_left`, `wrist_right`) the role it fills, which decides the file an install writes.
+
+| Option | Meaning |
+| --- | --- |
+| `--mode both\|intrinsic\|extrinsic` | What to solve. Default `both` for `ego` and `intrinsic` for a wrist role; a wrist role takes nothing else. `extrinsic` solves against the head intrinsics installed in the calibration directory, or, for a take recorded corrected, against the corrected picture's camera. The page refuses installed intrinsics that were solved for another camera than the one in the role; the command line does not look, so check they are this camera's. |
+| `--model pinhole\|fisheye` | The lens model the intrinsics are solved under (see "Lens models"). Default `pinhole`: pass `--model fisheye` for a wide-angle lens. An argument error beside `--mode extrinsic`, which uses the lens model of the installed intrinsics. |
+| `--squares 14x9 --square-mm 40 --marker-mm 30 --dictionary DICT_5X5_1000` | The board. The values shown are the defaults. |
+| `--camera-latency-ms auto` | How far the camera's frame times lag the head tracking. `auto`, the default, finds it from the take as the page does. A number of milliseconds is used as given, with no search; a positive one means the frames were taken that long before their recorded times. |
+| `--latency-search-ms 200` | With `auto`, how far either side of no lag to look, at most 1000. |
+| `--scan-step 1` | Look at every N-th frame only: faster, less thorough. The page sets this by itself for a long take; here every frame is looked at unless told otherwise. |
+| `--picks 30` | How many frames to solve from. |
+| `--out DIR` | The review folder. Default `<calibration dir>/runs/<time>_camera_<role>`. It must be new or empty: a run only adds files, so an earlier run's would be taken for its own. It must not be the take's recorded session, inside it or around it. |
+| `--install --operator NAME` | Install what the grade allows, archived and stamped in the ledger as the page does. The name is spelled as takes and the page's installs spell it, each run of spaces an underscore, so one person is one name in the ledger. A name the station's rule refuses (blank, holding a control character, or longer than `MAX_OPERATOR_LENGTH`) is an argument error. Refused when the calibration directory is the take's recorded session or inside it: the files there are the copies frozen with the take. |
+
+It prints progress to stderr and then a summary. The numbers below are from a synthetic take whose frames were
+stamped 20 ms late, solved under the default model:
+
+```text
+Camera head_camera, role ego, mode both
+Views: 40 found of 40 looked for, 40 of 40 frames scanned
+Intrinsics: excellent
+  fx 520.27  fy 515.28  cx 322.37  cy 238.57  (640x480)
+  pinhole model, distortion -0.00176 +0.01546 -0.00001 -0.00001 -0.03518
+  RMS 0.104 px from 40 views (0 removed as outliers)
+  Corners seen out to 27 degrees from the axis; the picture's corners lie at 38 degrees.
+  may be installed
+Extrinsics: excellent
+  best solver TSAI over 40 views
+  board position spread 0.2 mm, PnP RMS 0.09 px
+  camera on the headset: +79.7 mm forward, +20.0 mm left, -30.2 mm up
+  camera lag 20 ms, found from the take (the board stands within 0.2 mm with it, 29.7 mm without)
+  may be installed, with this run's intrinsics
+Overall: excellent
+Review files: <review folder>
+```
+
+The camera lag line reads `found from the take` when the search adopted a lag, `no clearly better lag found within
+200 ms either way` when the recorded times stand, and `as given` for a number from the command line.
+
+The intrinsics of a synthetic take through a fisheye lens, solved with `--model fisheye`, and of the same take
+solved under the default model:
+
+```text
+Intrinsics: excellent
+  fx 281.93  fy 279.93  cx 326.42  cy 236.27  (640x480)
+  fisheye model, distortion +0.01722 +0.00395 -0.00799 +0.00385
+  RMS 0.131 px from 31 views (0 removed as outliers)
+  Corners seen out to 72 degrees from the axis; the picture's corners lie at 79 degrees.
+  may be installed
+```
+
+```text
+Intrinsics: acceptable
+  fx 288.53  fy 286.78  cx 314.68  cy 234.28  (640x480)
+  pinhole model, distortion -0.23344 +0.04989 -0.00110 -0.00039 -0.00439
+  RMS 0.899 px from 30 views (0 removed as outliers)
+  Corners seen out to 65 degrees from the axis; the lens model does not reach the picture's corners.
+  not installable: Intrinsics are installed only when excellent, and this solve is acceptable at 0.90 px.
+```
+
+Without `--install` nothing is written outside the review folder. With it, the tool installs what the grade allows
+and says, per file, whether it was installed and why not: intrinsics the grade calls installable, and a position
+solved in the same run only together with them. A part the grade refuses does not change the exit status.
+
+A session directory may still be read from: `--mode extrinsic --calibration-dir <session>` solves against the head
+intrinsics frozen with the take, given an `--out` outside the session; without `--out` the review folder would
+default into the session, which is refused with that advice. The session is recognised however it is named: through
+a link, by a relative path, or under another spelling of its path on a volume that ignores case. A session that
+holds only a link to the take is protected the same way as the directory the take is stored in. Each of these
+refusals is made before the take is searched, so a refused run has written nothing. An install cannot end the
+recording batch that is open: start a new batch on the recording page after it, so that the takes recorded next
+carry the new files.
+
+A take recorded corrected (its session's `rectification.json`, or the episode's own, lists the camera) is treated
+as the page treats it. A run that solves the lens is refused before the take is searched: *not solved: this
+take's video was recorded already corrected, so the lens cannot be calibrated from it; record a take with the
+capture stack started without rectification*. `--mode extrinsic` solves against the corrected picture's camera,
+needs no installed intrinsics, and says so in the second line of its summary: `Corrected video: this take was
+recorded already corrected, so the position is solved against the corrected picture's camera and not the
+installed head_camera_intrinsics.json`. A take whose record cannot be read is refused in every mode.
+
+Intrinsics installed from the command line carry no `stream` stamp. The launcher then takes them only for a
+picture of their own size, so a lens solved here from a take of a stream the bridge had divided cannot drive the
+launcher's rectification; solve such a take from the page, which knows the stream.
+
+Exit status: 0 when the take was solved, whatever its grade; 1 when it could not be solved, a file could not be
+written or a place it was told to write was refused; 2 for an argument error. The reason for a 1 is one line on
+stderr. For a file that could not be read or written it says which side failed, the take or the review folder. A
+failure the solve has no words of its own for is named by the error raised, as *the solve failed in a way it has no
+words for (...)*: a damaged take fails this way, and so would a fault in the code, which that line cannot tell
+apart. Run it again with `--verbose` for the traceback, which is printed only then.
+
+### `rectify`: a rectified copy of a take
+
+```sh
+uv run python recording/tools/calibrate_station.py rectify <recordings>/<session>/episode_3 \
+    --camera ego=head_human_camera --out-size 1280x960 --balance 0.2 --allow-border
+```
+
+Each `--camera ROLE=NAME` writes the take's video `NAME.mp4` again, corrected into the picture asked for, with the
+intrinsics of `ROLE`. One geometry applies to every camera named. The copy goes to `--out`, by default
+`<session>_rectified/<episode>` beside the session. It holds one video per rectified camera and
+`rectification.json`: for each rectified camera the record a plan gives (see "What is recorded") with
+`calibration_source`, `source_video` and `frames`, and for each camera left out `"rectified": false` and the
+`reason`. The record's `oversample` says which oversample the copy was made at.
+
+**Which calibration.** A take is corrected with the lens calibration it was recorded under: the copy of the role's
+lens frozen in the take's own session, under the role's lens name where the session holds one and under the role's
+own name otherwise. The station's file in `--calibration-dir` is used only when the session holds none. The
+report and the record (`calibration_source`: `session` or `station`) say which, and the report says when the
+station has moved on:
+
+```text
+head_camera: rectified 40 frames with the station's head_camera_intrinsics.json (pinhole), 640x480 to 1280x960, field of view 71.1 by 56.3 degrees
+  the take's session holds no head_camera_intrinsics.json, so the station's was used as it is now, which may not be the calibration the take was recorded under
+  1.1% of the picture has no source pixel and is black
+Rectified copy: <out>
+```
+
+With the session's own file the first line reads `with the take's own ...`, followed by `the station's ... is
+another calibration by now; the take's own was used` when the station's file describes another calibration. A
+session copy that cannot be read leaves the camera out; it does not fall back to the station's.
+
+| Option | Meaning |
+| --- | --- |
+| `--out-size 640x480` | The size of the corrected pictures, even in both directions. |
+| `--balance 0` | Which part of the lens's view to show, from 0 (only where the camera supplies every pixel) to 1 (the camera's whole view). |
+| `--fov-scale 1` | Widens that view when above 1, narrows it when below. |
+| `--matrix FX FY CX CY` | State the corrected picture's camera matrix outright in place of a fitted view: its focal lengths and principal point, in pixels of the output size (see "The stated view"). `--balance` and `--fov-scale` may not be given with it: `--matrix states the view outright: leave out --balance and --fov-scale`. |
+| `--allow-border` | Accept a view that leaves pixels no source pixel fills, written black; without it such a view is refused. |
+| `--oversample N` | Correct into a picture `N` times the output size a side, then box-filter it down by `N` (see "Oversample"). With a number the copy is made as a station whose plan states that oversample records. Without the option each camera gets the oversample its own reduction needs. |
+| `--encoder ffmpeg_h264` | The video writer: `ffmpeg_h264`, `ffmpeg_h264_nvenc` or `opencv_mp4v`. Those named after `ffmpeg` need it on `PATH`; without it the command says so and stops before anything is written. |
+
+The view is chosen as described under "How the corrected view is chosen", with the same refusals. A geometry that
+cannot be (an odd size, a balance out of range, an oversample the size does not take, `--matrix` beside
+`--balance` or `--fov-scale`) is an argument error before any work. A camera is left out, with
+the reason printed, when its video was recorded already corrected (the take's session or the episode itself holds
+a `rectification.json` that lists it), when neither the session nor the station holds its calibration, when the
+calibration cannot be read, and when the planner refuses the calibration or the view.
+
+The copy follows the rules the bridge states for its step and its downscale: one bilinear pass through the plan's
+maps, then a box filter by the oversample. It is computed with OpenCV on the CPU, so it is not the bridge's output
+pixel for pixel. Where one pass would skip source pixels and no `--oversample` is given, the copy is made at the
+oversample that avoids it, and the report says so: `corrected at 1920x1440, an oversample of 3, then box-filtered
+down to the output size`. A station records the same picture only when its plan states the same oversample.
+
+The take is never touched. An output that already exists is refused, never replaced, and so is one inside the
+recorded session or around it. The copy appears complete or not at all, and a refused or failed run leaves nothing
+behind. Every frame is written in order, so frame `i` of a rectified video is frame `i` of the recorded one and
+the take's own times and tracking apply to it. A video that gives another number of frames than the take recorded
+for it is damaged, and the run fails without a copy.
+
+Exit status: 0 when at least one camera was rectified; 1 when none was or the output was refused; 2 for an argument
+error.
+
+### `table`: a remap table for a bridge started by hand
+
+```sh
+uv run python recording/tools/calibrate_station.py table --role ego --source-size 2560x1984 \
+    --out-size 1920x1440 --out head.icrmap
+```
+
+This plans one camera's rectification from the intrinsics installed for `--role` and writes the remap table the
+bridge's `rectify` step loads, as the launcher does at every start. It is for bringing a bridge up by hand.
+
+| Option | Meaning |
+| --- | --- |
+| `--role ego\|wrist_left\|wrist_right` | The camera's station role, which names its intrinsics file. |
+| `--source-size WxH` | The size of the picture the bridge's `rectify` step receives: the stream's own, before any downscale. |
+| `--out-size WxH` | The size of the corrected picture. Default: the source size. |
+| `--balance 0`, `--fov-scale 1`, `--matrix FX FY CX CY`, `--allow-border` | The view, as for `rectify`. |
+| `--oversample N` | Plan the table at `N` times the output size, for a bridge stream that divides by `N` after the step (see "Oversample"). Default 1: the table makes the output picture itself, and the plan's warning names the oversample a strong reduction needs. |
+| `--calibration-divisor D` | The whole number the picture was box-downscaled by before the calibration was solved on it. Default: what the calibration's `stream` stamp declares, else 1. |
+| `--out FILE` | The table file to write, in a directory that exists. An earlier table there is replaced; any other file is not. |
+
+It prints the file's facts, the plan's figures and warnings, and the option to start the bridge with. From a
+synthetic fisheye calibration solved at 640x496, with `--source-size 1280x992 --calibration-divisor 2 --out-size
+960x720`:
+
+```text
+Table: <the table file>
+  5529648 bytes, payload hash 4eb6c1f4baa1cd45 (FNV-1a 64-bit)
+  source 1280x992, output 960x720
+  calibration head_camera_intrinsics.json (fisheye), divisor 2 as given
+  output camera: fx 316.73  fy 316.73  cx 510.85  cy 345.67
+  field of view 113.0 by 97.3 degrees
+  looks up to 63 degrees off the lens's axis; the calibration does not say how far out it saw the board
+  source pixels per output pixel: 1.77 at the centre, 1.78 at most
+  without a source pixel: 0% of the picture
+  plan <the plan's id, a SHA-256>
+Bridge: --stream NAME=TRACK --gpu-step NAME:rectify=<absolute path of the table>
+```
+
+With `--oversample 3` on a 2560x1984 source and a 640x480 output, the lines that differ:
+
+```text
+  source 2560x1984, output 640x480
+  oversample 3: the table makes 1920x1440, which the bridge shrinks by 3 to the output
+  source pixels per pixel of the table's picture: 1.78 at the centre, 1.78 at most
+Bridge: --stream NAME=TRACK:3 --gpu-step NAME:rectify=<absolute path of the table>
+```
+
+The step makes the table's picture, which the stream's `:DIV` then divides. At an oversample of 1 give the stream
+no `:DIV` of its own beside the step; at an oversample of `N` give it `:N`, as the `Bridge:` line shows. The
+published size must be the size the streams file declares.
+
+A stated view takes the four numbers of the corrected camera in place of a balance and a scale:
+
+```sh
+uv run python recording/tools/calibrate_station.py table --role ego --source-size 2560x1984 \
+    --out-size 640x480 --matrix 260 260 320 240 --out head.icrmap
+```
+
+The report's `output camera` line then reads the stated numbers back (`fx 260.00  fy 260.00  cx 320.00  cy
+240.00`), and a matrix that is no pinhole camera's is an argument error: `the corrected picture: the output camera
+matrix must be 3x3 with positive focal lengths, no skew and a last row of 0 0 1`.
+
+A bridge started by hand is unknown to the backend. The backend learns what was applied to a stream only from the
+file the launcher names in `EGOCAP_STREAMS_STATE`; without it every camera's video is taken for uncorrected, so
+sessions get no `rectification.json` and the calibration tools would take corrected video for the lens's own. Use
+the launcher for anything that is recorded.
+
+Exit status: 0 when the table was written; 1 when it was refused, with `not written: <one line>` on stderr and no
+file left; 2 for an argument error.
+
+## Limits
+
+### Not yet verified on hardware
+
+Nothing in this guide was run on a camera, a headset, a glove or a GPU. The egocap side is exercised by its tests
+on synthetic data only: rendered boards, simulated lenses and tracking, and the command lines the launcher would
+start its children with. What that leaves unknown:
+
+- **The camera bridge's GPU step has not been compiled or run.** No CUDA host was available, and no CI job builds
+  the camera bridge. The step's rule, the table file and what the bridge tests without a GPU are described in
+  [`../camera_livekit_bridge/GPU_PROCESSING.md`](../camera_livekit_bridge/GPU_PROCESSING.md). The preview and the
+  offline copy follow that rule with OpenCV on the CPU; that the bridge's output equals them has not been seen.
+- **No real board was captured.** How far towards the rim of a real wide-angle lens the board is still detected,
+  and so whether the reach the guide and the fisheye grade ask for can be had, is not measured; neither is the
+  fisheye solve on a real lens. The live guide judges blur by the board's size in the picture, not by where the
+  board is: a lens much softer at its rim than at its centre could have every frame at the rim called blurred, and
+  the picture's corners never counted as reached. The guide only advises: the take can be stopped and solved all
+  the same.
+- **No real gloves.** The fit, its translation bound and the check of the skeleton's joint order were run on
+  simulated hands. A take in which a sound hand is a fist in most of the sampled frames would be named by that
+  check wrongly.
+- **No live LiveKit room.** Live guidance from the frames a take is fed over LiveKit was run against the recorder's
+  source in tests, not against a room.
+- **No headset.** How a lost position is told (see "When the headset loses its position") rests on things not
+  established here:
+  - What a sound sweep reads on the pose stream these takes record is unknown. The limit comes from measurements
+    on a headset of this kind, taken on another pose stream. The first take's log line, with the lowest and the
+    median reading of the take, is how it will be seen; the solve's record carries the same two figures. If a
+    sound sweep reads under the limit, `extrinsics.TRACK_FROZEN_M_PER_DEG` is the one constant to lower.
+  - An operator who stands still and only turns the head can read under the limit for moments. That costs frames,
+    and can flash the hint that the headset has lost its position, and does not cost the grade.
+  - In rare simulated takes, results that may be installed were 10 to 12 mm off, with and without this rule.
+  - The rule itself was run on simulated head tracks only.
+- **Every limit was chosen on simulated takes.** The grade limits, the fewest views and corners, the
+  rectification gates and the guidance's "ready" come from simulation, with what was measured stated at each
+  constant. None has been checked against real cameras.
+- **A very small corrected picture.** Whether the video encoder can make one is found only when the bridge creates
+  it (see "What the launcher does at start").
+
+### What the tools do not do
+
+- **The launcher corrects the head stream only.** It bridges the one stream of its sender profile. Correcting a
+  wrist camera on the PC needs the launcher to bridge that camera's stream as well; `--stream-role`, the plan's
+  `wrist_left` and `wrist_right` entries and the wrist intrinsics files are in place for it. The camera sender is
+  not part of this tree: where it corrects a wrist picture itself, that has to be switched off first, because a
+  picture corrected twice is bent again.
+- **Calibration takes are ordinary takes.** They pass the recorder's checks, are kept, and appear in the day's
+  recordings and in the end-of-day report like any other. One in which no tracking row was recorded fails those
+  checks and is not kept. Their task text is `Calibration: head camera` (or `left wrist camera`,
+  `right wrist camera`, `controller–glove offset`), which is how to tell them apart; the operator's own task text
+  is put back when the take ends. One that was interrupted stays on disk unfinished and holds the next take, like
+  any interrupted take, until a new batch is started on the recording page. The tool says so of its own take (*the
+  take was interrupted and stays on disk unfinished; start a new batch on the recording page to go on*) and
+  refuses to start another meanwhile (*an interrupted take is waiting; start a new batch on the recording page
+  first*).
+- **A camera that arrives over LiveKit is guided only while a take records.** The backend holds no picture of it
+  before the take's first frame. The Rectification preview of such a camera is made on a frame of a recorded take.
+- **The camera's lag is found only as well as the take shows it.** It is found from the take to within a 10 ms
+  step, only when the head moved enough for a wrong lag to set the board wandering, and only inside the range
+  searched: a lag found at or next to the end of that range is said to be doubtful. A number can be forced from
+  the command line with `--camera-latency-ms`, and the range widened with `--latency-search-ms`.
+- **One camera lag for every camera.** The lag a headset calibration measures is the head camera's. The glove tool
+  and the time aligner take it off every camera of a take, which is right while the station's cameras stamp their
+  pictures the same way; nothing measures a lag for each camera.
+- **The correction is one bilinear pass.** Undistorting, cropping and resizing are a single remap with no filtering
+  first, so a corrected picture much smaller than its source is aliased unless the plan states an oversample. The
+  plan warns of it and names the oversample that avoids it.
+- **A corrected picture is only as good as the lens model out there.** Beyond the angle the calibration saw the
+  board at, the model is an extrapolation. The plan warns when a corrected picture looks past it and refuses
+  nothing for it.
+
+## For maintainers
+
+- **Library:** [`recording/egocap/calibration/`](recording/egocap/calibration/). `board` (the board and its
+  detection), `take` (a recorded episode, read-only), `camera_model` (everything that depends on the lens model:
+  projection, a pixel's ray, the board's pose), `intrinsics`, `extrinsics`, `grading` (grades, install policy,
+  advice), `guidance` (the camera take's live guide), `camera_pipeline` (pick, solve and grade one camera),
+  `camera_lag` (how far a take's pictures lag its tracking, from the stored lag and the latencies it and the take
+  were recorded under), `rectify` (gates, plan, remap table file), `rectification_files` (the files that carry a
+  rectification from one program to the next: the plan, the launcher's streams state, the record of what was done
+  to a take's pictures, each with its name, layout and reader), `rectify_take` (the offline copy), `station_store`
+  (install, history, ledger, the operator-name rule), `wrist_offset` (the fit), `hand_view` (frame sampling,
+  overlay, the glove take's live guide), `files` (file names and readers), `frames` (axis conventions). It imports nothing from the
+  backend and is held to full branch coverage by `tests/recording/unit/test_calibration_*.py`, which build their
+  takes in the test.
+- **Backend:** the `calibration_*`, `glove_offset_*` and `rectification_*` modules and `streams_state` of
+  [`backend/egocap_web/`](backend/egocap_web/), with routes under `/api/calibration`; see
+  [`backend/README.md`](backend/README.md). `calibration_frames` notes the frames a take is fed over LiveKit for
+  the live guide, and `streams_state` holds what the run's sessions carry.
+- **Time aligner:** `recording/egocap/recording/aligned_writer.py` reads the session's stored camera lag through
+  `camera_lag` and carries the session's calibration files, the lens files among them.
+- **Page:** `HeadsetCalibrationDialog`, `GloveOffsetDialog` with `GloveLabeler`, `RectificationDialog`, the shared
+  `CalibrationRecorder` and its sounds (`calibrationCues`) in [`frontend/src/`](frontend/src/).
+- **Command line:** [`recording/tools/calibrate_station.py`](recording/tools/calibrate_station.py), tested by
+  `tests/tools/test_calibrate_station.py`.
+- **Launcher:** [`tools/start_system.py`](tools/start_system.py), tested by `tests/tools/test_start_system.py`.
+- **GPU step:** [`../camera_livekit_bridge/`](../camera_livekit_bridge/), which reads a table and no calibration.
+
+What holds everywhere:
+
+- A take is read and never written, and nothing derived goes into its recorded session. Work files go under the
+  calibration directory's `runs/` or to a review folder outside the session, an install goes to the station's
+  calibration directory, and a rectified copy goes outside the session.
+- A message that can reach the browser is written for the operator and names a file at most, never a directory.
+- Nothing but `camera_model` calls OpenCV's projection, undistortion or pose functions for a calibrated camera:
+  one model's coefficients fed to the other's functions give a plausible wrong answer.
+- Whatever projects into a take's pictures, or poses a board in them, asks for the camera as that take saw it
+  (`rectification_files.camera_as_recorded`), so no lens is applied to video that was recorded corrected. The
+  backend's tools, the command line and the offline copy all ask that module whether a take was recorded
+  corrected.
+- Each limit has one home: grades and the install policy in `grading.py`, the measures they judge the views by and
+  the fewest views and corners in `intrinsics.py` and `extrinsics.py`, "ready" in `guidance.py` and
+  `hand_view.py`, the rectification gates and plan checks in `rectify.py`, frame picking and the tracking gap in
+  `camera_pipeline.py`, what the head must have done and the lag search in `extrinsics.py`, the fit's bounds in
+  `wrist_offset.py`, what a glove fit must rest on to be installed in `glove_offset_session.py`. This guide
+  repeats them for the operator; change both.
+- What the page's tools, the launcher and the command line must agree on is defined once, in the library, and each
+  imports it: the ledger kinds (`station_store.ROLE_KINDS`), the `runs/` folder and its naming
+  (`station_store.run_directory`, `station_store.CAMERA_RUN_TOOL`), how an operator's name is spelled
+  (`station_store.operator_name`), the lag search's range (`camera_pipeline.DEFAULT_LAG_SEARCH_S`), the rule for
+  a stored camera lag (`camera_lag.camera_lag_of_take`), the stamp of the tracking a pose file was made with
+  (`files.pose_source_problem`), the one writer of the station's JSON files (`files.write_json`), and the plan
+  file, the streams state and the session's record with their versions (`rectification_files`).

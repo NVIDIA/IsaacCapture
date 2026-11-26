@@ -90,10 +90,14 @@ the headset's own tracked pose, and each wrist camera needs its own intrinsics c
 same reason. The hand-tracking gloves need a calibration specific to the operator wearing them,
 since hand geometry differs from person to person; a station used by more than one operator tracks
 calibration per operator rather than assuming one calibration fits whoever is currently recording.
+A glove reports its hand relative to the wrist while the controller strapped to it is what is
+tracked in the room, so each hand also needs the fixed offset from its controller to the glove's
+wrist.
 
 Station setup supplies and validates these calibrations once; recording uses whatever calibration
 is currently in place without re-checking it for each take. Usable training data requires a
-station whose calibration is current and correct.
+station whose calibration is current and correct. The camera files and the controller-to-glove
+wrist offsets are made with the calibration tools described under [Calibration](#calibration).
 
 ### Data sources
 
@@ -132,13 +136,20 @@ recording service exposes `recover_episode`/`discard_pending` to resolve it, but
 has no command that calls either one yet -- clearing a pending episode today needs a direct call
 into the service, not the page.
 
-Whichever of the station's camera calibration files are actually available from setup — head
-intrinsics and extrinsics, and the wrist cameras' intrinsics and calibration offsets — are
-preserved with the recording session alongside its episodes, so a take stays tied to the
-calibration active when it was captured rather than whatever calibration is live on the station
-later. Camera latency and glove calibration remain station-setup requirements this copying does
-not archive. Calibration files are optional unless the deployment requires them: a station missing
-one can still record, just without that sidecar present, and is held from recording only while the
+Whichever of the station's calibration files are actually installed — the head camera's
+intrinsics and extrinsics, each wrist camera's intrinsics, and the controller-to-glove wrist
+offsets — are preserved with the recording session alongside its episodes, so a take stays tied to
+the calibration active when it was captured rather than whatever calibration is live on the station
+later. When the capture stack corrected a camera's video before it was recorded, the session's files
+describe the video it holds: that camera's intrinsics file is the camera of the corrected picture,
+the lens calibration it was corrected from is kept beside it under a lens name, and
+`rectification.json` records the correction in full. Camera latency and glove calibration remain
+station-setup requirements this copying does
+not archive; the one exception is the head camera's lag found when its position was solved, which
+is stored in the extrinsics file, and which time alignment takes off the pictures' times so that a
+picture is paired with the tracking of the moment it shows. Calibration files are optional unless the deployment requires
+them: a station missing one can still record, just without that sidecar present, and is held from
+recording only while the
 operator setting that requires them is on. Keeping a take commits all of this to the local record; discarding one removes
 its recorded media, so a discarded take's video and tracking never appear in the saved session.
 
@@ -151,7 +162,10 @@ the next. Reconfiguring how a camera or tracking source is captured does not cha
 convention its recorded data carries, since a downstream reader keys on that contract rather than
 on how the data was produced -- the mapping that preserves this for hand tracking (OpenXR's wire
 convention to the saved joint order) is implemented but not yet verified against real hardware; see
-`recording/README.md` for the current status. Video encoding is held to a looser standard: a file's pixels need not
+`recording/README.md` for the current status. A camera's rectification is the exception a reader has to
+check for: it changes the recorded picture's size and geometry to the ones the operator chose. The
+session's `rectification.json` says so, and the session's intrinsics file for that camera describes the
+corrected picture. Video encoding is held to a looser standard: a file's pixels need not
 match a different capture path exactly, since image dimensions, camera identity, and the alignment
 between a frame and its tracking sample are what actually matter for compatibility, not
 byte-for-byte pixel equality.
@@ -212,14 +226,31 @@ to the toggle.
 
 ### Calibration
 
-Producing usable data requires calibration, owned by the capture station rather than the recording
-page. Hand-tracking calibration, specific to the operator wearing the gloves, is produced on the
-capture host and supplied to the tracking connection as part of station setup; a session uses
-whatever calibration the tracking connection has been given. Camera calibration — intrinsics and
-extrinsics for the head camera, and intrinsics plus a calibration-offsets file for the wrist
-cameras — is captured once during station setup and copied into each session by the backend, not
-read by the recording page itself, so a take can be related back to the calibration active when it
-was recorded.
+Producing usable data requires calibration. Hand-tracking calibration, specific to the operator
+wearing the gloves, is produced on the capture host and supplied to the tracking connection as
+part of station setup; a session uses whatever calibration the tracking connection has been given.
+It is a separate thing from the controller-to-glove wrist offsets below.
+
+The station's calibration files — the head camera's intrinsics and extrinsics, each wrist camera's
+intrinsics, and the controller-to-glove wrist offsets — are made from the recording page, by the
+calibration tools under Settings, Devices. Each tool records an ordinary take, solves from it, and
+installs the result into the station's calibration directory. `recording/tools/calibrate_station.py
+camera --install` runs the same camera solve on a recorded take without the backend; the wrist
+offsets are made on the page only. The backend copies whichever of those files exist into each
+session as it opens, so a take can be related back to the calibration active when it was recorded;
+an install from the page ends the open batch, so that the next take's session holds the new files.
+
+The recorder applies none of them to the data it stores. One of them is applied before the video
+reaches it: a camera's lens calibration drives the correction of that camera's video into the
+picture of an ideal pinhole camera (rectification), when the operator has chosen one. The choice is
+made and saved from the page's Rectification tool; the launcher that starts the capture stack plans
+it and hands the camera bridge a remap table, and the bridge corrects every frame before publishing
+it. The video is then shown and recorded corrected, and each session records what was done in
+`rectification.json`, beside the corrected camera and the lens it was corrected from. The geometry of the corrected picture is stated by the operator, never
+searched for, and a plan that cannot be built stops the start: there is no fallback to uncorrected
+video, because raw video can always be corrected later and a wrongly corrected video cannot be
+undone. A camera whose video is being corrected cannot have its lens calibrated from that video.
+See [`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md), whose Limits say what of this has been run.
 
 ### WebSocket connection
 
@@ -260,9 +291,11 @@ each camera to the browser as a continuous sequence. Camera preview publishes th
 stream, so a slow viewer sees the most current image without falling behind. Recording draws from
 a separate bounded queue, keeping the two paths' load independent. Capture or recording failures
 are reported in session status. The backend records the received images preserving their received
-geometry — the camera's own framing, with no additional cropping, rotation, or rectification — and
+geometry — with no cropping, rotation, or rectification of its own — and
 encodes the recorded video as its own MP4 step, separate from the camera's own on-device JPEG
-encoding.
+encoding. For these cameras the received geometry is the camera's own framing. A camera that
+reaches the station through the camera bridge is received, and so recorded, as the bridge publishes
+it: corrected when a rectification was applied to its stream (see [Calibration](#calibration)).
 
 ### CaptureServer
 
@@ -316,11 +349,14 @@ Camera and tracking timestamps mark each source's own host-sampling moment at ho
 resolution, giving each sample's own timing as captured rather than a hardware exposure time or a
 frame-exact synchronization across sensors.
 
-A station's calibration — camera latency, head camera intrinsics/extrinsics, wrist camera
-intrinsics and calibration offsets, and glove calibration — is current and correctly applied when
-a session starts; station setup owns producing and verifying it. Recorded video preserves the
-camera's own received pixels; a downstream consumer applies whatever geometric correction it needs
-using the recorded calibration assets.
+A station's calibration — camera latency, head camera intrinsics/extrinsics, each wrist camera's
+intrinsics, the controller-to-glove wrist offsets, and glove calibration — is current and correctly
+applied when a session starts; station setup owns producing and verifying it, with the calibration
+tools for the camera files and the wrist offsets. Recorded video holds each camera's picture as the
+recorder received it. For a camera the capture stack corrected, that is the corrected picture, at
+the size the operator chose, and the session's intrinsics file for that camera, like its
+`rectification.json`, gives the camera matrix that describes it. For every other camera a downstream consumer applies whatever geometric correction it
+needs using the recorded calibration assets.
 
 Viewing a station's live state requires network access to the backend. Issuing a recording command
 additionally requires an operator name and a control token issued for that backend run, and the

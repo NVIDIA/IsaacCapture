@@ -22,7 +22,8 @@ plus two independent Vite/TypeScript frontends:
   [`capture_server/README.md`](capture_server/README.md) for setup, the Python client API, and
   the full protocol reference.
 - **`recording/`** — the recording module library: configuration I/O, episode storage/layout,
-  video writers, QC and studio/task-library lookups. See [`recording/README.md`](recording/README.md).
+  video writers, QC, station calibration and studio/task-library lookups. See
+  [`recording/README.md`](recording/README.md).
 - **`recording/recording_service/`** — the recording service built on that library: validates,
   writes and finalizes episodes. See [`recording/recording_service/README.md`](recording/recording_service/README.md).
 - **`backend/`** — the FastAPI app tying CaptureServer, the recording service and both frontends
@@ -31,7 +32,10 @@ plus two independent Vite/TypeScript frontends:
 - **`recordings_frontend/`** — an optional recordings browser/downloader. See
   [`recordings_frontend/README.md`](recordings_frontend/README.md).
 
-See [`DESIGN.md`](DESIGN.md) for architecture, data flow and design decisions, and
+See [`DESIGN.md`](DESIGN.md) for architecture, data flow and design decisions,
+[`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md) for calibrating a station's cameras and its
+controller-to-glove wrist offsets and for choosing how each camera's picture is corrected (rectified)
+before it is shown and recorded, and
 [`AGENTS.md`](AGENTS.md) for the project layout and contributor/test conventions.
 
 ## Install
@@ -126,6 +130,21 @@ The sender settings come from the checked-in profile `configs/default-camera-set
 built from the same effective values. [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md) says which component owns which
 setting and lists every key.
 
+**Rectification.** When the station's rectification plan (`rectification/plan.json` in the calibration directory,
+saved by the page's Rectification tool) switches on the camera role of the bridged stream, the launcher plans that
+correction from the role's installed lens calibration before anything is started, writes a remap table into its
+run directory and starts the bridge with `--gpu-step <stream>:rectify=<table>`. The video is then published, shown
+and recorded corrected, at the plan's output size, and every session recorded in the run says so: its
+`rectification.json` records the correction, its intrinsics file for that camera describes the corrected picture,
+and the lens it was corrected from is kept beside it. Where the plan states an oversample, the table makes a
+picture that many times the size and the bridge's downscale shrinks it to the output. A plan that cannot be built
+stops the start with the reason; there is no fallback to uncorrected video. `--no-rectify` publishes the video as received whatever the plan says, which calibrating a
+camera's lens needs. `--stream-role STREAM=ROLE` names the camera role a bridged stream fills (the profile's stream
+is `ego` by default). The launcher tells the backend what it applied through a file named in
+`EGOCAP_STREAMS_STATE`. See
+[`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md#what-the-launcher-does-at-start) for the steps and the refusals, and
+its [Limits](CALIBRATION_TOOLS.md#limits) for what of this has and has not been run.
+
 ### Integration boundary
 
 The launcher composes the current capture, receiver and browser stack. Its orchestration may be consolidated with
@@ -169,7 +188,8 @@ an environment variable:
 | --- | --- |
 | `EGOCAP_STATION_CONFIG` | Path to the deployment station file described above. See [`backend/README.md`](backend/README.md). |
 | `EGOCAP_CAPTURE_SERVER_URL` | Where to connect for tracking/camera data. See [`frontend/README.md`](frontend/README.md). |
-| `EGOCAP_DATA_DIR`, `EGOCAP_CALIBRATION_DIR` | Where configuration/calibration defaults live. See [`recording/README.md`](recording/README.md). |
+| `EGOCAP_DATA_DIR`, `EGOCAP_CALIBRATION_DIR` | Where configuration/calibration defaults live. See [`recording/README.md`](recording/README.md); the calibration files are made and installed with the [calibration tools](CALIBRATION_TOOLS.md). |
+| `EGOCAP_STREAMS_STATE` | The file in which `tools/start_system.py` tells the backend it starts what each bridged camera is published as, rectification included. Not set by hand in normal use. See [`backend/README.md`](backend/README.md). |
 | `EGOCAP_TASK_FILES_DIR` | Which task-catalog directory the task-file API serves. See [`data/taskfiles/README.md`](data/taskfiles/README.md). |
 | `EGOCAP_RECORDINGS_ENABLED` | Turns on the recordings browser. See [`recordings_frontend/README.md`](recordings_frontend/README.md). |
 | `EGOCAP_ALLOWED_ORIGINS`, `EGOCAP_TRUSTED_HOSTNAMES` | Origin admission for the live `WS /api/session` connection. See [`backend/README.md`](backend/README.md). |

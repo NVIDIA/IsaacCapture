@@ -295,8 +295,12 @@ body {
   color: var(--text-main);
 }
 
+/* A control held while its request is in flight, or at the end of its range, stays focusable, so it is marked
+rather than disabled. */
 .settings-primary:disabled,
-.settings-quiet:disabled {
+.settings-quiet:disabled,
+.settings-primary[aria-disabled="true"],
+.settings-quiet[aria-disabled="true"] {
   opacity: 0.45;
   cursor: default;
 }
@@ -380,7 +384,7 @@ width, so a long line wraps inside it instead of pushing the row's buttons onto 
   border-top: 1px solid var(--border);
 }
 
-/* A destructive confirmation: only ever shown after the operator asked to delete. */
+/* A destructive action: a delete, a discard or a reset. */
 .settings-danger {
   height: 32px;
   padding: 0 var(--space-3);
@@ -394,7 +398,8 @@ width, so a long line wraps inside it instead of pushing the row's buttons onto 
   cursor: pointer;
 }
 
-.settings-danger:disabled {
+.settings-danger:disabled,
+.settings-danger[aria-disabled="true"] {
   opacity: 0.45;
   cursor: default;
 }
@@ -2841,4 +2846,982 @@ below for the narrow/stacked layout). */
   inset: 0;
   height: auto;
   background: rgba(0, 0, 0, 0.6);
+}
+
+/* --- Calibration tools: the take recorder, the headset calibration dialog, the rectification tool ------------- */
+
+.calib-modal {
+  width: min(1040px, 96vw);
+  height: min(780px, 94vh);
+}
+
+/* The question that stands in for Close while a take records: its answers wrap rather than push the title out. */
+.calib-close-guard {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+/* Where the tool is: its steps in a row, numbered, the current one lit. */
+.calib-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  font-size: 12px;
+  color: var(--text-secondary);
+  counter-reset: calib-step;
+}
+
+.calib-step {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 2px var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
+  counter-increment: calib-step;
+}
+
+.calib-step::before {
+  content: counter(calib-step);
+  font-weight: 700;
+}
+
+.calib-step--on {
+  border-color: var(--accent);
+  color: var(--text-main);
+  font-weight: 600;
+}
+
+.calib-instructions,
+.calib-hints,
+.calib-feedback,
+.calib-reasons {
+  margin: 0;
+  padding-left: var(--space-5);
+  font-size: 13px;
+}
+
+.calib-instructions {
+  color: var(--text-secondary);
+}
+
+.calib-figures {
+  margin-top: var(--space-2);
+}
+
+/* The recorder: the instructions, then the live picture beside the guide, then the buttons that end the take. */
+.calib-recorder {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.calib-recorder .settings-actions,
+.calib-recorder .settings-note {
+  margin-top: 0;
+}
+
+/* The take as it records: the one thing to do now across the top, then the live picture beside its measures. */
+.calib-live {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.calib-live-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+/* The one instruction, large enough to read from where the board is held. Its edge says how urgent it is: keep
+   going, stop because nothing counts, enough, or no guide at all. */
+.calib-lead {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--accent);
+  border-radius: var(--radius-chip);
+  background: var(--surface-raised);
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.calib-lead--stop {
+  border-left-color: var(--critical);
+  color: var(--critical);
+}
+
+.calib-lead--ready {
+  border-left-color: var(--positive);
+  color: var(--positive);
+}
+
+.calib-lead--warning {
+  border-left-color: var(--warning);
+  font-size: 15px;
+}
+
+/* The live picture carries the take's clock and what was covered, so neither is looked for elsewhere. */
+.calib-preview {
+  margin: 0;
+  background: #000;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  overflow: hidden;
+}
+
+.calib-preview figcaption {
+  padding: var(--space-1) var(--space-3);
+  background: var(--surface);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.calib-picture {
+  position: relative;
+}
+
+/* How often each area was sampled, over the picture itself. Twice or more is what the guide's percentage counts,
+   once is on its way, none is open. */
+.calib-density {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  pointer-events: none;
+}
+
+.calib-density-cell {
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  padding: 2px 4px;
+  border: 1px solid rgb(255 255 255 / 14%);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+  text-shadow: 0 0 2px #000;
+}
+
+/* Light enough that the board stays readable through them. */
+.calib-density-cell--twice {
+  background: rgb(74 222 128 / 20%);
+}
+
+.calib-density-cell--once {
+  background: rgb(251 191 36 / 14%);
+}
+
+.calib-density-cell--none {
+  color: rgb(255 255 255 / 55%);
+}
+
+.calib-preview img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.calib-guide {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.calib-guide .settings-note {
+  margin-top: 0;
+}
+
+.calib-clock {
+  position: absolute;
+  top: var(--space-2);
+  left: var(--space-2);
+  margin: 0;
+  padding: var(--space-1) var(--space-3);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  border-radius: var(--radius-chip);
+  background: rgb(11 16 24 / 80%);
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.calib-rec-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--rec);
+}
+
+/* Each measure of the take: what it is, where it stands against what is asked, and a bar that fills towards it.
+   A bar may also go down: the head figures are taken over the tracking the position can be solved from. */
+.calib-measures h4,
+.calib-after h4 {
+  margin: 0 0 var(--space-1);
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+}
+
+/* The group's own list only: a measure made of parts holds a list of its own. */
+.calib-measures > ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.calib-measure {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px var(--space-3);
+  align-items: baseline;
+  font-size: 13px;
+}
+
+.calib-measure-name {
+  font-weight: 600;
+}
+
+.calib-measure-figure {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* Drawn by hand: a browser's own progress bar is a hairline at this size, and no two draw it alike. The fill's
+   colour is one variable, so each state below changes only that. */
+.calib-measure-bar {
+  --calib-bar: var(--accent);
+  grid-column: 1 / -1;
+  appearance: none;
+  width: 100%;
+  height: 8px;
+  border: 0;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--border);
+}
+
+.calib-measure-bar::-webkit-progress-bar {
+  background: var(--border);
+}
+
+.calib-measure-bar::-webkit-progress-value {
+  background: var(--calib-bar);
+}
+
+.calib-measure-bar::-moz-progress-bar {
+  background: var(--calib-bar);
+}
+
+/* Met is the guide's word where it gives one, so a bar can be green a little short of full. */
+.calib-measure--met .calib-measure-bar {
+  --calib-bar: var(--positive);
+}
+
+.calib-measure--met .calib-measure-figure {
+  color: var(--positive);
+}
+
+/* What a group's figures are taken over, under its heading. */
+.calib-measures-basis {
+  margin: 0 0 var(--space-1);
+  font-size: 12px;
+  color: var(--warning);
+}
+
+/* The parts of one measure, two to a row so the four corners of the picture sit as they do in it. */
+.calib-measure-parts {
+  grid-column: 1 / -1;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px var(--space-3);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.calib-measure-part--met {
+  color: var(--positive);
+}
+
+/* While nothing counts, the bars are no progress being made. */
+.calib-guide--held .calib-measure-bar {
+  --calib-bar: var(--text-secondary);
+}
+
+.calib-health {
+  font-size: 13px;
+}
+
+/* Each device the take needs, as a chip: lit while it is there, flagged while it is not. */
+.calib-devices {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+}
+
+.calib-device {
+  padding: 2px var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 12px;
+}
+
+.calib-device::before {
+  content: "✓ ";
+  color: var(--positive);
+}
+
+.calib-device--lost {
+  border-color: var(--critical);
+  color: var(--critical);
+}
+
+.calib-device--lost::before {
+  content: "✕ ";
+  color: var(--critical);
+}
+
+/* Whether a take's turns are given a sound: a choice, set apart from the buttons that act on the take. */
+.calib-cues {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+/* The solve and its result. */
+.calib-progress {
+  width: 100%;
+  height: 10px;
+  accent-color: var(--accent);
+}
+
+/* One colour per grade, the same for the whole solve and for each part. */
+.calib-grade {
+  margin-left: var(--space-2);
+  padding: 1px var(--space-2);
+  border: 1px solid currentColor;
+  border-radius: var(--radius-chip);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.calib-grade--excellent {
+  color: var(--positive);
+}
+
+.calib-grade--acceptable {
+  color: var(--warning);
+}
+
+.calib-grade--bad {
+  color: var(--critical);
+}
+
+.calib-grade--unknown {
+  color: var(--text-secondary);
+}
+
+.calib-fov {
+  margin: var(--space-2) 0;
+  font-size: 13px;
+}
+
+/* The picked frames in one scrolling row. Each keeps its size before its picture comes, so only the frames in
+view count as in view and are fetched. */
+.calib-picks {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 var(--space-2);
+  display: flex;
+  gap: var(--space-2);
+  overflow-x: auto;
+}
+
+.calib-pick {
+  flex: none;
+  width: 160px;
+  aspect-ratio: 4 / 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--canvas);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
+  overflow: hidden;
+}
+
+.calib-pick img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.calib-pick-empty {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.calib-log {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.calib-log summary {
+  cursor: pointer;
+}
+
+.calib-log ul {
+  margin: var(--space-2) 0 0;
+  padding-left: var(--space-5);
+}
+
+/* The rectification tool: what it does, then a card per camera role, then the one Save for all of them. */
+.calib-notice {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-chip);
+  font-size: 13px;
+}
+
+/* What the running capture stack does not show: a saved choice it has yet to apply, and the backend's notes on
+   the station's rectification as a whole. */
+.calib-notice--pending {
+  border-left-color: var(--warning);
+  color: var(--warning);
+}
+
+.calib-rect-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.calib-rect-camera {
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+
+.calib-rect-unsaved {
+  flex: none;
+  padding: 1px var(--space-2);
+  border: 1px solid var(--warning);
+  border-radius: var(--radius-chip);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--warning);
+}
+
+/* What a correction rests on and what this run applies, a sentence each. */
+.calib-rect-facts {
+  list-style: none;
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.calib-reasons {
+  margin-top: var(--space-2);
+  color: var(--warning);
+}
+
+.calib-rect-controls {
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.calib-rect-controls .settings-note,
+.calib-rect-controls .settings-actions,
+.calib-rect-controls .calib-figures {
+  margin-top: 0;
+}
+
+/* Narrow fields: a size or a scale is a few digits, and a field as wide as the card reads as free text. */
+.calib-rect-fields {
+  grid-template-columns: minmax(150px, max-content) minmax(0, 420px);
+}
+
+.calib-rect-fields .settings-input {
+  width: 140px;
+}
+
+/* The slider with its number beside it, and what each end means beneath its own end. */
+.calib-rect-balance {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  gap: 2px var(--space-3);
+  align-items: center;
+}
+
+.calib-rect-balance input[type="range"] {
+  width: 100%;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.calib-rect-balance input[type="range"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.calib-rect-balance output {
+  min-width: 4ch;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.calib-rect-ends {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+/* Where the words wrap, each stays under its own end of the slider. */
+.calib-rect-ends span:last-child {
+  text-align: right;
+}
+
+/* How the corrected view is given: fitted from the two controls above, or stated as a camera matrix. */
+.calib-rect-view {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  font-size: 13px;
+}
+
+.calib-rect-view legend {
+  padding: 0;
+  font-weight: 600;
+}
+
+/* The four numbers of a stated matrix, set apart as one thing to enter or paste whole. */
+.calib-rect-matrix {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
+}
+
+/* The planner's suggestion with the button that takes it, on one line where there is room. */
+.calib-rect-suggest {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.calib-rect-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+/* A figure and its label stay within a glance of each other, however wide the card is. */
+.calib-rect-preview .calib-figures {
+  max-width: 640px;
+}
+
+/* Pictures of other values than the controls hold step back, so they are not read as the current result. */
+.calib-rect-preview--stale .calib-tiles {
+  opacity: 0.45;
+}
+
+.calib-tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+  align-items: start;
+}
+
+.calib-tile {
+  margin: 0;
+  background: var(--canvas);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
+  overflow: hidden;
+}
+
+.calib-tile img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.calib-tile figcaption {
+  padding: var(--space-1) var(--space-2);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+/* Under the cards and outside what scrolls: one Save for every camera, in view whichever card is being changed. */
+.calib-rect-save {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-6);
+  border-top: 1px solid var(--border);
+}
+
+.calib-rect-save .settings-note {
+  margin: 0;
+}
+
+/* A narrow window stacks what a wide one sets side by side. */
+@media (max-width: 720px) {
+  .calib-live-columns,
+  .calib-tiles {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* --- Controller–glove offset tool ------------------------------------------ */
+
+/* Taller than Settings: the picture being labelled is the tool's whole point. One colour per hand, kept apart
+from the red, green and blue the axes take. */
+.glove-modal {
+  --glove-modal-height: min(920px, 94vh);
+  --glove-left: var(--warning);
+  --glove-right: #e879f9;
+  width: min(1280px, 96vw);
+  height: var(--glove-modal-height);
+}
+
+.glove-refusal {
+  margin: 0;
+  font-size: 13px;
+}
+
+.glove-instructions {
+  margin: 0;
+  padding-left: var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: 13px;
+}
+
+.glove-take {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The picture beside the fit and the install; beneath one another where the dialog is too narrow for both. */
+.glove-labeler {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 300px);
+  align-items: start;
+  gap: var(--space-4);
+}
+
+/* What to read before the first click, across both columns so it stays ahead of the picture at any width. */
+.glove-before {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.glove-before .settings-note {
+  margin: 0;
+}
+
+/* A hand's offset takes a line of its own under its fit: six numbers do not share one with the fit's figures. */
+.glove-offset {
+  flex-basis: 100%;
+  font-variant-numeric: tabular-nums;
+}
+
+.glove-labeler-side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+@media (max-width: 960px) {
+  .glove-labeler {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.glove-instruction {
+  margin: 0 0 var(--space-2);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* The frame keeps its own proportions, and is no taller than the dialog has room for beside its header, what is
+read before the first click, the lines above the picture and the controls beneath it, so those controls stay in
+view. */
+.glove-picture {
+  position: relative;
+  aspect-ratio: var(--glove-aspect);
+  width: min(100%, calc(max(240px, var(--glove-modal-height) - 430px) * var(--glove-aspect)));
+  margin: 0 auto;
+  background: var(--canvas);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
+  overflow: hidden;
+}
+
+.glove-picture:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.glove-frame,
+.glove-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.glove-frame {
+  display: block;
+  user-select: none;
+}
+
+.glove-overlay--placing {
+  cursor: crosshair;
+}
+
+.glove-picture-note {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  color: var(--text-secondary);
+  pointer-events: none;
+}
+
+.glove-hand--left {
+  --glove-hand: var(--glove-left);
+}
+
+.glove-hand--right {
+  --glove-hand: var(--glove-right);
+}
+
+/* Line widths are in screen pixels whatever the frame's size: the view box scales everything else. */
+.glove-bone,
+.glove-axis,
+.glove-click-link,
+.glove-click-arm,
+.glove-tip-ring {
+  vector-effect: non-scaling-stroke;
+  fill: none;
+}
+
+/* A dark edge under every mark, so it reads against a bright part of the picture as well as a dark one. */
+.glove-hand,
+.glove-click {
+  filter: drop-shadow(0 0 1px rgb(0 0 0 / 85%));
+}
+
+/* Only the fingertip markers take the pointer; everything else lets a click through to the picture. */
+.glove-bone,
+.glove-axes,
+.glove-click {
+  pointer-events: none;
+}
+
+.glove-bone {
+  stroke: var(--glove-hand);
+  stroke-width: 2px;
+  stroke-linecap: round;
+  opacity: 0.85;
+}
+
+.glove-axis--x {
+  --glove-axis: var(--critical);
+}
+
+.glove-axis--y {
+  --glove-axis: var(--positive);
+}
+
+.glove-axis--z {
+  --glove-axis: var(--accent);
+}
+
+.glove-axis {
+  stroke: var(--glove-axis);
+  stroke-width: 3px;
+  stroke-linecap: round;
+}
+
+/* The controller as tracked is context for the fitted wrist, so it is half as prominent. */
+.glove-axes--controller .glove-axis {
+  stroke-width: 1.5px;
+  opacity: 0.5;
+}
+
+.glove-tip {
+  cursor: pointer;
+  outline: none;
+}
+
+.glove-tip-hit {
+  fill: transparent;
+}
+
+.glove-tip-ring {
+  stroke: var(--glove-hand);
+  stroke-width: 2px;
+}
+
+.glove-tip-letter {
+  fill: var(--glove-hand);
+  font-weight: 700;
+  paint-order: stroke;
+  stroke: rgb(0 0 0 / 75%);
+  stroke-width: 3px;
+  vector-effect: non-scaling-stroke;
+  user-select: none;
+}
+
+.glove-tip--outside .glove-tip-ring {
+  stroke-dasharray: 3 3;
+}
+
+.glove-tip--selected .glove-tip-ring {
+  stroke: var(--text-main);
+  stroke-width: 3px;
+}
+
+.glove-tip:focus-visible .glove-tip-ring {
+  stroke: var(--accent);
+  stroke-width: 3px;
+}
+
+/* While a fingertip is being placed the other markers step back, so the picture under them can be judged. */
+.glove-overlay--placing .glove-tip:not(.glove-tip--selected) {
+  opacity: 0.35;
+}
+
+.glove-click-link {
+  stroke: var(--glove-hand);
+  stroke-width: 1.5px;
+  stroke-dasharray: 4 3;
+}
+
+.glove-click-arm {
+  stroke: var(--text-main);
+  stroke-width: 2px;
+  stroke-linecap: round;
+}
+
+/* Why the picture or its hands are missing, each on its own, with the way to ask again. */
+.glove-failure {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+}
+
+.glove-nav {
+  justify-content: flex-start;
+}
+
+.glove-position {
+  min-width: 110px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.glove-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+}
+
+.glove-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: var(--space-1);
+  border-radius: 2px;
+  background: var(--glove-hand);
+}
+
+.glove-axis-name {
+  margin-right: var(--space-1);
+  font-weight: 700;
+  color: var(--glove-axis);
+}
+
+.glove-hands {
+  list-style: none;
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.glove-hand-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-4);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--glove-hand);
+  border-radius: var(--radius-chip);
+  font-size: 13px;
+}
+
+/* The question that stands in for the Reset button until it is answered. */
+.glove-confirm {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  font-size: 13px;
 }

@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import { SettingsPanel, type SettingsBackend, type StationSetup } from "./SettingsPanel";
 import { SettingsHttpError, type OperatorSettings, type TaskFileListing } from "./settingsApi";
+import { outlastRenderSlice } from "./gloveOffsetTestDoubles";
 import { KITCHEN_FIXTURE, OPERATOR_SETTINGS_FIXTURE, SETTINGS_FIXTURE, STATIONS_FIXTURE, TASK_FILES_FIXTURE, TOOLS_FIXTURE, fakeStationRegistry } from "./settingsTestDoubles";
 import type { SetupStatus } from "./setupApi";
 import { SETUP_HELD, SETUP_READY } from "./setupTestDoubles";
@@ -76,6 +77,7 @@ function renderPanel(overrides: Partial<Parameters<typeof SettingsPanel>[0]> = {
     sidebarDefault: 460,
     onResetSidebar: vi.fn(),
     controlToken: "tok" as string | null,
+    onOpenTool: vi.fn(),
     backend,
     ...overrides,
   };
@@ -389,15 +391,34 @@ describe("Devices tab", () => {
     expect(backend.loadSetup).toHaveBeenCalledTimes(1);
   });
 
-  it("lists every calibration tool disabled with the backend's reason, and scopes fisheye rectification to SENSING stations", async () => {
-    renderPanel({ initialTab: "devices" }, fakeBackend({ operator: { ...OPERATOR_SETTINGS_FIXTURE, camera_type: "oak_d" } }));
+  it("lists the calibration tools and hands the page the id of the one the operator opens", async () => {
+    const { props } = renderPanel({ initialTab: "devices" });
     const tools = await screen.findByRole("region", { name: "Calibration tools" });
+    expect(within(tools).getAllByRole("listitem").map((row) => row.querySelector(".settings-list-name")?.textContent)).toEqual(TOOLS_FIXTURE.map((tool) => tool.name));
     const buttons = within(tools).getAllByRole("button", { name: "Open" }) as HTMLButtonElement[];
-    expect(buttons).toHaveLength(3);
-    expect(buttons.every((button) => button.disabled)).toBe(true);
-    expect(within(tools).getAllByText(/not wired in this build/)).toHaveLength(3);
-    expect(within(tools).getByText("Fisheye rectification")).toBeTruthy();
-    expect(within(tools).getByText(/Only fisheye lenses need this/)).toBeTruthy();
+    expect(buttons.map((button) => button.disabled)).toEqual([false, false, false]);
+    fireEvent.click(buttons[2]);
+    expect(props.onOpenTool).toHaveBeenCalledTimes(1);
+    expect(props.onOpenTool).toHaveBeenCalledWith("rectification");
+    // Opening a tool is the page's to do: the dialog neither closes itself nor changes tab.
+    expect(props.onClose).not.toHaveBeenCalled();
+    expect(tab("Devices").getAttribute("aria-current")).toBe("page");
+  });
+
+  it("lists a tool the backend cannot launch disabled with the backend's reason, and one for other cameras as such", async () => {
+    const tools = [
+      { ...TOOLS_FIXTURE[0], available: false, unavailable_reason: "the calibration directory is not writable" },
+      TOOLS_FIXTURE[1],
+      { ...TOOLS_FIXTURE[2], applies_to: "sensing_gmsl" },
+    ];
+    const { props } = renderPanel({ initialTab: "devices" }, fakeBackend({ tools, operator: { ...OPERATOR_SETTINGS_FIXTURE, camera_type: "oak_d" } }));
+    const card = await screen.findByRole("region", { name: "Calibration tools" });
+    const buttons = within(card).getAllByRole("button", { name: "Open" }) as HTMLButtonElement[];
+    expect(buttons.map((button) => button.disabled)).toEqual([true, false, true]);
+    expect(within(card).getByText(/the calibration directory is not writable\.$/)).toBeTruthy();
+    expect(within(card).getByText(/for SENSING GMSL cameras stations\.$/)).toBeTruthy();
+    for (const button of buttons) fireEvent.click(button);
+    expect(vi.mocked(props.onOpenTool).mock.calls).toEqual([["glove_offset"]]);
   });
 });
 
@@ -568,5 +589,132 @@ describe("SettingsPanel focus ownership", () => {
     unmount();
     expect(document.activeElement).toBe(trigger);
     trigger.remove();
+  });
+});
+
+describe("SettingsPanel reopened by closing a calibration tool", () => {
+  /** The tools' Open buttons, once the Devices tab lists them. */
+  const openButtons = async () => within(await screen.findByRole("region", { name: "Calibration tools" })).getAllByRole("button", { name: "Open" });
+
+  /**
+   * Have every effect of what is on the page run, so that a look at focus sees where the list's arrival left it
+   * and not a moment before. React always runs a render's effects before it renders again, so rendering again
+   * waits for exactly that, however long the machine takes.
+   */
+  const settleEffects = ({ rerender, props }: ReturnType<typeof renderPanel>) => rerender(<SettingsPanel {...props} />);
+
+  it("hands focus to that tool's Open button once the Devices tab lists it", async () => {
+    const view = renderPanel({ initialTab: "devices", initialFocusTool: "rectification" });
+    // The tools are still being read, so the dialog holds focus as on any opening.
+    expect(document.activeElement).toBe(screen.getByRole("dialog"));
+    const buttons = await openButtons();
+    settleEffects(view);
+    expect(document.activeElement).toBe(buttons[2]);
+  });
+
+  it("hands focus over with the render that lists the tools, so no key can be pressed between the list and the focus", async () => {
+    // The list is slow to draw, as any render can be on a busy machine: the effects of the render that draws it
+    // then run in a later task than the one that puts it on the page.
+    const slow = TOOLS_FIXTURE.map((tool) =>
+      Object.defineProperty({ ...tool }, "name", {
+        enumerable: true,
+        get: () => {
+          outlastRenderSlice();
+          return tool.name;
+        },
+      }),
+    );
+    renderPanel({ initialTab: "devices", initialFocusTool: "rectification" }, fakeBackend({ tools: slow }));
+    const dialog = screen.getByRole("dialog");
+    // Where focus is when the list has just come onto the page: the first moment a key press can find it.
+    const seen: Array<Element | null> = [];
+    const observer = new MutationObserver(() => {
+      if (seen.length === 0 && dialog.querySelector('[aria-label="Calibration tools"]') !== null) seen.push(document.activeElement);
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    const buttons = await openButtons();
+    observer.disconnect();
+    expect(seen).toEqual([buttons[2]]);
+  });
+
+  it("keeps focus on itself when opened any other way, or when that tool can no longer be opened", async () => {
+    const plain = renderPanel({ initialTab: "devices" });
+    await openButtons();
+    // Looked at once the list's effects have run, so that focus left where it was is not just focus not yet moved.
+    settleEffects(plain);
+    expect(document.activeElement).toBe(screen.getByRole("dialog"));
+    cleanup();
+    const tools = TOOLS_FIXTURE.map((tool) => (tool.id === "rectification" ? { ...tool, available: false, unavailable_reason: "the calibration directory is not writable" } : tool));
+    const unavailable = renderPanel({ initialTab: "devices", initialFocusTool: "rectification" }, fakeBackend({ tools }));
+    expect(((await openButtons())[2] as HTMLButtonElement).disabled).toBe(true);
+    settleEffects(unavailable);
+    expect(document.activeElement).toBe(screen.getByRole("dialog"));
+  });
+
+  it("does not take focus the operator has moved while the tools were being read", async () => {
+    const backend = fakeBackend();
+    const read = backend.loadStationSetup;
+    let answer = () => {};
+    backend.loadStationSetup = vi.fn((signal: AbortSignal) => new Promise<StationSetup>((resolve) => (answer = () => resolve(read(signal)))));
+    const view = renderPanel({ initialTab: "devices", initialFocusTool: "rectification" }, backend);
+    const close = screen.getByRole("button", { name: "Close" });
+    close.focus();
+    await act(async () => answer());
+    await openButtons();
+    settleEffects(view);
+    expect(document.activeElement).toBe(close);
+  });
+
+  it("hands focus over once: not again when the operator comes back to the Devices tab from another section", async () => {
+    const view = renderPanel({ initialTab: "devices", initialFocusTool: "rectification" });
+    const dialog = screen.getByRole("dialog");
+    const buttons = await openButtons();
+    settleEffects(view);
+    expect(document.activeElement).toBe(buttons[2]);
+    fireEvent.click(tab("Station"));
+    await stations();
+    // Where a click on the dialog's own background leaves focus.
+    dialog.focus();
+    fireEvent.click(tab("Devices"));
+    await openButtons();
+    settleEffects(view);
+    expect(document.activeElement).toBe(dialog);
+  });
+});
+
+/** The Node process the tests run in, as far as reading a file needs it; the page's own types do not describe it. */
+declare const process: { getBuiltinModule: (id: "node:fs") => { readFileSync: (path: URL, encoding: "utf8") => string } };
+
+describe("the dialog buttons under the page's stylesheet", () => {
+  // A test run answers a stylesheet import with nothing, so the rules are read from the file itself. Its address is
+  // spelled out from this file's: a relative URL built on `import.meta.url` is rewritten into a served one.
+  const stylesheet = process.getBuiltinModule("node:fs").readFileSync(new URL(import.meta.url.replace(/[^/]+$/, "styles.css")), "utf8");
+
+  /** How a button of the given kind looks: its opacity and its cursor. */
+  const look = (kind: string, attributes: Record<string, string> = {}) => {
+    const button = document.createElement("button");
+    button.className = kind;
+    for (const [name, value] of Object.entries(attributes)) button.setAttribute(name, value);
+    document.body.appendChild(button);
+    const { opacity, cursor } = getComputedStyle(button);
+    button.remove();
+    return { opacity, cursor };
+  };
+
+  it.each(["settings-primary", "settings-quiet", "settings-danger"])("marks a held %s button as it does a disabled one: dimmed, without the pointer", (kind) => {
+    const style = document.createElement("style");
+    style.textContent = stylesheet;
+    document.head.appendChild(style);
+    try {
+      const free = look(kind);
+      expect(free.cursor).toBe("pointer");
+      expect(free.opacity).not.toBe("0.45");
+      // A held control stays focusable, so it carries aria-disabled and not the disabled attribute.
+      expect(look(kind, { "aria-disabled": "true" })).toEqual({ opacity: "0.45", cursor: "default" });
+      expect(look(kind, { disabled: "" })).toEqual({ opacity: "0.45", cursor: "default" });
+      expect(look(kind, { "aria-disabled": "false" })).toEqual(free);
+    } finally {
+      style.remove();
+    }
   });
 });
