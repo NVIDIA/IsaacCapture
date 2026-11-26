@@ -158,8 +158,28 @@ def test_camera_is_aimed_once_at_the_first_thing_drawn(initial_camera):
     assert server.connect_client().camera.position == behind
 
     open_page.camera.position = (4.0, 4.0, 4.0)
-    view.update(Scene(points=(points("subject", (5, 5, 5), (9, 9, 9)),)))
+    view.update(Scene(points=(points("subject", (0, 0, -2), (2, 2, 0)),)))
     assert open_page.camera.position == (4.0, 4.0, 4.0), "the mouse keeps the camera"
+
+
+@pytest.mark.parametrize("initial_camera", [True, False], ids=["viser1", "viser0.2"])
+def test_camera_finds_a_subject_that_left_the_spot_it_was_aimed_at(initial_camera):
+    server = support.RecordingServer(initial_camera)
+    view = ViserView(server)
+    open_page = server.connect_client()
+    # A glove before its wrist pose is known: at the origin, on the floor.
+    view.update(Scene(points=(points("hand", (0, 0, 0)),)))
+    assert open_page.camera.look_at == pytest.approx((0.0, 0.0, 0.0))
+
+    view.update(Scene(points=(points("hand", (0.2, 1.3, -0.4)),)))
+
+    assert open_page.camera.look_at == pytest.approx((0.2, 1.3, -0.4))
+    assert open_page.camera.position == pytest.approx((0.2, 1.3 + 0.3 * 0.75, 0.35))
+    assert server.connect_client().camera.look_at == pytest.approx((0.2, 1.3, -0.4))
+
+    open_page.camera.position = (4.0, 4.0, 4.0)
+    view.update(Scene(points=(points("hand", (0.0, 1.0, -0.2)),)))
+    assert open_page.camera.position == (4.0, 4.0, 4.0), "the hand is still in sight"
 
 
 def test_a_small_subject_is_not_framed_closer_than_a_hand_span():

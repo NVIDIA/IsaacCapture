@@ -8,6 +8,7 @@ two is installed depends on how the environment was resolved (see the viser
 note in this example's pyproject.toml).
 """
 
+import math
 from typing import Any
 
 import numpy as np
@@ -43,9 +44,11 @@ def subject_aim(scene: Scene) -> Aim | None:
 
 
 class StartCamera:
-    """Where a browser starts looking: at the subject, once it is first drawn.
+    """Where a browser looks: at the subject when it is first drawn, and again
+    when the subject has gone further from that spot than the camera stands.
 
-    It aims once. Aiming every frame would fight the mouse.
+    A glove is drawn at the origin until a wrist pose places it, which can be
+    more than a metre from the hand. Aiming every frame would fight the mouse.
     """
 
     def __init__(self, server: Any) -> None:
@@ -66,11 +69,12 @@ class StartCamera:
     def _apply(self, camera: Any) -> None:
         camera.position, camera.look_at = self._aim
 
+    def _shows(self, centre: tuple[float, float, float]) -> bool:
+        return self._framed and math.dist(centre, self._aim[1]) <= math.dist(*self._aim)
+
     def frame(self, scene: Scene) -> None:
-        if self._framed:
-            return
         aim = subject_aim(scene)
-        if aim is None:
+        if aim is None or self._shows(aim[1]):
             return
         self._aim, self._framed = aim, True
         if self._initial_camera is not None:

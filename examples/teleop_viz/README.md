@@ -166,7 +166,9 @@ feeds them, `optical` by default, and `--hand-input none` leaves them out.
   inputs, an `Input` control switches between them.
 
 An inactive tracker, an invalid joint, and a bone with an invalid end are
-hidden. The camera aims at the subject once, when it is first drawn.
+hidden. The camera aims at the subject when it is first drawn. After that
+the mouse has the camera, until the subject has gone further from that spot
+than the camera stood from it. The camera then aims at the subject again.
 
 An incremental gripper input (`keyboard`, `spacemouse`, `gamepad`) moves the
 target at the rate it commands. The target starts at the centre of the
