@@ -94,6 +94,8 @@ MANUS_GLOVE_SPEC = NumericSourceSpec(
         # tells that apart from a genuinely valid pose that is zero. Slots follow the pose's joint order.
         FieldSpec("left_hand_joint_valid", "bool", (25,)),
         FieldSpec("right_hand_joint_valid", "bool", (25,)),
+        FieldSpec("left_sensor_pose", "float64", (5, 4, 4)),
+        FieldSpec("right_sensor_pose", "float64", (5, 4, 4)),
     ),
     "ManusFrame",
 )
@@ -358,8 +360,27 @@ def build_manus_glove_row(
         "right_hand_pose": right,
         "left_hand_joint_valid": left_valid,
         "right_hand_joint_valid": right_valid,
+        "left_sensor_pose": convert_sensor_pose(tracking, "left"),
+        "right_sensor_pose": convert_sensor_pose(tracking, "right"),
     }
     return row, (SKIP_NONE, SKIP_NONE)
+
+
+def convert_sensor_pose(tracking: dict[str, np.ndarray], side: Side) -> np.ndarray:
+    """One hand's (5,4,4) raw fingertip-sensor transforms in the Manus SDK frame, thumb to little finger; all
+    zero, like an invalid hand joint, when the glove reported none this tick.
+
+    Recorded as transforms, not quaternions: the SDK flips a quaternion's sign between samples, which the
+    element-wise interpolation of time alignment cannot cross. A rotation matrix has no second form."""
+    prefix = f"manus_{side}"
+    pose = np.zeros((5, 4, 4), dtype=np.float64)
+    # Only a reported set is converted: placeholder quaternions are not data.
+    if bool(tracking[f"{prefix}.sensor_present"]):
+        quats = np.asarray(tracking[f"{prefix}.sensor_orientations"], dtype=np.float64)
+        pose[:, :3, :3] = Rotation.from_quat(quats).as_matrix()
+        pose[:, :3, 3] = tracking[f"{prefix}.sensor_positions"]
+        pose[:, 3, 3] = 1.0
+    return pose
 
 
 def build_manus_glove_fields(tracking: dict[str, np.ndarray]) -> dict[str, np.ndarray] | None:

@@ -251,3 +251,11 @@ this repository.
 - The status page and `/api/server-status` show CaptureServer's configured cameras merged with what a session has observed: configured is not detected, and a camera nobody has observed has no state. Do not derive the inventory from the recording monitor or only from a session's streams.
 
 - Network-report text names the measured quantity and unit: frame counts per one-second sample are not durations or total missing-frame counts. Keep UI, CLI and failure reasons consistent without changing acceptance policy for a wording fix.
+
+## The wire tracking layout has hand-kept mirrors
+
+- A change to `IC_TRACKING_V1_FIELDS` is also a change to the frontend's `KNOWN_TRACKING_FIELDS`, the
+  `realDescriptor.test.ts` fixture (regenerate it, then compare it with the server's own descriptor) and the
+  CaptureServer README's offset table and descriptor example. Check each against the code's output, not by eye.
+- The acquisition adapter runs one code path for the real, mock and replay SDKs. Give a new SDK capability to
+  all three; never probe the SDK for it, which turns a missing export into silently absent data.
