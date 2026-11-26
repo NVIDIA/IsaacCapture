@@ -39,7 +39,9 @@ python -m isaaccapture_examples.teleop_viz --view hand --input wuji
 Ran 2026-11-25 with `--headset` on a PICO 4 Ultra and one right glove. At
 `212f6cf25` the fingers on the panel followed the glove, the loop ran at
 52 Hz, and the recording replayed to `eof`. At `d2d1bda27` the browser and
-the panel showed the hand together. With the plugin not built, the command
+the panel showed the hand together. Without `--headset`, at `04a9e4f01`, the
+hand in the browser followed the glove at 60 Hz, and the glove connected
+before the headset was worn. With the plugin not built, the command
 exits with status 2 and names the plugin (2026-11-22 at `b88939098`).
 
 ## Network

@@ -101,7 +101,7 @@ keyboard moved the target in a pseudo-terminal. On 2026-11-23 at `82dd3730f` and
 `synthetic`, `manus`, `pico`, the gripper inputs `controller`, `hand`, and
 `keyboard`, `--headset`, and the recording row. `optical`, `controller`,
 and `--headset` were seen on a Quest 3 too. On 2026-11-25 at `212f6cf25` and
-`d2d1bda27` the proof column was seen for `wuji`, with one right glove.
+`04a9e4f01` the proof column was seen for `wuji`, with one right glove.
 `haptikos`, `sharpa`, `noitom`, and `vive-tracker` were not built.
 [HARDWARE_MATRIX.md](HARDWARE_MATRIX.md) holds the results.
 
