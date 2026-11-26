@@ -408,7 +408,8 @@ can differ from the shipped profile.
 | `sipl.platform_config_name` | Empty; required for SIPL | Named platform inside the database/JSON. |
 | `sipl.link_masks` | Empty; required for SIPL | Sequence of unsigned masks, one per deserializer in transport order; passed to `ApplyMask`. Not an FPS knob. |
 | `sipl.nito_dir` | `/var/nvidia/nvcam/settings/sipl` | ISP tuning directory; loads `<module-name>.nito` on the Orin. Not a YAML sensor-mode selector. |
-| `sipl.isp0_buffers` | `6`; at least 2 | Number of ISP0 surfaces allocated/registered per sensor. Surface ownership and return timing affect pressure; increasing the count does not directly select FPS. |
+| `sipl.isp0_buffers` | `6`; at least 2 | Number of picture surfaces allocated/registered per sensor: ISP0 surfaces for a raw sensor, capture buffers and converted pictures for a YUV camera. Surface ownership and return timing affect pressure; increasing the count does not directly select FPS. |
+| `sipl.yuv_cameras` | Empty | SIPL pipeline indexes of the YUV422/UYVY cameras. Their capture output bypasses the ISP and is converted to NV12; a YUV camera that is not listed is refused. |
 | `network.bind` | `0.0.0.0`; nonempty | Sender TCP listening address. |
 | `network.port` | `5000`; 1–65535 | AVS1 TCP listening port. Receiver must connect here. |
 | `network.reconnect_ms` | `1000` | Retry delay for failed listen setup. Not a per-frame sleep or FPS limiter. |
