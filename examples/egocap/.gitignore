@@ -9,3 +9,6 @@ recording/egocap/stations/ego_stations.yaml
 # A station's upload settings belong in the login's configuration directory, never here. Ignoring the name is
 # the weakest of the guards: the code refuses the file in a source tree, and the leak scan fails a commit of it.
 station-upload.json
+
+# Takes recorded by tools/calibration/ when it is run from this directory.
+calibration_takes/

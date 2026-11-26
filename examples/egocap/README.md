@@ -672,6 +672,9 @@ environment for tracking, and the `oak` extra plus a camera's device ID for OAK-
 The backend and frontends are unchanged between mock and real mode — CaptureServer is the only
 process that differs.
 
+A rig with Manus gloves mounted on the controllers is calibrated with the terminal tools in
+[`tools/calibration/`](tools/calibration/README.md).
+
 ### The CloudXR service: status, start, stop
 
 Real tracking comes through a CloudXR service, which the headset connects to. CaptureServer does not start it: it
