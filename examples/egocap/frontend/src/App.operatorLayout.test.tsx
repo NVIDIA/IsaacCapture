@@ -4,7 +4,7 @@
 
 /**
  * The cameras-first operator page: the status bar, the camera stage, the control dock and the side drawer that
- * holds the 3D view and raw data. useCaptureSession is mocked so each test controls the snapshot directly.
+ * holds the hand view, the 3D view and raw data. useCaptureSession is mocked so each test controls the snapshot directly.
  */
 import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -14,6 +14,7 @@ import type { CalibrationDialogProps } from "./calibrationTypes";
 import type { PreviewSnapshot } from "./captureProtocol";
 import { DAY_REPORT_FIXTURE, UPTIME_FIXTURE } from "./dayReportTestDoubles";
 import { GLOVES_MISSING } from "./glovesTestDoubles";
+import { ABSENT_HAND, handDisplay, handSample, syntheticHand } from "./handTestDoubles";
 import { CAMERA_STOPPED, HEADSET_FROZEN, RECOVER_RUNS_CHECKS, SESSION, earlierTake, pendingTake, takeResult } from "./recordingTestDoubles";
 import type { RecordingSnapshot } from "./recordingTypes";
 import { OPERATOR_SETTINGS_FIXTURE, STATIONS_FIXTURE, TOOLS_FIXTURE } from "./settingsTestDoubles";
@@ -123,10 +124,10 @@ describe("operator page layout", () => {
     expect(screen.getByRole("separator", { name: "Resize side panel" })).not.toBeNull();
   });
 
-  it("always shows the 3D view above the details, with nothing to toggle", () => {
+  it("always shows the side panel, the 3D view above the details under the hand view, with no drawer to open", () => {
     const { container } = mount({ snapshot: snapshot({ visualization: { status: "ready", url: "http://lab:8085/", diagnostic: null } }) });
     const panels = Array.from(container.querySelectorAll(".op-sidebar .op-panel")).map((p) => p.getAttribute("aria-label"));
-    expect(panels).toEqual(["3D view", "Details"]);
+    expect(panels).toEqual(["Hand view", "3D view", "Details"]);
     expect(container.querySelector(".op-sidebar iframe")).not.toBeNull();
     expect(screen.getByText("Tracking data")).not.toBeNull();
     expect(screen.queryByRole("button", { name: "Details" })).toBeNull();
@@ -169,6 +170,77 @@ describe("operator page layout", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Stop\/Save/ }));
     await waitFor(() => expect(screen.getByText("STOPPING")).not.toBeNull());
     expect(screen.queryByText("REC")).toBeNull();
+  });
+});
+
+/** The side panel's sections, top to bottom. */
+const sidePanels = (container: HTMLElement) => Array.from(container.querySelectorAll(".op-sidebar .op-panel")).map((panel) => panel.getAttribute("aria-label"));
+
+describe("hand view on the recording screen", () => {
+  const hands = () => handSample(handDisplay(syntheticHand("left")), handDisplay(syntheticHand("right")));
+
+  it("leads the side panel, in a panel of its own, and draws nothing on the camera stage", () => {
+    const { container } = mount({ trackingSample: hands() });
+    expect(sidePanels(container)).toEqual(["Hand view", "3D view", "Details"]);
+    expect(screen.getByRole("complementary", { name: "Hand view, 3D view and details" })).not.toBeNull();
+    expect(screen.getByRole("img", { name: "Both hands as the gloves report them. Left hand tracked; right hand tracked." })).not.toBeNull();
+    expect(container.querySelector(".op-stage svg")).toBeNull();
+    expect(container.querySelector(".op-stage .hand-view")).toBeNull();
+  });
+
+  it("says which glove sends nothing", () => {
+    mount({ trackingSample: handSample(ABSENT_HAND, handDisplay(syntheticHand("right"))) });
+    expect(screen.getByRole("img", { name: "Both hands as the gloves report them. The left glove sends nothing; right hand tracked." })).not.toBeNull();
+    expect(screen.getByText("No data from the left glove")).not.toBeNull();
+  });
+
+  it("does not draw hands from a feed that is no longer live", () => {
+    mount({ phase: "reconnecting", trackingSample: hands() });
+    expect(screen.getByRole("img", { name: /The left glove sends nothing; the right glove sends nothing\.$/ })).not.toBeNull();
+  });
+
+  it("hides from its own button, remembers that, and hands focus to the side panel it was in", () => {
+    const { container } = mount({ trackingSample: hands() });
+    expect(container.querySelector(".op-sidebar [role='status']")?.textContent).toBe("");
+    const hide = screen.getByRole("button", { name: "Hide the hand view" });
+    hide.focus();
+    fireEvent.click(hide);
+    expect(sidePanels(container)).toEqual(["3D view", "Details"]);
+    expect(container.querySelector(".hand-view")).toBeNull();
+    expect(window.localStorage.getItem("egocap.handView")).toBe("off");
+    // The button is gone with the panel: focus is on the side panel, not dropped to the top of the page.
+    expect(document.activeElement).toBe(screen.getByRole("complementary", { name: "3D view and details" }));
+    expect(container.querySelector(".op-sidebar [role='status']")?.textContent).toBe("The hand view is hidden. Show it again in Settings, under Display.");
+    // The rest of the page is as it was.
+    expect(container.querySelector(".op-stage .camera-grid")).not.toBeNull();
+    expect(container.querySelector(".op-dock .recording-panel")).not.toBeNull();
+  });
+
+  it("stays hidden on the next load, and comes back from Settings, Display", () => {
+    window.localStorage.setItem("egocap.handView", "off");
+    const { container } = mount({ trackingSample: hands() });
+    expect(sidePanels(container)).toEqual(["3D view", "Details"]);
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const dialog = screen.getByRole("dialog", { name: "Settings" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Display" }));
+    const setting = within(dialog).getByRole("checkbox", { name: "Show the hand view" }) as HTMLInputElement;
+    expect(setting.checked).toBe(false);
+    fireEvent.click(setting);
+    expect(setting.checked).toBe(true);
+    // The page behind the dialog follows at once, and the choice is remembered.
+    expect(sidePanels(container)).toEqual(["Hand view", "3D view", "Details"]);
+    expect(window.localStorage.getItem("egocap.handView")).toBe("on");
+    fireEvent.click(setting);
+    expect(sidePanels(container)).toEqual(["3D view", "Details"]);
+    expect(window.localStorage.getItem("egocap.handView")).toBe("off");
+  });
+
+  it("shows the setting switched off after Hide was pressed", () => {
+    mount({ trackingSample: hands() });
+    fireEvent.click(screen.getByRole("button", { name: "Hide the hand view" }));
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Settings" })).getByRole("button", { name: "Display" }));
+    expect((screen.getByRole("checkbox", { name: "Show the hand view" }) as HTMLInputElement).checked).toBe(false);
   });
 });
 

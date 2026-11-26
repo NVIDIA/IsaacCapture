@@ -76,6 +76,8 @@ function renderPanel(overrides: Partial<Parameters<typeof SettingsPanel>[0]> = {
     sidebarWidth: 460,
     sidebarDefault: 460,
     onResetSidebar: vi.fn(),
+    handViewShown: true,
+    onHandViewShown: vi.fn(),
     controlToken: "tok" as string | null,
     onOpenTool: vi.fn(),
     backend,
@@ -510,6 +512,33 @@ describe("Display tab", () => {
     renderPanel({ sidebarWidth: 460, initialTab: "display" });
     expect(screen.getByText("460 px (default)")).toBeTruthy();
     expect((screen.getByRole("button", { name: "Reset side panel width" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe("Display tab's hand view setting", () => {
+  it("shows whether the hand view is on and asks the page to flip it", () => {
+    const { props, unmount } = renderPanel({ initialTab: "display", handViewShown: true });
+    const card = screen.getByRole("region", { name: "Hand view" });
+    expect(within(card).getByText("Remembered in this browser only.")).toBeTruthy();
+    const setting = within(card).getByRole("checkbox", { name: "Show the hand view" }) as HTMLInputElement;
+    expect(setting.checked).toBe(true);
+    // The box is described by what the hand view is and that it leaves the recording alone.
+    expect(document.getElementById(setting.getAttribute("aria-describedby") ?? "")?.textContent).toBe(
+      "A drawing of both hands as the gloves report them, at the top of the side panel. It is there to see that the gloves are tracking and the fingers move. It changes nothing in what is recorded.",
+    );
+    fireEvent.click(setting);
+    expect(props.onHandViewShown).toHaveBeenCalledExactlyOnceWith(false);
+    unmount();
+    const off = renderPanel({ initialTab: "display", handViewShown: false });
+    const box = screen.getByRole("checkbox", { name: "Show the hand view" }) as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    fireEvent.click(box);
+    expect(off.props.onHandViewShown).toHaveBeenCalledExactlyOnceWith(true);
+  });
+
+  it("needs no control token: it is this browser's choice", () => {
+    renderPanel({ initialTab: "display", controlToken: null });
+    expect((screen.getByRole("checkbox", { name: "Show the hand view" }) as HTMLInputElement).disabled).toBe(false);
   });
 });
 

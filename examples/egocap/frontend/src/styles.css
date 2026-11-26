@@ -2456,11 +2456,136 @@ below for the narrow/stacked layout). */
   color: var(--text-secondary);
 }
 
+/* --- Hand view ----------------------------------------------------------- */
+
+/* The two hands are an identity, not a state, so they take colours no state uses. Checked against --surface with
+   a palette validator: each is over 3:1 against it, and the pair stays apart under red-green colour-blindness.
+   The outline that stands in for a silent glove is a neutral that still reaches 3:1. */
+:root {
+  --hand-left: #0891b2;
+  --hand-right: #d946ef;
+  --hand-outline: #5a6e8a;
+}
+
+.hand-view {
+  /* Each hand's height follows the window's, as the 3D view under it does, so a short window keeps both. */
+  --hand-view-height: clamp(120px, 17vh, 190px);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  padding: var(--space-3) var(--space-4);
+}
+
+.hand-view-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.hand-view-header h3 {
+  margin: 0;
+}
+
+.hand-view-hide {
+  padding: 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.hand-view-hide:hover {
+  background: var(--surface-raised);
+  color: var(--text-main);
+}
+
+.hand-view-hide:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* The drawing keeps its shape, so in a wide side panel it stays its own width with its captions under the hands. */
+.hand-view-figure {
+  width: min(100%, calc(var(--hand-view-height) * 320 / 158));
+  margin: var(--space-2) auto 0;
+}
+
+.hand-view-drawing {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 320 / 158;
+}
+
+.hand-view-hand--left {
+  color: var(--hand-left);
+}
+
+.hand-view-hand--right {
+  color: var(--hand-right);
+}
+
+.hand-view-bones {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+
+/* A line across a joint that is missing: thinner and dashed, so it does not read as a bone that was measured. */
+.hand-view-bones--bridged {
+  stroke-width: 2;
+  stroke-dasharray: 3 5;
+}
+
+/* A ring of the panel's own surface keeps joints apart where a bent finger stacks them. */
+.hand-view-joints {
+  fill: currentColor;
+  stroke: var(--surface);
+  stroke-width: 1.5;
+}
+
+.hand-view-outline {
+  fill: none;
+  stroke: var(--hand-outline);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 4 6;
+}
+
+/* Room for two lines whatever the captions say: a glove dropping out must not push the 3D view down a line. */
+.hand-view-captions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-2);
+  min-height: 3em;
+  margin-top: var(--space-1);
+  font-size: 13px;
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+/* A caption that reports a problem is the message, so it is in the main text colour; the mark carries the tone. */
+.hand-view-caption--problem {
+  color: var(--text-main);
+  font-weight: 600;
+}
+
+.hand-view-caption-mark {
+  margin-right: 6px;
+}
+
 /* ==========================================================================
  * Operator layout: the cameras are the page.
  *
- * A status bar on top, every remaining pixel to the cameras, a control dock below, and a side drawer for the 3D
- * view and raw data. Scoped under .app-shell--operator so the older generic rules above stay untouched.
+ * A status bar on top, every remaining pixel to the cameras, a control dock below, and a side drawer for the hand
+ * view, the 3D view and raw data. Scoped under .app-shell--operator so the older generic rules above stay untouched.
  * ========================================================================== */
 
 :root {
@@ -3155,7 +3280,7 @@ below for the narrow/stacked layout). */
   padding-right: var(--space-1);
 }
 
-/* --- Side panel: always showing, 3D view above Details, width chosen by dragging the divider ------------------ */
+/* --- Side panel: always showing, hand view (when on) then 3D view above Details, width chosen by the divider --- */
 
 .op-body {
   flex: 1 1 auto;
@@ -3224,10 +3349,24 @@ below for the narrow/stacked layout). */
   min-height: 0;
 }
 
-/* The 3D view keeps its own height (a little taller in a wider panel); Details takes what is left and scrolls inside
-   itself, so neither is ever pushed off the screen. */
-.op-panel--3d {
+/* The hand view and the 3D view keep their own height (the 3D view a little taller in a wider panel); Details takes
+   what is left and scrolls inside itself, so without the hand view neither it nor the 3D view is pushed off the
+   screen. */
+.op-panel--3d,
+.op-panel--hands {
   flex: none;
+}
+
+/* The hand view takes its height from Details, which a short window would squeeze to nothing. Under the hand view
+   Details keeps a floor instead, and the side panel scrolls to it. */
+.op-panel--hands ~ .op-panel--details {
+  min-height: 200px;
+}
+
+/* Focus lands here when the hand view is hidden from its own button, which goes with it. */
+.op-sidebar:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .op-sidebar .pose-viser-viewport--normal {

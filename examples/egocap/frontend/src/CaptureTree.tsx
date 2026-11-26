@@ -13,12 +13,27 @@
  */
 import { useEffect, useState } from "react";
 import type { AcceptedTracking } from "./useCaptureSession";
+import { OPENXR_26_JOINT_NAMES } from "./handJoints";
 import type { ControllerDisplay, DecodedTracking, HandDisplay, HeadDisplay } from "./trackingDecoder";
 
 /** A sample older than this is no longer presented as current -- shared
  * with App.tsx's CameraGrid so tracking and camera staleness use one
  * consistent threshold. */
 export const TRACKING_STALE_AFTER_MS = 2_000;
+
+/** How old a tracking sample is at `nowMonotonic`: the age the backend last reported for the stream plus the
+ * time since that report reached this page. Null without a sample, or before any age was reported. */
+export function trackingSampleAgeMs(sample: AcceptedTracking | null, nowMonotonic: number): number | null {
+  if (sample === null || sample.snapshotAgeMs === null) return null;
+  return sample.snapshotAgeMs + (nowMonotonic - sample.snapshotReceivedAtMonotonic);
+}
+
+/** The sample's values while they are still current at `nowMonotonic`, else null. Every view of the tracking
+ * stream masks a stale sample through this, so none keeps showing an old pose as live after another has let go. */
+export function currentTracking(sample: AcceptedTracking | null, nowMonotonic: number): DecodedTracking | null {
+  const age = trackingSampleAgeMs(sample, nowMonotonic);
+  return sample === null || age === null || age > TRACKING_STALE_AFTER_MS ? null : sample.decoded;
+}
 
 /** A cell's value is one of three distinct states -- a present-but-invalid
  * observation ("invalid") must never collapse into the same dash used for
@@ -203,41 +218,6 @@ function ControllerBranch({ label, controller }: { label: string; controller: Co
   );
 }
 
-/** The standard OpenXR XR_EXT_hand_tracking 26-joint name/order (Palm,
- * Wrist, then 4 thumb + 5-per-finger joints for index/middle/ring/little)
- * -- the wire protocol identifies this ordering scheme by reference
- * (HandJointOrder.OPENXR_26, validated in captureProtocol.ts), not by
- * sending names, so the matching label set for that one supported scheme
- * lives here. */
-const OPENXR_26_JOINT_NAMES = [
-  "Palm",
-  "Wrist",
-  "Thumb Metacarpal",
-  "Thumb Proximal",
-  "Thumb Distal",
-  "Thumb Tip",
-  "Index Metacarpal",
-  "Index Proximal",
-  "Index Intermediate",
-  "Index Distal",
-  "Index Tip",
-  "Middle Metacarpal",
-  "Middle Proximal",
-  "Middle Intermediate",
-  "Middle Distal",
-  "Middle Tip",
-  "Ring Metacarpal",
-  "Ring Proximal",
-  "Ring Intermediate",
-  "Ring Distal",
-  "Ring Tip",
-  "Little Metacarpal",
-  "Little Proximal",
-  "Little Intermediate",
-  "Little Distal",
-  "Little Tip",
-] as const;
-
 /** One hand's nested branch: the full 26-joint table, grouped by
  * Position/Orientation column headers. */
 function HandBranch({ label, hand }: { label: string; hand: HandDisplay | null }) {
@@ -353,12 +333,10 @@ export function CaptureTree({
     return () => clearInterval(id);
   }, []);
 
-  const elapsedSinceSnapshot = trackingSample === null ? 0 : performance.now() - trackingSample.snapshotReceivedAtMonotonic;
-  const effectiveAge =
-    trackingSample === null || trackingSample.snapshotAgeMs === null ? null : trackingSample.snapshotAgeMs + elapsedSinceSnapshot;
-  const stale = effectiveAge === null || effectiveAge > TRACKING_STALE_AFTER_MS;
-  const unavailable = trackingSample === null || stale;
-  const tracking = unavailable ? null : trackingSample.decoded;
+  const now = performance.now();
+  const effectiveAge = trackingSampleAgeMs(trackingSample, now);
+  const tracking = currentTracking(trackingSample, now);
+  const unavailable = tracking === null;
   const ageLabel = unavailable || effectiveAge === null ? null : `Sample age ${Math.round(effectiveAge)} ms`;
   const captionText = unavailable
     ? (diagnostic ?? (trackingSample === null ? "No tracking sample yet." : "Tracking stale."))

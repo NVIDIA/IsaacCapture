@@ -36,6 +36,8 @@ import {
   saveSidebarWidth,
 } from "./sidebarWidth";
 import { deviceTone, retainedTone, type Tone } from "./deviceHealth";
+import { HandView } from "./HandView";
+import { loadHandViewShown, saveHandViewShown } from "./handViewSetting";
 import { PoseViserPanel } from "./PoseViserPanel";
 import { RecordingPanel } from "./RecordingPanel";
 import { RectificationDialog } from "./RectificationDialog";
@@ -476,8 +478,9 @@ export default function App() {
   // A live take frames the cameras in red, so the state reads from across the room; never from a stale feed.
   const recording = presentation.live && recordingSnapshot?.episodePhase === "RECORDING";
   const [panelPhase, setPanelPhase] = useState<RecordingPhase>("idle");
-  // The side panel is always showing: the 3D view above the raw data. Its width is the operator's to choose by
-  // dragging the divider; the cameras, status bar and controls take whatever it leaves. The choice is remembered.
+  // The side panel is always showing: the hand view while it is on, then the 3D view above the raw data. Its width
+  // is the operator's to choose by dragging the divider; the cameras, status bar and controls take whatever it
+  // leaves. The choice is remembered.
   const [sidebarWidth, setSidebarWidth] = useState(() => clampSidebarWidth(loadSidebarWidth(), window.innerWidth));
   const [resizing, setResizing] = useState(false);
   // The latest clamped width, readable from event handlers without a stale closure (a drag end must save the final value).
@@ -495,6 +498,21 @@ export default function App() {
     window.addEventListener("resize", refit);
     return () => window.removeEventListener("resize", refit);
   }, []);
+  // The hand view is this browser's choice, flipped by the setting in Settings and by the panel's own Hide button.
+  const [handViewShown, setHandViewShown] = useState(loadHandViewShown);
+  const sidebarRef = useRef<HTMLElement | null>(null);
+  /** Show or hide the hand view and remember the choice. */
+  const showHandView = useCallback((shown: boolean) => {
+    setHandViewShown(shown);
+    saveHandViewShown(shown);
+  }, []);
+  /** Hide the hand view from its own button. The button goes with the panel, so focus is handed to the side
+   * panel it was in: left on a removed element it would fall back to the top of the page. The side panel is
+   * not a button, so Space still switches voice commands afterwards. */
+  const hideHandView = useCallback(() => {
+    showHandView(false);
+    sidebarRef.current?.focus();
+  }, [showHandView]);
   const unavailable = response === null && feedHealth === "unavailable";
   // At most one dialog is open over the page; while one is, the page behind it takes no input. A calibration
   // tool is one of them: it is opened from Settings and takes its place.
@@ -610,6 +628,8 @@ export default function App() {
         sidebarWidth={sidebarWidth}
         sidebarDefault={SIDEBAR_DEFAULT_PX}
         onResetSidebar={() => applyWidth(SIDEBAR_DEFAULT_PX, true)}
+        handViewShown={handViewShown}
+        onHandViewShown={showHandView}
         controlToken={controlToken}
         cameraSources={cameraSources}
         setup={setup}
@@ -687,7 +707,16 @@ export default function App() {
                 if (!dragging) saveSidebarWidth(sidebarWidthRef.current);
               }}
             />
-            <aside className="op-sidebar" aria-label="3D view and details">
+            <aside ref={sidebarRef} tabIndex={-1} className="op-sidebar" aria-label={handViewShown ? "Hand view, 3D view and details" : "3D view and details"}>
+              {handViewShown && (
+                <section className="op-panel op-panel--hands" aria-label="Hand view">
+                  <HandView trackingSample={presentation.live ? trackingSample : null} onHide={hideHandView} />
+                </section>
+              )}
+              {/* Always in the page, so a screen reader hears the change when the panel goes and learns where to bring it back. */}
+              <p className="visually-hidden" role="status">
+                {handViewShown ? "" : "The hand view is hidden. Show it again in Settings, under Display."}
+              </p>
               <section className="op-panel op-panel--3d" aria-label="3D view">
                 <PoseViserPanel
                   visualization={snapshot?.visualization ?? null}

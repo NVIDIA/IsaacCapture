@@ -178,6 +178,8 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
     calibration files are an advisory item and takes are allowed; on, they fail and hold recording. A change is
     followed by an immediate read of the checklist. The calibration tools are listed beneath it, each opening its
     own dialog (see "Calibration tools" below).
+  - *Display* holds this browser's own choices: *Show the hand view* (see [Hand view](#hand-view)) and the side
+    panel's width, then the keyboard shortcuts. Nothing on it needs the control token.
   - *Advanced* shows what the deployment runs with, read-only. Its *Capture checks* card names the thresholds takes are
     judged by: whether a take marked bad is quarantined or flagged, the camera minimum rate, the frozen-stream limit,
     the defaults file's name and SHA-256, and what the station file changed. They are set in files, never from the page.
@@ -376,8 +378,10 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
 - **Control dock (bottom).** Record / Stop-Save / Discard are large; an unset operator or control-token field leads the dock,
   and once set shrinks to a quiet line. The dock hides the recording panel's own header and status line, since the bar
   above shows them, and the panel draws the last take's outcome above the cameras, not here.
-- **Side panel (right).** Always showing: the 3D tracking view on top and the raw tracking tables and session details beneath
-  it (Details scrolls inside itself, so neither is pushed off the screen). **Drag the divider** between it and the main column
+- **Side panel (right).** Always showing: the hand view on top while it is switched on, then the 3D tracking view, then
+  the raw tracking tables and session details (Details scrolls inside itself, so it and the 3D view are never pushed
+  off the screen; with the hand view above them a short window has no room for all three, and the side panel scrolls
+  to Details instead). **Drag the divider** between it and the main column
   to choose its width -- pulling left widens the panel and narrows the cameras, status bar and controls, and the other way
   round. The divider also works from the keyboard (focus it, then Left / Right arrows, Shift for bigger steps, Home / End for
   the limits) and double-click resets it. The width is clamped between 400 px and 1000 px and never leaves the main column
@@ -564,6 +568,61 @@ EGOCAP_VISER_ENABLED=0 uv run uvicorn egocap_web.app:app --app-dir backend --por
   anywhere outside it first.
 - A failed or slow start of the view never stops capture or the page; the page shows the 3D view as unavailable with the
   reason.
+
+## Hand view
+
+The side panel leads with a drawing of both hands as the gloves report them (`HandView.tsx`), the left hand on the
+left. It is there to see at a glance that both gloves are tracking and that the drawing follows the fingers. It is a
+panel of its own, never drawn over a camera picture, and it changes nothing in what is recorded.
+
+- Each hand is drawn flat, seen from the back, wrist at the bottom and fingers up, at a size taken from the hand
+  itself. It shows how the fingers are bent, not where the hand is in the room: there is no floor and there are no
+  axes, and a hand that is moved, turned or flipped over without bending a finger is drawn exactly as before. A fist
+  is drawn at the open hand's scale, so closing the hand does not zoom in.
+- The hands differ in colour and in the shape of their joints (discs on the left hand, diamonds on the right), and
+  each half is named under the drawing. A glove that sends nothing leaves a dashed outline and the words "No data
+  from the left glove" (or right). "Not enough valid joints from the left glove" means it reports, but not the wrist and
+  knuckles a drawing is built on. "Left hand, some joints missing" means the hand is drawn without the joints
+  flagged invalid: a dashed line bridges a gap, and nothing is drawn past the last valid joint of a finger. The
+  drawing's text alternative says the same for both hands.
+- **Show the hand view** in Settings, Display, switches it on and off, and *Hide* on the panel flips the same
+  setting. The choice is remembered in this browser (`localStorage`) and is on until someone switches it off. Off,
+  the panel is gone and the side panel is the 3D view above Details, as without it.
+- It draws from the tracking samples the Details tables list (`hand_left.*` and `hand_right.*`: the 26 OpenXR
+  joints of each hand, as positions in metres in the stream's reference space with a validity flag per joint), and
+  like them it shows nothing from a sample older than two seconds or from a feed that is not live.
+
+How a hand is laid flat (`handProjection.ts`):
+
+- The frame comes from three positions: the wrist and the index and little-finger knuckles. "Up" runs from the
+  wrist to the midpoint of the two knuckles, "across" is the line between them with its "up" part removed, and
+  every joint is projected onto those two. Joint orientations are not used: a glove passes its maker's bone
+  rotations through, and their axes are not the ones OpenXR gives a tracked hand.
+- Only differences and dot products of positions go into it, so the result does not depend on the tracking space's
+  axes or origin. The price is that three positions cannot tell a hand from its mirror image: the side the stream
+  names decides the mirroring, so `hand_left` is always drawn as a left hand.
+- The size is the longest wrist-to-fingertip chain measured along its bones, eased from sample to sample. Bone
+  lengths do not change as fingers bend. The scale is only ever reduced from that, and only to keep a joint from
+  leaving its half of the drawing.
+
+### What has not been checked on real gloves
+
+The finger chains (`HAND_FINGER_CHAINS` and `HAND_KNUCKLE_ROW` in `handJoints.ts`) are the OpenXR joint order taken
+at its word, and `handJoints.test.ts` holds them to a synthetic hand, not to a glove. With gloves on, each of
+these takes under a minute:
+
+- **Joint order.** Hold both hands open with the fingers spread. Each finger must be one line from the wrist to its
+  tip, the joints evenly along it, with no bone crossing to another finger. Then bend one finger at a time, thumb
+  to little finger: only that finger's line may shorten, in that order across the drawing. Crossed bones or the
+  wrong finger moving mean the glove's joints arrive in another order: correct the tables in `handJoints.ts`.
+- **Which hand is which.** Keep the right hand still and wiggle the left fingers: only the left half, the one drawn
+  in discs, may move. Then the other hand.
+- **Thumb side.** With both hands open, both thumbs are drawn pointing toward the middle of the panel. A thumb
+  pointing outward means the index and little-finger knuckles are not the joints `HAND_KNUCKLE_ROW` names.
+- **Axes.** Turn an open hand palm up, then palm down, then point the fingers at the floor: the drawing must stay
+  as it is. If it leans or flattens as the hand turns, a joint the frame is built from is misnamed (the wrist or a
+  knuckle).
+- **Size.** Make a fist and open it: the palm must keep its size while the fingers fold toward it.
 
 ## Voice commands (optional)
 
