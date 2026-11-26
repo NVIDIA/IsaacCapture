@@ -54,7 +54,7 @@ stdout with `--status json`.
 | What | Result |
 | --- | --- |
 | Replay of a generated recording, `--view hand`, `body`, and `gripper` | Each runs 300 frames and exits 0 with reason `eof` (2026-11-22, `b88939098`) |
-| Test suite, `cd tests/python/examples/teleop_viz && python -m pytest -q` | `278 passed` (2026-11-25, `d2d1bda27`) |
+| Test suite, `cd tests/python/examples/teleop_viz && python -m pytest -q` | `278 passed`, and `275 passed, 3 skipped` with no GPU (2026-11-25, `643865d7f`) |
 | `--headset` against a CloudXR runtime with no headset attached | XR session created and shared with tracking, 30 frames submitted and rendered without error, exit 0, with `--panel-anchor head` and `world`. The runtime has no headset to show them on. Ctrl+C ended a longer run with reason `interrupt` (2026-11-22, `b88939098`) |
 | Headset panel GPU path, offscreen (Pillow image, cupy upload, quad layer, render, readback) | Test passes (2026-11-22, `b88939098`) |
 | Live `--record` with a worn headset, then `--replay` | Hand, gripper, body, and Manus recordings each replayed to `eof` with the data in them. The gripper replay printed the same status as the live run (2026-11-23, `82dd3730f` and `def637849`). Wuji recordings with and without `--headset` did the same (2026-11-25, `212f6cf25` and `04a9e4f01`) |

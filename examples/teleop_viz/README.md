@@ -19,30 +19,66 @@ such a file again with no headset, CloudXR runtime, or device plugin.
 
 Coding agents start at [AGENTS.md](AGENTS.md), which has the exact commands
 and the check for each. [HARDWARE_MATRIX.md](HARDWARE_MATRIX.md) lists what
-has been tested on hardware. Nothing has been tested yet with a person
-wearing the headset.
+has been tested on hardware and what has not.
+
+A replay needs no GPU and no NVIDIA driver. A live run needs the CloudXR
+runtime. `--headset` also needs a build with `BUILD_VIZ` on, which configure
+turns off when it finds no Vulkan or no CUDA Toolkit.
 
 Each command on this page is followed by a line that says whether it was run,
 on which date, and at which commit.
 
 ## Install
 
-In a venv set up as in [Running an example](../README.md#running-an-example):
+On a new Ubuntu 24.04 machine, from nothing to the installed example:
 
 ```bash
+sudo apt-get update
+sudo apt-get install -y git curl build-essential cmake clang-format-14 ccache patchelf pkg-config glslang-tools \
+    libegl-dev libwayland-dev libx11-dev libxcursor-dev libxext-dev libxi-dev \
+    libxinerama-dev libxkbcommon-dev libxrandr-dev
+curl -LsSf https://astral.sh/uv/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+
+git clone https://github.com/NVIDIA/IsaacCapture.git
+cd IsaacCapture
+cmake -B build
+cmake --build build --parallel
+cmake --install build
+
+uv venv --python 3.11 --seed .venv
+source .venv/bin/activate
+uv pip install "isaaccapture[cloudxr,retargeters-lite]==$(cut -d. -f1,2 VERSION)+local" \
+    --find-links=./install/wheels/ --reinstall-package isaaccapture
 uv pip install -e ./examples/teleop_viz --no-sources
 ```
 
-Checked 2026-11-22 at `b88939098` with `--dry-run`, in a venv that already
-had the example.
+Ran 2026-11-25 at `643865d7f` in a bare Ubuntu 24.04 container with no GPU,
+with the clone taken from a local copy of that commit. The three replays of
+[Watch a generated recording](#watch-a-generated-recording) then ran to `eof`.
 
-Keep `-e`. The example looks for device plugins in `install/plugins` relative
-to its own source files, so a copy in `site-packages` finds only the plugins
-in the wheel.
+These are the steps of
+[Build from source](https://nvidia.github.io/IsaacCapture/main/development/build_from_source/index.html)
+with the wheel extras this example needs. That page is the reference for the
+build flags and for another Python version. In a venv that is already set up
+as in [Running an example](../README.md#running-an-example), the last line is
+the whole install.
 
-The example runs on viser 0.2 and on viser 1.x. A resolve with no override
-picks viser 0.2, because viser 1.x caps `websockets` below the version that
-CloudXR needs. The repository venv overrides the cap and has viser 1.1.
+- **Wheel extras.** The example needs `cloudxr` and `retargeters-lite`, and
+  the venv they made was 0.65 GB. The `[retargeters,cloudxr,ui]` set of the
+  build page holds them too, adds torch, and made a 6.4 GB venv (both
+  2026-11-25 at `643865d7f`).
+- **Version.** A local build is `X.Y+local`, and `X.Y` is the first two
+  numbers of the `VERSION` file, which the `cut` reads.
+- **Keep `-e`.** The example looks for device plugins in `install/plugins`
+  relative to its own source files, so a copy in `site-packages` finds only
+  the plugins in the wheel.
+- **viser.** Installed from the repository root, the venv has viser 1.1,
+  because the root `pyproject.toml` drops viser's cap on `websockets`, which
+  is below the version that CloudXR needs. `uv pip check` then reports that
+  viser requires an older `websockets`. That report is expected, so leave the
+  versions as they are. A resolve with no override picks viser 0.2, and the
+  example runs on both.
 
 ## Watch a generated recording
 
@@ -318,10 +354,22 @@ percentile over 180 samples, and the cupy upload took 1.3 ms (2026-11-22).
 
 ## Tests
 
+The venv of [Install](#install) has no pytest, so add it first:
+
 ```bash
+uv pip install pytest
 cd tests/python/examples/teleop_viz && python -m pytest -q
+```
+
+Ran 2026-11-25 at `643865d7f`. It reported `278 passed` on a workstation with
+an NVIDIA GPU, and `275 passed, 3 skipped` in a container with no GPU, where
+`test_headset_panel_gpu.py` skips.
+
+```bash
 ctest --test-dir build -R teleop_viz
 ```
 
-Both ran 2026-11-22 at `b88939098`. The first reported `256 passed`. CTest
-runs the same files, one test per file, and all passed.
+CTest runs the same files, one test per file, and all passed on the
+workstation (2026-11-25 at `643865d7f`). The build registers them only with
+`BUILD_VIZ` on. In the container, where configure turned `BUILD_VIZ` off,
+this command reported `No tests were found`.

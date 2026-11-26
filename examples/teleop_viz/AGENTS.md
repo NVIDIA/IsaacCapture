@@ -8,10 +8,9 @@ SPDX-License-Identifier: Apache-2.0
 Use this page when a user asks to see an Isaac Capture input device, for
 example "show my hands". It gives the command for each device and the field
 of the status line that proves the command worked. Run every command from
-the repository root, in the venv that has the example installed. The install
-command is `uv pip install -e ./examples/teleop_viz --no-sources`, checked
-with `--dry-run` on 2026-11-22 at `b88939098`. The venv itself is set up as in
-[Running an example](../README.md#running-an-example).
+the repository root, in the venv that has the example installed.
+[Install](README.md#install) has every command from a new machine to that
+venv, in one block.
 
 `P` below stands for `python -m isaaccapture_examples.teleop_viz`.
 
@@ -27,16 +26,24 @@ with `--dry-run` on 2026-11-22 at `b88939098`. The venv itself is set up as in
 - For a check, add `--frames N` or `--duration S` so that the run ends. For a
   user who wants to watch, leave the run going and give them the URL from the
   viser box. Ctrl+C ends it with reason `interrupt`.
+- A run that a script starts in the background with `&` ignores SIGINT. End
+  it with `--duration S`, or with SIGTERM, which gives exit status 143 and no
+  `exit` event. Stop every viewer you started, or tell the user which ones
+  you left running and on which port.
 - Pass a free `--port`. The default is 8080. If the port is taken, viser 1.1
   binds the next free port. Read the port from the `viser_port` field of the
   `start` event, not from your own flag.
 - Exit status 0 is a finished run. Exit status 2 is a usage error, with the
-  cause on the last line of stderr. Exit status 1 is a failed headset panel.
+  cause on the last line of stderr. Exit status 1 is a failed headset panel,
+  or a live run that had to start the CloudXR service while the EULA was not
+  accepted.
 
 ## Run the device-free check first
 
-The check needs no headset, no CloudXR runtime, and no plugin. It proves that
-the install, the pipeline, the viser server, and the status line work.
+The check needs no headset, no CloudXR runtime, no plugin, and no GPU. It
+proves that the install, the pipeline, the viser server, and the status line
+work. A replay is the only device-free source: every `--input`, `synthetic`
+included, reads a live device.
 
 ```bash
 python tests/python/examples/teleop_viz/fixtures.py hand ~/Downloads/teleop_viz/generated_hand.mcap
@@ -45,12 +52,17 @@ python -m isaaccapture_examples.teleop_viz --view hand \
   --status json --status-every 45 --fps 0 --host 127.0.0.1 --port 8101 2>/dev/null | tail -n 1
 ```
 
-Ran 2026-11-22 at `b88939098`. `fixtures.py` creates the folder. The check
-passes when the last line is:
+Ran 2026-11-22 at `b88939098`, and 2026-11-25 at `643865d7f` in a container
+with no GPU. `fixtures.py` creates the folder. The check passes when the last
+line is:
 
 ```json
 {"event": "exit", "frames": 300, "reason": "eof"}
 ```
+
+With `--fps 0` the check ends in under a second, so it leaves no page to
+open. To look at the picture, replace `--fps 0` with `--loop` and open the
+port in the `start` event.
 
 The recording changes with the frame number, so the `frame` events also show
 that the view reads real data. Drop `| tail -n 1` to see them:
@@ -129,11 +141,23 @@ and `--headset` were seen on a Quest 3 too. On 2026-11-25 at `212f6cf25` and
    service logs that it is waiting for the headset to wake and does not open
    the client page.
 
+When you hand a setup over, tell the user these three things about a live
+run:
+
+- It may start a detached CloudXR service that keeps running after the
+  example exits, and `python -m isaaccapture.cloudxr.service stop` stops it.
+- The CloudXR EULA is theirs to accept.
+- With no headset worn, every field is inactive. That is not a bug.
+
 ## Known failures and their fix
 
 | What you see | Cause | Fix |
 | --- | --- | --- |
 | A live run prints `frame` events with every `active` false and `head` false | No headset is connected, or nobody wears it. A runtime with no headset gives a session with no device data | Follow "Before a live run". This output alone is not a bug |
+| Exit 1 after `Accept NVIDIA CloudXR EULA? [y/N]`, with a `start` event and no `exit` event | The run had to start the CloudXR service, the EULA was not accepted, and stdin is not a terminal. No service was started | Ask the user. Pass `--accept-eula` only when they have accepted |
+| `uv pip check` reports that viser requires `websockets` below 17 | The repository root drops that cap so that viser 1.1 and CloudXR share one venv | Nothing. Do not downgrade viser |
+| `No module named pytest` | The venv of the install has no pytest | `uv pip install pytest` |
+| `ctest --test-dir build -R teleop_viz` reports `No tests were found` | The build registers these tests only with `BUILD_VIZ` on, and configure turned it off | Run them with pytest, see "Tests" in the README |
 | Exit 2, `--input X needs the plugin 'Y', which is not installed` | The plugin is not in the wheel and not in `install/plugins` | Do what the message says after "To get it", then `cmake --install build`. Or pass `--plugin-dir DIR` |
 | The same error after a build, with the example installed without `-e` | The example finds `install/plugins` relative to its source files | Reinstall with `-e`, or pass `--plugin-dir install/plugins` |
 | Warning `stdin is not a terminal: the keyboard stays inactive` | `--input keyboard` reads keys from the terminal of the run. A pipe is not a terminal | Have the user run the command in their terminal, or run it in a pseudo-terminal |
@@ -157,9 +181,10 @@ missing-plugin error, the two SE3 tracker errors, `--headset` with
 `--replay`, the two `--replay` file errors, the replay with no data, and the
 taken port. Seen on 2026-11-23 at `82dd3730f` and `def637849`: the `manus`
 udev row and the negative `y` row. Seen on 2026-11-25 at `212f6cf25`, with
-the SDK's own scan and not with the example: the `wuji` row. The other rows
-come from the code and
-the plugin READMEs and were not reproduced.
+the SDK's own scan and not with the example: the `wuji` row. Seen on
+2026-11-25 at `643865d7f`, in a container with no GPU: the EULA, `uv pip
+check`, pytest, and CTest rows. The other rows come from the code and the
+plugin READMEs and were not reproduced.
 
 ## If you change the example or these docs
 
@@ -170,5 +195,4 @@ the plugin READMEs and were not reproduced.
   checked says `wired, not verified`.
 - A recording of a person is human motion data. Keep it out of the
   repository, for example in `~/Downloads/teleop_viz/`.
-- Run the tests with `cd tests/python/examples/teleop_viz && python -m pytest -q`
-  (all passed on 2026-11-22 at `b88939098`).
+- Run the tests as in [Tests](README.md#tests).
