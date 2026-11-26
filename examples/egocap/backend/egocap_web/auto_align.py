@@ -9,7 +9,8 @@ same ``recording/tools/align_episode.py`` an operator can run by hand), so its C
 live take inside the recorder's own process, and a shutdown can stop it. An episode that cannot be aligned is
 logged with the reason and left as recorded; the raw episode is never modified. Output is published by one rename,
 so an alignment that is killed leaves no partial result. At startup the worker re-queues the kept episodes that
-still have no aligned copy.
+still have no aligned copy. The log line of an aligned episode carries the tool's own summary: the frames kept,
+and how much camera lag was taken off the cameras' times (the lag the session's head-camera extrinsics state).
 
 The child copies an episode's labels into the aligned copy, so the worker holds the session's lock
 (session_locks.py) for the whole alignment: a task correction of that session is refused meanwhile, and an
@@ -211,11 +212,11 @@ class AutoAligner:
             str(job.episode_index),
         ]
         process = await asyncio.create_subprocess_exec(
-            *command, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE
+            *command, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
         )
         self._process = process
         try:
-            _, stderr = await process.communicate()
+            stdout, stderr = await process.communicate()
         except asyncio.CancelledError:
             # Cancelled at shutdown: stop the child rather than leave it running past the recorder.
             process.kill()
@@ -231,4 +232,9 @@ class AutoAligner:
             job.refused_marker.write_text(reason + "\n", encoding="utf-8")
         if process.returncode != 0:
             raise RuntimeError(reason or f"aligner exited with status {process.returncode}")
-        logger.info("%s episode %d was time-aligned", job.session_id, job.episode_index)
+        # The tool's one line says how many frames were kept and what camera lag was taken off: nothing else
+        # in this log would show a take that was aligned without the lag.
+        said = stdout.decode(errors="replace").strip()
+        logger.info(
+            "%s episode %d was time-aligned%s", job.session_id, job.episode_index, f" ({said})" if said else ""
+        )

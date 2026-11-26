@@ -12,8 +12,9 @@ recording. They live in one JSON file under a hidden
 restart. A change needs the run's control token, the same credential that admits recording commands, so a stray
 page cannot relabel a station.
 
-The tools list is a registry only. Each entry says whether this build can launch it; none can yet, and the page
-shows them disabled with that reason rather than hiding them.
+The tools list is a registry only: the names and descriptions the page lists, and whether this build can launch
+each. The tools themselves are the calibration routes (calibration_routes.py). One that could not be launched
+would be listed disabled with its reason, never hidden.
 """
 
 from __future__ import annotations
@@ -50,36 +51,41 @@ CAMERA_TYPES = ("sensing_gmsl", "oak_d")
 #: The camera roles a station fills, whatever the camera type: the operator's view and each wrist.
 CAMERA_ROLES = ("ego", "wrist_left", "wrist_right")
 
-_NOT_WIRED = "not wired in this build"
-
-#: Operator tools the page offers. ``applies_to`` names the camera type a tool is for, or ``None`` for all.
+#: Operator tools the page offers. ``applies_to`` names the camera type a tool is for, or ``None`` for all;
+#: ``unavailable_reason`` says why a tool with ``available`` false cannot be launched.
 TOOLS: tuple[dict[str, Any], ...] = (
     {
         "id": "headset_calibration",
         "name": "Headset calibration",
-        "description": "Intrinsics and extrinsics of the headset cameras.",
-        "applies_to": None,
-        "available": False,
-        "unavailable_reason": _NOT_WIRED,
-    },
-    {
-        "id": "glove_calibration",
-        "name": "Glove calibration",
-        "description": "Hand-tracking glove calibration against the headset controllers.",
-        "applies_to": None,
-        "available": False,
-        "unavailable_reason": _NOT_WIRED,
-    },
-    {
-        "id": "fisheye_rectification",
-        "name": "Fisheye rectification",
         "description": (
-            "Rectification maps for the three SENSING GMSL cameras. Only fisheye lenses need this; "
-            "rectilinear cameras do not."
+            "Record a ChArUco board with live guidance, then solve, grade and install a camera's intrinsics "
+            "and the head camera's position on the headset."
         ),
-        "applies_to": "sensing_gmsl",
-        "available": False,
-        "unavailable_reason": _NOT_WIRED,
+        "applies_to": None,
+        "available": True,
+        "unavailable_reason": None,
+    },
+    {
+        "id": "glove_offset",
+        "name": "Controller–glove offset",
+        "description": (
+            "Record both gloved hands in the head camera's view, click the true fingertips on sampled frames, "
+            "then fit and install where each glove's wrist sits relative to its controller."
+        ),
+        "applies_to": None,
+        "available": True,
+        "unavailable_reason": None,
+    },
+    {
+        "id": "rectification",
+        "name": "Rectification",
+        "description": (
+            "Choose, preview and save how each camera's picture is corrected into an ideal pinhole picture; the "
+            "capture stack applies what is saved the next time it starts."
+        ),
+        "applies_to": None,
+        "available": True,
+        "unavailable_reason": None,
     },
 )
 

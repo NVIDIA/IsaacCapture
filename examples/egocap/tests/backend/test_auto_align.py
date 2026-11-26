@@ -26,7 +26,13 @@ from egocap_web import auto_align
 from egocap_web.auto_align import AutoAligner
 from egocap_web.session_locks import ALIGNER, CORRECTION, SessionLocks
 from recording_service import Disposition, EpisodeResult
-from tests.recording.unit.test_align_kept_episode import INDEX, build_raw, make_manifest
+from tests.recording.unit.test_align_kept_episode import (
+    INDEX,
+    build_raw,
+    make_manifest,
+    state_a_lag,
+    timing_under,
+)
 
 STUB = """
 import json, os, sys, time
@@ -45,6 +51,8 @@ if "bad" in group.name:
     sys.exit(1)
 if "crash" in group.name:
     sys.exit(3)
+if "says" in group.name:
+    print(f"aligned episode_{slot}: 46 of 48 frames, no camera lag taken off")
 (group.with_name(group.name + "_aligned") / f"episode_{slot}").mkdir(parents=True)
 """
 
@@ -475,6 +483,52 @@ async def test_a_kept_episode_is_aligned_for_real_through_the_command_line_tool(
     await aligner.close(task, 120)
     assert (tmp_path / "out" / "s1_aligned" / "episode_0").is_dir()
     assert aligner.scan() == []
+
+
+@pytest.mark.parametrize(
+    ("stated", "said"), [(True, "70.0 ms of camera lag taken off"), (False, "no camera lag taken off")]
+)
+async def test_the_camera_lag_a_session_states_is_taken_off_by_the_real_tool_and_the_log_says_what_was(
+    tmp_path, caplog, stated, said
+):
+    session = tmp_path / "out" / "s1"
+    # Recorded with 20 ms taken off the tracking's times; the headset calibration stored 50 ms under none.
+    build_raw(session, timing=timing_under(0.02))
+    if stated:
+        state_a_lag(session)
+    write_manifest(session, make_manifest(session, session_id="s1"))
+    aligner = AutoAligner(tmp_path / "out", INDEX)
+    aligner.submit(_result(index=0, session_id="s1", final_path=session / "episode_0"))
+    task = asyncio.create_task(aligner.run())
+    with caplog.at_level(logging.INFO, logger=auto_align.logger.name):
+        await aligner.close(task, 120)
+    episode = zarr.open_group(str(tmp_path / "out" / "s1_aligned" / "episode_0"), mode="r")
+    recorded = zarr.open_group(str(session / "episode_0"), mode="r")[INDEX]["capture_time"][:]
+    kept = recorded[episode["valid_indices"][:]]
+    if stated:
+        assert episode.attrs["camera_lag"]["taken_off_s"] == 0.05 + 0.02
+        assert episode["valid_timestamps"][:].tolist() == (kept - (0.05 + 0.02)).tolist()
+    else:
+        assert "camera_lag" not in episode.attrs
+        assert episode["valid_timestamps"][:].tolist() == kept.tolist()
+    (message,) = [record.getMessage() for record in caplog.records if record.levelno == logging.INFO]
+    assert message.startswith("s1 episode 0 was time-aligned (aligned episode_0: ")
+    assert message.endswith(f" of 36 frames, {said})")
+
+
+async def test_a_summary_the_tool_printed_is_carried_in_the_log_line_and_no_summary_leaves_the_line_bare(
+    tmp_path, stub_tool, caplog
+):
+    aligner = AutoAligner(tmp_path, "head")
+    aligner.submit(_result(index=1, final_path=tmp_path / "says" / "episode_1"))
+    aligner.submit(_result(index=2, final_path=tmp_path / "good" / "episode_2"))
+    task = asyncio.create_task(aligner.run())
+    with caplog.at_level(logging.INFO, logger=auto_align.logger.name):
+        await aligner.close(task, 30)
+    assert [record.getMessage() for record in caplog.records] == [
+        "session_a episode 1 was time-aligned (aligned episode_1: 46 of 48 frames, no camera lag taken off)",
+        "session_a episode 2 was time-aligned",
+    ]
 
 
 async def test_an_episode_the_tool_refuses_is_marked_with_its_reason_and_left_unaligned(tmp_path):

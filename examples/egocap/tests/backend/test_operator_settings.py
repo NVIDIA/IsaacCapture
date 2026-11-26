@@ -183,15 +183,20 @@ def test_an_unusable_file_shows_defaults_so_the_form_can_repair_it(tmp_path):
     assert "invalid" in response.json()["warning"]
 
 
-def test_tools_are_listed_as_unavailable_with_a_reason_and_scope(tmp_path):
+def test_the_three_calibration_tools_are_listed_as_launchable_for_every_camera_type(tmp_path):
     body = _client(tmp_path).get("/api/tools").json()
-    ids = [tool["id"] for tool in body["tools"]]
-    assert ids == ["headset_calibration", "glove_calibration", "fisheye_rectification"]
+    assert [tool["id"] for tool in body["tools"]] == ["headset_calibration", "glove_offset", "rectification"]
+    assert [tool["name"] for tool in body["tools"]] == [
+        "Headset calibration",
+        "Controller–glove offset",
+        "Rectification",
+    ]
+    # The third tool saves a choice as well as showing one.
+    assert "save how each camera's picture is corrected" in body["tools"][2]["description"]
     for tool in body["tools"]:
-        assert tool["available"] is False and tool["unavailable_reason"]
-    fisheye = body["tools"][2]
-    assert fisheye["applies_to"] == "sensing_gmsl"
-    assert "fisheye" in fisheye["description"].lower()
+        assert tool["available"] is True and tool["unavailable_reason"] is None and tool["applies_to"] is None
+        # One sentence the page shows beside the name.
+        assert tool["description"].endswith(".") and tool["description"].count(". ") == 0
 
 
 def test_the_real_application_honors_the_settings_path_override(monkeypatch, unused_tcp_port, tmp_path):
