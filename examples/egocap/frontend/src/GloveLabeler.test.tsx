@@ -910,16 +910,36 @@ describe("fitting", () => {
     expect(handRows()[0]).toEqual(["Left hand", "3 clicks placed", "not fitted yet"]);
   });
 
-  it("flags a fit that lands far from its own clicks, and not one that agrees with them", async () => {
-    const poor = { ...GLOVE_SESSION_FIXTURE, fits: { left: { rms_px: 118.8, clicks: 12 }, right: { rms_px: 4.3, clicks: 9 } } };
-    renderLabeler({ session: poor });
+  it("shows the backend's word beside each fit's error, and its sentence under a fit to review", async () => {
+    const POOR = "Does not match the clicks well: check for a click on the wrong fingertip, and that the controller axes follow the controllers. If they do not, repeat the headset calibration.";
+    const graded = { ...GLOVE_SESSION_FIXTURE, fits: { left: { rms_px: 118.8, clicks: 12, frames: 4, grade: "review", review: POOR }, right: { rms_px: 4.3, clicks: 9, frames: 3, grade: "pass", review: null } } } as GloveSession;
+    renderLabeler({ session: graded });
     await findTip("Left index");
     const [left, right] = handRows();
-    expect(left.slice(0, 3)).toEqual(["Left hand", "0 clicks placed", "RMS 118.8 px over 12 clicks"]);
-    expect(left[3]).toMatch(/^Does not match the clicks well/);
-    // The offset the fit left the hand with comes after what is said of the fit itself.
-    expect(left.slice(4)).toEqual([NO_OFFSET_WORDS]);
+    // The word comes straight after the error it is about; the offset the fit left the hand with comes last.
+    expect(left).toEqual(["Left hand", "0 clicks placed", "RMS 118.8 px over 12 clicks on 4 frames", "REVIEW", POOR, NO_OFFSET_WORDS]);
+    expect(right).toEqual(["Right hand", "0 clicks placed", "RMS 4.3 px over 9 clicks on 3 frames", "PASS", NO_OFFSET_WORDS]);
+    // The word is text; the class only colours it.
+    expect(screen.getByText("REVIEW").className).toBe("glove-grade glove-grade--review");
+    expect(screen.getByText("PASS").className).toBe("glove-grade glove-grade--pass");
+  });
+
+  it("judges no fit itself: one the backend did not grade gets no word and no sentence, however large its error", async () => {
+    const ungraded = { ...GLOVE_SESSION_FIXTURE, fits: { left: { rms_px: 118.8, clicks: 12 }, right: { rms_px: 4.3, clicks: 9, grade: "excellent" } } } as unknown as GloveSession;
+    renderLabeler({ session: ungraded });
+    await findTip("Left index");
+    const [left, right] = handRows();
+    expect(left).toEqual(["Left hand", "0 clicks placed", "RMS 118.8 px over 12 clicks", NO_OFFSET_WORDS]);
+    // A word this page does not know is not shown as one it does.
     expect(right).toEqual(["Right hand", "0 clicks placed", "RMS 4.3 px over 9 clicks", NO_OFFSET_WORDS]);
+    expect(screen.queryByText(/Does not match the clicks well/)).toBeNull();
+  });
+
+  it("shows a fit to review without a sentence when the backend gives none", async () => {
+    const terse = { ...GLOVE_SESSION_FIXTURE, fits: { left: { rms_px: 9.9, clicks: 12, grade: "review" }, right: null } } as GloveSession;
+    renderLabeler({ session: terse });
+    await findTip("Left index");
+    expect(handRows()[0]).toEqual(["Left hand", "0 clicks placed", "RMS 9.9 px over 12 clicks", "REVIEW", NO_OFFSET_WORDS]);
   });
 
   it("sends every click, shows each fitted hand's RMS, the clicks and frames it rests on and its offset, and reads the frame's hands again with the new offsets", async () => {

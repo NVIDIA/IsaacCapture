@@ -65,12 +65,11 @@ async def _bounded_close(websocket: WebSocket, *, code: int = 1000, reason: str 
 
 def _current_generation(monitor: CaptureStatusMonitor) -> int | None:
     """Binary generation to advertise, or None before acceptance/after terminal."""
-    # One attempt per process: once accepted, this connection's generation
-    # is always 1 until the attempt reaches terminal. There is no runtime
-    # descriptor replacement within a single backend lifetime.
+    # One generation per accepted attempt: the monitor starts another attempt when the backend restarts
+    # capture, and that one's descriptor replaces this one's.
     if monitor.native.started is None or monitor.native.stopped is not None:
         return None
-    return 1
+    return monitor.generation
 
 
 class _ViewerTermination:

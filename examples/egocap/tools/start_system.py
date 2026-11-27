@@ -90,7 +90,12 @@ from egocap.calibration.rectify import (
     read_remap_table,
     write_remap_table,
 )
-from egocap.core.data_root import CALIBRATION_DIR_ENV, calibration_dir
+from egocap.core.data_root import (
+    CALIBRATION_DIR_ENV,
+    GLOVE_CALIBRATION_DIR_ENV,
+    GLOVE_CALIBRATION_SUBDIR,
+    calibration_dir,
+)
 
 EGOCAP_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = EGOCAP_ROOT.parents[1]
@@ -1017,6 +1022,12 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         metavar="NAME=DEVICE_ID",
         help="a camera for CaptureServer to open (repeatable); the station file may only name cameras given here",
     )
+    parser.add_argument(
+        "--glove-calibration-dir",
+        type=Path,
+        help="folder of the operators' glove calibration files (.mcal), given to CaptureServer and to the backend "
+        f"alike (default: {GLOVE_CALIBRATION_SUBDIR}/ under the calibration directory)",
+    )
     parser.add_argument("--backend-port", type=int, default=8010)
     parser.add_argument(
         "--seconds",
@@ -1083,6 +1094,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         # another place: the page would then save a plan this launcher never reads.
         station_calibration = calibration_dir().resolve()
         report_pose_sources(station_calibration)
+        # One folder for both: CaptureServer lists and loads the operators' glove calibration files, and the
+        # backend saves a new calibration there and copies the files into sessions.
+        glove_dir = args.glove_calibration_dir or station_calibration / GLOVE_CALIBRATION_SUBDIR
+        glove_calibration = glove_dir.resolve()
         # Planned before anything is started, so a plan that cannot be built stops a stack that is not yet up.
         rectifications: dict[str, StreamRectification] = {}
         if bridged and args.no_rectify:
@@ -1195,6 +1210,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 *(arg for camera in args.capture_camera for arg in ("--camera", camera)),
                 # The descriptor advertises a LiveKit stream, so it is given only when something publishes one.
                 *(["--livekit-streams", str(workdir / "streams.yaml")] if chain else []),
+                "--manus-calibration-dir",
+                str(glove_calibration),
             ],
             env={"PYTHONPATH": pythonpath},
             cwd=EGOCAP_ROOT,
@@ -1220,6 +1237,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 CALIBRATION_DIR_ENV: str(station_calibration),
                 # What each bridged camera is published as in this run, rectification included.
                 STREAMS_STATE_ENV: str(workdir / STREAMS_STATE_FILE),
+                # The folder CaptureServer was given above, by its whole path.
+                GLOVE_CALIBRATION_DIR_ENV: str(glove_calibration),
                 "LIVEKIT_API_KEY": LIVEKIT_DEV_KEY,
                 "LIVEKIT_API_SECRET": LIVEKIT_DEV_SECRET,
             },

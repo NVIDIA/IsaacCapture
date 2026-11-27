@@ -22,7 +22,15 @@ import yaml
 from capture_server import protocol as p
 from capture_server.acquisition.isaac_capture import IsaacCaptureAdapter
 from egocap_web.config import CaptureStatusConfig
-from egocap_web.setup_checks import CameraFact, CaptureFacts, DeviceFact, checklist, first_failure
+from egocap_web.setup_checks import (
+    GLOVE_ITEM,
+    CameraFact,
+    CaptureFacts,
+    DeviceFact,
+    GloveFact,
+    checklist,
+    first_failure,
+)
 from egocap_web.setup_service import CHECKS_PENDING, SetupService, capture_facts, reported_tracking_devices
 from egocap_web.station_service import StationService, session_adapter
 from egocap_web.stations import StationStore
@@ -55,6 +63,8 @@ class _World:
         self.free = 50 * 1024**3
         self.fact_reads = 0
         self.require_calibration = False
+        #: How the glove calibration of the operator in use stands; None at a station without gloves.
+        self.gloves: GloveFact | None = None
         self.free_reads_on: list[int] = []
         #: Set to make the disk read wait, as a stalled mount would.
         self.disk_gate: threading.Event | None = None
@@ -99,6 +109,7 @@ def _service(tmp_path) -> tuple[SetupService, StationService, _World]:
         require_calibration=lambda: world.require_calibration,
         free_bytes=world.free_bytes,
         monotonic=lambda: world.now,
+        gloves=lambda: world.gloves,
     )
     return setup, stations, world
 
@@ -227,6 +238,58 @@ async def test_a_caller_may_ignore_a_named_item_and_is_still_held_by_everything_
     # ... and so does a station problem, which is not an item of the checklist at all.
     await stations.select(None)
     assert setup.block_reason(ignore=calibration) == "select a station before recording"
+
+
+async def test_a_failed_glove_calibration_is_shown_as_failed_and_holds_no_take_through_the_checklist(tmp_path):
+    setup, _, world = await _with_station_in_use(tmp_path)
+    problem = "the operator in use has no glove calibration that can be used"
+    world.require_calibration = True
+    world.gloves = GloveFact(problem)
+    await setup.refresh()
+    status = _status(setup)
+    glove = next(item for item in status["checks"] if item["id"] == GLOVE_ITEM)
+    assert glove == {
+        "id": "glove_calibration",
+        "group": "system",
+        "label": "Glove calibration",
+        "status": "fail",
+        "detail": problem,
+    }
+    # It is shown as failed, in the step too. It is not what holds a take: the take's own gate is, which is
+    # asked as the take is admitted and for the take's operator, not for whoever was in use a moment ago.
+    assert _steps(setup)["devices"] == ("attention", f"Glove calibration: {problem}")
+    assert setup.block_reason() is None and status["blocked_reason"] is None
+    assert setup.block_reason(ignore=frozenset({"calibration"})) is None
+    # Any other failed item still holds the take, beside it or alone.
+    world.free = 1024**3
+    await setup.refresh()
+    disk = "Free disk space: 1.0 GB free; 10 GB needed"
+    assert setup.block_reason() == disk == _status(setup)["blocked_reason"]
+    world.free = 50 * 1024**3
+    world.facts = _healthy(tracking_fresh=False)
+    await setup.refresh()
+    assert setup.block_reason() == "Tracking data: no recent sample"
+    # The cameras' calibration is such an item: it is held here, as the files are the station's, not an operator's.
+    world.facts = _healthy()
+    for name in CALIBRATION:
+        (tmp_path / "calibration" / name).unlink()
+    await setup.refresh()
+    cameras = "Camera calibration: missing: " + ", ".join(CALIBRATION)
+    assert setup.block_reason() == cameras == _status(setup)["blocked_reason"]
+    assert setup.block_reason(ignore=frozenset({"calibration"})) is None
+    # Where calibration is not required the glove item only warns, as the cameras' does.
+    world.require_calibration = False
+    await setup.refresh()
+    glove = next(item for item in _status(setup)["checks"] if item["id"] == GLOVE_ITEM)
+    assert (glove["status"], glove["detail"]) == ("warn", problem) and setup.block_reason() is None
+    # A pair that is loaded passes, and a station without gloves has no such item.
+    world.gloves = GloveFact(None, "the operator's glove calibration is loaded")
+    await setup.refresh()
+    glove = next(item for item in _status(setup)["checks"] if item["id"] == GLOVE_ITEM)
+    assert (glove["status"], glove["detail"]) == ("pass", "the operator's glove calibration is loaded")
+    world.gloves = None
+    await setup.refresh()
+    assert GLOVE_ITEM not in {item["id"] for item in _status(setup)["checks"]}
 
 
 async def test_low_disk_space_holds_a_take(tmp_path):

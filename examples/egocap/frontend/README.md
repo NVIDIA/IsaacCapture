@@ -63,10 +63,11 @@ web presentation metadata.
 | `revision` | Advances only on a meaningful lifecycle/status/descriptor change -- heartbeats and sample arrival never advance it. |
 | `station_label`, `profile_label` | Operator-facing labels from `CaptureStatusConfig`, not inferred from hardware. |
 | `capture.connecting` | True only during the pre-acceptance connection attempt. |
-| `capture.started` | Accepted session ID/mode/stream descriptors once `CaptureStarted` has fired, else `null`. |
+| `capture.error_message` | Why capture is not running: a failure before a session was accepted, or the backend's own account of what it is doing about capture (restarting it to load the glove calibration of an operator whose take was asked for or files that changed in the folder, holding it back while the gloves are calibrated, bringing it back afterwards, or asking again for a session that had come to run and ended: *capture ended and is being asked for again*), with the reason while a start it asked for is being asked for again. That account names no operator and no file. |
+| `capture.started` | Accepted session ID/mode/stream descriptors once `CaptureStarted` has fired, else `null`. A viewer needs no token, so its `effective_config` names no glove calibration file: the glove plugin's `left_calibration` and `right_calibration` are `true` for a glove that has a file loaded and absent for one that has none. Wherever CaptureServer's own words in a snapshot (an error message, a status message, a device's error) name such a file, they read *(a glove calibration file)* in its place; `GET /api/capture-status` words them the same way. |
 | `capture.status` | Latest `CaptureStatus` projection (startup stage/message/`StatusSnapshot`), else `null`. |
 | `capture.stopped` | Reason/diagnostic once the attempt has ended, else `null`. |
-| `capture.binary_generation` | Nonzero once this connection's descriptors are installed; `null` before acceptance and after terminal completion. |
+| `capture.binary_generation` | Nonzero once this connection's descriptors are installed; `null` before acceptance and after terminal completion. It counts the capture sessions the backend had accepted, so it changes when the backend starts another one. |
 | `samples.tracking`, `samples.cameras` | Latest sequence (decimal string) and backend-local `age_ms` per advertised stream; `samples.cameras[].url` is the `GET /stream{id}` URL for that camera. |
 | `visualization` | Optional web-presentation member, not a capture fact: the 3D view's `status` (`disabled`, `ready`, `unavailable`), the `url` to embed and a short `diagnostic`. Absent from a backend without the 3D view; the page treats absence as no 3D view. |
 
@@ -236,12 +237,38 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
     hands are projected with: the corrected picture's for a take recorded corrected, else the camera as calibrated.
     Before any click, a band across the top of the labelling surface shows the session's `warnings` as sent and
     the instruction to check that the controller axes sit on the real controllers. Each fitted hand's row shows
-    the clicks and frames its fit rests on, as the backend counted them, and the offset the fit left. The Fit
+    the clicks and frames its fit rests on, as the backend counted them, the backend's word for the fit beside
+    its error (**PASS** or **REVIEW**, with the backend's sentence under a fit to review; the page judges no fit
+    itself) and the offset the fit left. The Fit
     card says where the fit starts: from the installed offsets, from zero because none are installed (by the
     overview's list of files), or from zero because the installed ones could not be started from; where the
     session warns of its offsets, the warning is the only statement. An install
     whose file went in while the calibration log could not be written (a 503 that carries `installed: true`) is
     shown as installed, with the backend's sentence beside it.
+  - *Glove calibration* (`GloveCalibrationDialog.tsx`, `glovesApi.ts`) runs the glove maker's own calibration
+    for the operator. Every call names the page's operator, and each reply is the state as it stands for that
+    operator. Opening the tool has the operator's files looked for (`POST /api/gloves/operator`) and changes
+    nothing about capture, which runs with the files of the operator whose take was last asked for. Before a
+    calibration the tool shows the operator by name, never in the form the name is written into file names; the
+    operator's two files as the backend names them, and whether there is a pair to load (*found*, or *none to
+    load*); the two in use and the operator they are in use for; and the backend's sentence for whatever stands
+    in the way, for files that stay loaded although the capture server could not say what it has or that changed
+    in the folder since capture loaded them (`note`), and for what the backend is doing about capture. While
+    capture runs for another operator the tool says so and, where this operator's pair was found, when it is
+    loaded: *Capture runs with Sam's glove calibration. Alex's is loaded when Alex next records; the cameras and
+    tracking restart for it.* While a calibration runs, the step in hand
+    is the one large line, in the glove software's own words (`step.instruction`), with the glove, the step's
+    number and name; Ready sends that step's `token`, and nothing starts by itself. A timed step shows the
+    seconds left and a meter. Both gloves' steps are listed as far as the software has offered them; a step still
+    to come is counted, not named. Once a calibration has ended the tool leads with the backend's sentence for
+    how it ended, and says *The cameras and tracking are back.* only while a capture session runs
+    (`capture_running`). Until then it shows the backend's account of capture (`capture`), which carries the
+    reason while a start is asked for again, or *The cameras and tracking are not running; the page's status line
+    says why.* when the backend gives none. The dialog reads the state about twice a second with the
+    calibration's id, which is what keeps the calibration going on the backend. It asks before it closes over a
+    calibration it started, then cancels it, and cancels it too when the page itself goes away (`pagehide`, with
+    `keepalive`). Focus is handed to Ready when a step waits and focus rests on the dialog, never to Start or
+    Cancel.
   - *Rectification* (`RectificationDialog.tsx`) chooses how each camera's picture is corrected. Above the cards it
     shows the listing's notes on the station as sent (a plan file that cannot be understood, a launcher's report
     that could not be read, a run started with rectification switched off, a backend with no report of the camera
@@ -364,6 +391,41 @@ polling deadline is shown as delayed/stale rather than trusted, and a
 `terminal` response always renders its stop/error state rather than
 whatever `running`/`status` happened to hold last.
 
+While the backend itself keeps capture from running, the status line says so in the backend's words, which name
+no operator: *Connecting to capture server — capture is restarting to load the operator's glove calibration*
+while it restarts capture for a take of an operator whose glove calibration is not the one loaded, and *Capture
+unavailable — the gloves are being calibrated, so the cameras and tracking are paused; they come back when it is
+finished or cancelled* while a glove calibration runs. While capture the backend asked for is being asked for
+again, the reason follows: *capture is restarting to load the operator's glove calibration; the capture server
+cannot be reached; trying again*. Once the session of a restart has come to run, a later loss of capture is not
+shown as that restart: *capture ended and is being asked for again; …; trying again*, with the reason. Capture
+lost before the backend has asked for any (the attempt it makes at startup) is not asked for again, and the
+status line stays on its ended state. Entering an operator's name changes nothing about capture: a take that is
+asked for is what makes its operator the one capture runs for, and Record, refused while capture restarts, is
+pressed again. Another operator's Record is refused meanwhile, and until capture has run for 3 seconds, with the
+backend's sentence (*capture has only just come back; record again in a moment*). The operator refused first is
+then served first, and others are told so for 5 seconds at most (*a take that was asked for before this one is
+served first; record again in a moment*).
+
+Not yet verified on hardware, for the gloves on this page:
+
+- The Glove calibration tool was run against CaptureServer's mock acquisition and a scripted stand-in for the
+  glove maker's calibration program. The steps it showed were the stand-in's; the glove software's own steps,
+  their wording and how long they take were never seen.
+- A glove that refused its file was shown from stood-in replies only: the mock cannot produce one.
+- How long the status line reads *Connecting to capture server* when capture restarts for a take of an operator
+  whose glove calibration is not the one loaded, and whether the headset joins the next capture session by
+  itself, was seen on the mock only, where a restart takes about 10 ms, or about a second to stop and a second
+  to start with the mock slowed down. The first Record of such an operator is refused meanwhile, and the batch
+  ends.
+- How long an operator's Record is refused while others record at the same station has no fixed bound, and
+  Record waits for the calibration folder, 5 seconds at most; both were seen with the mock and stand-ins only
+  (see [`../CALIBRATION_TOOLS.md`](../CALIBRATION_TOOLS.md#not-yet-verified-on-hardware)).
+- A capture session that does not come up again at once, or that ends after it was accepted, which the status
+  line and the tool then show with the reason and *trying again*, was produced only with the mock's faults.
+- A status line that stays on an ended capture because the run's first capture attempt ended, which is not asked
+  for again while every later one is, was seen with the mock only.
+
 ## Setup
 
 ```bash
@@ -374,9 +436,15 @@ npm install
 
 A CaptureServer must already be listening before the backend starts --
 either the real one or `uv run python -m capture_server --mock` (run from
-`egocap/`). The backend owns exactly one connection attempt to it, made
-once at backend startup; this page never starts, stops, or restarts that
-attempt, including via its own Refresh button.
+`egocap/`). The backend owns the connection to it and makes one attempt at
+backend startup; this page's Refresh button never starts, stops, or restarts
+it. At a station with gloves the backend starts another capture session when
+a take is asked for by an operator whose glove calibration is not the one
+loaded, when the calibration of the operator in use is found changed, and
+when a glove calibration ends, and asks again for a session it asked for
+that way when that session does not come up or ends by itself; the attempt
+made at startup is not asked for again (see
+[`../backend/README.md`](../backend/README.md#gloves)).
 
 ```bash
 # From egocap/ -- starts the backend against EGOCAP_CAPTURE_SERVER_URL

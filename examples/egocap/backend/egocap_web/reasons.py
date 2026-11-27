@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""A reason another program gave, made fit to put in a sentence for the operator.
+
+CaptureServer and the operating system word their failures for a log: several lines, a folder, an address. What
+the page shows is one bounded line that names no path. One function does that, for every module that passes
+such a reason on.
+"""
+
+from __future__ import annotations
+
+#: What stands in for a reason that cannot be shown.
+SEE_LOG = "see the capture server's log"
+#: The longest a reason quoted from another program is shown.
+_MAX_REASON_CHARS = 240
+
+
+def quoted(reason: str | None) -> str:
+    """A reason CaptureServer gave, made fit to show: one bounded line, and never one that names a path."""
+    text = " ".join((reason or "").split())
+    # CaptureServer words some failures with the folder or the program they concern.
+    if not text or "/" in text or "\\" in text:
+        return SEE_LOG
+    return text[:_MAX_REASON_CHARS]

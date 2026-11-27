@@ -6,13 +6,14 @@
 
 A list of items, each passed, failed with the reason, warned about, or skipped. It covers every tracking device
 the capture session reports, every tracking device the station requires, every camera the station uses, the
-calibration files of those cameras, and room on the recording disk. A device or check the station does not use
-is skipped, never failed.
+calibration files of those cameras, the glove calibration of the operator in use at a station with gloves, and
+room on the recording disk. A device or check the station does not use is skipped, never failed.
 
 Only a failed item holds a take. An item fails for what recording readiness itself refuses (capture not running,
 no recent tracking sample or camera frame, a camera that cannot be recorded), for a full disk, and for a tracking
 device the station requires that is not delivering its data. What goes beyond that is a warning: the reported
-state of a device the station does not require, and calibration files unless the deployment requires them.
+state of a device the station does not require, and calibration (the cameras' files and the gloves' alike)
+unless the deployment requires it.
 
 This module is pure: it judges a :class:`CaptureFacts` value and never reads the capture session itself.
 setup_service.py gathers the facts, keeps the checklist fresh and turns it into the recording gate.
@@ -121,6 +122,17 @@ class CameraFact:
 
     connected: bool
     fresh: bool
+    detail: str | None = None
+
+
+@dataclass(frozen=True)
+class GloveFact:
+    """How the glove calibration of the operator in use stands, at a station with gloves."""
+
+    #: Why it does not stand, as a sentence: no pair to load, or a file CaptureServer or a glove refused. None
+    #: when the operator's pair is loaded and both gloves took it.
+    problem: str | None
+    #: What to say of one that stands.
     detail: str | None = None
 
 
@@ -333,6 +345,26 @@ def _calibration_item(
     return CheckItem("calibration", SYSTEM, "Camera calibration", absent if problems else PASS, detail)
 
 
+#: The checklist item for the glove calibration of the operator in use.
+GLOVE_ITEM = "glove_calibration"
+#: Items whose failure holds a take through a gate of their own, asked as the take is admitted, and so not
+#: through this checklist's last result: that result is of a moment ago and of the operator in use, while
+#: the gate answers now and for the operator of the take.
+HELD_AT_THE_TAKE = frozenset({GLOVE_ITEM})
+
+
+def _glove_item(gloves: GloveFact, required: bool) -> CheckItem:
+    """Whether the operator in use has a glove calibration that capture loaded and the gloves accepted.
+
+    It goes by the calibration files' rule: a pair that is missing or was refused fails when ``required`` and
+    otherwise warns, so a station that does not calibrate its gloves per operator still records. What it
+    says names no operator and no file: the checklist is read without a token.
+    """
+    if gloves.problem is None:
+        return CheckItem(GLOVE_ITEM, SYSTEM, "Glove calibration", PASS, gloves.detail)
+    return CheckItem(GLOVE_ITEM, SYSTEM, "Glove calibration", FAIL if required else WARN, gloves.problem)
+
+
 def _disk_item(output_root: Path, free_bytes: Callable[[Path], int], min_free_bytes: int) -> CheckItem:
     """Whether the recording output has room for takes."""
     try:
@@ -360,17 +392,22 @@ def checklist(
     min_free_bytes: int = MIN_FREE_BYTES,
     require_calibration: bool = False,
     required_devices: Collection[str] = (),
+    gloves: GloveFact | None = None,
 ) -> list[CheckItem]:
     """Every item of the station checklist, in display order.
 
     ``roles`` is the station in use's camera per role, or None when no station is in use.
-    ``require_calibration`` is the deployment's choice of whether missing calibration files hold a take.
+    ``require_calibration`` is the deployment's choice of whether missing calibration holds a take.
     ``required_devices`` names the tracking devices the station in use requires; one that is not connected
     then fails, where it otherwise warns.
+    ``gloves`` is how the glove calibration of the operator in use stands; None at a station without gloves,
+    which then has no such item.
     Reads the calibration directory and the disk, so it is called from a worker thread.
     """
     system = [
         _calibration_item(facts, roles, calibration_dir, require_calibration),
+        # The operator's own calibration, beside the station's: both are what a take is calibrated by.
+        *([_glove_item(gloves, require_calibration)] if gloves is not None else []),
         _disk_item(output_root, free_bytes, min_free_bytes),
     ]
     if not facts.running:

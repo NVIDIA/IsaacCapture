@@ -20,6 +20,7 @@ import {
   GloveInstallRefusal,
   HAND_SIDES,
   WRIST_OFFSETS_FILE,
+  gradeLabel,
   type AxesPx,
   type GloveClick,
   type GloveSample,
@@ -117,8 +118,6 @@ const SIDE_LABEL: Record<HandSide, string> = { left: "Left", right: "Right" };
 const AXES = ["x", "y", "z"] as const;
 /** The clicks a hand needs before the backend fits it. */
 const MIN_CLICKS_TO_FIT = 3;
-/** A fit whose fingertips land further than this from the clicks, in pixels, is flagged: careful clicks agree to within a few pixels. */
-const POOR_FIT_RMS_PX = 20;
 /** The image width the marker sizes are written for; they scale with the frame so they look alike on screen. */
 const REFERENCE_WIDTH_PX = 640;
 
@@ -647,6 +646,9 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
             {HAND_SIDES.map((side) => {
               const fitted = session.fits[side] ?? null;
               const offset = offsetWords(session.offsets?.[side]);
+              // The backend's word for the fit and, for one to review, its sentence: the page judges no fit itself.
+              const grade = fitted === null ? null : gradeLabel(fitted);
+              const review = fitted !== null && grade === "REVIEW" && typeof fitted.review === "string" ? fitted.review : null;
               return (
                 <li key={side} className={`glove-hand-row glove-hand--${side}`}>
                   <span className="settings-list-name">{SIDE_LABEL[side]} hand</span>
@@ -654,10 +656,9 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
                   {/* The clicks and frames the fit rests on, as the backend counted them. What an install needs of
                       them is the backend's to say, beside Install. */}
                   <span>{fitted === null ? "not fitted yet" : `RMS ${fitted.rms_px.toFixed(1)} px over ${count(fitted.clicks, "click")}${typeof fitted.frames === "number" ? ` on ${count(fitted.frames, "frame")}` : ""}`}</span>
-                  {/* A fit this far from its own clicks is not a wrist offset: a click is on the wrong fingertip, or the camera calibration is off. */}
-                  {fitted !== null && fitted.rms_px > POOR_FIT_RMS_PX && (
-                    <span className="settings-note tone-warning">Does not match the clicks well: check for a click on the wrong fingertip, and that the controller axes follow the controllers. If they do not, repeat the headset calibration.</span>
-                  )}
+                  {/* The word is the state: its colour only repeats it. */}
+                  {grade !== null && <span className={`glove-grade glove-grade--${grade.toLowerCase()}`}>{grade}</span>}
+                  {review !== null && <span className="settings-note tone-warning">{review}</span>}
                   {/* Shown with the fit, so an offset no strap would leave is seen before it is installed. */}
                   {fitted !== null && offset !== null && <span className="settings-note glove-offset">{offset}</span>}
                 </li>

@@ -104,6 +104,20 @@ INSTALL_RULE = (
 #: In the same measurements a fit left on a wrong orientation kept more than this, and a sound one less.
 _POOR_RMS_SHARE = 0.01
 
+#: The word a hand's fit is shown with beside its error: ``PASS`` for one that can be believed, ``REVIEW`` for
+#: one to look at again. It is a word for the operator; what may be installed is decided apart from it.
+PASS, REVIEW = "pass", "review"
+#: Why a fit is to be reviewed, in the order the reasons are looked for.
+_REVIEW_AT_LIMIT = "Stopped at the furthest offset this tool fits."
+_REVIEW_TOO_FEW = (
+    f"Too few clicks or frames to judge it: at least {MIN_CLICKS_TO_TRUST} clicks over "
+    f"{MIN_FRAMES_TO_TRUST} frames."
+)
+_REVIEW_POOR = (
+    "Does not match the clicks well: check for a click on the wrong fingertip, and that the controller axes "
+    "follow the controllers. If they do not, repeat the headset calibration."
+)
+
 #: Fingertips are clicked on the kept frames, so they are compressed lightly.
 _JPEG_QUALITY = 90
 
@@ -391,6 +405,32 @@ class GloveOffsetSession:
             )
         return None
 
+    def _grade(self, fit: _HandFit) -> tuple[str, str | None]:
+        """The word for one hand's fit, and why when the word is ``REVIEW``: the one rule the page's label goes
+        by. A fit passes when it rests on enough clicks over enough frames, did not stop at the furthest offset
+        the tool fits, and leaves its clicks no further off than the limit a sound fit keeps within."""
+        if fit.result.at_translation_limit:
+            return REVIEW, _REVIEW_AT_LIMIT
+        # An error near zero over a few clicks on one frame says nothing: a wrong offset matches those too.
+        if not fit.pinned_down:
+            return REVIEW, _REVIEW_TOO_FEW
+        if fit.result.rms_px > self._poor_rms_px:
+            return REVIEW, _REVIEW_POOR
+        return PASS, None
+
+    def _fit_shown(self, fit: _HandFit) -> dict[str, Any]:
+        """One hand's fit as the summary carries it: its error, what it rests on, and the word for it."""
+        grade, review = self._grade(fit)
+        return {
+            "rms_px": fit.result.rms_px,
+            "clicks": fit.result.n_clicks,
+            "frames": fit.frames,
+            "at_translation_limit": fit.result.at_translation_limit,
+            "grade": grade,
+            # The sentence the page shows under a fit to review; None for one that passes.
+            "review": review,
+        }
+
     def summary(self) -> dict[str, Any]:
         """The session as the page and the calibration overview show it, as JSON values; from memory."""
         # Read once: a fit on another thread replaces the progress whole, never in part.
@@ -415,17 +455,9 @@ class GloveOffsetSession:
                 side: {"rot_deg": list(offset.rot_deg), "trans_m": list(offset.trans_m)}
                 for side, offset in progress.offsets.items()
             },
-            "fits": {
-                side: None
-                if fit is None
-                else {
-                    "rms_px": fit.result.rms_px,
-                    "clicks": fit.result.n_clicks,
-                    "frames": fit.frames,
-                    "at_translation_limit": fit.result.at_translation_limit,
-                }
-                for side, fit in progress.fits.items()
-            },
+            "fits": {side: None if fit is None else self._fit_shown(fit) for side, fit in progress.fits.items()},
+            # The error above which a fit is to be reviewed, in pixels of this session's pictures.
+            "review_above_rms_px": self._poor_rms_px,
             "install": {"allowed": blocker is None, "reason": blocker},
             "installed": progress.installed,
             # As last looked at: the files are not read to answer a summary.

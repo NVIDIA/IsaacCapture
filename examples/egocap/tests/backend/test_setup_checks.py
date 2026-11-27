@@ -12,6 +12,8 @@ import pytest
 
 from egocap_web.setup_checks import (
     FAIL,
+    GLOVE_ITEM,
+    HELD_AT_THE_TAKE,
     PASS,
     SKIP,
     WARN,
@@ -19,6 +21,7 @@ from egocap_web.setup_checks import (
     CaptureFacts,
     CheckItem,
     DeviceFact,
+    GloveFact,
     checklist,
     first_failure,
     first_warning,
@@ -49,7 +52,13 @@ def _facts(**overrides) -> CaptureFacts:
 
 
 def _items(
-    tmp_path, facts=None, roles=ROLES, free=50 * 1024**3, require_calibration=False, required_devices=()
+    tmp_path,
+    facts=None,
+    roles=ROLES,
+    free=50 * 1024**3,
+    require_calibration=False,
+    required_devices=(),
+    gloves=None,
 ) -> list[CheckItem]:
     def free_bytes(path):
         if isinstance(free, OSError):
@@ -64,6 +73,7 @@ def _items(
         free_bytes=free_bytes,
         require_calibration=require_calibration,
         required_devices=required_devices,
+        gloves=gloves,
     )
 
 
@@ -520,6 +530,36 @@ def test_a_calibration_directory_that_cannot_be_searched_is_reported_instead_of_
         status,
         "cannot read the calibration directory: Permission denied",
     )
+
+
+def test_the_glove_calibration_item_goes_by_the_calibration_rule_and_is_there_only_at_a_station_with_gloves(
+    tmp_path,
+):
+    def glove(fact, required=False, **facts):
+        items = _items(tmp_path, facts=_facts(mock=True, **facts), require_calibration=required, gloves=fact)
+        return _by_id(items).get(GLOVE_ITEM)
+
+    # A station without gloves has no such item, whatever the deployment requires.
+    assert glove(None) is None and glove(None, required=True) is None
+    loaded = GloveFact(None, "the operator's glove calibration is loaded")
+    assert glove(loaded) == (PASS, loaded.detail) == glove(loaded, required=True)
+    # A pair that is missing or was refused warns, and fails only where calibration is required.
+    missing = GloveFact("the operator in use has no glove calibration that can be used")
+    assert glove(missing) == (WARN, missing.problem)
+    assert glove(missing, required=True) == (FAIL, missing.problem)
+    # It is shown without a running session too, beside the cameras' calibration and before the disk.
+    assert glove(missing, required=True, running=False) == (FAIL, missing.problem)
+    required = _items(tmp_path, facts=_facts(mock=True), require_calibration=True, gloves=missing)
+    assert [(item.id, item.label) for item in required][-3:] == [
+        ("calibration", "Camera calibration"),
+        (GLOVE_ITEM, "Glove calibration"),
+        ("disk", "Free disk space"),
+    ]
+    assert first_failure(required) == f"Glove calibration: {missing.problem}"
+    advisory = _items(tmp_path, facts=_facts(mock=True), gloves=missing)
+    assert first_failure(advisory) is None and first_warning(advisory) == f"Glove calibration: {missing.problem}"
+    # Its failure holds a take through the take's own gate: the service leaves it out of the checklist's hold.
+    assert HELD_AT_THE_TAKE == {GLOVE_ITEM}
 
 
 def test_disk_space_must_leave_room_for_takes(tmp_path):

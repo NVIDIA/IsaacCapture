@@ -279,9 +279,28 @@ class FakeFits:
         return [call["multi_start"] for call in self.calls if call["side"] == side]
 
 
-def fit_entry(clicks: int, frames: int, rms_px: float = 2.5, at_limit: bool = False) -> dict:
-    """One hand's fit as the summary shows it."""
-    return {"rms_px": rms_px, "clicks": clicks, "frames": frames, "at_translation_limit": at_limit}
+#: Why a fit is shown as REVIEW, as the session words each reason.
+REVIEW_AT_LIMIT = "Stopped at the furthest offset this tool fits."
+REVIEW_TOO_FEW = "Too few clicks or frames to judge it: at least 8 clicks over 3 frames."
+REVIEW_POOR = (
+    "Does not match the clicks well: check for a click on the wrong fingertip, and that the controller axes "
+    "follow the controllers. If they do not, repeat the headset calibration."
+)
+
+
+def fit_entry(
+    clicks: int, frames: int, rms_px: float = 2.5, at_limit: bool = False, review: str | None = None
+) -> dict:
+    """One hand's fit as the summary shows it: PASS unless ``review`` gives the sentence it is to be reviewed
+    with."""
+    return {
+        "rms_px": rms_px,
+        "clicks": clicks,
+        "frames": frames,
+        "at_translation_limit": at_limit,
+        "grade": "pass" if review is None else "review",
+        "review": review,
+    }
 
 
 def some_clicks(side: str, count: int, sample: int = 0) -> list[dict]:
@@ -372,6 +391,8 @@ def test_a_session_built_from_a_take_starts_from_zero_with_nothing_fitted_or_ins
         "warnings": [],
         "offsets": {side: {"rot_deg": [0.0, 0.0, 0.0], "trans_m": [0.0, 0.0, 0.0]} for side in SIDES},
         "fits": {"left": None, "right": None},
+        # One hundredth of the picture's longer side, here 320 px.
+        "review_above_rms_px": 3.2,
         "install": {"allowed": False, "reason": "Fit both hands first"},
         "installed": False,
         "stale": None,
@@ -890,7 +911,7 @@ def test_a_hand_at_zero_is_searched_for_from_many_starts_at_every_fit_until_enou
     assert all(call["start"] == WristOffset() for call in fits.calls)
     assert len(fits.last("left")["clicks"]) == 6 and fits.last("left")["clicks"][0] == (0, "left", 0, 10.0, 20.0)
     # The right hand had too few clicks: it keeps its offset and has no fit, so nothing can be installed.
-    assert summary["fits"] == {"left": fit_entry(clicks=6, frames=2), "right": None}
+    assert summary["fits"] == {"left": fit_entry(clicks=6, frames=2, review=REVIEW_TOO_FEW), "right": None}
     assert (
         offset_of(summary, "left") == WristOffset(rot_deg=(1.0, 0.0, 0.0))
         and offset_of(summary, "right") == WristOffset()
@@ -905,7 +926,10 @@ def test_a_hand_at_zero_is_searched_for_from_many_starts_at_every_fit_until_enou
     assert fits.last("left")["start"] == WristOffset(rot_deg=(1.0, 0.0, 0.0))
     assert fits.starts("left") == [True, True] and fits.starts("right") == [True, True]
     assert fits.last("left")["earlier"] == fits.last("right")["earlier"] == keys_of(some_clicks("left", 6))
-    assert summary["fits"] == {"left": fit_entry(clicks=PINNING, frames=3), "right": fit_entry(clicks=4, frames=1)}
+    assert summary["fits"] == {
+        "left": fit_entry(clicks=PINNING, frames=3),
+        "right": fit_entry(clicks=4, frames=1, review=REVIEW_TOO_FEW),
+    }
 
     session.fit(second + some_clicks("right", 1, sample=5))
     # That search rested on enough clicks, so the left hand is settled and fitted from one start. The right
@@ -983,7 +1007,8 @@ def test_a_settled_hand_is_searched_for_again_only_when_it_cannot_explain_clicks
     summary = session.fit(some_clicks("left", PINNING))
     assert fits.starts("left") == [True, False, False, False, True]
     assert offset_of(summary, "left") == WristOffset(rot_deg=(float(len(fits.calls) - 1), 0.0, 0.0))
-    assert summary["fits"]["left"] == fit_entry(clicks=PINNING, frames=3, rms_px=3.3)
+    # Above the limit of this picture (3.2 px), the fit is also the one to review.
+    assert summary["fits"]["left"] == fit_entry(clicks=PINNING, frames=3, rms_px=3.3, review=REVIEW_POOR)
 
 
 def test_a_search_the_library_declines_leaves_the_fit_from_one_start_standing(recorded, station, monkeypatch):
@@ -1010,7 +1035,9 @@ def test_three_clicks_matched_exactly_by_a_wrong_orientation_do_not_keep_the_lat
     session = memory_session(samples, tmp_path)
     first = session.fit(page_clicks([click for click in clicks if click[0] == 0 and click[2] in (0, 2, 4)]))
     # The trap is set: no error at all on those clicks, with the wrist most of a half turn wrong.
-    assert first["fits"]["left"] == fit_entry(clicks=3, frames=1, rms_px=first["fits"]["left"]["rms_px"])
+    assert first["fits"]["left"] == fit_entry(
+        clicks=3, frames=1, rms_px=first["fits"]["left"]["rms_px"], review=REVIEW_TOO_FEW
+    )
     assert first["fits"]["left"]["rms_px"] < 0.1
     assert wrist.rotation_apart_deg(offset_of(first, "left"), TRAP["left"]) > 120.0
     assert first["install"]["allowed"] is False
@@ -1174,7 +1201,9 @@ def test_a_hand_may_be_installed_once_its_fit_rests_on_eight_clicks_over_three_f
     monkeypatch.setattr(glove_offset_session, "optimize", FakeFits())
     session = _build(recorded, station)
     summary = session.fit(spread_clicks("left", per_frame) + some_clicks("right", PINNING))
-    assert summary["fits"]["left"] == fit_entry(clicks=sum(per_frame), frames=len(per_frame))
+    # The word beside the error goes by the same count: a fit that could not be installed never reads PASS.
+    review = None if enough else REVIEW_TOO_FEW
+    assert summary["fits"]["left"] == fit_entry(clicks=sum(per_frame), frames=len(per_frame), review=review)
     reason = None if enough else f"Label the left hand {LABEL_MORE}"
     assert summary["install"] == {"allowed": enough, "reason": reason}
     if enough:
@@ -1227,7 +1256,7 @@ def test_a_fit_the_translation_limit_stopped_is_shown_and_is_not_installed(recor
     session.fit(some_clicks("right", PINNING))
     fits.at_limit = True
     summary = session.fit(some_clicks("left", PINNING))
-    assert summary["fits"]["left"] == fit_entry(clicks=PINNING, frames=3, at_limit=True)
+    assert summary["fits"]["left"] == fit_entry(clicks=PINNING, frames=3, at_limit=True, review=REVIEW_AT_LIMIT)
     assert summary["fits"]["right"]["at_translation_limit"] is False
     reason = (
         "The fit of the left hand stopped at the furthest offset this tool fits. "
@@ -1922,3 +1951,27 @@ def test_a_take_whose_record_of_its_rectification_cannot_be_used_is_refused(stat
     # A session that lists only another camera leaves this one to the installed lens.
     record.write_text(json.dumps({"version": 1, "cameras": {"left_wrist_cam": {"rectified": True}}}))
     assert _build(output, station).summary()["camera"] == {"rectified": False, "model": "pinhole"}
+
+
+def test_the_word_beside_a_fits_error_is_pass_or_review_by_one_rule_and_never_changes_what_may_be_installed(
+    recorded, station, monkeypatch
+):
+    fits = FakeFits()
+    monkeypatch.setattr(glove_offset_session, "optimize", fits)
+    session = _build(recorded, station)
+    clicks = spread_clicks("left", [3, 3, 2]) + spread_clicks("right", [3, 3, 2])
+    limit = session.summary()["review_above_rms_px"]
+    assert limit == 0.01 * max(VIDEO_WH)
+
+    # At the limit a fit still passes; a hair above it is to be reviewed, with what to check.
+    fits.rms_px = limit
+    at_limit = session.fit(clicks)
+    assert [at_limit["fits"][side]["grade"] for side in SIDES] == ["pass", "pass"]
+    assert [at_limit["fits"][side]["review"] for side in SIDES] == [None, None]
+    fits.rms_px = limit + 0.01
+    above = session.fit(clicks)
+    assert [above["fits"][side]["grade"] for side in SIDES] == ["review", "review"]
+    assert above["fits"]["left"]["review"] == REVIEW_POOR
+    # The word is advice: an install is allowed or held exactly as it was before the word existed.
+    assert at_limit["install"] == above["install"] == {"allowed": True, "reason": None}
+    assert session.install("alex", station)["installed"] is True

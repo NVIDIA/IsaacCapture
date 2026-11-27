@@ -33,9 +33,9 @@ plus two independent Vite/TypeScript frontends:
   [`recordings_frontend/README.md`](recordings_frontend/README.md).
 
 See [`DESIGN.md`](DESIGN.md) for architecture, data flow and design decisions,
-[`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md) for calibrating a station's cameras and its
-controller-to-glove wrist offsets and for choosing how each camera's picture is corrected (rectified)
-before it is shown and recorded, and
+[`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md) for calibrating a station's cameras, its
+controller-to-glove wrist offsets and each operator's gloves, and for choosing how each camera's picture
+is corrected (rectified) before it is shown and recorded, and
 [`AGENTS.md`](AGENTS.md) for the project layout and contributor/test conventions.
 
 ## Install
@@ -458,6 +458,7 @@ an environment variable:
 | `EGOCAP_CAPTURE_SERVER_URL` | Where to connect for tracking/camera data. See [`frontend/README.md`](frontend/README.md). |
 | `EGOCAP_DATA_DIR`, `EGOCAP_CALIBRATION_DIR` | Where configuration/calibration defaults live. See [`recording/README.md`](recording/README.md); the calibration files are made and installed with the [calibration tools](CALIBRATION_TOOLS.md). |
 | `EGOCAP_STREAMS_STATE` | The file in which `tools/start_system.py` tells the backend it starts what each bridged camera is published as, rectification included. Not set by hand in normal use. See [`backend/README.md`](backend/README.md). |
+| `EGOCAP_GLOVE_CALIBRATION_DIR` | The folder of the operators' glove calibration files, which must be the folder CaptureServer was started with (`--manus-calibration-dir`). `tools/start_system.py` gives both programs one folder (`--glove-calibration-dir`, by default `gloves/` under the calibration directory). See [`backend/README.md`](backend/README.md#gloves). |
 | `EGOCAP_TASK_FILES_DIR` | Which task-catalog directory the task-file API serves. See [`data/taskfiles/README.md`](data/taskfiles/README.md). |
 | `EGOCAP_RECORDINGS_ENABLED` | Turns on the recordings browser. See [`recordings_frontend/README.md`](recordings_frontend/README.md). |
 | `EGOCAP_ALLOWED_ORIGINS`, `EGOCAP_TRUSTED_HOSTNAMES` | Origin admission for the live `WS /api/session` connection. See [`backend/README.md`](backend/README.md). |
@@ -501,6 +502,20 @@ is mocked throughout. `tests/recording`'s default video encoder needs a real `ff
 - **Backend can't reach CaptureServer** — confirm a CaptureServer (mock or real) is already
   listening at `EGOCAP_CAPTURE_SERVER_URL` *before* starting the backend; the backend makes one
   connection attempt at startup and does not retry a server that wasn't there yet.
+- **Capture goes away and comes back when Record is pressed, and the take is refused** — at a
+  station with gloves this happens when a take is asked for by an operator whose glove calibration
+  is not the one loaded: the backend restarts the capture session to load that operator's files,
+  and the operator presses Record again once capture is back. Another operator's Record is refused
+  meanwhile, and until capture has run for 3 seconds; the operator refused first is then served
+  first, and a wait among several operators has no fixed bound. The same restart follows when the
+  bytes of the loaded files are changed in the folder by hand. Capture restarted this way is asked
+  for again when it does not come up or does not last; the capture attempt made at startup is not.
+  Typing a name does not restart capture; see
+  [`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md#glove-calibration). Not yet verified on hardware:
+  this was run against mock capture only, where a restart takes about 10 ms, or about a second to
+  stop and a second to start with the mock slowed down; how long it takes on a real station,
+  whether the headset joins the next capture session by itself, and whether the times the backend
+  waits suit a real station are not known.
 - **Frontend dev server shows nothing / proxy errors** — the backend must already be running on
   the port `frontend/vite.config.ts` proxies to (127.0.0.1:8000 by default).
 - **Recordings browser 404s** — it's off by default; set `EGOCAP_RECORDINGS_ENABLED=1`.

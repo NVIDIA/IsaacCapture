@@ -1,0 +1,169 @@
+// SPDX-FileCopyrightText: 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+//
+// SPDX-License-Identifier: Apache-2.0
+
+/** The gloves' calls: what each sends, the operator each names, the state it reads back, the backend's own sentence and state on a refusal, and a reply it cannot show. */
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { GloveRefusal, cancelGloveCalibration, confirmGloveStep, fetchGloves, lookUpGloveFiles, parseGloves, startGloveCalibration } from "./glovesApi";
+import { GLOVES_ELSEWHERE, GLOVES_LOADED, GLOVES_MISSING, KEPT, RUN_WAITING, STALE_STEP, TAKE_FIRST, withRun } from "./glovesTestDoubles";
+import { SettingsParseError } from "./settingsApi";
+
+afterEach(() => vi.unstubAllGlobals());
+
+function stubFetch(status: number, body: unknown) {
+  const fn = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }));
+  vi.stubGlobal("fetch", fn);
+  return fn;
+}
+
+/** The body of the one request a stub saw, as the backend would parse it. */
+const sent = (fn: ReturnType<typeof stubFetch>) => JSON.parse(fn.mock.calls[0][1]?.body as string);
+
+/** A state without one of its fields, as a backend that does not send it would reply. */
+function without(field: string, state: object = GLOVES_MISSING): Record<string, unknown> {
+  const { [field]: _dropped, ...rest } = state as Record<string, unknown>;
+  return rest;
+}
+
+describe("reading the gloves' state", () => {
+  it("carries the control token and the page's operator in every read, and names the calibration the page is showing when there is one", async () => {
+    const fn = stubFetch(200, GLOVES_LOADED);
+    await expect(fetchGloves("tok", "Alex")).resolves.toEqual(GLOVES_LOADED);
+    expect(fn).toHaveBeenCalledWith("/api/gloves?operator=Alex", { signal: expect.any(AbortSignal), headers: { "X-Control-Token": "tok" } });
+    await fetchGloves("tok", "Alex", undefined, null);
+    expect(fn.mock.calls[1][0]).toBe("/api/gloves?operator=Alex");
+    await fetchGloves("tok", "José & Kim", new AbortController().signal, "c 1/2");
+    expect(fn.mock.calls[2][0]).toBe("/api/gloves?operator=Jos%C3%A9%20%26%20Kim&watch=c%201%2F2");
+  });
+
+  it("reads another operator's view as it is sent: whose it is, who capture runs for, and whether the files were found", async () => {
+    stubFetch(200, GLOVES_ELSEWHERE);
+    const state = await fetchGloves("tok", "Sam");
+    expect([state.operator, state.in_use, state.current, state.found]).toEqual(["Sam", "Alex", false, true]);
+    expect([state.expected, state.loaded]).toEqual([
+      { left: "Sam_left.mcal", right: "Sam_right.mcal" },
+      { left: "Alex_left.mcal", right: "Alex_right.mcal" },
+    ]);
+  });
+
+  it("reads a calibration with every step the glove software has offered", async () => {
+    stubFetch(200, withRun({}));
+    const state = await fetchGloves("tok", "Alex");
+    expect(state.calibration).toEqual(RUN_WAITING);
+    expect(state.calibration?.offered.map((step) => step.title)).toEqual(["Flat hand", "Fist"]);
+  });
+
+  it("surfaces the backend's sentence with its status, or the status when it gave none", async () => {
+    stubFetch(403, { detail: "control token rejected" });
+    const refused = await fetchGloves("wrong", "Alex").catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(GloveRefusal);
+    expect([(refused as GloveRefusal).message, (refused as GloveRefusal).status, (refused as GloveRefusal).gloves]).toEqual(["control token rejected", 403, null]);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("gateway down", { status: 502 })));
+    await expect(fetchGloves("tok", "Alex")).rejects.toThrow(new GloveRefusal("HTTP 502", 502, null));
+  });
+});
+
+describe("a reply the page cannot show", () => {
+  it("refuses a reply that lacks any one field of the state, the ones that say whose files are meant included", () => {
+    const fields = Object.keys(GLOVES_MISSING).filter((field) => field !== "calibration");
+    expect(fields).toEqual(expect.arrayContaining(["operator", "in_use", "current", "expected", "found", "loaded", "problem", "note", "hands", "waiting", "capture", "capture_running", "can_save"]));
+    for (const field of fields) {
+      expect(() => parseGloves(without(field)), field).toThrow(new SettingsParseError("glove status is malformed"));
+    }
+    expect(() => parseGloves(without("calibration"))).toThrow(new SettingsParseError("glove calibration is malformed"));
+  });
+
+  it("refuses a body that is no state, and a field in a form it does not show", () => {
+    const misformed: Array<Record<string, unknown>> = [
+      { uses_gloves: "yes" },
+      { current: "yes" },
+      { capture_running: null },
+      { can_save: 1 },
+      { operator: 7 },
+      { in_use: ["Alex"] },
+      { found: "yes" },
+      { expected: { left: "Alex_left.mcal" } },
+      { loaded: "Alex_left.mcal" },
+      { problem: false },
+      { note: 7 },
+      { waiting: {} },
+      { capture: true },
+      { hands: null },
+      { hands: { left: null } },
+      { hands: { left: 7, right: null } },
+    ];
+    for (const malformed of [null, [], "text", ...misformed.map((field) => ({ ...GLOVES_MISSING, ...field }))]) {
+      expect(() => parseGloves(malformed), JSON.stringify(malformed)).toThrow(new SettingsParseError("glove status is malformed"));
+    }
+  });
+
+  it("refuses a calibration it could not show without guarding", () => {
+    const runs = [
+      { id: 7 },
+      { ...RUN_WAITING, offered: "none" },
+      { ...RUN_WAITING, offered: [{ token: "t" }] },
+      { ...RUN_WAITING, step: { token: "t", side: "middle" } },
+      { ...RUN_WAITING, active: "yes" },
+      { ...RUN_WAITING, gloves: "left" },
+      { ...RUN_WAITING, capture_back: "soon" },
+      without("message", RUN_WAITING),
+      without("capture_back", RUN_WAITING),
+    ];
+    for (const run of runs) {
+      expect(() => parseGloves({ ...GLOVES_MISSING, calibration: run }), JSON.stringify(run)).toThrow(new SettingsParseError("glove calibration is malformed"));
+    }
+  });
+
+  it("reads every field that may be null as null, and a sentence as it was sent", () => {
+    const nobody = { ...GLOVES_MISSING, operator: null, in_use: null, current: false, expected: null, found: null, problem: null };
+    expect(parseGloves(nobody)).toEqual(nobody);
+    const kept = { ...GLOVES_LOADED, found: null, note: KEPT, hands: { left: null, right: "the right glove did not accept Alex_right.mcal" } };
+    expect(parseGloves(kept)).toEqual(kept);
+    expect(parseGloves(withRun({ step: null })).calibration?.step).toBeNull();
+  });
+});
+
+describe("changing", () => {
+  it("has an operator's files looked up, naming the operator", async () => {
+    const fn = stubFetch(200, GLOVES_LOADED);
+    await expect(lookUpGloveFiles("tok", "Alex")).resolves.toEqual(GLOVES_LOADED);
+    const [url, init] = fn.mock.calls[0];
+    expect([url, init?.method, init?.keepalive]).toEqual(["/api/gloves/operator", "POST", false]);
+    expect(new Headers(init?.headers).get("X-Control-Token")).toBe("tok");
+    expect(sent(fn)).toEqual({ operator: "Alex" });
+  });
+
+  it("starts a calibration for an operator", async () => {
+    const fn = stubFetch(200, withRun({ phase: "starting", step: null, offered: [] }));
+    const state = await startGloveCalibration("tok", "Alex");
+    expect(state.calibration?.phase).toBe("starting");
+    expect([fn.mock.calls[0][0], sent(fn)]).toEqual(["/api/gloves/calibration", { operator: "Alex" }]);
+  });
+
+  it("confirms a step by the calibration's id and the step's token, and names the page's operator", async () => {
+    const fn = stubFetch(200, withRun({}));
+    await confirmGloveStep("tok", "Sam", "c1", "left-1");
+    expect([fn.mock.calls[0][0], sent(fn)]).toEqual(["/api/gloves/calibration/confirm", { operator: "Sam", calibration: "c1", token: "left-1" }]);
+  });
+
+  it("cancels a calibration, naming the page's operator, in a request that outlives the page when the page is leaving", async () => {
+    const fn = stubFetch(200, GLOVES_MISSING);
+    await cancelGloveCalibration("tok", "Sam", "c1");
+    await cancelGloveCalibration("tok", "Sam", "c1", true);
+    expect(fn.mock.calls.map(([url, init]) => [url, init?.keepalive, JSON.parse(init?.body as string)])).toEqual([
+      ["/api/gloves/calibration/cancel", false, { operator: "Sam", calibration: "c1" }],
+      ["/api/gloves/calibration/cancel", true, { operator: "Sam", calibration: "c1" }],
+    ]);
+  });
+
+  it("keeps the state a refusal carries beside its sentence, and does without one it cannot read", async () => {
+    stubFetch(409, { detail: STALE_STEP, gloves: withRun({}) });
+    const stale = (await confirmGloveStep("tok", "Alex", "c1", "left-0").catch((error: unknown) => error)) as GloveRefusal;
+    expect([stale.message, stale.status]).toEqual([STALE_STEP, 409]);
+    expect(stale.gloves?.calibration?.step?.token).toBe("left-1");
+    // A state that lacks a field is no more shown beside a refusal than as a reply.
+    stubFetch(409, { detail: TAKE_FIRST, gloves: without("in_use") });
+    const unread = (await startGloveCalibration("tok", "Alex").catch((error: unknown) => error)) as GloveRefusal;
+    expect([unread.message, unread.gloves]).toEqual([TAKE_FIRST, null]);
+  });
+});

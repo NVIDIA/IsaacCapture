@@ -34,6 +34,7 @@ from .test_glove_offset_session import (
     LATENCY_UNKNOWN,
     NO_GLOVES,
     PINNING,
+    REVIEW_TOO_FEW,
     TAKE,
     TOO_FEW_FRAMES,
     TRUTH,
@@ -230,6 +231,7 @@ def test_a_session_is_built_from_the_last_glove_take_and_shown_as_the_contract_d
         "warnings": [],
         "offsets": {side: {"rot_deg": [0.0, 0.0, 0.0], "trans_m": [0.0, 0.0, 0.0]} for side in SIDES},
         "fits": {"left": None, "right": None},
+        "review_above_rms_px": 0.01 * max(VIDEO_WH),
         "install": {"allowed": False, "reason": "Fit both hands first"},
         "installed": False,
         "stale": None,
@@ -547,7 +549,7 @@ def test_a_hand_at_zero_is_searched_for_until_enough_clicks_settle_it_and_later_
     )
     assert fits.last("left")["start"] == WristOffset(rot_deg=(1.0, 0.0, 0.0))
     assert fits.starts("right") == [True, True]
-    assert summary["fits"]["right"] == fit_entry(clicks=5, frames=2)
+    assert summary["fits"]["right"] == fit_entry(clicks=5, frames=2, review=REVIEW_TOO_FEW)
     # Five clicks over two frames fit the right hand and do not pin it down.
     reason = f"Label the right hand {LABEL_MORE}"
     assert summary["install"] == {"allowed": False, "reason": reason}

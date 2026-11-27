@@ -13,6 +13,7 @@ import { OVERVIEW_FIXTURE, RECTIFICATION_FIXTURE } from "./calibrationTestDouble
 import type { CalibrationDialogProps } from "./calibrationTypes";
 import type { PreviewSnapshot } from "./captureProtocol";
 import { DAY_REPORT_FIXTURE, UPTIME_FIXTURE } from "./dayReportTestDoubles";
+import { GLOVES_MISSING } from "./glovesTestDoubles";
 import { CAMERA_STOPPED, HEADSET_FROZEN, RECOVER_RUNS_CHECKS, SESSION, earlierTake, pendingTake, takeResult } from "./recordingTestDoubles";
 import type { RecordingSnapshot } from "./recordingTypes";
 import { OPERATOR_SETTINGS_FIXTURE, STATIONS_FIXTURE, TOOLS_FIXTURE } from "./settingsTestDoubles";
@@ -429,6 +430,27 @@ describe("start-of-day rail", () => {
   });
 });
 
+describe("the operator's glove calibration", () => {
+  it("asks the backend nothing about the gloves for having the operator's name and the control token: whose files capture runs with changes with a take", async () => {
+    const fetched = stubRoutes({});
+    mount({ operatorToken: "Alex", controlToken: "token" });
+    await waitFor(() => expect(fetched).toHaveBeenCalled());
+    expect(fetched.mock.calls.filter(([url]) => url.startsWith("/api/gloves"))).toEqual([]);
+  });
+
+  it("says why capture is not there while the backend itself restarts it, in the backend's words", () => {
+    const restarting = "capture is restarting to load the operator's glove calibration";
+    const { container } = mount({ snapshot: snapshot({ connecting: true, started: null, status: null, binary_generation: null, error_message: restarting }) });
+    expect(container.querySelector(".status-headline")?.textContent).toBe(`Connecting to capture server — ${restarting}`);
+  });
+
+  it("says capture is unavailable, with the backend's reason, while the gloves are being calibrated", () => {
+    const calibrating = "the gloves are being calibrated, so the cameras and tracking are paused; they come back when it is finished or cancelled";
+    const { container } = mount({ snapshot: snapshot({ connecting: false, started: null, status: null, binary_generation: null, error_message: calibrating }) });
+    expect(container.querySelector(".status-headline")?.textContent).toBe(`Capture unavailable — ${calibrating}`);
+  });
+});
+
 describe("calibration tools", () => {
   /** What Settings and the tools read, with every tool available. */
   const ROUTES = {
@@ -580,6 +602,28 @@ describe("calibration tools", () => {
     fireEvent.click(within(screen.getByRole("dialog", { name: "Rectification" })).getByRole("button", { name: "Close" }));
     // The Devices tab reads the flow for its own list; only the page's read reaches the rail.
     expect(await screen.findByRole("button", { name: /Step 2, Devices: done/ })).toBeTruthy();
+  });
+
+  it("opens the glove calibration in place of Settings with the token and the operator's name, takes no recording shortcut meanwhile, and goes back to Settings", async () => {
+    const glove = { ...TOOLS_FIXTURE[0], id: "glove_calibration", name: "Glove calibration" };
+    const fetched = stubRoutes({ ...ROUTES, "/api/tools": { tools: [...TOOLS_FIXTURE, glove] }, "/api/gloves?operator=Alex": GLOVES_MISSING });
+    const send = vi.fn().mockResolvedValue({ outcome: "ok", reason: null });
+    const { container } = mount({ controlToken: "token", operatorToken: "Alex", sendRecordingCommand: send });
+    await openTool("Glove calibration");
+    const tool = screen.getByRole("dialog", { name: "Glove calibration" });
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(container.querySelector(".op-body")?.hasAttribute("inert")).toBe(true);
+    // The tool reads the gloves' state itself, with the page's control token, for the page's operator.
+    expect(await within(tool).findByRole("region", { name: "Glove calibration for Alex" })).toBeTruthy();
+    const [, init] = fetched.mock.calls.find(([url]) => url === "/api/gloves?operator=Alex") ?? [];
+    expect(new Headers(init?.headers).get("X-Control-Token")).toBe("token");
+    // It also has that operator's files looked for as it opens.
+    const [, looked] = fetched.mock.calls.find(([url]) => url === "/api/gloves/operator") ?? [];
+    expect([new Headers(looked?.headers).get("X-Control-Token"), JSON.parse(looked?.body as string)]).toEqual(["token", { operator: "Alex" }]);
+    for (const key of ["a", "w", "s", "r", "t", " "]) fireEvent.keyDown(window, { key });
+    expect(send).not.toHaveBeenCalled();
+    fireEvent.click(within(tool).getByRole("button", { name: "Close" }));
+    expect(screen.getByRole("dialog", { name: "Settings" }).querySelector(".settings-tab--on")?.textContent).toBe("Devices");
   });
 
   it("suspends the recording shortcuts while a tool is open", async () => {

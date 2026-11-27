@@ -14,9 +14,10 @@ corrected into the picture of an ideal pinhole camera (rectified); the capture s
 video when it starts, before the video is shown and recorded. A command-line tool runs the same camera solve
 offline, writes rectified copies of takes and builds the remap table a camera bridge corrects with.
 
-This guide is for the operator calibrating a station, and after that for whoever maintains the code. The vendor's
-own glove calibration (the finger tracking itself) is a separate thing: see
-[`capture_server/CALIBRATION.md`](capture_server/CALIBRATION.md).
+This guide is for the operator calibrating a station, and after that for whoever maintains the code. The glove
+maker's own calibration (the finger tracking itself) is a separate thing, made for each operator: the Glove
+calibration tool runs it from the page (see "Glove calibration"), by driving the flow CaptureServer already has
+([`capture_server/CALIBRATION.md`](capture_server/CALIBRATION.md)).
 
 ## The tools
 
@@ -25,6 +26,7 @@ Open Settings, the Devices tab, then "Calibration tools".
 | Tool | What it does | Installs |
 | --- | --- | --- |
 | Headset calibration | Records a take of a ChArUco board with live guidance, solves a camera's intrinsics (head or wrist camera) and the head camera's position on the headset, grades the result. | A camera's intrinsics file; the head camera's extrinsics file. |
+| Glove calibration | Runs the glove maker's own calibration for the operator: each of its steps is shown as the glove software words it and starts when the operator presses Ready. The cameras and tracking pause while it runs. | The operator's pair of glove calibration files, in the glove calibration folder (not the calibration directory). |
 | Controller–glove offset | Records a take of both gloved hands in the head camera's view, then has you click the true fingertips on frames from it and fits where each glove's wrist sits relative to its controller. | The wrist-offsets file. |
 | Rectification | Chooses, previews and saves how each camera's picture is corrected into an ideal pinhole picture. The capture stack applies what is saved the next time it starts. | No calibration file; it saves the station's rectification plan. |
 
@@ -188,6 +190,9 @@ A camera the run does not correct keeps the station's file under its own name, a
 Unlike the station's calibration files these are required: the recorder opens no session without them, and
 the tools say why when one cannot be had (see "What is recorded").
 
+At a station with gloves a session also keeps a copy of the two glove calibration files capture runs with, as
+`glove_calibration_left.mcal` and `glove_calibration_right.mcal`, with their hashes (see "Glove calibration").
+
 ### "Require calibration files before recording"
 
 The setting is on the same Devices tab. Off, which is the default, a missing file is a warning. On, the checklist's
@@ -198,6 +203,15 @@ read, counts like a missing one, and the item says which.
 
 A calibration take is never held for that item, since the take is what produces the files. Everything else that
 holds a take (a station camera that delivers nothing, no tracking, a full disk) holds a calibration take too.
+
+The same setting decides for the gloves. At a station with gloves the checklist has a "Glove calibration" item
+for the operator in use (see "Glove calibration"): off, an operator without a pair, or with a file that was
+refused, is a warning and takes are recorded; on, the item fails, and a take is refused, a calibration take
+included, for an operator whose pair is not loaded or whose glove did not take its file. That refusal is made as
+the take is asked for and for the take's own operator, by the setting as it is read at that moment; the item
+shows how things stand for the operator in use and holds no take by itself. For the gloves the setting holds a
+take whether or not a station is in use. For the cameras' files it holds one only at a station in use: with no
+station in use the checklist advises and holds nothing.
 
 ## The ChArUco board
 
@@ -956,6 +970,502 @@ The command line's `camera` treats a take recorded corrected the same way, with 
 "Start the capture stack without rectification" means the launcher's `--no-rectify`, or switching the camera's
 correction off in the Rectification tool before the next start.
 
+## Glove calibration
+
+The glove maker's software calibrates a pair of gloves to one operator's hands and writes one file for each hand
+(extension `.mcal`). Recording with another operator's files, or with none where the station expects them, gives
+fingers that are wrong in a way no later step corrects. So at a station with gloves (one whose backend is started
+with the glove plugin, `EGOCAP_CAPTURE_PLUGINS=manus`) the backend keeps capture running with the files of the
+operator in use, and the page can make those files.
+
+### Whose files, and where they are kept
+
+CaptureServer keeps the files in one folder (`--manus-calibration-dir`), lists the ones it will load, and gives the
+chosen two to the glove plugin when a capture session starts. An operator's pair is the two files named
+
+```
+<operator>_left.mcal
+<operator>_right.mcal
+```
+
+where `<operator>` is the operator's name as takes carry it (trimmed, each run of white space one underscore, case
+kept), written with the characters CaptureServer admits. This is the shape CaptureServer gives the files of a
+calibration (`<attempt>_<side>.mcal`) with the operator in the attempt's place. CaptureServer lists a file only
+when its name uses ASCII letters, digits, `_`, `.` and `-` and starts with a letter or digit, so a name is written
+by this rule:
+
+- A letter from A to Z, capital or small, a digit and `_` stand for themselves.
+- Any other character is written as `.`, its Unicode number in lower-case hexadecimal, and `-`.
+- A result that would not begin with a letter or a digit gets `0-` in front.
+
+| Operator | The left file | The right file |
+| --- | --- | --- |
+| Alex | `Alex_left.mcal` | `Alex_right.mcal` |
+| José | `Jos.e9-_left.mcal` | `Jos.e9-_right.mcal` |
+| Anne-Marie | `Anne.2d-Marie_left.mcal` | `Anne.2d-Marie_right.mcal` |
+| 李雷 | `0-.674e-.96f7-_left.mcal` | `0-.674e-.96f7-_right.mcal` |
+
+So different names never share files, and the name can be read back from a file's name. The page shows the
+operator's name as it is, and the written-out form only where it names the files.
+
+A pair spelled `<operator>Left.mcal` and `<operator>Right.mcal` is read as well, for a name that is written as it
+is (letters from A to Z, digits and `_`): with neither `Alex_left.mcal` nor `Alex_right.mcal` in the folder,
+Alex's pair is `AlexLeft.mcal` and `AlexRight.mcal`. The two names above win whenever either of them is there,
+and one file of each spelling is never a pair. The other spelling is only ever read, never written: a guided
+calibration saves under the two names above and leaves the other two files as they are.
+
+Three things about a name matter here:
+
+- **One name typed in two ways is one operator.** A letter with an accent can be typed as one character, or as
+  the letter followed by a combining mark, and the two look alike. Before a name is written out it is put in
+  composed form (Unicode NFC), so José has `Jos.e9-_left.mcal` and `Jos.e9-_right.mcal` however the name was
+  typed, and a file's name reads back as the composed spelling. The name on the takes stays as it was typed.
+- **A name too long for a file name.** Writing a character by its number takes room, and a file name has only so
+  much: the written-out name may be 122 characters long. That is up to 122 letters from A to Z, digits and `_`,
+  about 24 letters of an alphabet such as Greek or Cyrillic, or about 20 characters of Chinese, Japanese or
+  Korean script. A longer name has no files, and no calibration is started for it: *the operator name "…" is too
+  long to name glove calibration files: a name can have up to 122 letters from A to Z, digits and "_", or about
+  24 letters of an alphabet such as Greek or Cyrillic, or about 20 characters of Chinese, Japanese or Korean
+  script; shorten the name*.
+- **Names that differ only in capital and small letters** are different operators with different pairs. On a disk
+  that does not tell capital from small letters apart their pairs would be the same files, so there the second
+  such operator is refused and nothing of the first operator's is touched: *another operator's glove calibration
+  files differ from Alex's only in capital and small letters, and this station's disk does not tell the two
+  apart; one of the two operators has to use another name*. The backend tells this from the folder it was given.
+
+The backend must be told the same folder, in `EGOCAP_GLOVE_CALIBRATION_DIR`; the launcher gives both programs one
+folder (`--glove-calibration-dir`, by default `gloves/` under the calibration directory). Without it the backend
+still chooses a pair by name from CaptureServer's list, but it can neither save a calibration made from the page
+nor copy the files into sessions, and says so.
+
+### Choosing and loading the pair
+
+**The operator in use** is the operator whose take was last asked for; when the backend starts, it is the operator
+the station file names (`operator_name`), where it names one. Nothing else changes it. A page that says who its
+operator is, as the Glove calibration tool does when it opens and at **Look for the files again**, only has that
+operator's pair looked up and shown.
+
+To look a pair up, the backend asks CaptureServer which files it lists and takes the operator's two by name.
+The capture session is ended and another started for the gloves in three cases only, and never under a take:
+
+- **A take is asked for by an operator whose pair is not the one loaded.** The pair is looked up as the take is
+  asked for, that operator becomes the one in use, and capture restarts with their two files, or with none when
+  they have no pair and the last operator's are dropped. The take is refused while the restart lasts, in a
+  sentence that names nobody: *capture is restarting to load the operator's glove calibration*, or *capture is
+  restarting without glove calibration files, as the operator has none*. The capture status line reads the same
+  (*Connecting to capture server — capture is restarting to load the operator's glove calibration*), the camera
+  tiles and the tracking go away and come back, and the operator presses Record again. A take by an operator for
+  whom nothing has to change (their pair is the one loaded, or they have none and none is loaded) restarts
+  nothing and is admitted at once, unless calibration is required and they have none.
+- **The pair of the operator in use is found changed**: by a look that operator's page asked for, by one asked
+  again after CaptureServer could not say, or by the files themselves changing in the folder (see "Files changed
+  in the folder by hand"). That is done between takes. While a take is being recorded, a recording command is
+  running or an interrupted take waits, the change waits: *the glove calibration for Alex is not loaded yet:
+  finish the take being recorded first; capture then restarts for it*. It is carried out by itself once nothing
+  holds it back, or when that operator's next take is asked for.
+- **Around a guided calibration**, which CaptureServer cannot run beside a capture session (see "Making the
+  files: the guided calibration").
+
+A capture session the backend asked for in one of these ways is also asked for again when it does not come up or
+does not last (see "A restart that does not come through" below).
+
+**One change of pair at a time.** Operators who press Record under different names would otherwise take capture
+from each other for as long as they press. So a take asked for by an operator who is not the one in use changes
+nothing, and is refused:
+
+- while capture is away for a change the backend made: a restart for a pair, a calibration's hand-back, a session
+  that is being asked for again. The refusal is the sentence the capture status line shows meanwhile, such as
+  *capture is restarting to load the operator's glove calibration*;
+- until capture has run for 3 seconds since the backend restarted it or brought it back: *capture has only just
+  come back; record again in a moment*. The 3 seconds are for the operator it came back for to see that it runs
+  and to press Record;
+- while an operator who was refused earlier is served first (see "Whose turn it is" below): *a take that was
+  asked for before this one is served first; record again in a moment*;
+- while a take is being recorded, a recording command is running or an interrupted take waits, with the sentence
+  that says which.
+
+Only the last of these holds a take while there is no operator in use, as at a station whose station file names
+nobody, until the first take is asked for: capture then runs for no operator, and there is nobody to take it
+from.
+
+**The hold ends by itself.** While no capture session runs, a change of pair holds other operators back for 30
+seconds: from when the change was asked for, and, for capture that had settled and then went away by itself,
+from when the backend first saw it away. After that another operator's take may change the pair, and capture
+that did not come back with the files it was given is restarted with that operator's. So a pair capture cannot
+start with does not leave the station without capture until somebody removes the files. No sentence of its own
+tells the operator whose pair it was that capture could not start with it: while the tries last, the status line
+gives the reason of the last one that failed, and afterwards the tool shows that operator's pair as found and
+another operator in use. A later Record by that operator loads the pair again. A session that does run has its
+3 seconds, whenever it came.
+
+**Whose turn it is.** The operator whose take was refused first because capture was restarting or settling is
+served first once capture has settled. For 5 seconds from the moment capture is free for another change, a take
+of any other operator who is not the one in use changes nothing and is refused: *a take that was asked for
+before this one is served first; record again in a moment*. The turn ends when its operator's take is answered,
+admitted or refused for what is known of their pair, and when the 5 seconds pass without a press of theirs; a
+press of theirs during a take of the operator in use has the 5 seconds counted again from when that take is
+over. The operator in use is held by nobody's turn.
+
+One name is remembered. With three operators the third is not, and can lose a round to whoever presses first
+once the turn was served. So there is no fixed bound on how long an operator waits among others, in presses or
+in seconds. An operator who records take after take without a pause keeps capture: a take of the operator in
+use is admitted at once, and holds the others while it is recorded.
+
+What was measured, against CaptureServer with mock acquisition (see "Not yet verified on hardware"): three
+operators in a free-for-all, each pressing Record until admitted and pausing 1.5 seconds between their own
+takes, with capture sessions that took 1.2 seconds to start and 1.0 second to stop, for 300 seconds a run. In
+two runs 101 of 101 and 104 of 104 takes were kept, over 53 capture sessions each, and the longest wait from an
+operator's first refused press to admission was 19.7 seconds in one run and 14.2 seconds in the other (median
+about 8 seconds). These are measurements, not limits.
+
+Capture that is not running for a reason of its own, as when the run's first attempt has ended, holds nobody
+back: a restart may be what brings it back.
+
+What goes with a restart:
+
+- **A new batch.** A session copies the files once, when it opens, so the open batch is ended with the change.
+  The recorder is given 5 seconds to end it, and the take is not kept waiting longer. When the batch cannot be
+  ended, or is not ended in that time, a take is held with *start a new batch first: this one was opened with
+  another glove calibration*.
+- **A restart that does not come through** is asked for again until it does: when CaptureServer does not accept
+  the start, and when the session it accepted ends by itself. The reason is added to the sentence meanwhile:
+  *capture is restarting to load the operator's glove calibration; the capture server cannot be reached; trying
+  again*. The wait before each try is twice the one before, from a quarter of a second up to 5 seconds, and it
+  starts from the first again only after a session has run for 30 seconds. So a capture stack that comes up and
+  fails moments later, again and again, comes to be asked for every 5 seconds and no faster. The backend's log
+  says it once when capture stops holding, once more for each other reason that comes up (four reasons at most),
+  and once when a session has held for 30 seconds; it does not say it at every try.
+- **Capture that is lost after the restart was done.** Once the session of a restart has come to run, that restart
+  is over. When capture is lost afterwards, however much later, the status line does not speak of the restart:
+  *capture ended and is being asked for again; …; trying again*, with the reason. It is asked for again at the
+  same waits.
+- **The run's first capture attempt is not asked for again.** The backend makes one capture attempt when it
+  starts. When that attempt fails, or its session ends, the page stays on that ended state: capture does not come
+  back until the backend is started again, or until a change of pair or a guided calibration has the backend ask
+  for capture. Every session the backend asked for after that first one is asked for again when it ends by
+  itself.
+- **The station's time.** Capture that is away while another operator's pair is loaded, or for a guided
+  calibration, is not logged as the station being down: that time counts as ready, for 10 minutes at most, and
+  for 5 seconds after capture is back, once for each start the backend asked for. A calibration left waiting
+  longer than that, and capture that keeps failing to come back or to last, are logged as down, with the reason.
+  While the time counts as ready, what does not follow from capture being away is logged all the same: a problem
+  with the station, a full disk, the camera calibration files where they are required, a checklist that could not
+  be evaluated. A camera, the tracking or the headset cannot be seen while capture is given up; what is wrong
+  with one of them is logged once capture is back.
+
+At the start of a run capture begins with the pair of the operator the station file names, when it names one and
+the pair is there, and with no file otherwise.
+
+**"Could not find out" is not "has no pair".** The backend waits 12 seconds for CaptureServer's list, longer than
+the 10 seconds CaptureServer allows itself to make it. When CaptureServer does not answer in that time, or
+answers that it cannot list its folder, nothing is known of the pair, and CaptureServer is asked again a few
+seconds later, until it answers. What follows meanwhile depends on whether files are loaded:
+
+- **With files loaded**, capture keeps them, and the tool says *the capture server could not say which glove
+  calibration files it has now (…); capture keeps the files it loaded, and the capture server is asked again*.
+  Takes of the operator in use go on with the files loaded. A take of another operator is refused, since capture
+  would run with someone else's files: *the capture server could not say whether Sam has glove calibration files
+  (…), so capture was left as it is; record again in a moment*.
+- **With no file loaded** there is nobody's calibration to protect. The take's operator becomes the operator in
+  use, nothing restarts, and the take is recorded without glove calibration files. Where calibration is required
+  it is refused with the sentence that says what is not known: *the capture server did not say which glove
+  calibration files it has, so none is loaded; it is being asked again*, or *the capture server cannot list the
+  glove calibration files (…); whoever looks after the station checks that folder*.
+
+The reason in brackets is CaptureServer's own, or *it did not answer in time*, or, for a take, *it has not
+answered yet* or *the look failed; see the backend log*. A press of Record waits 1.5 seconds at most for the
+answer. A look that takes longer goes on by itself and answers that operator's next press, if it comes within 30
+seconds; the press that did not wait is told that nothing is known yet.
+
+**Where calibration is required** (see "Require calibration files before recording") a take is refused for an
+operator without a calibration that stands: no pair to load, files CaptureServer refused when capture started, a
+file a glove did not take, or files a session cannot copy. The take itself is refused, as it is asked for: the
+backend reads the setting then and answers for the take's own operator, from what it knows at that moment, with
+the sentence that says why. An operator who is not the one in use and has no pair to load is refused before
+anything is changed: capture is not restarted, the batch is not ended, and the operator in use stays the operator
+in use, who records at the next press. The checklist's "Glove calibration" item shows the same for the operator
+in use and fails with it, but no take waits on the checklist's last result for this item. Where calibration is
+not required the item warns and the take is recorded.
+
+**Who is named where.** The station checklist, the capture status and what every viewer's page is sent over its
+live connection are read without the control token, so none of them names an operator or a file. The checklist's
+item reads *the operator's glove calibration is loaded*, and, in place of any sentence that names an operator or
+a file, *the operator in use has no glove calibration that can be used; Glove calibration under Settings,
+Devices says why*. Of the glove plugin a viewer is told whether each glove has a calibration file loaded, never
+the file's name, and where CaptureServer's own words for a failure name a calibration file, they read *(a glove
+calibration file)* in its place. A reader that holds the control token is given the checklist item's detail in
+full: *for Alex: Alex_left.mcal and Alex_right.mcal*, or the sentence that says why. The Glove calibration tool
+needs the token, and names the operator and the files.
+
+Why an operator has no calibration that stands is said in one of these sentences: by the tool, by the checklist's
+item for a reader with the token, and by Record where calibration is required.
+
+| When | The sentence |
+| --- | --- |
+| No operator name is set. | *no operator name is set, so no glove calibration is loaded; enter the operator name on the recording page* |
+| The name is too long to name files, or differs from another operator's only in capital and small letters on a disk that does not tell them apart. | The two sentences under "Whose files, and where they are kept". |
+| Neither file is listed. | *there is no glove calibration for Alex; open Glove calibration under Settings, Devices to make one* |
+| One file is listed. | *only the left glove has a calibration file for Alex, Alex_right.mcal is missing; calibrate the gloves again, the two files are made together* |
+| A file is in the folder and CaptureServer does not list it. | *the capture server does not accept Alex_right.mcal: an empty file, a link or a file it cannot read is never loaded; calibrate the gloves again* (told apart from a missing file only where the backend was given the folder) |
+| A save of this operator's pair was cut short and left a file missing. | *saving the glove calibration for Alex was cut short, so one of its two files is missing; calibrate the gloves again* (where the backend was given the folder; elsewhere it reads as a missing file) |
+| CaptureServer was started without a folder. | *the capture server was started without a glove calibration folder, so no glove calibration can be loaded; whoever looks after the station starts it with one* |
+| CaptureServer cannot list its folder, and no file is loaded. | *the capture server cannot list the glove calibration files (…); whoever looks after the station checks that folder*, with CaptureServer's own reason. It is asked again. |
+| CaptureServer did not answer, and no file is loaded. | *the capture server did not say which glove calibration files it has, so none is loaded; it is being asked again* |
+| CaptureServer listed the files and then refused them when capture started. | *the capture server refused the glove calibration files for Alex when capture started, so capture runs without them; calibrate the gloves again*. Capture comes up without the files instead of not at all. |
+| CaptureServer refused the files when capture started, at a time when it could not list its folder (one that holds more than 2000 files, for one). | *the capture server refused the glove calibration files for Alex when capture started, since it cannot list the glove calibration files (…), so capture runs without them; whoever looks after the station checks that folder*, with CaptureServer's own reason. The remedy is the folder: another calibration would only add files to it. |
+| A glove did not take its file. | See "A glove that does not accept its file". |
+| A file that is loaded cannot be copied into takes. | See "A copy in each session". |
+
+What Record answers on account of the gloves:
+
+| When | The sentence |
+| --- | --- |
+| The take's operator has another pair than the one loaded, so capture restarts. | *capture is restarting to load the operator's glove calibration*, or *capture is restarting without glove calibration files, as the operator has none*. Press Record again once capture is back. |
+| The take's operator is not the one in use, and capture is away for a change the backend made, for 30 seconds at most while no session runs. | The sentence the capture status line shows (see the next table), and nothing is changed. |
+| The take's operator is not the one in use, and capture has not run for 3 seconds since the backend restarted it or brought it back. | *capture has only just come back; record again in a moment* |
+| The take's operator is not the one in use, capture has settled, and the operator who was refused first while it changed is served first, for 5 seconds at most. | *a take that was asked for before this one is served first; record again in a moment* |
+| CaptureServer could not say whether the take's operator has files, and another operator's files are loaded. | *the capture server could not say whether Sam has glove calibration files (…), so capture was left as it is; record again in a moment*. The reason is CaptureServer's own, *it did not answer in time*, *it has not answered yet* (the press did not wait for the answer) or *the look failed; see the backend log*. |
+| The take's operator is not the one in use, and a take is being recorded or an interrupted take waits. | What holds it, by itself, and nothing is changed: *finish the take being recorded first*, or *an interrupted take is waiting; start a new batch on the recording page first*. |
+| A change of pair for the operator in use waits for a take. | *the glove calibration for Alex is not loaded yet: an interrupted take is waiting; start a new batch on the recording page first; capture then restarts for it* |
+| The loaded files changed in the folder, and capture has yet to be started again with them. | *the glove calibration files in the folder changed since capture loaded them; capture restarts between takes to load them as they are now* |
+| The open batch was opened with other files and could not be ended, or was not ended within 5 seconds. | *start a new batch first: this one was opened with another glove calibration* |
+| The gloves are being calibrated. | *the gloves are being calibrated, so the cameras and tracking are paused; they come back when it is finished or cancelled* |
+| Calibration is required and the take's operator has no calibration that stands. | The sentence that says why, from the table above. |
+| Calibration is required, and the folder has not been looked at yet for the copy of the files just loaded, or did not answer within 5 seconds when it was looked at for this take. | *the glove calibration files are still being checked for the takes' copy; record again in a moment* |
+| Two operators' takes were asked for at the same moment, and the other's was dealt with first. | *the glove calibration for Sam is being looked up; record again in a moment* |
+
+What the capture status line says while the backend itself keeps capture away or asks for it. None of these
+sentences names an operator or a file, and while the backend restarts capture, holds it back or asks for it
+again, Record is refused with the sentence of what it is doing:
+
+| When | The sentence |
+| --- | --- |
+| Capture restarts for the pair of a take's operator. | *capture is restarting to load the operator's glove calibration*, or *capture is restarting without glove calibration files, as the operator has none* |
+| Capture restarts because the loaded files changed in the folder. | *the glove calibration files in the folder changed since capture loaded them; capture restarts between takes to load them as they are now* |
+| The gloves are being calibrated. | *the gloves are being calibrated, so the cameras and tracking are paused; they come back when it is finished or cancelled* |
+| Capture is asked for after a calibration. | *capture is coming back after the glove calibration* |
+| A start the backend asked for did not come through and is asked for again. | The sentence of what the backend was doing, then the reason and *trying again*: *capture is coming back after the glove calibration; the capture server cannot be reached; trying again*. The reason is *the capture server cannot be reached*, *the capture server did not answer as expected*, CaptureServer's own for a start it refused, or how the session ended. |
+| A session the backend asked for had come to run, and then ended by itself. | *capture ended and is being asked for again; …; trying again*, with the reason |
+| A restart had ended the session, and the backend began to shut down before it asked for the next. | *the backend is shutting down, so capture is not started again* |
+
+### Files changed in the folder by hand
+
+Capture reads the two files when a capture session starts, and a recording session copies them from the folder
+when it opens. So that a take's copy is what capture ran with, the backend tells a loaded file by its bytes. From
+the look it makes before capture is started with a file it keeps the file's size, its time of last change and a
+hash of its bytes (of its first 8 MiB, which is more than a calibration file is expected to hold). It looks at
+the folder again about once a second, and as a take of the operator in use is asked for. A file whose size and
+time are as they were is taken to hold what it held. A file whose size or time differ is read again, and it has
+changed only if its bytes differ; a file that is gone has changed. So a file that was only touched, and a folder
+that gives a file's time coarsely or differently from one look to the next, cost no restart and no batch.
+
+A change is a change of pair like any other: capture restarts between takes to load the files as they are, and
+the open batch is ended. The tool, the status line during the restart and a Record pressed meanwhile say *the
+glove calibration files in the folder changed since capture loaded them; capture restarts between takes to load
+them as they are now*. While a take is being recorded the change waits, as any change of pair does.
+
+Record reads the calibration folder: a take of the operator in use is admitted only after that look, so Record
+answers as fast as the folder does, and waits 5 seconds for it at most. When the folder does not answer in that
+time, what it holds is not known to be what capture loaded. The session the take opens is then given neither
+file (see "A copy in each session"), and where calibration is required the take is held until a look answers:
+*the glove calibration files are still being checked for the takes' copy; record again in a moment*.
+
+When a file has gone, CaptureServer is asked what the pair is by then, capture comes up without the pair, and the
+tool says what is missing (*only the right glove has a calibration file for Alex, Alex_left.mcal is missing; …*).
+A session that opens before that is given neither file (see "A copy in each session"). A loaded file that went
+and was put back by hand is loaded again when the page has the files looked for (**Look for the files again**):
+it is not looked for by itself.
+
+The comparison needs the folder: a backend that was not given the folder, or cannot read it, compares nothing.
+Bytes changed in a way that leaves both the file's size and its time as they were are not seen, and neither is a
+change past the first 8 MiB of a file that kept its size. A pair replaced by hand with other bytes costs a
+restart of capture and the open batch. Only a guided calibration replaces the pair capture runs with at no
+further restart: capture is given up for it anyway, and comes back with the pair it saved.
+
+### A glove that does not accept its file
+
+CaptureServer only checks that a file is there. Whether a glove takes it is the glove plugin's to say, once the
+session runs and the glove is found: it then reports that hand with a failed calibration. The backend turns that
+into a refusal of that file for that hand, for as long as the plugin reports it: *the right glove did not accept
+Alex_right.mcal: a file made for another glove is refused this way; calibrate the gloves again with the gloves this
+station uses*. The checklist's "Glove calibration" item then fails where calibration is required and warns
+otherwise. The sentence is shown in the Glove calibration tool and, to a reader with the control token, as the
+item's detail; where calibration is required it is what Record answers. The plugin gives one report for every
+reason a glove may have, so the sentence names the usual one and does not claim it.
+
+### A copy in each session
+
+Each new session keeps a copy of the two files capture runs with, beside the station's calibration files and with
+their hashes in the session's record: `glove_calibration_left.mcal` and `glove_calibration_right.mcal`. The names
+are the same for every operator, because the recorder counts the names of a session's calibration files as part of
+its configuration; whose files they are is the operator of the session's takes. A session opened while no file is
+loaded declares the same two names and records them as absent.
+
+A session is given both files or neither, never one. Only a pair the folder was seen to hold whole is copied:
+with a file gone, a folder that cannot be read, or a folder that has not answered since the pair was chosen or
+did not answer when it was looked at for the take, the session records both files as absent. Where calibration
+is required the copies are required: the recorder opens
+no session without them, and before it comes to that a take is held with the reason (*Alex_left.mcal is no longer
+in the glove calibration folder, so takes cannot keep a copy; calibrate the gloves again or put it back*, or, for
+a folder the backend cannot read, *the glove calibration folder cannot be read, so takes cannot keep a copy of
+the files; whoever looks after the station checks that folder*). For the moment after a pair is loaded in which
+the folder has not been looked at for it, and while a look made for a take has had no answer, such a take is
+held with *the glove calibration files are still being checked for the takes' copy; record again in a moment*.
+A backend that was not given the folder copies nothing
+and says *the glove calibration files cannot be copied into takes: the backend was not told where they are kept;
+whoever looks after the station sets that when starting it*.
+
+The two names are part of every session's configuration at a station that runs the glove plugin, and of none at
+a station that does not. A take left pending (interrupted) across a change of that cannot be resumed afterwards,
+only discarded. So resolve pending takes before a station that runs the glove plugin is upgraded to a version of
+this software that keeps these copies, and before the glove plugin is switched on or off.
+
+### Making the files: the guided calibration
+
+Open Settings, Devices, "Calibration tools", Glove calibration. Opening the tool has the operator's files looked
+for and makes nobody the operator capture runs for; capture restarts over it only when the operator it already
+runs for is found to have other files than the ones loaded, and then between takes. The tool first shows the
+operator, the operator's two files and whether there is a pair to load (*found*, or *none to load*), the two in
+use and the operator they are in use for, and what stands in the way, with **Look for the files again** (for
+files put in the folder by hand, or put back there) and **Start calibration**. While capture runs for another
+operator the tool says so, and when it takes up this operator's: *Capture runs with Sam's glove calibration.
+Alex's is loaded when Alex next records; the cameras and tracking restart for it.*
+
+1. **Start.** CaptureServer runs a calibration or a capture session, never both, and the backend holds the capture
+   session. So the backend ends the capture session, and the cameras and tracking go away for as long as the
+   calibration lasts. Every page says why: the capture status line reads *Capture unavailable — the gloves are
+   being calibrated, so the cameras and tracking are paused; they come back when it is finished or cancelled*,
+   and Record is held with the same sentence. A calibration never starts while a take is being recorded or an
+   interrupted take waits; the tool then says *finish the take being recorded first* or *an interrupted take is
+   waiting; start a new batch on the recording page first*, and capture is not touched. It is refused before
+   capture is touched, too, for a name too long to name the files, for an operator whose files this station's
+   disk would confuse with another operator's, and at a backend that could not save the result.
+2. **The steps.** The glove software decides the steps, and each is shown as it gives it: its instruction as the
+   large line, with the glove, the step's number among that glove's steps, and its name. Nothing in the page or
+   the backend names a step, and a step still to come is counted (*2 more steps to come.*), not named, because
+   its words are not known until the software offers it. The left glove is done first, then the right.
+3. **Ready.** No step starts by itself. For a pose, take it and press **Ready**. For a timed movement, press Ready
+   and keep moving: the tool shows the seconds left and a meter. For a movement the software only gives an
+   estimate for, press Ready as you begin; the tool says how long the software allows. Ready sends the token
+   CaptureServer gave that step, and CaptureServer starts the step only if it is still the one waiting: a press
+   that arrives late is refused and changes nothing (*that step is no longer the one waiting for you; the page
+   shows the current step*).
+4. **Cancel** at any point. Nothing is saved, and the operator keeps the files there were before: *the calibration
+   was cancelled; nothing was saved, and the calibration there was before stays*.
+5. **Saved.** When the right glove's last step is done the result is saved under the operator's two names, and the
+   pair is looked for again. Only when it is found there to load does the tool say *Alex's glove calibration is
+   saved for both gloves; capture loads it whenever Alex records*. Capture comes back with the pair of the
+   operator in use, which is the new pair when the calibration was theirs, and the open batch is then ended so the
+   next take's session copies it. A pair saved for another operator is loaded when that operator's take is asked
+   for. The tool leads with how the calibration ended, then says what that means for the operator's files and how
+   capture stands: *The cameras and tracking are back.* only once a capture session runs again, and until then
+   the backend's own sentence for what it is doing about capture.
+
+**Capture always comes back.** Whatever becomes of the calibration (saved, cancelled, failed, refused by
+CaptureServer, an unexpected fault in the backend), the backend asks for capture again and keeps asking for as
+long as it takes: while CaptureServer does not accept the start, and again when the session it was given ends by
+itself. The capture status line and the tool say so, with the reason of the last try that failed: *capture is
+coming back after the glove calibration; the capture server cannot be reached; trying again*. The waits between
+the tries, and what is said once the session has come to run and is lost after that, are those of any restart
+(see "Choosing and loading the pair"). The calibration must not be left running unattended, since the station
+has no cameras meanwhile, and one left waiting for more than 10 minutes is logged as a station that is down:
+
+- Closing the tool over a calibration it started asks first (*Closing cancels the calibration. Nothing is saved,
+  and the cameras and tracking come back.*), then cancels it.
+- A page that is closed or reloaded cancels it on its way out.
+- A page that vanishes without a word (a crashed browser, a lost network) stops asking after the calibration. The
+  page asks about twice a second, and the backend cancels a calibration nobody asked after for 20 seconds: *the
+  calibration was cancelled because the page that started it stopped answering; nothing was saved, and the
+  calibration there was before stays*.
+- A backend that is shut down cancels it on CaptureServer. From the moment shutdown begins capture is not asked
+  for again: a session that ends then stays ended, and where a restart had already ended the session the status
+  reads *the backend is shutting down, so capture is not started again*. A glove calibration folder that has
+  stopped answering does not keep the backend from exiting.
+
+**What "saved together" means.** CaptureServer writes each glove's file by itself, under the attempt's own name
+(`cal-…_left.mcal`, `cal-…_right.mcal`), never over an earlier file, and removes what an attempt wrote when the
+attempt is cancelled or fails. Only a completed calibration leaves files, and the backend takes only a completed
+one whose result names the two files of one attempt, one for each glove, as CaptureServer writes them: `cal-`,
+twelve hexadecimal digits, then `_left.mcal` or `_right.mcal`. A result that names anything else is refused
+before a file is touched: *the calibration finished, but the capture server named files that are not a
+calibration attempt's, so they were not saved; nothing was changed; calibrate the gloves again*. So what a save
+removes at its end is only ever an attempt's two files, never an operator's. It puts the two in place under the
+operator's names in an order in which nobody who reads the folder finds a new file beside an old one:
+
+1. It writes a marker file that says which of the pair's files there were, copies the two new files beside their
+   names, and keeps a copy of the left file there was. These working files have names CaptureServer never lists
+   (they begin with a dot and do not end in `.mcal`). Each is created as a file that must not exist yet, and never
+   through a link.
+2. It moves the right file there was aside, places the new left file, then places the new right file. In every
+   state between, the pair has one file at most, and a pair of one file is refused by every reader of
+   CaptureServer's list, whether or not it knows of the marker.
+3. With the pair in place it removes the attempt's two files, which hold the same bytes, its working files and
+   the marker. So calibrations leave no extra files in the folder.
+
+If a step fails, the pair is put back as it was and the tool says *the calibration finished, but its files could
+not be saved under Alex's name; nothing was changed, and the calibration there was before stays*. If the backend
+dies part-way, the marker stays. Until the next save the pair is then whole or lacks a file, and one that lacks a
+file is refused: *saving the glove calibration for Alex was cut short, so one of its two files is missing;
+calibrate the gloves again*. The next save of that operator's pair first puts the pair back as it was before the
+save that was cut short, then saves. So a pair is never used half new and half old, but after a save that was cut
+short the operator may be left with no pair until they calibrate again.
+
+"Saved" is said only once the pair was looked for again and found there to load. Files that are in place and that
+CaptureServer does not offer are no calibration: *Alex's glove calibration was saved, but it cannot be loaded: …*,
+with the sentence that says why. For a folder that does not take the files within 30 seconds the tool says *the
+calibration finished, but the glove calibration folder did not take its files in time; if it takes them later,
+capture restarts between takes to load them; whoever looks after the station checks that folder*: the save is
+still out, and when the folder answers after all the pair is in place, is looked for again, and is loaded by a
+restart between takes where it is the pair capture runs with. For a folder that was already not answering when
+the calibration completed nothing is sent after it: *the calibration finished, but the glove calibration folder is
+not answering, so its files were not saved and the calibration there was before stays; whoever looks after the
+station checks that folder*. A calibration whose save fails or is never sent leaves the attempt's two files in
+the folder under CaptureServer's own names.
+
+**When it does not end in a saved pair.** The tool says how it ended in one sentence:
+
+| How it ended | The sentence |
+| --- | --- |
+| The operator cancelled it. | *the calibration was cancelled; nothing was saved, and the calibration there was before stays* |
+| No page asked after it for 20 seconds. | *the calibration was cancelled because the page that started it stopped answering; nothing was saved, and the calibration there was before stays* |
+| CaptureServer ended it by itself. | *the capture server ended the calibration, as it does when it is stopped or restarted; nothing was saved, and the calibration there was before stays*. CaptureServer's last message does not say who cancelled; the backend knows whether it asked. |
+| The glove software reported a failure. | *the glove software did not complete the calibration (…); nothing was saved, and the calibration there was before stays*, with the software's own reason as CaptureServer passed it on |
+| CaptureServer could not establish what the glove software did. | *the capture server could not establish what the glove software did (…); nothing was saved, and the gloves may still be in use: restart the capture server if capture does not come back*, with CaptureServer's own account. This is the case of glove software that stops answering, whatever the cause; what it does without a licence is not established, and the tool does not say that a licence is missing. |
+| The connection to CaptureServer was lost. | *the connection to the capture server was lost during the calibration; nothing was saved* |
+| CaptureServer did not confirm a cancel within 30 seconds. | *the capture server did not confirm that the calibration stopped; nothing was saved: restart the capture server if capture does not come back* |
+| CaptureServer cannot calibrate. | *glove calibration is not available on this capture server (…)*, with its reason: it was started without the folder, or the glove maker's calibration program was not found |
+| CaptureServer stays busy. | *the capture server is still busy with another session (…); try again in a moment, and restart the capture server if this repeats* |
+| CaptureServer could not be reached. | *the capture server could not be reached to calibrate the gloves; check that it is running, then try again* |
+| A take began between the press of Start and capture being given up. | *finish the take being recorded first*; capture is not touched. |
+| It completed without a file for each glove. | *the calibration finished without a file for each glove; nothing was saved* |
+| It completed, and the files CaptureServer named are not the two of one calibration attempt. | *the calibration finished, but the capture server named files that are not a calibration attempt's, so they were not saved; nothing was changed; calibrate the gloves again* |
+| It completed, and its files are not where the backend looks. | *the calibration finished, but its files are not in the folder this backend was given: the backend and the capture server must be started with the same glove calibration folder; nothing was changed* |
+| It completed, and its files could not be put in place. | *the calibration finished, but its files could not be saved under Alex's name; nothing was changed, and the calibration there was before stays* |
+| It completed, a step of the save failed, and the pair could not be put back. | *saving the glove calibration for Alex failed part-way and could not be undone; calibrate the gloves again* |
+| It completed, and by then its file names were another operator's on this disk. | The sentence for names that differ only in capital and small letters (see "Whose files, and where they are kept"), with *; nothing was saved* after it. |
+| It completed, and the folder did not take the files within 30 seconds. | *the calibration finished, but the glove calibration folder did not take its files in time; if it takes them later, capture restarts between takes to load them; whoever looks after the station checks that folder* |
+| It completed while the folder was already not answering. | *the calibration finished, but the glove calibration folder is not answering, so its files were not saved and the calibration there was before stays; whoever looks after the station checks that folder* |
+| It completed and was saved, and the pair cannot be loaded. | *Alex's glove calibration was saved, but it cannot be loaded: …*, with the sentence that says why |
+| The backend met a fault of its own. | *the calibration stopped unexpectedly; see the backend log* |
+
+A press the backend refuses changes nothing, and the tool shows the sentence:
+
+| The press | The sentence |
+| --- | --- |
+| Start or **Look for the files again**, with no operator name. | *enter an operator name first: glove calibration files are kept under it* |
+| Start, for a name too long to name files or one this disk would confuse with another operator's. | The two sentences under "Whose files, and where they are kept". |
+| Start, at a backend that was not given the folder. | *glove calibration cannot be saved from this page: the backend was not told where the glove calibration files are kept; whoever looks after the station sets that when starting it* |
+| Start, while a calibration runs. | *the gloves are already being calibrated* |
+| Start, while a take is being recorded or an interrupted take waits. | *finish the take being recorded first*, or *an interrupted take is waiting; start a new batch on the recording page first* |
+| Ready, before CaptureServer has offered a step. | *the calibration has not reached its first step yet* |
+| Ready, for a step that is no longer the one waiting. | *that step is no longer the one waiting for you; the page shows the current step* |
+| Ready, as the calibration ends or after it. | *the calibration ended before the step was started*, or *that glove calibration has ended* |
+| Ready or Cancel, for a calibration another has replaced. | *another glove calibration has taken the place of the one this page shows* |
+| Ready or Cancel, where no calibration was started. | *no glove calibration has been started* |
+
+A reason quoted from CaptureServer is shown only when it names no path; otherwise the tool says *see the capture
+server's log*.
+
 ## Controller–glove offset
 
 The controllers are tracked in the room and the gloves give the fingers relative to the wrist. This tool finds, for
@@ -1029,10 +1539,16 @@ takes").
      counted them, and under it the offset the fit left: *Offset from the controller: turned x N°, y N°, z N°;
      shifted x N mm, y N mm, z N mm.*, so an offset no strap would leave is seen before it is installed. The RMS is
      the root-mean-square distance, in pixels, between each clicked fingertip and where the fitted offset draws it.
-     No limit is enforced on it, though the page flags a fit above 20 px (*Does not match the clicks well: check
-     for a click on the wrong fingertip, and that the controller axes follow the controllers. If they do not,
-     repeat the headset calibration.*): after a fit the skeletons are drawn again, so page through the frames and
-     check that the fingertips sit on the fingers.
+   - Beside the error stands the backend's word for the fit, **PASS** or **REVIEW**, by one rule. A fit is to be
+     reviewed, in this order, when it stopped at the furthest offset the tool fits (*Stopped at the furthest offset
+     this tool fits.*), when it rests on fewer than 8 clicks over 3 frames (*Too few clicks or frames to judge it:
+     at least 8 clicks over 3 frames.*), or when it leaves its clicks further off than 1% of the picture's longer
+     side, 12.8 px in a picture 1280 px wide (*Does not match the clicks well: check for a click on the wrong
+     fingertip, and that the controller axes follow the controllers. If they do not, repeat the headset
+     calibration.*). Otherwise it passes. The sentence is shown under a fit to review. The word is advice: no limit
+     on the error is enforced, and what may be installed is decided as before, by the clicks and frames and the
+     translation limit. After a fit the skeletons are drawn again, so page through the frames and check that the
+     fingertips sit on the fingers.
    - A station with no offsets installed starts from zero: *No offsets are installed on this station, so the fit
      starts from zero.* So does one whose installed offsets are not stamped with the tracking they were made with,
      and the band of warnings says so: *wrist_calibration_offsets.json was made with another tracking source or
@@ -1758,6 +2274,79 @@ start its children with. What that leaves unknown:
 - **No real gloves.** The fit, its translation bound and the check of the skeleton's joint order were run on
   simulated hands. A take in which a sound hand is a fist in most of the sampled frames would be named by that
   check wrongly.
+- **No glove calibration was made or loaded with real gloves.** Everything under "Glove calibration" was run
+  against the production CaptureServer with mock acquisition and a scripted stand-in for the glove maker's
+  calibration program, the one CaptureServer's own calibration tests use. The stand-in names its own steps and
+  writes made-up bytes. What that leaves unknown:
+  - Whether a calibration completes with real gloves at all: CaptureServer's guide says the glove maker's program
+    has not completed one (see [`capture_server/CALIBRATION.md`](capture_server/CALIBRATION.md), "Status"). What the
+    glove software's steps are, how they are worded and how long they take is seen only when it runs.
+  - What the glove software does without a licence. The tool passes on CaptureServer's account of software that
+    stops answering and names no cause.
+  - What it costs a real station that the capture session is ended and another started. The backend does that
+    when a take is asked for by an operator whose pair is not the one loaded; when the pair of the operator in
+    use is found changed, by a look or by the files in the folder changing; around a guided calibration; and
+    when it asks again for a session it had asked for itself. None of it was done with real cameras, a real
+    headset or real gloves.
+  - How long a restart takes on a real station, and whether the headset joins the next capture session by
+    itself. The first Record of an operator with another pair is refused while capture restarts, and the open
+    batch ends; if a headset has to be reconnected by hand, every such change of operator costs that. Every
+    number in this guide that depends on a restart was taken with the mock: a restart of about 10 ms, or capture
+    sessions slowed to 1.2 seconds to start and 1.0 second to stop, as in the measurement of three operators
+    under "Choosing and loading the pair".
+  - How long an operator waits among others. There is no fixed bound on that wait. The operator refused first
+    is served first, one name is remembered, and an operator who records without a pause keeps capture. The
+    waits under "Choosing and loading the pair" were measured with three operators against the mock, and are
+    not limits.
+  - A pair capture cannot start with. While a change of pair is retried, nobody else can change the pair for the
+    first 30 seconds; after that another operator's Record does. This was produced with a stand-in for a capture
+    stack that fails whenever it is given one operator's files; the glove plugin is not known to do that.
+  - What Record costs where the folder is slow. Record reads the calibration folder, so its latency is the
+    folder's, 5 seconds at most; after that the take's session is given neither file, and the take is held
+    where calibration is required. A folder that answers slowly, or not at all, was only stood in for.
+  - That capture comes back on hardware that does not come up again at once. A restart or a hand-back whose
+    session does not start, or starts and then ends, is asked for again, at waits that grow to 5 seconds. Such a
+    session was only ever produced with the mock's faults: one that fails as it starts, and one that runs for a
+    moment and fails. How real devices behave when a session ends right after CaptureServer accepted it, as one
+    may whose devices were not yet let go of, was not seen.
+  - A capture stack that fails after more than 30 seconds of running, again and again. Each of its sessions
+    counts as one that held, so capture is restarted at once each time, a quarter of a second after the session
+    ended, and the log says so each time. How real devices take being started that often was not seen.
+  - What a station does whose first capture attempt of a backend run ends. Capture comes back by itself only
+    after the backend itself has asked for it once, never for the first attempt of a backend run: the page
+    stays on the ended state until the backend is started again, or until a change of pair or a guided
+    calibration has the backend ask for capture. How often real devices end the first session of a day was not
+    seen.
+  - The times the backend waits. 3 seconds for capture to settle before another operator may have it restarted,
+    30 seconds for which a change of pair holds the others while no session runs, 30 seconds of running before
+    a session counts as steady, 10 minutes for which capture away for the gloves counts as a ready station, 5
+    seconds for the recorder to end a batch, a second and a half for a look made as a take is asked for, and 5
+    seconds for a turn. None of them was chosen against a real station's restart time.
+  - Files changed by hand in the folder of a real station. A change is noticed at the backend's next look (about
+    a second, and as a take of the operator in use is asked for), by the file's bytes, which are read again when
+    its size or time of last change differ. That was tried on a local disk, and with stand-ins for a folder that
+    gives a file's time coarsely or never twice the same; no network folder was tried. A pair replaced by hand
+    with other bytes costs a restart; only a guided calibration replaces the pair capture runs with at no
+    further restart.
+  - Operators' real names. A name can have up to 122 letters from A to Z, digits and `_`, about 24 letters of an
+    alphabet such as Greek or Cyrillic, or about 20 characters of Chinese, Japanese or Korean script, and a
+    longer one has no files; a name typed in two Unicode forms is one operator. That the glove software takes a
+    file named by this rule was not seen.
+  - A pair under the other spelling (`AlexLeft.mcal`, `AlexRight.mcal`). Reading one was seen against mock
+    acquisition with made-up bytes only: that the glove plugin loads files so named was not seen.
+  - What the glove maker's calibration program leaves in the folder of an attempt that was cancelled after the
+    left glove. The stand-in leaves nothing. The real program writes each glove's file by itself and may leave
+    the left one; the backend cannot name such a file, and removes nothing it cannot name. CaptureServer refuses
+    to list a folder of more than 2000 files and says so (*the calibration directory has more than 2000
+    selectable files*), and the tool passes that on.
+  - Whether the glove plugin, started without files after it ran with an operator's, leaves the gloves on that
+    operator's calibration. The backend restarts capture without files for an operator who has none; what the
+    gloves then use is the glove software's to decide.
+  - That a glove refuses a file made for another glove in the way the plugin's code says, and that the plugin's
+    report reaches the backend as a hand device whose path or id ends in `left` or `right`. The refusal was
+    produced in tests by writing that report; the mock cannot produce it.
+  - That the glove plugin loads the two files it is given. CaptureServer's tests show the two paths reach the
+    plugin's command line; that is as far as anything here goes.
 - **No live LiveKit room.** Live guidance from the frames a take is fed over LiveKit was run against the recorder's
   source in tests, not against a room.
 - **No headset.** How a lost position is told (see "When the headset loses its position") rests on things not
@@ -1822,6 +2411,29 @@ start its children with. What that leaves unknown:
 
 ### What the tools do not do
 
+- **Glove calibration files are kept by name only.** There is no record of who made a pair or when, beyond the
+  files' own dates, and the calibration log does not list them. A file replaced by hand under a name capture runs
+  with is told by its bytes, which are read again only when its size or time of last change differ, and capture
+  restarts for it between takes (see "Files changed in the folder by hand"). A pair that comes into the folder
+  for the operator in use,
+  who had none, is not looked for by itself: **Look for the files again** finds it. That look restarts capture
+  only for the operator in use, and only when what it finds is not what is loaded. A completed calibration
+  leaves the operator's two files in the folder and nothing else.
+- **No fixed bound on a wait among operators.** While capture restarts for one operator's pair, and for 3
+  seconds after it runs again, another operator's Record is refused. The operator refused first is then served
+  first, for 5 seconds; one name is remembered, so of three operators the third can lose a round, and an
+  operator who records without a pause keeps capture (see "Choosing and loading the pair").
+- **A pair capture cannot start with is not named as the cause.** After 30 seconds without a session that runs,
+  another operator's Record changes the pair and capture comes back. The operator whose pair it was is told so
+  by no sentence of its own, and that operator's next Record loads the pair again.
+- **Record waits for the calibration folder**, 5 seconds at most, at every take of the operator in use.
+- **The run's first capture attempt is not asked for again** when it fails or its session ends. Capture comes
+  back by itself only once the backend itself has asked for it since it started: after a change of pair or a
+  guided calibration.
+- **One glove is never calibrated alone.** The tool always calibrates the left glove and then the right, and saves
+  both or neither.
+- **A step cannot be started by voice.** Ready is pressed; the recording shortcuts are suspended while the tool is
+  open, like in every dialog.
 - **The launcher corrects the head stream only.** It bridges the one stream of its sender profile. Correcting a
   wrist camera on the PC needs the launcher to bridge that camera's stream as well; `--stream-role`, the plan's
   `wrist_left` and `wrist_right` entries and the wrist intrinsics files are in place for it. The camera sender is
@@ -1896,6 +2508,15 @@ start its children with. What that leaves unknown:
   [`backend/egocap_web/`](backend/egocap_web/), with routes under `/api/calibration`; see
   [`backend/README.md`](backend/README.md). `calibration_frames` notes the frames a take is fed over LiveKit for
   the live guide, and `streams_state` holds what the run's sessions carry.
+- **Glove calibration:** `glove_pairs` (the naming rule, what CaptureServer's list makes of a pair, what a glove
+  said of a file, saving a pair), `glove_service` (the operator in use, restarting capture with another pair, the
+  take gate, the session's copies, the guided calibration and the hand-back of capture), `glove_routes`
+  (`/api/gloves`) and `reasons` (a reason another program gave, made fit to show), over `capture_status`, which
+  owns the capture connection, can end an attempt and start another, and asks again for capture the backend
+  itself asked for. `preview_protocol.without_file_names` keeps a calibration file's name out of everything that
+  is read without the control token. The page's part is `GloveCalibrationDialog` and `glovesApi`. The tests run
+  against the production CaptureServer with mock acquisition and the scripted stand-in
+  (`tests/backend/glove_rig.py`, `tests/capture_server/calibration_fake_worker.py`).
 - **Time aligner:** `recording/egocap/recording/aligned_writer.py` reads the session's stored camera lag through
   `camera_lag` and carries the session's calibration files, the lens files among them.
 - **Page:** `HeadsetCalibrationDialog`, `GloveOffsetDialog` with `GloveLabeler`, `RectificationDialog`, the shared
@@ -1921,8 +2542,10 @@ What holds everywhere:
   the fewest views and corners in `intrinsics.py` and `extrinsics.py`, "ready" in `guidance.py` and
   `hand_view.py`, the rectification gates and plan checks in `rectify.py`, frame picking and the tracking gap in
   `camera_pipeline.py`, what the head must have done and the lag search in `extrinsics.py`, the fit's bounds in
-  `wrist_offset.py`, what a glove fit must rest on to be installed in `glove_offset_session.py`. This guide
-  repeats them for the operator; change both.
+  `wrist_offset.py`, what a glove fit must rest on to be installed and the word beside its error in
+  `glove_offset_session.py`. This guide repeats them for the operator; change both.
+- How an operator's glove calibration files are named has one home, `glove_pairs.pair_for`, and the name of the
+  folder's environment variable another, `egocap.core.data_root`, which the launcher and the backend both import.
 - What the page's tools, the launcher and the command line must agree on is defined once, in the library, and each
   imports it: the ledger kinds (`station_store.ROLE_KINDS`), the `runs/` folder and its naming
   (`station_store.run_directory`, `station_store.CAMERA_RUN_TOOL`), how an operator's name is spelled

@@ -70,7 +70,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from collections.abc import Callable, Collection, Coroutine
+from collections.abc import Awaitable, Callable, Collection, Coroutine
 from dataclasses import dataclass, replace
 from enum import Enum
 from functools import partial
@@ -221,8 +221,8 @@ class CoordinatorSnapshot:
 
 #: Returns (ready, reason-if-not) from real, backend-local capture facts --
 #: injected rather than owned here, since this coordinator must not import
-#: CaptureStatusMonitor/CaptureClient: the backend owns exactly one
-#: CaptureClient connection, made once at startup, and this coordinator
+#: CaptureStatusMonitor/CaptureClient: the backend holds one capture
+#: connection at a time, kept by the monitor, and this coordinator
 #: must not open a second one. REQUIRED (no default): an always-ready fallback
 #: is a genuinely dangerous production default, not a convenience worth
 #: keeping -- callers (including tests) must supply a real decision.
@@ -331,6 +331,16 @@ class RecordingSessionCoordinator:
         #: Called with each episode finalized as kept, including one recovered after an interruption.
         self.on_episode_kept: Callable[[EpisodeResult], None] | None = None
         self.on_batch_rotated: Callable[[], None] | None = None
+        #: Awaited when a take is asked for, with the take's operator, before anything about the take is
+        #: checked: what belongs to that operator is brought in line then (the glove service looks the
+        #: operator's calibration files up and has capture load them). Only a take asked for does this; no
+        #: other command says who the operator in use is. Every wait in it is bounded and it never raises:
+        #: what it could not do, ``operator_gate`` says next.
+        self.before_take: Callable[[str], Awaitable[None]] | None = None
+        #: Asked as a take is admitted, with the take's operator: why what belongs to that operator is not in
+        #: place (the operator's glove calibration, loaded by capture), or None. Every take passes here,
+        #: the calibration tools' own too. It answers from memory, on the event loop.
+        self.operator_gate: Callable[[str], str | None] | None = None
 
     @property
     def status(self) -> SessionStatus:
@@ -496,6 +506,9 @@ class RecordingSessionCoordinator:
         through this method. The page's start command has no field for it
         and the command handler never passes it, so an operator's take is
         always judged."""
+        # First, so that every check below is made of the station as it stands for this operator.
+        if self.before_take is not None:
+            await self.before_take(operator)
         if self._closing:
             raise CoordinatorBusyError("recording session is closing")
         if self._service is not None and self._status is SessionStatus.FAILED:
@@ -503,6 +516,10 @@ class RecordingSessionCoordinator:
         ready, reason = self.readiness()
         if not ready:
             raise CoordinatorBusyError(reason or "required sources are not ready")
+        # After readiness: what holds every operator comes first, and is said first.
+        held = self.operator_gate(operator) if self.operator_gate is not None else None
+        if held is not None:
+            raise CoordinatorBusyError(held)
         frozen_context = replace(
             self._context, operator=operator, exempt_from_capture_checks=exempt_from_capture_checks
         )

@@ -4293,3 +4293,193 @@ view. */
   gap: var(--space-2);
   font-size: 13px;
 }
+
+/* --- Glove calibration (the fit's word, and the guided calibration dialog) --- */
+
+/* PASS or REVIEW beside a fit's error. The word says it; the colour only repeats the word. */
+.glove-grade {
+  padding: 0 var(--space-2);
+  border: 1px solid currentColor;
+  border-radius: var(--radius-chip);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.glove-grade--pass {
+  color: var(--positive);
+}
+
+.glove-grade--review {
+  color: var(--warning);
+}
+
+/* The guided calibration: the step in hand as one loud line, then both gloves' steps and what to expect. */
+.glovecal-modal {
+  width: min(1080px, 96vw);
+  height: min(760px, 94vh);
+}
+
+/* The state line: the glove software's own instruction, read from across the room, with its one button. */
+.glovecal-line {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--accent);
+  border-radius: var(--radius-card);
+  background: var(--surface-raised);
+}
+
+.glovecal-line--saved {
+  border-left-color: var(--positive);
+}
+
+.glovecal-line--ended {
+  border-left-color: var(--warning);
+}
+
+.glovecal-line-words {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.glovecal-instruction {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.glovecal-where {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 15px;
+}
+
+.glovecal-actions {
+  margin-top: 0;
+}
+
+/* Ready is pressed with a gloved hand, so it is the largest target of the dialog. */
+.settings-primary.glovecal-ready {
+  height: 48px;
+  min-width: 140px;
+  font-size: 18px;
+}
+
+.glovecal-progress {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
+.glovecal-progress progress {
+  flex: 1 1 240px;
+  max-width: 420px;
+  height: 14px;
+  accent-color: var(--accent);
+}
+
+.glovecal-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(240px, 320px);
+  align-items: start;
+  gap: var(--space-5);
+  margin-top: var(--space-4);
+}
+
+.glovecal-hand-name {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  margin: 0 0 var(--space-2);
+  font-size: 15px;
+}
+
+.glovecal-hand-state {
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.glovecal-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.glovecal-step {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-2);
+  border-top: 1px solid var(--border);
+  font-size: 14px;
+}
+
+.glovecal-step:first-child {
+  border-top: 0;
+}
+
+.glovecal-step-name {
+  overflow-wrap: anywhere;
+}
+
+.glovecal-step-state {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+/* The step in hand is marked by weight, an outline and its word; the colour only repeats them. */
+.glovecal-step--now {
+  border-radius: var(--radius-chip);
+  outline: 1px solid var(--accent);
+  font-weight: 700;
+}
+
+.glovecal-step--now .glovecal-step-mark {
+  color: var(--accent);
+}
+
+.glovecal-step--done .glovecal-step-mark {
+  color: var(--positive);
+}
+
+.glovecal-notes {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  font-size: 13px;
+}
+
+/* Under a card's title the first note needs the room a lead paragraph would have had. */
+.settings-card > .glovecal-notes {
+  margin-top: var(--space-3);
+}
+
+.glovecal-notes dt {
+  font-weight: 600;
+}
+
+.glovecal-notes dd {
+  margin: var(--space-1) 0 0;
+  color: var(--text-secondary);
+}
+
+.glovecal-files dd {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 900px) {
+  .glovecal-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -18,17 +18,23 @@ configuration and development workflow.
 uv run uvicorn egocap_web.app:app --app-dir backend --port 8000
 ```
 
-The backend makes exactly one CaptureServer connection attempt at startup and owns it for the
-whole process lifetime; it is never per-browser-tab, and a browser reconnect never starts, stops
-or restarts it.
+The backend makes one CaptureServer connection attempt at startup and owns the capture connection
+for the whole process lifetime; it is never per-browser-tab, and a browser reconnect never starts,
+stops or restarts it. The attempt made at startup is reported and not made again when it fails or
+ends on its own: the page stays on that ended state until the backend is started again, or until
+the backend itself asks for capture. The backend itself ends a capture session and starts another
+only for the gloves (see [Gloves](#gloves)); capture it asked for that way is asked for again
+until CaptureServer accepts it, and again when the session it was given ends by itself. So capture
+comes back by itself only once the backend has asked for it since it started, which a change of
+glove calibration or a guided glove calibration makes it do.
 
 ## Routes
 
 | Route | Purpose |
 | --- | --- |
-| `WS /api/session` | The main live connection: capture-status snapshots, sampled binary tracking frames, and recording commands/replies/snapshots. One socket per browser tab; see [`frontend/README.md`](../frontend/README.md) for the full message shapes and [Take outcomes and pending takes](#take-outcomes-and-pending-takes) for what the recording snapshot says about a take. |
+| `WS /api/session` | The main live connection: capture-status snapshots, sampled binary tracking frames, and recording commands/replies/snapshots. One socket per browser tab; see [`frontend/README.md`](../frontend/README.md) for the full message shapes and [Take outcomes and pending takes](#take-outcomes-and-pending-takes) for what the recording snapshot says about a take. A viewer needs no token, so a snapshot names no glove calibration file: of the glove plugin it says whether each glove has a file loaded (`left_calibration`, `right_calibration`: `true`, or absent), and where CaptureServer's own words name a file they read `(a glove calibration file)` in its place. |
 | `GET /stream{id}` | MJPEG camera preview, bound to the backend/session identity advertised in the `/api/session` snapshot. |
-| `GET /api/capture-status` | Thin HTTP inspection endpoint mirroring the latest snapshot; the frontend does not poll this during normal operation. |
+| `GET /api/capture-status` | Thin HTTP inspection endpoint mirroring the latest snapshot; the frontend does not poll this during normal operation. It needs no token either, and names no glove calibration file: a file's name in CaptureServer's own words reads `(a glove calibration file)`. |
 | `GET /api/settings` | The backend's effective configuration (CaptureServer URL, sources, station file, recording root, capture-check thresholds, 3D view, origin policy), read-only and gated by the `X-Control-Token` header; the page's Advanced settings tab shows it. `quality_checks` holds the thresholds in force (`effective`), the defaults file's base name and SHA-256, what the station's `data_check` section changed (`station_overrides`), `notices` (a sentence for each way the station runs the checks or the camera rate rule switched off or loosened; empty otherwise), or `error` when they could not be read. Secrets are reported as present or absent, never by value. |
 | `GET`/`PUT /api/operator-settings` | The operator's station setup: the camera type (`sensing_gmsl` or `oak_d`), camera roles (`ego`, `wrist_left`, `wrist_right`), the task catalog the recording panel's picker offers (`task_file`), the task it preselects (`preselected_task`) and whether calibration files are required before recording (`require_calibration`, a boolean, `false` by default; see [Start-of-day flow](#start-of-day-flow)). Kept in `.egocap/operator_settings.json` under the recording output (hidden from the recordings browser) (`EGOCAP_OPERATOR_SETTINGS_FILE` overrides the path) so every browser sees the same values. `PUT` names only the fields it changes and uses `X-Control-Token`; legacy JSON `control_token` remains accepted. A wrong token is 403 and bodies above 16 KiB are rejected with 413 before parsing. |
 | `GET`/`POST /api/stations`, `PUT`/`DELETE /api/stations/{id}`, `POST /api/stations/select` | The station registry: the stations an operator chooses between and the one in use. A station is a name, a camera type, the camera filling each role, the tracking devices it requires (`required_devices`) and the capture host address last given to its headset. Kept in `stations.json` beside the operator settings. Every change uses `X-Control-Token` and answers with the new listing; a refusal is a 400 with the specific reason (a duplicate name, a camera in two roles, an unknown field), and an unknown id is 404. The station in use cannot be selected, edited or deleted while a take is being written, and a change that would start a new batch (selecting another station or none, renaming or deleting the station in use) is refused with `recover or discard the interrupted take first` while an interrupted take waits. A station's headset address is listed only when the `GET` carries the token. See [Stations](#stations). |
@@ -37,7 +43,8 @@ or restarts it.
 | `POST /api/setup/livekit-preview` | What the caller's preview receives of each LiveKit camera: `{"page": "<id>", "streams": {"<stream name>": "receiving" \| "silent" \| "no_track" \| "not_connected"}}`. Needs `X-Control-Token`; bodies above 8 KiB are refused with 413, a malformed one with 400 and the reason. Kept in memory per page for six seconds and read by the station checklist, which passes a LiveKit camera only while a report says its frames arrive; it holds no take. See [`../LIVEKIT_PREVIEW.md`](../LIVEKIT_PREVIEW.md#checked-before-a-take). |
 | `GET /api/day-report`, `POST /api/day-report/save`, `POST /api/day-report/correct`, `POST /api/day-report/studio` | The end-of-day report, all with `X-Control-Token`. `GET` returns today's takes for the station in use by session, with a count and duration per disposition (kept, flagged, quarantined, rejected, discarded, pending, recording) read from the recording service's manifests, plus the station's time (`uptime`). `save` writes `<station>_<date>_report.json` beside the daily log and refreshes that log's recorded time. `correct` rewrites the task of one take or a range of a session's takes (`session`, `episodes`, `task`). `studio` relabels the studio of a whole session where it lies (`session`, `studio`) and answers with the label as stored; nothing is moved. A refused or failed correction is a 400 with the reason in `detail`, and with `left_changed` (a list of names) only when a failed correction of either kind could not put a label back. Each take carries `location`, where its data is under the recording output, `studio`, the label it carries now (null when none was recorded), its `reasons` and `warnings` as the sentences the page shows after the take, and `media_removed`. See [End-of-day report](#end-of-day-report). |
 | `POST /api/task-files/import`, `DELETE /api/task-files/{name}` | Import a task catalog the operator supplies — by `name` + `content` (text uploaded from the browser) — into the imported-catalog directory beside the operator settings, once it parses; and remove an imported one. `POST` and `DELETE` use the `X-Control-Token` header (legacy JSON tokens remain accepted for `POST`); `DELETE` refuses removal of the selected catalog (409); imports also refuse replacement of that catalog until it is deselected. Imports appear in `GET /api/task-files` (as `imported`) and shadow a shipped catalog of the same name. |
-| `GET /api/tools` | The operator tools the Settings dialog's Devices tab lists (`headset_calibration`, `glove_offset`, `rectification`), each with a name, a one-sentence description and whether this build can launch it. Each of them can; they are the `/api/calibration` routes below. |
+| `GET /api/tools` | The operator tools the Settings dialog's Devices tab lists (`headset_calibration`, `glove_calibration`, `glove_offset`, `rectification`), each with a name, a one-sentence description and whether this build can launch it. Each of them can; they are the `/api/calibration` routes below and, for `glove_calibration`, the `/api/gloves` routes. |
+| `GET /api/gloves`, `POST /api/gloves/operator`, `POST /api/gloves/calibration`, `POST /api/gloves/calibration/confirm`, `POST /api/gloves/calibration/cancel` | Whose glove calibration files capture runs with, and the glove maker's guided calibration; all with `X-Control-Token` (403 without, 503 before startup), since the answers name operators and their files. Every reply is the whole state as it stands for the operator the page names: `GET /api/gloves?operator=<name>&watch=<calibration id>`, and `operator` in the body of each `POST`; the operator in use when none is named. Its fields: `uses_gloves`, `required`, `operator` (the operator the reply is about), `in_use` (the operator in use), `current` (whether they are the same), `expected` (the `{left, right}` file names looked for, or null), `found` (whether the pair was there to load when it was last looked for: true, false, or null when that is not known), `loaded` (the `{left, right}` capture runs with, or null), `problem` (why that operator has no calibration that stands, as a sentence, or null), `note` (the sentence for files that stay loaded although CaptureServer could not say what it has, or for a restart of capture that is still to come because the loaded files changed in the folder, or null), `hands` (per hand, the sentence for a file its glove refused), `waiting`, `capture` (what the backend is doing about capture that keeps it from running, with the reason while a start is asked again, or null), `capture_running`, `can_save`, and `calibration`: the guided calibration started last (`id`, `operator`, `files`, `phase`: `starting`, `connecting`, `awaiting_step`, `capturing_step`, `saving`, `stopping`, `saved`, `cancelled` or `failed`, `active`, `gloves`, `step` as the glove software gave it with its `token`, `elapsed_seconds`, `offered`, `message`, and `capture_back`, true once capture was handed back and a session runs). Of an operator who is not the one in use only what a look found is known: `problem` is that look's, and `note`, `hands` and `waiting` are empty. `operator` (`{"operator"}`) has that operator's pair looked for again, for the page to show. It does not make the operator the one in use, and it restarts capture only for the operator in use, when the pair found is not the one loaded. `calibration` (`{"operator"}`) starts a guided calibration: 409 while a take is recorded or waits, with the reason. `confirm` (`{"calibration", "token", "operator"}`) starts the step with that token: 409 when CaptureServer says it is no longer the one waiting. `cancel` (`{"calibration", "operator"}`) cancels. A refusal carries its sentence as `detail` and the state as `gloves`. `GET` with `watch` also keeps that calibration going: one that is not asked after for 20 seconds is cancelled. See [Gloves](#gloves). |
 | `GET /api/calibration` | The calibration tools' overview, with `X-Control-Token` like every `/api/calibration` route, reads included (they return camera pictures and who calibrated what; without it 403, before startup 503). `files`: each calibration file the station keeps, whether it is present and readable, when it was made, its headline figure (`quality`), when its solve stamped one the `camera` it was solved for, and, on the head camera's position file or the wrist-offsets file that is not stamped with the tracking it was made with (`"pose_source": "openxr"`), `problem`, the sentence that says so; the files live in one calibration directory that belongs to this backend (`EGOCAP_CALIBRATION_DIR`), so every station of the registry put in use on it shares them; `ledger`: who last installed each kind and when; `cameras`: per role (`ego`, `wrist_left`, `wrist_right`), with `picture_notes` (`lens` and `position`: what to know before a take when the capture session says the camera sends another size of picture than its installed lens file was solved at, each null when there is nothing to say), the camera the station in use assigns (the stored operator settings' with no station in use), whether the backend holds a live picture of it (only cameras CaptureServer delivers directly have one), whether it reaches the backend through the LiveKit room (`video_room`, which the live check then joins while it runs), its intrinsics file, the lens model a solve uses when the page names none (`default_model`: `fisheye` for the `sensing_gmsl` camera type, `pinhole` for `oak_d` and for a station that names no type) and whether the camera's video is being corrected in this run (`rectified`, from the launcher's streams state: true, false, or null when the launcher named a report that could not be read; see the rectification routes below); `board`: the ChArUco board last used on this station, else the default; `recording`, `camera_job`, `glove_session`: whatever is in progress, in the shapes of the routes below, so a reopened dialog resumes; `last_camera_take`: the camera take kept last since the backend started with what it was recorded for (`take`, `role`, `mode`, `model`), whatever was recorded after it, else null; and `rectification`: `restart_needed`, whether, for any camera, starting the capture stack again would change the rectification applied (each `cameras` row says it for its own camera as `rectification_waits`), `streams_reported`, whether the launcher's report of the streams is at hand, and `notes`, sentences for every calibration tool about this run's streams (the report could not be read, so no take is recorded; else each role the launcher took another camera for than the station assigns it). |
 | `POST`/`GET /api/calibration/recording`, `POST /api/calibration/recording/stop`, `POST /api/calibration/recording/cancel` | The calibration take, shared by the headset tool (`{"tool": "camera", "role", "mode": both\|intrinsic\|extrinsic, "operator", "board", "model": pinhole\|fisheye\|null}`; wrist roles solve `intrinsic` only; `model` is the lens model the take is for, null or absent meaning the camera type's default, and means nothing for `extrinsic`) and the glove tool (`{"tool": "glove", "operator"}`). It is a take through the recording coordinator under the task `Calibration: <what>`, started exempt from the capture checks (`start_episode(..., exempt_from_capture_checks=True)`; no field of the request is read for it), so it is kept unjudged where the same frames from Record would be rejected or quarantined, and its storage integrity is still checked; the operator's own task text is put back when it ends, whoever ends it. `POST` refuses with 409 while a take is recording, an interrupted take waits or station setup holds a take (a missing calibration file never holds a calibration take), when the role has no camera the session offers, when the calibration the take builds on is not installed or was solved for another camera than the one now in the role (the glove tool and `extrinsic` need the head camera's), when the glove tool's head-camera position file is not stamped with the tracking it was made with (`calibrate the headset first: head_camera_extrinsics.json was made with another tracking source or another tool: calibrate again`), for a take that solves a lens (`both`, `intrinsic`) of a camera whose video is being corrected in this run (`this camera's video is being corrected; start the capture stack without rectification to calibrate its lens`) or in a run whose launcher report could not be read (`whether this camera's video is being corrected is not known, ...`), and, in a run that corrects a camera, when a file its sessions must carry cannot be had (see the rectification routes below); 400 for a malformed board, operator or model. A refusal of the recorder's own never reaches the page in the recorder's words. A recorder that is not ready refuses the start with the readiness reason the recording snapshot publishes (`not_ready_reason`); a refusal of the coordinator or the recording service at the take's start or end is answered with the sentence a refused recording command gets (`recording_command.refusal_sentence`); a recordings disk that is full, over quota, read-only or unwritable is named; and any other failure answers `the take could not be started; see the backend log` or `the take could not be ended; see the backend log`. `GET` (about 3 Hz while recording; 404 before any) answers `phase` (`recording`, `stopping`, `saved` with `take` relative to the recording output, or `failed` with `problem`), `model` (the lens model the take was started for, the default filled in; null for `extrinsic` and for the glove tool), `elapsed_s`, the live `guide` (`available`, `ready`, `hints` and the tool's own figures) and `preview` (the newest live picture with the guide's overlay, base64 JPEG). The guide looks at the JPEG CaptureServer delivers for the camera, else at the newest decoded frame the take itself is fed over LiveKit (`calibration_frames` notes each on its way into the take and forgets them when the take ends; recording is unchanged), either while it is under two seconds old. While there is no such picture the guide is `available: false` with `unavailable_reason` (`waiting for the first live picture`, `there is no live picture from this camera`) and the take records without guidance. Where the camera tool's take solves the position (`both`, `extrinsic`), each look that has a new picture also hands the guide every head pose that arrived since the last such look (`head_track`), oldest first. The backend keeps a short history of tracking samples for it (`TRACKING_HISTORY_SECONDS`, bounded in count and bytes), places each pose by the capture server's own time with one fixed offset for the whole take, so two poses are as far apart for the guide as they were captured, and leaves out a sample of a moment the take does not store, one with no head pose, and one stamped no later than the pose before it. A take that solves the lens alone and the glove tool's guide get no head track. The camera guide's record is the library's, passed on whole: beside the figures the page draws it carries `board_corners`, `coverage.density`, `coverage.asked`, `evidence.asked`, `head.asked` and `head.health` ([`../CALIBRATION_TOOLS.md`](../CALIBRATION_TOOLS.md#live-guidance) describes them). The camera guide is told the lens model: it asks for the same number of views (`views_needed`) under each, a frame covers cells only when it shows as many corners as that model's solve can use (five for fisheye, four for pinhole), and a fisheye take's guide measures no tilt variety (`evidence.tilt_spread` is null there). While a camera's video is corrected the glove guide projects through the corrected camera. Every guide, with or without a picture, also says whether the take is getting the tracking it needs to be kept (`tracking_recorded`, `headset_tracked`, `controllers_tracked` per side): the recorder stores a tracking row only while the headset and both controllers are tracked, and a take without any is rejected by the integrity check, whatever the tool or mode. While no row is being recorded `ready` is false and the first hint names what is not tracked. A guide counts only what the take will hold for its solve: where the position is solved (`both`, `extrinsic`) a picture taken while no tracking row is recorded adds no view, no coverage and no head motion, though the board in it is still found and drawn (an `intrinsic` take keeps counting, since its solve uses every frame); the glove guide counts a hand only while the recorder stores both a tracking row and a glove row, and a glove row holds both hands or is left out, so it needs both gloves' wrist joints. While a guide counts nothing a hint says so, after the hints that name the cause (what is not tracked, a glove that sends no joints). Those hints are said from the newest tracking sample, which every poll reads with or without a new picture, so they never contradict `tracking_recorded` between two pictures; everything else in the guide is of the last picture. What became of a take is read from the description the recording page gets (`take_outcome.describe_result`): `saved` only for the outcome `kept`, and for any other outcome `problem` is the tool's lead followed by that description's `reasons`, whole sentences only (an interrupted take's reason is left to the recording page, which shows it beside the buttons that resolve the take). A take rejected for holding no tracking says so in `problem`, and that its data stays on disk and can be discarded on the recording page, where it is a row of `pending_takes`. `stop` keeps the take, `cancel` discards it (`failed`, `problem: "cancelled"`, or the interrupted-take problem when the recorder could not remove it); both are 409 when nothing is recording. An interrupted calibration take is a row of `pending_takes` like any other and is resolved from the recording page with `recover_pending` or `discard_pending`, which is what both of its messages say; one that is recovered is finished exempt, as it was started. |
 | `POST /api/calibration/camera/solve`, `GET /api/calibration/camera/job`, `POST /api/calibration/camera/job/cancel`, `GET /api/calibration/camera/job/picks/{n}`, `POST /api/calibration/camera/install` | The headset tool's solve. `solve` (`role`, `mode`, `take` or null for the take the last camera recording saved, `camera_latency_ms`, `board`, `model`: `pinhole`, `fisheye`, or null or absent for the camera type's default; 400 for anything else) starts one background solve of a finalized take inside the recording output (aligned or rectified copies and pending takes are refused) and answers with the job; 409 while a solve runs or a take is being written, when the take's recorded data cannot be opened, for a position-only solve when the installed intrinsics were solved for another camera than the one now in the role, and for a lens solve (`both`, `intrinsic`) of a camera whose video is being corrected in this run or in a run whose launcher report could not be read, whichever take is named, or of a take recorded corrected (its session's `rectification.json` lists the camera; a record that cannot be read refuses every solve of the take, and so does a session that holds a lens file under a lens name and no record, and a record that states another picture size than the take's video). A position-only solve is made against the camera as the take saw it: the corrected pinhole camera its session's record describes when the take was recorded corrected (the installed lens file then takes no part), else the installed lens. A lens solved for a camera the launcher reported is stamped with its stream (`"stream": {"divisor", "source_size_wh"}` in the intrinsics file) when the take's picture is that stream's published one, so the launcher later scales the lens by a declared number; the solve's `log` says which. The board is looked for in a bounded number of the take's frames, however long the take; the video between those frames is still read through, so a longer take still takes longer to solve. `camera_latency_ms` is how far the camera's frame times lag the tracking: a number solves the position at that lag; null or absent leaves it to the solve, which tries lags up to 200 ms either side of none and adopts one only when the board clearly stands stiller under it (the extrinsics figures carry `camera_lag_ms`, the lag used, and `camera_lag_found`, true when the search adopted one). `job` is `idle`, `running` (`progress`, `message`), `failed` (`error`, in words for the operator) or `done` with `result`; whenever there is one it carries `role`, `mode`, `model` (the lens model solved; null for `extrinsic`), `take` and `id`, which tells this solve from the one that replaces it. The `result` holds the intrinsics and extrinsics figures (either null when not solved, `extrinsics_problem` saying why a run of both solved only the intrinsics; the intrinsics figures carry `model`, four `dist_coeffs` for a fisheye solve and five for a pinhole one, and `field_angle_deg`: `seen`, how far from the optical axis a used corner was seen, and `picture_corner`, the angle of the picture's own corner under the solved model, null when the model does not reach it), the `grade`, per part whether the policy allows installing it (`install`), the picked frames (`picks`) and the `log`; a finished job is replaced by the next solve. `job/cancel` tells the running solve to stop (409 when none runs): the job stays `running`, with the message `Stopping`, until the solve has left at its next progress report, and is `idle` after. `picks/{n}` is the n-th picked frame with its corners drawn (`image/jpeg`; 404 otherwise); with `?solve=<id>` it is 409 once the backend holds another solve than the one named. `install` (`operator`, `what`: `intrinsics`, `extrinsics` or both, and optionally `solve`: the `id` of the solve the page shows, 409 when the backend holds another) writes the station's calibration files, archived and ledger-stamped; 400 without an operator name or with one the station store's rule refuses (longer than 128 characters, or holding a control character or half of a surrogate pair), the rule every install shares, so the ledger spells a name as the takes carry it; 409 with the reason when the policy refuses a part that was asked for, and nothing is installed then. A position solved in the same run as intrinsics (`install.extrinsics.with_intrinsics`) is only right under them: asking for `extrinsics` installs that run's intrinsics with it, unless they were already installed from this job, and it is refused when those intrinsics may not be installed. A position-only run is installed on its own. The recorder copies the calibration files into a session when the session opens, so a successful `install` also ends the recording batch when a session is open and no take is being written, as a change of station does, and the next take opens a session that holds the installed files; its reply carries `recording_batch`: `ended` (this install ended the batch), `new_batch_needed` (a session stays open that does not hold the files, because a take is being written, an interrupted take waits or the recorder refused) and `note`, the sentence for the operator (null when no session was open). A take in progress is never interrupted. When a later part fails to be written after an earlier one was installed, the batch is ended for the part that went in all the same, and the refusal (503 for a write that failed, 409 for a record the store refuses) says so: its `detail` names the file that was installed and what became of the batch, and it carries `installed` and `recording_batch` beside it. A file that went live before the calibration log could be written is installed: it is counted, the batch is ended for it, and the refusal (503) says `<file> is installed, but the calibration log was not updated`, with which file went in before that and which was not installed. An install answers with the solve that was installed, whatever solve the backend holds by then. The extrinsics file states `tracking_latency_s`, the latency the recorder had taken off the take's tracking times, beside `camera_latency_s`, when the take says it: the glove tool and the time aligner move the lag by what that latency has changed by since. It also states the tracking its head poses came from (`"pose_source": "openxr"`), which every reader of a position asks for, and what became of the take's head tracking (`head_tracking`: whether the headset lost its position, what that cost, and the take's lowest and median reading of how the position followed the turning). Work files go under `<calibration dir>/runs/`, named as the command line names its runs, never into a recording. |
@@ -257,6 +264,17 @@ The flow is station, devices, record, wrap-up ([`setup_service.py`](egocap_web/s
   never holds it (every other item still does). The item reads the calibration directory, while a session holds
   the copies it was opened with; an install from the calibration tools therefore ends the batch (see
   `/api/calibration/camera/install` above), so the takes after it are in a session that holds what was installed.
+- **The operator's glove calibration** is an item of its own, `glove_calibration`, at a station with gloves:
+  passed when the pair of the operator in use is loaded, and by the same setting a warning or a failure when that
+  operator has no pair, a file was refused, or the pair waits for a take to end (see [Gloves](#gloves)). The
+  checklist is read without a token, so the item names no operator and no file: `the operator's glove calibration
+  is loaded`, and in place of a sentence that names either `the operator in use has no glove calibration that can
+  be used; Glove calibration under Settings, Devices says why`. A request that carries `X-Control-Token` gets the
+  detail in full (`for Alex: Alex_left.mcal and Alex_right.mcal`, or the sentence that says why). The item holds
+  no take through the checklist's last result (`setup_checks.HELD_AT_THE_TAKE`): where calibration is required
+  the take itself is refused, by the gate that is asked as the take is admitted, for the take's own operator, a
+  calibration take included. That gate holds a take for the gloves with or without a station in use, where the
+  checklist, and so the cameras' files, only advises with none. A station without gloves has no such item.
 - **Skipped, never failed:** a role the station leaves unassigned, and any check that does not apply.
 - **Record follows the day, not the batch.** The step is done once the station in use has a take in today's
   timeline, so it stays done after a new batch or a restart and starts over at midnight; the current batch's
@@ -267,6 +285,203 @@ The flow is station, devices, record, wrap-up ([`setup_service.py`](egocap_web/s
   judged (at startup, just after it changed, or when the last result is more than ten seconds old because an
   evaluation is stuck) a take is held with `the station checks are being evaluated`. A checklist that cannot be
   evaluated holds the take and is logged; it never raises into a viewer's connection.
+
+### Gloves
+
+At a station with gloves (`EGOCAP_CAPTURE_PLUGINS` names `manus`) the capture session is started with the glove
+calibration files of the operator in use ([`glove_service.py`](egocap_web/glove_service.py),
+[`glove_pairs.py`](egocap_web/glove_pairs.py); the operator's guide is
+[`../CALIBRATION_TOOLS.md`](../CALIBRATION_TOOLS.md#glove-calibration)).
+
+- **The pair is chosen by name.** An operator's files are `<operator>_left.mcal` and `<operator>_right.mcal`, where
+  `<operator>` is the name as takes carry it, written with the characters CaptureServer's file-name rule admits
+  (`glove_pairs.encode_operator`): a letter from A to Z, a digit and `_` as they are, any other character as `.`,
+  its Unicode number in lower-case hexadecimal, and `-`, and `0-` in front of a result that would not begin with a
+  letter or a digit. `José` has `Jos.e9-_left.mcal` and `Jos.e9-_right.mcal`. No two names share files, and
+  `decode_operator` reads the name back. `glove_pairs.pair_for` is the one place a name becomes file names, and
+  the one place a spelling is chosen: a pair spelled `<operator>Left.mcal` and `<operator>Right.mcal` is read as
+  well, for a name that needs no encoding, when CaptureServer offers neither of the two names above and the
+  folder holds neither. The names above win whenever either of them is there, the two spellings are never
+  mixed, and the other spelling is never written: a calibration is saved under the names above. `pair_for`
+  composes the name first (Unicode NFC), so a name typed with an accent as one character, or as a letter and a
+  combining mark, is one operator for the files; the name on the takes stays as it was typed. A name whose encoding is longer than 122 characters has no files and is refused in
+  words that state the limit: `the operator name "…" is too long to name glove calibration files: a name can have
+  up to 122 letters from A to Z, digits and "_", or about 24 letters of an alphabet such as Greek or Cyrillic, or
+  about 20 characters of Chinese, Japanese or Korean script; shorten the name`. Names that differ only in capital
+  and small letters are different operators; on a disk that does not tell the two apart the second such operator
+  is refused in a sentence, and nothing of the first operator's is touched. The backend asks CaptureServer's
+  device query which files it lists and passes the two names in the Begin.
+- **`EGOCAP_GLOVE_CALIBRATION_DIR`** is the folder CaptureServer was started with (`--manus-calibration-dir`). The
+  backend needs it to save a calibration made from the page under the operator's names and to copy the pair into
+  sessions; it has no default. `tools/start_system.py` gives both programs one folder. Work in the folder runs on
+  a thread of its own, one piece at a time, and every wait for it is bounded: a folder that hangs holds nothing
+  up, is sent nothing more until it has answered, and does not hold the process's exit at shutdown.
+- **The operator in use** is the one whose take was last asked for, and at startup the operator the station file
+  names. `RecordingSessionCoordinator.start_episode` first awaits `before_take`, for the page's takes and the
+  calibration tools' alike: the take's operator's pair is looked up, that operator becomes the one in use, and
+  capture is restarted when their pair is not the one loaded. `before_take` is bounded and never raises. It
+  reads `require_calibration` as the take is asked for, waits `_TAKE_WAIT_SECONDS` (1.5 s) at most for that
+  setting and for the look, gives the folder `_FOLDER_SECONDS` (5 s) to show the loaded files and the recorder
+  `_BATCH_SECONDS` (5 s) to end the batch, and logs what goes wrong.
+  A look that takes longer goes on by itself and answers that operator's next take, for `_LOOK_SERVES_SECONDS`
+  (30 s). `operator_gate`, asked from memory as the take is admitted, then says what holds the take, if
+  anything; a batch that was not ended in time is held with `start a new batch first: this one was opened with
+  another glove calibration`. Nothing else changes the operator in use: `POST /api/gloves/operator` only has a
+  pair looked up and shown.
+- **Capture is restarted for the gloves in three cases**, never under a take: when a take is asked for by an
+  operator whose pair is not the one loaded (that take is refused while the restart lasts, and Record is pressed
+  again; a take for which nothing has to change is admitted at once), when the pair of the operator in use is
+  found changed, by a look or by the files in the folder changing (between takes: while a take is recorded, a
+  recording command runs or an interrupted take waits, the change waits and a background duty carries it out
+  afterwards), and around a guided calibration. [`capture_status.py`](egocap_web/capture_status.py) ends the
+  attempt and starts the next with the files chosen; the attempt's end is not published as a stopped capture,
+  and what is shown meanwhile is the backend's own sentence, which names nobody (`capture is restarting to load
+  the operator's glove calibration`, `capture is restarting without glove calibration files, as the operator has
+  none`).
+- **One change of pair at a time.** A take asked for by an operator who is not the one in use changes nothing
+  and is refused while capture is away for a change the backend made (with the monitor's note, the sentence the
+  status line shows), and until capture has run for `_SETTLED_SECONDS` (3 s) since the backend restarted it or
+  brought it back (`capture has only just come back; record again in a moment`). Neither applies while there is
+  no operator in use, when there is nobody to take capture from. Where calibration is required, an operator
+  without a usable pair is refused with the sentence that says why before anything is changed: capture is not
+  restarted, the batch is not ended, and that operator does not become the one in use.
+- **The hold lapses.** While no session runs, a change holds other operators' takes back for `_HOLD_SECONDS`
+  (30 s): from when it was asked for, and for capture that had settled and went away by itself from when that
+  was first seen. After that another operator's take may change the pair, so a pair capture cannot start with
+  does not leave the station without capture. The operator whose pair it was is told so by no sentence of its
+  own; a later take of that operator loads the pair again. A session that runs has its `_SETTLED_SECONDS`
+  whenever it came.
+- **Turns.** The operator whose take was refused first because capture was restarting or settling is served
+  first once capture has settled, for `_TURN_SECONDS` (5 s) from when capture is seen free for a change. Takes
+  of other operators who are not the one in use are refused meanwhile with `a take that was asked for before
+  this one is served first; record again in a moment`. The turn ends when its operator's take is answered or
+  the time runs out; the operator in use is held by no turn. One name is remembered, so with three operators
+  the third can lose a round, and there is no fixed bound on a wait among operators. Measured in a free-for-all
+  of three operators against CaptureServer with mock acquisition, its sessions taking 1.2 s to start and 1.0 s
+  to stop, each operator pausing 1.5 s between their own takes, in two runs of 300 s: 101 of 101 and 104 of 104
+  takes kept, 53 capture sessions each, and a longest wait from a first refused press to admission of 19.7 s
+  and 14.2 s (median about 8 s). An operator who records back to back without a pause still keeps capture.
+- **Capture the backend asked for is asked for again** until CaptureServer accepts it, and again when the
+  session it was given ends by itself, with the reason added (`...; the capture server cannot be reached; trying
+  again`). The wait before each try doubles from 0.25 s up to 5 s, and starts from the first again only after a
+  session has run for 30 s (`_STEADY_RUN_S`): capture that comes to run and then fails, again and again, comes to
+  be asked for every 5 s. The log says it once when capture stops holding, once more for each other reason that
+  comes up (four reasons at most), and once when a session has held for 30 s. Once the session of a restart or a
+  hand-back has come to run, that change is done; capture lost afterwards is shown as `capture ended and is being
+  asked for again; <reason>; trying again`, not as the restart. **The first capture attempt of a backend run is
+  not asked for again** when it fails or its session ends: the page stays on that ended state until the backend
+  is started again, or until a change of pair or a guided calibration asks for capture. Every later attempt is
+  asked for again. Once shutdown has begun nothing is asked for again (`CaptureStatusMonitor.wind_down`); where a
+  restart had ended the session by then, the status reads `the backend is shutting down, so capture is not
+  started again`.
+- **"Could not find out" is not "has no pair".** The backend waits 12 s for CaptureServer's list, longer than the
+  10 s CaptureServer allows itself; a take waits 1.5 s of that at most. When CaptureServer does not answer in
+  time or cannot list its folder, it is asked again. With files loaded, they are kept, the state says so in
+  `note`, the operator in use goes on, and a take of another operator is refused: `the capture server could not
+  say whether Sam has glove calibration files (…), so capture was left as it is; record again in a moment`, where
+  the reason is CaptureServer's own, `it did not answer in time`, `it has not answered yet` (the take did not
+  wait for the answer) or `the look failed; see the backend log`. With nothing loaded there is nobody's
+  calibration to protect: the take's operator becomes the one in use, nothing restarts, and where calibration is
+  required the gate refuses with the sentence that says what is not known.
+- **Files changed in the folder by hand** are told by their bytes. Each loaded file's size, its time of last
+  change and a hash of its bytes (SHA-256 of its first `_HASHED_BYTES`, 8 MiB) are kept from the look made
+  before capture is started with it; the folder is looked at again by the background duty, about once a second,
+  and as a take of the operator in use is asked for. A file whose size or time differ is read again, and capture
+  restarts, between takes and with the batch ended, only if the bytes differ (a file gone is a difference). A
+  touched file, or a folder with coarse or shifting times, costs no restart and no batch. For a change, `note`,
+  the status line and a take asked for meanwhile say `the glove calibration files in the folder changed since
+  capture loaded them; capture restarts between takes to load them as they are now`. A loaded file that went and
+  was put back by hand is loaded again when the page has the files looked for (`POST /api/gloves/operator`).
+- **Record reads the calibration folder**, so its latency is the folder's, five seconds at most
+  (`_FOLDER_SECONDS`). When the look before a take of the operator in use gets no answer in that time, the
+  session is given neither file, and where calibration is required the take is held with `the glove calibration
+  files are still being checked for the takes' copy; record again in a moment`.
+- **A refusal is a sentence.** No pair, one file, a file CaptureServer does not list, a Begin CaptureServer refuses
+  (capture then starts without the files), a hand the glove plugin reports with a failed calibration, and files a
+  session cannot copy each have one, shown by `GET /api/gloves` and, to a request with the token, by the checklist
+  item. Where calibration is required the gate refuses the take with it. For a Begin refused while CaptureServer
+  cannot list its folder (one of more than 2000 files, for one) the sentence gives that reason, and its remedy is
+  the folder, not another calibration: `the capture server refused the glove calibration files for Alex when
+  capture started, since it cannot list the glove calibration files (…), so capture runs without them; whoever
+  looks after the station checks that folder`. A reason quoted from CaptureServer is one bounded line that names
+  no path ([`reasons.py`](egocap_web/reasons.py)).
+- **Nothing that is read without a token names an operator or a file**: not the checklist, not
+  `GET /api/capture-status`, not the snapshots of `WS /api/session`. A viewer is told whether each glove has a
+  calibration file loaded and never the file's name, and a file's name in words passed on from CaptureServer
+  reads `(a glove calibration file)` (`preview_protocol.without_file_names`).
+- **Each session keeps a copy** as `glove_calibration_left.mcal` and `glove_calibration_right.mcal`, required where
+  calibration is required. A session is given both files or neither: with a file gone, or a folder that cannot
+  be read, has not answered since the pair was chosen or did not answer the look before the take, it records
+  both as absent. The names do not change with
+  the operator, since the recorder counts a session's calibration file names as part of its configuration. A
+  change of pair ends the open batch. The two names are part of every session's configuration at a station that
+  runs the glove plugin: resolve pending (interrupted) takes before such a station is upgraded to a version that
+  keeps these copies, and before the glove plugin is switched on or off. A take left pending across that change
+  cannot be resumed.
+- **The guided calibration** gives the capture session up (CaptureServer runs one or the other), runs
+  CaptureServer's calibration on a connection of its own, and brings capture back on every path. A completed
+  calibration's two files are put in place by `glove_pairs.save`, which takes only a result that names the two
+  files of one calibration attempt (`cal-`, twelve hexadecimal digits, then `_left.mcal` and `_right.mcal`) and
+  refuses anything else (`the calibration finished, but the capture server named files that are not a calibration
+  attempt's, so they were not saved; nothing was changed; calibrate the gloves again`). The new files are copied
+  beside their names, the right file there was is moved aside, the new left file is placed, then the new right
+  file, so every state between has one file at most, which every reader of CaptureServer's list refuses. A
+  failure puts the pair back, and a save cut short by the process dying is put back by the next save. The save's
+  working files are created as files that must not exist yet, never through a link. The attempt's two files are
+  removed once the pair is in place, so calibrations leave no extra files, and a save removes only an attempt's
+  files. "Saved" is said only once the pair was looked for again and found there to load. A calibration
+  CaptureServer ended by itself is worded apart from one the operator cancelled and from one whose page went
+  away: the protocol's last message does not say who cancelled, and the backend knows whether it asked.
+- **The uptime log** does not count capture that is away for a glove calibration, or while another operator's
+  pair is loaded, as the station being down: such time is `ready`, for `_PAUSE_SECONDS` (10 minutes) at most and
+  for `_BACK_GRACE_SECONDS` (5 s) after capture is back, once for each start the backend asked for. A
+  calibration left waiting longer, and capture that keeps failing to come back or to last, are `down`, with the
+  reason. During such a pause the station's own problems, the disk, the camera calibration files and a checklist
+  that could not be evaluated are still logged; a camera, the tracking or the headset cannot be seen while
+  capture is given up (`_FOLLOWS_CAPTURE` in [`app.py`](egocap_web/app.py)) and are logged once capture is back.
+
+Not yet verified on hardware. Nothing here was run with real gloves, a real headset or real cameras: the tests
+use CaptureServer's mock acquisition and its scripted stand-in for the glove maker's calibration program, which
+names its own steps and writes made-up bytes. What that leaves unknown:
+
+- whether a guided calibration completes with real gloves, and what the glove software's steps are;
+- whether the glove plugin loads the two files capture is started with;
+- whether a glove refuses a file made for another glove by reporting that hand's calibration as failed, which the
+  tests produce by writing that report;
+- what it costs a real station that the capture session is ended and another started: when a take is asked for
+  by an operator whose pair is not the one loaded, when the pair of the operator in use is found changed (by a
+  look, or by the files in the folder changing), around a guided calibration, and when a session the backend
+  itself asked for is asked for again;
+- how long a restart takes on a real station, and whether the headset joins the next capture session by itself.
+  The first Record of an operator with another pair is refused while capture restarts, and the batch ends. Every
+  number here was taken with the mock: a restart of about 10 ms, or sessions slowed to 1.2 s to start and 1.0 s
+  to stop, as in the measurement of three operators above;
+- how long an operator waits among others: there is no fixed bound on that wait, and what was measured is not a
+  limit;
+- a pair capture cannot start with: while a change of pair is retried nobody else can change the pair for the
+  first thirty seconds, which was produced with a stand-in for a capture stack that fails on one operator's
+  files;
+- a slow folder: Record reads the calibration folder, so its latency is the folder's, five seconds at most,
+  which was only stood in for;
+- whether capture comes back on hardware that does not come up again at once: a restart or a hand-back is asked
+  for again, which was only ever produced with the mock's faults;
+- a capture stack that fails after more than thirty seconds of running: it is restarted at once each time;
+- what a station does whose first capture attempt of a backend run ends: capture comes back by itself only
+  after the backend itself has asked for it once, never for the first attempt of a backend run;
+- the thresholds: three seconds to settle, thirty for a change to hold others back, thirty steady, ten minutes
+  of uptime allowance, five for a batch to end, a second and a half for a look, five for the turn. None was
+  chosen against a real station's restart time;
+- files changed by hand in a real station's folder: they are noticed at the next look (about a second, and as a
+  take of the operator in use is asked for) by their bytes, read again when size or time of last change differ,
+  tried on a local disk and with stand-ins for coarse and shifting times only, and only a guided calibration
+  replaces the pair capture runs with at no further restart;
+- operators' real names: up to 122 letters from A to Z, digits and `_`, about 24 letters of an alphabet such as
+  Greek or Cyrillic, or about 20 characters of Chinese, Japanese or Korean script name files, and that the glove
+  software takes a file named by this rule was not seen;
+- what the glove maker's calibration program leaves of an attempt that was cancelled after the left glove: the
+  stand-in leaves nothing, the real program may leave a file, which the backend cannot name and does not remove
+  (CaptureServer refuses to list more than 2000 files, and says so);
+- what the gloves use when capture restarts without files after it ran with an operator's.
 
 ### End-of-day report
 

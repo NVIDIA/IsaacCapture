@@ -47,6 +47,21 @@ export interface HandFit {
   clicks: number;
   /** How many frames those clicks were spread over; absent from a backend that does not count them. */
   frames?: number;
+  /** The backend's word for the fit, by its one rule: `pass` for a fit that can be believed, `review` for one to
+   * look at again. Absent from a backend that gives none; what may be installed is said apart from it. */
+  grade?: FitGrade;
+  /** Why the fit is to be reviewed, as the backend's sentence; null or absent for one that passes. */
+  review?: string | null;
+}
+
+/** The words a fit is graded with. */
+export type FitGrade = "pass" | "review";
+
+/** A fit's grade as the label shows it; null for a fit the backend did not grade, or graded with a word this page
+ * does not know. */
+export function gradeLabel(fit: HandFit): "PASS" | "REVIEW" | null {
+  if (fit.grade === "pass") return "PASS";
+  return fit.grade === "review" ? "REVIEW" : null;
 }
 
 /** `GET /api/calibration/glove/session`, and the reply to creating, fitting, resetting and installing it. */

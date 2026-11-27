@@ -1163,6 +1163,7 @@ def test_the_real_application_records_a_calibration_take_and_gives_the_operators
             assert failed["error"].startswith("The board was not found in any frame of head_human_camera.")
             assert {tool["id"]: tool["available"] for tool in client.get("/api/tools").json()["tools"]} == {
                 "headset_calibration": True,
+                "glove_calibration": True,
                 "glove_offset": True,
                 "rectification": True,
             }

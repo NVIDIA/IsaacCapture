@@ -1,0 +1,593 @@
+// SPDX-FileCopyrightText: 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+//
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The guided glove calibration: the glove maker's own steps, one at a time, each started on the operator's word,
+ * with the progress of a timed step, a way to cancel, and what became of it.
+ *
+ * The backend runs it and words every reason; this dialog shows what it is given and sends the operator's
+ * presses. A step's name and instruction come from the glove software while it runs, so none is written here,
+ * and a step still to come is not listed: its words are not known until the software offers it.
+ *
+ * Every call names the page's operator, and what comes back is that operator's view: the operator's own files
+ * and whether they were found, beside the files capture runs with, which are another operator's until this one
+ * records. Opening the tool has the operator's files looked for; it makes nobody the operator capture runs for.
+ *
+ * The cameras and tracking pause while a calibration runs, so one must never be left running unattended. The
+ * dialog asks before it closes over one it started, and then cancels it; it also cancels it when the page itself
+ * goes away. Reading the state with the calibration's id is what keeps the calibration going, so a page that
+ * vanishes without a word still ends it: the backend cancels a calibration no page asks after.
+ */
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { missingCredentials, reasonSentence } from "./calibrationApi";
+import type { CalibrationDialogProps } from "./calibrationTypes";
+import {
+  GLOVE_SIDES,
+  GloveRefusal,
+  cancelGloveCalibration,
+  confirmGloveStep,
+  fetchGloves,
+  lookUpGloveFiles,
+  startGloveCalibration,
+  type GloveCalibration,
+  type GloveFiles,
+  type GloveSide,
+  type GloveState,
+  type GloveStep,
+} from "./glovesApi";
+import { Card, errorMessage, useEscapeToClose, useModalFocus, type Loaded } from "./settingsParts";
+
+/** How often the state is read while the dialog is open: fast enough for a timed step's progress to move, and
+ * well inside the time the backend allows a calibration to go unasked after. */
+export const GLOVE_REFRESH_MS = 500;
+
+/** The calls the dialog makes; the page uses the real ones and tests pass fakes. Each names the page's operator,
+ * and each answers with the state as it stands for that operator. */
+export interface GloveCalibrationBackend {
+  /** Reads the state; `watch` names the calibration the dialog shows, which keeps it going. */
+  read: (controlToken: string, operator: string, signal: AbortSignal, watch: string | null) => Promise<GloveState>;
+  /** Has the operator's files looked for afresh; it does not make them the operator capture runs for. */
+  lookUp: (controlToken: string, operator: string) => Promise<GloveState>;
+  /** Starts a calibration for the operator. */
+  start: (controlToken: string, operator: string) => Promise<GloveState>;
+  /** Starts the step the operator confirmed. */
+  confirm: (controlToken: string, operator: string, calibration: string, token: string) => Promise<GloveState>;
+  /** Cancels a calibration; `leaving` when the page is going away with it. */
+  cancel: (controlToken: string, operator: string, calibration: string, leaving?: boolean) => Promise<GloveState>;
+}
+
+/** The backend's own routes; the dialog uses these unless a test passes fakes. */
+export const REAL_GLOVE_CALIBRATION_BACKEND: GloveCalibrationBackend = {
+  read: fetchGloves,
+  lookUp: lookUpGloveFiles,
+  start: startGloveCalibration,
+  confirm: confirmGloveStep,
+  cancel: cancelGloveCalibration,
+};
+
+/** What the page gives the tool, and the backend a test stands in for. */
+export interface GloveCalibrationDialogProps extends CalibrationDialogProps {
+  /** The calls the tool makes; the real routes unless a test passes fakes. */
+  backend?: GloveCalibrationBackend;
+}
+
+/** What the operator would otherwise find out the hard way, said before a calibration starts and beside it while it runs. */
+export const GLOVE_CALIBRATION_NOTES: ReadonlyArray<[string, string]> = [
+  ["The cameras and tracking pause meanwhile", "The gloves can be calibrated or recorded with, not both at once. The cameras and tracking come back by themselves when this is finished or cancelled."],
+  ["Both gloves are saved together", "Nothing is saved until the right glove is finished too. If this is cancelled or fails, the operator keeps the calibration there was before."],
+  ["The words come from the glove's own software", "Each step's name and instruction are shown as the glove software gives them, so they match its manual."],
+];
+
+/** A hand's name where a line starts with it. */
+const SIDE_LABEL: Record<GloveSide, string> = { left: "Left", right: "Right" };
+
+/** A backend sentence as a sentence of its own, with its full stop. */
+function said(reason: string): string {
+  return `${reasonSentence(reason)}.`;
+}
+
+/**
+ * How a calibration ended, as the line the dialog leads with and what follows it: the backend's sentence, cut at
+ * its first semicolon outside brackets, so the outcome stands alone in large type and what it means for the
+ * operator's files comes under it. The words stay the backend's; a reason it quotes in brackets is never cut.
+ */
+export function outcomeLines(message: string): [string, string | null] {
+  let depth = 0;
+  for (let index = 0; index < message.length; index += 1) {
+    const char = message[index];
+    if (char === "(") depth += 1;
+    else if (char === ")") depth = Math.max(0, depth - 1);
+    else if (char === ";" && depth === 0 && message[index + 1] === " ") return [said(message.slice(0, index)), said(message.slice(index + 2))];
+  }
+  return [said(message), null];
+}
+
+/** What a page says of the cameras and tracking once a calibration has ended. They are back only while a capture
+ * session runs: one that was asked for and has not come up is never said to be on its way for good. */
+function captureAfter(gloves: GloveState): string {
+  if (gloves.capture_running) return "The cameras and tracking are back.";
+  // While the backend still asks for capture, its own account says how that stands, with the reason a start failed.
+  if (gloves.capture !== null) return said(gloves.capture);
+  // Nothing is being done about capture on the gloves' account, so why it is not there is the status line's to say.
+  return "The cameras and tracking are not running; the page's status line says why.";
+}
+
+/** A pair of files by name, exactly as the backend names them: an operator's name is written into them in a form
+ * of the backend's own, which is shown and never worked out here. */
+function pairWords(files: GloveFiles): string {
+  return `${files.left} and ${files.right}`;
+}
+
+/** The operator's own two files and, once they were looked for, whether there is a pair to load. */
+function expectedWords(gloves: GloveState): string {
+  if (gloves.expected === null) return "none can be named";
+  if (gloves.found === null) return pairWords(gloves.expected);
+  // Not "not found": files that are there and that the capture server will not load are no pair to load either.
+  return `${pairWords(gloves.expected)} — ${gloves.found ? "found" : "none to load"}`;
+}
+
+/** The files capture runs with, and the operator it runs for. */
+function loadedWords(gloves: GloveState): string {
+  if (gloves.loaded === null) return "no glove calibration file";
+  return gloves.in_use !== null ? `${pairWords(gloves.loaded)} — for ${gloves.in_use}` : pairWords(gloves.loaded);
+}
+
+/** What capture runs with while it runs for another operator than the page's, and when it takes up this operator's. */
+function elsewhereWords(gloves: GloveState, operator: string): string {
+  let runsWith = "Capture runs with no glove calibration.";
+  if (gloves.loaded !== null) runsWith = `Capture runs with ${gloves.in_use ?? "another operator"}'s glove calibration.`;
+  else if (gloves.in_use !== null) runsWith = `Capture runs for ${gloves.in_use}, with no glove calibration.`;
+  // Only a pair that was found is promised. Why there is none to load is the backend's sentence, shown beside this.
+  return gloves.found === true ? `${runsWith} ${operator}'s is loaded when ${operator} next records; the cameras and tracking restart for it.` : runsWith;
+}
+
+/** A count of seconds as words: whole seconds as they are, a fraction to one decimal. */
+function seconds(value: number): string {
+  const rounded = Math.round(value * 10) / 10;
+  return `${Number.isInteger(rounded) ? rounded.toFixed(0) : rounded.toFixed(1)} ${rounded === 1 ? "second" : "seconds"}`;
+}
+
+/** What the dialog says while a calibration is under way and no step waits; a phase this page has no words for is
+ * said to be working, never guessed at. These are the page's words for the phases, never for a step. */
+function phaseWords(run: GloveCalibration): string {
+  switch (run.phase) {
+    case "starting":
+      return "Pausing the cameras and tracking, then starting the glove software…";
+    case "connecting":
+      return "Looking for the gloves…";
+    case "saving":
+      return "Saving both gloves' calibration…";
+    case "stopping":
+      return "Stopping…";
+    default:
+      return "Working…";
+  }
+}
+
+/** How the operator starts the step that is waiting, by the kind of step the glove software says it is. */
+function howToStart(step: GloveStep): string {
+  if (step.mode === "motion") return `Press Ready, then keep moving: the glove is read for ${seconds(step.duration_seconds)}.`;
+  // The software gives no end signal for such a movement, only how long it expects it to take.
+  if (step.continuous) return `Press Ready as you begin the movement. The glove software allows about ${seconds(step.estimated_seconds)} for it.`;
+  return "Press Ready once you are holding the pose.";
+}
+
+/** Where a step stands among the ones offered: being done now, done, or left unfinished by a calibration that ended early. */
+type StepState = "now" | "done" | "unfinished";
+
+/** The mark and the words for each state; the mark alone is not text. */
+const STEP_STATES: Record<StepState, { mark: string; word: string }> = {
+  now: { mark: "●", word: "now" },
+  done: { mark: "✓", word: "done" },
+  unfinished: { mark: "–", word: "not finished" },
+};
+
+/** How one offered step stands. Every step before the newest was finished, since the software offers the next
+ * only then; the newest is the one in hand, or the one a calibration that ended early stopped at. */
+function stateOf(step: GloveStep, run: GloveCalibration): StepState {
+  if (run.step !== null && run.step.token === step.token) return "now";
+  const newest = run.offered[run.offered.length - 1];
+  return newest !== undefined && newest.token === step.token && run.phase !== "saved" && run.phase !== "saving" ? "unfinished" : "done";
+}
+
+/** One glove's steps as far as the glove software has offered them, and how many it says are still to come. */
+function GloveSteps({ side, run }: { side: GloveSide; run: GloveCalibration }) {
+  const offered = run.offered.filter((step) => step.side === side);
+  // The software names a step only when it offers it, so the rest are counted, not listed.
+  const remaining = offered.length === 0 ? null : Math.max(0, offered[0].count - offered.length);
+  const found = run.gloves.includes(side);
+  return (
+    <section className="glovecal-hand" aria-label={`${SIDE_LABEL[side]} glove`}>
+      <h4 className="glovecal-hand-name">
+        {SIDE_LABEL[side]} glove
+        <span className="glovecal-hand-state">{found ? "found" : "not found yet"}</span>
+      </h4>
+      {offered.length === 0 ? (
+        <p className="settings-note">{side === "right" && run.active ? "Starts after the left glove." : "No step yet."}</p>
+      ) : (
+        <ol className="glovecal-steps">
+          {offered.map((step) => {
+            const state = stateOf(step, run);
+            return (
+              <li key={step.token} className={`glovecal-step glovecal-step--${state}`} aria-current={state === "now" ? "step" : undefined}>
+                <span className="glovecal-step-mark" aria-hidden="true">
+                  {STEP_STATES[state].mark}
+                </span>
+                <span className="glovecal-step-name">{step.title !== "" ? step.title : `Step ${step.index + 1}`}</span>
+                <span className="glovecal-step-state">{STEP_STATES[state].word}</span>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+      {remaining !== null && remaining > 0 && <p className="settings-note">{remaining === 1 ? "1 more step" : `${remaining} more steps`} to come.</p>}
+    </section>
+  );
+}
+
+/** The three notes on what a calibration does to the station. */
+function Notes() {
+  return (
+    <dl className="glovecal-notes" aria-label="About glove calibration">
+      {GLOVE_CALIBRATION_NOTES.map(([title, text]) => (
+        <div key={title}>
+          <dt>{title}</dt>
+          <dd>{text}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/** Lead the operator through the glove maker's calibration, and show whose files capture runs with before and after. */
+export function GloveCalibrationDialog({ onClose, controlToken, operatorName, backend = REAL_GLOVE_CALIBRATION_BACKEND }: GloveCalibrationDialogProps) {
+  const dialogRef = useModalFocus(true);
+  const operator = operatorName?.trim() ?? "";
+  // The sentence every calibration tool shows while the token or the operator's name is still to be entered.
+  const missing = missingCredentials(controlToken, operatorName);
+  const [state, setState] = useState<Loaded<GloveState>>({ kind: "loading" });
+  // Bumped to read the state again after a read failed.
+  const [reads, setReads] = useState(0);
+  // A change on its way to the backend, by what it is; the button that sent it is held, not disabled, meanwhile.
+  const [sending, setSending] = useState<"start" | "confirm" | "cancel" | "look" | null>(null);
+  // The backend's sentence for the last change it refused, until the next change.
+  const [refusal, setRefusal] = useState<string | null>(null);
+  // The calibration this dialog started, which it therefore cancels when it goes away.
+  const startedHere = useRef<string | null>(null);
+  // The calibration the reads name, so the backend keeps it going: the one shown, started here or found running.
+  const watching = useRef<string | null>(null);
+  const [confirmingClose, setConfirmingClose] = useState(false);
+  // The calibration this dialog saw running. How it ended is shown; one that ended before the dialog was opened
+  // is old news, and is not put at the head of the tool.
+  const followed = useRef<string | null>(null);
+  // The Ready button, while a step waits for the operator.
+  const readyButton = useRef<HTMLButtonElement | null>(null);
+
+  const run = state.kind === "loaded" ? state.value.calibration : null;
+  const active = run !== null && run.active;
+  watching.current = active ? run.id : null;
+  if (active) followed.current = run.id;
+
+  /** Take a state the backend sent, from a read or beside a change. */
+  const take = useCallback((next: GloveState) => {
+    setState({ kind: "loaded", value: next });
+  }, []);
+
+  // Have the operator's files looked for as the tool opens. Of an operator capture does not run for, the backend
+  // knows only what such a look found, and nothing else asks for one before that operator records. The reads
+  // show what it finds; a look that is refused is left at that, since Look for the files again asks out loud.
+  useEffect(() => {
+    if (controlToken === null || operator === "") return;
+    backend.lookUp(controlToken, operator).catch(() => {
+      // The state is shown without what a look would have found.
+    });
+  }, [backend, controlToken, operator]);
+
+  // Read the state on a timer for as long as the dialog is open. The next read is due after the last one
+  // answered, so a slow backend is still heard, and a change's own answer is never overtaken by an older read.
+  useEffect(() => {
+    // Every read names the operator it is about, so there is nothing to read until the page has one.
+    if (controlToken === null || operator === "") return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    /** Read once and, when it answers, set the timer for the next read. */
+    const read = () => {
+      backend.read(controlToken, operator, controller.signal, watching.current).then(
+        (next) => {
+          if (controller.signal.aborted) return;
+          take(next);
+          timer = setTimeout(read, GLOVE_REFRESH_MS);
+        },
+        (error: unknown) => {
+          if (controller.signal.aborted) return;
+          // A state already shown stays: one refused read must not blank a calibration in progress.
+          setState((shown) => (shown.kind === "loaded" ? shown : { kind: "error", message: errorMessage(error) }));
+          timer = setTimeout(read, GLOVE_REFRESH_MS);
+        },
+      );
+    };
+    read();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [backend, controlToken, operator, reads, take]);
+
+  // A calibration this dialog started ends with it: when the dialog is closed, and when the page itself goes away.
+  useEffect(() => {
+    if (controlToken === null || operator === "") return;
+    /** Cancel what this dialog started, in a request that outlives the page. */
+    const leave = () => {
+      const mine = startedHere.current;
+      if (mine === null) return;
+      startedHere.current = null;
+      backend.cancel(controlToken, operator, mine, true).catch(() => {
+        // Nothing is left to show it to; the backend cancels a calibration no page asks after.
+      });
+    };
+    window.addEventListener("pagehide", leave);
+    return () => {
+      window.removeEventListener("pagehide", leave);
+      leave();
+    };
+  }, [backend, controlToken, operator]);
+
+  // Once the calibration this dialog started has ended, there is nothing of it left to cancel on the way out.
+  useEffect(() => {
+    if (run !== null && !run.active && startedHere.current === run.id) startedHere.current = null;
+  }, [run]);
+
+  // A button that goes away with its press (Start, and Ready while a step is read) takes focus with it. Focus is
+  // put back on the dialog at once, so it never leaves the dialog. From there, and only from there, it is handed
+  // to Ready when a step waits: the operator starts each step with one key, and focus they moved themselves, to
+  // Cancel say, is never moved for them. Start is never focused for them: a stray key must not pause capture.
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    if (dialog === null) return;
+    if (!dialog.contains(document.activeElement)) dialog.focus();
+    if (document.activeElement === dialog) readyButton.current?.focus();
+  });
+
+  /** Send one change, show the state it left, and keep the backend's sentence when it refuses. */
+  const send = (what: "start" | "confirm" | "cancel" | "look", request: () => Promise<GloveState>, after?: (next: GloveState) => void) => {
+    if (sending !== null) return;
+    setSending(what);
+    setRefusal(null);
+    request().then(
+      (next) => {
+        setSending(null);
+        take(next);
+        after?.(next);
+      },
+      (error: unknown) => {
+        setSending(null);
+        setRefusal(errorMessage(error));
+        // A refusal says how things stand beside its sentence; that is shown too.
+        if (error instanceof GloveRefusal && error.gloves !== null) take(error.gloves);
+      },
+    );
+  };
+
+  const start = () => {
+    if (controlToken === null || operator === "") return;
+    send(
+      "start",
+      () => backend.start(controlToken, operator),
+      (next) => {
+        startedHere.current = next.calibration?.id ?? null;
+      },
+    );
+  };
+  const lookAgain = () => {
+    if (controlToken === null || operator === "") return;
+    send("look", () => backend.lookUp(controlToken, operator));
+  };
+  const ready = () => {
+    if (controlToken === null || run === null || run.step === null) return;
+    const { id } = run;
+    const { token } = run.step;
+    send("confirm", () => backend.confirm(controlToken, operator, id, token));
+  };
+  const cancel = () => {
+    if (controlToken === null || run === null) return;
+    const { id } = run;
+    send("cancel", () => backend.cancel(controlToken, operator, id));
+  };
+
+  /** Close the dialog; over a calibration it started, ask first, since closing cancels it. */
+  const requestClose = useCallback(() => {
+    if (startedHere.current !== null && watching.current === startedHere.current) setConfirmingClose(true);
+    else onClose();
+  }, [onClose]);
+  useEscapeToClose(true, requestClose);
+
+  /** What the dialog shows under its header. */
+  const body = () => {
+    if (missing !== null || controlToken === null) return <p className="settings-note settings-note--hint">{missing}</p>;
+    if (state.kind === "loading") return <p className="settings-note">Loading…</p>;
+    if (state.kind === "error") {
+      return (
+        <p className="settings-note tone-warning">
+          The gloves' status is unavailable: {state.message}{" "}
+          <button type="button" className="settings-quiet" onClick={() => setReads((n) => n + 1)}>
+            Read again
+          </button>
+        </p>
+      );
+    }
+    const gloves = state.value;
+    if (run !== null && run.active) return running(run);
+    return standing(gloves, run !== null && run.id === followed.current ? run : null);
+  };
+
+  /** A calibration under way: the step in hand as the state line, then both gloves' steps and the notes. */
+  const running = (current: GloveCalibration) => {
+    const { step } = current;
+    const waiting = current.phase === "awaiting_step" && step !== null;
+    const timed = current.phase === "capturing_step" && step !== null && step.mode === "motion" && step.duration_seconds > 0;
+    const elapsed = Math.min(step?.duration_seconds ?? 0, Math.max(0, current.elapsed_seconds ?? 0));
+    return (
+      <>
+        <section className="glovecal-line" aria-label="Current step">
+          <div className="glovecal-line-words" role="status">
+            {/* The glove software's own instruction, word for word, is the one loud thing on the screen. */}
+            <p className="glovecal-instruction">{step !== null ? step.instruction : phaseWords(current)}</p>
+            {step !== null && (
+              <p className="glovecal-where">
+                {SIDE_LABEL[step.side]} glove, step {step.index + 1} of {step.count}
+                {step.title !== "" ? `: ${step.title}` : ""}.{waiting ? ` ${howToStart(step)}` : ""}
+                {current.phase === "capturing_step" && !timed ? " The glove is being read." : ""}
+              </p>
+            )}
+          </div>
+          {timed && step !== null && (
+            <div className="glovecal-progress">
+              <progress max={step.duration_seconds} value={elapsed} aria-label="Progress of this step" />
+              <span>
+                {seconds(Math.max(0, step.duration_seconds - elapsed))} left of {seconds(step.duration_seconds)}
+              </span>
+            </div>
+          )}
+          <div className="settings-actions glovecal-actions">
+            {waiting && (
+              // Held, not disabled, while the press is on its way: disabling the focused button would drop focus out of the dialog.
+              <button ref={readyButton} type="button" className="settings-primary glovecal-ready" aria-disabled={sending !== null} aria-busy={sending === "confirm"} onClick={ready}>
+                {sending === "confirm" ? "Starting…" : "Ready"}
+              </button>
+            )}
+            <button type="button" className="settings-quiet" aria-disabled={sending !== null || current.phase === "stopping"} aria-busy={sending === "cancel"} onClick={cancel}>
+              {sending === "cancel" || current.phase === "stopping" ? "Cancelling…" : "Cancel"}
+            </button>
+          </div>
+          {refusal !== null && (
+            <p className="settings-note tone-warning" role="alert">
+              {said(refusal)}
+            </p>
+          )}
+        </section>
+        <div className="glovecal-grid">
+          {GLOVE_SIDES.map((side) => (
+            <GloveSteps key={side} side={side} run={current} />
+          ))}
+          <Notes />
+        </div>
+      </>
+    );
+  };
+
+  /** No calibration under way: the operator's files, whose files are in use, what stands in the way, how the last
+   * calibration ended, and Start. */
+  const standing = (gloves: GloveState, last: GloveCalibration | null) => {
+    const refusedHands = GLOVE_SIDES.map((side) => gloves.hands[side]).filter((reason): reason is string => reason !== null);
+    // A problem that is one glove's refusal is said once, under that glove.
+    const problem = gloves.problem !== null && !refusedHands.includes(gloves.problem) ? gloves.problem : null;
+    // The name, as takes carry it. How it is written into file names shows only where the files are named.
+    const forOperator = gloves.operator ?? operator;
+    // Whether this operator has a calibration to make again: a pair that was found, or their own that is loaded.
+    // The files in use say nothing of it while they are another operator's.
+    const calibrated = gloves.found === true || (gloves.current && gloves.loaded !== null);
+    const [outcome, meaning] = last !== null && last.message !== null ? outcomeLines(last.message) : ["The calibration ended.", null];
+    return (
+      <>
+        {last !== null && (
+          <section className={`glovecal-line glovecal-line--${last.phase === "saved" ? "saved" : "ended"}`} aria-label="Last calibration">
+            <div className="glovecal-line-words" role="status">
+              <p className="glovecal-instruction">{outcome}</p>
+              <p className="glovecal-where">
+                {meaning !== null ? `${meaning} ` : ""}
+                {captureAfter(gloves)}
+              </p>
+            </div>
+          </section>
+        )}
+        <Card title={`Glove calibration for ${forOperator}`} lead="One pair of calibration files for each operator, chosen by the operator's name. The glove maker's own steps make it, each started only when you press Ready.">
+          <dl className="kv-list glovecal-files">
+            <div>
+              <dt>Files for this operator</dt>
+              <dd>{expectedWords(gloves)}</dd>
+            </div>
+            <div>
+              <dt>In use now</dt>
+              <dd>{loadedWords(gloves)}</dd>
+            </div>
+          </dl>
+          {!gloves.uses_gloves && <p className="settings-note">This station's capture does not run the glove plugin, so it loads no glove calibration. A calibration can still be made and saved here.</p>}
+          {problem !== null && (
+            <p className="settings-note tone-warning" role="status">
+              {said(problem)}
+            </p>
+          )}
+          {refusedHands.map((reason) => (
+            <p key={reason} className="settings-note tone-warning" role="status">
+              {said(reason)}
+            </p>
+          ))}
+          {gloves.note !== null && (
+            <p className="settings-note tone-warning" role="status">
+              {said(gloves.note)}
+            </p>
+          )}
+          {gloves.capture !== null && <p className="settings-note">{said(gloves.capture)}</p>}
+          {gloves.current && gloves.problem === null && gloves.loaded !== null && <p className="settings-note tone-positive">✓ Capture runs with this operator's glove calibration.</p>}
+          {/* Said only at a station with gloves: elsewhere capture loads nobody's files, which the note above says. */}
+          {gloves.uses_gloves && !gloves.current && <p className="settings-note">{elsewhereWords(gloves, forOperator)}</p>}
+          {!gloves.can_save && <p className="settings-note tone-warning">A calibration made here could not be saved: the backend was not told where the glove calibration files are kept. Whoever looks after the station sets that when starting it.</p>}
+          <div className="settings-actions">
+            {/* Held, not disabled, while a request is on its way: disabling the focused button would drop focus out of the dialog. */}
+            <button type="button" className="settings-primary" aria-disabled={sending !== null || !gloves.can_save} aria-busy={sending === "start"} onClick={gloves.can_save ? start : undefined}>
+              {sending === "start" ? "Starting…" : last !== null && last.phase !== "saved" ? "Try again" : calibrated ? "Calibrate again" : "Start calibration"}
+            </button>
+            <button type="button" className="settings-quiet" aria-disabled={sending !== null} aria-busy={sending === "look"} onClick={lookAgain}>
+              {sending === "look" ? "Looking…" : "Look for the files again"}
+            </button>
+            {refusal !== null && (
+              <span className="settings-note tone-warning" role="alert">
+                {said(refusal)}
+              </span>
+            )}
+          </div>
+        </Card>
+        <Card title="Before you start">
+          <Notes />
+        </Card>
+      </>
+    );
+  };
+
+  return (
+    <>
+      <div className="settings-backdrop" onClick={requestClose} aria-hidden="true" />
+      <div ref={dialogRef} tabIndex={-1} className="settings-modal glovecal-modal" role="dialog" aria-modal="true" aria-label="Glove calibration">
+        <div className="settings-content">
+          <header className="settings-content-header">
+            <h3>Glove calibration</h3>
+            {confirmingClose ? (
+              <div className="wrap-up-discard" role="group" aria-label="Cancel the calibration and close?">
+                <span role="alert">Closing cancels the calibration. Nothing is saved, and the cameras and tracking come back.</span>
+                <button
+                  type="button"
+                  className="settings-danger"
+                  onClick={() => {
+                    setConfirmingClose(false);
+                    onClose();
+                  }}
+                >
+                  Cancel and close
+                </button>
+                <button type="button" className="settings-quiet" autoFocus onClick={() => setConfirmingClose(false)}>
+                  Keep calibrating
+                </button>
+              </div>
+            ) : (
+              <button type="button" className="settings-quiet" onClick={requestClose}>
+                Close
+              </button>
+            )}
+          </header>
+          <div className="settings-content-body">{body()}</div>
+        </div>
+      </div>
+    </>
+  );
+}

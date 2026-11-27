@@ -22,6 +22,7 @@ import {
 import { CALIBRATION_TOOL_IDS, type CalibrationToolId } from "./calibrationTypes";
 import { CaptureTree } from "./CaptureTree";
 import { CameraGrid } from "./CameraGrid";
+import { GloveCalibrationDialog } from "./GloveCalibrationDialog";
 import { GloveOffsetDialog } from "./GloveOffsetDialog";
 import { HeadsetCalibrationDialog } from "./HeadsetCalibrationDialog";
 import { OperatorBar } from "./OperatorBar";
@@ -134,7 +135,9 @@ function deriveLifecycleFacts(r: CaptureStatusResponse): Pick<Presentation, "hea
     };
   }
   if (r.connecting) {
-    return { headline: "Connecting to capture server", detail: r.message, tone: "neutral" };
+    // While the backend itself restarts capture (to load another operator's glove calibration, or after one was
+    // made), its own account of that is the only detail there is.
+    return { headline: "Connecting to capture server", detail: r.message ?? r.error_message, tone: "neutral" };
   }
   if (r.error_message !== null && r.session_id === null) {
     // A real pre-acceptance failure: rejected/refused/closed before a
@@ -595,6 +598,7 @@ export default function App() {
       )}
       {/* A tool is mounted only while open too: each opening reads afresh what is installed and what is in progress. */}
       {dialog === "headset_calibration" && <HeadsetCalibrationDialog onClose={closeTool} controlToken={controlToken} operatorName={operatorToken} />}
+      {dialog === "glove_calibration" && <GloveCalibrationDialog onClose={closeTool} controlToken={controlToken} operatorName={operatorToken} />}
       {dialog === "glove_offset" && <GloveOffsetDialog onClose={closeTool} controlToken={controlToken} operatorName={operatorToken} />}
       {dialog === "rectification" && <RectificationDialog onClose={closeTool} controlToken={controlToken} operatorName={operatorToken} />}
       <SettingsPanel
