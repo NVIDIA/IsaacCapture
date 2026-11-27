@@ -233,7 +233,13 @@ The flow is station, devices, record, wrap-up ([`setup_service.py`](egocap_web/s
   shows exactly the rows it showed before requirements existed.
 - **A calibration take is held only by the devices its tool uses.** The head-camera tool's take uses the headset
   and the controllers, the glove tool's all five (`calibration_service.TOOL_DEVICES`); a required device the
-  tool does not use never holds that take, as the calibration item never does.
+  tool does not use never holds that take, as the calibration item never does. Being exempt from the capture
+  checks is a separate matter and changes nothing here: a tool's take is still held by its own devices, by a
+  station problem and by the recorder's readiness, in the same sentences as Record, and the device and
+  checks exemptions end with that take.
+- **Where a hold is said.** What station setup holds a take for (a required device, a stations file that
+  cannot be read) is the reason the recording snapshot gives beside Record (`not_ready_reason`), the reason a
+  refused `start_episode` command carries and the `detail` of a tool's refused take: one sentence, composed here.
 - **A LiveKit camera passes only while its frames are seen arriving.** The backend is in the room only during a
   take or a live check of the head calibration, so it goes by what an operator's page reports of its preview (`POST /api/setup/livekit-preview`,
   [`livekit_sightings.py`](egocap_web/livekit_sightings.py)): frames arriving pass; no frames, an unpublished
@@ -307,30 +313,57 @@ waiting to be aligned does not start in the middle of a correction. The lock is 
 (device and inode), so two spellings of one directory, as another letter case is on a disk that folds case, are
 one lock; a time-aligned copy is refused as a target however its name is cased.
 
-**The recorder's own lock.** A recorder owns a session by a lock on a file in the session's sidecar
-(`egocap.recording.episode_layout.SessionLock`), and this backend's snapshot knows only its own recorder. A
-correction therefore takes that lock too, without waiting, from before its checks to its last write, and answers
-a held one with `this session is open in a recorder; end its batch there before correcting it`. No recorder can
-open the session while a correction writes. The lock is taken only where the lock file already exists, which is
-every session a recorder opened; nothing is created for a session that is gone or that no recorder ever locked.
-For a routed group the session locked is the one its route stamp names.
-A lock file that is not a regular file with one name (a link, a folder, a second name for a file elsewhere) is
-refused with `this session's lock is not an ordinary file, so its labels are left as they are`, and is not
-opened: taking the lock would write through it.
+**The recorder's own lock, and its rule for an open session.** A recorder owns a session by a lock on a file in
+the session's sidecar (`egocap.recording.episode_layout.SessionLock`) and, for a reader the lock does not reach,
+by the beat it writes into that file once a second; this backend's snapshot knows only its own recorder. A
+correction therefore asks the recording coordinator to hold the session closed
+(`RecordingSessionCoordinator.hold_closed_session`, which is `OutputScan.held_closed`), from before its checks to
+its last write. That is the one rule by which a take left behind is listed and resolved: the session's beat
+unchanged between two looks a watch time (2.5 s) apart, then its lock, taken without waiting. A session a recorder
+has by either sign answers `this session is open in a recorder; end its batch there before correcting it`. The
+first correction of a session the coordinator has not looked at waits for the second look; one the coordinator
+closed itself (New batch, or a take resolved from the page) waits for nothing. No recorder can open the session
+while a correction writes.
+
+The correction's hold is not a recorder's (`episode_layout.SessionHold`): it has no beat and writes nothing to
+the lock file, so the file keeps what its last recorder wrote. A correction, refused or made, is therefore never
+taken for a recorder that has the session open: a take the session left behind stays listed, and Recover or
+Discard is taken right after. A read of the output that meets the hold sees a lock that is taken, for exactly as
+long as it is held. The lock is taken only where the lock file already exists, which is every session a recorder
+opened; nothing is created for a session that is gone or that no recorder ever locked. For a routed group the
+session held is the one its route stamp names. A lock file that is not a regular file with one name (a link, a
+folder, a second name for a file elsewhere) is refused with `this session's lock is not an ordinary file, so its
+labels are left as they are`: it is opened without following a link and judged by what was opened, and nothing
+is taken through it.
 
 **A take still to be filed.** A correction of either label is refused while the session holds a take that is not
-settled and whose later filing depends on what is being corrected. That is a take whose manifest carries a
-studio and no assignment yet (`an interrupted take of this session must be recovered or discarded first: where
-it is filed depends on the labels it was recorded under`): the recording service files it into the group of the
-studio and task its manifest froze, and refuses a group whose labels no longer say the same
-(`egocap.recording.route.assign_output`), so a correction made first would leave it unrecoverable. And it is a
-take that already has its place in the group being corrected (`an interrupted take of this session must be
-recovered or discarded first: it is still to be filed in this group`): filed afterwards, it would land in the
-corrected group under the labels it was recorded with. An unsettled take recorded with routing off, which is
-how this backend records, is filed by no label and holds no correction. While a take record cannot be read, or
-the sidecar cannot be listed, both corrections are refused (`a take record of this session cannot be read, so
-its labels are left as they are`): nothing shows that no take is waiting. A record that is JSON and no record,
-and a session name that cannot be encoded, are refused in sentences like any other.
+settled and whose later filing depends on what is being corrected. Which takes are not settled is the recorder's
+rule (`recording_service.takes_left_behind`), the one that lists a take under *Takes waiting for a decision*
+with Recover and Discard, and the refusal names that card. That is a take whose manifest carries a studio and no
+assignment yet (`an interrupted take of this session must be recovered or discarded first, under Takes waiting
+for a decision: where it is filed depends on the labels it was recorded under`): the recording service files it
+into the group of the studio and task its manifest froze, and refuses a group whose labels no longer say the
+same (`egocap.recording.route.assign_output`), so a correction made first would leave it unrecoverable. And it
+is a take that is to be filed in the folder being corrected (`an interrupted take of this session must be
+recovered or discarded first, under Takes waiting for a decision: it is still to be filed in this group`): one
+that already has its place in the routed group, or, for a session's quarantine folder, one the capture checks
+marked for it or have not judged yet. Filed afterwards, it would land in the corrected folder under the labels
+it was recorded with. An unsettled take recorded with routing off, which is how this backend records, is filed
+by no label and holds no correction of its session. A take whose discard was started and did not finish is not
+settled, and holds a correction until it is discarded again. A take the integrity check rejected is settled,
+also while its data is still on disk: it is never filed, and holds no correction.
+
+While a take record cannot be read, or the sidecar cannot be listed, both corrections are refused (`a take record
+of this session cannot be read, so its labels are left as they are`): nothing shows that no take is waiting. A
+session folder that holds a record written for another session was copied or renamed by hand; no command acts
+on such a record, and neither does a correction (`a take record in this session's folder was written for another
+session: the folder was copied or renamed by hand, so its labels are left as they are`). A record that is JSON
+and no record, and a session name that cannot be encoded, are refused in sentences like any other.
+
+A session's quarantine folder (`_quarantine/<session>`) carries the recording service's stamp, so it is accepted
+as a target like a routed group, and a correction of the session itself does not reach it: a take set apart
+keeps the labels of the folder it lies in, which is what the report shows for it. The page's forms offer the
+places that hold kept or flagged takes only.
 
 **A corrected group stops being a destination.** When a correction will leave a routed group's own studio, or
 its own task, different from what it says now, the owning session's route to that group is dropped
@@ -423,9 +456,10 @@ capture server, scripted stand-ins or synthetic data:
   that is killed part-way (the process, not a failed write) leaves two studios, or part of a task correction,
   with no reply and nothing that records it; no file is truncated, and the next correction of the session
   completes it. A time aligner run by hand is not excluded from a correction: only its staging files younger
-  than a minute are spared. Between the look at a session's lock file and the recorder's own opening of it,
-  which truncates, the file could be swapped for a link; closing that needs the recorder's lock class to open
-  without truncating. A take record of an unsupported layout is still reported with the record's full path.
+  than a minute are spared. Where the session's lock does not reach (another machine on a shared disk) a
+  correction excludes no recorder: it relies on the beat having been at rest for a watch time before it began.
+  A take that waits in another station's session is not listed on this station's page, though it holds a
+  correction of that session the same.
 - **Running this suite writes inside the checkout.** `tests/backend/test_recordings.py` builds the recordings
   page (`npm ci && npm run build` in `recordings_frontend/`, which reaches the npm registry and rewrites its
   git-ignored `node_modules` and `dist`), and `tests/backend/test_preview_routes.py` leaves two sessions under

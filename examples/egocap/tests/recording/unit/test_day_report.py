@@ -341,6 +341,34 @@ def test_a_studio_corrected_after_recording_is_the_one_reported_for_a_session_an
     assert build_day_report(tmp_path, DAY)["sessions"][1]["episodes"][0]["location"] == f"{group}/episode_0"
 
 
+def test_a_quarantined_take_reports_the_studio_of_the_folder_it_was_set_apart_in(tmp_path):
+    session = _session(tmp_path)
+    (session / "config.yaml").write_text("meta:\n  egocap_station_name: Bench A\n  studio: Kitchen\n")
+    _take(session, _manifest(0, "FINALIZED"), recorded_at=f"{DAY}; 08-20-00")
+    _take(session, _manifest(1, "QUARANTINED", qc_decision="FLAGGED_BAD", finalization="QUARANTINE"))
+    # Checked and marked for quarantine, and interrupted before it was moved there: still in its session.
+    _take(session, _manifest(2, "CHECKED", qc_decision="FLAGGED_BAD", finalization="QUARANTINE"))
+    folder = tmp_path / "_quarantine" / SESSION
+    (folder / "episode_1").mkdir(parents=True)
+    (folder / "zarr.json").write_text(
+        json.dumps({"attributes": {ROUTE_ATTR: route_id(SESSION, f"_quarantine/{SESSION}")}})
+    )
+    (folder / "episode_1" / "zarr.json").write_text(
+        json.dumps({"attributes": {"recorded_at": f"{DAY}; 08-21-00"}})
+    )
+    # The folder carries the copy of the session's settings the recorder gave it when the take was set apart.
+    (folder / "config.yaml").write_text("meta:\n  egocap_station_name: Bench A\n  studio: Kitchen\n")
+
+    def studios() -> list[str | None]:
+        return [e["studio"] for e in build_day_report(tmp_path, DAY)["sessions"][0]["episodes"]]
+
+    assert studios() == ["Kitchen", "Kitchen", "Kitchen"]
+    # A correction of the session relabels the session where it lies. The quarantine folder is another folder,
+    # and the take in it goes on saying what that folder says; the one still waiting is the session's.
+    (session / "config.yaml").write_text("meta:\n  egocap_station_name: Bench A\n  studio: Pantry\n")
+    assert studios() == ["Pantry", "Kitchen", "Pantry"]
+
+
 def test_an_unusable_recorded_at_falls_back_to_the_checkpoint_time(tmp_path):
     session = _session(tmp_path)
     _take(session, _manifest(0, "FINALIZED"), recorded_at="soon")

@@ -41,7 +41,7 @@ from .models import (
     VideoSample,
     VideoSourceSpec,
 )
-from .output_scan import OutputScan
+from .output_scan import OutputScan, SessionOpen, takes_left_behind
 from .recording_service import RecordingService, storage_problem
 
 __all__ = [
@@ -70,6 +70,7 @@ __all__ = [
     "RoutingConfig",
     "ServiceConfig",
     "SessionInfo",
+    "SessionOpen",
     "SourceCounts",
     "StateError",
     "SubmissionResult",
@@ -78,4 +79,5 @@ __all__ = [
     "VideoSample",
     "VideoSourceSpec",
     "storage_problem",
+    "takes_left_behind",
 ]

@@ -13,7 +13,9 @@ lock reaches. And its beat, which reaches wherever the directory can be seen: th
 file about once a second, so a session whose lock file changed between two looks of this reader's own, far enough
 apart, is open. No clock of this machine is compared with any time on the disk.
 
-Read-only: nothing here opens a session for writing, takes its lock for longer than a probe, or creates a file.
+Reading is read-only: it opens no session for writing, takes no lock for longer than a probe, and creates no
+file. The one exception is :meth:`OutputScan.held_closed`, for a writer that is not a recorder (a correction of a
+closed session's labels): it holds a session the same rule calls closed, and writes nothing to its lock file.
 """
 
 from __future__ import annotations
@@ -23,22 +25,27 @@ import os
 import stat
 import threading
 import time
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
 from egocap.recording.episode_layout import (
     BEAT_WATCH_SECONDS,
     MANIFEST_DIR,
+    RECORDS_UNLISTABLE,
     UNRESOLVED_PHASES,
     EpisodeManifest,
+    SessionHold,
+    SessionScan,
     frozen_station,
     scan_session,
     session_beat,
+    session_has_lock_file,
     session_lock_is_free,
 )
 
-__all__ = ["LeftBehind", "OutputScan"]
+__all__ = ["LeftBehind", "OutputScan", "SessionOpen", "takes_left_behind"]
 
 logger = logging.getLogger("isaaccapture.egocap.output_scan")
 
@@ -54,6 +61,30 @@ class LeftBehind:
     session_path: Path
     manifest: EpisodeManifest
     misplaced: bool = False
+
+
+def takes_left_behind(session_path: Path, scan: SessionScan) -> list[LeftBehind]:
+    """The takes a session's records leave for someone to resolve: the one rule for which takes wait.
+
+    A take that was not finished, whatever stopped it, and such a take's record found in a directory it was not
+    written for. A take the integrity check rejected is finished, also while its data is still on disk: it is
+    not one of these, and neither is a record that cannot be read, which ``scan.problems`` names.
+    """
+    found = [
+        LeftBehind(session_path, manifest)
+        for manifest in scan.manifests
+        if manifest.storage_phase in UNRESOLVED_PHASES
+    ]
+    found += [
+        LeftBehind(session_path, manifest, misplaced=True)
+        for manifest in scan.misplaced
+        if manifest.storage_phase in UNRESOLVED_PHASES
+    ]
+    return found
+
+
+class SessionOpen(Exception):
+    """A recorder has the session open: its lock is held, or its beat changed between two looks."""
 
 
 @dataclass
@@ -180,6 +211,48 @@ class OutputScan:
         with self._guard:
             self._watches[session_path.name] = _Watch(session_beat(session_path), float("-inf"))
 
+    @contextmanager
+    def held_closed(self, session_path: Path, sleep: Callable[[float], None] = time.sleep) -> Iterator[None]:
+        """Hold a session no recorder has open, for the block of a writer that is not a recorder.
+
+        For a correction of a closed session's labels. The session is judged as before a take of it is resolved:
+        its beat unchanged between two looks a watch time apart (the second is waited for when this reader has
+        not watched the session), then its lock, held for the block. :class:`SessionOpen` when a recorder has
+        it by either sign; ``LockFileNotPlain`` for a lock file that is no ordinary file.
+
+        The hold writes no beat, and what this reader knew of the session before it is what it knows after, so
+        a read that meets the hold takes it for a recorder only while it lasts. A session without a lock file
+        was never a recorder's: the block runs with nothing held. Blocking: call it off the event loop.
+        """
+        # Every session a recorder opened has a lock file; one without was never anybody's to keep out.
+        if not session_has_lock_file(session_path):
+            yield
+            return
+        # The beat first: it is the only sign of a recorder the lock does not reach.
+        quiet, wait = self.judge(session_path)
+        if quiet is None:
+            sleep(wait)
+            quiet, _wait = self.judge(session_path)
+        if not quiet:
+            raise SessionOpen
+        with self._guard:
+            known = self._watches.get(session_path.name)
+        # Taken outside the block's own ``try``, so that only the hold's refusal is read as a recorder.
+        try:
+            hold = SessionHold(session_path)
+        except BlockingIOError:
+            raise SessionOpen from None
+        try:
+            yield
+        finally:
+            hold.release()
+            with self._guard:
+                met = self._watches.get(session_path.name)
+                # A read that met the hold started its watch over, as for a recorder. The beat is the one judged
+                # quiet before, so that judgment still stands; a beat that changed is a recorder's, and is kept.
+                if known is not None and met is not None and met.beat == known.beat:
+                    self._watches[session_path.name] = known
+
     def _look(self, session_path: Path) -> tuple[bool, float]:
         """One look at a session's beat: (whether it is known to be quiet, seconds until a look can tell)."""
         now, beat = self._clock(), session_beat(session_path)
@@ -218,15 +291,7 @@ class OutputScan:
             # Another station's session is that station's to resolve, and its name never changes.
             return [], True
         scan = scan_session(session_path)
-        found = [
-            LeftBehind(session_path, manifest)
-            for manifest in scan.manifests
-            if manifest.storage_phase in UNRESOLVED_PHASES
-        ]
-        found += [
-            LeftBehind(session_path, manifest, misplaced=True)
-            for manifest in scan.misplaced
-            if manifest.storage_phase in UNRESOLVED_PHASES
-        ]
-        # A session whose configuration could not be read is looked at again: it may still be written.
-        return found, read and not found
+        found = takes_left_behind(session_path, scan)
+        # A session whose configuration could not be read is looked at again: it may still be written. So is
+        # one whose records could not be listed: nothing says that no take waits in it.
+        return found, read and not found and RECORDS_UNLISTABLE not in scan.problems

@@ -14,7 +14,9 @@ recording here or in any other recorder, while a take is being written, while th
 time-aligned and while the session holds a take that is still to be filed by, or into, what is being
 corrected, and replaces each metadata file whole. It holds two locks from before its first check to its last
 write: this backend's own (session_locks.py), which the aligner and a second correction take, and the
-recorder's lock on the session, so that no recorder opens the session meanwhile. It changes labels only;
+recorder's lock on the session, so that no recorder opens the session meanwhile. Whether a recorder has the
+session open, and which of its takes still wait, are the recorder's own rules (``OutputScan.held_closed``,
+``takes_left_behind``): the ones that list a take on the page and resolve it there. It changes labels only;
 recorded video and tracking stay as captured, a take's manifest keeps what the take was recorded under, and
 nothing is ever moved: a studio correction relabels the session where it lies, whatever its folder is called.
 Either correction is all or nothing: it answers with a failure only with the session's labels as they were,
@@ -29,7 +31,6 @@ import datetime
 import json
 import logging
 import re
-import stat
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -50,14 +51,16 @@ from egocap.data_processing.update_episode_task_description import (
     update_episode_task_description,
 )
 from egocap.recording.episode_layout import (
+    FINALIZATION_QUARANTINE,
     MANIFEST_DIR,
     ROUTE_ATTR,
-    UNRESOLVED_PHASES,
-    SessionLock,
-    scan_manifests,
+    LockFileNotPlain,
+    quarantine_group,
+    scan_session,
     write_json_atomic,
 )
 from egocap.recording.route import ROUTES_FILE, forget_group
+from recording_service import SessionOpen, takes_left_behind
 
 from .recording_command import MAX_TASK_DETAILS_CHARS, control_token_valid, interrupted_take
 from .request_body import read_authorized_json
@@ -83,27 +86,30 @@ MAX_STUDIO_CHARS = 64
 #: The studio names that are a folder's bookkeeping and never a studio a take was recorded in, as they compare
 #: once letter case and underscores are set aside.
 _RESERVED_STUDIOS = ("unmatched", "unknown")
+#: Where the page offers Recover and Discard for a take that waits: the card of that title, which leads the
+#: end-of-day dialog the corrections are made in.
+_RESOLVE_IT = "must be recovered or discarded first, under Takes waiting for a decision"
 #: Why a correction is refused while one of the session's takes waits to be recovered or discarded. The
 #: recording service files such a take by the studio and task its manifest froze, and refuses to file it into a
 #: group whose labels no longer say the same, so a correction made first would leave the take unrecoverable.
 UNSETTLED_TAKE = (
-    "an interrupted take of this session must be recovered or discarded first: "
+    f"an interrupted take of this session {_RESOLVE_IT}: "
     "where it is filed depends on the labels it was recorded under"
 )
-#: Why a correction of a routed group is refused while a take that already has its place in that group has not
-#: been moved there. Recovered later, the take is filed into the group saying the labels it was recorded
-#: under, and the corrected group would hold two.
-STILL_TO_BE_FILED = (
-    "an interrupted take of this session must be recovered or discarded first: "
-    "it is still to be filed in this group"
-)
+#: Why a correction of a routed group, or of a session's quarantine folder, is refused while a take that is
+#: to be filed there has not been moved there. Recovered later, the take is filed saying the labels it was
+#: recorded under, and the corrected folder would hold two.
+STILL_TO_BE_FILED = f"an interrupted take of this session {_RESOLVE_IT}: it is still to be filed in this group"
 #: The same while a take's record cannot be read: nothing shows that no take is still waiting.
 UNREADABLE_TAKE = "a take record of this session cannot be read, so its labels are left as they are"
-#: The file in a session's sidecar that a recorder locks for as long as it has the session open
-#: (``episode_layout.SessionLock``). Looked for, never created: the lock is taken only where it exists.
-_RECORDER_LOCK = "session.lock"
+#: Why a correction is refused for a session directory that holds a record written for another session: the
+#: directory is a copy or was renamed, and nothing acts on what it cannot vouch for. No command resolves it.
+COPIED_SESSION = (
+    "a take record in this session's folder was written for another session: the folder was copied or renamed "
+    "by hand, so its labels are left as they are"
+)
 #: Why a correction is refused for a session whose lock file is a link, a folder or a file with a second name:
-#: taking a recorder's lock opens that file for writing, and it would be written wherever it leads.
+#: a recorder writes into that file, and nothing is taken through one that leads elsewhere.
 LOCK_NOT_A_FILE = "this session's lock is not an ordinary file, so its labels are left as they are"
 #: Why a correction is refused while a recorder holds the session: this backend's, or any other on the output.
 OPEN_IN_A_RECORDER = "this session is open in a recorder; end its batch there before correcting it"
@@ -326,59 +332,61 @@ def _refuse_with_unsettled_take(owner: Path, target: Path) -> None:
     """Refuse a correction of either label of ``target`` while the session ``owner`` holds a take that is not
     settled and is still to be filed by, or into, what is being corrected.
 
+    Which takes wait is the recorder's rule (``takes_left_behind``), the one that lists them on the page with
+    Recover and Discard. A take the integrity check rejected is settled, also while its data is still on disk:
+    it is never filed, and holds no correction.
+
     One that was recorded to be routed by its studio and has not been given its destination yet: reproduced
     against :func:`egocap.recording.route.assign_output`, once a routed group's studio or task differs from
     what such a take's manifest froze, filing the take into the group is refused, so it can no longer be
     recovered. The frozen values are the invariant; the labels wait for the take.
 
-    And one whose destination is the group being corrected: recovered later it is moved there saying the
-    labels it was recorded under, and the corrected group would hold two studios. A take recorded with
-    routing off is filed where it was recorded, by no label, and holds no correction.
+    And one whose destination is the folder being corrected, a routed group or the session's quarantine
+    folder: recovered later it is moved there saying the labels it was recorded under, and the corrected
+    folder would hold two studios. A take recorded with routing off is filed where it was recorded, by no
+    label, and holds no correction of its session.
     """
-    manifests, problems = scan_manifests(owner)
-    waiting = [manifest for manifest in manifests if manifest.storage_phase in UNRESOLVED_PHASES]
+    scan = scan_session(owner)
+    waiting = [left.manifest for left in takes_left_behind(owner, scan) if not left.misplaced]
     if any(manifest.studio is not None and manifest.assignment is None for manifest in waiting):
         raise DayReportError(UNSETTLED_TAKE)
     group = _group_of(target)
-    placed = (manifest.assignment for manifest in waiting if isinstance(manifest.assignment, dict))
-    if group is not None and any(assignment.get("group") == group for assignment in placed):
+    placed = [manifest.assignment.get("group") for manifest in waiting if isinstance(manifest.assignment, dict)]
+    # A take the checks have not judged yet may still be set aside, and one they marked for it will be.
+    if any(manifest.finalization in (None, FINALIZATION_QUARANTINE) for manifest in waiting):
+        placed.append(quarantine_group(owner.name))
+    if group is not None and group in placed:
         raise DayReportError(STILL_TO_BE_FILED)
-    # A record that cannot be read, or a sidecar that cannot be listed, may be such a take.
-    if problems:
+    # A record written for another session is none of this session's takes, and no command acts on it.
+    if scan.misplaced:
+        raise DayReportError(COPIED_SESSION)
+    # A record that cannot be read, or a sidecar that cannot be listed, may be a take that waits.
+    if scan.problems:
         raise DayReportError(UNREADABLE_TAKE)
 
 
 @contextlib.contextmanager
-def _closed_to_recorders(owner: Path) -> Iterator[None]:
-    """Hold the recorder's own lock on the session ``owner`` for the guard and the write, so that no recorder
-    opens it meanwhile, and refuse when one holds it now. Taken without waiting, and only where the file a
-    recorder locks is there: every session a recorder opened has one. A session that is gone, of a routed
-    group that outlived it, has no recorder to exclude, and nothing is created for a session no recorder
-    ever locked.
+def _closed_to_recorders(coordinator: Any, owner: Path) -> Iterator[None]:
+    """Hold the session ``owner`` closed to every recorder for the guard and the write, and refuse when one has
+    it open now.
 
-    Taking the lock opens its file for writing, so a lock file that is a link, a folder, or a file that has
-    another name somewhere refuses the correction: nothing is written through it."""
-    lock: SessionLock | None = None
-    try:
-        # Looked at first, and not followed: taking the lock of a session that has no lock file would create
-        # one, and taking it through a link would empty the file the link leads to.
-        found = (owner / MANIFEST_DIR / _RECORDER_LOCK).lstat()
-        if not stat.S_ISREG(found.st_mode) or found.st_nlink != 1:
-            raise DayReportError(LOCK_NOT_A_FILE)
-        lock = SessionLock(owner)
-    except (FileNotFoundError, NotADirectoryError):
-        # No recorder ever opened this session, or it is gone: there is none to exclude.
-        pass
-    except BlockingIOError:
-        raise DayReportError(OPEN_IN_A_RECORDER) from None
-    except OSError:
-        # A sidecar that cannot be looked into cannot say which takes wait in it either.
-        raise DayReportError(UNREADABLE_TAKE) from None
-    try:
+    Asked of the recording coordinator, so that "open" is one rule: the session's beat unchanged between two
+    looks, and its lock, which is held without a beat of its own (``hold_closed_session``). The first
+    correction of a session the coordinator has not watched waits for its second look. A session that is
+    gone, of a routed group that outlived it, has no recorder to exclude, and nothing is created for a session
+    no recorder ever locked. A lock file that is a link, a folder, or a file that has another name somewhere
+    refuses the correction."""
+    with contextlib.ExitStack() as held:
+        try:
+            held.enter_context(coordinator.hold_closed_session(owner))
+        except SessionOpen:
+            raise DayReportError(OPEN_IN_A_RECORDER) from None
+        except LockFileNotPlain:
+            raise DayReportError(LOCK_NOT_A_FILE) from None
+        except OSError:
+            # A sidecar that cannot be looked into cannot say which takes wait in it either.
+            raise DayReportError(UNREADABLE_TAKE) from None
         yield
-    finally:
-        if lock is not None:
-            lock.release()
 
 
 class _GroupRoute:
@@ -451,7 +459,7 @@ def _corrected(
     a worker thread. ``kind`` checks the body's own fields and gives the write, which rewrites the labels of
     the confined session and says what it changed. ``snapshot`` is the recording coordinator's, taken on the
     event loop that owns its state, and ``locks`` is shared with the background aligner."""
-    _context, _stations, _uptime, root = state
+    context, _stations, _uptime, root = state
     target = _confined_session(root, body.get("session"))
     _refuse_while_recording(snapshot, target)
     write = kind.prepare(body)
@@ -462,7 +470,7 @@ def _corrected(
     try:
         owner = _owning_session(root, target)
         route = _GroupRoute(owner, target)
-        with _closed_to_recorders(owner):
+        with _closed_to_recorders(context.coordinator, owner):
             # Asked under both locks, immediately before the first write.
             _refuse_with_unsettled_take(owner, target)
             # What a correction that was killed part-way left behind goes before this one writes.

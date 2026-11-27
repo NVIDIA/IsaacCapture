@@ -123,7 +123,10 @@ session directory. For as long as a session is held its lock file is rewritten a
 so a reader the lock itself does not reach (another machine on a shared recordings folder) can tell
 an open session from an abandoned one by looking twice, without clocks that agree. The holder
 watches its own marker: `silence()` says how long it has not been written once that reaches the
-reader's 2.5 s, and a marker write that fails is tried again every second. A write that fails with no
+reader's 2.5 s, and a marker write that fails is tried again every second. `SessionHold` is the same
+lock for a writer that is not a recorder (a correction of a closed session's labels): it keeps
+recorders out, has no marker of its own and writes nothing, so the lock file keeps what its last
+recorder wrote and a reader never takes the hold for a recorder once it is released. A write that fails with no
 file named by the system is given the name of the file being written (`naming_the_file`), which is
 what lets a failure be placed on the recordings disk or not.
 
@@ -222,9 +225,11 @@ calls `update_session_studio()`, and the rest is for offline callers:
   studio and task its manifest froze, and refuses a group whose labels differ. A caller that really
   changes a routed group's studio or whole task also calls `egocap.recording.route.forget_group()`
   under the session's lock, so a later take of that session claims a fresh group.
-  `episode_layout.scan_manifests()` reports a sidecar it cannot list, a record that is JSON and no
-  record, and a record that cannot be opened (by its name and the reason, with no path) as problems,
-  never as no take.
+  `episode_layout.scan_session()`, which `scan_manifests()` reads through, reports a sidecar it cannot
+  list, a record that is JSON and no record, a record that cannot be opened and a record written for
+  another session as problems, never as no take. Each line is in fixed words (`episode_3.json: the file
+  cannot be read`, `the take records cannot be listed`): the record's file name and nothing the parser
+  or the system said, with no path.
 
 ## Not yet verified on hardware
 

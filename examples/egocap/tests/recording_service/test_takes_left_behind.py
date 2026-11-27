@@ -315,6 +315,202 @@ async def test_one_look_with_no_memory_asks_the_lock_alone(tmp_path, own, fast_b
     await other.discard_episode(episode.episode_id)
 
 
+# --- a writer that is not a recorder holds a session the same rule calls closed ---------------
+
+
+def _held(reader: "_Reader", session_path: Path):
+    """The reader's hold on a session, with a wait that moves the reader's own clock; the waits it made."""
+    waits: list[float] = []
+
+    def wait(seconds: float) -> None:
+        waits.append(seconds)
+        reader.now += seconds
+
+    return reader.scan.held_closed(session_path, sleep=wait), waits
+
+
+async def test_a_closed_session_is_held_without_a_beat_and_its_take_stays_listed(tmp_path, own):
+    root = tmp_path / "out"
+    session, left = await _left_by_a_recorder_that_is_gone(root)
+    reader = _Reader(root)
+    assert reader.look() == [] and reader.look(WATCH) == [left.episode_id]
+    before = tree(root)
+    hold, waits = _held(reader, session.session_path)
+    with hold:
+        # No recorder opens the session meanwhile, and nothing was written to say one has it.
+        with pytest.raises(StateError, match="owned by another recorder"):
+            await RecordingService(_config(root)).open_session(session.session_id)
+        assert tree(root) == before
+        # A read of the output that meets the hold sees a lock that is taken, and lists nothing of the session.
+        assert reader.look() == []
+    # The session was watched and quiet, so the hold waited for nothing; released, it is quiet as before: its
+    # take is listed by the very next read and can be resolved at once.
+    assert waits == [] and tree(root) == before
+    assert reader.look() == [left.episode_id]
+    assert reader.scan.judge(session.session_path) == (True, 0.0)
+    reopened = own(RecordingService(_config(root)))
+    await reopened.open_session(session.session_id)
+    assert (await reopened.discard_pending(left.episode_id)).disposition is Disposition.DISCARDED
+
+
+async def test_a_session_the_reader_has_not_watched_is_held_after_its_second_look(tmp_path):
+    root = tmp_path / "out"
+    session, _left = await _left_by_a_recorder_that_is_gone(root)
+    reader = _Reader(root)
+    hold, waits = _held(reader, session.session_path)
+    with hold:
+        assert waits == [WATCH]
+        assert not episode_layout.session_lock_is_free(session.session_path)
+    assert episode_layout.session_lock_is_free(session.session_path)
+
+
+async def test_a_session_a_recorder_has_open_is_not_held_and_its_beat_is_left_alone(tmp_path, own):
+    root = tmp_path / "out"
+    other = own(RecordingService(_config(root)))
+    session = await other.open_session()
+    assert (await record(other)).disposition is Disposition.KEPT
+    reader = _Reader(root, watch=0.0)  # one look: the lock alone says it
+    ran = []
+    with pytest.raises(output_scan.SessionOpen):
+        with reader.scan.held_closed(session.session_path):
+            ran.append("the block")
+    assert ran == []
+    # Refused, it wrote nothing into the lock file: the recorder's own beat is the only one there.
+    token = session_beat(session.session_path)[0].split()[0]
+    assert (await record(other)).disposition is Disposition.KEPT
+    assert session_beat(session.session_path)[0].split()[0] == token
+
+
+async def test_where_the_lock_does_not_reach_a_session_that_beats_is_not_held(
+    tmp_path, own, fast_beat, lock_does_not_reach
+):
+    root = tmp_path / "out"
+    other = own(RecordingService(_config(root)))  # on another machine: its lock is not seen here
+    session = await other.open_session()
+    reader = _Reader(root)
+    waits: list[float] = []
+
+    def wait_for_a_beat(seconds: float) -> None:
+        waits.append(seconds)
+        reader.now += seconds
+        _next_beat(session.session_path)
+
+    ran = []
+    with pytest.raises(output_scan.SessionOpen):
+        with reader.scan.held_closed(session.session_path, sleep=wait_for_a_beat):
+            ran.append("the block")
+    # Judged by two looks a watch time apart, as a take of the session would be before it is resolved.
+    assert ran == [] and waits == [WATCH]
+    await other.close()
+    # At rest again for a watch time, it is held.
+    assert reader.scan.judge(session.session_path)[0] is not True
+    reader.now += WATCH
+    with reader.scan.held_closed(session.session_path, sleep=wait_for_a_beat):
+        ran.append("the block")
+    assert ran == ["the block"]
+
+
+async def test_a_recorder_that_took_the_session_during_a_hold_is_seen_by_its_beat_afterwards(
+    tmp_path, own, fast_beat, lock_does_not_reach
+):
+    root = tmp_path / "out"
+    session, left = await _left_by_a_recorder_that_is_gone(root)
+    reader = _Reader(root)
+    assert reader.look() == [] and reader.look(WATCH) == [left.episode_id]
+    hold, _waits = _held(reader, session.session_path)
+    with hold:
+        other = own(RecordingService(_config(root)))  # where the lock does not reach, it is not kept out
+        await other.open_session(session.session_id)
+        assert reader.look() == []
+    # What the reader knew before the hold is not put back over a beat that changed: the session is open.
+    _next_beat(session.session_path)
+    assert reader.look() == [] and reader.scan.judge(session.session_path)[0] is not True
+
+
+def test_a_session_no_recorder_ever_locked_has_nothing_to_hold_and_nothing_is_made(tmp_path):
+    session = tmp_path / "out" / "session_by_hand"
+    (session / ".recording").mkdir(parents=True)
+    reader = _Reader(tmp_path / "out")
+    hold, waits = _held(reader, session)
+    ran = []
+    with hold:
+        ran.append("the block")
+    assert ran == ["the block"] and waits == []
+    assert list((session / ".recording").iterdir()) == []
+    # The same for a session that is gone.
+    with reader.scan.held_closed(tmp_path / "out" / "gone"):
+        ran.append("the block")
+    assert len(ran) == 2 and not (tmp_path / "out" / "gone").exists()
+
+
+async def test_a_failure_inside_the_hold_releases_it_and_is_passed_on(tmp_path):
+    root = tmp_path / "out"
+    session, left = await _left_by_a_recorder_that_is_gone(root)
+    reader = _Reader(root, watch=0.0)
+    assert reader.look() == [left.episode_id]
+    with pytest.raises(BlockingIOError, match="the block's own"):
+        with reader.scan.held_closed(session.session_path):
+            # Not taken for a held lock: only the hold's own refusal says a recorder has the session.
+            raise BlockingIOError("the block's own")
+    assert episode_layout.session_lock_is_free(session.session_path)
+    assert reader.look() == [left.episode_id]
+
+
+# --- which takes wait: one rule ---------------------------------------------------------------
+
+
+async def test_the_takes_that_wait_are_the_unfinished_ones_whatever_else_the_session_holds(
+    tmp_path, own, monkeypatch
+):
+    root = tmp_path / "out"
+    service = own(RecordingService(_config(root)))
+    session = await service.open_session()
+    assert (await record(service)).disposition is Disposition.KEPT
+    rejected = await record(service, NO_CAMERA)
+    assert rejected.disposition is Disposition.REJECTED
+    interrupted = await _interrupted_take(service)
+    await service.close()
+    path = session.session_path
+    waiting = output_scan.takes_left_behind(path, episode_layout.scan_session(path))
+    # The take rejected for integrity is finished, though its data is still on disk: it is not one of them.
+    assert (path / "episode_1.pending").is_dir()
+    assert [(left.manifest.episode_id, left.misplaced) for left in waiting] == [(interrupted.episode_id, False)]
+    # A discard that was started and did not finish leaves the take waiting, marked.
+    reopened = own(RecordingService(_config(root)))
+    await reopened.open_session(session.session_id)
+    with monkeypatch.context() as patched:
+        patched.setattr(
+            episode_layout.shutil, "rmtree", lambda *a, **k: (_ for _ in ()).throw(OSError("device error"))
+        )
+        assert (
+            await reopened.discard_pending(interrupted.episode_id)
+        ).disposition is Disposition.RECOVERY_REQUIRED
+    await reopened.close()
+    (marked,) = output_scan.takes_left_behind(path, episode_layout.scan_session(path))
+    assert marked.manifest.discard_requested and marked.manifest.episode_id == interrupted.episode_id
+    # In a copy of the directory the same record is listed as one nothing may act on.
+    shutil.copytree(path, root / "a_copy")
+    copied = output_scan.takes_left_behind(root / "a_copy", episode_layout.scan_session(root / "a_copy"))
+    assert [(left.manifest.episode_id, left.misplaced) for left in copied] == [(interrupted.episode_id, True)]
+
+
+async def test_a_session_whose_sidecar_cannot_be_listed_is_never_remembered_as_finished(tmp_path):
+    root = tmp_path / "out"
+    session, left = await _left_by_a_recorder_that_is_gone(root)
+    sidecar = session.session_path / ".recording"
+    reader = _Reader(root, watch=0.0)
+    sidecar.chmod(0o300)  # its files can be opened by name, and it cannot be listed
+    try:
+        if os.access(sidecar, os.R_OK):
+            pytest.skip("this account lists a directory whatever its mode")
+        assert episode_layout.scan_session(session.session_path).problems == ("the take records cannot be listed",)
+        assert reader.look() == [] and reader.look() == []
+    finally:
+        sidecar.chmod(0o755)
+    # Nothing was concluded from the listing that failed: the take is found once the sidecar can be listed.
+    assert reader.look() == [left.episode_id]
+
+
 # --- probe before judging: nothing is concluded from a session that is being opened -----------
 
 

@@ -252,8 +252,16 @@ unchanged. `OutputScan.judge(session)` answers the same for one session before a
 cheap: a session read with nothing left, and a session whose `config.yaml` was read and names another station,
 are not opened again, so a repeated read costs one listing of the output plus the sessions that still hold a
 take. Nothing is concluded from a session whose lock was held, whose beat was seen, or whose `config.yaml`
-could not be read yet (a new session has its sidecar before its `config.yaml`): it is looked at again. Without
-an `OutputScan` the call is a single look that asks each session's lock and nothing else.
+could not be read yet (a new session has its sidecar before its `config.yaml`), or whose records could not be
+listed: it is looked at again. Without an `OutputScan` the call is a single look that asks each session's lock
+and nothing else.
+
+Which takes wait is one rule, `takes_left_behind(session, scan)`, for this listing and for any other caller that
+must know (a correction of a session's labels asks it). `OutputScan.held_closed(session)` is for such a caller,
+a writer that is not a recorder: it judges the session as `judge` does, waiting for its own second look when the
+session has not been watched, then holds the session's lock for the block with `SessionHold`, which writes no
+beat. `SessionOpen` when a recorder has the session by its lock or its beat. What the scan knew of the session
+before the hold is what it knows after, so the hold is taken for a recorder only while it lasts.
 
 Changing the
 capture policy or algorithm makes an in-flight take incompatible rather than re-judging it silently. Manifests written

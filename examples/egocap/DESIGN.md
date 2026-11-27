@@ -96,6 +96,10 @@ other recorder on the same output, while a take of that session is being time-al
 correction of it is being written, while the session holds a take that was interrupted and is still
 to be filed by, or into, what is being corrected (the recorder files such a take by the labels it
 was recorded under), and for anything that is not a recorded session inside the recording output.
+Whether a recorder has the session open, and which takes wait, are judged by the recorder's own
+rules, the ones that list a waiting take with its two commands: the refusal over such a take names
+that list, the correction holds the session without marking it as a recorder does, and the take can
+be recovered or discarded right after.
 Either correction is all or nothing: it is checked whole before its first write, a write that still
 fails puts back what was written, and a correction that answers with a failure either left the
 session as it was or says, from what the disk holds, which labels it could not put back. A group

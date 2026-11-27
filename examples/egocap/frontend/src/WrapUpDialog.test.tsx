@@ -734,8 +734,8 @@ describe("correcting a session's studio", () => {
   it("shows each take's studio once any take has one, and what the session is recorded as", async () => {
     renderDialog({}, fakeBackend(labelled(["Kitchen", "Kitchen", "Kitchen", null, null])));
     const sessions = await region("Sessions");
-    expect(within(sessions).getAllByRole("columnheader").map((head) => head.textContent)).toEqual(["Take", "Outcome", "Time", "Task", "Studio", "Operator", "Issues"]);
-    expect(within(sessions).getAllByRole("row").slice(1).map((row) => row.querySelectorAll("td")[4].textContent)).toEqual(["Kitchen", "Kitchen", "Kitchen", "—", "—"]);
+    expect(within(sessions).getAllByRole("columnheader").map((head) => head.textContent)).toEqual(["Take", "Outcome", "Time", "Task", "Studio", "Operator", "What was wrong"]);
+    expect(within(sessions).getAllByRole("row").slice(1).map((row) => row.querySelectorAll("td")[4].textContent)).toEqual(["Kitchen", "Kitchen", "Kitchen", "—", "—", "—"]);
     expect(within(await studioForm()).getByText(/^Recorded as Kitchen\. Only the label in the recording changes/)).toBeTruthy();
   });
 
@@ -774,7 +774,7 @@ describe("correcting a session's studio", () => {
 
   it("shows the backend's reason for a refused correction, such as a take still waiting, and keeps what was typed", async () => {
     const backend = fakeBackend();
-    const waiting = "an interrupted take of this session must be recovered or discarded first: where it is filed depends on the labels it was recorded under";
+    const waiting = "an interrupted take of this session must be recovered or discarded first, under Takes waiting for a decision: where it is filed depends on the labels it was recorded under";
     backend.correctStudio = vi.fn(async () => {
       throw new SettingsHttpError(waiting);
     });
@@ -984,6 +984,93 @@ describe("keyboard focus in the end-of-day dialog", () => {
     await within(sessions).findByText(/^Corrected /);
     expect(send.disabled).toBe(true);
     expect(document.activeElement).toBe(takes);
+  });
+});
+
+describe("a correction beside takes that wait", () => {
+  const OK: RecordingCommandResult = { outcome: "ok", reason: null };
+  const WAITING = "an interrupted take of this session must be recovered or discarded first, under Takes waiting for a decision: where it is filed depends on the labels it was recorded under";
+  /** The fixture's day with a studio on every take of its session. */
+  const labelled = (): DayReportReply => {
+    const [session] = DAY_REPORT_FIXTURE.report.sessions;
+    return { ...DAY_REPORT_FIXTURE, report: { ...DAY_REPORT_FIXTURE.report, sessions: [{ ...session, episodes: session.episodes.map((episode) => ({ ...episode, studio: "Kitchen" })) }] } };
+  };
+  /** One take an earlier session left behind, with the two commands. */
+  const controls = (overrides: Partial<PendingTakeControls> = {}): PendingTakeControls => ({ takes: [earlierTake()], lastResult: null, blockedReason: null, recover: vi.fn(async () => OK), discard: vi.fn(async () => OK), ...overrides });
+  /** The dialog with waiting takes over a labelled day, and a way to hand it the next snapshot's takes. */
+  function renderBoth(pending: PendingTakeControls, backend = fakeBackend(labelled())) {
+    const props: WrapUpDialogProps = { open: true, onClose: vi.fn(), controlToken: "tok", backend, pending };
+    const view = render(<WrapUpDialog {...props} />);
+    return { props, backend, update: (next: PendingTakeControls) => view.rerender(<WrapUpDialog {...props} pending={next} />) };
+  }
+
+  it("leads with the waiting takes and still shows each take's studio, its outcome tiles and both correction forms", async () => {
+    renderBoth(controls());
+    const sessions = await region("Sessions");
+    const body = document.querySelector(".settings-content-body") as HTMLElement;
+    expect(Array.from(body.children).slice(0, 4).map((card) => card.getAttribute("aria-label"))).toEqual(["Takes waiting for a decision", "Takes", "Station time", "Sessions"]);
+    expect(within(sessions).getAllByRole("columnheader").map((head) => head.textContent)).toEqual(["Take", "Outcome", "Time", "Task", "Studio", "Operator", "What was wrong"]);
+    expect(within(sessions).getByRole("group", { name: "Correct a task" })).toBeTruthy();
+    expect(within(sessions).getByRole("group", { name: "Correct the studio" })).toBeTruthy();
+    expect(within(await region("Takes waiting for a decision")).getAllByRole("button").map((button) => button.textContent)).toEqual(["Discard take 7", "Recover take 7"]);
+  });
+
+  it("reaches the waiting take a refused correction names by keyboard, resolves it there and corrects, with focus kept in the dialog", async () => {
+    const backend = fakeBackend(labelled());
+    backend.correctStudio = vi
+      .fn<WrapUpBackend["correctStudio"]>()
+      .mockRejectedValueOnce(new CorrectionRefused(WAITING, []))
+      .mockResolvedValue({ session: "s", studio: "Pantry", updated: ["episode_0"], config_updated: true });
+    const pending = controls();
+    const { update } = renderBoth(pending, backend);
+    const dialog = screen.getByRole("dialog", { name: "End of day" });
+    const sessions = await region("Sessions");
+    const form = within(sessions).getByRole("group", { name: "Correct the studio" });
+    const studio = within(form).getByLabelText("Correct studio") as HTMLInputElement;
+    const send = within(form).getByRole("button", { name: "Correct studio" }) as HTMLButtonElement;
+    fireEvent.change(studio, { target: { value: "Pantry" } });
+    send.focus();
+    fireEvent.click(send);
+    // The refusal names the card that leads this dialog, and what was typed is kept for the next try.
+    const card = await region("Takes waiting for a decision");
+    expect((await within(form).findByText(`Not corrected: ${WAITING}`)).textContent).toContain(card.getAttribute("aria-label"));
+    expect([studio.value, document.activeElement]).toEqual(["Pantry", send]);
+
+    // Tab runs through the dialog's own controls and wraps inside it: the card's commands are among them,
+    // straight after Close, and the last control leads back to the first.
+    const close = within(dialog).getByRole("button", { name: "Close" });
+    const discard = within(card).getByRole("button", { name: "Discard take 7" });
+    close.focus();
+    fireEvent.keyDown(close, { key: "Tab" });
+    expect(document.activeElement).toBe(discard);
+    fireEvent.keyDown(discard, { key: "Tab", shiftKey: true });
+    fireEvent.keyDown(document.activeElement as Element, { key: "Tab", shiftKey: true });
+    const last = document.activeElement as HTMLElement;
+    expect(dialog.contains(last)).toBe(true);
+    fireEvent.keyDown(last, { key: "Tab" });
+    expect(document.activeElement).toBe(close);
+
+    // The question opens over the dialog, holds focus, and gives it back to the dialog once it is answered.
+    discard.focus();
+    fireEvent.click(discard);
+    const question = screen.getByRole("alertdialog", { name: "Discard take 7?" });
+    expect(question.contains(document.activeElement)).toBe(true);
+    send.focus();
+    expect(question.contains(document.activeElement)).toBe(true);
+    fireEvent.click(within(question).getByRole("button", { name: "Discard take 7" }));
+    expect(pending.discard).toHaveBeenCalledWith(earlierTake());
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    // The next snapshot lists no take: the card goes, and focus is still inside the dialog.
+    await act(async () => update(controls({ takes: [] })));
+    expect(screen.queryByRole("region", { name: "Takes waiting for a decision" })).toBeNull();
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    // The same correction is now taken; the emptied form hands its focus to the field, not out of the dialog.
+    send.focus();
+    fireEvent.click(send);
+    await within(form).findByText(/^Studio set to Pantry/);
+    expect(backend.correctStudio).toHaveBeenCalledTimes(2);
+    expect(document.activeElement).toBe(studio);
   });
 });
 

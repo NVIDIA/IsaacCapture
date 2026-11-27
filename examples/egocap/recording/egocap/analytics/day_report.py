@@ -29,6 +29,7 @@ from egocap.recording.episode_layout import (
     final_dir,
     manifest_path,
     quarantine_destination,
+    quarantine_group,
     scan_manifests,
 )
 from egocap.studio.session_studio import session_studio
@@ -133,13 +134,17 @@ def take_reasons(manifest: EpisodeManifest) -> tuple[list[str], list[str]]:
 
 
 def _studio(session_path: Path, manifest: EpisodeManifest, attributes: dict[str, Any]) -> str | None:
-    """The studio a take is labelled with: its finalized episode's own label, else the label of the session
-    or routed group that holds it, else the studio it was recorded under. None for a take with none of these,
-    which is every take of a recording that was never given a studio."""
+    """The studio a take is labelled with: its finalized episode's own label, else the label of the session,
+    routed group or quarantine folder that holds it, else the studio it was recorded under. None for a take
+    with none of these, which is every take of a recording that was never given a studio."""
     own = attributes.get("studio")
     if isinstance(own, str) and own.strip():
         return own
-    group = manifest.assignment.get("group") if manifest.assignment is not None else None
+    if manifest.storage_phase == "QUARANTINED":
+        # Set apart, it lies in its session's quarantine folder, which a correction of the session leaves alone.
+        group = quarantine_group(manifest.session_id)
+    else:
+        group = manifest.assignment.get("group") if manifest.assignment is not None else None
     # A group's name comes from the manifest; one of another shape names no directory to read a label from.
     holder = session_path.parent / group if isinstance(group, str) and group else session_path
     return session_studio(holder, fallback=manifest.studio)

@@ -103,7 +103,8 @@ export interface ReportSession {
   by_disposition: Tally;
   episodes: ReportEpisode[];
   /** Take records the day does not count, one backend line each, naming the record's file: one that cannot be
-   * read, or one found in a session folder it was not written for (a folder copied or renamed by hand). */
+   * read, or one found in a session folder it was not written for (a folder copied or renamed by hand). A session
+   * whose records cannot be listed at all has one line that names no file. */
   problems: string[];
 }
 

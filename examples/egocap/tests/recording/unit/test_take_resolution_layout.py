@@ -28,6 +28,7 @@ from egocap.recording.episode_layout import (
     QUARANTINE_DIR,
     ROUTE_ATTR,
     EpisodeManifest,
+    SessionHold,
     SessionLock,
     final_dir,
     finalize_episode_dir,
@@ -712,6 +713,110 @@ def test_a_recorder_is_still_turned_away_by_another_recorder_that_keeps_the_lock
     with pytest.raises(BlockingIOError):
         SessionLock(session)
     owner.release()
+
+
+# --- a writer that is not a recorder holds a closed session without a beat ----------------------
+
+
+def test_a_hold_keeps_recorders_out_and_leaves_the_last_recorders_beat_as_it_was(tmp_path, monkeypatch):
+    monkeypatch.setattr(episode_layout.time, "sleep", lambda seconds: None)
+    session = _session(tmp_path)
+    recorder = SessionLock(session)
+    recorder.release()
+    lock_file = session / ".recording" / "session.lock"
+    left, written = lock_file.read_bytes(), lock_file.stat().st_mtime_ns
+    assert episode_layout.session_has_lock_file(session)
+    hold = SessionHold(session)
+    # No recorder opens the session meanwhile, and a reader's probe finds it taken.
+    with pytest.raises(BlockingIOError):
+        SessionLock(session)
+    assert not episode_layout.session_lock_is_free(session)
+    # Nothing was written: no beat of the hold's own, and the refused recorder wrote none either.
+    assert _beating(session) == []
+    assert episode_layout.session_beat(session) == (left, written)
+    hold.release()
+    hold.release()  # a second release is nothing
+    assert episode_layout.session_lock_is_free(session)
+    assert (lock_file.read_bytes(), lock_file.stat().st_mtime_ns) == (left, written)
+    again = SessionLock(session)
+    again.release()
+
+
+def test_a_hold_is_refused_while_a_recorder_has_the_session_and_does_not_touch_its_beat(tmp_path, monkeypatch):
+    monkeypatch.setattr(episode_layout, "BEAT_SECONDS", 3600.0)
+    monkeypatch.setattr(episode_layout.time, "sleep", lambda seconds: None)
+    session = _session(tmp_path)
+    recorder = SessionLock(session)
+    beat = episode_layout.session_beat(session)
+    with pytest.raises(BlockingIOError):
+        SessionHold(session)
+    assert episode_layout.session_beat(session) == beat
+    recorder.release()
+
+
+def test_a_hold_is_not_turned_away_by_a_reader_that_held_the_lock_for_an_instant(tmp_path, monkeypatch):
+    session = _session(tmp_path)
+    SessionLock(session).release()
+    probe = open(session / ".recording" / "session.lock")  # noqa: SIM115 - released inside the wait below
+    fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    waited = []
+
+    def the_probe_lets_go(seconds):
+        waited.append(seconds)
+        fcntl.flock(probe, fcntl.LOCK_UN)
+        probe.close()
+
+    monkeypatch.setattr(episode_layout.time, "sleep", the_probe_lets_go)
+    hold = SessionHold(session)
+    assert waited == [episode_layout._PROBE_GRACE_SECONDS]
+    hold.release()
+
+
+def test_a_session_no_recorder_ever_opened_has_no_lock_to_hold_and_none_is_made(tmp_path):
+    session = _session(tmp_path)
+    assert not episode_layout.session_has_lock_file(session)
+    with pytest.raises(FileNotFoundError):
+        SessionHold(session)
+    assert list((session / ".recording").iterdir()) == []
+    # A session that is gone, or whose sidecar is no directory, has none either.
+    assert not episode_layout.session_has_lock_file(tmp_path / "out" / "gone")
+    (tmp_path / "out" / "flat").mkdir()
+    (tmp_path / "out" / "flat" / ".recording").write_text("not a directory")
+    assert not episode_layout.session_has_lock_file(tmp_path / "out" / "flat")
+
+
+@pytest.mark.parametrize("shape", ["a link out", "a second name", "a folder", "a pipe"])
+def test_a_lock_file_that_is_no_ordinary_file_is_refused_and_nothing_is_done_through_it(tmp_path, shape):
+    session = _session(tmp_path)
+    lock_file = session / ".recording" / "session.lock"
+    outside = tmp_path / "outside.txt"
+    outside.write_text("kept")
+    if shape == "a link out":
+        lock_file.symlink_to(outside)
+    elif shape == "a second name":
+        os.link(outside, lock_file)
+    elif shape == "a folder":
+        lock_file.mkdir()
+    else:
+        os.mkfifo(lock_file)
+    with pytest.raises(episode_layout.LockFileNotPlain):
+        episode_layout.session_has_lock_file(session)
+    with pytest.raises(episode_layout.LockFileNotPlain):
+        SessionHold(session)
+    assert outside.read_text() == "kept"
+
+
+def test_a_lock_file_that_cannot_be_opened_fails_as_the_system_said(tmp_path, monkeypatch):
+    session = _session(tmp_path)
+    SessionLock(session).release()
+
+    def denied(path, flags, *args, **kwargs):
+        raise PermissionError(errno.EACCES, "Permission denied", str(path))
+
+    monkeypatch.setattr(episode_layout.os, "open", denied)
+    with pytest.raises(PermissionError) as raised:
+        SessionHold(session)
+    assert not isinstance(raised.value, episode_layout.LockFileNotPlain)
 
 
 # --- a failed write is given the name of the file it was writing -------------------------------

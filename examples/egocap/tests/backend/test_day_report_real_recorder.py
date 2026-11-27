@@ -35,6 +35,7 @@ from recording_service import (
     FieldSpec,
     NumericSample,
     NumericSourceSpec,
+    OutputScan,
     QcConfig,
     RecordingService,
     RoutingConfig,
@@ -48,8 +49,8 @@ AUTH = {"X-Control-Token": TOKEN}
 ROUTED = RoutingConfig(session_studio="Kitchen")
 OPEN_IN_A_RECORDER = "this session is open in a recorder; end its batch there before correcting it"
 UNSETTLED_TAKE = (
-    "an interrupted take of this session must be recovered or discarded first: "
-    "where it is filed depends on the labels it was recorded under"
+    "an interrupted take of this session must be recovered or discarded first, under Takes waiting for a "
+    "decision: where it is filed depends on the labels it was recorded under"
 )
 
 
@@ -118,7 +119,11 @@ def _client(root: Path) -> TestClient:
     """The report's routes for a backend that has no session of its own open."""
     small = FastAPI()
     small.include_router(day_report_routes.router)
-    idle = SimpleNamespace(snapshot=lambda: SimpleNamespace(service=None, active_operation=None))
+    idle = SimpleNamespace(
+        snapshot=lambda: SimpleNamespace(service=None, active_operation=None),
+        # The coordinator's own rule for a session no recorder has open, as a reader that looks once: the lock.
+        hold_closed_session=lambda session: OutputScan(watch_seconds=0.0).held_closed(session),
+    )
     small.state.recording_context = SimpleNamespace(control_token=TOKEN, coordinator=idle)
     small.state.station_service = SimpleNamespace(label=lambda: "Bench A")
     small.state.station_uptime = UptimeLog(root.parent / "station_status")
@@ -691,8 +696,8 @@ async def test_a_route_that_cannot_be_put_back_stays_dropped_so_the_next_take_cl
 # --- a take that already has its place in the group ------------------------------------------------------------
 
 STILL_TO_BE_FILED = (
-    "an interrupted take of this session must be recovered or discarded first: "
-    "it is still to be filed in this group"
+    "an interrupted take of this session must be recovered or discarded first, under Takes waiting for a "
+    "decision: it is still to be filed in this group"
 )
 
 
@@ -741,5 +746,25 @@ async def test_the_report_names_a_take_record_it_cannot_open_and_never_its_path(
         record.chmod(0o600)
     assert report.status_code == 200
     (listed,) = report.json()["report"]["sessions"]
-    assert listed["problems"] == ["episode_0.json: cannot be opened: Permission denied"]
-    assert str(tmp_path) not in report.text
+    # In the recorder's own fixed words: nothing the system said about the file is repeated.
+    assert listed["problems"] == ["episode_0.json: the file cannot be read"]
+    assert str(tmp_path) not in report.text and "Permission denied" not in report.text
+
+
+async def test_the_report_says_in_fixed_words_that_a_sessions_records_cannot_be_listed(tmp_path):
+    root = tmp_path / "recordings"
+    session_id, session = await _recorded(root, None)
+    sidecar = session / ".recording"
+    sidecar.chmod(0o300)  # its files can be opened by name, and it cannot be listed
+    try:
+        if os.access(sidecar, os.R_OK):
+            pytest.skip("this account lists a directory whatever its mode")
+        report = _client(root).get("/api/day-report", headers=AUTH)
+    finally:
+        sidecar.chmod(0o755)
+    assert report.status_code == 200
+    (listed,) = report.json()["report"]["sessions"]
+    # One line for the session, and no take of it counted: read as an empty session, a waiting take is missed.
+    assert (listed["session_id"], listed["episodes"]) == (session_id, [])
+    assert listed["problems"] == ["the take records cannot be listed"]
+    assert str(tmp_path) not in report.text and "Permission denied" not in report.text

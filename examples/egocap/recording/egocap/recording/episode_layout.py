@@ -20,12 +20,14 @@ directory. A leftover temporary file is not a committed checkpoint.
 
 from __future__ import annotations
 
+import errno
 import fcntl
 import json
 import logging
 import os
 import re
 import shutil
+import stat
 import tempfile
 import threading
 import time
@@ -722,6 +724,79 @@ def session_lock_is_free(session_path: Path) -> bool:
         return True
     finally:
         handle.close()
+
+
+class LockFileNotPlain(OSError):
+    """A session's lock file is a link, a folder, or a file that has a second name somewhere.
+
+    A recorder writes its beat into that file, so nothing is taken through one that leads elsewhere.
+    """
+
+
+def _require_plain(found: os.stat_result) -> None:
+    """Refuse a lock file that is not a regular file with one name."""
+    if not stat.S_ISREG(found.st_mode) or found.st_nlink != 1:
+        raise LockFileNotPlain("the session's lock is not an ordinary file")
+
+
+def session_has_lock_file(session_path: Path) -> bool:
+    """Whether a recorder ever opened the session: every session one opened has a lock file.
+
+    Looked at, never followed and never created. A session directory that is gone has none.
+    :class:`LockFileNotPlain` when something else than an ordinary file is there under the name.
+    """
+    try:
+        found = os.lstat(session_path / MANIFEST_DIR / SESSION_LOCK_FILE)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    _require_plain(found)
+    return True
+
+
+class SessionHold:
+    """A closed session's lock held by a writer that is not a recorder, until explicitly released.
+
+    For a correction of a session's labels: no recorder can open the session while it is held. Unlike
+    :class:`SessionLock` it has no beat and writes nothing, so the lock file keeps what its last recorder wrote:
+    a reader that watches the beat sees no recorder where there is none, and a recorder's beat is never
+    overwritten by one that is then refused. Where the lock does not reach, the hold excludes nobody; whether a
+    recorder there has the session open is the beat's to say, before the hold is taken.
+    """
+
+    def __init__(self, session_path: Path) -> None:
+        """Take the lock without waiting.
+
+        ``BlockingIOError`` when a recorder holds the session, ``FileNotFoundError`` when it has no lock file
+        (nothing is created), :class:`LockFileNotPlain` when the file is not an ordinary one.
+        """
+        path = session_path / MANIFEST_DIR / SESSION_LOCK_FILE
+        try:
+            # For writing, since a file server grants an exclusive lock only on such a descriptor; nothing is
+            # written. A link is not followed, and a name that is no file must not make the open wait.
+            self._descriptor: int | None = os.open(path, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except OSError as exc:
+            if exc.errno in (errno.ELOOP, errno.EISDIR):
+                raise LockFileNotPlain("the session's lock is not an ordinary file") from None
+            raise
+        try:
+            # Judged on what was opened, so nothing can be put under the name between a look and the open.
+            _require_plain(os.fstat(self._descriptor))
+            try:
+                fcntl.flock(self._descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                # A probe of the lock looks like an owner for an instant; a real owner is still there after it.
+                time.sleep(_PROBE_GRACE_SECONDS)
+                fcntl.flock(self._descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BaseException:
+            os.close(self._descriptor)
+            raise
+
+    def release(self) -> None:
+        """Release the lock; safe to call twice."""
+        if self._descriptor is not None:
+            # Closing the descriptor is what gives the lock up.
+            os.close(self._descriptor)
+            self._descriptor = None
 
 
 class SessionLock:

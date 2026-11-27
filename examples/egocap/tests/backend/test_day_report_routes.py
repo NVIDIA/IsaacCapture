@@ -29,7 +29,7 @@ from egocap.recording.route import assign_output
 from egocap_web import day_report_routes
 from egocap_web.session_locks import ALIGNER, SessionLocks
 from egocap_web.station_uptime import DOWN, READY, RECORDING, UptimeLog
-from recording_service import RecordingPhase
+from recording_service import OutputScan, RecordingPhase
 
 TOKEN = "t" * 43
 AUTH = {"X-Control-Token": TOKEN}
@@ -46,6 +46,8 @@ class _Recorder:
         self.episode_id: str | None = None
         self.operation: str | None = None
         self.interrupted = False
+        # The coordinator's own rule for a session no recorder has open, as a reader that looks once: the lock.
+        self.hold_closed_session = lambda session: OutputScan(watch_seconds=0.0).held_closed(session)
 
     def snapshot(self):
         if self.session_id is None:
@@ -775,8 +777,8 @@ def test_a_correction_would_strand_a_take_still_to_be_filed_so_it_is_refused_unt
         refused = asked(client, holder)
         assert (refused.status_code, refused.json()["detail"]) == (
             400,
-            "an interrupted take of this session must be recovered or discarded first: "
-            "where it is filed depends on the labels it was recorded under",
+            "an interrupted take of this session must be recovered or discarded first, under Takes waiting for "
+            "a decision: where it is filed depends on the labels it was recorded under",
         )
     assert _tree(root) == before
     assert _file_the_waiting_take(session, group) == (group, 1)

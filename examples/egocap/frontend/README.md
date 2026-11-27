@@ -287,7 +287,8 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
     take being written while there is one. A rejected take says whether its media was removed or its data kept. A
     take's row writes out every reason the backend gave, and its warnings open from the row. An outcome the page
     does not know is listed under the backend's own word, never added to a known kind. A take record the day does
-    not count (one that cannot be read, or one of a session folder copied by hand) is a line over its session.
+    not count (one that cannot be read, or one of a session folder copied by hand) is a line over its session, and
+    so is a session whose records cannot be listed at all.
   - A session with any take routed into a group shows where each take is recorded, since a routed take is numbered by
     its slot in its group and an unfinished one by its place in the session; with more than one group the correction
     also names the group it changed.
@@ -298,6 +299,10 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
     changed (`left_changed`, carried by `CorrectionRefused` in `dayReportApi.ts`) the report is read again, so the
     table shows what the recording holds. A form that was sent is empty again, which disables its button: focus
     moves from the button to the form's first field, so it does not fall out of the dialog.
+  - A correction refused over a take that waits says so with the name of the card above (`... must be recovered or
+    discarded first, under Takes waiting for a decision: ...`). The take is resolved there and the correction sent
+    again; what was typed is kept. When the last waiting take is resolved its card leaves the dialog, and the focus
+    its button held is put on the dialog itself rather than falling to the page behind.
   - Notes come from the day report and are saved for the station they were typed for: if another station is in use by
     then the save is refused, the dialog says "The station in use changed; reload the report." and keeps the draft, and
     after *Reload* it is saved for the station the report now shows. Each opening starts from a fresh report, so while

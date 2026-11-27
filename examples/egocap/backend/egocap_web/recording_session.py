@@ -62,6 +62,7 @@ last list, and what a resolution did is always reported.
 A session some recorder has open is never listed and never acted on. Its lock says so where the lock reaches;
 everywhere else its beat does (see ``recording_service.OutputScan``): this module looks at a session twice, a
 few seconds apart, before it lists a take of it, and looks once more before it reopens the session for a command.
+A correction of a closed session's labels asks the same looks through ``hold_closed_session``.
 """
 
 from __future__ import annotations
@@ -73,6 +74,7 @@ from collections.abc import Callable, Collection, Coroutine
 from dataclasses import dataclass, replace
 from enum import Enum
 from functools import partial
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from capture_server.client import CameraImage, CaptureFrame
@@ -913,6 +915,16 @@ class RecordingSessionCoordinator:
             + tuple(PendingTake(p, False) for p in rejected)
             + tuple(PendingTake(p, False, known) for p in earlier)
         )
+
+    def hold_closed_session(self, session_path: Path) -> contextlib.AbstractContextManager[None]:
+        """Hold a session no recorder has open, for a writer that is not a recorder: a correction of its labels.
+
+        The session is judged by the same looks at its beat as a take that is listed or resolved here, and its
+        lock is held for the block (see ``OutputScan.held_closed``). ``SessionOpen`` when a recorder has it.
+        The hold writes no beat, so a take the session left behind stays listed and can be resolved right
+        after. Blocking: entered and left in a worker thread.
+        """
+        return self._output_scan.held_closed(session_path)
 
     def recordings_disk_problem(self, exc: BaseException) -> str | None:
         """What the recordings disk refused, when ``exc`` failed on a file under the recording output.

@@ -194,6 +194,12 @@ export function WrapUpDialog({ open, onClose, controlToken, backend = REAL_WRAP_
       else closeButton.current?.focus();
     };
   }, [confirmingDiscard]);
+  // A control that holds focus can leave the dialog with its row: the last waiting take, once it is resolved,
+  // takes its card with it. Focus then falls to the page behind, so it is put back on the dialog itself. Run
+  // after the effect above, which has its own place for the focus of a control the question replaced.
+  useEffect(() => {
+    if (open && document.activeElement === document.body) dialogRef.current?.focus();
+  });
 
   useEffect(() => {
     if (!open || controlToken === null) return;

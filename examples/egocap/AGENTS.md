@@ -92,6 +92,12 @@ before any file is written. An existing derived episode is refused, never replac
   labels its manifest froze. Never loosen `assign_output`'s check, and never write a manifest from a correction.
   A correction holds the recorder's own session lock for its checks and its writes, and one that really changes
   a routed group's studio or whole task drops the session's route to the group.
+- Whether a recorder has a session open, and which of its takes wait, have one definition each, the recorder's:
+  `OutputScan.held_closed` (through the coordinator's `hold_closed_session`) and `takes_left_behind`. Anything
+  that writes into a closed session asks them, and holds the session with `SessionHold`, never `SessionLock`:
+  only a recorder writes a beat.
+- A line or a refusal shown to an operator carries no path and nothing a parser, the interpreter or the system
+  said; `scan_session` is the one reader of a session's take records.
 - A correction of a session's studio or task that answers with a failure leaves the labels as they were, or
   names the ones it could not put back, and says so from what the disk holds.
 - A required device is judged on whether it delivers its data, from the capture session's own reason for its

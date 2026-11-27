@@ -656,6 +656,47 @@ async def test_a_take_refused_over_a_newer_session_file_is_not_marked_and_is_ali
     assert recorded() == before
 
 
+async def test_only_the_good_take_of_a_session_with_a_newer_file_is_tried_again_and_a_bad_one_is_never_aligned(
+    tmp_path, monkeypatch, caplog
+):
+    """The real tool on a session whose stated lag is in a layout this build does not read, holding a good
+    take, one the capture checks flagged, and one they set apart."""
+    out = tmp_path / "out"
+    session = out / "s1"
+    build_raw(session, timing=timing_under(0.02))
+    state_a_lag(session)
+    stated = json.loads((session / HEAD_EXTRINSICS).read_text())
+    (session / HEAD_EXTRINSICS).write_text(json.dumps({**stated, "schema_version": 2}))
+    write_manifest(session, make_manifest(session, session_id="s1", qc_decision="PASSED"))
+    write_manifest(session, make_manifest(session, 1, session_id="s1", qc_decision="FLAGGED_BAD"))
+    set_apart = dict(storage_phase="QUARANTINED", finalization=FINALIZATION_QUARANTINE, qc_decision="FLAGGED_BAD")
+    _write_session_manifest(out, "s1", 2, qualified=None, **set_apart)
+    copies = out / "s1_aligned"
+    caplog.set_level(logging.WARNING, logger=auto_align.logger.name)
+
+    # Every start tries the good take alone: it is the only one handed to the tool, and the only one the log
+    # speaks of. It leaves no marker, since a newer file is no refusal of the take for what it is.
+    for _ in range(2):
+        caplog.clear()
+        assert await _one_start(out, lambda: len(caplog.records) > 0) == ["s1/episode_0"]
+        assert [record.getMessage().split(":")[0] for record in caplog.records] == [
+            "s1 episode 0 was not time-aligned"
+        ]
+        assert not copies.exists()
+
+    # With the software updated the good take is aligned. The takes the checks marked bad are not, and they are
+    # not marked as refused either: they were never the tool's to refuse.
+    newer = tmp_path / "newer_build"
+    newer.mkdir()
+    (newer / "sitecustomize.py").write_text(UPDATED_BUILD)
+    monkeypatch.setenv("PYTHONPATH", f"{newer}{os.pathsep}{os.environ.get('PYTHONPATH', '')}")
+    assert await _one_start(out, (copies / "episode_0").is_dir) == ["s1/episode_0"]
+    assert sorted(entry.name for entry in copies.iterdir() if entry.name.startswith((".", "episode_"))) == [
+        "episode_0"
+    ]
+    assert AutoAligner(out, INDEX).scan() == []
+
+
 async def test_an_unreadable_manifest_leaves_no_marker_and_a_later_scan_queues_the_episode_again(tmp_path):
     session = tmp_path / "out" / "s1"
     build_raw(session)

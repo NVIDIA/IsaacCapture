@@ -50,7 +50,7 @@ describe("the day report", () => {
   });
 
   it("surfaces the backend's reason for a refused studio correction, and rejects a reply of the wrong shape", async () => {
-    const waiting = "an interrupted take of this session must be recovered or discarded first: where it is filed depends on the labels it was recorded under";
+    const waiting = "an interrupted take of this session must be recovered or discarded first, under Takes waiting for a decision: where it is filed depends on the labels it was recorded under";
     stubFetch(400, { detail: waiting });
     await expect(correctStudio("tok", { session: "s", studio: "Pantry" })).rejects.toThrow(new CorrectionRefused(waiting, []));
     for (const body of [{ updated: [] }, { studio: "Pantry", updated: "episode_0" }, {}]) {

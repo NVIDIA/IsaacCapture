@@ -188,15 +188,19 @@ def test_manifest_round_trip_atomic_and_unsupported_version_reported(tmp_path: P
 @pytest.mark.parametrize("content", ["[]", "null", "7", '"text"', "{", ""])
 def test_a_take_record_that_is_no_object_is_listed_as_unreadable_not_raised(tmp_path: Path, content: str) -> None:
     """A record that is JSON and no object, or no JSON at all, must not fail the scan with an error of its own."""
+    tmp_path = tmp_path / _manifest(1).session_id  # a record is read only in the directory of its own session
+    tmp_path.mkdir()
     write_manifest(tmp_path, _manifest(1))
     manifest_path(tmp_path, 9).write_text(content)
     found, problems = scan_manifests(tmp_path)
     assert [m.episode_index for m in found] == [1]
-    assert len(problems) == 1 and problems[0].startswith("episode_9.json: ")
+    assert problems == ["episode_9.json: not a take record"]
 
 
 def test_a_take_record_or_a_sidecar_that_cannot_be_read_is_a_problem_and_never_no_take(tmp_path: Path) -> None:
     """A sidecar that cannot be listed says nothing of the takes in it; read as empty, a waiting take is missed."""
+    tmp_path = tmp_path / _manifest(1).session_id  # a record is read only in the directory of its own session
+    tmp_path.mkdir()
     write_manifest(tmp_path, _manifest(1))
     write_manifest(tmp_path, _manifest(2))
     sidecar = tmp_path / ".recording"
@@ -207,11 +211,12 @@ def test_a_take_record_or_a_sidecar_that_cannot_be_read_is_a_problem_and_never_n
             pytest.skip("this account reads a file whatever its mode")
         found, problems = scan_manifests(tmp_path)
         assert [m.episode_index for m in found] == [1]
-        # Said by the record's name alone: the report shows these lines, and a path is not an operator's to read.
-        assert problems == ["episode_2.json: cannot be opened: Permission denied"]
+        # Said by the record's name alone and in fixed words: the report shows these lines, and neither a path
+        # nor what the system said is an operator's to read.
+        assert problems == ["episode_2.json: the file cannot be read"]
         sidecar.chmod(0)
         found, problems = scan_manifests(tmp_path)
-        assert found == [] and problems == [".recording: cannot be listed: Permission denied"]
+        assert found == [] and problems == ["the take records cannot be listed"]
     finally:
         sidecar.chmod(0o755)
         record.chmod(0o644)
