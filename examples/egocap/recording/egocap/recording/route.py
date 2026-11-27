@@ -12,6 +12,10 @@ group directory carries its own ``zarr.json`` with the native dataset-level attr
 per-episode lengths, and the bad-episode record), which are always recomputed from the finalized episodes
 themselves, never incremented, so a retry or a crash cannot double count.
 
+A take the capture checks marked bad, on a station that quarantines, is published to the session's quarantine
+folder ``<output_root>/_quarantine/<session>/`` instead. That folder is claimed and stamped like a group and
+carries the same totals, in which every one of its episodes is listed as discarded with its reasons.
+
 The session's routes live in ``<session>/.recording/routes.json`` next to the manifests. A take's own destination
 is the ``assignment`` frozen in its manifest, which is what a recovery uses; ``routes.json`` only records which
 group the session has claimed for each (studio, task, day). Everything stays under the output root, on one
@@ -23,9 +27,11 @@ Pure helpers over the filesystem: nothing here imports capture, acquisition or d
 from __future__ import annotations
 
 import datetime
+import errno
 import json
 import os
 import re
+import shutil
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,11 +39,29 @@ from pathlib import Path
 from egocap.studio.studio_lookup import _normalize_desc, lookup_studio
 from egocap.studio.studio_path_names import canonicalize_studio_dir_name, sanitize_studio_dir_name
 
-from .episode_layout import MANIFEST_DIR, ROUTE_ATTR, fsync_dir, route_id, write_json_atomic
+from .episode_layout import (
+    MANIFEST_DIR,
+    QUARANTINE_DIR,
+    ROUTE_ATTR,
+    fsync_dir,
+    quarantine_group,
+    route_id,
+    write_json_atomic,
+)
 
-__all__ = ["RoutingConfig", "assign_output", "refresh_group_totals", "resolve_studio"]
+__all__ = [
+    "RoutingConfig",
+    "assign_output",
+    "claim_quarantine_group",
+    "discard_quarantine_claim",
+    "refresh_group_totals",
+    "resolve_studio",
+]
 
 ROUTES_FILE = "routes.json"
+#: Where a session builds its quarantine folder before renaming it into place: inside its own sidecar directory,
+#: which only the holder of the session's lock writes to.
+QUARANTINE_CLAIM = "quarantine_claim"
 _FINAL_EPISODE = re.compile(r"^episode_(\d+)$")
 
 
@@ -211,6 +235,67 @@ def assign_output(
             f"not {task!r} in {studio!r}"
         )
     return group, _next_output_index(output_root / group, (index for g, index in reserved if g == group))
+
+
+def claim_quarantine_group(session_path: Path, session_id: str) -> Path:
+    """Create the session's quarantine folder once, already stamped as this session's own, and return it.
+
+    The folder is built with its stamp inside the session's sidecar directory and renamed into place, so it
+    never exists without the stamp: whatever interrupts the claim leaves either no folder or the finished one,
+    and the claim can simply be repeated. Repeating it after it succeeded changes nothing. An empty folder with
+    no stamp is replaced by the stamped one; a folder that holds anything without this session's stamp is
+    refused, never adopted.
+    """
+    output_root = session_path.parent
+    root_dir, group = output_root / QUARANTINE_DIR, quarantine_group(session_id)
+    group_dir = output_root / group
+    # Validated before the first filesystem mutation, like a routed group.
+    _refuse_symlink(root_dir, group_dir)
+    root_dir.mkdir(exist_ok=True)
+    fsync_dir(output_root)  # the quarantine root's own entry
+    stamp_file = group_dir / "zarr.json"
+    attributes = {
+        ROUTE_ATTR: route_id(session_id, group),
+        "quarantine": True,
+        "discarded_episode_indices": [],
+        "discarded_reasons": {},
+    }
+    if not stamp_file.exists():
+        staging = session_path / MANIFEST_DIR / QUARANTINE_CLAIM
+        # Whatever is here is a claim that was interrupted: only this session's lock holder ever builds one.
+        shutil.rmtree(staging, ignore_errors=True)
+        os.mkdir(staging)
+        stamp = {"attributes": attributes, "zarr_format": 3, "node_type": "group"}
+        write_json_atomic(staging / "zarr.json", stamp)
+        try:
+            # One atomic step. It replaces an empty directory and fails on one that holds anything.
+            os.rename(staging, group_dir)
+        except OSError as exc:
+            shutil.rmtree(staging, ignore_errors=True)
+            if exc.errno in (errno.ENOTEMPTY, errno.EEXIST):
+                raise PermissionError(
+                    f"{group_dir} exists but is not the quarantine folder of session {session_id!r}"
+                ) from exc
+            raise
+        # The new entry must outlive a crash before a take is renamed into it.
+        fsync_dir(root_dir)
+    if _load_json(stamp_file).get("attributes", {}).get(ROUTE_ATTR) != route_id(session_id, group):
+        raise PermissionError(f"{group_dir} exists but is not the quarantine folder of session {session_id!r}")
+    return group_dir
+
+
+def discard_quarantine_claim(session_path: Path) -> None:
+    """Remove what an interrupted claim of the session's quarantine folder left in its sidecar, if anything.
+
+    A claim that is repeated clears it itself. This is for a take that is discarded instead of recovered: the
+    claim is then never repeated, and the half-built folder would stay in the sidecar for good. Only a directory
+    of that name is removed: a link or a file put there by hand is left alone, and so is whatever a link names.
+    """
+    staging = session_path / MANIFEST_DIR / QUARANTINE_CLAIM
+    # A claim only ever builds a plain directory, so anything else under the name is not a claim's leftover.
+    if staging.is_dir() and not staging.is_symlink():
+        shutil.rmtree(staging, ignore_errors=True)
+        fsync_dir(staging.parent)
 
 
 def refresh_group_totals(group_dir: Path) -> dict:

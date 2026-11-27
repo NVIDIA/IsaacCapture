@@ -14,6 +14,11 @@ carries ``discarded_episode_indices`` (indices that were discarded). Each
 episode's ``zarr.json`` carries ``episode_duration`` (seconds) and
 ``task_description`` (the instruction string used for that episode).
 
+A folder stamped ``quarantine: true`` holds only takes the capture checks
+marked bad, and each of them says ``quarantined: true`` itself. Every such
+take is counted as excluded whatever the folder's list of discarded indices
+says: that list is rewritten after a take arrives, so it can lag behind.
+
 Library functions only — called by the backend's EOD Report handler. No CLI
 entry point; nothing in the web backend needs a command-line wrapper.
 """
@@ -46,6 +51,16 @@ def _read_zarr_json(path: Path) -> dict:
     except (OSError, json.JSONDecodeError):
         return {}
     return payload.get("attributes") or {}
+
+
+def _is_excluded(ep_idx: int, ep_attrs: dict, session_attrs: dict) -> bool:
+    """Whether an episode is counted as excluded rather than valid.
+
+    The session folder lists it as discarded, or it is a quarantined take: one that says so itself, or any
+    episode of a folder stamped as quarantine.
+    """
+    listed = ep_idx in set(session_attrs.get("discarded_episode_indices") or [])
+    return listed or session_attrs.get("quarantine") is True or ep_attrs.get("quarantined") is True
 
 
 def _episode_index(episode_dir: Path) -> int | None:
@@ -170,7 +185,6 @@ def compute_station_data_breakdown(
                 continue
 
             session_attrs = _read_zarr_json(session_dir / "zarr.json")
-            discarded = set(session_attrs.get("discarded_episode_indices") or [])
 
             for episode_dir in sorted(session_dir.iterdir()):
                 if not episode_dir.is_dir():
@@ -186,7 +200,7 @@ def compute_station_data_breakdown(
                     continue
                 duration = float(ep_attrs.get("episode_duration") or 0.0)
                 breakdown["total_seconds"] += duration
-                if ep_idx in discarded:
+                if _is_excluded(ep_idx, ep_attrs, session_attrs):
                     breakdown["excluded_seconds"] += duration
                 else:
                     breakdown["valid_seconds"] += duration
@@ -230,7 +244,6 @@ def count_trajectories(
                 continue
 
             session_attrs = _read_zarr_json(session_dir / "zarr.json")
-            discarded = set(session_attrs.get("discarded_episode_indices") or [])
 
             # Only accumulate once we see an episode actually recorded
             # on date_str; a session's timestamp folder name prefixing
@@ -263,7 +276,7 @@ def count_trajectories(
                 if track_language and description:
                     stats["descriptions"].add(description)
 
-                if ep_idx in discarded:
+                if _is_excluded(ep_idx, ep_attrs, session_attrs):
                     stats["excluded"] += 1
                     stats["excluded_seconds"] += duration
                 else:

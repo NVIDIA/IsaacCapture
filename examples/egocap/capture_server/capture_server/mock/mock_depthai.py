@@ -66,7 +66,14 @@ __all__ = [
 # belongs to the created mock API/session instance, never a process-
 # global mutable fault registry. Each Pipeline owns its own
 # active set, settable at construction and live via set_faults().
-KNOWN_FAULTS = frozenset({"camera_required_failure", "camera_optional_failure"})
+KNOWN_FAULTS = frozenset({"camera_required_failure", "camera_optional_failure", "camera_stall"})
+
+# "camera_stall": the camera delivers for _STALL_DELIVER_S, then withholds every frame for _STALL_WITHHOLD_S, and
+# repeats. Each stall stays under the two seconds after which the backend calls a camera stale and interrupts the
+# take, so the take ends normally and its recorded rate is what shows the stalls: well under half the declared
+# rate over any take that spans one.
+_STALL_DELIVER_S = 1.0
+_STALL_WITHHOLD_S = 1.5
 
 
 class CameraBoardSocket(str, Enum):
@@ -324,6 +331,8 @@ class Pipeline:
         self._resolution = _Resolution(1280, 720)
         self._queue: MessageQueue | None = None
         self._frame_num = 0
+        # When the "camera_stall" cycle began: the first frame asked for while the fault is active.
+        self._stall_started: float | None = None
 
     def set_faults(self, names: set[str] | frozenset[str] | None) -> None:
         """Replace this pipeline's active fault set (``None``/empty means
@@ -393,6 +402,19 @@ class Pipeline:
     def wait(self) -> None:
         return None
 
+    def _stalled(self) -> bool:
+        """Whether the "camera_stall" fault withholds the frame due now; False while the fault is off.
+
+        The cycle starts with a delivering stretch, so a take that begins with the fault still gets frames first.
+        """
+        if "camera_stall" not in self._faults:
+            self._stall_started = None
+            return False
+        now = self._clock.monotonic()
+        if self._stall_started is None:
+            self._stall_started = now
+        return (now - self._stall_started) % (_STALL_DELIVER_S + _STALL_WITHHOLD_S) >= _STALL_DELIVER_S
+
     def _produce_frame_payload(self) -> EncodedFrame | None:
         """This queue's own private frame source -- called by
         :class:`MessageQueue` itself, on its own pacing, never by the
@@ -404,6 +426,8 @@ class Pipeline:
             raise RuntimeError(
                 f"mock camera_optional_failure fault: no frame this poll ({self._requested_device_id})"
             )
+        if self._stalled():
+            return None
         self._frame_num += 1
         data = _jpeg_bytes(
             width=self._resolution.width,

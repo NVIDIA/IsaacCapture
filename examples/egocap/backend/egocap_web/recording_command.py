@@ -34,24 +34,162 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from recording_service import ConfigurationError, Disposition, EpisodeResult, RecordingPhase, StateError
+from recording_service import ConfigurationError, EpisodeResult, RecordingPhase, StateError
 
+from .livekit_recording import own_start_refusal
 from .recording_session import (
+    MISPLACED_TAKE,
+    RECORDING_IN_THE_WAY,
+    REJECTED_TAKE_NOT_RECOVERABLE,
+    SESSION_OPEN_ELSEWHERE,
     CoordinatorBusyError,
     CoordinatorSnapshot,
+    PendingTake,
     RecordingSessionCoordinator,
     SessionStatus,
 )
+from .take_outcome import (
+    FLAGGED,
+    KEPT,
+    NEEDS_SAME_SETUP,
+    QUARANTINED,
+    REJECTED,
+    REJECTED_DATA_KEPT,
+    SETUP_NOT_KNOWN_YET,
+    STORAGE_SENTENCES,
+    describe_pending,
+    describe_result,
+)
 
-#: recording_service.Disposition values the existing frontend wire
-#: contract can actually represent as a last_result.disposition (see
-#: useCaptureSession.ts's DISPOSITIONS set, unchanged -- any backend/
-#: protocol change to extend it is explicitly out of scope here and needs
-#: separate approval). RECOVERY_REQUIRED is a real, valid disposition now
-#: that interrupt_episode exists, but is NOT one of these -- see
-#: RecordingContext._apply_result for how that case is handled without
-#: ever serializing an unsupported value.
-_WIRE_COMPATIBLE_DISPOSITIONS = frozenset({Disposition.KEPT, Disposition.REJECTED, Disposition.DISCARDED})
+#: Which of the batch's counts a take's outcome adds to; an outcome not listed (discarded, interrupted) adds to
+#: none. "Saved" is good takes only: one the checks marked bad is counted as flagged or quarantined instead.
+_COUNT_OF_OUTCOME = {
+    KEPT: "saved_count",
+    FLAGGED: "flagged_count",
+    QUARANTINED: "quarantined_count",
+    REJECTED: "rejected_count",
+    REJECTED_DATA_KEPT: "rejected_count",
+}
+
+#: What a quarantine folder that cannot take a take needs, said wherever the recorder refuses because of it.
+_QUARANTINE_FOLDER = {
+    "quarantine location is a link": "is a link",
+    "quarantine location is not a directory": "is a file, not a folder",
+    "quarantine location is on another file system": "is on another disk than the recordings",
+}
+_QUARANTINE_FIX = "Make it a plain folder on the recordings disk."
+
+#: Why a pending take could not be resolved, by what the recording service said. The service's own text names
+#: directories and ids, so it stays in the log and the operator gets the sentence for its kind. A take that is
+#: complete is never said to need discarding: the sentence says what it needs instead.
+_PENDING_REFUSALS = (
+    (
+        "still marked WRITING",
+        "This take was cut off while it was being written and cannot be recovered; discard it.",
+    ),
+    ("different configuration", NEEDS_SAME_SETUP),
+    (
+        "a discard of episode",
+        "A discard of this take was started, so its data may be incomplete; discard it again to finish.",
+    ),
+    ("rejected by the integrity check", REJECTED_TAKE_NOT_RECOVERABLE),
+    ("owned by another recorder", SESSION_OPEN_ELSEWHERE),
+    ("is still running", "Work on this take is still running; try again in a moment."),
+    ("no pending episode", "That take is no longer pending."),
+    *(
+        (
+            marker,
+            f"This take cannot be set aside: the quarantine folder in the recording output {problem}. "
+            f"{_QUARANTINE_FIX} The take was left as it is; it can also be discarded.",
+        )
+        for marker, problem in _QUARANTINE_FOLDER.items()
+    ),
+)
+#: A session that cannot be reopened: its frozen source declarations or required calibration files differ now.
+_CANNOT_REOPEN = (
+    "This take's session cannot be reopened under the current settings: its source declarations or calibration "
+    "files have changed. The take was left on disk."
+)
+_CANNOT_RESOLVE = "The take could not be resolved; see the backend log."
+_NOT_PENDING = "That take is no longer pending."
+
+#: A take that waits blocks the next one; said for every way the recorder reports it.
+_TAKE_WAITING = (
+    "A take is waiting to be recovered or discarded. Resolve it, or start a new batch, before recording."
+)
+_STILL_WRITING = "The take is still being written; try again in a moment."
+#: The sentence for each refusal of a recording command, by a part of what the coordinator or the recording
+#: service said. Their own texts are written for the log: they name recorder states, ids and directories, and
+#: several end in whatever a lower layer raised. None of that is passed on.
+_COMMAND_REFUSALS = (
+    ("recording session is closing", "The recorder is shutting down; no recording command is accepted."),
+    ("service is closing or closed", "The recorder is shutting down; no recording command is accepted."),
+    ("already in progress", "Another recording command is still running; try again in a moment."),
+    ("already has a", "Another recording command is still running; try again in a moment."),
+    ("recording session failed", "The recording session failed; use New batch before recording again."),
+    ("a recording session (", "The recording session did not close; use New batch before recording again."),
+    ("did not fully release", "The previous session did not close; restart the backend before recording again."),
+    ("has not yet settled", _STILL_WRITING),
+    ("did not settle", _STILL_WRITING),
+    ("start was superseded", "Capture stopped being ready while the take was starting; try again."),
+    ("no matching active episode", "That take is not the one being recorded."),
+    ("no active episode", "That take is not the one being recorded."),
+    (RECORDING_IN_THE_WAY, "Finish or discard the take being recorded first."),
+    ("an episode is active", "Stop or discard the take being recorded first."),
+    ("while RECOVERY_REQUIRED", _TAKE_WAITING),
+    ("needs recovery", _TAKE_WAITING),
+    ("unresolved pending episodes", _TAKE_WAITING),
+    (
+        "unreadable episode manifests",
+        "This session holds a take record that cannot be read; start a new batch to record.",
+    ),
+    ("cannot start an episode while", "A take is still being started, recorded or finished."),
+    ("cannot stop while", "That take is not being recorded any more."),
+    ("cannot discard while", "That take is not being recorded any more."),
+    ("no open recording session", "No recording session is open."),
+    ("no open session", "No recording session is open."),
+    ("no frozen source declarations", "This session cannot record; start a new batch."),
+    ("owned by another recorder", "That session is open in another recorder."),
+    ("calibration asset", "A calibration file this station requires is missing or changed; see the backend log."),
+    ("quality-check configuration is invalid", "The quality-check configuration is invalid; see the backend log."),
+    *(
+        (
+            marker,
+            f"The quarantine folder in the recording output {problem}, so a take marked bad could not be set "
+            f"aside. {_QUARANTINE_FIX}",
+        )
+        for marker, problem in _QUARANTINE_FOLDER.items()
+    ),
+)
+_REFUSED = "The recorder refused the command; see the backend log."
+_CONFIGURATION_REFUSED = "The recording configuration is not valid; see the backend log."
+_COMMAND_FAILED = "The recording command failed; see the backend log."
+#: How the coordinator begins its refusal of a start whose LiveKit video is not flowing; the reason follows.
+_LIVEKIT_NOT_READY = "LiveKit video is not ready"
+
+
+def _public_refusal(exc: Exception) -> str:
+    """The sentence an operator reads for a refused recording command; what was raised stays in the log."""
+    text = str(exc)
+    if text.startswith(_LIVEKIT_NOT_READY):
+        # The reason is passed on when the LiveKit recording code wrote it, and only as far as it wrote it:
+        # what a room connection raised is not for the page.
+        reason = own_start_refusal(text.removeprefix(_LIVEKIT_NOT_READY).removeprefix(": "))
+        return f"{_LIVEKIT_NOT_READY}: {reason}." if reason else f"{_LIVEKIT_NOT_READY}; see the backend log."
+    known = next((sentence for marker, sentence in _COMMAND_REFUSALS if marker in text), None)
+    if known is not None:
+        return known
+    return _CONFIGURATION_REFUSED if isinstance(exc, ConfigurationError) else _REFUSED
+
+
+def _public_failure(disk_problem: str | None, otherwise: str) -> str:
+    """The sentence for a command that failed with something unexpected.
+
+    A recordings disk that is full, over quota, read-only or not writable is said in words: it is the one
+    failure an operator can act on. ``disk_problem`` is the recorder's word for it, which it gives only for a
+    failure on a file under the recording output. Anything else gets ``otherwise``.
+    """
+    return STORAGE_SENTENCES.get(disk_problem or "", otherwise)
 
 
 _logger = logging.getLogger(__name__)
@@ -153,6 +291,10 @@ _PAYLOAD_VALIDATORS: dict[str, Any] = {
     "stop_episode": _validate_episode_target,
     "discard_episode": _validate_episode_target,
     "new_batch": _validate_batch_target,
+    # A pending take is named by its episode id, which holds its session: one of the open session and one of
+    # an earlier session are resolved by the same two commands.
+    "recover_pending": _validate_episode_target,
+    "discard_pending": _validate_episode_target,
 }
 
 
@@ -248,7 +390,14 @@ class RecordingContext:
     #: Keyword-only, so the fields after it keep their places for a caller that passes them by position.
     settle_tools: Callable[[], None] | None = field(default=None, repr=False, kw_only=True)
     batch_id: str = field(default_factory=_new_batch_id)
+    #: The batch's takes by outcome. ``saved_count`` is good takes only; a take the checks marked bad adds to
+    #: ``flagged_count`` or ``quarantined_count``, a rejected one (media removed or data kept) to
+    #: ``rejected_count``. A take of an earlier session resolved from the page adds to none: it was not
+    #: recorded in this batch.
     saved_count: int = 0
+    flagged_count: int = 0
+    quarantined_count: int = 0
+    rejected_count: int = 0
     last_result: dict[str, Any] | None = None
     #: Monotonic clock basis (time.monotonic()) the current episode started
     #: at, or None when idle -- process-local, never serialized directly;
@@ -271,9 +420,9 @@ class RecordingContext:
     #: _observe() runs (each viewer's sender loop calls refresh() on every
     #: iteration; see preview_routes.py).
     revision: int = field(default=0, repr=False)
-    #: The last (status, phase, active_operation, ready, reason) tuple
-    #: snapshot() observed -- compared on every call so a real change with
-    #: no dedicated callback still advances ``revision``. None before the
+    #: The last (status, phase, active_operation, ready, reason, pending
+    #: takes) tuple snapshot() observed -- compared on every call so a real
+    #: change with no dedicated callback still advances ``revision``. None before the
     #: first snapshot() call, so that call always counts as a real first
     #: observation (not implicitly "no change").
     _last_decision_state: tuple[Any, ...] | None = field(default=None, repr=False)
@@ -296,39 +445,22 @@ class RecordingContext:
         self.revision += 1
 
     def _on_episode_result(self, result: EpisodeResult) -> None:
+        """Publish what became of a take: one just stopped, discarded or interrupted, or a pending one resolved.
+
+        An interrupted take is published too, with the reason it waits, so the page can offer to recover or
+        discard it instead of showing the previous take's outcome in its place.
+        """
         self._episode_started_monotonic = None
-        if result.disposition not in _WIRE_COMPATIBLE_DISPOSITIONS:
-            # The interrupted take has no wire form (see below); keep the
-            # previous take's outcome from standing in for it.
-            self.last_result = None
-        if result.disposition in _WIRE_COMPATIBLE_DISPOSITIONS:
-            self.last_result = {
-                "episode_id": result.episode_id,
-                "disposition": result.disposition.value,
-                "issues": list(result.issues),
-                "duration_ms": int(result.duration_seconds * 1000),
-            }
-            if result.disposition is Disposition.KEPT:
-                self.saved_count += 1
-        # else: RECOVERY_REQUIRED (from interrupt_episode -- a real
-        # pipeline failure, whether operator-stopped or automatically
-        # interrupted mid-recording) is NOT serialized into last_result,
-        # since the existing frontend wire contract's EpisodeDisposition
-        # parser only accepts KEPT/REJECTED/DISCARDED and would reject the
-        # WHOLE snapshot as malformed on an unrecognized value. The real
-        # recovery state is still visible through episode_phase
-        # (RECOVERY_REQUIRED is an already-supported phase value), but the
-        # specific failure reason text has no existing place to go in the
-        # current wire contract -- a real, acknowledged protocol gap, not
-        # silently patched around here; extending the frontend's
-        # EpisodeDisposition/DISPOSITIONS set (or adding a dedicated
-        # surfaced-issue field) is a deliberate follow-up decision, not
-        # made unilaterally in this backend-only change.
+        self.last_result = describe_result(result)
+        counted = _COUNT_OF_OUTCOME.get(self.last_result["outcome"])
+        # A take of an earlier session, resolved from the page, was not recorded in this batch.
+        if counted is not None and result.session_id == self.coordinator.open_session_id():
+            setattr(self, counted, getattr(self, counted) + 1)
         self.revision += 1
 
     def _on_batch_rotated(self) -> None:
         self.batch_id = _new_batch_id()
-        self.saved_count = 0
+        self.saved_count = self.flagged_count = self.quarantined_count = self.rejected_count = 0
         self.last_result = None
         self._episode_started_monotonic = None
         self.revision += 1
@@ -343,7 +475,27 @@ class RecordingContext:
         docstring)."""
         service_snapshot = coordinator_snapshot.service
         phase_value = service_snapshot.phase.value if service_snapshot is not None else "IDLE"
-        return (coordinator_snapshot.status, phase_value, coordinator_snapshot.active_operation, ready, reason)
+        # The pending takes change with no callback either: a read of earlier sessions' manifests finds one, or
+        # finds that one can be recovered now that the cameras are accepted.
+        pending = tuple(
+            (
+                take.episode.episode_id,
+                take.episode.storage_phase,
+                take.episode.recoverable,
+                take.episode.discard_requested,
+                take.current,
+                take.cameras_known,
+            )
+            for take in self.coordinator.pending_takes()
+        )
+        return (
+            coordinator_snapshot.status,
+            phase_value,
+            coordinator_snapshot.active_operation,
+            ready,
+            reason,
+            pending,
+        )
 
     def _settle_tools(self) -> None:
         """Lets another tool put back what it holds over the recorder (see ``settle_tools``), when one does."""
@@ -378,7 +530,7 @@ class RecordingContext:
     def snapshot(self) -> dict[str, Any]:
         """The current recording facts, in the wire shape the frontend's RecordingSnapshot parser expects."""
         coordinator_snapshot, decision_state = self._observe()
-        status, phase_value, active_operation, ready, reason = decision_state
+        status, phase_value, active_operation, ready, reason, _pending = decision_state
         service_snapshot = coordinator_snapshot.service
         current_episode_id = None
         if service_snapshot is not None and service_snapshot.episode is not None:
@@ -401,7 +553,17 @@ class RecordingContext:
             # explicit "Set operator" action; this never means auto-commit.
             "auto_fill_operator_name": self.auto_fill_operator_name,
             "saved_count": self.saved_count,
+            "flagged_count": self.flagged_count,
+            "quarantined_count": self.quarantined_count,
+            "rejected_count": self.rejected_count,
             "last_result": self.last_result,
+            # Every take that waits for the operator: the open session's unresolved one (it blocks Record), takes
+            # rejected for integrity whose data is still on disk, and what earlier sessions left behind. The same
+            # two commands act on all of them; each row says which of the two it takes.
+            "pending_takes": [
+                describe_pending(take.episode, current=take.current, cameras_known=take.cameras_known)
+                for take in self.coordinator.pending_takes()
+            ],
             # Real command-admission readiness: the same phase==IDLE/no-
             # active-operation/not-closing conditions start_episode itself
             # enforces, PLUS the real injected readiness_check result (so
@@ -452,9 +614,9 @@ class RecordingContext:
         exception.
 
         Checked first, before any other validation: a missing or wrong
-        ``control_token`` is rejected before admission, for every one of
-        the five actions reaching this point (no per-action allowlist to
-        keep in sync -- every admitted command already mutates).
+        ``control_token`` is rejected before admission, for every action
+        reaching this point (no per-action allowlist to keep in sync --
+        every admitted command already mutates).
 
         This method itself does NOT update any projection state (no
         ``last_result``/``saved_count``/``batch_id``/elapsed-basis writes
@@ -510,6 +672,10 @@ class RecordingContext:
                 blocked = self.setup_block()
                 if blocked is not None:
                     return "rejected", blocked
+                # The readiness reason is the backend's own sentence, the one the snapshot already publishes.
+                ready, reason = self.coordinator.readiness()
+                if not ready:
+                    return "rejected", reason or "required sources are not ready"
                 await self.coordinator.start_episode(operator)
                 return "ok", None
             if command.action == "stop_episode":
@@ -526,14 +692,56 @@ class RecordingContext:
                 # the coordinator itself).
                 await self.coordinator.new_batch()
                 return "ok", None
+            if command.action in ("recover_pending", "discard_pending"):
+                return await self._resolve_pending(command)
         except (CoordinatorBusyError, StateError, ConfigurationError) as exc:
-            return "rejected", str(exc)
+            _logger.warning("recording command %s was refused: %s", command.action, exc)
+            return "rejected", _public_refusal(exc)
         except Exception as exc:  # noqa: BLE001 -- e.g. a full disk or an unwritable output directory
             # Anything else must still reach the viewer as a reply; letting it escape would end the receiver
-            # and close the socket with no answer.
+            # and close the socket with no answer. What was raised can name a directory, so it stays in the log.
             _logger.exception("recording command %s failed", command.action)
-            return "rejected", f"recording failed: {exc}"
+            return "rejected", _public_failure(self.coordinator.recordings_disk_problem(exc), _COMMAND_FAILED)
         raise AssertionError(f"unhandled recording action: {command.action}")
+
+    async def _resolve_pending(self, command: RecordingCommand) -> tuple[str, str | None]:
+        """Recover or discard one pending take, and answer with a deliberate reason when it is refused.
+
+        "ok" means the recording service ran the step; what became of the take is in ``last_result``, which can
+        again be an interrupted take when the step failed part-way.
+        """
+        episode_id = command.payload["episode_id"]
+        listed: PendingTake | None = next(
+            (take for take in self.coordinator.pending_takes() if take.episode.episode_id == episode_id), None
+        )
+        if listed is None:
+            return "rejected", _NOT_PENDING
+        resolve = (
+            self.coordinator.recover_episode
+            if command.action == "recover_pending"
+            else self.coordinator.discard_pending
+        )
+        try:
+            await resolve(episode_id)
+        except CoordinatorBusyError as exc:
+            _logger.warning("%s of %s was refused: %s", command.action, episode_id, exc)
+            # Two of the coordinator's refusals are sentences about this take; the rest are worded like any
+            # other refused command.
+            own = str(exc) in (MISPLACED_TAKE, REJECTED_TAKE_NOT_RECOVERABLE, SESSION_OPEN_ELSEWHERE)
+            return "rejected", str(exc) if own else _public_refusal(exc)
+        except (StateError, ConfigurationError) as exc:
+            _logger.warning("%s of %s was refused: %s", command.action, episode_id, exc)
+            if isinstance(exc, ConfigurationError):
+                return "rejected", _CANNOT_REOPEN
+            if "different configuration" in str(exc) and not listed.cameras_known:
+                # With no camera accepted there is nothing to compare the take's setup with.
+                return "rejected", SETUP_NOT_KNOWN_YET
+            known = next((reason for marker, reason in _PENDING_REFUSALS if marker in str(exc)), None)
+            return "rejected", known or _CANNOT_RESOLVE
+        except Exception as exc:  # noqa: BLE001 -- e.g. a full disk; the reply must still reach the viewer
+            _logger.exception("%s of %s failed", command.action, episode_id)
+            return "rejected", _public_failure(self.coordinator.recordings_disk_problem(exc), _CANNOT_RESOLVE)
+        return "ok", None
 
 
 async def handle_recording_command(command: RecordingCommand, context: RecordingContext) -> dict[str, Any]:

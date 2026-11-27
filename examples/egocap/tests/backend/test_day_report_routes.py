@@ -104,6 +104,80 @@ def _session(
     return session
 
 
+def _capture(*results):
+    """A stored capture report: (name, outcome, issue, measurements) per check."""
+    failed = [issue for _name, outcome, issue, _measured in results if outcome != "PASSED"]
+    return {
+        "outcome": "FAILED" if failed else "PASSED",
+        "issues": failed,
+        "warnings": [],
+        "check_results": [
+            {"name": name, "outcome": outcome, "issues": [issue], "measurements": measured}
+            for name, outcome, issue, measured in results
+        ],
+    }
+
+
+def test_each_take_of_the_day_carries_the_reason_as_the_operator_reads_it(tmp_path):
+    passed = {"outcome": "PASSED", "issues": [], "warnings": [], "check_results": []}
+    frozen = (
+        "sustained_freeze:manus_glove/left_hand_pose",
+        "FAILED",
+        "manus_glove/left_hand_pose: no motion for 1.80s (limit 1.0s, eps 1e-06)",
+        {"longest_still_s": 1.8, "limit_s": 1.0},
+    )
+    slow = (
+        "camera_min_fps:head_human_camera",
+        "FAILED",
+        "head_human_camera: 15.50 fps average is below 0.86 x 30.0 = 25.80",
+        {"fps": 15.5, "minimum_fps": 25.8, "expected_fps": 30.0},
+    )
+    _session(
+        tmp_path,
+        takes=(
+            _manifest(
+                0,
+                "QUARANTINED",
+                quality=passed,
+                capture_quality=_capture(frozen),
+                qc_decision="FLAGGED_BAD",
+                finalization="QUARANTINE",
+            ),
+            _manifest(
+                1,
+                "REJECTED",
+                quality=passed,
+                capture_quality=_capture(slow),
+                qc_decision="REJECTED_CAMERA",
+                finalization="REMOVE",
+            ),
+            _manifest(2, "WRITING", issues=[f"write failed: [Errno 28] No space left on device: '{tmp_path}/x'"]),
+        ),
+    )
+    client, _recorder = _client(tmp_path)
+    body = client.get("/api/day-report", headers=AUTH).json()
+    report = body["report"]
+    assert report["totals"]["by_disposition"]["quarantined"] == {"count": 1, "seconds": 10.0}
+    quarantined, rejected, pending = report["sessions"][0]["episodes"]
+    assert (quarantined["disposition"], quarantined["location"]) == (
+        "quarantined",
+        f"_quarantine/{SESSION}/episode_0",
+    )
+    assert quarantined["reasons"] == [
+        "The left glove did not move for 1.8 s (limit 1 s). Check the glove's battery and connection."
+    ]
+    assert quarantined["media_removed"] is False
+    assert (rejected["disposition"], rejected["media_removed"]) == ("rejected", True)
+    assert rejected["reasons"] == [
+        "Camera head_human_camera averaged 15.5 fps, below the minimum of 25.8 fps (0.86 of 30 fps). "
+        "Check the camera's cable and the load on this PC, then record the take again."
+    ]
+    # A recorder note can name a directory; the day's summary sends the sentence for its kind instead.
+    assert pending["disposition"] == "pending"
+    assert pending["reasons"] == pending["issues"] == ["Writing the take to disk failed; see the backend log."]
+    assert str(tmp_path) not in json.dumps(report["sessions"][0]["episodes"])
+
+
 def _day(root: Path) -> Path:
     return _session(
         root,
@@ -149,6 +223,7 @@ def test_the_report_shows_todays_takes_for_the_station_in_use_with_its_observed_
     assert {name: entry["count"] for name, entry in report["totals"]["by_disposition"].items()} == {
         "kept": 1,
         "flagged": 1,
+        "quarantined": 0,
         "rejected": 1,
         "discarded": 0,
         "pending": 1,
@@ -561,3 +636,34 @@ def test_the_recording_state_is_read_on_the_event_loop_not_in_the_worker(tmp_pat
     assert client.get("/api/day-report", headers=AUTH).status_code == 200
     assert client.post("/api/day-report/save", json={}, headers=AUTH).status_code == 200
     assert len(readers) == 3 and not any("asyncio_" in name for name in readers)
+
+
+def test_a_take_record_that_cannot_be_read_is_reported_by_file_name_never_by_directory(tmp_path):
+    client, _recorder = _client(tmp_path)
+    session = _session(tmp_path, takes=(_manifest(0, "FINALIZED"),))
+    good = json.loads(manifest_path(session, 0).read_text())
+    (session / ".recording" / "episode_1.json").write_text(json.dumps({**good, "schema_version": 99}))
+    (session / ".recording" / "episode_2.json").write_text("{ not json")
+    body = client.get("/api/day-report", headers=AUTH)
+    (only,) = body.json()["report"]["sessions"]
+    assert only["problems"][0] == "episode_1.json: unsupported manifest schema_version 99"
+    # What is not a record is called that: no text of the JSON parser or the interpreter, no class name.
+    assert only["problems"][1] == "episode_2.json: not a take record"
+    assert str(tmp_path) not in body.text
+
+
+def test_a_folder_of_the_output_that_cannot_be_read_does_not_cost_the_day_its_report(tmp_path, monkeypatch):
+    client, _recorder = _client(tmp_path)
+    _session(tmp_path, takes=(_manifest(0, "FINALIZED"),))
+    (tmp_path / "lost+found").mkdir()
+    real_is_dir = Path.is_dir
+
+    def is_dir(self):
+        if "lost+found" in self.parts:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real_is_dir(self)
+
+    monkeypatch.setattr(Path, "is_dir", is_dir)
+    response = client.get("/api/day-report", headers=AUTH)
+    assert response.status_code == 200
+    assert [s["session_id"] for s in response.json()["report"]["sessions"]] == [SESSION]

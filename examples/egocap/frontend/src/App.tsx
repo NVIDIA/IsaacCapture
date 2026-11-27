@@ -45,6 +45,8 @@ import { useSetup } from "./useSetup";
 import { WrapUpDialog } from "./WrapUpDialog";
 import { useOperatorSettings } from "./useOperatorSettings";
 import { buildRecordingActions } from "./recordingActions";
+import { computeEligibility, withOperatorGate } from "./recordingEligibility";
+import type { PendingTake, RecordingActions } from "./recordingTypes";
 import type { RecordingPhase } from "./recordingUiReducer";
 
 /** Feed health is derived from ConnectionPhase rather than a separate
@@ -501,7 +503,14 @@ export default function App() {
   // the tool's Open button, as a dialog returns focus to the control that opened it; any other opening has none.
   const [leftForTool, setLeftForTool] = useState<CalibrationToolId | null>(null);
   const settingsOpen = dialog === "settings";
-  const modalOpen = dialog !== null;
+  // The recording panel's own question before a pending take is discarded: it is a dialog over the page as well.
+  const [discardQuestionOpen, setDiscardQuestionOpen] = useState(false);
+  const modalOpen = dialog !== null || discardQuestionOpen;
+  // Where the recording panel draws the last take's outcome: above the cameras, not in its own dock.
+  const [outcomeSlot, setOutcomeSlot] = useState<HTMLElement | null>(null);
+  // Every take of the batch, whatever became of it: a take that was not kept changes the day's figures as well.
+  const takesOfBatch =
+    (recordingSnapshot?.savedCount ?? 0) + (recordingSnapshot?.flaggedCount ?? 0) + (recordingSnapshot?.quarantinedCount ?? 0) + (recordingSnapshot?.rejectedCount ?? 0);
   // The operator settings the page itself uses (camera roles). Re-read each time Settings closes, so a change
   // saved there reaches the tiles without a reload.
   const [settingsGeneration, setSettingsGeneration] = useState(0);
@@ -510,7 +519,7 @@ export default function App() {
   // is derived from change: the backend's own readiness reason, the station in use and the saved count. The
   // control token goes with it, so the reply says which address the headset connects to.
   const [setupGeneration, refreshSetup] = useReducer((n: number) => n + 1, 0);
-  const setup = useSetup(`${setupGeneration}|${recordingSnapshot?.notReadyReason ?? ""}|${response?.station_label ?? ""}|${recordingSnapshot?.savedCount ?? 0}`, { controlToken, scope: response?.station_label ?? "" });
+  const setup = useSetup(`${setupGeneration}|${recordingSnapshot?.notReadyReason ?? ""}|${response?.station_label ?? ""}|${takesOfBatch}`, { controlToken, scope: response?.station_label ?? "" });
   /** Open Settings on the given tab, as a fresh dialog. */
   const openSettings = (tab: SettingsTab) => {
     setSettingsTab(tab);
@@ -545,6 +554,14 @@ export default function App() {
     setDialog(null);
     refreshSetup();
   }, []);
+  /** Open End of day, where every take that waits is listed. */
+  const openWrapUp = useCallback(() => setDialog("wrap_up"), []);
+  // Recover and Discard as the End of day dialog sends them: the same two commands the recording screen sends,
+  // under the same rule of when they may be sent.
+  const resolveBlocked = withOperatorGate(computeEligibility(recordingSnapshot, recordingActions, panelPhase), operatorToken, controlToken).resolvePending.reason;
+  /** One of the two commands for a pending take, against the batch that is current when it is sent. */
+  const pendingCommand = (send: RecordingActions["onRecoverPending"]) => (take: PendingTake) =>
+    send === undefined || recordingSnapshot === null ? Promise.reject(new Error("not connected")) : send({ batchId: recordingSnapshot.batchId, episodeId: take.episodeId });
   /** Open the place a step of the start-of-day flow is dealt with. */
   const openStep = (step: OpenableStep) => {
     if (step === "wrap_up") setDialog("wrap_up");
@@ -558,7 +575,24 @@ export default function App() {
       <AppHeader response={response} feedHealthLabel={FEED_HEALTH_LABEL[feedHealth]} onOpenSettings={() => openSettings("station")} />
       <StepRail steps={setup?.steps ?? null} onOpen={openStep} />
       {/* Mounted only while open, so every opening starts from a fresh report and an empty notes draft. */}
-      {dialog === "wrap_up" && <WrapUpDialog open onClose={closeWrapUp} controlToken={controlToken} />}
+      {dialog === "wrap_up" && (
+        <WrapUpDialog
+          open
+          onClose={closeWrapUp}
+          controlToken={controlToken}
+          pending={
+            recordingSnapshot === null
+              ? null
+              : {
+                  takes: recordingSnapshot.pendingTakes,
+                  lastResult: recordingSnapshot.lastResult,
+                  blockedReason: resolveBlocked,
+                  recover: pendingCommand(recordingActions.onRecoverPending),
+                  discard: pendingCommand(recordingActions.onDiscardPending),
+                }
+          }
+        />
+      )}
       {/* A tool is mounted only while open too: each opening reads afresh what is installed and what is in progress. */}
       {dialog === "headset_calibration" && <HeadsetCalibrationDialog onClose={closeTool} controlToken={controlToken} operatorName={operatorToken} />}
       {dialog === "glove_offset" && <GloveOffsetDialog onClose={closeTool} controlToken={controlToken} operatorName={operatorToken} />}
@@ -605,9 +639,11 @@ export default function App() {
               <StatusLine
                 response={response}
                 presentation={presentation}
-                uptimeKey={`${recordingSnapshot?.episodePhase ?? ""}|${recordingSnapshot?.notReadyReason ?? ""}|${recordingSnapshot?.savedCount ?? 0}`}
+                uptimeKey={`${recordingSnapshot?.episodePhase ?? ""}|${recordingSnapshot?.notReadyReason ?? ""}|${takesOfBatch}`}
               />
               <StaleOrErrorBanner presentation={presentation} feedHealth={feedHealth} diagnostic={diagnostic} onRetry={retry} />
+              {/* What became of the last take, where the operator is looking when it ends; filled by the recording panel. */}
+              <div className="op-outcome" ref={setOutcomeSlot} />
               {/* The cameras are the page: they take every pixel the status bar above and the controls below leave. */}
               <div className={`op-stage${recording ? " op-stage--recording" : ""}`}>
                 <CameraGrid snapshot={snapshot} live={presentation.live} receivedAtMonotonic={receivedAtMonotonic} cameraRoles={operatorSettings?.camera_roles ?? null} />
@@ -625,6 +661,9 @@ export default function App() {
                   clearControlToken={clearControlToken}
                   onPhaseChange={setPanelPhase}
                   interactionBlocked={modalOpen}
+                  outcomeSlot={outcomeSlot}
+                  onModalChange={setDiscardQuestionOpen}
+                  onReviewEarlier={openWrapUp}
                 />
               </div>
             </>

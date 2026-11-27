@@ -46,7 +46,8 @@ class StationSession(Protocol):
         :class:`StationError` when the session cannot rotate now."""
 
     def renamed(self, previous: str, name: str) -> None:
-        """The station in use was renamed: carry its day (time and notes) over to the new name."""
+        """A station was renamed, in use or not: carry its day (time and notes) over to the new name and
+        remember the old one, so that what it recorded under the old name stays its own."""
 
 
 class StationService:
@@ -195,12 +196,9 @@ class StationService:
         candidate = apply(self._registry)
         label = self._label_of(candidate)
         relabelled = label != self._label
-        # A rename keeps the same station in use; anything else that changes the label is a different station.
-        renamed = (
-            relabelled
-            and candidate.selected_id is not None
-            and candidate.selected_id == self._registry.selected_id
-        )
+        # A station that keeps its place in the registry under another name was renamed, whether or not it is
+        # the one in use. Anything else that changes the label is a different station.
+        names_before = {station.station_id: station.name for station in self._registry.stations}
         # Held across the awaits below, for every change to the station in use: a take admitted between them
         # would open a session under the old label, or record against camera assignments being replaced.
         self._applying = touches_station_in_use
@@ -213,13 +211,15 @@ class StationService:
             self._registry = after
             self._warning = None
             if relabelled:
-                previous, self._label = self._label, self._label_of(after)
+                self._label = self._label_of(after)
                 # The label is live from here; what follows only keeps the day's records in step with it.
                 self._session.show_label(self._label)
         finally:
             self._applying = False
-        if renamed:
-            await self._carry_day(previous, self._label)
+        for station in after.stations:
+            previous = names_before.get(station.station_id)
+            if previous is not None and previous != station.name:
+                await self._carry_day(previous, station.name)
         return after
 
     async def _carry_day(self, previous: str, name: str) -> None:

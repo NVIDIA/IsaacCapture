@@ -6,7 +6,8 @@
 
 One worker handles episodes in the order they were kept. Each alignment runs as a low-priority child process (the
 same ``recording/tools/align_episode.py`` an operator can run by hand), so its CPU and memory never compete with a
-live take inside the recorder's own process, and a shutdown can stop it. An episode that cannot be aligned is
+live take inside the recorder's own process, and a shutdown can stop it. A take the capture checks marked bad is
+not aligned, whether it stayed with its session or was quarantined. An episode that cannot be aligned is
 logged with the reason and left as recorded; the raw episode is never modified. Output is published by one rename,
 so an alignment that is killed leaves no partial result. At startup the worker re-queues the kept episodes that
 still have no aligned copy. The log line of an aligned episode carries the tool's own summary: the frames kept,
@@ -29,6 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from egocap.recording.aligned_writer import episode_qualification
+from egocap.recording.capture_qc import QcDecision
 from egocap.recording.episode_layout import (
     FINALIZATION_KEEP,
     MANIFEST_DIR,
@@ -101,16 +103,20 @@ class AutoAligner:
         self._session_alignable = alignable
 
     def submit(self, result: EpisodeResult) -> None:
-        """Queue a finished take for alignment; anything other than a kept episode is ignored."""
-        if result.disposition is Disposition.KEPT and result.final_path is not None and self._session_alignable:
+        """Queue a finished take for alignment; anything other than a kept episode the checks did not mark bad
+        is ignored. A quarantined take is not a kept one, so it never reaches the queue either."""
+        kept = result.disposition is Disposition.KEPT and result.final_path is not None
+        marked_bad = result.qc_decision is QcDecision.FLAGGED_BAD
+        if kept and not marked_bad and self._session_alignable:
             self._queue.put_nowait(_Job(result.session_id, result.episode_index, result.final_path))
 
     def scan(self) -> list[_Job]:
         """Every kept episode, in any session, that has no aligned copy and whose evidence allows one.
 
-        Skips episodes already refused (see ``_Job.refused_marker``), and an episode recorded without qualified
-        timing evidence (an older recording, or a station with no tracking delay set), so history is not retried at
-        every start. Also removes staging directories left by a run that was killed long ago. Blocking file work.
+        Skips a take the capture checks marked bad, episodes already refused (see ``_Job.refused_marker``), and
+        an episode recorded without qualified timing evidence (an older recording, or a station with no tracking
+        delay set), so history is not retried at every start. Also removes staging directories left by a run
+        that was killed long ago. Blocking file work.
         """
         jobs: list[_Job] = []
         groups: set[Path] = set()
@@ -128,6 +134,7 @@ class AutoAligner:
                 eligible = (
                     manifest.storage_phase == "FINALIZED"
                     and manifest.finalization == FINALIZATION_KEEP
+                    and manifest.qc_decision != QcDecision.FLAGGED_BAD.value
                     and not job.aligned.exists()
                     and not job.refused_marker.exists()
                     and all(

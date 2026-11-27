@@ -928,7 +928,7 @@ def _recovered_result(disposition):
     ("disposition", "expected_calls"),
     [(Disposition.KEPT, 1), (Disposition.RECOVERY_REQUIRED, 0), (Disposition.DISCARDED, 0)],
 )
-async def test_a_recovered_episode_calls_the_kept_hook_only_when_it_was_kept(
+async def test_a_recovered_episode_is_always_reported_and_calls_the_kept_hook_only_when_it_was_kept(
     tmp_path: Path, monkeypatch, disposition, expected_calls
 ):
     coordinator = make_coordinator(tmp_path)
@@ -943,7 +943,8 @@ async def test_a_recovered_episode_calls_the_kept_hook_only_when_it_was_kept(
     coordinator.on_episode_result = results.append
     monkeypatch.setattr(coordinator, "_require_open", lambda: RecoveringService())
     assert await coordinator.recover_episode("s/episode_0") is result
-    assert kept == [result] * expected_calls and results == []
+    # The page learns what became of the take whatever it was; only a kept one goes on to the aligner.
+    assert kept == [result] * expected_calls and results == [result]
 
 
 async def test_a_recovered_episode_without_a_kept_hook_succeeds(tmp_path: Path, monkeypatch):

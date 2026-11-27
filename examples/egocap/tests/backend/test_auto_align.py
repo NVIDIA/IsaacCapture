@@ -17,6 +17,7 @@ import zarr
 
 from egocap.recording.episode_layout import (
     FINALIZATION_KEEP,
+    FINALIZATION_QUARANTINE,
     FINALIZATION_RETAIN,
     EpisodeManifest,
     episode_dir_names,
@@ -25,7 +26,7 @@ from egocap.recording.episode_layout import (
 from egocap_web import auto_align
 from egocap_web.auto_align import AutoAligner
 from egocap_web.session_locks import ALIGNER, CORRECTION, SessionLocks
-from recording_service import Disposition, EpisodeResult
+from recording_service import Disposition, EpisodeResult, QcDecision
 from tests.recording.unit.test_align_kept_episode import (
     INDEX,
     build_raw,
@@ -57,7 +58,9 @@ if "says" in group.name:
 """
 
 
-def _result(index=3, disposition=Disposition.KEPT, final_path="default", session_id="session_a"):
+def _result(
+    index=3, disposition=Disposition.KEPT, final_path="default", session_id="session_a", qc_decision=None, **more
+):
     if final_path == "default":
         final_path = Path("/routed/group") / "episode_000007"
     return EpisodeResult(
@@ -70,6 +73,8 @@ def _result(index=3, disposition=Disposition.KEPT, final_path="default", session
         counts=(),
         duration_seconds=1.0,
         quality=None,
+        qc_decision=qc_decision,
+        **more,
     )
 
 
@@ -99,6 +104,33 @@ def test_results_that_are_not_a_kept_episode_with_a_path_are_ignored(result):
     aligner = AutoAligner(Path("/out"), "head")
     aligner.submit(result)
     assert aligner._queue.empty()
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        # Marked bad and kept with its session.
+        _result(qc_decision=QcDecision.FLAGGED_BAD),
+        # Marked bad and set apart: not a kept episode, and it has no published path.
+        _result(
+            disposition=Disposition.QUARANTINED,
+            final_path=None,
+            qc_decision=QcDecision.FLAGGED_BAD,
+            quarantine_path=Path("/out/_quarantine/session_a/episode_3"),
+        ),
+    ],
+)
+def test_a_take_the_checks_marked_bad_is_never_queued_for_alignment(result):
+    aligner = AutoAligner(Path("/out"), "head")
+    aligner.submit(result)
+    assert aligner._queue.empty()
+
+
+@pytest.mark.parametrize("decision", [QcDecision.PASSED, QcDecision.SKIPPED, None])
+def test_a_kept_take_that_passed_or_was_not_judged_is_queued(decision):
+    aligner = AutoAligner(Path("/out"), "head")
+    aligner.submit(_result(qc_decision=decision))
+    assert aligner._queue.qsize() == 1
 
 
 def test_kept_results_are_queued_before_any_session_has_reported_its_sources():
@@ -207,6 +239,22 @@ def test_scan_finds_only_kept_episodes_without_an_aligned_copy(tmp_path):
     aligner = AutoAligner(tmp_path, "head")
     jobs = aligner.scan()
     assert jobs == [auto_align._Job("s1", 0, tmp_path / "s1" / episode_dir_names(0)[1])]
+
+
+def test_scan_skips_a_flagged_take_and_a_quarantined_one(tmp_path):
+    _write_session_manifest(tmp_path, "s1", 0, qc_decision="PASSED")
+    _write_session_manifest(tmp_path, "s1", 1, qc_decision="FLAGGED_BAD")
+    _write_session_manifest(
+        tmp_path,
+        "s1",
+        2,
+        qc_decision="FLAGGED_BAD",
+        storage_phase="QUARANTINED",
+        finalization=FINALIZATION_QUARANTINE,
+        qualified=None,
+    )
+    _write_session_manifest(tmp_path, "s1", 3, qc_decision="SKIPPED")
+    assert [job.episode_index for job in AutoAligner(tmp_path, "head").scan()] == [0, 3]
 
 
 def test_scan_finds_older_sessions_work_even_when_the_newest_session_is_empty(tmp_path):

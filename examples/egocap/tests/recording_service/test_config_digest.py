@@ -9,11 +9,13 @@ version) must match. A CHECKED take already carries its decision and policy, so 
 must match.
 """
 
+import dataclasses
 from pathlib import Path
 
 import pytest
 
 import recording_service.recording_service as impl
+from egocap.recording.capture_qc import PolicySource
 from egocap.recording.episode_layout import EpisodeManifest
 from egocap.recording.episode_store import FieldSpec, NumericSourceSpec, VideoSourceSpec
 from recording_service import CaptureQcConfig, QcConfig, RecordingService, ServiceConfig
@@ -61,6 +63,31 @@ def test_a_changed_threshold_or_algorithm_version_changes_the_full_digest_but_no
     before = impl._digest(base)
     monkeypatch.setattr(impl, "ALGORITHM_VERSION", impl.ALGORITHM_VERSION + 1)
     assert impl._digest(base) != before and impl._layout_digest(base) == impl._layout_digest(stricter)
+
+
+def test_where_the_thresholds_were_read_from_does_not_change_either_digest():
+    base = _config()
+    edited_file = dataclasses.replace(
+        base.qc.capture, source=PolicySource("site.yaml", "another digest", (("guardrails.freeze_seconds", 1.0),))
+    )
+    assert impl._digest(base) == impl._digest(_config(capture=edited_file))
+    assert impl._layout_digest(base) == impl._layout_digest(_config(capture=edited_file))
+
+
+def test_each_added_check_declaration_and_threshold_changes_the_full_digest_only():
+    base = _config()
+    for change in (
+        {"tracking_gap_sources": ("tracker",)},
+        {"tracking_gap_marks_bad": True},
+        {"duration_limits_s": (1.0, 600.0)},
+        {"camera_expected_size": (("cam", None),)},
+        {"zero_pose_eps": 1e-3},
+        {"fps_deviation_pct": 20.0},
+        {"camera_min_fps_enabled": False},
+    ):
+        changed = _config(capture=dataclasses.replace(base.qc.capture, **change))
+        assert impl._digest(base) != impl._digest(changed), change
+        assert impl._layout_digest(base) == impl._layout_digest(changed), change
 
 
 def test_a_changed_source_declaration_changes_the_layout_digest():

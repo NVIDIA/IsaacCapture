@@ -25,6 +25,7 @@ import contextlib
 import ipaddress
 import logging
 import os
+import re
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 from urllib.parse import urlparse
@@ -119,6 +120,39 @@ def is_loopback_url(url: str) -> bool:
         return ipaddress.ip_address(host).is_loopback
     except ValueError:
         return False
+
+
+#: A stream's name as a streams file writes it, for the sentences below that begin with one.
+_STREAM = r"[A-Za-z0-9_.\-]{1,64}: "
+#: Every sentence :meth:`LiveKitRecordingSource.prepare` refuses a start with. They are written here for an
+#: operator; anything else a start can fail with (what the room connection raised) is not.
+_START_REFUSALS = tuple(
+    re.compile(pattern)
+    for pattern in (
+        _STREAM + r"the LiveKit track was lost before recording started",
+        _STREAM
+        + r"the first frame carries no capture time, so it cannot be recorded "
+        + r"\(the bridge publishes none while time sync is not up\)",
+        _STREAM + r"frames are \d+x\d+, expected \d+x\d+",
+        r"a LiveKit stream sent no frame before the recording could start",
+        r"joining the LiveKit room took longer than [0-9.]+ s",
+        r"the publisher did not answer clock-sync requests, so its frame times cannot be placed",
+        r"the publisher's clock mapping jumped before the take started",
+        r"the clock mapping is uncertain by [0-9.]+ ms, over the [0-9.]+ ms budget \([A-Z_]+\)",
+    )
+)
+
+
+def own_start_refusal(text: str) -> str | None:
+    """The sentence of this module that ``text`` begins with, or None when it begins with none of them.
+
+    For a caller that passes a refused start on to an operator: only what this module wrote is passed on.
+    """
+    for pattern in _START_REFUSALS:
+        found = pattern.match(text)
+        if found:
+            return found.group(0)
+    return None
 
 
 def unrecordable_reason(started: Any, capture_server_url: str | None = None) -> str | None:

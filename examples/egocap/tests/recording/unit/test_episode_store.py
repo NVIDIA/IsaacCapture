@@ -168,6 +168,8 @@ def test_duplicate_source_names_and_existing_pending_dir_are_refused(tmp_path: P
 def test_manifest_round_trip_atomic_and_unsupported_version_reported(tmp_path: Path) -> None:
     """A checkpoint reads back equal with no temp file left; an unknown schema version is reported, not guessed."""
     manifest = _manifest(3)
+    tmp_path = tmp_path / manifest.session_id  # a record is read only in the directory of its own session
+    tmp_path.mkdir()
     write_manifest(tmp_path, manifest)
     assert read_manifest(manifest_path(tmp_path, 3)) == manifest
     assert not list((tmp_path / ".recording").glob("*.tmp"))
@@ -185,6 +187,8 @@ def test_manifest_round_trip_atomic_and_unsupported_version_reported(tmp_path: P
 
 def test_a_damaged_older_record_is_listed_as_unreadable_not_raised(tmp_path: Path) -> None:
     """A checked older record whose results are missing or damaged must not fail the whole scan."""
+    tmp_path = tmp_path / _manifest(1).session_id  # a record is read only in the directory of its own session
+    tmp_path.mkdir()
     write_manifest(tmp_path, _manifest(1))
     good = json.loads(manifest_path(tmp_path, 1).read_text())
     older = {**good, "schema_version": 2, "storage_phase": "CHECKED"}
@@ -467,10 +471,10 @@ def test_current_records_are_validated_strictly(tmp_path: Path, changes) -> None
         read_manifest(_checked_record(tmp_path, **changes))
 
 
-def test_schema_version_four_is_written_and_readable_versions_include_it(tmp_path: Path) -> None:
+def test_the_current_schema_version_is_written_and_every_earlier_one_is_still_readable(tmp_path: Path) -> None:
     write_manifest(tmp_path, _manifest(0))
-    assert json.loads(manifest_path(tmp_path, 0).read_text())["schema_version"] == 4 == MANIFEST_SCHEMA_VERSION
-    assert set(READABLE_SCHEMA_VERSIONS) == {1, 2, 3, 4}
+    assert json.loads(manifest_path(tmp_path, 0).read_text())["schema_version"] == 5 == MANIFEST_SCHEMA_VERSION
+    assert set(READABLE_SCHEMA_VERSIONS) == {1, 2, 3, 4, 5}
 
 
 def test_a_version_three_manifest_without_continuity_reads_as_no_evidence(tmp_path: Path) -> None:
@@ -502,9 +506,42 @@ def test_continuity_evidence_round_trips_through_json_with_int_and_str_identitie
 
 
 def test_a_version_newer_than_this_reader_is_still_refused(tmp_path: Path) -> None:
+    tmp_path = tmp_path / _manifest(0).session_id  # a record is read only in the directory of its own session
+    tmp_path.mkdir()
     write_manifest(tmp_path, _manifest(0))
     data = json.loads(manifest_path(tmp_path, 0).read_text())
     data["schema_version"] = MANIFEST_SCHEMA_VERSION + 1
     manifest_path(tmp_path, 1).write_text(json.dumps(data))
     found, problems = scan_manifests(tmp_path)
     assert [m.episode_index for m in found] == [0] and "schema_version" in problems[0]
+
+
+# --- a write of the take's data that fails names where it was writing ----------------------------
+
+
+def _no_room(*_args, **_kwargs):
+    """What the system raises when a write or a sync finds the disk full: an error that names no file."""
+    raise OSError(28, "No space left on device")
+
+
+def test_rows_that_cannot_be_written_name_the_directory_of_their_source(tmp_path, monkeypatch):
+    spec = NumericSourceSpec("tracker", (FieldSpec("pose", "float64", (3,)),))
+    pending = tmp_path / "episode_0.pending"
+    store = EpisodeStore(pending, (spec,), ())
+    store.append_numeric("tracker", 1.0, 1.0, {"pose": np.zeros(3)})
+    monkeypatch.setattr(zarr.Array, "append", _no_room)
+    with pytest.raises(OSError) as raised:
+        store.seal()  # the buffered row is written here
+    assert raised.value.errno == 28
+    assert Path(raised.value.filename).parent == pending / "tracker"
+
+
+def test_a_take_that_cannot_be_synced_names_its_own_directory(tmp_path, monkeypatch):
+    from egocap.recording import episode_store
+
+    pending = tmp_path / "episode_0.pending"
+    store = EpisodeStore(pending, (NumericSourceSpec("tracker", (FieldSpec("pose", "float64", (3,)),)),), ())
+    monkeypatch.setattr(episode_store, "fsync_tree", _no_room)
+    with pytest.raises(OSError) as raised:
+        store.seal()
+    assert raised.value.filename == str(pending)

@@ -399,3 +399,54 @@ def test_the_accepted_encoder_names_are_exactly_the_writers_kinds(tmp_path):
         assert resolved.video_encoder == kind
     with pytest.raises(StationConfigError, match="not supported"):
         load_station_config(_write(tmp_path, _NAMED + "recording:\n  video_encoder: not_a_writer\n"))
+
+
+def test_a_station_without_a_data_check_section_overrides_no_threshold(tmp_path):
+    assert load_station_config(_write(tmp_path, "meta: {egocap_station_name: Station 01}\n")).data_check is None
+    assert load_station_config(_write(tmp_path, "data_check:\n")).data_check is None
+
+
+def test_the_data_check_section_is_kept_as_written_once_every_key_is_accepted(tmp_path):
+    station = load_station_config(
+        _write(
+            tmp_path,
+            """
+stations:
+  station_01:
+    data_check:
+      guardrails:
+        camera_min_fps_ratio: 0.80
+        gloves_expected: true
+        quarantine: false
+        camera_expected_fps: {head_human_camera: 60}
+      duration:
+        marks_bad: true
+""",
+        )
+    )
+    assert station.data_check == {
+        "guardrails": {
+            "camera_min_fps_ratio": 0.80,
+            "gloves_expected": True,
+            "quarantine": False,
+            "camera_expected_fps": {"head_human_camera": 60},
+        },
+        "duration": {"marks_bad": True},
+    }
+
+
+@pytest.mark.parametrize(
+    ("section", "named"),
+    [
+        ("{guardrails: {camera_min_fps_rejects: false}}", "unknown key 'guardrails.camera_min_fps_rejects'"),
+        ("{guardrails: {camera_min_fps_ratio: 1.5}}", "guardrails.camera_min_fps_ratio must be a number > 0"),
+        ("{guardrails: {quarantine: sometimes}}", "guardrails.quarantine must be true or false"),
+        ("{guardrails: {camera_expected_fps: {head: 0}}}", "rate for 'head' must be a finite number > 0"),
+        ("[guardrails]", "must be a mapping"),
+    ],
+)
+def test_a_bad_data_check_key_fails_the_station_load_naming_the_station_and_the_key(tmp_path, section, named):
+    path = _write(tmp_path, f"stations:\n  station_07:\n    data_check: {section}\n")
+    with pytest.raises(StationConfigError) as raised:
+        load_station_config(path)
+    assert "station 'station_07': data_check: " in str(raised.value) and named in str(raised.value)

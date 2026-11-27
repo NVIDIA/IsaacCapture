@@ -112,7 +112,14 @@ latency it was recorded under, is refused. The session's calibration files, the 
 routing (`assign_output`/`finalize_episode_dir` route each finalized episode to
 `<eod_root>/<Studio>/<timestamp>/`, falling back to `_unmatched/` when the task description
 matches no known studio), and the durable `write_json_atomic`/`write_yaml_atomic` primitives the
-rest of the package's atomic writes build on.
+rest of the package's atomic writes build on. It also owns `SessionLock`, the exclusive hold on a
+session directory. For as long as a session is held its lock file is rewritten about once a second,
+so a reader the lock itself does not reach (another machine on a shared recordings folder) can tell
+an open session from an abandoned one by looking twice, without clocks that agree. The holder
+watches its own marker: `silence()` says how long it has not been written once that reaches the
+reader's 2.5 s, and a marker write that fails is tried again every second. A write that fails with no
+file named by the system is given the name of the file being written (`naming_the_file`), which is
+what lets a failure be placed on the recordings disk or not.
 
 `video_writer_backends.py` and `constants.py` are the local RGB video writer backends
 (OpenCV/FFmpeg/NVENC) and shared recording-layout constants.
@@ -120,6 +127,17 @@ rest of the package's atomic writes build on.
 `episode_error_log.py`'s `log_episode_errors()` appends one JSONL record per QC/guardrail
 failure to `<session_root>/errors.jsonl` — a tail-able, greppable record independent of the Zarr
 store.
+
+`capture_qc.py` judges a finished take from its recorded timestamps and values. Its camera rate rule
+asks two things of each camera with the same ratio: the rate over the camera's own frames, once they
+span ten frame intervals, and the number of frames against what a take of that length holds less
+three intervals, in a take of thirteen intervals or more (`frames_needed`). A take too short for both
+is not judged.
+`capture_qc_policy.py` reads the thresholds it judges by: the documented defaults in
+`egocap/config/data_check/data_check_config.yaml`, with a station's own changes applied over them. Each
+key is validated by name, type and range, and an unknown one is refused. See
+[`recording_service/README.md`](recording_service/README.md) for every check and what it decides, and
+the example's [`README.md`](../README.md#capture-checks) for what an operator sees.
 
 ## Calibration — `egocap/calibration/`
 
@@ -140,8 +158,9 @@ module does, the limits it applies and how an operator uses the tools are in
   `compute_totals`/`save_daily_log` produce the operator-facing daily activity JSON
   (`<station>_<date>_activity.json`).
 - `day_report.py`'s `build_day_report()` lists a day's takes by session from the recording service's episode
-  manifests, each with its disposition (kept, flagged, rejected, discarded, pending, recording) and duration, and totals
-  them, optionally for a set of station names. It is what the backend's end-of-day report serves. Read-only.
+  manifests, each with its disposition (kept, flagged, quarantined, rejected, discarded, pending, recording), duration,
+  the findings that decided it and its warnings, and totals them, optionally for a set of station names. It is what
+  the backend's end-of-day report serves, which words the findings through its `describe` hook. Read-only.
 - `count_daily_trajectories.py`'s `count_trajectories()`/`compute_station_data_breakdown()` walk
   `<data_dir>/<Studio>/<timestamp>/episode_*`, grouping by session and attributing each episode
   to the day it was actually recorded (not the session folder's own date, which can predate a
@@ -186,8 +205,11 @@ What the recording service writes into each routed group:
 │       │                           # likewise left_wrist_... and right_wrist_camera_lens_intrinsics.json
 │       ├── episode_0/, episode_1/, ...
 │       └── ...
-└── _unmatched/                    # descriptions matching no known studio
-    └── ...
+├── _unmatched/                    # descriptions matching no known studio
+│   └── ...
+└── _quarantine/                   # takes the capture checks marked bad, on a station with quarantine on
+    └── <session>/
+        └── episode_<N>/           # <N> is the take's index in its session, which itself never moves
 ```
 
 Calibration files appear only when present at `EGOCAP_CALIBRATION_DIR` (which always has a

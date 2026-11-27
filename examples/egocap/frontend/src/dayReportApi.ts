@@ -12,27 +12,83 @@ import { CHANGE_TIMEOUT_MS, withTimeout } from "./requestTimeout";
 import { SettingsHttpError, SettingsParseError } from "./settingsApi";
 import { parseUptime, type StationUptime } from "./stationsApi";
 
-/** What became of a take. `recording` is the one being written right now. */
-export type TakeDisposition = "kept" | "flagged" | "rejected" | "discarded" | "pending" | "recording";
+/** What became of a take. A `flagged` take and a `quarantined` one were both marked bad by the capture checks: the
+ * first stayed with its session, the second was set apart. `recording` is the one being written right now. */
+export type TakeDisposition = "kept" | "flagged" | "quarantined" | "rejected" | "discarded" | "pending" | "recording";
 
 /** The dispositions in the order they are listed. */
-export const DISPOSITIONS: readonly TakeDisposition[] = ["kept", "flagged", "rejected", "discarded", "pending", "recording"];
+export const DISPOSITIONS: readonly TakeDisposition[] = ["kept", "flagged", "quarantined", "rejected", "discarded", "pending", "recording"];
 
-/** A count and a duration for each disposition; every disposition is present. */
-export type Tally = Record<TakeDisposition, { count: number; seconds: number }>;
+/** A take count and its recorded time. */
+export interface TallyEntry {
+  /** How many takes. */
+  count: number;
+  /** Their recorded time together, in seconds. */
+  seconds: number;
+}
 
-/** One take as the report lists it. */
+/** A count and a duration by disposition, as the backend sends it. Read it through `tallyRows`: a backend of
+ * another version can leave a disposition out or send one this page does not know. */
+export type Tally = Record<string, TallyEntry>;
+
+/** One disposition's row of a tally, as the page lists it. */
+export interface TallyRow extends TallyEntry {
+  /** The disposition as the backend named it. */
+  name: string;
+  /** The same as one of the dispositions this page knows, or null: its takes are then listed under the backend's
+   * own word, never added to another kind. */
+  known: TakeDisposition | null;
+}
+
+/** The disposition `name` is, when it is one this page knows. */
+export function knownDisposition(name: string): TakeDisposition | null {
+  return (DISPOSITIONS as readonly string[]).includes(name) ? (name as TakeDisposition) : null;
+}
+
+/** A tally row by row: every known disposition in listing order, with zeros where the backend sent none, then
+ * any other disposition it counted takes under. */
+export function tallyRows(tally: Tally): TallyRow[] {
+  const entry = (name: string): TallyEntry => {
+    const sent = tally[name] as Partial<TallyEntry> | undefined;
+    return { count: typeof sent?.count === "number" ? sent.count : 0, seconds: typeof sent?.seconds === "number" ? sent.seconds : 0 };
+  };
+  const known = DISPOSITIONS.map((name): TallyRow => ({ name, known: name, ...entry(name) }));
+  const others = Object.keys(tally)
+    .filter((name) => knownDisposition(name) === null)
+    .map((name): TallyRow => ({ name, known: null, ...entry(name) }))
+    .filter((row) => row.count > 0);
+  return [...known, ...others];
+}
+
+/** One take as the report lists it. Every sentence in it was composed by the backend. */
 export interface ReportEpisode {
+  /** The take's index in its session. */
   index: number;
+  /** `<session id>/episode_<index>`: the id a pending take of the recording snapshot carries too. */
   episode_id: string;
-  disposition: TakeDisposition;
+  /** What became of the take: one of `DISPOSITIONS`, or a word this page does not know, which it shows as it is. */
+  disposition: string;
+  /** Its recorded length, in seconds. */
   duration_seconds: number;
+  /** The task it shows: the corrected one when its task was corrected after recording. */
   task: string;
+  /** The free-text details recorded with the task; "" when none. */
   task_details: string;
+  /** The operator who recorded it. */
   operator: string;
+  /** The recorder's own notes on the take, as fixed sentences. */
   issues: string[];
+  /** What the capture checks decided, as recorded; null when nothing was decided. */
   qc_decision: string | null;
-  /** Where the take's data is, relative to the recording output: `<session or group>/episode_<n>`. */
+  /** The findings that decided what became of the take, one sentence each; for a pending take, why it waits. */
+  reasons: string[];
+  /** Findings that never decide, one sentence each. */
+  warnings: string[];
+  /** Tells the two kinds of rejected take apart: true when its media was removed, false when its data was left on
+   * disk. Null when the backend did not say. */
+  media_removed: boolean | null;
+  /** Where the take's data is, relative to the recording output: `<session or group>/episode_<n>`, or
+   * `_quarantine/<session>/episode_<n>` for a quarantined take. */
   location: string;
 }
 
@@ -44,7 +100,8 @@ export interface ReportSession {
   started_at: string | null;
   by_disposition: Tally;
   episodes: ReportEpisode[];
-  /** Manifests that could not be read: takes the day cannot account for. */
+  /** Take records the day does not count, one backend line each, naming the record's file: one that cannot be
+   * read, or one found in a session folder it was not written for (a folder copied or renamed by hand). */
   problems: string[];
 }
 
@@ -97,15 +154,46 @@ async function failureOf(response: Response): Promise<SettingsHttpError> {
   return new SettingsHttpError(detail);
 }
 
-/** Checks the parts the dialog reads without guarding. */
-function parseReply(value: unknown): DayReportReply {
-  const record = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
-  const report = record.report as Partial<DayReport> | undefined;
-  if (typeof report !== "object" || report === null || !Array.isArray(report.sessions) || typeof report.totals !== "object" || report.totals === null) {
+/** A list of sentences as sent, or none when the backend sent no such list. */
+function sentences(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+}
+
+/** Whether `value` is a JSON object. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** One take with the fields a backend of another version can leave out filled in, so the dialog reads them
+ * without guarding. A take whose disposition is not a word is refused: it could not be shown as anything. */
+function parseEpisode(value: unknown): ReportEpisode {
+  if (!isRecord(value) || typeof value.disposition !== "string" || typeof value.episode_id !== "string" || typeof value.location !== "string") {
+    throw new SettingsParseError("day report is malformed");
+  }
+  return {
+    ...(value as unknown as ReportEpisode),
+    issues: sentences(value.issues),
+    reasons: sentences(value.reasons),
+    warnings: sentences(value.warnings),
+    media_removed: typeof value.media_removed === "boolean" ? value.media_removed : null,
+  };
+}
+
+/** One session with its takes read by `parseEpisode`. */
+function parseSession(value: unknown): ReportSession {
+  if (!isRecord(value) || !Array.isArray(value.episodes) || !isRecord(value.by_disposition)) throw new SettingsParseError("day report is malformed");
+  return { ...(value as unknown as ReportSession), episodes: value.episodes.map(parseEpisode), problems: sentences(value.problems) };
+}
+
+/** Checks the parts the dialog reads without guarding, and fills in what a backend of another version leaves out. */
+export function parseReply(value: unknown): DayReportReply {
+  const record = isRecord(value) ? value : {};
+  const report = record.report;
+  if (!isRecord(report) || !Array.isArray(report.sessions) || !isRecord(report.totals) || !isRecord(report.totals.by_disposition)) {
     throw new SettingsParseError("day report is malformed");
   }
   parseUptime(record.uptime);
-  return value as DayReportReply;
+  return { ...(value as DayReportReply), report: { ...(report as unknown as DayReport), sessions: report.sessions.map(parseSession) } };
 }
 
 /** The headers of a change: the credential and the JSON type. */

@@ -13,6 +13,7 @@ import { OVERVIEW_FIXTURE, RECTIFICATION_FIXTURE } from "./calibrationTestDouble
 import type { CalibrationDialogProps } from "./calibrationTypes";
 import type { PreviewSnapshot } from "./captureProtocol";
 import { DAY_REPORT_FIXTURE, UPTIME_FIXTURE } from "./dayReportTestDoubles";
+import { CAMERA_STOPPED, HEADSET_FROZEN, RECOVER_RUNS_CHECKS, SESSION, earlierTake, pendingTake, takeResult } from "./recordingTestDoubles";
 import type { RecordingSnapshot } from "./recordingTypes";
 import { OPERATOR_SETTINGS_FIXTURE, STATIONS_FIXTURE, TOOLS_FIXTURE } from "./settingsTestDoubles";
 import { SETUP_HELD, SETUP_READY } from "./setupTestDoubles";
@@ -70,7 +71,11 @@ function recording(overrides: Partial<RecordingSnapshot> = {}): RecordingSnapsho
     defaultOperator: null,
     autoFillOperatorName: false,
     savedCount: 3,
+    flaggedCount: 0,
+    quarantinedCount: 0,
+    rejectedCount: 0,
     lastResult: null,
+    pendingTakes: [],
     readyToRecord: true,
     notReadyReason: null,
     revision: 1,
@@ -175,6 +180,77 @@ function stubRoutes(routes: Record<string, unknown>) {
 
 /** How many times a route has been read. */
 const readsOf = (fetched: ReturnType<typeof stubRoutes>, route: string) => fetched.mock.calls.filter(([url]) => url === route).length;
+
+describe("the last take's outcome on the page", () => {
+  /** A snapshot with an interrupted take of the open session that can be recovered. */
+  const held = () => {
+    const take = pendingTake({ phase: "SEALED", recoverable: true, recoverNote: RECOVER_RUNS_CHECKS, durationMs: 2000 });
+    return recording({ episodePhase: "RECOVERY_REQUIRED", readyToRecord: false, lastResult: takeResult("interrupted"), pendingTakes: [take] });
+  };
+
+  it("is drawn above the cameras, between the status and the stage, and takes no room while there is none", () => {
+    const { container } = mount();
+    const slot = container.querySelector(".op-main > .op-outcome") as HTMLElement;
+    expect(slot.childElementCount).toBe(0);
+    expect(slot.nextElementSibling?.className).toContain("op-stage");
+    cleanup();
+    const flagged = mount({ recordingSnapshot: recording({ flaggedCount: 1, lastResult: takeResult("flagged") }) });
+    const drawn = flagged.container.querySelector(".op-main > .op-outcome") as HTMLElement;
+    expect(within(drawn).getByRole("heading").textContent).toBe("Take 1 kept, but flagged0:02");
+    expect(within(drawn).getByText(HEADSET_FROZEN)).not.toBeNull();
+    // Not in the dock as well: the outcome is said in one place.
+    expect(flagged.container.querySelector(".op-dock .take-outcome")).toBeNull();
+  });
+
+  it("offers Recover and Discard for the interrupted take where the outcome is, and sends Recover on the session's socket", async () => {
+    const send = vi.fn().mockResolvedValue({ outcome: "ok", reason: null });
+    const { container } = mount({ sendRecordingCommand: send, recordingSnapshot: held() });
+    const drawn = container.querySelector(".op-outcome") as HTMLElement;
+    expect(within(drawn).getByText(CAMERA_STOPPED)).not.toBeNull();
+    fireEvent.click(within(drawn).getByRole("button", { name: "Recover take 1" }));
+    expect(send).toHaveBeenCalledWith("recover_pending", { batch_id: "b1", episode_id: `${SESSION}/episode_1` });
+    // The status bar shows the command at once, before the backend's snapshot changes.
+    expect(await screen.findByText("RECOVERING")).not.toBeNull();
+  });
+
+  it("makes the page behind the discard question inert, and sends Discard only after the answer", async () => {
+    const send = vi.fn().mockResolvedValue({ outcome: "ok", reason: null });
+    const { container } = mount({ sendRecordingCommand: send, recordingSnapshot: held() });
+    fireEvent.click(screen.getByRole("button", { name: "Discard take 1" }));
+    const question = screen.getByRole("alertdialog", { name: "Discard take 1?" });
+    await waitFor(() => expect(container.querySelector(".op-body")?.hasAttribute("inert")).toBe(true));
+    expect(container.querySelector(".op-body")?.contains(question)).toBe(false);
+    // The recording shortcuts are suspended: New batch would leave the take behind.
+    fireEvent.keyDown(window, { key: "r" });
+    expect(send).not.toHaveBeenCalled();
+    fireEvent.click(within(question).getByRole("button", { name: "Discard take 1" }));
+    expect(send).toHaveBeenCalledWith("discard_pending", { batch_id: "b1", episode_id: `${SESSION}/episode_1` });
+    await waitFor(() => expect(container.querySelector(".op-body")?.hasAttribute("inert")).toBe(false));
+  });
+
+  it("opens End of day from the line about earlier sessions, where their takes are rows with the same two commands", async () => {
+    stubRoutes({ "/api/day-report": DAY_REPORT_FIXTURE });
+    const send = vi.fn().mockResolvedValue({ outcome: "ok", reason: null });
+    mount({ sendRecordingCommand: send, recordingSnapshot: recording({ pendingTakes: [earlierTake()] }) });
+    fireEvent.click(screen.getByRole("button", { name: "Review in End of day" }));
+    const dialog = screen.getByRole("dialog", { name: "End of day" });
+    const card = within(dialog).getByRole("region", { name: "Takes waiting for a decision" });
+    expect(within(card).getByText(RECOVER_RUNS_CHECKS)).not.toBeNull();
+    fireEvent.click(within(card).getByRole("button", { name: "Recover take 7" }));
+    // The batch is the current one, also for a take of an earlier session.
+    expect(send).toHaveBeenCalledWith("recover_pending", { batch_id: "b1", episode_id: "session_20260308-170200_def456/episode_7" });
+    await waitFor(() => expect(within(card).getByRole("button", { name: "Recover take 7" }).getAttribute("aria-busy")).toBe("false"));
+  });
+
+  it("holds the two commands in End of day while a take is being recorded, and says why", async () => {
+    stubRoutes({ "/api/day-report": DAY_REPORT_FIXTURE, "/api/setup": SETUP_READY });
+    mount({ recordingSnapshot: recording({ episodePhase: "RECORDING", currentEpisodeId: "e2", currentEpisodeElapsedMs: 0, pendingTakes: [earlierTake()] }) });
+    fireEvent.click(await screen.findByRole("button", { name: /Step 4, Wrap up/ }));
+    const card = await screen.findByRole("region", { name: "Takes waiting for a decision" });
+    expect((within(card).getByRole("button", { name: "Discard take 7" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(within(card).getByText("Finish the take being recorded first")).not.toBeNull();
+  });
+});
 
 describe("station uptime in the status strip", () => {
   it("shows the station's read-only chip beside its name once today's uptime is read", async () => {

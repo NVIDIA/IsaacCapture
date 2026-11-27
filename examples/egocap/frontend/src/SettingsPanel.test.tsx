@@ -544,6 +544,103 @@ describe("Advanced tab", () => {
   });
 });
 
+describe("Capture checks in the Advanced tab", () => {
+  /** The card's rows as label and value. */
+  const rowsOf = (card: HTMLElement) => Array.from(card.querySelectorAll("dl > div")).map((row) => [row.querySelector("dt")?.textContent, row.querySelector("dd")?.textContent]);
+
+  it("shows the thresholds in force, the file they came from and what the station changed, with nothing to edit", async () => {
+    renderPanel({ initialTab: "advanced" });
+    const card = await screen.findByRole("region", { name: "Capture checks" });
+    expect(within(card).getByText(/EGOCAP_QC_CONFIG/)).toBeTruthy();
+    expect(rowsOf(card)).toEqual([
+      ["Defaults file", "data_check_config.yaml"],
+      ["SHA-256", "<sha-256 of the defaults file>"],
+      ["Station overrides", "guardrails.gloves_expected = true"],
+      ["Checks", "On"],
+      ["A take marked bad is", "quarantined: set aside under _quarantine, not time-aligned"],
+      ["Camera minimum rate", "0.86 of each camera's rate; below it the take is rejected and its media removed"],
+      ["Frozen stream", "1 s without change marks the take bad"],
+      ["Gloves", "judged and required"],
+      ["Tracking gap", "1 s, warning only"],
+      ["Take length", "1 to 600 s, warning only"],
+    ]);
+    expect(card.querySelector("input, select, textarea, button")).toBeNull();
+  });
+
+  it("leads the card with the backend's notices when the station runs the camera rate rule switched off or loosened", async () => {
+    const backend = fakeBackend();
+    const checks = SETTINGS_FIXTURE.quality_checks!;
+    const notices = [
+      "The camera rate rule is switched off for this station: no take is rejected for a low camera rate.",
+      "This station sets its own expected camera rate (head_human_camera at 20 Hz): the camera rate rule judges against that rate, not the camera's declared one.",
+    ];
+    backend.loadDeployment = vi.fn(async () => ({ ...SETTINGS_FIXTURE, quality_checks: { ...checks, notices } }));
+    renderPanel({ initialTab: "advanced" }, backend);
+    const card = await screen.findByRole("region", { name: "Capture checks" });
+    const shown = within(card).getByRole("list", { name: "How this station's checks differ from the built-in ones" });
+    // Each is the backend's sentence as sent, written out and marked, not left to a reader of the rows below.
+    expect(within(shown).getAllByRole("listitem").map((item) => item.textContent)).toEqual(notices);
+    expect(within(shown).getAllByRole("listitem").every((item) => item.querySelector("svg.outcome-icon") !== null)).toBe(true);
+    expect(card.firstElementChild?.nextElementSibling?.nextElementSibling).toBe(shown);
+  });
+
+  it("shows no notice for a station that runs the checks as built in, nor for a backend that sends none", async () => {
+    renderPanel({ initialTab: "advanced" });
+    const card = await screen.findByRole("region", { name: "Capture checks" });
+    expect(within(card).queryByRole("list")).toBeNull();
+    cleanup();
+    const backend = fakeBackend();
+    const { notices: _none, ...older } = SETTINGS_FIXTURE.quality_checks!;
+    backend.loadDeployment = vi.fn(async () => ({ ...SETTINGS_FIXTURE, quality_checks: older }));
+    renderPanel({ initialTab: "advanced" }, backend);
+    expect(within(await screen.findByRole("region", { name: "Capture checks" })).queryByRole("list")).toBeNull();
+  });
+
+  it("says a station with quarantine off flags its bad takes, and names a switched-off check as off", async () => {
+    const backend = fakeBackend();
+    const checks = SETTINGS_FIXTURE.quality_checks!;
+    backend.loadDeployment = vi.fn(async () => ({
+      ...SETTINGS_FIXTURE,
+      quality_checks: {
+        ...checks,
+        station_overrides: { "guardrails.quarantine": false, "guardrails.camera_expected_fps": { head_human_camera: 60 } },
+        effective: { ...checks.effective, guardrails: { ...checks.effective?.guardrails, quarantine: false, camera_min_fps_enabled: false, freeze_enabled: false, gloves_expected: false } },
+      },
+    }));
+    renderPanel({ initialTab: "advanced" }, backend);
+    const rows = Object.fromEntries(rowsOf(await screen.findByRole("region", { name: "Capture checks" })));
+    expect(rows["A take marked bad is"]).toBe("flagged: kept with its session, not time-aligned");
+    expect(rows["Camera minimum rate"]).toBe("Off");
+    expect(rows["Frozen stream"]).toBe("Off");
+    expect(rows["Gloves"]).toBe("not expected");
+    expect(rows["Station overrides"]).toBe('guardrails.quarantine = false, guardrails.camera_expected_fps = {"head_human_camera":60}');
+  });
+
+  it("shows why the thresholds could not be read, and no threshold then", async () => {
+    const backend = fakeBackend();
+    backend.loadDeployment = vi.fn(async () => ({
+      ...SETTINGS_FIXTURE,
+      quality_checks: { error: "quality-check configuration is invalid; see backend logs", defaults_file: null, defaults_sha256: null, station_overrides: {}, effective: null },
+    }));
+    renderPanel({ initialTab: "advanced" }, backend);
+    expect(rowsOf(await screen.findByRole("region", { name: "Capture checks" }))).toEqual([
+      ["Status", "quality-check configuration is invalid; see backend logs"],
+      ["Defaults file", "—"],
+      ["SHA-256", "—"],
+      ["Station overrides", "none"],
+    ]);
+  });
+
+  it("shows no such card for a backend that does not report the checks", async () => {
+    const backend = fakeBackend();
+    const { quality_checks: _none, ...older } = SETTINGS_FIXTURE;
+    backend.loadDeployment = vi.fn(async () => older);
+    renderPanel({ initialTab: "advanced" }, backend);
+    expect(await screen.findByRole("region", { name: "Capture" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Capture checks" })).toBeNull();
+  });
+});
+
 describe("Deployment credential", () => {
   it("waits for a token and reloads deployment settings when one is entered", async () => {
     const { backend, props, rerender } = renderPanel({ controlToken: null, initialTab: "advanced" });

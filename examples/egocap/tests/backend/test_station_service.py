@@ -167,6 +167,24 @@ async def test_renaming_the_station_in_use_carries_its_day_to_the_new_name(tmp_p
     assert session.events == []  # the label did not change
 
 
+async def test_a_station_that_is_not_in_use_has_its_rename_recorded_too(tmp_path):
+    service, session, bench_id, other_id = await _with_two_stations(tmp_path)
+    other_name = next(s.name for s in service.registry.stations if s.station_id == other_id)
+    await service.select(bench_id)
+    session.events.clear()
+    session.blocked = TAKE_IN_PROGRESS  # a take is being recorded on the station in use: this is still allowed
+    await service.update(other_id, {"name": "Cart Y"})
+    # The station in use is untouched: no rotation, no new label. The other station's old name is remembered.
+    assert service.label() == "Bench A" and session.events == [("renamed", f"{other_name} -> Cart Y")]
+    session.events.clear()
+    # With no station in use at all, a rename is recorded as well.
+    session.blocked = None
+    await service.select(None)
+    session.events.clear()
+    await service.update(bench_id, {"name": "Bench Z"})
+    assert session.events == [("renamed", "Bench A -> Bench Z")]
+
+
 async def test_a_rename_is_kept_even_when_its_day_cannot_be_carried_over(tmp_path, caplog):
     service, session, bench_id, _ = await _with_two_stations(tmp_path)
     await service.select(bench_id)

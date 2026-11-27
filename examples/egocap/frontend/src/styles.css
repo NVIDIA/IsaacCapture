@@ -12,6 +12,8 @@
   --positive: #4ade80;
   --warning: #fbbf24;
   --critical: #f87171;
+  /* A take set aside in quarantine: its own colour, apart from flagged (warning) and rejected (critical). */
+  --quarantine: #a78bfa;
   --radius-card: 10px;
   --radius-card-lg: 14px;
   --radius-chip: 6px;
@@ -831,22 +833,27 @@ button.step:hover {
   font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.06em;
-  color: var(--text-secondary);
 }
 
-.wrap-up-tile-time {
+.wrap-up-tile-time,
+.wrap-up-tile-hint {
   font-size: 12px;
   color: var(--text-secondary);
 }
 
-/* One colour per outcome, shared by the tiles and the table. */
+/* The tile's edge takes the colour of its outcome's mark (see .outcome-mark below). */
 .wrap-up-tile--kept {
   border-left-color: var(--positive);
 }
 
 .wrap-up-tile--flagged,
-.wrap-up-tile--pending {
+.wrap-up-tile--pending,
+.wrap-up-tile--unknown {
   border-left-color: var(--warning);
+}
+
+.wrap-up-tile--quarantined {
+  border-left-color: var(--quarantine);
 }
 
 .wrap-up-tile--rejected {
@@ -857,29 +864,419 @@ button.step:hover {
   border-left-color: var(--accent);
 }
 
-.wrap-up-outcome {
-  font-weight: 600;
+/* Each reason of a take on a line of its own. */
+.wrap-up-finding {
+  display: block;
 }
 
-.wrap-up-outcome--kept {
-  color: var(--positive);
+.wrap-up-finding + .wrap-up-finding {
+  margin-top: 2px;
 }
 
-.wrap-up-outcome--flagged,
-.wrap-up-outcome--pending {
-  color: var(--warning);
-}
-
-.wrap-up-outcome--rejected {
-  color: var(--critical);
-}
-
-.wrap-up-outcome--discarded {
+/* A take's warnings, behind its reasons. */
+.wrap-up-findings {
+  margin-top: 2px;
+  font-size: 12px;
   color: var(--text-secondary);
 }
 
-.wrap-up-outcome--recording {
+.wrap-up-findings > summary {
+  cursor: pointer;
+}
+
+.wrap-up-findings ul {
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-4);
+}
+
+/* What this station's checks do differently from the built-in ones: written out above the thresholds, in the
+   warning colour with its mark, because nothing else on the page says so. */
+.capture-check-notices {
+  list-style: none;
+  margin: 0 0 var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  border: 1px solid var(--warning);
+  border-radius: var(--radius-chip);
+  font-size: 13px;
+}
+
+.capture-check-notices li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.capture-check-notices .outcome-icon {
+  margin-top: 3px;
+  color: var(--warning);
+}
+
+/* --- Outcome marks: each outcome has its own outline and colour, wherever a take's outcome is named --------- */
+
+.outcome-icon {
+  flex: none;
+  width: 1.05em;
+  height: 1.05em;
+}
+
+/* Drawn over a filled outline, in the colour behind it. */
+.outcome-icon-cut {
+  fill: none;
+  stroke: var(--canvas);
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.outcome-icon-line {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+
+.outcome-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.outcome-mark--kept {
+  color: var(--positive);
+}
+
+.outcome-mark--flagged,
+.outcome-mark--pending,
+.outcome-mark--unknown {
+  color: var(--warning);
+}
+
+.outcome-mark--quarantined {
+  color: var(--quarantine);
+}
+
+.outcome-mark--rejected {
+  color: var(--critical);
+}
+
+.outcome-mark--discarded {
+  color: var(--text-secondary);
+}
+
+.outcome-mark--recording {
   color: var(--accent);
+}
+
+/* --- What became of the last take, above the cameras --------------------------------------------------------- */
+
+.take-outcome-area {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.take-outcome {
+  --outcome: var(--text-secondary);
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  background: color-mix(in srgb, var(--outcome) 9%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--outcome) 45%, var(--border));
+  border-left: 6px solid var(--outcome);
+  border-radius: var(--radius-card);
+}
+
+.take-outcome--kept {
+  --outcome: var(--positive);
+}
+
+.take-outcome--flagged,
+.take-outcome--pending,
+.take-outcome--unknown {
+  --outcome: var(--warning);
+}
+
+.take-outcome--quarantined {
+  --outcome: var(--quarantine);
+}
+
+.take-outcome--rejected {
+  --outcome: var(--critical);
+}
+
+.take-outcome-icon {
+  width: 40px;
+  height: 40px;
+  margin-top: 2px;
+  color: var(--outcome);
+}
+
+.take-outcome-body {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.take-outcome-headline {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-3);
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.take-outcome-length {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+/* The backend's sentences: large enough to read standing at the station. */
+.take-outcome-reasons,
+.take-outcome-notes {
+  margin: var(--space-1) 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 15px;
+}
+
+.take-outcome-notes {
+  color: var(--text-secondary);
+}
+
+.take-outcome-effect,
+.take-outcome-where {
+  margin: var(--space-1) 0 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.take-outcome-where code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow-wrap: anywhere;
+}
+
+.take-outcome-warnings {
+  margin-top: var(--space-1);
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.take-outcome-warnings > summary {
+  cursor: pointer;
+}
+
+.take-outcome-warnings ul {
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-4);
+}
+
+/* Takes of earlier sessions hold nothing, so they get one quiet line. */
+.take-outcome-earlier {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-1) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
+  font-size: 13px;
+  color: var(--warning);
+}
+
+.take-outcome-earlier > span {
+  color: var(--text-main);
+}
+
+/* --- Recover and Discard for a pending take ------------------------------------------------------------------ */
+
+.pending-take-actions {
+  flex: 0 1 420px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 260px;
+}
+
+.pending-take-note,
+.pending-take-blocked,
+.pending-take-feedback,
+.pending-take-unreadable {
+  margin: 0;
+  font-size: 13px;
+}
+
+.pending-take-unreadable {
+  color: var(--warning);
+}
+
+/* Discard for a complete take that only cannot be finished right now: there, but not put forward. */
+.pending-take-buttons .pending-take-discard--aside {
+  flex: 0 0 auto;
+  min-height: 32px;
+  font-size: 12px;
+}
+
+.pending-take-blocked {
+  color: var(--text-secondary);
+}
+
+.pending-take-feedback {
+  color: var(--warning);
+}
+
+.pending-take-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.pending-take-buttons .recording-button {
+  flex: 1 1 150px;
+  min-height: 44px;
+  font-size: 15px;
+}
+
+/* A running command holds its button without disabling it, so focus stays where it was. */
+.pending-take-buttons .recording-button[aria-disabled="true"] {
+  cursor: progress;
+  opacity: 0.7;
+}
+
+/* Recover is the answer that loses nothing, so it is the filled one. Scoped to the pair of buttons, so it outranks
+   the plain recording button it is drawn as. */
+.pending-take-buttons .recording-button--recover:enabled {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #06111f;
+}
+
+.pending-take-buttons .recording-button--recover:enabled:hover {
+  filter: brightness(1.08);
+}
+
+/* The rows of takes waiting, at the top of the day's summary. */
+.pending-takes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.pending-take {
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--warning);
+  border-radius: var(--radius-chip);
+}
+
+.pending-take-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-3);
+  font-size: 13px;
+}
+
+.pending-take-facts .settings-note {
+  margin: 0;
+}
+
+.pending-take-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.pending-take-holds {
+  padding: 0 var(--space-2);
+  border: 1px solid var(--warning);
+  border-radius: var(--radius-chip);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--warning);
+}
+
+.pending-take-reason {
+  margin: var(--space-1) 0 var(--space-2);
+  font-size: 14px;
+}
+
+.pending-take .pending-take-actions {
+  flex: none;
+}
+
+/* In a row of the list the two buttons keep their own width instead of filling the dialog. */
+.pending-take .pending-take-buttons .recording-button {
+  flex: 0 0 auto;
+  min-width: 190px;
+  min-height: 40px;
+}
+
+.pending-takes + .take-outcome {
+  margin-top: var(--space-3);
+}
+
+/* --- The question before a pending take is discarded --------------------------------------------------------- */
+
+/* Above the Settings and End of day dialogs: the question can be asked over either. */
+.discard-take-backdrop {
+  z-index: 42;
+}
+
+.discard-take-dialog {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(520px, 92vw);
+  max-height: 92vh;
+  overflow-y: auto;
+  padding: var(--space-5) var(--space-6);
+  background: var(--surface);
+  border: 1px solid var(--critical);
+  border-radius: var(--radius-card-lg);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+  z-index: 43;
+}
+
+.discard-take-dialog h2 {
+  margin: 0 0 var(--space-2);
+  font-size: 20px;
+}
+
+.discard-take-dialog p {
+  margin: 0 0 var(--space-3);
+}
+
+.discard-take-facts dd {
+  overflow-wrap: anywhere;
+}
+
+.discard-take-note {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.discard-take-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+}
+
+.discard-take-buttons button {
+  height: 40px;
+  font-size: 14px;
 }
 
 .wrap-up-time {
@@ -942,15 +1339,26 @@ button.step:hover {
   margin-top: var(--space-2);
 }
 
-/* Mostly text, unlike the tracking tables this style comes from: read left to right, numbers still right-aligned. */
-.wrap-up-table th,
-.wrap-up-table td {
+/* Mostly text, unlike the tracking tables this style comes from: read left to right, numbers still right-aligned.
+   Named by both classes, so these outrank the tracking tables' right-aligned cells, which are defined further down. */
+.data-table.wrap-up-table thead th,
+.data-table.wrap-up-table td {
   text-align: left;
+  vertical-align: top;
+}
+
+.data-table.wrap-up-table td {
   overflow-wrap: anywhere;
 }
 
-.wrap-up-table th.num-cell,
-.wrap-up-table td.num-cell {
+/* A heading and an outcome are a word or two: broken in the middle they stop being readable. */
+.data-table.wrap-up-table thead th,
+.wrap-up-table .outcome-mark {
+  white-space: nowrap;
+}
+
+.data-table.wrap-up-table thead th.num-cell,
+.data-table.wrap-up-table td.num-cell {
   text-align: right;
 }
 
@@ -1812,8 +2220,7 @@ below for the narrow/stacked layout). */
   gap: var(--space-2);
 }
 
-.recording-feedback,
-.recording-last-result {
+.recording-feedback {
   margin: 0;
   font-size: 13px;
   color: var(--text-secondary);
@@ -2258,6 +2665,18 @@ below for the narrow/stacked layout). */
   line-height: 1;
 }
 
+/* Takes of the batch that were not kept, each kind under its own mark. */
+.op-marked {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
 .op-last {
   min-width: 140px;
 }
@@ -2265,19 +2684,6 @@ below for the narrow/stacked layout). */
 .op-last-value {
   display: block;
   font-size: 14px;
-  font-weight: 600;
-}
-
-.op-last--kept .op-last-value {
-  color: var(--positive);
-}
-
-.op-last--rejected .op-last-value {
-  color: var(--critical);
-}
-
-.op-last--discarded .op-last-value {
-  color: var(--text-secondary);
 }
 
 .op-health {
@@ -2349,6 +2755,41 @@ below for the narrow/stacked layout). */
   text-overflow: ellipsis;
   font-weight: 500;
   color: var(--text-secondary);
+}
+
+/* --- Last take's outcome ------------------------------------------------- */
+
+/* Filled by the recording panel; while it holds nothing it takes no room and no gap. */
+.op-outcome:empty {
+  display: none;
+}
+
+/* A take can fail for several cameras at once, each with its own sentence. The cameras keep most of the column:
+   past a third of the window's height the outcome scrolls inside itself. */
+.op-outcome {
+  max-height: 34vh;
+  overflow-y: auto;
+}
+
+/* In a window too short for the outcome, the cameras and the controls together, the column scrolls: the cameras
+   are never squeezed out of sight to make room. */
+.op-main {
+  overflow-y: auto;
+}
+
+.op-main > .op-stage {
+  min-height: 120px;
+}
+
+/* A narrow main column: the two buttons go under the sentences instead of squeezing them. */
+@container op-main (max-width: 900px) {
+  .take-outcome {
+    flex-wrap: wrap;
+  }
+
+  .take-outcome .pending-take-actions {
+    flex: 1 1 100%;
+  }
 }
 
 /* --- Camera stage -------------------------------------------------------- */
@@ -2508,7 +2949,6 @@ below for the narrow/stacked layout). */
 /* The bar above already shows the state, timer, task, count and last result; the dock keeps only controls. */
 .op-dock .recording-panel-header,
 .op-dock .recording-status,
-.op-dock .recording-last-result,
 .op-dock .recording-actions-divider {
   display: none;
 }

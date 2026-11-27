@@ -392,3 +392,45 @@ def test_count_trajectories_skips_non_episode_dirs_and_empty_attrs(tmp_path):
     (session_dir / "episode_x").mkdir()  # fails int() parse
     (session_dir / "episode_0").mkdir()  # no zarr.json
     assert count_trajectories(tmp_path, "2026-01-01") == {}
+
+
+def test_every_take_of_a_folder_stamped_as_quarantine_is_excluded_even_before_its_list_is_written(tmp_path):
+    """The recorder stopped after the take arrived and before the folder's list of discarded takes was written."""
+    folder = tmp_path / "_quarantine" / "session_20260101-100000_abc123"
+    _write_zarr_json(folder, {"quarantine": True, "discarded_episode_indices": [], "discarded_reasons": {}})
+    _write_session_config(folder, "station_01")
+    _write_zarr_json(folder / "episode_1", {"episode_duration": 4.0, "recorded_at": "2026-01-01; 10-00-00"})
+    counted = count_trajectories(tmp_path, "2026-01-01")["_quarantine/session_20260101-100000_abc123"]
+    assert (counted["total"], counted["valid"], counted["excluded"]) == (1, 0, 1)
+    assert (counted["valid_seconds"], counted["excluded_seconds"]) == (0.0, 4.0)
+    breakdown = compute_station_data_breakdown(tmp_path, "station_01", "2026-01-01")
+    assert breakdown == {"total_seconds": 4.0, "valid_seconds": 0.0, "excluded_seconds": 4.0}
+
+
+def test_a_take_that_says_it_was_quarantined_is_excluded_whatever_its_folder_says(tmp_path):
+    """The folder's own stamp is unreadable; the take still carries the fact itself."""
+    folder = tmp_path / "_quarantine" / "session_20260101-100000_abc123"
+    folder.mkdir(parents=True)
+    (folder / "zarr.json").write_text("{ not json")
+    _write_session_config(folder, "station_01")
+    attributes = {"episode_duration": 4.0, "recorded_at": "2026-01-01; 10-00-00", "quarantined": True}
+    _write_zarr_json(folder / "episode_0", attributes)
+    counted = count_trajectories(tmp_path, "2026-01-01")["_quarantine/session_20260101-100000_abc123"]
+    assert (counted["valid"], counted["excluded"]) == (0, 1)
+    assert compute_station_data_breakdown(tmp_path, "station_01", "2026-01-01")["valid_seconds"] == 0.0
+
+
+def test_an_ordinary_folder_still_counts_by_its_list_of_discarded_takes(tmp_path):
+    _build_session(
+        tmp_path,
+        "Kitchen",
+        "2026-01-01-10-00-00",
+        "station_01",
+        episodes={
+            0: {"episode_duration": 5.0, "recorded_at": "2026-01-01; 10-00-00", "quarantined": False},
+            1: {"episode_duration": 3.0, "recorded_at": "2026-01-01; 10-05-00", "quarantined": False},
+        },
+        discarded=[1],
+    )
+    counted = count_trajectories(tmp_path, "2026-01-01")["Kitchen/2026-01-01-10-00-00"]
+    assert (counted["valid"], counted["excluded"]) == (1, 1)

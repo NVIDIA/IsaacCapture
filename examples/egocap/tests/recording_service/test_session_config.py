@@ -151,6 +151,7 @@ def _pre_frame_type_digest(config: ServiceConfig) -> str:
         del qc["capture"]
     else:
         qc["capture_algorithm_version"] = impl.ALGORITHM_VERSION
+        del qc["capture"]["source"]  # where the thresholds were read from is not part of the digest
     canonical = {
         **({"routing": True} if config.routing is not None else {}),
         "numeric": [

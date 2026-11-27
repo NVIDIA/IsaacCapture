@@ -23,7 +23,7 @@ service = RecordingService(ServiceConfig(output_root, numeric_sources, video_sou
 await service.open_session()
 episode = await service.start_episode("task text", "operator")
 service.submit_sample(episode.episode_id, sample)  # ACCEPTED or FULL; invalid input raises
-result = await service.stop_episode(episode.episode_id)  # KEPT / REJECTED / RECOVERY_REQUIRED
+result = await service.stop_episode(episode.episode_id)  # KEPT / QUARANTINED / REJECTED / RECOVERY_REQUIRED
 await service.close()
 ```
 
@@ -51,20 +51,76 @@ QcConfig(
         pose_streams=(
             ("pico_controller", "head_pose"),
         ),  # (numeric source, float field) to watch; must be required
+        tracking_gap_sources=("pico_controller",),  # sources whose longest time without a row is measured
+        duration_limits_s=(1.0, 600.0),  # shortest and longest take; None runs no duration check
+        camera_expected_size=(
+            ("head_human_camera", None),
+        ),  # camera -> (width, height) of its encoded file; None = the source's own size
         # defaults: camera_min_fps_ratio=0.86, freeze_seconds=1.0, freeze_eps=1e-6,
-        # flat_seconds=2.0, flat_eps=1e-3
+        # flat_seconds=2.0, flat_eps=1e-3, tracking_gap_seconds=1.0, fps_deviation_pct=10.0
     ),
 )
 ```
 
+An application does not have to write these by hand: `egocap.recording.capture_qc_policy` reads the documented
+defaults file (`egocap/config/data_check/data_check_config.yaml`) and a station's overrides into one policy, and
+`capture_config_for` turns that policy and the session's cameras and pose streams into this value.
+
 | Check | Decision |
 |---|---|
-| `camera_min_fps:<camera>` (gate): average rate `(frames-1)/duration` below `ratio x expected` (fewer than two frames counts as 0 fps) | `REJECTED_CAMERA`: the take is rejected and only its own data is removed |
+| `camera_min_fps:<camera>` (gate), two questions with the same `ratio`. The camera's average rate `(frames-1)/duration` over its own frames is below `ratio x expected` (asked when its frames span ten frame intervals of its expected rate). Or, in a take of thirteen intervals or more by its longest source, the camera recorded fewer frames than `ratio x (expected x take length - 3)`. A take too short for both is not judged | `REJECTED_CAMERA`: the take is rejected and only its own data is removed |
 | `camera_frame_parity` (opt-in `camera_parity`): the listed cameras' frame counts differ by more than `camera_parity_max_diff` | `REJECTED_CAMERA` |
-| `sustained_freeze:<source>/<field>`: no change above `freeze_eps` for `freeze_seconds` | `FLAGGED_BAD`: the episode is kept, with `bad_episode = True` and the native `freeze_check_passed = False` (with `freeze_check_issues`) in its metadata |
+| `sustained_freeze:<source>/<field>`: no change above `freeze_eps` for `freeze_seconds` | `FLAGGED_BAD`: the episode is kept, with `bad_episode = True` and the native `freeze_check_passed = False` (with `freeze_check_issues`) in its metadata; with `ServiceConfig.quarantine` it is finalized in the quarantine folder (below) |
 | `avatar_hand_liveness:<source>/<side>` (opt-in `avatar_hand_sources`): a hand with fewer than `avatar_min_states` rows, no recorded stream, or only streams frozen for the whole episode (a dead or disconnected glove) | `FLAGGED_BAD` |
 | `pico_body_joints:<source>` (opt-in `pico_body`): wrong shape, no frames, non-finite values, or more invalid / all-identity frames than allowed | `FLAGGED_BAD` |
-| `flat_motion`, `dead_stream` (a pose stream frozen the whole episode, noted as sensor dropout when pinned at identity), `frame_drops:<camera>` (more than `max_dropped_frames` in any `drop_window_s`) | advisory: warnings only; `frame_drops` is also saved as the native `frame_drops` metadata |
+| `tracking_gap:<source>` (`tracking_gap_sources`, with `tracking_gap_marks_bad`): no row for `tracking_gap_seconds`, or fewer than two rows. A source that omits rows while its device is untracked shows a dropout only here: the freeze check compares consecutive rows and cannot see a hole | `FLAGGED_BAD`. Without `tracking_gap_marks_bad` the same measurement is the advisory `tracking_gap_warning:<source>` |
+| `duration` (`duration_limits_s`, with `duration_marks_bad`): the longest single-source time span outside the limits | `FLAGGED_BAD`. Without `duration_marks_bad` it is the advisory `duration_warning` |
+| `flat_motion`, `dead_stream` (a pose stream frozen the whole episode, noted as sensor dropout when pinned at identity), `zero_pose:<source>/<field>` (rows holding a 4x4 block below `zero_pose_eps`, with the row count stored), `frame_drops:<camera>` (more than `max_dropped_frames` in any `drop_window_s`), `camera_rate_measurable:<camera>` (the take was too short for a camera rate, so `camera_min_fps` and `camera_fps_deviation` said nothing), `camera_fps_deviation:<camera>` (average rate more than `fps_deviation_pct` above or below the expected rate, which is what catches a rate declared too low), `resolution:<camera>` (`camera_expected_size`: the encoded file's frame size differs from the declared one) | advisory: warnings only; `frame_drops` is also saved as the native `frame_drops` metadata |
+
+`camera_min_fps_enabled`, `freeze_enabled` and `dead_stream_enabled` switch one check off and leave the others on
+the same streams running. A switchable check reports under a different name as a gate and as an advisory, so a
+stored report says which it was without the policy.
+
+**What the camera rate rule asks.** Rejecting a take removes its media, so the rule asks two plain things of
+each camera, both with the same share (`camera_min_fps_ratio`, 0.86 by default) of its expected rate.
+
+1. *Its rate while it ran*: `(frames - 1) / (last frame - first frame)` must reach `ratio x expected`. Asked
+   when the camera's own frames span ten frame intervals of its expected rate (`MIN_RATE_INTERVALS`; 0.33 s at
+   30 Hz). Over ten intervals one dropped frame costs a tenth of the average, which 0.86 allows; over seven or
+   fewer it alone would reject the take.
+2. *How much of the take it recorded*: `frames >= ratio x (expected x take length - 3)`. The take's length is
+   the longest span of any one of its sources, so `expected x take length` is the frames a take of that length
+   holds. Three intervals come off first (`CAMERA_PHASE_INTERVALS`): a healthy camera's first frame comes up to
+   one interval after the take's first sample and its last up to one before the take's last, and a frame can be
+   a little late. Asked of a take of thirteen intervals or more (0.43 s at 30 Hz). The formula and its reason
+   are in one place, `capture_qc.frames_needed`.
+
+The first question alone cannot see a camera that ran well for a part of the take: ten intervals of perfect
+frames in a take of three seconds are a perfect rate. The second counts, so it has no edge to fall off: a
+camera that starts late or stops early loses the frames that costs and no more, and one that covered a
+fraction of the take fails. A finding of the second question reads "N frame(s) recorded of the F a T s take
+holds at R fps (needs M)", and the result stores `frames`, `take_frames`, `needed_frames`, `take_s` and
+`span_s` beside `fps` when the rate was measured.
+
+A take too short for both questions is not judged: the gate passes with the evidence "too short to measure a
+rate" and stores no rate, `camera_rate_measurable` adds a warning that says how many frames arrived in how
+long, and the take's length is left to the duration check, which with the default limits warns that it is
+under 1 s. Both thresholds, ten and thirteen intervals, are exact to a hundredth of a frame interval
+(`capture_measure.INTERVAL_TOLERANCE`), and so is the frame count; that is far above the rounding of the
+stamps, so the same take gets the same verdict at every camera rate.
+
+What a camera that loses nothing must do to be rejected by the second question: miss, at the two ends of the
+take together, more than 14 % of the take plus 2.6 frame intervals. At 30 Hz that is a first frame more than
+0.23 s after Record in a 1 s take, 0.51 s in a 3 s take, 1.5 s in a 10 s take. No real camera's start has been
+measured against this.
+
+**A station can switch the rate rule off.** Everything above is the policy a station's file resolves to, and
+that file can turn the rule off or weaken it: `guardrails.enabled: false`,
+`guardrails.camera_min_fps_enabled: false`, a low `guardrails.camera_min_fps_ratio`, or a low
+`guardrails.camera_expected_fps` for one camera. A take whose camera delivered half its frames is then kept,
+counted as saved and time-aligned, with at most a warning. Only the file on the recording PC can do this; no
+command from the page can. The backend's settings view lists it in `quality_checks.notices`; nothing else on the
+page shows it.
 
 Each device check runs only for the sources you declare, and the declaration is validated against the recorded
 schema before recording (an Avatar source without hand fields, a Pico body field that is not a float `(24, 4, 4)`
@@ -79,8 +135,49 @@ stream is measured separately, so one read error cannot erase another's
 measured failure. `EpisodeResult.qc_decision` and `capture_quality` carry the decision and per-check results (with
 the measured values); kept episodes store them as `capture_qc_*` metadata, with `domain_checks` set to `EXECUTED` or
 `SKIPPED`. `freeze_check_passed` is written only when a freeze check ran (`True` if it passed, `False` if it failed).
-`bad_episode` is a local classification only: **quarantine routing is not supported** and a bad episode is finalized
-like any other.
+
+**Where a bad take goes (`ServiceConfig.quarantine`).** Off, a take marked bad is finalized like any other and
+carries `bad_episode = True`. On, it is finalized at `<output_root>/_quarantine/<session>/episode_<N>` instead
+(`<N>` is its index in its session), with `quarantined = True` in its metadata, and ends
+`Disposition.QUARANTINED` with `EpisodeResult.quarantine_path` set and `final_path` empty, so nothing that
+consumes published output takes it for one. The session never moves: only where that one take is published
+differs, and the manifest records it (`finalization: QUARANTINE`, then phase `QUARANTINED`).
+
+- The session's quarantine folder is created when its first take is sent there, stamped as that session's own
+  like a routed group, and given the session's frozen `config.yaml` and preserved calibration files. It is built
+  with its stamp inside the session's sidecar directory and renamed into place, so it never exists without the
+  stamp: whatever interrupts the claim leaves no folder or the finished one. An empty folder with no stamp counts
+  as absent and is replaced; one that holds anything without this session's stamp is never adopted.
+- Its totals list every episode in it under `discarded_episode_indices` with its reasons, and they are rewritten
+  before the take's `QUARANTINED` checkpoint: a recorder stopped in between leaves the take pending, and the
+  recovery repeats them. A quarantined take is not counted as valid in any state: the folder is stamped
+  `quarantine: true` and each take in it says `quarantined: true`, and the daily counters exclude on either.
+- The quarantine location must be a plain directory on the file system of the recordings, since a take gets
+  there by one rename. A location that is a link, is a file, or is on another file system refuses a new session
+  (`ConfigurationError: quarantine location is a link ...`) and every later `start_episode`, not the first bad
+  take. A session reopened to resolve what it left behind is not refused: `recover_episode` of a take that was
+  to be quarantined says why it cannot finish, and `discard_pending` still works.
+- A quarantined take takes no output slot in a routed group, like a rejected one.
+- The path is canonical and validated like a routed one (no symlink, no traversal, the folder must carry this
+  session's stamp) before any rename. A crash between the rename and the `QUARANTINED` checkpoint is recovered
+  by identity: the take is found where it was published and its data is not written again.
+- Discard never deletes quarantined output, and a durably quarantined take is not pending, so there is nothing
+  to discard. A take still in its pending directory is another matter: that directory is the take's own
+  unfinished data wherever it was going, so it can be discarded whatever the quarantine folder looks like
+  (a link, a file, a slot something else holds).
+- The switch is part of the configuration digest only when it is on, and never of the layout digest: a take
+  still to be judged must be finished under the setting it was recorded with, while a checked take finishes by
+  its recorded intent whatever the switch says later.
+- No studio folder can be named `_quarantine`: a studio name loses its leading underscores when it becomes a
+  directory name.
+
+**Exempt takes.** `start_episode(..., exempt_from_capture_checks=True)` starts a take the capture checks never
+judge, for a calibration recording that holds still or covers a lens on purpose. Storage integrity is still
+checked. The take is kept with the decision `SKIPPED`, and its manifest (`capture_checks_exempt`) and metadata
+(`capture_qc_exempt`) say why. The flag is frozen when the take starts, so a recovery treats it the same way.
+In every other respect an exempt take is an ordinary saved take: it ends `KEPT`, a caller that counts kept takes
+counts it, and the backend hands it to time alignment like any other. A caller that must tell them apart reads
+the attribute.
 
 The configuration a pending take must match depends on how far it got: a SEALED take is still to be judged, so the whole
 configuration (including the capture policy and `ALGORITHM_VERSION`) must match; a CHECKED take already carries its
@@ -88,10 +185,77 @@ decision and the policy that made it, so only the layout-affecting parts (source
 calibration) must match, and a new capture policy or algorithm cannot strand it.
 
 The decision is made durable (with the exact policy and algorithm version, frozen when the take starts) before any
-cleanup, together with one *finalization intent* for the checked take: `KEEP` publishes it, `REMOVE` deletes its own data
-(a camera rejection), `RETAIN` leaves its data for explicit resolution (an integrity failure). Recovery follows the
+cleanup, together with one *finalization intent* for the checked take: `KEEP` publishes it, `QUARANTINE` publishes it
+in the quarantine folder, `REMOVE` deletes its own data (a camera rejection), `RETAIN` leaves its data for explicit
+resolution (an integrity failure). Recovery follows the
 recorded intent and never re-derives it from policy. If removing a camera-rejected take's data fails or is interrupted, the take stays listed for
-`recover_episode`, which finishes the removal (the ownership stamp is deleted last so it stays retryable). Changing the
+`recover_episode`, which finishes the removal (the ownership stamp is deleted last so it stays retryable).
+
+**No take ends where neither call resolves it.** `discard_pending` first asks whether the take may be discarded
+at all (a take already in its final place is refused, and nothing is recorded), then writes `discard_requested`
+into the manifest, and only then deletes; for a take that was to be quarantined it also clears what an
+interrupted claim of the quarantine folder left in the sidecar (a plain directory only: a link or a file under
+that name is left alone). Whatever interrupts the deletion, the record says the take's data was
+being removed: its emptied directory is still its own, `discard_pending` finishes the job, and `recover_episode`
+refuses it, because its data may be partly gone. `tests/recording_service/test_no_stuck_take.py` stops the
+recorder before every file-changing call of starting, finishing, quarantining, rejecting and discarding a take
+and checks that a new recorder resolves it with one of the two calls, in either order.
+
+**A take rejected for integrity** keeps its data in `episode_<N>.pending`. It is resolved (it blocks nothing),
+`retained_rejections()` lists it for the session a recorder has open while that data is on disk,
+`recover_episode` refuses it, and `discard_pending` removes the data and records `DISCARDED`; the manifest keeps
+the failed integrity report. A read of the whole output (below) does not list it: once its session is closed its
+data simply stays at `<session>/episode_<N>.pending`, as it always has.
+
+**What a note says about the disk.** A recorder note that comes from a failed write names the cause in a word
+of its own right after its first words: `write failed [storage: full]: ...`, and likewise `quota`, `read-only`
+and `denied` (`ENOSPC`, `EDQUOT`, `EROFS`, `EACCES`/`EPERM`). The word is written only for a failure on a file
+under the recording output: the system's error number says what went wrong and the error's own file name says
+where, and neither is read from text. A calibration file that cannot be read or an encoder program that cannot
+be run is a permission error too, and not the recordings disk; a failure that names no file is nobody's. Only
+the failure and what it was raised from are looked at. The system names no file when a write or a sync fails,
+which is how a full disk usually shows, so the recorder's own writers (a record, a take's rows, the sync of a
+take's directory) put the name of the file they were writing on such an error (`episode_layout.naming_the_file`).
+`storage_problem(exc, output_root)` gives the same word for a failure a caller caught itself. A write that
+fails during a take is noted beside the reason the take was interrupted for. A discard that is refused before
+it begins is noted as `discard refused: ...` (the take is already in its final place, or the directory under
+its name is not its own), not as a failed one: repeating it would change nothing.
+
+**Which sessions are open.** A recorder holds its session's lock, and for as long as it does (recording, sealed,
+being checked, idle between takes) it rewrites the lock file about once a second from a thread of its own: the
+beat. The lock tells another recorder on the same machine at once. The beat tells a reader wherever the
+directory can be seen, also where a lock taken on one machine is not seen on another, and it needs no clocks to
+agree: a reader looks at the lock file twice, 2.5 s apart or more by its own clock, and a session whose file
+changed in between is open. No time on the disk is ever compared with the reader's clock, so files stamped in
+the future change nothing. One beat is a 20-byte write and a time stamp.
+
+A beat that stops is not seen by the reader it was meant for, so the recorder watches its own. Whatever a beat
+raises, it is logged when it begins and tried again a beat later; the thread that beats does not end before
+the session is released. `RecordingService.beat_silence()` is the seconds since the last beat was written once
+they reach the reader's 2.5 s (a stalled disk, a write that fails, a starved process), else `None`;
+`snapshot().issues` says so while it lasts; and a take during which the beat stopped that long carries the
+note `session beat stopped during the take` in its record and its result. The recorder goes on recording: it
+cannot make the disk take a beat, and the take in hand is safest finished.
+
+**What earlier sessions left behind.** `pending_under_output_root()` lists, without opening any session, the
+unresolved takes in the sessions this station recorded, and records found in a session directory they were not
+written for (`PendingEpisode.misplaced`, with `written_for` naming the session the record belongs to: a
+directory copied or renamed by hand; listed, never acted on, and such a directory's records are reported as
+unreadable when it is opened). A session is this station's when the name frozen in its `config.yaml` is one of
+`stations` (every name the station has had; by default the configuration's own `station_label`) or when it
+carries no name at all. An entry of the output that cannot be read is passed over and logged once.
+
+Pass the same `OutputScan` to repeated reads. It is what tells an open session from an abandoned one: a take is
+listed from the second read on, once two looks 2.5 s apart or more found its session's lock free and its beat
+unchanged. `OutputScan.judge(session)` answers the same for one session before a caller reopens it, and
+`note_closed(session)` records that the caller itself just released it. It is also what keeps repeated reads
+cheap: a session read with nothing left, and a session whose `config.yaml` was read and names another station,
+are not opened again, so a repeated read costs one listing of the output plus the sessions that still hold a
+take. Nothing is concluded from a session whose lock was held, whose beat was seen, or whose `config.yaml`
+could not be read yet (a new session has its sidecar before its `config.yaml`): it is looked at again. Without
+an `OutputScan` the call is a single look that asks each session's lock and nothing else.
+
+Changing the
 capture policy or algorithm makes an in-flight take incompatible rather than re-judging it silently. Manifests written
 before capture QC existed (schema 1) still recover and read as "not run".
 
@@ -148,9 +312,9 @@ ServiceConfig(
   and format section) cannot run against a session's or routed group's `config.yaml`; that reader needs its source
   configuration supplied separately, never read from the recorded output.
 
-No `data_check_config.yaml` is written in each group directory, and there is no separate
-timestamp-consistency, time-range overlap, duration or resolution advisory check (the integrity
-check already verifies each video's frame count). Group totals are recomputed fresh whenever a
+No `data_check_config.yaml` is written in each group directory (the policy a take was judged by is stored
+with the take, as `capture_qc_policy`), and there is no time-range overlap check across sources: their
+timestamps are never subtracted from one another. Group totals are recomputed fresh whenever a
 take in the group is finalized or recovered, not reconciled against a prior count when a session
 is reopened. An integrity-rejected take keeps its data and reports its path in its result; it is
 not listed in the pending list. Samples the caller never submitted, such as ones dropped before
@@ -178,9 +342,12 @@ Behavior worth knowing:
     it out of `.recording/` once the episode's data has been dealt with;
   - a sealed or checked pending directory whose identity stamp (`recording_episode_id` in its root
     metadata) is missing or belongs to another episode: recovery and discard both refuse it, so inspect the
-    directory and remove or re-stamp it by hand. The one exception is an empty directory left by an interrupted
-    removal of a camera-rejected take (stamp deleted last, durably recorded in the manifest): that is finished by
-    recovery or discard;
+    directory and remove or re-stamp it by hand. The exception is an empty directory left by an interrupted
+    removal whose intent is on record (a camera-rejected take, or a take with `discard_requested`; the stamp is
+    deleted last): that is finished by recovery or discard for the first and by discard for the second;
+  - a manifest written for another session than the directory that holds it (a session directory copied or
+    renamed by hand): it is listed in the snapshot issues like an unreadable one, nothing acts on it, and it
+    blocks a new take in that directory;
   - a missing or changed session copy of a required calibration asset: `open_session` refuses the session.
     Restore the copy from the original file (its hash is recorded in `.recording/calibration_assets.json`).
 - Manifest checkpoints are published in memory only after they are durably written. If the SEALED checkpoint
@@ -191,12 +358,12 @@ Behavior worth knowing:
 - `close()` during RECORDING discards the active take; a stop that was already accepted is allowed to finish.
 - The service takes a detached snapshot of its configuration at construction; later changes to the caller's
   config objects do not affect it.
-- Quarantine routing is not supported; requesting it (`ServiceConfig.quarantine`) is a configuration error.
 
 | Module | Contents |
 |---|---|
 | `models.py` | Configuration, sample, result and error types (all recording-owned frozen dataclasses; arrays and dicts inside them are not deep-frozen). |
 | `recording_service.py` | The service. |
+| `output_scan.py` | Reading what earlier sessions left behind across the whole output, cheaply when repeated. |
 
 Storage, quality checking, routing and dataset reading live in `egocap/recording/`
 (`episode_store.py`, `episode_layout.py`, `dataset_check.py`, `dataset_reader.py`, `capture_qc.py`, `capture_measure.py`,
@@ -207,6 +374,9 @@ Storage, quality checking, routing and dataset reading live in `egocap/recording
 
 `tests/recording_service/` runs the public API against a real recorded episode
 (`EGOCAP_REAL_EPISODE=<episode dir>`) with the real backend; without it those tests are
-SKIPPED. `recording/tools/replay_episode.py` is the full acceptance run: it replays an
+SKIPPED. The quarantine tests, the tests of every path that deletes a take's media, the stop-at-every-step runs
+and the tests of what a read of the output lists (`test_quarantine_service.py`, `test_quarantine_location.py`,
+`test_removal_scope.py`, `test_no_stuck_take.py`, `test_takes_left_behind.py`, `test_short_take_verdicts.py`)
+build their takes in the test and always run. `recording/tools/replay_episode.py` is the full acceptance run: it replays an
 episode through the service and independently verifies the output against a SHA-256 manifest
 of the input. These tests are not wired into CI; run them locally.

@@ -4,7 +4,7 @@
 
 /** The end-of-day calls: what each sends, the backend's own reason on a refusal, and a malformed body. */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { correctSession, fetchDayReport, saveDayReport } from "./dayReportApi";
+import { correctSession, fetchDayReport, parseReply, saveDayReport, tallyRows } from "./dayReportApi";
 import { DAY_REPORT_FIXTURE } from "./dayReportTestDoubles";
 import { SettingsHttpError, SettingsParseError } from "./settingsApi";
 
@@ -58,5 +58,55 @@ describe("the day report", () => {
     }
     stubFetch(200, { updated: "episode_0", missing: [] });
     await expect(correctSession("tok", { session: "s", episodes: "0", task: "x" })).rejects.toThrow(SettingsParseError);
+  });
+
+  it("rejects a take that does not say what became of it, where it is or which it is", () => {
+    const [session] = DAY_REPORT_FIXTURE.report.sessions;
+    for (const broken of [{ disposition: null }, { location: undefined }, { episode_id: 4 }]) {
+      const body = { ...DAY_REPORT_FIXTURE, report: { ...DAY_REPORT_FIXTURE.report, sessions: [{ ...session, episodes: [{ ...session.episodes[0], ...broken }] }] } };
+      expect(() => parseReply(body)).toThrow(SettingsParseError);
+    }
+    expect(() => parseReply({ ...DAY_REPORT_FIXTURE, report: { ...DAY_REPORT_FIXTURE.report, sessions: [{ ...session, by_disposition: null }] } })).toThrow(SettingsParseError);
+  });
+
+  it("fills in what a backend without the checks' sentences leaves out, and does not guess whether media was removed", () => {
+    const [session] = DAY_REPORT_FIXTURE.report.sessions;
+    const { reasons: _r, warnings: _w, media_removed: _m, ...older } = session.episodes[3];
+    const parsed = parseReply({ ...DAY_REPORT_FIXTURE, report: { ...DAY_REPORT_FIXTURE.report, sessions: [{ ...session, episodes: [older] }] } });
+    expect(parsed.report.sessions[0].episodes[0]).toMatchObject({ disposition: "rejected", reasons: [], warnings: [], media_removed: null });
+  });
+
+  it("keeps a disposition it does not know as the backend's own word", () => {
+    const [session] = DAY_REPORT_FIXTURE.report.sessions;
+    const parsed = parseReply({ ...DAY_REPORT_FIXTURE, report: { ...DAY_REPORT_FIXTURE.report, sessions: [{ ...session, episodes: [{ ...session.episodes[0], disposition: "archived" }] }] } });
+    expect(parsed.report.sessions[0].episodes[0].disposition).toBe("archived");
+  });
+});
+
+describe("a tally read row by row", () => {
+  const tally = DAY_REPORT_FIXTURE.report.totals.by_disposition;
+
+  it("lists every known disposition in order, quarantined between flagged and rejected", () => {
+    expect(tallyRows(tally).map((row) => [row.name, row.count])).toEqual([
+      ["kept", 2],
+      ["flagged", 1],
+      ["quarantined", 1],
+      ["rejected", 1],
+      ["discarded", 0],
+      ["pending", 1],
+      ["recording", 0],
+    ]);
+  });
+
+  it("counts none for a disposition the backend left out, or sent in another shape", () => {
+    const { quarantined: _none, ...older } = tally;
+    expect(tallyRows(older).find((row) => row.name === "quarantined")).toEqual({ name: "quarantined", known: "quarantined", count: 0, seconds: 0 });
+    expect(tallyRows({ ...tally, flagged: { count: "1" } as never }).find((row) => row.name === "flagged")).toMatchObject({ count: 0, seconds: 0 });
+  });
+
+  it("lists a disposition it does not know after the known ones, under the backend's word, and only when it counted a take", () => {
+    const rows = tallyRows({ ...tally, archived: { count: 2, seconds: 30 }, expired: { count: 0, seconds: 0 } });
+    expect(rows[rows.length - 1]).toEqual({ name: "archived", known: null, count: 2, seconds: 30 });
+    expect(rows.some((row) => row.name === "expired")).toBe(false);
   });
 });

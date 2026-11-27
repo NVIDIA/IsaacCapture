@@ -90,6 +90,27 @@ export const SETTINGS_FIXTURE: EffectiveSettings = {
     data_dir: null,
   },
   recording: { output_root: "/var/egocap/recordings" },
+  quality_checks: {
+    error: null,
+    defaults_file: "data_check_config.yaml",
+    defaults_sha256: "<sha-256 of the defaults file>",
+    station_overrides: { "guardrails.gloves_expected": true },
+    notices: [],
+    effective: {
+      guardrails: {
+        enabled: true,
+        quarantine: true,
+        camera_min_fps_enabled: true,
+        camera_min_fps_ratio: 0.86,
+        freeze_enabled: true,
+        freeze_seconds: 1,
+        gloves_expected: true,
+        tracking_gap_seconds: 1,
+        tracking_gap_marks_bad: false,
+      },
+      duration: { default: { min_duration_s: 1, max_duration_s: 600 }, marks_bad: false },
+    },
+  },
   visualization: {
     error: null,
     enabled: true,

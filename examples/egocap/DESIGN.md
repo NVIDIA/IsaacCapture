@@ -57,8 +57,8 @@ stale blocks a new take rather than starting one against outdated data.
 Recording itself is a short loop: start an episode, perform the demonstration, then either keep
 the take or discard it. The operator can edit the task description between takes without
 interrupting the session, and can rotate to a fresh batch of episodes when moving on to a new
-block of work. A kept take is checked automatically once it finishes writing, and any problem
-found is reported to the operator.
+block of work. Every take is checked automatically once it finishes writing, and the operator is
+told what became of it and why.
 
 The station's time is observed, not entered. The backend logs through the day whether the station
 could record or was down, and why, and counts active and down time between the first and last take
@@ -67,7 +67,7 @@ kept as a blocker with its reason, in a daily log written on the station. A take
 and waits to be recovered or discarded counts as down, as does time the backend could not observe.
 
 At the end of the day a report lists every take of the day by session with what became of it: kept,
-flagged, rejected, discarded, or still pending after an interruption. It is read from the recording
+flagged, quarantined, rejected, discarded, or still pending after an interruption, with the reason. It is read from the recording
 service's own record of each take, so a take that was not kept is counted rather than left out, and
 each take belongs to the day it was actually recorded rather than the day its session was opened.
 The report shows the station's active and down time with its blockers and the operator's notes, and
@@ -125,16 +125,31 @@ A kept episode is written to the station's local storage as one MP4 video file p
 camera, numeric tracking data — headset and controller pose, hand skeleton — stored in Zarr, and
 metadata: the task description and the operator who recorded it.
 
-An automatic check runs once a take finishes recording and marks it kept, flagged, or rejected,
-with the result and reason in the session status the backend reports back. A measured tracking
-problem flags the take but keeps it, letting downstream consumers decide for themselves whether to
-use it. A measured camera failure rejects the take and removes its media, since a recording
-missing its camera content is not useful; a storage-integrity failure also rejects the take, but
-keeps its data and reports its path for inspection. A take interrupted mid-recording, including by
-a station restart, is retained as a pending episode that blocks a new take at that station. The
-recording service exposes `recover_episode`/`discard_pending` to resolve it, but the browser page
-has no command that calls either one yet -- clearing a pending episode today needs a direct call
-into the service, not the page.
+An automatic check runs once a take finishes recording and marks it kept, flagged, quarantined or
+rejected, with the result and the reason in the session status the backend reports back: which
+camera or stream, what was measured against which limit, and what to check. A measured tracking
+problem marks the take bad but keeps it, letting downstream consumers decide for themselves whether
+to use it; by a station switch that is on by default it is quarantined, set apart from its session
+under the recording output, and otherwise it stays with its session, flagged. Either way it is not
+time-aligned. A measured camera failure rejects the take and removes its media, since a recording
+missing its camera content is not useful: a camera whose rate while it ran was under its minimum, or
+that recorded too few frames for the take's length. A storage-integrity failure also rejects the take, but
+keeps its data and reports where it is for inspection. The thresholds are deployment policy, read
+from a documented defaults file that a site or a station can override, and each take's metadata
+records the ones it was judged by.
+
+A take interrupted mid-recording, including by a station restart, is retained as a pending episode.
+In the session open for recording it holds the next take until the operator recovers or discards it
+from the page; one left behind by an earlier session, recorded under any name the station has had,
+holds nothing and is listed in the end-of-day report's dialog with the same two commands. A session
+that a recorder still has open is not listed: the recorder marks it about once a second, which a
+backend on another machine sharing the recordings folder can see without a shared lock, and when the
+recorder cannot write that marker it refuses a new take and says so, without interrupting one that
+is being recorded. Recover finishes the take and runs its checks, and is
+offered only for a take that was completely written, while the station is set up as when it was
+recorded. Discard removes the take's recorded media for good, so the page asks once before sending
+it. A take the integrity check rejected is listed with Discard only while its session is the one
+open for recording; afterwards its data stays on disk and is removed there.
 
 Whichever of the station's calibration files are actually installed — the head camera's
 intrinsics and extrinsics, each wrist camera's intrinsics, and the controller-to-glove wrist
@@ -202,7 +217,9 @@ to a new batch, available as on-screen buttons and keyboard shortcuts alike, usa
 demonstrating a task. Buttons and keyboard shortcuts use the same readiness checks. A command that
 cannot run — no operator entered, no camera ready, no task set — is rejected with the specific
 reason, and a take's outcome is
-reported once its check actually completes, not assumed from the stop command alone.
+reported once its check actually completes, not assumed from the stop command alone. The outcome
+stays above the cameras until the next take starts, in the backend's own sentences, and an outcome
+the page does not recognise is shown as unknown rather than as kept.
 
 If a browser tab reconnects mid-session, it is brought back to the same live state, since the
 recording session itself lives in the backend, not in any one tab. The task description opens into
@@ -324,8 +341,10 @@ reconstructed per tab. The recording session stays in the backend when a browser
 reconnecting tabs receive its current state. Rotating to a new batch ends the current batch; the
 next take starts a new recording session, independent of the underlying capture connection, which
 keeps running under it the whole time. The backend writes accepted samples to local storage, runs
-the automatic check once a take stops, and reports the outcome — kept, flagged, or rejected — back
-to every connected viewer, with the specific reason behind any failure.
+the automatic check once a take stops, and reports the outcome — kept, flagged, quarantined or
+rejected — back to every connected viewer, with the specific reason behind any failure. It also
+lists the takes waiting to be recovered or discarded, of the open session and of earlier ones, and
+carries out those two commands; removing a take's media stays in the recording service.
 
 ### Recordings browser (PoC demo, not part of the final design)
 

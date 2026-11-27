@@ -2,7 +2,9 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-/** Modal focus across disclosures: a summary can take focus, and what a collapsed one hides cannot. */
+/** Modal focus across disclosures: a summary can take focus, and what a collapsed one hides cannot. And a dialog
+ * opened over another: only the one on top holds focus. */
+import { useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useModalFocus } from "./settingsParts";
@@ -56,5 +58,82 @@ describe("useModalFocus", () => {
     screen.getByLabelText("Shown field").focus();
     (screen.getByText("Open").parentElement as HTMLDetailsElement).open = false;
     expect([tab(), tab(), tab(), tab()]).toEqual(["First", "Collapsed", "Open", "First"]);
+  });
+});
+
+/** A question asked over another dialog. */
+function Question({ onAnswer }: { onAnswer: () => void }) {
+  const dialogRef = useModalFocus(true);
+  return (
+    <div ref={dialogRef} tabIndex={-1} role="alertdialog" aria-label="Question">
+      <button type="button" onClick={onAnswer}>
+        No
+      </button>
+      <button type="button" onClick={onAnswer}>
+        Yes
+      </button>
+    </div>
+  );
+}
+
+/** A dialog whose row asks a question over it; answering can remove the row that asked. */
+function Under({ rowGoesAway }: { rowGoesAway: boolean }) {
+  const dialogRef = useModalFocus(true);
+  const [asking, setAsking] = useState(false);
+  const [row, setRow] = useState(true);
+  return (
+    <>
+      <div ref={dialogRef} tabIndex={-1} role="dialog" aria-label="Under">
+        <button type="button">Other</button>
+        {row && (
+          <button type="button" onClick={() => setAsking(true)}>
+            Ask
+          </button>
+        )}
+      </div>
+      {asking && (
+        <Question
+          onAnswer={() => {
+            setAsking(false);
+            if (rowGoesAway) setRow(false);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+describe("a dialog opened over another", () => {
+  it("holds focus by itself: Tab cycles its own controls and the dialog under it does not pull focus back", () => {
+    render(<Under rowGoesAway={false} />);
+    const ask = screen.getByRole("button", { name: "Ask" });
+    ask.focus();
+    fireEvent.click(ask);
+    const question = screen.getByRole("alertdialog");
+    expect(document.activeElement).toBe(question);
+    expect([tab(), tab(), tab(), tab(true)]).toEqual(["No", "Yes", "No", "Yes"]);
+    // Focus sent under the question comes back to it, not to the dialog underneath.
+    screen.getByRole("button", { name: "Other" }).focus();
+    expect(document.activeElement).toBe(question);
+  });
+
+  it("gives focus back to the control that opened it, and the dialog under it holds focus again", () => {
+    render(<Under rowGoesAway={false} />);
+    const ask = screen.getByRole("button", { name: "Ask" });
+    ask.focus();
+    fireEvent.click(ask);
+    fireEvent.click(screen.getByRole("button", { name: "No" }));
+    expect(document.activeElement).toBe(ask);
+    expect([tab(), tab()]).toEqual(["Other", "Ask"]);
+  });
+
+  it("gives focus to the dialog under it when the control that opened it is gone", () => {
+    render(<Under rowGoesAway />);
+    const ask = screen.getByRole("button", { name: "Ask" });
+    ask.focus();
+    fireEvent.click(ask);
+    fireEvent.click(screen.getByRole("button", { name: "Yes" }));
+    expect(document.activeElement).toBe(screen.getByRole("dialog", { name: "Under" }));
+    expect(tab()).toBe("Other");
   });
 });

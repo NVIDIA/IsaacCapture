@@ -66,6 +66,10 @@ function hiddenByClosedDetails(element: HTMLElement): boolean {
   return false;
 }
 
+/** The dialogs that own focus now, the one opened last at the end. Only that one contains focus and cycles Tab,
+ * so a question asked over a dialog is not fought for focus by the dialog under it. */
+const openDialogs: HTMLElement[] = [];
+
 /** Own keyboard focus for the dialog lifetime and return it to the invoking control. */
 export function useModalFocus(open: boolean) {
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -73,17 +77,20 @@ export function useModalFocus(open: boolean) {
     if (!open || !dialogRef.current) return;
     const dialog = dialogRef.current;
     const previous = document.activeElement;
+    openDialogs.push(dialog);
+    /** Whether no dialog was opened over this one. */
+    const onTop = () => openDialogs[openDialogs.length - 1] === dialog;
     /** Recompute controls because loading, tab changes, saves and disclosures can change their availability. */
     const controls = () => Array.from(dialog.querySelectorAll<HTMLElement>(
       'button, input, select, textarea, summary, a[href], [tabindex]',
     )).filter((element) => element.tabIndex >= 0 && !element.matches(":disabled") && !element.closest("[hidden], [inert]") && !hiddenByClosedDetails(element));
     /** Programmatic focus and pointer interaction must also respect the modal boundary. */
     const containFocus = (event: FocusEvent) => {
-      if (!dialog.contains(event.target as Node)) dialog.focus();
+      if (onTop() && !dialog.contains(event.target as Node)) dialog.focus();
     };
     /** Cycle only the current dialog controls, including wraparound in either direction. */
     const onTab = (event: KeyboardEvent) => {
-      if (event.key !== "Tab" || event.altKey || event.ctrlKey || event.metaKey) return;
+      if (event.key !== "Tab" || event.altKey || event.ctrlKey || event.metaKey || !onTop()) return;
       const available = controls();
       const current = available.indexOf(document.activeElement as HTMLElement);
       const next = event.shiftKey
@@ -99,7 +106,11 @@ export function useModalFocus(open: boolean) {
       // Release containment before restoring focus; rerenders must not recapture the invoking control.
       document.removeEventListener("focusin", containFocus);
       document.removeEventListener("keydown", onTab);
+      openDialogs.splice(openDialogs.indexOf(dialog), 1);
+      // The invoking control can be gone by now (a row whose take was discarded): focus then goes to the dialog
+      // this one was opened over, which would otherwise be left without it.
       if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
+      else openDialogs[openDialogs.length - 1]?.focus();
     };
   }, [open]);
   return dialogRef;

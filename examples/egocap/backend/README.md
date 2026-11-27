@@ -26,15 +26,15 @@ or restarts it.
 
 | Route | Purpose |
 | --- | --- |
-| `WS /api/session` | The main live connection: capture-status snapshots, sampled binary tracking frames, and recording commands/replies/snapshots. One socket per browser tab; see [`frontend/README.md`](../frontend/README.md) for the full message shapes. |
+| `WS /api/session` | The main live connection: capture-status snapshots, sampled binary tracking frames, and recording commands/replies/snapshots. One socket per browser tab; see [`frontend/README.md`](../frontend/README.md) for the full message shapes and [Take outcomes and pending takes](#take-outcomes-and-pending-takes) for what the recording snapshot says about a take. |
 | `GET /stream{id}` | MJPEG camera preview, bound to the backend/session identity advertised in the `/api/session` snapshot. |
 | `GET /api/capture-status` | Thin HTTP inspection endpoint mirroring the latest snapshot; the frontend does not poll this during normal operation. |
-| `GET /api/settings` | The backend's effective configuration (CaptureServer URL, sources, station file, recording root, 3D view, origin policy), read-only and gated by the `X-Control-Token` header; the page's Advanced settings tab shows it. Secrets are reported as present or absent, never by value. |
+| `GET /api/settings` | The backend's effective configuration (CaptureServer URL, sources, station file, recording root, capture-check thresholds, 3D view, origin policy), read-only and gated by the `X-Control-Token` header; the page's Advanced settings tab shows it. `quality_checks` holds the thresholds in force (`effective`), the defaults file's base name and SHA-256, what the station's `data_check` section changed (`station_overrides`), `notices` (a sentence for each way the station runs the checks or the camera rate rule switched off or loosened; empty otherwise), or `error` when they could not be read. Secrets are reported as present or absent, never by value. |
 | `GET`/`PUT /api/operator-settings` | The operator's station setup: the camera type (`sensing_gmsl` or `oak_d`), camera roles (`ego`, `wrist_left`, `wrist_right`), the task catalog the recording panel's picker offers (`task_file`), the task it preselects (`preselected_task`) and whether calibration files are required before recording (`require_calibration`, a boolean, `false` by default; see [Start-of-day flow](#start-of-day-flow)). Kept in `.egocap/operator_settings.json` under the recording output (hidden from the recordings browser) (`EGOCAP_OPERATOR_SETTINGS_FILE` overrides the path) so every browser sees the same values. `PUT` names only the fields it changes and uses `X-Control-Token`; legacy JSON `control_token` remains accepted. A wrong token is 403 and bodies above 16 KiB are rejected with 413 before parsing. |
 | `GET`/`POST /api/stations`, `PUT`/`DELETE /api/stations/{id}`, `POST /api/stations/select` | The station registry: the stations an operator chooses between and the one in use. A station is a name, a camera type, the camera filling each role and the capture host address last given to its headset. Kept in `stations.json` beside the operator settings. Every change uses `X-Control-Token` and answers with the new listing; a refusal is a 400 with the specific reason (a duplicate name, a camera in two roles, an unknown field), and an unknown id is 404. The station in use cannot be selected, edited or deleted while a take is being written, and a change that would start a new batch (selecting another station or none, renaming or deleting the station in use) is refused with `recover or discard the interrupted take first` while an interrupted take waits. A station's headset address is listed only when the `GET` carries the token. See [Stations](#stations). |
 | `GET`/`POST /api/station-uptime` | What the station in use is doing now (`ready`, `recording`, or `down` with the reason) and its active and down time between today's first and last take, with each down period as a blocker (`end` is `null` for one that has not ended). It is observed by the backend, never set: `POST` (`X-Control-Token`) only saves the day's notes, with the body `{"station": <the station the notes were written for>, "notes": <text>}`; when that is no longer the station in use the reply is a 409 and nothing is written. `GET` is open, and returns `notes` as an empty string unless it carries `X-Control-Token`: the notes are the operator's free text, and the end-of-day report, which needs the token, is where the page reads them. See [Stations](#stations). |
 | `GET /api/setup` | The start-of-day flow: the four steps' states, the live station checklist (`checks`, each with a `status` of `pass`, `fail`, `warn` or `skip`), `enforced` (whether the checklist gates recording or only advises), `blocked_reason` (why station setup holds a take; only a failed item does) and, when the request carries `X-Control-Token`, `headset`: the capture host address to enter in the headset, the one remembered for the station in use, and whether that one stopped being valid. Everything in one reply describes one station: if the station in use keeps changing while it is gathered the reply is a 503 (`the station in use is changing; try again`). Read-only. See [Start-of-day flow](#start-of-day-flow). |
-| `GET /api/day-report`, `POST /api/day-report/save`, `POST /api/day-report/correct` | The end-of-day report, all with `X-Control-Token`. `GET` returns today's takes for the station in use by session, with a count and duration per disposition (kept, flagged, rejected, discarded, pending, recording) read from the recording service's manifests, plus the station's time (`uptime`). `save` writes `<station>_<date>_report.json` beside the daily log and refreshes that log's recorded time. `correct` rewrites the task of one take or a range of a session's takes (`session`, `episodes`, `task`). Each take carries `location`, where its data is under the recording output. See [End-of-day report](#end-of-day-report). |
+| `GET /api/day-report`, `POST /api/day-report/save`, `POST /api/day-report/correct` | The end-of-day report, all with `X-Control-Token`. `GET` returns today's takes for the station in use by session, with a count and duration per disposition (kept, flagged, quarantined, rejected, discarded, pending, recording) read from the recording service's manifests, plus the station's time (`uptime`). `save` writes `<station>_<date>_report.json` beside the daily log and refreshes that log's recorded time. `correct` rewrites the task of one take or a range of a session's takes (`session`, `episodes`, `task`). Each take carries `location`, where its data is under the recording output, its `reasons` and `warnings` as the sentences the page shows after the take, and `media_removed`. See [End-of-day report](#end-of-day-report). |
 | `POST /api/task-files/import`, `DELETE /api/task-files/{name}` | Import a task catalog the operator supplies — by `name` + `content` (text uploaded from the browser) — into the imported-catalog directory beside the operator settings, once it parses; and remove an imported one. `POST` and `DELETE` use the `X-Control-Token` header (legacy JSON tokens remain accepted for `POST`); `DELETE` refuses removal of the selected catalog (409); imports also refuse replacement of that catalog until it is deselected. Imports appear in `GET /api/task-files` (as `imported`) and shadow a shipped catalog of the same name. |
 | `GET /api/tools` | The operator tools the Settings dialog's Devices tab lists (`headset_calibration`, `glove_offset`, `rectification`), each with a name, a one-sentence description and whether this build can launch it. Each of them can; they are the `/api/calibration` routes below. |
 | `GET /api/calibration` | The calibration tools' overview, with `X-Control-Token` like every `/api/calibration` route, reads included (they return camera pictures and who calibrated what; without it 403, before startup 503). `files`: each calibration file the station keeps, whether it is present and readable, when it was made, its headline figure (`quality`), when its solve stamped one the `camera` it was solved for, and, on the head camera's position file or the wrist-offsets file that is not stamped with the tracking it was made with (`"pose_source": "openxr"`), `problem`, the sentence that says so; the files live in one calibration directory that belongs to this backend (`EGOCAP_CALIBRATION_DIR`), so every station of the registry put in use on it shares them; `ledger`: who last installed each kind and when; `cameras`: per role (`ego`, `wrist_left`, `wrist_right`) the camera the station in use assigns (the stored operator settings' with no station in use), whether the backend holds a live picture of it (only cameras CaptureServer delivers directly have one), its intrinsics file, the lens model a solve uses when the page names none (`default_model`: `fisheye` for the `sensing_gmsl` camera type, `pinhole` for `oak_d` and for a station that names no type) and whether the camera's video is being corrected in this run (`rectified`, from the launcher's streams state: true, false, or null when the launcher named a report that could not be read; see the rectification routes below); `board`: the ChArUco board last used on this station, else the default; `recording`, `camera_job`, `glove_session`: whatever is in progress, in the shapes of the routes below, so a reopened dialog resumes; `last_camera_take`: the camera take kept last since the backend started with what it was recorded for (`take`, `role`, `mode`, `model`), whatever was recorded after it, else null; and `rectification`: `restart_needed`, whether, for any camera, starting the capture stack again would change the rectification applied (each `cameras` row says it for its own camera as `rectification_waits`), `streams_reported`, whether the launcher's report of the streams is at hand, and `notes`, sentences for every calibration tool about this run's streams (the report could not be read, so no take is recorded; else each role the launcher took another camera for than the station assigns it). |
@@ -79,8 +79,7 @@ A site usually has several stations, and an operator picks the one they are at. 
   moment it is applied (`the station is being changed`), so none can open a session under the outgoing name or
   record against cameras being reassigned; the batch rotates only when the label changes. While an interrupted
   take waits to be recovered or discarded, a change that would rotate the batch is refused (`recover or discard
-  the interrupted take first`): a new batch would leave that take on disk with nothing on the page to resolve
-  it. Which cameras CaptureServer is asked for stays a deployment
+  the interrupted take first`): a new batch would leave that take behind as an earlier session's. Which cameras CaptureServer is asked for stays a deployment
   setting (the station file); restarting the backend is the only way to change that.
 - **The station in use holds the camera setup.** `GET /api/operator-settings` returns its camera type and roles, and
   they are changed through the station routes; a `PUT` of those two fields to the operator settings is refused
@@ -88,10 +87,65 @@ A site usually has several stations, and an operator picks the one they are at. 
 - **Names.** Two names that would share one daily log file (they differ only in case or punctuation) are one name.
   Renaming the station in use carries its day over: its timeline, its daily log and its saved report move to the
   new name, and takes recorded under the old name stay part of its report. Once another station records under
-  the old name, that name's takes are that station's.
+  the old name, that name's takes are that station's. A rename is recorded for every station of the registry,
+  also one that is not in use and on a day it recorded nothing, so the takes a station left under its old name
+  are still listed for it ([`station_uptime.py`](egocap_web/station_uptime.py)). A name changed by editing the
+  registry file by hand is not a recorded rename, and choosing another station is not one either.
 - **Headset address.** The backend remembers, per station, the capture host address its headset was given. It does
   so by itself, once a headset is connected, and replaces the remembered one only when the host no longer has it
   and the station and its saved address are still the ones that were looked at.
+
+### Take outcomes and pending takes
+
+Every take is judged when it stops, by the thresholds of the defaults file and the station's `data_check` section
+(see the example's [`README.md`](../README.md#capture-checks) for the checks and what each does to a take). The
+recording snapshot carries the result, and every sentence in it is composed in
+[`take_outcome.py`](egocap_web/take_outcome.py): fixed text around measured numbers and configured names, never a
+directory path. The recorder's own notes can hold raw error text, so each is replaced by the sentence for its kind
+and the note stays in the backend log.
+
+- `last_result.outcome` is what to show: `kept`, `flagged`, `quarantined`, `rejected` (media removed),
+  `rejected_data_kept`, `discarded` or `interrupted`. Beside it are the recorder's `disposition`, the checks'
+  `qc_decision`, `reasons`, `warnings`, `media_removed` and `location` (relative to the recording output).
+  A camera rejection has one reason per camera: its average rate against the minimum when its rate while it ran
+  was what failed, otherwise how many frames it recorded and about how many a take of that length holds.
+- `saved_count` counts good takes only; `flagged_count`, `quarantined_count` and `rejected_count` count the rest
+  of the batch. A take of an earlier session resolved from the page sets `last_result` and adds to no count.
+- `pending_takes` lists every take that waits for the operator: the open session's unresolved one (`current`),
+  which holds Record; takes of the open session that the integrity check rejected whose data is still on disk
+  (`phase` `REJECTED`), which hold nothing and are rows only while that session is open; then what earlier
+  sessions left behind, which the backend finds by reading their manifests at start, after New batch, after each
+  resolution and every few seconds. The sessions listed are those recorded under any name the station has had and
+  those that carry no station name. A session some recorder has open is never listed or acted on: a recorder
+  rewrites its session's lock file about once a second, and a session's takes are listed only after two looks
+  2.5 s apart found that file unchanged, so rows of earlier sessions arrive a few seconds after a backend start.
+  The recorder watches its own marker: when it has not been written for 2.5 s, `ready_to_record` is false,
+  `not_ready_reason` and a refused `start_episode` carry a sentence about the recordings folder, and the snapshot
+  is pushed when that begins and when it ends. A take being recorded then is not interrupted; `not_ready_reason`
+  carries the sentence while `episode_phase` stays `RECORDING`, and the take's `issues` say so afterwards.
+  A record found in a session folder it was not written for (a folder copied or renamed by hand) is listed too,
+  with neither command offered. Each row has the `reason` it waits, a `recover_note` saying what Recover would do or what the take
+  needs, and which commands it is given: `recoverable`, `discardable`, and `recoverable_known`, which is false
+  while no camera has been accepted and nothing can be said either way.
+- `recover_pending` and `discard_pending` take `{batch_id, episode_id}`, the current batch and the take's id from
+  `pending_takes`. "ok" means the recording service ran the step; what became of the take is `last_result`, which
+  can again be `interrupted`. Both are refused while a take is being recorded or another recording command runs.
+  A take of an earlier session is resolved by reopening its session for that one step; when its frozen source
+  declarations or calibration files no longer match, the command is refused and the take is left on disk.
+  Before reopening an earlier session the backend looks at it once more, so such a command can take a few
+  seconds longer or be refused because another recorder holds the session. Removing a take's media happens only
+  in the recording service.
+- Every reason a recording command is refused with is a sentence written for the operator: fixed text, with no
+  directory, no recorder state name and nothing a lower layer raised, which stays in the backend log. A full
+  recordings disk, a used-up quota and a read-only or unwritable recordings folder each have a sentence of their
+  own, given only for a failure on a file under the recording output; a failure elsewhere on the machine, or
+  one that names no file and did not come from one of the recorder's own writers, keeps the general sentence.
+- Shutting the backend down while a take is being recorded discards that take; the capture checks are not
+  asked.
+- `start_episode` is refused while the quarantine folder of the recording output is a link, a file or on another
+  disk, before anything is recorded, with a sentence that says which.
+- A take marked bad, flagged or quarantined, is not submitted for time alignment.
+- No command releases or deletes a quarantined take.
 
 ### Station time
 
@@ -162,16 +216,25 @@ take is counted with what became of it:
 | Disposition | Meaning |
 | --- | --- |
 | kept | Finalized, and capture quality did not mark it bad. |
-| flagged | Finalized and kept, but capture quality marked its data bad. |
-| rejected | Failed its check; a camera failure also removed its media. |
-| discarded | The operator discarded it. |
+| flagged | Finalized and kept with its session, but capture quality marked its data bad. |
+| quarantined | Marked bad the same way, on a station with quarantine on: finalized under `_quarantine/<session>/`. |
+| rejected | Failed its check. `media_removed` tells the two kinds apart: true for a camera failure, whose media is gone; false for an integrity failure, whose data is still in its pending folder. |
+| discarded | The operator discarded it. A take discarded after an integrity rejection keeps its integrity reasons, with `media_removed` true. |
 | pending | Interrupted before it finished; it waits to be recovered or discarded. |
 | recording | The take being written right now. |
+
+Each take's `reasons` are the findings that decided what became of it, worded by
+[`take_outcome.py`](egocap_web/take_outcome.py) exactly as after the take, and `warnings` the findings that never
+decide. For a pending take the reasons are the recorder's notes. The buttons of a pending row come from the
+recording snapshot's `pending_takes`, not from the report. The daily log's recorded time still counts kept,
+unflagged takes only.
 
 A take belongs to the day in its finalized episode's `recorded_at`, else the day its manifest was last checkpointed.
 A session whose name says it was opened on a later day than the report's is passed over without being read; one
 opened on that day or earlier, or with no date in its name, is always read, since it may hold the day's takes.
-A manifest that cannot be read, or that holds values of the wrong shape, is reported with its session, never dropped.
+A manifest that cannot be read, or that holds values of the wrong shape, is reported with its session, never dropped;
+the line names the record's file, never a directory. A record found in a session folder it was not written for is
+such a line too, not a take, so a copied session does not count its takes twice.
 
 A correction ([`day_report_routes.py`](egocap_web/day_report_routes.py)) accepts only a recorded session inside the
 recording output: a recording-service session directly under it, or a studio's group one level below that carries
@@ -191,6 +254,7 @@ every take was corrected. Nothing is ever moved.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `EGOCAP_STATION_CONFIG` | unset (development default) | Path to the deployment station YAML described above. |
+| `EGOCAP_QC_CONFIG` | the shipped `recording/egocap/config/data_check/data_check_config.yaml` | A site's own capture-check thresholds file. Read once at start, then the station file's `data_check` section is applied over it. A file that cannot be read, an unknown key, a wrong type or a value out of range holds every take (`quality-check configuration is invalid; see backend logs`); the preview keeps running. |
 | `EGOCAP_CAPTURE_SERVER_URL` | `ws://127.0.0.1:8082` | Where to connect for tracking/camera data. |
 | `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | unset | The LiveKit server's key pair. The backend signs two viewer tokens with it (subscribe and data messages, no media publishing): viewer tokens for `GET /api/livekit-token`, and the recorder's own token. LiveKit recording will not start without both variables; see [`LIVEKIT_PREVIEW.md`](../LIVEKIT_PREVIEW.md). |
 | `EGOCAP_CALIBRATION_DIR` | `<data root>/calibration` | The calibration directory: the station's calibration files, their history and ledger, the calibration tools' work files and the saved rectification plan. See [`../CALIBRATION_TOOLS.md`](../CALIBRATION_TOOLS.md#the-calibration-directory). |

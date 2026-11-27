@@ -41,7 +41,8 @@ from .models import (
     VideoSample,
     VideoSourceSpec,
 )
-from .recording_service import RecordingService
+from .output_scan import OutputScan
+from .recording_service import RecordingService, storage_problem
 
 __all__ = [
     "CalibrationAsset",
@@ -56,6 +57,7 @@ __all__ = [
     "NumericSample",
     "NumericSourceSpec",
     "Outcome",
+    "OutputScan",
     "PendingEpisode",
     "PixelFormat",
     "QcConfig",
@@ -75,4 +77,5 @@ __all__ = [
     "ValidationError",
     "VideoSample",
     "VideoSourceSpec",
+    "storage_problem",
 ]

@@ -15,28 +15,37 @@
  * which station it is now for, and saves again.
  *
  * Everything shown comes from the backend's report, which reads the recording service's own manifests: a
- * rejected, discarded or interrupted take is listed with its real outcome, never left out. The dialog itself
- * decides nothing about a take, and the station's time is the backend's own log, not something set here.
+ * flagged, quarantined, rejected, discarded or interrupted take is listed with its real outcome and the backend's
+ * own sentence of why, never left out. The dialog itself decides nothing about a take, and the station's time is
+ * the backend's own log, not something set here.
+ *
+ * Takes waiting to be recovered or discarded lead the dialog, with the two commands. They come from the recording
+ * snapshot, not from the report, so one of an earlier day is listed too.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  DISPOSITIONS,
   correctSession,
   fetchDayReport,
+  knownDisposition,
   saveDayReport,
+  tallyRows,
   type Correction,
   type CorrectionReply,
   type DayReportReply,
   type ReportEpisode,
   type ReportSession,
   type TakeDisposition,
+  type TallyRow,
 } from "./dayReportApi";
-import { formatElapsed } from "./RecordingPanel";
+import { formatElapsed } from "./formatElapsed";
+import { OutcomeMark } from "./outcomeMarks";
+import { PendingTakesCard, type PendingTakeControls } from "./PendingTakesCard";
 import { sentence } from "./sentence";
 import { SettingsHttpError } from "./settingsApi";
 import { Card, errorMessage, useAction, useEscapeToClose, useModalFocus, type Loaded } from "./settingsParts";
 import { saveStationNotes, type StationUptime, type UptimeBlocker } from "./stationsApi";
 import { formatActivity, formatTotal } from "./stationTime";
+import { counted, takeNumber, type OutcomeShape } from "./takeOutcomeText";
 
 /** The calls the dialog makes; the page uses the real ones and tests pass fakes. */
 export interface WrapUpBackend {
@@ -64,19 +73,36 @@ export const REAL_WRAP_UP_BACKEND: WrapUpBackend = { load: fetchDayReport, save:
 /** The longest notes the backend accepts, so the field stops where a save would be refused. */
 const MAX_NOTES_CHARS = 4000;
 
+/** How one outcome is shown in the tiles and the table. */
+interface DispositionView {
+  /** The outcome in the operator's word. */
+  label: string;
+  /** The mark drawn beside the word, so the outcome is not told by colour alone. */
+  shape: OutcomeShape;
+  /** What the outcome means for the takes counted under it, under the tile's time; null where the word says it. */
+  hint: string | null;
+}
+
 /** Each outcome in the operator's words. */
-const DISPOSITION_LABELS: Record<TakeDisposition, string> = {
-  kept: "Kept",
-  flagged: "Flagged",
-  rejected: "Rejected",
-  discarded: "Discarded",
-  pending: "Pending",
-  recording: "Recording",
+const DISPOSITION_VIEW: Record<TakeDisposition, DispositionView> = {
+  kept: { label: "Kept", shape: "kept", hint: null },
+  flagged: { label: "Flagged", shape: "flagged", hint: "kept, marked bad" },
+  quarantined: { label: "Quarantined", shape: "quarantined", hint: "set aside" },
+  rejected: { label: "Rejected", shape: "rejected", hint: "not saved" },
+  discarded: { label: "Discarded", shape: "discarded", hint: "by the operator" },
+  pending: { label: "Pending", shape: "pending", hint: "needs a decision" },
+  recording: { label: "Recording", shape: "recording", hint: null },
 };
 
-/** A take's episode number where its data is: the trailing number of its location. */
+/** A tally row's word and mark: its own for an outcome this page knows, else the backend's word under the mark
+ * for an unknown outcome, so its takes are not read as any known kind. */
+function viewOf(row: TallyRow): DispositionView {
+  return row.known === null ? { label: `Unknown (${row.name})`, shape: "unknown", hint: "not recognised by this page" } : DISPOSITION_VIEW[row.known];
+}
+
+/** A take's episode number where its data is. */
 function episodeNumber(episode: ReportEpisode): string {
-  return episode.location.slice(episode.location.lastIndexOf("_") + 1);
+  return takeNumber(episode.episode_id, episode.location);
 }
 
 /** The session or routed group holding a take's data: its location without the episode. */
@@ -104,11 +130,15 @@ export interface WrapUpDialogProps {
   controlToken: string | null;
   /** The calls the dialog makes; the real routes unless a test passes fakes. */
   backend?: WrapUpBackend;
+  /** The takes waiting to be recovered or discarded, with the two commands; null or left out, none are listed. */
+  pending?: PendingTakeControls | null;
 }
 
-/** Show the day's takes, the station's time and notes, and the correction and report actions. */
-export function WrapUpDialog({ open, onClose, controlToken, backend = REAL_WRAP_UP_BACKEND }: WrapUpDialogProps) {
+/** Show the takes that wait, the day's takes, the station's time and notes, and the correction and report actions. */
+export function WrapUpDialog({ open, onClose, controlToken, backend = REAL_WRAP_UP_BACKEND, pending = null }: WrapUpDialogProps) {
   const dialogRef = useModalFocus(open);
+  // Whether the question before a discard is open over this dialog; Escape is then that question's to answer.
+  const [questionOpen, setQuestionOpen] = useState(false);
   const [state, setState] = useState<Loaded<DayReportReply>>({ kind: "loading" });
   // The notes as typed, kept here so that reading the report again never replaces them. Null while the operator
   // has typed nothing: the field then shows what is saved.
@@ -146,7 +176,7 @@ export function WrapUpDialog({ open, onClose, controlToken, backend = REAL_WRAP_
     else onClose();
   }, [notesDraft, onClose]);
   // Escape asks to close like the button does; over the question it answers "keep editing", never "discard".
-  useEscapeToClose(open, confirmingDiscard ? () => setConfirmingDiscard(false) : requestClose);
+  useEscapeToClose(open && !questionOpen, confirmingDiscard ? () => setConfirmingDiscard(false) : requestClose);
   useEffect(() => {
     if (!confirmingDiscard) return;
     // The question replaces Close in the header: focus goes to its safe answer, and afterwards back to where
@@ -236,6 +266,8 @@ export function WrapUpDialog({ open, onClose, controlToken, backend = REAL_WRAP_
               <p className="settings-note settings-note--hint">Enter the control token in the recording panel to see the day's report.</p>
             ) : (
               <>
+                {/* From the recording snapshot, so it does not wait for the report and outlasts a failed read of it. */}
+                <PendingTakesCard pending={pending} onResolved={reload} onQuestionChange={setQuestionOpen} />
                 {state.kind === "loading" && <p className="settings-note">Loading…</p>}
                 {state.kind === "error" && <p className="settings-note tone-warning">The report is unavailable: {state.message}</p>}
                 {reply !== null && (
@@ -285,21 +317,69 @@ export function WrapUpDialog({ open, onClose, controlToken, backend = REAL_WRAP_
   );
 }
 
-/** The day's takes by outcome, each with its recorded time. */
+/** The day's takes by outcome, each counted on its own with its recorded time. */
 function Totals({ reply }: { reply: DayReportReply }) {
   const { totals } = reply.report;
+  // The take being written is a tile only while there is one.
+  const rows = tallyRows(totals.by_disposition).filter((row) => row.known !== "recording" || row.count > 0);
   return (
     <Card title="Takes" lead={`${totals.episodes} take${totals.episodes === 1 ? "" : "s"}, ${formatActivity(totals.seconds)} recorded.`}>
       <ul className="wrap-up-tiles" aria-label="Takes by outcome">
-        {DISPOSITIONS.filter((name) => name !== "recording" || totals.by_disposition.recording.count > 0).map((name) => (
-          <li key={name} className={`wrap-up-tile wrap-up-tile--${name}`}>
-            <span className="wrap-up-tile-count">{totals.by_disposition[name].count}</span>
-            <span className="wrap-up-tile-label">{DISPOSITION_LABELS[name]}</span>
-            <span className="wrap-up-tile-time">{formatActivity(totals.by_disposition[name].seconds)}</span>
-          </li>
-        ))}
+        {rows.map((row) => {
+          const view = viewOf(row);
+          return (
+            <li key={row.name} className={`wrap-up-tile wrap-up-tile--${view.shape}`}>
+              <span className="wrap-up-tile-count">{row.count}</span>
+              <span className="wrap-up-tile-label">
+                <OutcomeMark shape={view.shape}>{view.label}</OutcomeMark>
+              </span>
+              <span className="wrap-up-tile-time">{formatActivity(row.seconds)}</span>
+              {view.hint !== null && <span className="wrap-up-tile-hint">{view.hint}</span>}
+            </li>
+          );
+        })}
       </ul>
     </Card>
+  );
+}
+
+/** What became of one take: its outcome's mark and word. A rejected take says which kind it is, and a word this
+ * page does not know is shown as it came, under the mark for an unknown outcome. */
+function OutcomeCell({ episode }: { episode: ReportEpisode }) {
+  const known = knownDisposition(episode.disposition);
+  if (known === null) return <OutcomeMark shape="unknown">Unknown ({episode.disposition})</OutcomeMark>;
+  const view = DISPOSITION_VIEW[known];
+  // The media of a camera rejection is gone; the data of an integrity failure is still on disk.
+  const kind = known === "rejected" && episode.media_removed !== null ? (episode.media_removed ? ", media removed" : ", data kept") : "";
+  return <OutcomeMark shape={view.shape}>{`${view.label}${kind}`}</OutcomeMark>;
+}
+
+/** What was wrong with one take, in the backend's sentences: every reason written out, since one take can fail
+ * for several cameras or carry two sentences for one fault, and the warnings, which never decide, behind a
+ * disclosure that opens from the keyboard. */
+function Findings({ episode }: { episode: ReportEpisode }) {
+  // A recorder note is an interrupted take's reason already; only one not yet said is added, labelled as a note:
+  // it stays with a take after it is recovered and must not read as why the take ended as it did.
+  const said = [...episode.reasons, ...episode.issues.filter((note) => !episode.reasons.includes(note)).map((note) => `Recorder note: ${note}`)];
+  if (said.length === 0 && episode.warnings.length === 0) return <>—</>;
+  return (
+    <>
+      {said.map((line, index) => (
+        <span key={`said:${index}`} className="wrap-up-finding">
+          {line}
+        </span>
+      ))}
+      {episode.warnings.length > 0 && (
+        <details className="wrap-up-findings">
+          <summary>{counted(episode.warnings.length, "warning")}</summary>
+          <ul>
+            {episode.warnings.map((line, index) => (
+              <li key={`warning:${index}`}>Warning: {line}</li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </>
   );
 }
 
@@ -449,13 +529,17 @@ function SessionDetails({
   onCorrected: () => void;
   onTyped: (sessionId: string, typed: boolean) => void;
 }) {
-  const counts = DISPOSITIONS.filter((name) => session.by_disposition[name].count > 0).map((name) => `${session.by_disposition[name].count} ${DISPOSITION_LABELS[name].toLowerCase()}`);
+  const counts = tallyRows(session.by_disposition)
+    .filter((row) => row.count > 0)
+    // The backend's own word for an outcome this page does not know is written as it came.
+    .map((row) => `${row.count} ${row.known === null ? viewOf(row).label : viewOf(row).label.toLowerCase()}`);
   // Only a take that was finalized has recorded data whose task can be relabelled.
   const holders = [...new Set(session.episodes.filter((episode) => episode.disposition === "kept" || episode.disposition === "flagged").map(holderOf))];
   const { session_id: sessionId } = session;
   // A routed take is numbered by its slot in its group and an unfinished one by its place in the session, and
   // each group numbers from zero: once any take is held outside the session, a number alone does not name a take.
-  const routed = session.episodes.some((episode) => holderOf(episode) !== sessionId);
+  // A quarantined take is set apart but keeps its number in the session, so it does not make numbers ambiguous.
+  const routed = session.episodes.some((episode) => episode.disposition !== "quarantined" && holderOf(episode) !== sessionId);
   const noteTyped = useCallback((typed: boolean) => onTyped(sessionId, typed), [onTyped, sessionId]);
   return (
     <details className="wrap-up-session" open={open}>
@@ -467,7 +551,7 @@ function SessionDetails({
       </summary>
       {session.problems.map((problem) => (
         <p key={problem} className="settings-note tone-warning">
-          Unreadable take record: {problem}
+          Take record not counted: {problem}
         </p>
       ))}
       {session.episodes.length > 0 && (
@@ -485,7 +569,7 @@ function SessionDetails({
                 </th>
                 <th scope="col">Task</th>
                 <th scope="col">Operator</th>
-                <th scope="col">Issues</th>
+                <th scope="col">What was wrong</th>
               </tr>
             </thead>
             <tbody>
@@ -494,12 +578,14 @@ function SessionDetails({
                   <td className="num-cell">{episodeNumber(episode)}</td>
                   {routed && <td>{holderOf(episode)}</td>}
                   <td>
-                    <span className={`wrap-up-outcome wrap-up-outcome--${episode.disposition}`}>{DISPOSITION_LABELS[episode.disposition]}</span>
+                    <OutcomeCell episode={episode} />
                   </td>
                   <td className="num-cell">{formatElapsed(episode.duration_seconds * 1000)}</td>
                   <td title={episode.task_details === "" ? undefined : episode.task_details}>{episode.task}</td>
                   <td>{episode.operator}</td>
-                  <td>{episode.issues.length === 0 ? "—" : episode.issues.join("; ")}</td>
+                  <td>
+                    <Findings episode={episode} />
+                  </td>
                 </tr>
               ))}
             </tbody>

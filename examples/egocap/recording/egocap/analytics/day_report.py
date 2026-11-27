@@ -15,30 +15,40 @@ from __future__ import annotations
 
 import datetime
 import re
-from collections.abc import Collection
+from collections.abc import Callable, Collection, Mapping
 from pathlib import Path
 from typing import Any
 
 from egocap.analytics.count_daily_trajectories import _read_session_station_name, _read_zarr_json
-from egocap.recording.capture_qc import QcDecision
+from egocap.recording.capture_qc import QcDecision, deciding_results
+from egocap.recording.dataset_check import report_from_dict
 from egocap.recording.episode_layout import (
+    FINALIZATION_QUARANTINE,
     MANIFEST_DIR,
     EpisodeManifest,
     final_dir,
     manifest_path,
+    quarantine_destination,
     scan_manifests,
 )
 
 #: What became of a take, in the order the page lists them. ``recording`` is the take being written right now.
-KEPT, FLAGGED, REJECTED, DISCARDED, PENDING, RECORDING = (
+#: A flagged take and a quarantined one were both marked bad by the capture checks; the first stayed with its
+#: session, the second was set apart, and each is counted on its own.
+KEPT, FLAGGED, QUARANTINED, REJECTED, DISCARDED, PENDING, RECORDING = (
     "kept",
     "flagged",
+    "quarantined",
     "rejected",
     "discarded",
     "pending",
     "recording",
 )
-DISPOSITIONS = (KEPT, FLAGGED, REJECTED, DISCARDED, PENDING, RECORDING)
+DISPOSITIONS = (KEPT, FLAGGED, QUARANTINED, REJECTED, DISCARDED, PENDING, RECORDING)
+
+#: Extra fields for a take's record, computed from its manifest: how an application words why the take ended as
+#: it did. What it returns replaces the record's own fields of the same name.
+Describe = Callable[[EpisodeManifest], Mapping[str, Any]]
 
 _SESSION_STARTED = re.compile(r"^session_(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})_")
 
@@ -46,13 +56,13 @@ _SESSION_STARTED = re.compile(r"^session_(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d
 def episode_disposition(manifest: EpisodeManifest, active_episode_id: str | None = None) -> str:
     """What became of one take, from its manifest alone.
 
-    A finalized take is kept, or flagged when capture quality marked its data bad. A take still in an earlier
-    storage phase is the one being recorded when its id is ``active_episode_id``, and otherwise an interrupted
-    take waiting to be recovered or discarded.
+    A finalized take is kept, or flagged when capture quality marked its data bad; a quarantined one was marked
+    bad and set apart. A take still in an earlier storage phase is the one being recorded when its id is
+    ``active_episode_id``, and otherwise an interrupted take waiting to be recovered or discarded.
     """
     if manifest.storage_phase == "FINALIZED":
         return FLAGGED if manifest.qc_decision == QcDecision.FLAGGED_BAD.value else KEPT
-    if manifest.storage_phase in ("REJECTED", "DISCARDED"):
+    if manifest.storage_phase in ("QUARANTINED", "REJECTED", "DISCARDED"):
         return manifest.storage_phase.lower()
     return RECORDING if manifest.episode_id == active_episode_id else PENDING
 
@@ -76,7 +86,10 @@ def _recorded_date(attributes: dict[str, Any], session_path: Path, manifest: Epi
 
 
 def _location(manifest: EpisodeManifest) -> str:
-    """Where a take's data is, relative to the recording output: its routed slot, else inside its session."""
+    """Where a take's data is, relative to the recording output: the quarantine folder, its routed slot, or
+    inside its session."""
+    if manifest.finalization == FINALIZATION_QUARANTINE:
+        return quarantine_destination(manifest)
     if manifest.assignment is not None:
         return f"{manifest.assignment.get('group')}/episode_{manifest.assignment.get('slot')}"
     return f"{manifest.session_id}/{manifest.final_path}"
@@ -102,10 +115,29 @@ def _add(tally: dict[str, dict[str, float]], disposition: str, seconds: float) -
     tally[disposition]["seconds"] += seconds
 
 
-def _episode_record(manifest: EpisodeManifest, disposition: str, attributes: dict[str, Any]) -> dict[str, Any]:
+def take_reasons(manifest: EpisodeManifest) -> tuple[list[str], list[str]]:
+    """Why a take ended as it did, and what it was warned about, as (reasons, warnings) from its stored reports.
+
+    The reasons are the findings that decided: the integrity check's when it failed, else those of the capture
+    checks behind the decision. A take that was not judged, or that passed, has none.
+    """
+    quality, capture = manifest.quality, manifest.capture_quality
+    if quality and quality.get("outcome") != "PASSED":
+        return list(quality.get("issues", [])), []
+    if not capture or not manifest.qc_decision:
+        return [], []
+    report = report_from_dict(capture)
+    decided = deciding_results(report, QcDecision(manifest.qc_decision))
+    return [issue for result in decided for issue in result.issues], list(report.warnings)
+
+
+def _episode_record(
+    manifest: EpisodeManifest, disposition: str, attributes: dict[str, Any], describe: Describe | None
+) -> dict[str, Any]:
     """One take as the report lists it. The task is the finalized episode's own when it has one: a task
     corrected after recording is written there, while the manifest keeps what the take was started with."""
     corrected = attributes.get("task_description")
+    reasons, warnings = take_reasons(manifest)
     return {
         "index": manifest.episode_index,
         "episode_id": manifest.episode_id,
@@ -116,12 +148,15 @@ def _episode_record(manifest: EpisodeManifest, disposition: str, attributes: dic
         "operator": manifest.operator,
         "issues": list(manifest.issues),
         "qc_decision": manifest.qc_decision,
+        "reasons": reasons,
+        "warnings": warnings,
         "location": _location(manifest),
+        **(describe(manifest) if describe is not None else {}),
     }
 
 
 def _session_record(
-    session_path: Path, date: str, active_episode_id: str | None
+    session_path: Path, date: str, active_episode_id: str | None, describe: Describe | None
 ) -> tuple[dict[str, Any], dict[str, dict[str, float]]] | None:
     """One session's takes of ``date`` and their tally, or None when it has none and nothing unreadable."""
     manifests, problems = scan_manifests(session_path)
@@ -132,7 +167,7 @@ def _session_record(
             attributes = _final_attributes(session_path, manifest)
             recorded = _recorded_date(attributes, session_path, manifest)
             disposition = episode_disposition(manifest, active_episode_id)
-            record = _episode_record(manifest, disposition, attributes)
+            record = _episode_record(manifest, disposition, attributes, describe)
         except OSError:
             # The manifest vanished between the scan and here (a discard finishing); the next read is correct.
             continue
@@ -161,13 +196,25 @@ def _session_record(
     return record, tally
 
 
+def _is_session(entry: Path) -> bool:
+    """Whether an entry of the recording output is a recording-service session.
+
+    An entry this user may not look into (a file system's own folder, another account's) is not one: it must
+    not cost the day its report.
+    """
+    try:
+        return not entry.name.startswith(".") and (entry / MANIFEST_DIR).is_dir()
+    except OSError:
+        return False
+
+
 def _session_dirs(root: Path) -> list[Path]:
     """Every recording-service session directly under the recording output, oldest name first."""
     try:
         entries = sorted(root.iterdir())
     except OSError:
         return []
-    return [entry for entry in entries if not entry.name.startswith(".") and (entry / MANIFEST_DIR).is_dir()]
+    return [entry for entry in entries if _is_session(entry)]
 
 
 def _cannot_hold(session_path: Path, date: str) -> bool:
@@ -182,13 +229,19 @@ def _cannot_hold(session_path: Path, date: str) -> bool:
 
 
 def build_day_report(
-    root: Path, date: str, *, stations: Collection[str] | None = None, active_episode_id: str | None = None
+    root: Path,
+    date: str,
+    *,
+    stations: Collection[str] | None = None,
+    active_episode_id: str | None = None,
+    describe: Describe | None = None,
 ) -> dict[str, Any]:
     """Every take recorded on ``date`` (``YYYY-MM-DD``), by session, with totals per disposition.
 
     ``stations`` limits the report to sessions recorded under one of those station names (a station renamed
     during the day has more than one); None reports every station. ``active_episode_id`` names the take being
-    recorded now, if any, so it is not mistaken for an interrupted one.
+    recorded now, if any, so it is not mistaken for an interrupted one. ``describe`` adds an application's own
+    fields to each take's record (see :data:`Describe`).
     """
     totals = _empty_tally()
     sessions = []
@@ -196,9 +249,13 @@ def build_day_report(
         # Before its station name is read: that already opens the session's files.
         if _cannot_hold(session_path, date):
             continue
-        if stations is not None and _read_session_station_name(session_path) not in stations:
+        try:
+            if stations is not None and _read_session_station_name(session_path) not in stations:
+                continue
+            found = _session_record(session_path, date, active_episode_id, describe)
+        except OSError:
+            # A session whose files cannot be read is passed over, like an entry that is not a session at all.
             continue
-        found = _session_record(session_path, date, active_episode_id)
         if found is None:
             continue
         record, tally = found

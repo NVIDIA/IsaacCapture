@@ -40,6 +40,7 @@ from egocap.recording.episode_layout import MANIFEST_DIR, ROUTE_ATTR
 from .recording_command import MAX_TASK_DETAILS_CHARS, control_token_valid, interrupted_take
 from .request_body import read_authorized_json
 from .session_locks import ALIGNER, CORRECTION, SessionLocks
+from .take_outcome import describe_manifest
 
 logger = logging.getLogger("isaaccapture.egocap.day_report_routes")
 
@@ -87,9 +88,14 @@ def _gather(state: tuple[Any, Any, Any, Path], snapshot: Any) -> dict[str, Any]:
     _context, stations, uptime, root = state
     today = datetime.date.fromtimestamp(time.time()).isoformat()
     station = stations.label()
-    # A station renamed today recorded its earlier takes under the old name; they are still its day.
+    # A station renamed today recorded its earlier takes under the old name; they are still its day. Each take's
+    # reasons are worded as on the page after the take, so the summary and the take never disagree.
     report = build_day_report(
-        root, today, stations=uptime.names(station), active_episode_id=_active_episode_id(snapshot)
+        root,
+        today,
+        stations=uptime.names(station),
+        active_episode_id=_active_episode_id(snapshot),
+        describe=describe_manifest,
     )
     return {
         "report": {**report, "station": station},
