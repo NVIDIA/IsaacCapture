@@ -28,7 +28,7 @@ Open Settings, the Devices tab, then "Calibration tools".
 | Headset calibration | Records a take of a ChArUco board with live guidance, solves a camera's intrinsics (head or wrist camera) and the head camera's position on the headset, grades the result. | A camera's intrinsics file; the head camera's extrinsics file. |
 | Glove calibration | Runs the glove maker's own calibration for the operator: each of its steps is shown as the glove software words it and starts when the operator presses Ready. The cameras and tracking pause while it runs. | The operator's pair of glove calibration files, in the glove calibration folder (not the calibration directory). |
 | Controller–glove offset | Records a take of both gloved hands in the head camera's view, then has you click the true fingertips on frames from it and fits where each glove's wrist sits relative to its controller. | The wrist-offsets file. |
-| Rectification | Chooses, previews and saves how each camera's picture is corrected into an ideal pinhole picture. The capture stack applies what is saved the next time it starts. | No calibration file; it saves the station's rectification plan. |
+| Rectification | Chooses, previews and saves how each camera's picture is corrected into an ideal pinhole picture. The capture stack applies what is saved the next time it starts. On a station that lets its recordings be browsed (`EGOCAP_RECORDINGS_ENABLED`) it also opens a kept take: to look through it frame by frame, as recorded and as corrected, and to write a corrected copy of it. | No calibration file; it saves the station's rectification plan, and a corrected copy goes beside the take's session. |
 
 Every tool needs the run's control token, and the tools that record a take or install a file need an operator
 name as well; both are entered in the recording panel. Without what it needs, a tool says what to enter and offers
@@ -37,8 +37,8 @@ stored with every calibration take and every install. An install records it as t
 white space an underscore, and every install refuses a name the station's rule refuses: one longer than
 `MAX_OPERATOR_LENGTH` characters or holding a control character.
 
-The station is one physical place, so at most one calibration recording, one camera solve and one labelling session
-exist at a time, whichever browser started them. A tool that is closed and opened again resumes; a labelling
+The station is one physical place, so at most one calibration recording, one camera solve, one labelling session
+and one corrected copy of a take exist at a time, whichever browser started them. A tool that is closed and opened again resumes; a labelling
 session whose calibration or take changed meanwhile says that it is over (see "Controller–glove offset"). That
 state lives in the backend's memory: a restarted backend has forgotten it, while the takes, the review files and
 everything installed remain. The Rectification tool holds its unsaved choices in the page alone.
@@ -1766,6 +1766,238 @@ refuses to start on that one, so no start applies it. The same holds for a saved
 refuses for a calibration that is sound: the listing carries the planner's sentence as the camera's
 `plan_problem`, and the camera's controls stay, since changing the choice is the cure.
 
+### Kept takes: looking through one, and its corrected copy
+
+Under its opening note the tool has a card, *Recorded takes*: *Look through a kept take frame by frame, as recorded
+and as corrected, or write a corrected copy of it beside its session. A take is only read.* Neither changes what
+the station records, and neither needs the capture stack to be started again.
+
+**Choosing a take.** *Choose a take* lists the folders of the recording output, newest first, one folder at a time:
+*Folders in the recording output, newest first. A kept take can be opened.* A folder is entered with *Look in*, a
+kept take is opened with *Open*, and the line of folder names above the list leads back up. The listing is the
+recordings browser's own (`recordings.directory_listing`), so it hides what that hides (a take still being
+written, the recorder's own folders), and it leaves out the folders that hold copies made from a recording
+(`_aligned`, `_rectified`). These names are compared without regard to case, in the listing, in the take a request
+names and in the recordings browser's own routes: on a disk that ignores case another spelling names the same
+folder, and would otherwise open a take being written, or a folder of copies, as if it were a recording. The routes
+that list the output or show a frame admit a request as the recordings browser does: the control token in
+`X-Control-Token`, and nothing a browser marks as sent by another site.
+
+**The recordings browser's switch.** Listing the recording output and showing pictures of takes is browsing
+recordings over the web, so everything in this section is held to the switch the recordings browser is held to:
+`EGOCAP_RECORDINGS_ENABLED`, which is off unless it is set to `1` (or `true`, `yes`) where the backend is
+started. The control token is no way round it. With the switch off the card lists nothing and says, in the
+backend's sentence, in place of *Choose a take*: *Recordings cannot be browsed on this station; whoever looks after
+it turns that on by setting EGOCAP_RECORDINGS_ENABLED=1 where the backend is started.* The three take routes and
+the start of a copy answer with the same sentence (a 403, after the control token has been checked), and nothing
+is listed, opened or written.
+
+The launcher sets no such switch. `tools/start_system.py` starts the backend with the environment it was itself
+started in, so **a station started by the launcher has the switch off** unless the launcher is started with it:
+`EGOCAP_RECORDINGS_ENABLED=1 uv run python tools/start_system.py ...`. A card that says recordings cannot be
+browsed is therefore the ordinary state of such a station, not a fault.
+
+**What the switch does not govern.** The switch governs listing recordings and reading them through the take
+tools of this section: the three take routes and the corrected copy. The calibration tools are not held to it,
+because they must work on a station that leaves the switch off. With the control token, whatever the switch says:
+
+- The camera solve (`POST /api/calibration/camera/solve`) opens and decodes the take it is given: the take the
+  tool recorded last, or a kept take the request names.
+- The controller–glove offset tool's labelling session (`POST /api/calibration/glove/session`) opens the take it
+  is given in the same way, and then returns pictures of that take: each sampled frame as a JPEG
+  (`GET /api/calibration/glove/session/samples/{index}/frame`), 80 frames at most.
+- The Rectification tool's own *Preview* is as it was: where the backend has no live picture of a camera as it is
+  received, it decodes the middle frame of the newest kept take that holds the camera's picture uncorrected and
+  shows it before and after (see "The tool"). It names no take.
+
+None of these lists anything. A name given to the first two that is no kept take is answered *that is not a
+recorded take* (404), so whoever holds the control token can tell which names are kept takes.
+
+**The take's screen** takes the place of the camera cards, which keep what they hold; *Back to the cameras*, or
+Escape, returns to them. It opens on the head camera where that is known, else on the take's first camera.
+
+One line at the top says what is shown and what it rests on, in the backend's words:
+
+- *Corrected with the calibration frozen in this take's session: head_camera_intrinsics.json (fisheye lens model,
+  error 0.21 px, calibrated 2026-03-04 10:20).*
+- *This take was recorded already corrected, with a correction built from head_camera_intrinsics.json (...): the
+  picture as recorded is the stored framing.*
+- *Shown as recorded only:* and why: the take's session holds no calibration for the camera, the calibration there
+  cannot be used or is not a file a recorder wrote, nothing tells which of the station's cameras the video is
+  from, the take is not in the session it was recorded in, or the take cannot say how its video was recorded.
+
+Three views of the same frame, all at once or one of them larger (*Show*: *All three views*, *As recorded*,
+*Lens's whole view*, *Stored framing*):
+
+| View | A take recorded as received | A take recorded already corrected |
+| --- | --- | --- |
+| *As recorded* | The frame as the take's video holds it. | The same, captioned *As recorded, which is the stored framing*. |
+| *Undistorted to the lens's whole view* | The frame corrected at balance 1 with borders allowed: everything the lens delivered, as an ideal pinhole camera would show it. The part the stored framing keeps is outlined on it. | Not shown: *this take was recorded already corrected: the picture the lens delivered was not kept, and it cannot be made from the corrected one*. |
+| *In the stored framing* | The frame through the plan a corrected copy of the take would be written through, for the framing chosen on the screen. | *The same picture as recorded: this take was recorded already corrected.* Its figures are the ones the take's own `rectification.json` states. |
+
+A view that cannot be made says why where its picture would be, in the planner's or the file reader's sentence:
+a framing the planner refuses (the whole view is then still shown), a calibration solved at another size than the
+video, a record that does not describe the video (*this take's rectification.json says its corrected picture is
+960x720, and its video is 640x480: the record is not of this video*, and no figures are shown).
+
+**Whose calibration.** Only the take's own: the lens file frozen in its session (under the role's lens name where
+the session holds one, under the role's own name otherwise) and the session's `rectification.json`. The station's
+current files are never read here, because they may have been solved after the take: *this take's session holds no
+head_camera_intrinsics.json, so the head camera's picture is shown only as recorded; the station's current
+calibration is not used here, because it may not be the one the take was recorded under*. A session does not say
+which of the station's cameras a video is from, so the screen asks (*This video is the station's*): the choice
+starts from the camera a file of the session is stamped for, else from the role the station gives the camera now,
+and the line under it says which. A file stamped for another camera is not used: *the take's
+head_camera_intrinsics.json was solved for camera 'a', not 'b'; give this video the role its camera filled when
+the take was recorded*.
+
+**What is not followed or believed.** A recorder never writes a link, and a link may lead out of the recording
+output, so nothing of a take is read through one. A video file that is a link is no camera of the take: it is not
+listed, and a request for it is answered *camera 'x' is not in this take*. A lens file or a `rectification.json`
+of the session that is a link, or is no regular file (a named pipe would hold whoever opens it for ever), is not
+opened. Such a lens file counts as not held, and the screen says so: *in this take's session
+head_camera_intrinsics.json is not a file a recorder wrote (it is a link, or no regular file), so it is not read;
+the head camera's picture is shown only as recorded, and never with the station's calibration*. Such a record is
+never read as "there is no record", which would pass the take for recorded as received: *rectification.json of
+this take is not a file a recorder wrote (it is a link, or no regular file), so it is not read and whether its
+video was recorded corrected is unknown*. A take in a folder that does not carry a session's marks cannot say how
+its video was recorded either, and nothing of it is shown corrected: *this take is not in the session it was
+recorded in, so whether its video was recorded corrected is unknown*, the sentence its copy is refused with.
+
+**The stored framing** (for a take recorded as received): width, height, balance, field-of-view scale and *Allow
+borders*, with the meanings they have on a camera's card. It starts from what is saved for the camera's role on
+this station, when something is and it states no camera matrix, and otherwise from what a copy gets when nothing
+is chosen (640 × 480, balance 0, scale 1); the screen says which. The views follow the controls. No oversample is
+stated: the plan gets the oversample its reduction needs, as a copy does. Values the planner could not be given
+hold the views as they were, with the reason.
+
+**Stepping through.** A slider over the take's frames with *Previous frame* and *Next frame*, the frame's number
+and its time: *Frame 71 of 0 to 149 · 2.37 s of 4.97 s*. Frames are numbered from 0, as the rows of the take's
+files are, and the time is counted from the camera's first frame by the capture times the recorder wrote. With
+the slider in focus the arrow keys step one frame, Shift with an arrow ten frames, Page Up and Page Down one
+second, and Home and End go to the first and last frame. Under the views are their figures with units: the
+recorded picture's size and frame rate, the whole view's field of view and the share of it without a source
+pixel, and for the stored framing its size, field of view, share without a source pixel, source pixels per
+stored pixel, camera matrix and, above an oversample of 1, the size it is corrected at; then the planner's
+warnings.
+
+What a step costs: one request decodes one frame and answers with the views asked for, each no larger than the
+size asked for (at most 1280 pixels on the longer side). The backend keeps the video being looked at open, with
+the frames decoded last (at most 256 MiB of them), so the next frame is one decode and a step back is answered
+from memory; a step back past what is remembered decodes the frames before it too, once. It closes the video
+when another take or camera is opened, and a minute after the last request. The page has one request on its way
+at a time: while it is, only the newest frame asked for waits.
+
+What a take's files claim is weighed before it is believed, so that the backend's memory is bounded by the backend
+and not by the take:
+
+- **Frames.** A take that claims more than 10 368 000 frames of a camera is refused before a row of its frame
+  times is read: *this take claims N frames of camera 'x', more than the 10368000 a day of recording holds at 120
+  frames a second, so it is not opened*. The bound (`take_inspection.MAX_TAKE_FRAMES`) is a day of recording at
+  120 frames a second, more than a recorder can have written; the times of that many frames are 80 MB, kept while
+  the video is open. A take is described from the shape of its frame times and their first and last row alone.
+- **Picture.** A video that declares a picture of more than 16 777 216 pixels, or of more than 32 766 pixels a
+  side, is refused before a frame of it is decoded: *head_human_camera.mp4 declares a picture of 16000x12000, and
+  a picture of more than 16777216 pixels is not opened here*. The first bound (`rectified_copy.MAX_PICTURE_PIXELS`)
+  is the planner's own largest picture, 4096 × 4096; the second is the planner's limit for a source
+  (`rectify.MAX_SOURCE_SIDE_PX`). One decoded frame is three bytes a pixel, 50 MB at the bound.
+- **Plans.** The plans kept for the open video, four at most, hold at most 256 MiB of maps together, every one
+  of them counted (eight bytes for each pixel of a plan's maps). That holds the two plans one frame is shown
+  through at their largest, so a frame's plans are made once. While a plan is made the planner takes about a
+  hundred bytes for each pixel of its maps: 1.7 GB for the largest stored framing a request may state,
+  4096 × 4096. On the computer this was measured on, the backend's resident memory stayed near 2 GB after such a
+  request, though the plan kept is 134 MB.
+
+**The corrected copy.** The card *Corrected copy* on the take's screen (so only on a station whose recordings may
+be browsed; the backend refuses a copy otherwise, in the sentence above) writes the chosen videos again, corrected
+into the stored framing, as `<session>_rectified/<episode>` beside the take's session: the copy the command line's
+`rectify` makes, by the same library, with the same rules (see "`rectify`: a rectified copy of a take"). Each
+video recorded as received can be ticked and given its role; one recorded already corrected is listed as *recorded
+already corrected, so it is not corrected again*. *Encoder* and *Quality* choose how the videos are written (see
+the `--quality` option). The button is held, with the reason beside it, for what the backend would refuse: no
+camera, a video with no role, two videos given one role, a framing or a quality out of range, an encoder the
+backend's computer cannot run, a copy that is already there (*A corrected copy of this take is already there
+(...), and a copy is never replaced.*), a take whose copy has no place, and a copy being written.
+
+*Quality* takes a whole number from 1 to 51 written in plain digits. An encoder is offered only where it can run:
+the backend asks its ffmpeg once which encoders it has, and one it lacks is listed as *(not available here)*,
+with the reason beside the button: *The video encoder 'ffmpeg_h264_nvenc' needs the h264_nvenc encoder, which the
+ffmpeg on this computer does not have.* An encoder that is listed and fails all the same says what the encoder
+program said: *head_human_camera.mp4: the rectified video could not be written: the encoder said '...'*.
+
+**Where a copy may land.** From the page a copy is written only where the take's name led: into
+`<session>_rectified`, a folder of the recording output itself. A link or a take placed in the recording output by
+hand must not send a copy into another recording or out of the output, so a copy is refused, before anything is
+written, in each of these cases, and the take's screen says the same beside the button:
+
+- The take lies directly in the recording output: *this take lies directly in the recording output and not in a
+  session's folder, so there is no place beside a session for its copy; the rectify command can be told where to
+  write one*.
+- `<session>_rectified` is a link: *session_..._rectified is a link, and a corrected copy is written only into a
+  folder of the recording output itself; remove the link, or use the rectify command, which can be told where to
+  write*.
+- `<session>_rectified` is itself a recorded session: *... is a recorded session, and a corrected copy is never
+  written into one; use the rectify command, which can be told where to write*.
+- The place does not resolve under the recording output: *the corrected copy of this take would land outside the
+  recording output, where none is written from the page; the rectify command can be told where to write one*.
+
+The command line's `--out` is not held to this.
+
+**Room on the disk.** A copy is never what fills the disk under a take. None starts, and one that is running
+stops and removes what it made, when the recordings disk has less free space than the station checklist asks of
+a take (10 GB, `setup_checks.MIN_FREE_BYTES`): *the recordings disk has 9.2 GB free and a take needs 10 GB, so no
+corrected copy is written; free some space first*, and for a running copy *the recordings disk is down to 9.2 GB
+free and a take needs 10 GB, so the copy was stopped and nothing was written; free some space and write the copy
+again*. The disk is asked before a copy starts and once a second while it is written. A disk that cannot say how
+much room it has is treated as one that has none (*how much room the recordings disk has could not be read, so no
+corrected copy is written; see the backend log*).
+
+The copy is a job of the backend, one at a time, and belongs to no page: it goes on when the dialog or the browser
+is closed, and the tool shows it again when it is opened, on the *Recorded takes* card too. While it runs the page
+shows the backend's words and a bar: *Reading the take*, then *Writing head_human_camera: frame 120 of 300 (camera
+1 of 2)*. It ends as one of:
+
+- *✓ Written: <session>_rectified/<episode>, encoded with ffmpeg_h264 at quality 12.*, with a line for each camera
+  asked for and the notes the command line prints under it (whose calibration was used when that is not the plain
+  case, how much of the picture is black, the size it was corrected at). A camera that was left out says why.
+- *not written.* and the library's sentence, as for a copy that is already there or a take none of whose cameras
+  can be corrected. Nothing is left behind.
+- *Cancelled. Nothing was written.*, after *Cancel the copy*. The copy stops at its next frame and removes all it
+  made before the job says so.
+
+A copy is never written while a take is being recorded. Decoding, correcting and encoding a video use every
+processor core, and the work shares the backend's process with the recorder; a recorder that falls behind fails
+its take. So a copy is not started during a take (*finish the take being recorded first*), and one that is running
+stands aside when a take starts: *Paused while a take is being recorded: writing a copy would take the processor
+the recorder needs. It goes on when the take has ended.* It goes on by itself, and can be cancelled while it
+waits.
+
+The recorder tells the copy itself, as it starts any take and before it opens anything for it, and from then on
+the copy hands its encoder no further frame: the frame in work is finished, and no other is begun. The backend
+also looks at the recorder every quarter of a second. That look is what lets the copy go on once the recorder is
+idle (also after a start that came to nothing), and what holds the copy should the recorder's word not have come.
+A recorder whose state cannot be read starts no copy (*whether a take is being recorded could not be read, so no
+corrected copy is started; try again, and see the backend log if it stays so*), and one that can no longer be
+watched stops the copy that is running.
+
+The frames a copy had already handed its encoder are still encoded while the take starts, up to sixty of them. So
+that the take is not kept waiting for them, the copy's encoder runs at the lowest priority and on half the
+processor's cores (`rectified_copy.ENCODER_THREADS`). Measured on one twelve-core computer, with the recorder
+driven by the mock CaptureServer, copying a 1920 × 1440 take into a 1920 × 1440 framing, five takes started under
+the running copy each time:
+
+| | The request that starts a take returned after |
+| --- | --- |
+| No copy running | 0.05 to 0.07 s |
+| A copy running, held at the watcher's next look, its encoder on every core | 1.16 to 1.34 s |
+| The copy held by the recorder at once, its encoder at the lowest priority | 1.00 to 1.36 s |
+| The same, and the encoder held to half the cores | 0.15 to 0.30 s |
+
+The time went to the recorder opening the take's store while the copy's encoder had every core; the lowest
+priority alone did not change that on this computer, and the bound on the encoder's threads did. Every take was
+saved in every run. When the backend stops, a copy being written is told to stop and given five seconds to remove
+what it made.
+
 ### How the corrected view is chosen
 
 The geometry of the corrected picture is stated, never searched for: an output size, a balance, a field-of-view
@@ -2151,7 +2383,8 @@ intrinsics of `ROLE`. One geometry applies to every camera named. The copy goes 
 `<session>_rectified/<episode>` beside the session. It holds one video per rectified camera and
 `rectification.json`: for each rectified camera the record a plan gives (see "What is recorded") with
 `calibration_source`, `source_video` and `frames`, and for each camera left out `"rectified": false` and the
-`reason`. The record's `oversample` says which oversample the copy was made at.
+`reason`. The record's `oversample` says which oversample the copy was made at, and its `encoder` (`name`,
+`quality`) how the videos were written. The record has the permissions of the videos beside it.
 
 **Which calibration.** A take is corrected with the lens calibration it was recorded under: the copy of the role's
 lens frozen in the take's own session, under the role's lens name where the session holds one and under the role's
@@ -2163,12 +2396,24 @@ station has moved on:
 head_camera: rectified 40 frames with the station's head_camera_intrinsics.json (pinhole), 640x480 to 1280x960, field of view 71.1 by 56.3 degrees
   the take's session holds no head_camera_intrinsics.json, so the station's was used as it is now, which may not be the calibration the take was recorded under
   1.1% of the picture has no source pixel and is black
+Encoded with ffmpeg_h264 at quality 12
 Rectified copy: <out>
 ```
 
 With the session's own file the first line reads `with the take's own ...`, followed by `the station's ... is
 another calibration by now; the take's own was used` when the station's file describes another calibration. A
-session copy that cannot be read leaves the camera out; it does not fall back to the station's.
+session copy that cannot be read leaves the camera out; it does not fall back to the station's. Neither file is
+used for a video it was not solved for: a calibration stamped for another camera leaves the video out (`... was
+solved for camera 'a', not 'b'; give this video the role its camera filled when the take was recorded`). A file
+that names no camera is used as it is.
+
+Nothing of a take is read through a link, because a recorder never writes one. A video file that is a link is no
+video of the take, and no copy is made of it. A lens file of the session that is a link, or is no regular file, is
+not opened and counts as not held: the station's file is then used, and the report and the record
+(`session_calibration_unread`) say so: `in the take's session head_camera_intrinsics.json is not a file a recorder
+wrote (it is a link, or no regular file), so it is not read, so the station's was used as it is now, which may not
+be the calibration the take was recorded under`. A `rectification.json` that is one leaves every camera out, since
+whether the video was recorded corrected is then unknown.
 
 | Option | Meaning |
 | --- | --- |
@@ -2178,11 +2423,14 @@ session copy that cannot be read leaves the camera out; it does not fall back to
 | `--matrix FX FY CX CY` | State the corrected picture's camera matrix outright in place of a fitted view: its focal lengths and principal point, in pixels of the output size (see "The stated view"). `--balance` and `--fov-scale` may not be given with it: `--matrix states the view outright: leave out --balance and --fov-scale`. |
 | `--allow-border` | Accept a view that leaves pixels no source pixel fills, written black; without it such a view is refused. |
 | `--oversample N` | Correct into a picture `N` times the output size a side, then box-filter it down by `N` (see "Oversample"). With a number the copy is made as a station whose plan states that oversample records. Without the option each camera gets the oversample its own reduction needs. |
-| `--encoder ffmpeg_h264` | The video writer: `ffmpeg_h264`, `ffmpeg_h264_nvenc` or `opencv_mp4v`. Those named after `ffmpeg` need it on `PATH`; without it the command says so and stops before anything is written. |
+| `--encoder ffmpeg_h264` | The video writer: `ffmpeg_h264`, `ffmpeg_h264_nvenc` or `opencv_mp4v`. Those named after `ffmpeg` need it on `PATH`, with the encoder they name in it (`libx264`, `h264_nvenc`): the ffmpeg is asked once which encoders it has. Without the program or without the encoder the command says so and stops before anything is written. The encoder program runs at the lowest priority. |
+| `--quality 12` | The H.264 constant-quality factor the videos are written at (`-crf` for `ffmpeg_h264`, `-cq` for `ffmpeg_h264_nvenc`): a lower number is a better picture and a larger file. 1 to 51 for either. 0 is not taken: at 0 `ffmpeg_h264` writes a lossless stream in a profile most players and hardware decoders refuse, and `ffmpeg_h264_nvenc` reads 0 as leaving the choice to the encoder. The default, 12 (`rectify_take.DEFAULT_QUALITY`), is the quality a station records at unless its station file says otherwise, so a copy is written as carefully as the take it is made from. The number is taken only as it is written in plain digits: `030`, `+30`, `3_0` and `1e1` are argument errors (`'030' is not a whole number written in plain digits`). A value the encoder cannot honour is an argument error, as is any value with `opencv_mp4v`, which has no quality to set: nothing is written at another quality than the one asked for. |
 
 The view is chosen as described under "How the corrected view is chosen", with the same refusals. A geometry that
 cannot be (an odd size, a balance out of range, an oversample the size does not take, `--matrix` beside
-`--balance` or `--fov-scale`) is an argument error before any work. A camera is left out, with
+`--balance` or `--fov-scale`) is an argument error before any work, and so is a quality the encoder cannot honour
+(`--quality: the quality must be a whole number from 1 (the best picture) to 51 (the smallest file) for the video
+encoder 'ffmpeg_h264'`). A camera is left out, with
 the reason printed, when its video was recorded already corrected (the take's session or the episode itself holds
 a `rectification.json` that lists it), when neither the session nor the station holds its calibration, when the
 calibration cannot be read, and when the planner refuses the calibration or the view.
@@ -2196,8 +2444,12 @@ down to the output size`. A station records the same picture only when its plan 
 The take is never touched. An output that already exists is refused, never replaced, and so is one inside the
 recorded session or around it. The copy appears complete or not at all, and a refused or failed run leaves nothing
 behind. Every frame is written in order, so frame `i` of a rectified video is frame `i` of the recorded one and
-the take's own times and tracking apply to it. A video that gives another number of frames than the take recorded
-for it is damaged, and the run fails without a copy.
+the take's own times and tracking apply to it. A video that ends before the frames the take recorded for it is
+damaged, and the run fails without a copy. One that goes on past them is not the take's video, and the run stops
+at the first frame too many, however long the video is: `head_human_camera.mp4 holds more frames than the 300 the
+take recorded: the video is not the take's own, so no copy was made of it`. A video that declares a picture of
+more than 32 766 pixels a side is left out before a frame of it is decoded. A writer that fails is reported with
+what the encoder program said, where it said why: `... could not be written: the encoder said '...'`.
 
 Exit status: 0 when at least one camera was rectified; 1 when none was or the output was refused; 2 for an argument
 error.
@@ -2427,6 +2679,26 @@ start its children with. What that leaves unknown:
 - **The picture-size note on Set up** was seen against the mock capture server, which declares one size for its
   cameras. Whether a real camera started in another sensor mode declares that mode's size to the session, and so
   whether the note appears for it, has not been seen.
+- **The corrected copy's quality and its encoders.** The default of 12 is the recorder's own default, not a value
+  chosen from real video: how a copy's size and picture change with the number was seen on synthetic frames only,
+  with the software encoder. The hardware encoder was not run at all: that it reads a quality of 0 as its own
+  choice comes from the encoder's description and not from a run here. That an encoder is offered only where it
+  can run was seen with one ffmpeg, which has no hardware encoder; an ffmpeg that lists the hardware encoder on a
+  computer without the hardware for it is found out only when a copy is written, and then says so.
+- **Looking through a take.** That the frame shown is the frame numbered was checked on videos written here, by
+  the two writers that need no GPU, decoded by one OpenCV build; a decoder that lands elsewhere after a seek is
+  walked to the frame, which was tried with a stand-in decoder only. How long a step takes on a station's long,
+  large takes is not measured: on a 640 × 496 synthetic take a step with all three views took 20 to 30 ms. No take
+  recorded corrected by a real bridge was looked through: that state was built from the record the launcher would
+  write.
+- **A copy held for a take.** The pause, and the start of a take under a running copy, were measured with the
+  recorder driven by the mock CaptureServer on one twelve-core development computer, which is not a station and
+  does not run a station's operating system. There the lowest priority alone did not shorten a take's start and
+  holding the encoder to half the cores did. What either does on a station, whether half the cores is the right
+  share there, and whether a take that starts under a copy loses frames on real cameras, is not measured.
+- **What a take's files claim, and what is not read through a link.** Links, a named pipe, a take that claims
+  more frames than a day holds and a video that declares a picture too large were tried in tests, on one
+  filesystem, which ignores case. That names are told apart without regard to case was tried there only.
 
 ### What the tools do not do
 
@@ -2499,6 +2771,20 @@ start its children with. What that leaves unknown:
 - **One camera lag for every camera.** The lag a headset calibration measures is the head camera's. The glove tool
   and the time aligner take it off every camera of a take, which is right while the station's cameras stamp their
   pictures the same way; nothing measures a lag for each camera.
+- **The page's copy asks less than the command line's.** One framing for every camera of a copy, a fitted view
+  only (no stated camera matrix), and the copy's default place, which must be a folder of the recording output
+  itself (see "Where a copy may land"). A take that is not in the session it was recorded in cannot say how its
+  video was recorded: the page's copy refuses it and the take's screen shows nothing of it corrected; the command
+  line takes `--video-as-received` for it. A video with no frame times is not listed by the take's screen.
+- **A copy that dies with the backend leaves its staging folder.** A cancel, a refusal, a failed write, a disk
+  that runs short and a backend that is stopped all remove what the copy made. A backend that is killed outright
+  cannot. What is then left is one hidden folder inside the folder of copies, where the copy would have appeared:
+  `<session>_rectified/.<episode>.staging-<random>`, owner-only, holding the videos written so far. It is never
+  taken for a copy, no listing shows it, and the next copy of the same take is written beside it. It is not
+  removed automatically, because a copy the command line is writing at that moment has a folder of the same kind;
+  whoever looks after the station removes it by hand.
+- **Copies are not looked through.** The take's screen opens takes as recorded; a `_rectified` or `_aligned`
+  folder is not listed.
 - **The correction is one bilinear pass.** Undistorting, cropping and resizing are a single remap with no filtering
   first, so a corrected picture much smaller than its source is aliased unless the plan states an oversample. The
   plan warns of it and names the oversample that avoids it.
@@ -2523,7 +2809,8 @@ start its children with. What that leaves unknown:
   overlay, the glove take's live guide), `files` (file names and readers), `frames` (axis conventions). It imports nothing from the
   backend and is held to full branch coverage by `tests/recording/unit/test_calibration_*.py`, which build their
   takes in the test.
-- **Backend:** the `calibration_*`, `glove_offset_*` and `rectification_*` modules and `streams_state` of
+- **Backend:** the `calibration_*`, `glove_offset_*` and `rectification_*` modules, `take_inspection` (looking
+  through a kept take), `rectified_copy` (the corrected copy as a job) and `streams_state` of
   [`backend/egocap_web/`](backend/egocap_web/), with routes under `/api/calibration`; see
   [`backend/README.md`](backend/README.md). `calibration_frames` notes the frames a take is fed over LiveKit for
   the live guide, and `streams_state` holds what the run's sessions carry.
@@ -2538,8 +2825,9 @@ start its children with. What that leaves unknown:
   (`tests/backend/glove_rig.py`, `tests/capture_server/calibration_fake_worker.py`).
 - **Time aligner:** `recording/egocap/recording/aligned_writer.py` reads the session's stored camera lag through
   `camera_lag` and carries the session's calibration files, the lens files among them.
-- **Page:** `HeadsetCalibrationDialog`, `GloveOffsetDialog` with `GloveLabeler`, `RectificationDialog`, the shared
-  `CalibrationRecorder` and its sounds (`calibrationCues`) in [`frontend/src/`](frontend/src/).
+- **Page:** `HeadsetCalibrationDialog`, `GloveOffsetDialog` with `GloveLabeler`, `RectificationDialog` with its
+  take tools (`TakeTools`, `TakeInspection`, `takeApi`), the shared `CalibrationRecorder` and its sounds
+  (`calibrationCues`) in [`frontend/src/`](frontend/src/).
 - **Command line:** [`recording/tools/calibrate_station.py`](recording/tools/calibrate_station.py), tested by
   `tests/tools/test_calibrate_station.py`.
 - **Launcher:** [`tools/start_system.py`](tools/start_system.py), tested by `tests/tools/test_start_system.py`.

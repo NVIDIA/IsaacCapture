@@ -2063,6 +2063,31 @@ def test_the_streams_state_has_the_permissions_of_any_new_file_so_a_backend_unde
     assert stat.S_IMODE(state.stat().st_mode) == 0o644
 
 
+def test_the_launcher_gives_the_backend_no_word_on_whether_recordings_may_be_browsed(recorded_main):
+    # CALIBRATION_TOOLS.md says so where it describes the Recorded takes card, whose list waits on that switch.
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 0
+    assert "EGOCAP_RECORDINGS_ENABLED" not in _child(recorded_main, "backend").env
+
+
+@pytest.mark.parametrize("launchers_own", [None, "1"])
+def test_a_child_has_the_recordings_switch_only_when_the_launchers_own_environment_does(
+    tmp_path: Path, monkeypatch, launchers_own
+):
+    if launchers_own is None:
+        monkeypatch.delenv("EGOCAP_RECORDINGS_ENABLED", raising=False)
+    else:
+        monkeypatch.setenv("EGOCAP_RECORDINGS_ENABLED", launchers_own)
+    stack = ss.Stack(tmp_path)
+    says = "import os; print(os.environ.get('EGOCAP_RECORDINGS_ENABLED'), os.environ['ADDED'])"
+    # What a child is started with is the environment the launcher was started in and what the launcher adds.
+    child = stack.start("child", [sys.executable, "-c", says], env={"ADDED": "by the launcher"})
+    try:
+        assert child.process.wait(timeout=60) == 0
+    finally:
+        stack.stop_all()
+    assert (tmp_path / "child.log").read_text().split(maxsplit=1) == [str(launchers_own), "by the launcher\n"]
+
+
 def test_the_launcher_reads_the_plan_the_page_saves_and_names_the_state_it_writes_to_the_backend(
     recorded_main, station_calibration
 ):

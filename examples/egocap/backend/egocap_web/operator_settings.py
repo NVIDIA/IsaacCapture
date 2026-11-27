@@ -94,7 +94,8 @@ TOOLS: tuple[dict[str, Any], ...] = (
         "name": "Rectification",
         "description": (
             "Choose, preview and save how each camera's picture is corrected into an ideal pinhole picture; the "
-            "capture stack applies what is saved the next time it starts."
+            "capture stack applies what is saved the next time it starts; also look through a kept take frame by "
+            "frame and write a corrected copy of it."
         ),
         "applies_to": None,
         "available": True,

@@ -21,6 +21,11 @@ Where the corrected picture is much smaller than the camera's, one pass of the c
 what a station whose rectification plan states that oversample publishes and records. ``rectify`` without the
 option uses the oversample each camera needs; ``table`` without it plans none, and says which would be needed.
 
+``rectify`` writes H.264 at the constant quality a station records at unless ``--quality`` names another, from the
+best picture and the largest file at the low end to the smallest file at the high end. A quality the encoder
+cannot honour is an argument error, as is any for the encoder that has none to set, and one that is not a whole
+number written in plain digits.
+
 Whether a take's video was recorded corrected is written in its session, beside the episode. A take named
 outside the session it was recorded in cannot say, and ``camera`` and ``rectify`` refuse it unless
 ``--video-as-received`` states that its video was recorded without rectification.
@@ -36,7 +41,7 @@ Usage, from this example's ``egocap`` directory::
     uv run python recording/tools/calibrate_station.py rectify EPISODE_DIR --camera ROLE=NAME \
         [--camera ROLE=NAME ...] [--out DIR] [--calibration-dir DIR] [--out-size 640x480] [--balance 0] \
         [--fov-scale 1] [--matrix FX FY CX CY] [--allow-border] [--oversample N] [--encoder NAME] \
-        [--video-as-received] [--verbose]
+        [--quality Q] [--video-as-received] [--verbose]
 
     uv run python recording/tools/calibrate_station.py table --role {ego,wrist_left,wrist_right} \
         --source-size WxH --out FILE [--out-size WxH] [--balance 0] [--fov-scale 1] \
@@ -57,6 +62,7 @@ import contextlib
 import logging
 import math
 import os
+import re
 import shutil
 import sys
 from collections.abc import Iterator
@@ -80,7 +86,6 @@ from egocap.calibration.files import (
     ROLE_INTRINSICS,
     CalibrationFileError,
     absent,
-    intrinsics_identity,
     load_intrinsics,
 )
 from egocap.calibration.rectification_files import (
@@ -107,9 +112,14 @@ from egocap.calibration.rectify import (
 )
 from egocap.calibration.rectify_take import (
     DEFAULT_ENCODER,
+    DEFAULT_OUTPUT_SIZE_WH,
+    DEFAULT_QUALITY,
+    QUALITY_RANGES,
     CameraRectification,
     RectifyTakeError,
+    checked_quality,
     default_rectified_dir,
+    rectified_notes,
     rectify_episode,
 )
 from egocap.calibration.take import CalibrationTake
@@ -128,14 +138,17 @@ _CAMERA, _RECTIFY, _TABLE = "camera", "rectify", "table"
 _BOARD = BoardSpec()
 #: The word that has the camera's lag found from the take.
 _AUTO = "auto"
+#: A whole number as it is written in plain digits: no sign, no space, no leading zero, no other script's digits.
+_PLAIN_DIGITS = re.compile(r"0|[1-9][0-9]*", re.ASCII)
 #: The furthest either side of no lag the search may be sent, in milliseconds. A camera lags its tracking by tens
 #: of milliseconds, and every step of the range is one more solve: without a bound a slip of the hand asks for a
 #: search that does not end.
 _MAX_LATENCY_SEARCH_MS = 1000.0
 #: How an operator states what a take outside its session cannot: said after the library's sentence.
 _AS_RECEIVED_HINT = "; pass --video-as-received if it was recorded without rectification"
-#: The size rectified videos are written at unless another is asked for.
-_OUT_SIZE = (640, 480)
+#: The size rectified videos are written at unless another is asked for: the library's, which the page's copy
+#: starts from too.
+_OUT_SIZE = DEFAULT_OUTPUT_SIZE_WH
 #: The balance and the field-of-view scale of a view nobody chose: what both arguments default to.
 _FITTED_VIEW = (0.0, 1.0)
 #: Frames between progress lines for a video whose container does not say how many frames it holds.
@@ -195,6 +208,17 @@ def _search_range(text: str) -> float:
             f"{text!r} is more than {_MAX_LATENCY_SEARCH_MS:g}, the furthest a camera's lag is looked for"
         )
     return value
+
+
+def _whole(text: str) -> int:
+    """A whole number written in plain digits; what it may be is its user's to say.
+
+    Taken only as it is written. Python would also read a sign, spaces, underscores, leading zeros and the
+    digits of other scripts as a number, and a value that was not the one typed would shape the copy.
+    """
+    if not _PLAIN_DIGITS.fullmatch(text):
+        raise argparse.ArgumentTypeError(f"{text!r} is not a whole number written in plain digits")
+    return int(text)
 
 
 def _latency(text: str) -> float | None:
@@ -396,6 +420,16 @@ def _add_rectify_parser(commands: Any) -> None:
         choices=get_args(VideoEncoderKind),
         default=DEFAULT_ENCODER,
         help="the video writer (default %(default)s)",
+    )
+    ranges = ", ".join(f"{low} to {high} for {encoder}" for encoder, (low, high) in QUALITY_RANGES.items())
+    parser.add_argument(
+        "--quality",
+        type=_whole,
+        metavar="Q",
+        help="the H.264 constant-quality factor the videos are written at, a whole number written in plain "
+        f"digits, a lower number being a better picture and a larger file: {ranges} (default {DEFAULT_QUALITY}, "
+        "which is what a station records at); 0 is not taken: the stream written at it is one most players "
+        "refuse; the other encoder has no quality to set",
     )
     parser.set_defaults(run=_rectify, parser=parser)
 
@@ -800,47 +834,20 @@ def _geometry(args: argparse.Namespace, size_wh: tuple[int, int]) -> OutputGeome
         args.parser.error(f"the corrected picture: {refused}")
 
 
-def _station_differs(entry: dict[str, Any], station_file: Path) -> bool:
-    """Whether the station's intrinsics file is another calibration than the one a camera was rectified with.
-
-    Compared by what the files describe, not by their bytes, so a file written out again is the same one.
-    """
-    try:
-        return intrinsics_identity(load_intrinsics(station_file)) != entry["calibration"]["identity"]
-    except CalibrationFileError:
-        # A station with no readable file for the camera has no calibration to differ.
-        return False
-
-
 def _print_rectified(name: str, entry: dict[str, Any], station_file: Path) -> None:
     """One rectified camera's part of the report: whose calibration was used, and what the picture came to."""
     source, output = entry["source_image_size_wh"], entry["image_size_wh"]
     across, down = entry["field_of_view_deg"]
-    calibration, oversample = entry["calibration"]["file"], entry["oversample"]
-    own = entry["calibration_source"] == "session"
-    whose = "the take's own" if own else "the station's"
+    whose = "the take's own" if entry["calibration_source"] == "session" else "the station's"
     print(
-        f"{name}: rectified {entry['frames']} frames with {whose} {calibration} ({entry['source_model']}), "
-        f"{source[0]}x{source[1]} to {output[0]}x{output[1]}, field of view {across:.1f} by {down:.1f} degrees"
+        f"{name}: rectified {entry['frames']} frames with {whose} {entry['calibration']['file']} "
+        f"({entry['source_model']}), {source[0]}x{source[1]} to {output[0]}x{output[1]}, field of view "
+        f"{across:.1f} by {down:.1f} degrees"
     )
-    # A take is corrected with the lens calibration it was recorded under. When the station has moved on, or
-    # the take brought none, the operator is told which calibration the copy rests on.
-    # Named as the station names it: a session recorded corrected holds the lens under another name.
-    if own and _station_differs(entry, station_file):
-        print(f"  the station's {station_file.name} is another calibration by now; the take's own was used")
-    if not own:
-        print(
-            f"  the take's session holds no {calibration}, so the station's was used as it is now, which may not "
-            "be the calibration the take was recorded under"
-        )
-    if entry["outside_share"] > 0:
-        print(f"  {share_text(entry['outside_share'])} of the picture has no source pixel and is black")
-    if oversample > 1:
-        made = entry["table_size_wh"]
-        print(
-            f"  corrected at {made[0]}x{made[1]}, an oversample of {oversample}, then box-filtered down to the "
-            "output size"
-        )
+    # The library's sentences, which the page shows of a copy it started too. Named as the station names it: a
+    # session recorded corrected holds the lens under another name.
+    for note in rectified_notes(entry, station_file):
+        print(f"  {note}")
 
 
 def _rectify(args: argparse.Namespace) -> int:
@@ -850,6 +857,11 @@ def _rectify(args: argparse.Namespace) -> int:
     if len(set(roles)) != len(roles) or len(set(names)) != len(names):
         args.parser.error("--camera: each role and each camera name may be given once")
     geometry = _geometry(args, args.out_size or _OUT_SIZE)
+    # Settled with the other arguments: a quality the encoder would not honour is not found out mid-run.
+    try:
+        quality = checked_quality(args.encoder, args.quality)
+    except RectifyTakeError as refused:
+        args.parser.error(f"--quality: {refused}")
     # Said with the way out; the library's own refusal names the encoder and stops there.
     if args.encoder.startswith(_FFMPEG) and shutil.which(_FFMPEG) is None:
         print(
@@ -873,6 +885,7 @@ def _rectify(args: argparse.Namespace) -> int:
             cameras,
             station_calibration_dir=directory,
             encoder=args.encoder,
+            quality=quality,
             progress=_Progress().frames,
             video_as_received=args.video_as_received,
         )
@@ -891,6 +904,10 @@ def _rectify(args: argparse.Namespace) -> int:
     for name in names:
         if name not in record["cameras"]:
             print(f"{name}: left out: the take has no video of this camera")
+    # Said for an encoder that has a quality, so a copy's size can be weighed against the number it was made at.
+    written = record["encoder"]
+    at_quality = "" if written["quality"] is None else f" at quality {written['quality']}"
+    print(f"Encoded with {written['name']}{at_quality}")
     print(f"Rectified copy: {out}")
     return 0
 

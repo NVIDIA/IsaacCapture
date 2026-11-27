@@ -2331,6 +2331,10 @@ async def test_a_link_out_of_the_output_a_derived_copy_and_a_pending_take_are_re
     for copy in (f"{SESSION}_aligned/episode_1", f"{SESSION}_rectified/episode_1"):
         world.episode(copy)
         assert refusal_of(world.service, copy) == derived
+    # However the folder's name is cased: on a disk that ignores case, another spelling names the same folder.
+    for copy in ("OTHER_ALIGNED/episode_1", "Other_Rectified/episode_1"):
+        world.episode(copy)
+        assert refusal_of(world.service, copy) == derived
     world.episode(f"{SESSION}/episode_2.pending")
     assert refusal_of(world.service, f"{SESSION}/episode_2.pending") == (
         409,

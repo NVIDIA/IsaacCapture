@@ -891,3 +891,18 @@ def test_nvenc_backend_rejects_wrong_dtype_or_shape(tmp_path: Path, fake_ffmpeg)
             writer.write(_frame(32, 32))
     finally:
         writer.release()
+
+
+# --- the encoder process a caller may schedule ---------------------------------------------------
+
+
+def test_a_pipe_writer_names_its_encoder_process_while_it_holds_one(tmp_path: Path, fake_ffmpeg):
+    writer = FFmpegH264Backend(str(tmp_path / "out.mp4"), width=64, height=48, fps=10.0)
+    try:
+        pid = writer.encoder_pid
+        assert isinstance(pid, int) and pid > 0 and pid != os.getpid()
+        # The process is this writer's own: a signal can be sent to it, so it can be scheduled.
+        os.kill(pid, 0)
+    finally:
+        writer.release()
+    assert writer.encoder_pid is None

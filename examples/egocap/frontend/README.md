@@ -296,6 +296,30 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
     (`restart_needed` on each camera), naming them, and never for a camera the bridge does not carry. Recordings
     then hold the corrected picture and say so. Closing over unsaved choices asks "Discard unsaved changes?"
     first.
+    Above the cameras' cards the tool has a *Recorded takes* card (`TakeTools.tsx`): the backend's corrected copy
+    in a line, while there is or has been one, and *Choose a take*, which walks the folders of the recording
+    output newest first and opens a kept take. On a station that left the recordings browser switched off
+    (`EGOCAP_RECORDINGS_ENABLED`) the copy's state carries the backend's sentence for it (`browsing_off`), and
+    the card shows that sentence in place of *Choose a take* and lists nothing; until the backend has said
+    which it is, the card offers no list. An open take's screen (`TakeInspection.tsx`) takes the place of the
+    cards, which stay mounted and keep their controls; *Back to the cameras* and Escape return to them, with
+    focus back on the control that led there. The screen shows one line on what is shown (the backend's
+    `headline`), the camera and which of the station's cameras its video is from, and up to three views of one
+    frame, named in words: as recorded, undistorted to the lens's whole view with the stored part outlined, and
+    in the stored framing. A view the backend cannot make shows the backend's sentence where its picture would
+    be. A slider steps through the frames (the arrow keys one frame, Shift with an arrow ten, Page Up and Page
+    Down one second, Home and End the ends), with the frame's number and time beside it and the views' figures
+    with units under it. One frame request is on its way at a time, and only the newest frame asked for waits,
+    so dragging the slider queues nothing. For a take recorded as received the screen holds the stored framing's
+    controls, which the views follow, and the *Corrected copy* card: the videos to correct with their roles, the
+    encoder and its quality, and *Write a corrected copy*, held with the reason beside it for what the backend
+    would refuse. Among those reasons are the backend's own sentences: why an encoder cannot run on the backend's
+    computer, and why a take's copy has no place (`copy.problem` of the take's description, for a take that lies
+    in no session folder or whose copy's folder is a link). The quality is a text field read as it is written:
+    only a whole number in plain digits within the encoder's range is sent, so a sign, a space, a leading zero or
+    an exponent holds the button. The copy is the backend's job: the dialog reads it when it opens and every
+    second while it is being written (`useCopyJob`), and shows its message, a bar, *Cancel the copy*, and how it
+    ended. The calls and their types are in `takeApi.ts`.
 - **End of day (dialog).** Opened from the rail's last step (`WrapUpDialog.tsx`); it always shows today for the station
   in use and needs the control token. Top to bottom: the takes waiting to be recovered or discarded, when there are any;
   the day's takes by outcome; the station's active and down time, the stretches that blocked it, and a notes field;
@@ -594,3 +618,11 @@ present -- no separate frontend server in production.
 npm run lint   # tsc --noEmit
 npm run test   # vitest run
 ```
+
+## Not yet verified on hardware
+
+- **The Rectification tool's take screens** were driven in a browser against the backend over the mock
+  CaptureServer, on synthetic takes: a drawn scene through the test suite's synthetic fisheye. No take a station
+  recorded was looked through or copied from the page, so how the three views read on real pictures, and how a
+  step of the slider feels on a station's long takes, is not known. See
+  [`../CALIBRATION_TOOLS.md`](../CALIBRATION_TOOLS.md), "Not yet verified on hardware".

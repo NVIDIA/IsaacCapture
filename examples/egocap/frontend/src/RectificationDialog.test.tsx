@@ -21,11 +21,13 @@ import {
 import type { RectificationCamera, RectificationListing, RectificationPreview } from "./calibrationTypes";
 import { RectificationDialog, statedMatrixFromText, type RectificationDialogProps } from "./RectificationDialog";
 import { SettingsHttpError } from "./settingsApi";
+import { fakeTakeBackend } from "./takeTestDoubles";
 
 afterEach(cleanup);
 
 function renderDialog(overrides: Partial<RectificationDialogProps> = {}, backend = fakeRectificationBackend()) {
-  const props = { onClose: vi.fn(), controlToken: "tok" as string | null, operatorName: "alex" as string | null, backend, ...overrides };
+  // The take tools answer from memory too: nothing here reaches for the network.
+  const props = { onClose: vi.fn(), controlToken: "tok" as string | null, operatorName: "alex" as string | null, backend, takeBackend: fakeTakeBackend(), ...overrides };
   const utils = render(<RectificationDialog {...props} />);
   return { ...utils, props, backend };
 }
@@ -153,7 +155,8 @@ describe("what the rectification tool is, and what it needs", () => {
   it("says so when the station has no camera roles, and offers nothing to save", async () => {
     renderWith();
     expect(await screen.findByText("This station has no camera roles.")).toBeTruthy();
-    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Close"]);
+    // Nothing to save, so no Save; a kept take can still be opened.
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Close", "Choose a take"]);
   });
 });
 
@@ -161,7 +164,8 @@ describe("a camera's card", () => {
   it("has one card per camera role, in the backend's order, named with the camera that fills it", async () => {
     const { backend } = renderDialog();
     await card("Ego (head)");
-    expect(screen.getAllByRole("region").map((region) => region.getAttribute("aria-label"))).toEqual(["Ego (head)", "Left wrist", "Right wrist"]);
+    // The way into kept takes stands above the cameras' cards, which are as they were.
+    expect(screen.getAllByRole("region").map((region) => region.getAttribute("aria-label"))).toEqual(["Recorded takes", "Ego (head)", "Left wrist", "Right wrist"]);
     expect(screen.getByRole("heading", { name: "Ego (head) — head_cam" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Right wrist" })).toBeTruthy();
     // Nothing is rendered until asked for.

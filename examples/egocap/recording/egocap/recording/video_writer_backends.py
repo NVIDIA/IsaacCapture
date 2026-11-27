@@ -257,6 +257,12 @@ class FFmpegPipeBackend(VideoWriterBackend):
     def output_path(self) -> str:
         return self._path
 
+    @property
+    def encoder_pid(self) -> int | None:
+        """The id of the FFmpeg process while this writer holds one, for a caller that schedules it; None once
+        the writer is released."""
+        return None if self._proc is None else self._proc.pid
+
     def _start(self) -> None:
         # Bound both filter pools and codec pools. Input/output -threads are
         # separate file options; output placement also covers lossless tactile

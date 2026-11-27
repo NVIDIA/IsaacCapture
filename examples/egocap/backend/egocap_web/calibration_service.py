@@ -979,8 +979,9 @@ class CalibrationService:
         if base not in target.parents:
             raise CalibrationRefusal(400, "the take is outside the recording output")
         parts = target.relative_to(base).parts
-        # A copy made from a recording has other times or other pixels than the cameras delivered.
-        if any(part.endswith(DERIVED_SUFFIXES) for part in parts):
+        # A copy made from a recording has other times or other pixels than the cameras delivered. Compared
+        # without regard to case: on a disk that ignores it, another spelling names the same folder of copies.
+        if any(part.casefold().endswith(DERIVED_SUFFIXES) for part in parts):
             raise CalibrationRefusal(400, "choose the take as recorded, not an aligned or rectified copy of it")
         if _PENDING_DIR.fullmatch(target.name):
             raise CalibrationRefusal(409, TAKE_NOT_FINISHED)

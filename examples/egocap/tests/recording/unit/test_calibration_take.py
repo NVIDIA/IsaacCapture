@@ -75,6 +75,47 @@ def test_a_take_lists_the_cameras_that_have_both_a_video_and_frame_times(episode
     assert CalibrationTake(bare).cameras() == ["cam"]
 
 
+def test_a_video_that_is_a_link_is_no_camera_of_the_take_wherever_it_leads(tmp_path):
+    bare = write_bare_episode(
+        tmp_path / "session" / "episode_0",
+        sources={name: {"capture_time": [0.0, 1.0]} for name in ("inside", "outside", "nowhere")},
+    )
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    shutil.copy(bare / "cam.mp4", elsewhere / "kept_apart.mp4")
+    # Each has its rows of frame times, as a camera's video has: only the link tells them apart.
+    (bare / "inside.mp4").symlink_to(bare / "cam.mp4")
+    (bare / "outside.mp4").symlink_to(elsewhere / "kept_apart.mp4")
+    (bare / "nowhere.mp4").symlink_to(elsewhere / "gone.mp4")
+    take = CalibrationTake(bare)
+    assert take.cameras() == ["cam"]
+    with pytest.raises(TakeError, match="camera 'outside' is not in this take"):
+        take.frame_count("outside")
+
+
+def test_the_first_and_last_frame_time_are_read_without_the_rows_between(tmp_path):
+    bare = write_bare_episode(tmp_path / "episode", video_frames=1, sources={"empty": {"capture_time": []}})
+    times = START_TIME + np.arange(40) / FPS
+    group = zarr.open_group(str(bare), mode="a")
+    group.create_group("long").create_array("capture_time", data=times, chunks=(4,))
+    for name in ("long", "empty"):
+        shutil.copy(bare / "cam.mp4", bare / f"{name}.mp4")
+    # A piece in the middle that cannot be decoded: whoever reads every row trips over it.
+    pieces = sorted((bare / "long" / "capture_time" / "c").iterdir(), key=lambda piece: int(piece.name))
+    assert len(pieces) == 10
+    pieces[5].write_bytes(b"not a stored piece")
+    take = CalibrationTake(bare)
+    assert take.camera_time_span("long") == (times[0], times[-1])
+    assert all(type(value) is float for value in take.camera_time_span("long"))
+    with pytest.raises(Exception):  # noqa: B017, PT011 -- whatever the store raises for a piece it cannot decode
+        take.camera_times("long")
+    assert take.camera_time_span("cam") == (START_TIME, START_TIME)
+    # No frame, no time.
+    assert take.frame_count("empty") == 0 and take.camera_time_span("empty") is None
+    with pytest.raises(TakeError, match="camera 'absent' is not in this take"):
+        take.camera_time_span("absent")
+
+
 def test_a_camera_reports_its_frame_count_image_size_and_frame_times(episode):
     take = CalibrationTake(episode)
     assert take.frame_count(CAMERA) == FRAMES and take.image_size(CAMERA) == SIZE

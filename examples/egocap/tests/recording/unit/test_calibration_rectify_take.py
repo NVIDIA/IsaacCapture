@@ -9,6 +9,8 @@ import json
 import os
 import shutil
 import stat
+import subprocess
+import sys
 from datetime import datetime
 from pathlib import Path
 from typing import get_args
@@ -26,7 +28,7 @@ from calibration_rectify_helpers import (
 )
 from calibration_synthetic import write_bare_episode
 
-from egocap.calibration import rectify_take
+from egocap.calibration import files, rectification_files, rectify_take
 from egocap.calibration.files import (
     HEAD_INTRINSICS,
     HEAD_LENS_INTRINSICS,
@@ -36,17 +38,42 @@ from egocap.calibration.files import (
     intrinsics_from_record,
     load_intrinsics,
 )
-from egocap.calibration.rectification_files import RECORD_MISSING, RECORD_UNREADABLE, TAKE_OUTSIDE_SESSION
-from egocap.calibration.rectify import ALIASING_RATIO, OutputGeometry, plan_rectification
+from egocap.calibration.rectification_files import (
+    RECORD_MISSING,
+    RECORD_UNREADABLE,
+    TAKE_OUTSIDE_SESSION,
+    take_lens_file,
+    take_sessions,
+)
+from egocap.calibration.rectify import (
+    ALIASING_RATIO,
+    OutputGeometry,
+    RectificationError,
+    plan_rectification,
+    share_text,
+)
 from egocap.calibration.rectify_take import (
     DEFAULT_ENCODER,
+    DEFAULT_OUTPUT_SIZE_WH,
+    DEFAULT_QUALITY,
+    QUALITY_RANGES,
     RECORD_NAME,
     CameraRectification,
     RectifyTakeError,
+    checked_quality,
     default_rectified_dir,
+    encoder_problem,
+    other_cameras_lens,
+    plan_for_video,
+    rectified_notes,
     rectify_episode,
 )
-from egocap.recording.video_writer_backends import VideoEncoderKind, VideoEncodingFailed
+from egocap.recording.video_writer_backends import (
+    VideoEncoderKind,
+    VideoEncodingFailed,
+    create_video_writer,
+    resolve_video_encoder_options,
+)
 
 #: The writer the tests encode with: it needs no ffmpeg on the machine.
 ENCODER = "opencv_mp4v"
@@ -58,6 +85,16 @@ CAMERAS = {
     "wrist": CameraRectification("wrist_left", OutputGeometry((320, 240))),
 }
 HEAD = {"head": CAMERAS["head"]}
+
+
+#: The question put to the computer's own ffmpeg, kept for the tests of the question itself.
+ASK_FFMPEG = rectify_take._ffmpeg_encoders if hasattr(rectify_take, "_ffmpeg_encoders") else None
+
+
+@pytest.fixture(autouse=True)
+def an_ffmpeg_that_is_not_asked(monkeypatch):
+    # Whichever ffmpeg a test names is taken to have every encoder: what this computer's has is not the test's.
+    monkeypatch.setattr(rectify_take, "_ffmpeg_encoders", lambda program: None, raising=False)
 
 
 def write_video(path, frames, fps=30.0, size=SIZE):
@@ -169,7 +206,9 @@ def test_the_record_holds_each_cameras_plan_and_what_the_copy_adds_and_is_what_t
     record = rectify_episode(episode, out, CAMERAS, encoder=ENCODER)
 
     assert json.loads((out / RECORD_NAME).read_text()) == record
-    assert sorted(record) == ["cameras", "version", "written_at"] and record["version"] == 1
+    assert sorted(record) == ["cameras", "encoder", "version", "written_at"] and record["version"] == 1
+    # The encoder used here has no quality to set, and the record says so.
+    assert record["encoder"] == {"name": ENCODER, "quality": None}
     assert datetime.fromisoformat(record["written_at"]).tzinfo is not None
     frozen = episode.parent / HEAD_INTRINSICS
     plan = plan_rectification(load_intrinsics(frozen), SIZE, SAME_SIZE)
@@ -239,6 +278,9 @@ def test_the_published_episode_is_an_ordinary_directory_with_no_staging_left_bes
     umask = os.umask(0)
     os.umask(umask)
     assert stat.S_IMODE(out.stat().st_mode) == 0o777 & ~umask
+    # The record of what was done can be read by whoever can read the video beside it.
+    assert stat.S_IMODE((out / RECORD_NAME).stat().st_mode) == 0o666 & ~umask
+    assert stat.S_IMODE((out / "head.mp4").stat().st_mode) == stat.S_IMODE((out / RECORD_NAME).stat().st_mode)
 
 
 def test_the_default_encoder_is_the_software_encoder_the_recorder_defaults_to():
@@ -320,12 +362,12 @@ def test_a_session_calibration_that_cannot_be_read_leaves_the_camera_out_and_the
     assert record["cameras"]["wrist"]["rectified"] is True
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="the superuser reads a file whatever its permissions say")
 def test_a_session_calibration_that_is_out_of_reach_is_not_passed_over_for_the_stations(
     episode, tmp_path, station
 ):
-    # A link that leads back to itself: the file stands there and reading it fails, which is not "there is none".
-    (episode.parent / HEAD_INTRINSICS).unlink()
-    (episode.parent / HEAD_INTRINSICS).symlink_to(episode.parent / HEAD_INTRINSICS)
+    # A file that may not be read: it stands there and reading it fails, which is not "there is none".
+    (episode.parent / HEAD_INTRINSICS).chmod(0o000)
     record = rectify_episode(
         episode, tmp_path / "derived" / "episode_3", CAMERAS, station_calibration_dir=station, encoder=ENCODER
     )
@@ -345,6 +387,42 @@ def test_a_station_whose_calibration_directory_is_out_of_reach_is_said_to_be_unr
     )
     assert record["cameras"]["head"] == {"rectified": False, "reason": f"{HEAD_INTRINSICS} could not be read"}
     assert record["cameras"]["wrist"]["rectified"] is True
+
+
+@pytest.mark.parametrize("whose", ["the take's session", "the station"])
+def test_a_calibration_stamped_for_another_camera_leaves_the_video_out_whoever_holds_it(
+    episode, tmp_path, station, whose
+):
+    stamped = good_record(camera="another_camera")
+    if whose == "the station":
+        (episode.parent / HEAD_INTRINSICS).unlink()
+        install(station, HEAD_INTRINSICS, stamped)
+    else:
+        install(episode.parent, HEAD_INTRINSICS, stamped)
+    install(episode.parent, LEFT_WRIST_INTRINSICS, good_record(camera="wrist"))
+    record = rectify_episode(
+        episode, tmp_path / "derived" / "episode_3", CAMERAS, station_calibration_dir=station, encoder=ENCODER
+    )
+    # A file stamped for this camera, and one stamped for none, correct it as before.
+    assert record["cameras"]["wrist"]["rectified"] is True
+    assert record["cameras"]["head"] == {
+        "rectified": False,
+        "reason": (
+            f"{HEAD_INTRINSICS} was solved for camera 'another_camera', not 'head'; give this video the role its "
+            "camera filled when the take was recorded"
+        ),
+    }
+    assert not (tmp_path / "derived" / "episode_3" / "head.mp4").exists()
+
+
+def test_a_lens_file_is_another_cameras_only_when_its_stamp_names_another_camera():
+    assert other_cameras_lens(good_record(), "head", HEAD_INTRINSICS) is None
+    assert other_cameras_lens(good_record(camera="head"), "head", HEAD_INTRINSICS) is None
+    assert other_cameras_lens(good_record(camera=7), "head", HEAD_INTRINSICS) is None
+    assert other_cameras_lens(good_record(camera="side"), "head", HEAD_INTRINSICS) == (
+        f"{HEAD_INTRINSICS} was solved for camera 'side', not 'head'; give this video the role its camera filled "
+        "when the take was recorded"
+    )
 
 
 def test_a_fisheye_calibration_is_planned_with_its_own_model(episode, tmp_path):
@@ -782,18 +860,46 @@ def test_a_video_with_as_many_frames_as_the_take_recorded_is_copied_whole(tmp_pa
     assert record["cameras"]["head"]["frames"] == 5
 
 
-@pytest.mark.parametrize("time_rows", [12, 3])
-def test_a_video_that_does_not_hold_the_frames_the_take_recorded_is_refused_and_nothing_is_left(
-    tmp_path, time_rows
-):
-    take = recorded_episode(tmp_path, video_frames=5, time_rows=time_rows)
+def test_a_video_that_ends_before_the_frames_the_take_recorded_is_refused_and_nothing_is_left(tmp_path):
+    take = recorded_episode(tmp_path, video_frames=5, time_rows=12)
     before = snapshot(tmp_path)
     with pytest.raises(RectifyTakeError) as refused:
         rectify_episode(take, tmp_path / "derived" / "episode_5", HEAD, encoder=ENCODER)
     assert str(refused.value) == (
-        f"head.mp4 gave 5 frames and the take recorded {time_rows}: the video is damaged, so no copy was made "
-        "of it"
+        "head.mp4 gave 5 frames and the take recorded 12: the video is damaged, so no copy was made of it"
     )
+    assert snapshot(tmp_path) == before
+
+
+def test_a_video_that_holds_more_frames_than_the_take_recorded_stops_the_copy_at_the_first_frame_too_many(
+    tmp_path, monkeypatch
+):
+    take = recorded_episode(tmp_path, video_frames=20, time_rows=3)
+    written, reported = [], []
+
+    class Counting:
+        def write(self, frame):
+            written.append(frame.shape)
+
+        def release(self):
+            pass
+
+    monkeypatch.setattr(rectify_take, "create_video_writer", lambda *args, **options: Counting())
+    before = snapshot(tmp_path)
+    with pytest.raises(RectifyTakeError) as refused:
+        rectify_episode(
+            take,
+            tmp_path / "derived" / "episode_5",
+            HEAD,
+            encoder=ENCODER,
+            progress=lambda camera, done, declared: reported.append(done),
+        )
+    assert str(refused.value) == (
+        "head.mp4 holds more frames than the 3 the take recorded: the video is not the take's own, so no copy was "
+        "made of it"
+    )
+    # The frames the take recorded were written, and not one of the seventeen after them.
+    assert len(written) == 3 and reported == [1, 2, 3]
     assert snapshot(tmp_path) == before
 
 
@@ -863,6 +969,91 @@ def test_an_encoder_that_needs_ffmpeg_is_refused_before_anything_is_read_when_ff
     assert asked == ["ffmpeg"] and snapshot(tmp_path) == before
 
 
+def test_why_an_encoder_cannot_be_used_here_is_the_sentence_a_copy_is_refused_with(monkeypatch):
+    monkeypatch.setattr(shutil, "which", lambda program: None)
+    assert encoder_problem("ffmpeg_h264") == "the video encoder 'ffmpeg_h264' needs ffmpeg, which was not found"
+    assert encoder_problem("opencv_mp4v") is None
+    assert encoder_problem("h265") == "the video encoder 'h265' is not supported"
+    monkeypatch.setattr(shutil, "which", lambda program: f"/usr/bin/{program}")
+    assert [encoder_problem(encoder) for encoder in get_args(VideoEncoderKind)] == [None, None, None]
+
+
+LISTING = """Encoders:
+ V..... = Video
+ A..... = Audio
+ ------
+ V....D libx264              libx264 H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10 (codec h264)
+ V....D libx264rgb           libx264 H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10 RGB (codec h264)
+ V....D mpeg4                MPEG-4 part 2
+ A....D aac                  AAC (Advanced Audio Coding)
+"""
+
+
+@pytest.fixture
+def ffmpeg_asked(monkeypatch):
+    """The computer's ffmpeg stood in for: what it was asked, and the listing it answers with."""
+    asked = []
+
+    def run(command, **options):
+        asked.append((command, options))
+        return subprocess.CompletedProcess(command, 0, stdout=LISTING, stderr="")
+
+    monkeypatch.setattr(shutil, "which", lambda program: f"/somewhere/bin/{program}")
+    monkeypatch.setattr(rectify_take.subprocess, "run", run)
+    monkeypatch.setattr(rectify_take, "_ffmpeg_encoders", ASK_FFMPEG)
+    ASK_FFMPEG.cache_clear()
+    yield asked
+    ASK_FFMPEG.cache_clear()
+
+
+def test_an_ffmpeg_encoder_is_offered_only_where_this_computers_ffmpeg_has_it(ffmpeg_asked):
+    assert encoder_problem("ffmpeg_h264") is None
+    assert encoder_problem("ffmpeg_h264_nvenc") == (
+        "the video encoder 'ffmpeg_h264_nvenc' needs the h264_nvenc encoder, which the ffmpeg on this computer "
+        "does not have"
+    )
+    assert encoder_problem("opencv_mp4v") is None
+    # Asked once for all the times the answer is wanted, with nothing a shell would read and a time to give up.
+    for _ in range(5):
+        encoder_problem("ffmpeg_h264_nvenc"), encoder_problem("ffmpeg_h264")
+    assert len(ffmpeg_asked) == 1
+    command, options = ffmpeg_asked[0]
+    assert command == ["/somewhere/bin/ffmpeg", "-hide_banner", "-encoders"]
+    assert options["timeout"] > 0 and not options.get("shell")
+
+
+def test_a_copy_with_an_encoder_this_computers_ffmpeg_lacks_is_refused_before_anything_is_read(
+    episode, tmp_path, ffmpeg_asked, no_video_is_opened
+):
+    before = snapshot(tmp_path)
+    with pytest.raises(RectifyTakeError, match="needs the h264_nvenc encoder"):
+        rectify_episode(episode, tmp_path / "derived" / "episode_3", HEAD, encoder="ffmpeg_h264_nvenc")
+    assert snapshot(tmp_path) == before
+
+
+@pytest.mark.parametrize("answer", ["it cannot be started", "it takes too long", "it fails", "it lists nothing"])
+def test_an_ffmpeg_that_cannot_say_which_encoders_it_has_is_not_held_against_an_encoder(
+    monkeypatch, ffmpeg_asked, answer
+):
+    def run(command, **options):
+        if answer == "it cannot be started":
+            raise PermissionError(13, "Permission denied", command[0])
+        if answer == "it takes too long":
+            raise subprocess.TimeoutExpired(command, options["timeout"])
+        return subprocess.CompletedProcess(command, 1 if answer == "it fails" else 0, stdout="", stderr="")
+
+    monkeypatch.setattr(rectify_take.subprocess, "run", run)
+    # Writing with it then says what is wrong; refusing here would take a working encoder away.
+    assert encoder_problem("ffmpeg_h264") is None and encoder_problem("ffmpeg_h264_nvenc") is None
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs the real ffmpeg")
+def test_the_real_ffmpeg_says_it_has_the_software_encoder_the_recorder_defaults_to():
+    ASK_FFMPEG.cache_clear()
+    listed = ASK_FFMPEG(shutil.which("ffmpeg"))
+    assert listed is not None and "libx264" in listed and "aac" not in listed
+
+
 def test_the_encoder_that_needs_no_ffmpeg_is_not_refused_for_its_absence(episode, tmp_path, monkeypatch):
     monkeypatch.setattr(shutil, "which", lambda program: None)
     rectify_episode(episode, tmp_path / "derived" / "episode_3", HEAD, encoder=ENCODER)
@@ -872,7 +1063,7 @@ def test_the_encoder_that_needs_no_ffmpeg_is_not_refused_for_its_absence(episode
 def test_an_ffmpeg_encoder_passes_the_check_when_ffmpeg_is_there(episode, tmp_path, monkeypatch):
     opened = []
 
-    def create(encoder, path, width, height, fps):
+    def create(encoder, path, width, height, fps, source_config=None):
         opened.append((encoder, width, height, fps))
         return FailingWriter(None)
 
@@ -880,6 +1071,246 @@ def test_an_ffmpeg_encoder_passes_the_check_when_ffmpeg_is_there(episode, tmp_pa
     monkeypatch.setattr(rectify_take, "create_video_writer", create)
     rectify_episode(episode, tmp_path / "derived" / "episode_3", HEAD)
     assert opened == [(DEFAULT_ENCODER, 640, 480, 30.0)]
+
+
+# --- what the page and the command line share with the copy ----------------------------------------------------
+
+
+def test_the_default_size_of_a_copys_pictures_is_stated_and_is_one_the_planner_takes():
+    assert DEFAULT_OUTPUT_SIZE_WH == (640, 480)
+    assert plan_rectification(good_intrinsics(), SIZE, OutputGeometry(DEFAULT_OUTPUT_SIZE_WH)).size_wh == (
+        640,
+        480,
+    )
+
+
+def test_the_plan_for_a_video_is_the_plan_its_copy_is_written_through(episode, tmp_path):
+    small = CameraRectification("ego", OutputGeometry((160, 120)), oversample_as_needed=True)
+    record = rectify_episode(episode, tmp_path / "derived" / "episode_3", {"head": small}, encoder=ENCODER)
+    plan = plan_for_video(good_intrinsics(), SIZE, small)
+    assert record["cameras"]["head"]["plan_id"] == plan.plan_id
+    # Asked for, the oversample is raised to what the reduction needs; not asked for, the geometry's stands.
+    assert plan.geometry.oversample == plan.suggested_oversample > 1
+    as_stated = plan_for_video(good_intrinsics(), SIZE, CameraRectification("ego", OutputGeometry((160, 120))))
+    assert as_stated.geometry.oversample == 1 and as_stated.plan_id != plan.plan_id
+
+
+def test_the_plan_for_a_video_of_another_size_than_the_calibration_is_the_planners_refusal():
+    with pytest.raises(RectificationError, match="the calibration was solved at 640x480"):
+        plan_for_video(good_intrinsics(), (1280, 960), CAMERAS["head"])
+    # A declared divisor is the one relation that is taken.
+    halved = intrinsics_from_record(
+        good_record(stream={"divisor": 2, "source_size_wh": [1280, 960]}), "head_camera_intrinsics.json"
+    )
+    assert plan_for_video(halved, (1280, 960), CAMERAS["head"]).source_size_wh == (1280, 960)
+
+
+def test_a_takes_own_lens_file_is_its_sessions_and_never_the_stations(episode, station):
+    sessions = take_sessions(episode)
+    assert take_lens_file(sessions, "ego") == episode.parent / HEAD_INTRINSICS
+    assert take_lens_file(sessions, "wrist_left") == episode.parent / LEFT_WRIST_INTRINSICS
+    # The station holds the right wrist's file and the session does not: the take has none of its own.
+    assert (station / RIGHT_WRIST_INTRINSICS).is_file() and take_lens_file(sessions, "wrist_right") is None
+    # Where the run corrected the camera, the lens is the file under the role's lens name.
+    install(episode.parent, HEAD_LENS_INTRINSICS, good_record())
+    assert take_lens_file(sessions, "ego") == episode.parent / HEAD_LENS_INTRINSICS
+
+
+def test_the_notes_of_a_camera_rectified_with_the_takes_own_calibration_say_when_the_station_has_another(
+    episode, tmp_path, station
+):
+    record = rectify_episode(
+        episode, tmp_path / "derived" / "episode_3", HEAD, station_calibration_dir=station, encoder=ENCODER
+    )
+    entry = record["cameras"]["head"]
+    assert rectified_notes(entry, station / HEAD_INTRINSICS) == [
+        f"the station's {HEAD_INTRINSICS} is another calibration by now; the take's own was used"
+    ]
+    # The same lens written out again is the same calibration, and a station without a readable file has none.
+    again = install(tmp_path, "again.json", dict(reversed(list(good_record().items()))) | {"note": "copied"})
+    unreadable = tmp_path / "unreadable.json"
+    unreadable.write_text("{")
+    for same in (again, unreadable, tmp_path / "missing.json"):
+        assert rectified_notes(entry, same) == []
+
+
+def test_the_notes_of_a_camera_rectified_with_the_stations_calibration_say_it_may_not_be_the_takes(
+    episode, tmp_path, station
+):
+    (episode.parent / HEAD_INTRINSICS).unlink()
+    record = rectify_episode(
+        episode, tmp_path / "derived" / "episode_3", HEAD, station_calibration_dir=station, encoder=ENCODER
+    )
+    assert rectified_notes(record["cameras"]["head"], station / HEAD_INTRINSICS) == [
+        f"the take's session holds no {HEAD_INTRINSICS}, so the station's was used as it is now, which may not be "
+        "the calibration the take was recorded under"
+    ]
+
+
+def test_the_notes_say_how_much_of_a_wide_view_is_black_and_at_what_size_a_small_one_was_corrected(
+    episode, tmp_path
+):
+    wide = OutputGeometry((160, 120), balance=1.0, allow_border=True)
+    cameras = {"head": CameraRectification("ego", wide, oversample_as_needed=True)}
+    record = rectify_episode(episode, tmp_path / "derived" / "episode_3", cameras, encoder=ENCODER)
+    entry = record["cameras"]["head"]
+    width, height = entry["table_size_wh"]
+    assert entry["oversample"] > 1 and entry["outside_share"] > 0
+    assert rectified_notes(entry, episode.parent / HEAD_INTRINSICS) == [
+        f"{share_text(entry['outside_share'])} of the picture has no source pixel and is black",
+        f"corrected at {width}x{height}, an oversample of {entry['oversample']}, then box-filtered down to the "
+        "output size",
+    ]
+
+
+# --- the quality a copy is encoded at --------------------------------------------------------------------------
+
+
+@pytest.fixture
+def writers_asked_for(monkeypatch):
+    """What each video writer was asked for; ffmpeg counts as installed and the writers accept every frame."""
+    asked = []
+
+    def create(encoder, path, width, height, fps, source_config=None):
+        asked.append((encoder, source_config))
+        return FailingWriter(None)
+
+    monkeypatch.setattr(shutil, "which", lambda program: f"/usr/bin/{program}")
+    monkeypatch.setattr(rectify_take, "create_video_writer", create)
+    return asked
+
+
+def test_the_default_quality_is_stated_and_is_what_a_station_records_at_with_either_h264_encoder():
+    assert DEFAULT_QUALITY == 12
+    for encoder in QUALITY_RANGES:
+        assert resolve_video_encoder_options(encoder, None)["crf"] == DEFAULT_QUALITY
+        assert checked_quality(encoder, None) == DEFAULT_QUALITY
+
+
+def test_every_encoder_is_either_given_a_quality_range_or_is_one_the_writers_refuse_a_quality_for():
+    assert set(QUALITY_RANGES) < set(get_args(VideoEncoderKind))
+    # Neither encoder is asked for 0: one writes a stream few players take, the other reads it as its own choice.
+    assert QUALITY_RANGES == {"ffmpeg_h264": (1, 51), "ffmpeg_h264_nvenc": (1, 51)}
+    for encoder in get_args(VideoEncoderKind):
+        if encoder in QUALITY_RANGES:
+            low, high = QUALITY_RANGES[encoder]
+            # Both ends are qualities the writer's own check takes.
+            assert resolve_video_encoder_options(encoder, {"crf": low})["crf"] == low
+            assert resolve_video_encoder_options(encoder, {"crf": high})["crf"] == high
+            with pytest.raises(ValueError):
+                resolve_video_encoder_options(encoder, {"crf": high + 1})
+        else:
+            with pytest.raises(ValueError):
+                resolve_video_encoder_options(encoder, {"crf": DEFAULT_QUALITY})
+            assert checked_quality(encoder, None) is None
+
+
+def test_a_copy_is_written_at_the_default_quality_when_none_is_asked_for_and_its_record_says_so(
+    episode, tmp_path, writers_asked_for
+):
+    record = rectify_episode(episode, tmp_path / "derived" / "episode_3", CAMERAS)
+    told = {"video_encoder_options": {"crf": DEFAULT_QUALITY}}
+    assert writers_asked_for == [(DEFAULT_ENCODER, told), (DEFAULT_ENCODER, told)]
+    assert record["encoder"] == {"name": DEFAULT_ENCODER, "quality": DEFAULT_QUALITY}
+
+
+@pytest.mark.parametrize(
+    "encoder, quality",
+    [
+        ("ffmpeg_h264", 1),
+        ("ffmpeg_h264", 51),
+        ("ffmpeg_h264", np.int64(23)),
+        ("ffmpeg_h264_nvenc", 1),
+        ("ffmpeg_h264_nvenc", 51),
+    ],
+)
+def test_the_quality_asked_for_is_what_every_writer_is_told_and_what_the_record_states(
+    episode, tmp_path, writers_asked_for, encoder, quality
+):
+    out = tmp_path / "derived" / "episode_3"
+    record = rectify_episode(episode, out, CAMERAS, encoder=encoder, quality=quality)
+    told = {"video_encoder_options": {"crf": int(quality)}}
+    assert writers_asked_for == [(encoder, told), (encoder, told)]
+    assert record["encoder"] == {"name": encoder, "quality": int(quality)}
+    # A whole number of the plain kind, so the record can be written as JSON.
+    assert type(record["encoder"]["quality"]) is int
+    assert json.loads((out / RECORD_NAME).read_text())["encoder"] == record["encoder"]
+
+
+def test_the_encoder_that_has_no_quality_is_told_nothing_about_one(episode, tmp_path, monkeypatch):
+    told = []
+
+    def create(encoder, path, width, height, fps, source_config=None):
+        told.append(source_config)
+        return create_video_writer(encoder, path, width, height, fps, source_config=source_config)
+
+    monkeypatch.setattr(rectify_take, "create_video_writer", create)
+    record = rectify_episode(episode, tmp_path / "derived" / "episode_3", HEAD, encoder=ENCODER)
+    assert told == [None] and record["encoder"] == {"name": ENCODER, "quality": None}
+
+
+NO_QUALITY = (
+    "the video encoder 'opencv_mp4v' has no quality to set; leave the quality out, or choose ffmpeg_h264 or "
+    "ffmpeg_h264_nvenc"
+)
+SOFTWARE_RANGE = (
+    "the quality must be a whole number from 1 (the best picture) to 51 (the smallest file) for the video encoder "
+    "'ffmpeg_h264'"
+)
+HARDWARE_RANGE = (
+    "the quality must be a whole number from 1 (the best picture) to 51 (the smallest file) for the video encoder "
+    "'ffmpeg_h264_nvenc'"
+)
+
+
+@pytest.mark.parametrize(
+    "encoder, quality, said",
+    [
+        ("opencv_mp4v", 12, NO_QUALITY),
+        ("opencv_mp4v", 0, NO_QUALITY),
+        # At 0 the software encoder writes a lossless stream in a profile most players refuse.
+        ("ffmpeg_h264", 0, SOFTWARE_RANGE),
+        ("ffmpeg_h264", 52, SOFTWARE_RANGE),
+        ("ffmpeg_h264", -1, SOFTWARE_RANGE),
+        ("ffmpeg_h264", 12.0, SOFTWARE_RANGE),
+        ("ffmpeg_h264", True, SOFTWARE_RANGE),
+        ("ffmpeg_h264", "12", SOFTWARE_RANGE),
+        ("ffmpeg_h264", float("nan"), SOFTWARE_RANGE),
+        # The hardware encoder would choose a quality of its own for 0.
+        ("ffmpeg_h264_nvenc", 0, HARDWARE_RANGE),
+        ("ffmpeg_h264_nvenc", 52, HARDWARE_RANGE),
+    ],
+)
+def test_a_quality_the_encoder_cannot_honour_is_refused_before_anything_is_read_or_written(
+    episode, tmp_path, monkeypatch, no_video_is_opened, encoder, quality, said
+):
+    monkeypatch.setattr(shutil, "which", lambda program: f"/usr/bin/{program}")
+    before = snapshot(tmp_path)
+    with pytest.raises(RectifyTakeError) as refused:
+        rectify_episode(episode, tmp_path / "derived" / "episode_3", HEAD, encoder=encoder, quality=quality)
+    assert str(refused.value) == said and snapshot(tmp_path) == before
+    with pytest.raises(RectifyTakeError, match="quality"):
+        checked_quality(encoder, quality)
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs the real ffmpeg encoder")
+def test_with_the_real_encoder_a_lower_quality_number_gives_a_larger_copy_nearer_to_the_corrected_frames(
+    episode, tmp_path
+):
+    plan = plan_rectification(good_intrinsics(), SIZE, SAME_SIZE)
+    source, _fps = read_video(episode / "head.mp4")
+    wanted = [plan.remap(frame).astype(int) for frame in source]
+    sizes, errors = {}, {}
+    for quality in (4, DEFAULT_QUALITY, 45):
+        out = tmp_path / f"quality_{quality}" / "episode_3"
+        record = rectify_episode(episode, out, HEAD, quality=quality)
+        assert record["encoder"] == {"name": "ffmpeg_h264", "quality": quality}
+        written, _fps = read_video(out / "head.mp4")
+        assert len(written) == len(wanted)
+        sizes[quality] = (out / "head.mp4").stat().st_size
+        errors[quality] = float(np.mean([np.abs(a - b).mean() for a, b in zip(wanted, written, strict=True)]))
+    assert sizes[4] > sizes[DEFAULT_QUALITY] > sizes[45]
+    assert errors[4] <= errors[DEFAULT_QUALITY] < errors[45]
 
 
 @pytest.mark.parametrize(
@@ -1077,7 +1508,7 @@ def test_a_writer_that_fails_ends_the_whole_attempt_with_no_path_in_the_message_
 ):
     writers = []
 
-    def create(encoder, path, width, height, fps):
+    def create(encoder, path, width, height, fps, source_config=None):
         if fail_on == "open":
             raise FileNotFoundError(2, "No such file or directory", "ffmpeg")
         writers.append(FailingWriter(fail_on))
@@ -1097,7 +1528,7 @@ def test_a_writer_that_fails_ends_the_whole_attempt_with_no_path_in_the_message_
 
 
 def test_a_failed_attempt_leaves_a_directory_that_was_there_before_it(episode, tmp_path, monkeypatch):
-    def create(encoder, path, width, height, fps):
+    def create(encoder, path, width, height, fps, source_config=None):
         raise FileNotFoundError(2, "No such file or directory", "ffmpeg")
 
     monkeypatch.setattr(rectify_take, "create_video_writer", create)
@@ -1145,3 +1576,367 @@ def test_a_destination_that_cannot_be_created_is_refused_by_name_with_no_path(ep
         rectify_episode(episode, tmp_path / "in_the_way" / "episode_3", HEAD, encoder=ENCODER)
     assert str(refused.value) == "episode_3: the rectified episode could not be written"
     assert (tmp_path / "in_the_way").read_text() == "a file where a directory is needed"
+
+
+# --- what the encoder itself said of a failure ------------------------------------------------------------------
+
+ENCODER_SAID = """ffmpeg failed (returncode=1) for /somewhere/private/head.mp4.
+writer=ffmpeg-h264-nvenc path=/somewhere/private/head.mp4
+width=640 height=480 fps=30.0
+input_pixel_format=bgr24
+encoder_args=['-c:v', 'h264_nvenc']
+--- ffmpeg stderr (tail, may be truncated) ---
+Input #0, rawvideo, from 'pipe:0':
+  Duration: N/A, start: 0.000000, bitrate: 221184 kb/s
+[h264_nvenc @ 0x5581e0a3b6c0] Cannot load libnvidia-encode.so.1
+[h264_nvenc @ 0x5581e0a3b6c0] The minimum required Nvidia driver for nvenc is 570.0 or newer
+Error while opening encoder for output stream #0:0 - maybe incorrect parameters such as bit_rate or rate
+Conversion failed!
+"""
+
+
+@pytest.mark.parametrize(
+    "said, reason",
+    [
+        (ENCODER_SAID, ": the encoder said 'Cannot load libnvidia-encode.so.1'"),
+        # A line that names a path is not shown, and the next one that reports a failure is.
+        (
+            "boom\n--- ffmpeg stderr (tail, may be truncated) ---\n"
+            "/somewhere/private/head.mp4: No such file or directory\n"
+            "Error opening output files: Invalid argument\n",
+            ": the encoder said 'Error opening output files: Invalid argument'",
+        ),
+        # Nothing the encoder said, or nothing in it that reports a failure, leaves the sentence as it is.
+        ("ffmpeg encode backlog (path=/somewhere/private/head.mp4)", ""),
+        ("boom\n--- ffmpeg stderr (tail, may be truncated) ---\nframe=    2 fps=0.0 q=-1.0 size=0kB\n", ""),
+    ],
+)
+def test_a_writer_that_fails_is_reported_with_what_the_encoder_itself_said_and_never_a_path(
+    episode, tmp_path, monkeypatch, said, reason
+):
+    class Failing:
+        def write(self, frame):
+            pass
+
+        def release(self):
+            raise VideoEncodingFailed(said)
+
+    monkeypatch.setattr(rectify_take, "create_video_writer", lambda *args, **options: Failing())
+    before = snapshot(tmp_path)
+    with pytest.raises(RectifyTakeError) as refused:
+        rectify_episode(episode, tmp_path / "derived" / "episode_3", HEAD, encoder=ENCODER)
+    assert str(refused.value) == f"head.mp4: the rectified video could not be written{reason}"
+    assert "/" not in str(refused.value) and len(str(refused.value)) < 300
+    assert snapshot(tmp_path) == before
+
+
+def test_what_the_encoder_said_is_cut_to_a_length_a_page_can_show(episode, tmp_path, monkeypatch):
+    class Failing:
+        def write(self, frame):
+            pass
+
+        def release(self):
+            raise VideoEncodingFailed("--- ffmpeg stderr ---\nError: " + "x" * 5000)
+
+    monkeypatch.setattr(rectify_take, "create_video_writer", lambda *args, **options: Failing())
+    with pytest.raises(RectifyTakeError) as refused:
+        rectify_episode(episode, tmp_path / "derived" / "episode_3", HEAD, encoder=ENCODER)
+    assert len(str(refused.value)) < 300 and str(refused.value).endswith("x'")
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs the real ffmpeg")
+def test_the_real_ffmpeg_asked_for_an_encoder_it_lacks_is_quoted_in_the_failure(episode, tmp_path, monkeypatch):
+    if "h264_nvenc" in (ASK_FFMPEG(shutil.which("ffmpeg")) or ()):
+        pytest.skip("this computer's ffmpeg has the hardware encoder")
+    out = tmp_path / "derived" / "episode_3"
+    with pytest.raises(RectifyTakeError) as refused:
+        rectify_episode(episode, out, HEAD, encoder="ffmpeg_h264_nvenc")
+    # Which of its complaints an ffmpeg makes first is its own affair: one of them is passed on, without a path.
+    said = str(refused.value)
+    assert said.startswith("head.mp4: the rectified video could not be written: the encoder said ")
+    assert "/" not in said and len(said) < 300
+    assert not out.parent.exists()
+
+
+# --- the encoder is held to the threads a caller allows it -----------------------------------------------------
+
+
+def test_an_ffmpeg_encoder_is_held_to_the_threads_a_caller_allows_and_left_to_itself_otherwise(
+    episode, tmp_path, writers_asked_for
+):
+    rectify_episode(episode, tmp_path / "held" / "episode_3", HEAD, encoder_threads=3)
+    rectify_episode(episode, tmp_path / "free" / "episode_3", HEAD)
+    quality = {"video_encoder_options": {"crf": DEFAULT_QUALITY}}
+    # Beside the quality, as the recorder's own sources state a thread limit; unasked, nothing is said of threads.
+    assert writers_asked_for == [(DEFAULT_ENCODER, {**quality, "ffmpeg_threads": 3}), (DEFAULT_ENCODER, quality)]
+
+
+def test_the_writer_that_encodes_in_this_process_is_told_nothing_of_threads(episode, tmp_path, monkeypatch):
+    told = []
+
+    def create(encoder, path, width, height, fps, source_config=None):
+        told.append(source_config)
+        return create_video_writer(encoder, path, width, height, fps, source_config=source_config)
+
+    monkeypatch.setattr(rectify_take, "create_video_writer", create)
+    rectify_episode(episode, tmp_path / "derived" / "episode_3", HEAD, encoder=ENCODER, encoder_threads=3)
+    assert told == [None]
+
+
+@pytest.mark.parametrize("threads", [0, -2, True, 2.0, "2"])
+def test_a_number_of_encoder_threads_that_is_none_is_refused_before_anything_is_read(
+    episode, tmp_path, no_video_is_opened, threads
+):
+    before = snapshot(tmp_path)
+    with pytest.raises(RectifyTakeError) as refused:
+        rectify_episode(
+            episode, tmp_path / "derived" / "episode_3", HEAD, encoder=ENCODER, encoder_threads=threads
+        )
+    assert str(refused.value) == "the encoder's threads must be a whole number of at least 1"
+    assert snapshot(tmp_path) == before
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs the real ffmpeg encoder")
+def test_the_real_h264_encoder_is_started_with_the_thread_limit_a_caller_gives(episode, tmp_path, monkeypatch):
+    started = []
+    popen = subprocess.Popen
+
+    def recorded(command, *args, **options):
+        started.append(list(command))
+        return popen(command, *args, **options)
+
+    monkeypatch.setattr(subprocess, "Popen", recorded)
+    record = rectify_episode(episode, tmp_path / "derived" / "episode_3", HEAD, encoder_threads=2)
+    assert record["cameras"]["head"]["frames"] == 4
+    [command] = [command for command in started if command[0] == "ffmpeg"]
+    at = [index for index, word in enumerate(command) if word == "-threads"]
+    assert at and all(command[index + 1] == "2" for index in at)
+
+
+# --- the encoder runs at a low priority ------------------------------------------------------------------------
+
+
+def test_a_copys_encoder_process_is_run_at_the_lowest_priority_before_it_is_handed_a_frame(
+    episode, tmp_path, monkeypatch
+):
+    assert rectify_take.ENCODER_NICENESS == 19
+    encoder = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    seen = []
+
+    class Piped:
+        """A writer that encodes in a process of its own, as the ffmpeg writers do."""
+
+        encoder_pid = encoder.pid
+
+        def write(self, frame):
+            seen.append(os.getpriority(os.PRIO_PROCESS, encoder.pid))
+
+        def release(self):
+            pass
+
+    try:
+        assert os.getpriority(os.PRIO_PROCESS, encoder.pid) == os.getpriority(os.PRIO_PROCESS, 0)
+        monkeypatch.setattr(rectify_take, "create_video_writer", lambda *args, **options: Piped())
+        rectify_episode(episode, tmp_path / "piped" / "episode_3", HEAD, encoder=ENCODER)
+        # Lowered before the first frame is handed over, and this process's own priority is as it was.
+        assert seen == [19] * 4 and os.getpriority(os.PRIO_PROCESS, 0) < 19
+    finally:
+        encoder.kill()
+        encoder.wait()
+
+
+def test_an_encoder_process_that_has_already_gone_does_not_fail_the_copy(episode, tmp_path, monkeypatch):
+    gone = subprocess.Popen([sys.executable, "-c", "pass"])
+    gone.wait()
+
+    class Ended:
+        encoder_pid = gone.pid
+
+        def write(self, frame):
+            pass
+
+        def release(self):
+            pass
+
+    monkeypatch.setattr(rectify_take, "create_video_writer", lambda *args, **options: Ended())
+    record = rectify_episode(episode, tmp_path / "derived" / "episode_3", HEAD, encoder=ENCODER)
+    assert record["cameras"]["head"]["frames"] == 4
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs the real ffmpeg encoder")
+def test_the_real_h264_encoder_of_a_copy_runs_at_the_lowest_priority(episode, tmp_path, monkeypatch):
+    priorities = []
+
+    def create(*args, **options):
+        writer = create_video_writer(*args, **options)
+        priorities.append((writer.encoder_pid, None))
+        return writer
+
+    def look(camera, done, declared):
+        pid = priorities[0][0]
+        priorities.append((pid, os.getpriority(os.PRIO_PROCESS, pid)))
+
+    monkeypatch.setattr(rectify_take, "create_video_writer", create)
+    rectify_episode(episode, tmp_path / "derived" / "episode_3", HEAD, progress=look)
+    assert [priority for _pid, priority in priorities[1:]] == [19] * 4
+
+
+# --- what a take's files are not followed or believed in --------------------------------------------------------
+
+
+def test_a_video_that_is_a_link_is_not_a_video_of_the_take_and_no_copy_is_made_of_it(episode, tmp_path, station):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    shutil.move(episode / "wrist.mp4", elsewhere / "kept_apart.mp4")
+    (episode / "wrist.mp4").symlink_to(elsewhere / "kept_apart.mp4")
+    out = tmp_path / "derived" / "episode_3"
+    record = rectify_episode(episode, out, CAMERAS, station_calibration_dir=station, encoder=ENCODER)
+    # As for a camera the take did not record: nothing is said of it, and nothing is written for it.
+    assert list(record["cameras"]) == ["head"] and sorted(p.name for p in out.iterdir()) == [
+        "head.mp4",
+        RECORD_NAME,
+    ]
+    # A take whose every video is a link holds none.
+    shutil.move(episode / "head.mp4", elsewhere / "head_apart.mp4")
+    (episode / "head.mp4").symlink_to(elsewhere / "head_apart.mp4")
+    with pytest.raises(RectifyTakeError, match=r"no camera video could be rectified \(the episode holds none\)"):
+        rectify_episode(episode, tmp_path / "again" / "episode_3", CAMERAS, encoder=ENCODER)
+    assert not (tmp_path / "again").exists()
+
+
+@pytest.fixture
+def the_file_is_not_opened(monkeypatch):
+    """Reading the file a test names here fails the test at once: a named pipe would hold its reader for ever."""
+    read = files._file_bytes
+    kept_closed = []
+
+    def guarded(path):
+        assert Path(path) not in kept_closed, f"{Path(path).name} was opened"
+        return read(path)
+
+    monkeypatch.setattr(files, "_file_bytes", guarded)
+    return kept_closed
+
+
+@pytest.mark.parametrize("what", ["a link", "a pipe"])
+def test_a_session_lens_file_a_recorder_did_not_write_is_not_read_and_the_copy_says_whose_lens_it_used(
+    episode, tmp_path, station, the_file_is_not_opened, what
+):
+    lens = episode.parent / HEAD_INTRINSICS
+    lens.unlink()
+    if what == "a link":
+        lens.symlink_to(install(tmp_path, "placed_by_hand.json", good_record()))
+    else:
+        os.mkfifo(lens)
+    the_file_is_not_opened.append(lens)
+    unread = (
+        f"{HEAD_INTRINSICS} is not a file a recorder wrote (it is a link, or no regular file), so it is not read"
+    )
+    record = rectify_episode(
+        episode, tmp_path / "derived" / "episode_3", HEAD, station_calibration_dir=station, encoder=ENCODER
+    )
+    head = record["cameras"]["head"]
+    # The station's lens, as for a session that holds none, and the record keeps why the session's was not read.
+    assert head["calibration_source"] == "station" and head["calibration"]["sha256"] == sha256(
+        station / HEAD_INTRINSICS
+    )
+    assert head["session_calibration_unread"] == unread
+    assert rectified_notes(head, station / HEAD_INTRINSICS) == [
+        f"in the take's session {unread}, so the station's was used as it is now, which may not be the "
+        "calibration the take was recorded under"
+    ]
+    # Where the station holds none either, the camera is left out, and told why.
+    with pytest.raises(RectifyTakeError) as refused:
+        rectify_episode(episode, tmp_path / "again" / "episode_3", HEAD, encoder=ENCODER)
+    assert str(refused.value) == (
+        f"no camera video could be rectified (head: in the take's session {unread}, and the station holds no "
+        f"{HEAD_INTRINSICS}; wrist: no camera role was given for this video)"
+    )
+
+
+def test_a_copy_made_with_the_sessions_own_lens_keeps_no_word_of_a_file_that_was_not_read(episode, tmp_path):
+    record = rectify_episode(episode, tmp_path / "derived" / "episode_3", HEAD, encoder=ENCODER)
+    assert "session_calibration_unread" not in record["cameras"]["head"]
+
+
+@pytest.mark.parametrize("what", ["a link", "a pipe"])
+def test_a_session_record_a_recorder_did_not_write_is_not_read_and_no_camera_is_corrected(
+    episode, tmp_path, the_file_is_not_opened, what
+):
+    record = episode.parent / RECORD_NAME
+    if what == "a link":
+        record.symlink_to(install(tmp_path, "placed_by_hand.json", {"version": 1, "cameras": {}}))
+    else:
+        os.mkfifo(record)
+    the_file_is_not_opened.append(record)
+    before = snapshot(tmp_path)
+    with pytest.raises(RectifyTakeError) as refused:
+        rectify_episode(episode, tmp_path / "derived" / "episode_3", HEAD, encoder=ENCODER)
+    assert str(refused.value) == (
+        f"no camera video could be rectified (head: {rectification_files.RECORD_NOT_READ}; wrist: no camera role "
+        "was given for this video)"
+    )
+    assert snapshot(tmp_path) == before
+
+
+class Declaring:
+    """A video that declares a picture size and must not be decoded."""
+
+    size = (0, 0)
+
+    def __init__(self, path):
+        self.path = path
+
+    def get(self, what):
+        return {cv2.CAP_PROP_FRAME_WIDTH: self.size[0], cv2.CAP_PROP_FRAME_HEIGHT: self.size[1]}.get(what, 30.0)
+
+    def read(self):
+        raise AssertionError(f"{Path(self.path).name} was decoded")
+
+    def release(self):
+        pass
+
+
+@pytest.mark.parametrize(
+    "declared, most, said",
+    [
+        (
+            (40000, 3000),
+            None,
+            "head.mp4 declares a picture of 40000x3000, and no picture of more than 32766 pixels a side is "
+            "corrected",
+        ),
+        (
+            (16000, 12000),
+            16_777_216,
+            "head.mp4 declares a picture of 16000x12000, and a picture of more than 16777216 pixels is not opened "
+            "here",
+        ),
+    ],
+)
+def test_a_video_that_declares_a_picture_too_large_is_left_out_before_a_frame_of_it_is_decoded(
+    episode, tmp_path, monkeypatch, declared, most, said
+):
+    monkeypatch.setattr(Declaring, "size", declared)
+    monkeypatch.setattr(cv2, "VideoCapture", Declaring)
+    with pytest.raises(RectifyTakeError) as refused:
+        rectify_episode(episode, tmp_path / "derived" / "episode_3", HEAD, encoder=ENCODER, max_source_pixels=most)
+    assert str(refused.value) == (
+        f"no camera video could be rectified (head: {said}; wrist: no camera role was given for this video)"
+    )
+    assert not (tmp_path / "derived").exists()
+
+
+def test_a_video_within_the_pixels_a_caller_allows_is_copied_as_before(episode, tmp_path):
+    record = rectify_episode(
+        episode, tmp_path / "derived" / "episode_3", HEAD, encoder=ENCODER, max_source_pixels=SIZE[0] * SIZE[1]
+    )
+    assert record["cameras"]["head"]["frames"] == 4
+    with pytest.raises(RectifyTakeError, match="and a picture of more than 307199 pixels is not opened here"):
+        rectify_episode(
+            episode,
+            tmp_path / "again" / "episode_3",
+            HEAD,
+            encoder=ENCODER,
+            max_source_pixels=SIZE[0] * SIZE[1] - 1,
+        )

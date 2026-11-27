@@ -957,6 +957,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.rectification = RectificationService(
         host=calibration, streams=streams, output_root=recording_output_root
     )
+    # A corrected copy being written stands aside as any take is about to start, before the recorder opens it.
+    coordinator.on_episode_starting = app.state.rectification.copies.hold_for_a_take
     # A calibration take records under a task text of its own; the recording page has the operator's put back
     # before it publishes the task or starts a take.
     app.state.recording_context.settle_tools = calibration.settle
@@ -1032,6 +1034,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             logger.exception("The live calibration check could not be closed")
         # A camera solve runs in a worker thread, which would hold the process until it had finished.
         await calibration.aclose()
+        # So would a corrected copy of a take, which also removes what it had made so far.
+        await app.state.rectification.aclose()
         # A guided glove calibration is cancelled on CaptureServer; capture is not asked for again.
         await gloves.aclose()
         try:

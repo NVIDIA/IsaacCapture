@@ -22,7 +22,7 @@ import cv2
 import numpy as np
 import pytest
 
-from egocap.calibration import provenance, station_store
+from egocap.calibration import provenance, rectify_take, station_store
 from egocap.calibration.camera_pipeline import (
     DEFAULT_LAG_SEARCH_S,
     EXTRINSICS_FILE,
@@ -48,7 +48,7 @@ from egocap.calibration.rectification_files import (
     lies_in_recorded_session,
 )
 from egocap.calibration.rectify import OutputGeometry, plan_rectification, read_remap_table, share_text
-from egocap.calibration.rectify_take import RECORD_NAME
+from egocap.calibration.rectify_take import DEFAULT_QUALITY, RECORD_NAME
 from egocap.recording.episode_layout import SESSION_CONFIG_FILE
 
 EGOCAP = Path(__file__).resolve().parents[2]
@@ -1775,6 +1775,8 @@ STATION_USED = (
     "the calibration the take was recorded under"
 )
 STATION_MOVED_ON = f"  the station's {HEAD_INTRINSICS} is another calibration by now; the take's own was used"
+#: How the report says a copy was encoded by the writer these tests use, which has no quality to set.
+ENCODED = "Encoded with opencv_mp4v"
 
 
 def test_rectify_writes_a_rectified_copy_beside_the_session_and_only_reads_the_take(take, calibrated):
@@ -1794,7 +1796,12 @@ def test_rectify_writes_a_rectified_copy_beside_the_session_and_only_reads_the_t
     )
     # This take's session holds no calibration, so the station's is used; the record and the report say so.
     assert entry["calibration_source"] == "station" and entry["calibration"]["file"] == HEAD_INTRINSICS
-    assert out.splitlines() == [_rectified_line(entry, "the station's"), STATION_USED, f"Rectified copy: {copy}"]
+    assert out.splitlines() == [
+        _rectified_line(entry, "the station's"),
+        STATION_USED,
+        ENCODED,
+        f"Rectified copy: {copy}",
+    ]
     assert f"{CAMERA}: {FRAMES} of {FRAMES} frames" in err and "Traceback" not in err
     assert synthetic.tree_snapshot(take.parent) == before
 
@@ -1871,7 +1878,7 @@ def test_rectify_corrects_at_the_oversample_given_and_at_what_the_camera_needs_w
     assert (entry["source_pixels_per_output_pixel"]["worst"] > 2.0) == (used < 3)
     lines = out.splitlines()
     assert lines[:2] == [_rectified_line(entry, "the station's", "160x120"), STATION_USED]
-    assert lines[2:] == ([said] if said else []) + [f"Rectified copy: {out_dir}"]
+    assert lines[2:] == ([said] if said else []) + [ENCODED, f"Rectified copy: {out_dir}"]
     video = cv2.VideoCapture(str(out_dir / f"{CAMERA}.mp4"))
     try:
         size = int(video.get(cv2.CAP_PROP_FRAME_WIDTH)), int(video.get(cv2.CAP_PROP_FRAME_HEIGHT))
@@ -1928,6 +1935,7 @@ def test_rectify_names_the_stations_file_by_its_own_name_when_the_takes_lens_is_
         f"{CAMERA}: rectified {FRAMES} frames with the take's own {HEAD_LENS_INTRINSICS} (pinhole), 640x480 to "
         f"640x480, field of view {across:.1f} by {down:.1f} degrees",
         STATION_MOVED_ON,
+        ENCODED,
         f"Rectified copy: {out_dir}",
     ]
 
@@ -1969,6 +1977,7 @@ def test_rectify_uses_the_intrinsics_frozen_in_the_takes_own_session_and_says_wh
     assert out.splitlines() == [
         _rectified_line(entry, "the take's own"),
         STATION_MOVED_ON,
+        ENCODED,
         f"Rectified copy: {out_dir}",
     ]
     assert _untouched(episode.parent) == before
@@ -1992,7 +2001,11 @@ def test_rectify_with_the_takes_own_intrinsics_says_nothing_of_a_station_that_ha
     out_dir = tmp_path / "out" / "episode"
     code, out, _ = _rectify(episode, calibrated, "--out", out_dir)
     assert code == 0
-    assert out.splitlines() == [_rectified_line(_entry(out_dir), "the take's own"), f"Rectified copy: {out_dir}"]
+    assert out.splitlines() == [
+        _rectified_line(_entry(out_dir), "the take's own"),
+        ENCODED,
+        f"Rectified copy: {out_dir}",
+    ]
 
 
 def test_rectify_does_not_fall_back_to_the_station_when_the_takes_own_intrinsics_cannot_be_read(
@@ -2194,6 +2207,121 @@ def test_rectify_with_the_opencv_encoder_does_not_ask_for_ffmpeg(take, calibrate
     code, _, _ = _rectify(take, calibrated, "--out", out_dir)
     assert code == 0 and asked == []
     assert _files(out_dir) == [f"{CAMERA}.mp4", RECORD_NAME]
+
+
+class _AcceptingWriter:
+    """A video writer that takes every frame and writes nothing."""
+
+    def write(self, frame):
+        pass
+
+    def release(self):
+        pass
+
+
+@pytest.fixture()
+def writers_asked_for(monkeypatch):
+    """What the library asked each video writer for, with writers that write nothing."""
+    asked = []
+
+    def create(encoder, path, width, height, fps, source_config=None):
+        asked.append((encoder, source_config))
+        return _AcceptingWriter()
+
+    # The library's own lookup finds ffmpeg whatever the machine has, with every encoder: only the encoding is
+    # left out.
+    monkeypatch.setattr(rectify_take.shutil, "which", lambda program: f"/usr/bin/{program}")
+    monkeypatch.setattr(rectify_take, "_ffmpeg_encoders", lambda program: None, raising=False)
+    monkeypatch.setattr(rectify_take, "create_video_writer", create)
+    return asked
+
+
+def _rectify_with(take, directory, out_dir, *argv):
+    return _main(
+        "rectify", take, "--camera", f"ego={CAMERA}", "--calibration-dir", directory, "--out", out_dir, *argv
+    )
+
+
+def test_rectify_without_a_quality_writes_h264_at_the_quality_a_station_records_at_and_says_so(
+    take, calibrated, tmp_path, writers_asked_for
+):
+    out_dir = tmp_path / "out" / "episode"
+    code, out, _ = _rectify_with(take, calibrated, out_dir)
+    assert code == 0 and DEFAULT_QUALITY == 12
+    assert writers_asked_for == [("ffmpeg_h264", {"video_encoder_options": {"crf": 12}})]
+    assert out.splitlines()[-2:] == ["Encoded with ffmpeg_h264 at quality 12", f"Rectified copy: {out_dir}"]
+    assert json.loads((out_dir / RECORD_NAME).read_text())["encoder"] == {"name": "ffmpeg_h264", "quality": 12}
+
+
+@pytest.mark.parametrize(
+    "encoder, quality",
+    [("ffmpeg_h264", 1), ("ffmpeg_h264", 28), ("ffmpeg_h264_nvenc", 1), ("ffmpeg_h264_nvenc", 51)],
+)
+def test_rectify_writes_at_the_quality_given_with_the_encoder_given(
+    take, calibrated, tmp_path, writers_asked_for, encoder, quality
+):
+    out_dir = tmp_path / "out" / "episode"
+    code, out, _ = _rectify_with(take, calibrated, out_dir, "--encoder", encoder, "--quality", quality)
+    assert code == 0
+    assert writers_asked_for == [(encoder, {"video_encoder_options": {"crf": quality}})]
+    assert out.splitlines()[-2] == f"Encoded with {encoder} at quality {quality}"
+
+
+@pytest.mark.parametrize(
+    "given, said",
+    [
+        (
+            ["--encoder", "opencv_mp4v", "--quality", "12"],
+            "--quality: the video encoder 'opencv_mp4v' has no quality to set; leave the quality out, or choose "
+            "ffmpeg_h264 or ffmpeg_h264_nvenc",
+        ),
+        (
+            ["--quality", "52"],
+            "--quality: the quality must be a whole number from 1 (the best picture) to 51 (the smallest file) "
+            "for the video encoder 'ffmpeg_h264'",
+        ),
+        # At 0 the software encoder writes a stream most players refuse; the hardware encoder chooses for itself.
+        (["--quality", "0"], "--quality: the quality must be a whole number from 1 (the best picture) to 51"),
+        (
+            ["--encoder", "ffmpeg_h264_nvenc", "--quality", "0"],
+            "--quality: the quality must be a whole number from 1 (the best picture) to 51 (the smallest file) "
+            "for the video encoder 'ffmpeg_h264_nvenc'",
+        ),
+        (["--quality", "high"], "argument --quality: 'high' is not a whole number written in plain digits"),
+        (["--quality", "12.5"], "argument --quality: '12.5' is not a whole number written in plain digits"),
+        # Each of these Python would read as 30, or as some number: a quality is taken only as it is written.
+        (["--quality", " 30"], "argument --quality: ' 30' is not a whole number written in plain digits"),
+        (["--quality", "+30"], "argument --quality: '+30' is not a whole number written in plain digits"),
+        (["--quality", "030"], "argument --quality: '030' is not a whole number written in plain digits"),
+        (["--quality", "3_0"], "argument --quality: '3_0' is not a whole number written in plain digits"),
+        # The digits three and zero of another script.
+        (
+            ["--quality", "\uff13\uff10"],
+            "argument --quality: '\uff13\uff10' is not a whole number written in plain digits",
+        ),
+        (["--quality", "-1"], "argument --quality: '-1' is not a whole number written in plain digits"),
+        (["--quality", "1e1"], "argument --quality: '1e1' is not a whole number written in plain digits"),
+        (["--quality", ""], "argument --quality: '' is not a whole number written in plain digits"),
+    ],
+)
+def test_a_quality_the_encoder_cannot_honour_is_an_argument_error_before_anything_is_read_or_written(
+    take, calibrated, tmp_path, writers_asked_for, given, said
+):
+    before = _untouched(tmp_path)
+    code, out, err = _rectify_with(take, calibrated, tmp_path / "out" / "episode", *given)
+    assert code == 2 and out == ""
+    assert f"error: {said}" in err and err.startswith("usage:")
+    assert writers_asked_for == [] and _untouched(tmp_path) == before
+
+
+def test_the_help_of_rectify_states_the_default_quality_and_each_encoders_range(capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["rectify", "--help"])
+    told = " ".join(capsys.readouterr().out.split())
+    assert "1 to 51 for ffmpeg_h264, 1 to 51 for ffmpeg_h264_nvenc" in told
+    assert "(default 12, which is what a station records at)" in told
+    assert "0 is not taken: the stream written at it is one most players refuse" in told
+    assert "written in plain digits" in told
 
 
 @pytest.fixture()

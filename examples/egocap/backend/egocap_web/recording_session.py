@@ -332,6 +332,9 @@ class RecordingSessionCoordinator:
         # automatic mid-recording interruption path through one mechanism,
         # since both already run through _run_operation/these same impl
         # methods. None (the default) means no one is listening yet.
+        #: Called as a take is about to start, once the start is admitted and before anything is opened for it,
+        #: so that work which would compete with the take for the processor can stand aside first.
+        self.on_episode_starting: Callable[[], None] | None = None
         self.on_episode_started: Callable[[], None] | None = None
         self.on_episode_result: Callable[[EpisodeResult], None] | None = None
         #: Called with each episode finalized as kept, including one recovered after an interruption.
@@ -542,6 +545,10 @@ class RecordingSessionCoordinator:
         frozen_context = replace(
             self._context, operator=operator, exempt_from_capture_checks=exempt_from_capture_checks
         )
+        # Announced here, in the same turn of the event loop that registers the start below: whoever stands
+        # aside for a take does so before the take's first await, and finds a start under way when it next looks.
+        if self.on_episode_starting is not None:
+            self.on_episode_starting()
         return await self._run_operation(OperationKind.STARTING, partial(self._start_episode_impl, frozen_context))
 
     async def _start_episode_impl(self, frozen_context: TaskContext) -> EpisodeInfo:

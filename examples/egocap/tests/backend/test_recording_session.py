@@ -985,3 +985,34 @@ async def test_a_recovery_whose_caller_is_cancelled_still_reaches_the_kept_hook_
     await coordinator._operation_task
     assert kept == [result]
     assert coordinator._operation is None
+
+
+# --- a take that is about to start is announced before anything is opened ---------------------------------------
+
+
+async def test_a_take_about_to_start_is_announced_once_before_the_recorder_opens_anything(tmp_path: Path):
+    coordinator = make_coordinator(tmp_path)
+    coordinator.set_task("t")
+    seen = []
+
+    def announced() -> None:
+        # Nothing is under way yet and no storage is open; by the event loop's next turn a start is under way.
+        now = coordinator.snapshot()
+        seen.append((now.active_operation, now.service))
+        asyncio.get_running_loop().call_soon(lambda: seen.append(coordinator.snapshot().active_operation))
+
+    coordinator.on_episode_starting = announced
+    await coordinator.start_episode()
+    assert seen == [(None, None), OperationKind.STARTING]
+    assert coordinator.snapshot().service.phase is RecordingPhase.RECORDING
+    await coordinator.close()
+
+
+async def test_a_start_that_is_refused_at_once_announces_no_take(tmp_path: Path):
+    coordinator = make_coordinator(tmp_path, readiness_check=lambda: (False, "camera not selected"))
+    seen = []
+    coordinator.on_episode_starting = lambda: seen.append("announced")
+    with pytest.raises(CoordinatorBusyError, match="camera not selected"):
+        await coordinator.start_episode()
+    assert seen == []
+    await coordinator.close()
