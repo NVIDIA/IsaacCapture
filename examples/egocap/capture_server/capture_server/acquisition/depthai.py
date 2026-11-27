@@ -36,6 +36,14 @@ __all__ = ["DepthAIAdapter"]
 # so a very low configured fps is not mistaken for a stalled camera).
 _NO_FRAME_TIMEOUT_S = 5.0
 
+# How many times per frame interval the encoded-frame queue is asked for a frame. Asked once per interval, a
+# poll that comes a moment before a frame finds nothing, and by the next poll the frame after it is due as well:
+# the device's size-one queue has then overwritten the first, and one frame is lost for good each time. Asked
+# several times, a frame waits only that fraction of an interval and is taken before the next can arrive. Only
+# the cadence of asking is divided; everything measured in frames (the timeout above) stays on the frame
+# interval.
+_POLLS_PER_FRAME = 4
+
 
 class DepthAIAdapter:
     """Wraps one ``Pipeline``-shaped object for the lifetime of one
@@ -63,6 +71,7 @@ class DepthAIAdapter:
         self._pipeline_factory = pipeline_factory
         self._camera = camera
         self._interval = 1.0 / camera.fps
+        self._poll_interval = self._interval / _POLLS_PER_FRAME
         self._clock = clock or MonotonicClock()
         self._runner = ThreadRunner()
         self._pipeline: Any = None
@@ -167,18 +176,18 @@ class DepthAIAdapter:
         # just returns None forever -- see _poll_sync's self._queue is
         # None check) rather than asserting on a deadline that only a
         # successful entry would otherwise have set.
-        self._deadline = self._clock.monotonic() + self._interval
+        self._deadline = self._clock.monotonic() + self._poll_interval
         await self._runner.run(self._enter_sync)  # self._pipeline is set inside _enter_sync itself
         self._degraded = False
         self._last_error = ""
 
     def _next_deadline(self, deadline: float) -> float:
-        """Advance *deadline* to the next tick strictly after "now",
+        """Advance *deadline* to the next poll tick strictly after "now",
         skipping any ticks that are overdue rather than bursting to catch
         up. Same policy as :meth:`IsaacCaptureAdapter._next_deadline`."""
         now = self._clock.monotonic()
         while deadline <= now:
-            deadline += self._interval
+            deadline += self._poll_interval
         return deadline
 
     def _poll_sync(self) -> tuple[int, bytes] | None:
@@ -205,7 +214,9 @@ class DepthAIAdapter:
         self._intrinsics = self._frame_intrinsics(frame)
         # KNOWN LIMITATION, real hardware only: this size-one, non-blocking
         # queue can be overwritten by a newer encoded frame before this
-        # poll runs. An overwritten frame never reaches this method at
+        # poll runs, when this loop is held up for most of a frame
+        # interval (see _POLLS_PER_FRAME for why an ordinary poll is not
+        # late enough). An overwritten frame never reaches this method at
         # all, so it is invisible to every counter this adapter reports --
         # it is not the same event as an empty poll (no frame ready) and
         # is not covered by this adapter's own sequence numbering (which
@@ -311,7 +322,10 @@ class DepthAIAdapter:
         """Owns this camera's single acquisition cadence: sleeps until the
         next monotonic deadline (skipping overdue ticks), then polls the
         encoded queue -- ``MessageQueue.tryGet()``, the real SDK's own
-        nonblocking call -- on this adapter's dedicated thread. There is
+        nonblocking call -- on this adapter's dedicated thread. The
+        deadlines come ``_POLLS_PER_FRAME`` times per frame interval, so
+        most calls are empty polls and each frame is taken within a
+        fraction of an interval of becoming available. There is
         no adapter-side trigger call; the mock queue paces/fills itself
         independently, matching how a real encoder would only have a new
         frame ready at its own cadence regardless of poll frequency.
