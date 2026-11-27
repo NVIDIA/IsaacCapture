@@ -992,10 +992,13 @@ class RecordingService:
         Idempotent: a later take routed into the same group re-checks every file but copies nothing new.
         A group's existing config.yaml must come from the same station as this session, or this
         assignment is refused outright rather than finalizing under conflicting station metadata.
-        Compares only the station key, not the whole structure: the EOD Episode Rename backfill
+        Compares only the station key, not the whole structure: a correction
         (``update_episode_task_description.py``) legitimately rewrites a group's config.yaml meta
-        after the fact (task description, studio), so a later take routed into that same group must
-        not be refused over a difference the rename itself introduced.
+        after the fact (task description, studio), and that difference alone must not refuse this
+        copy. It says nothing of whether a later take may be filed into such a group: ``assign_output``
+        refuses a group whose studio or task no longer says what the take was recorded under, and a
+        correction that changes either drops the group from the session's routes
+        (``route.forget_group``), so a later take claims a fresh group instead.
         """
         group_dir = session_path.parent / group
         session_config = session_path / SESSION_CONFIG_FILE

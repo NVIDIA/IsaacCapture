@@ -10,6 +10,7 @@ import logging
 import re
 import warnings
 from datetime import datetime, timedelta, timezone
+from importlib import metadata
 
 import numpy as np
 import pytest
@@ -442,7 +443,17 @@ def test_the_saved_record_has_the_shape_its_readers_depend_on():
         "corr_right_deg",
         "left",
         "right",
+        # Added after every key readers outside this repository use, which are above and as they were.
+        "schema_version",
+        "provenance",
     ]
+    assert record["schema_version"] == 1
+    assert record["provenance"] == {
+        "producer": {"software": "egocap", "version": metadata.version("egocap"), "tool": "wrist_offset_fit"},
+        # A wrist-offset fit is not graded, and a caller that states no rule leaves none.
+        "grade": None,
+        "install_rule": None,
+    }
     written = datetime.fromisoformat(record["calibrated_at"])
     assert written == now and written.utcoffset() is not None and written.microsecond == 0
     assert record["n_samples"] == 40 and record["corr_left_deg"] == record["corr_right_deg"] == [0, -90, 0]
@@ -459,6 +470,43 @@ def test_the_saved_record_has_the_shape_its_readers_depend_on():
         assert record[side]["trans_offset_m"] == list(offsets[side].trans_m)
         assert np.allclose(record[side][f"hand_{side}_pico_rotation"], rotation)
         assert np.allclose(record[side][f"hand_{side}_pico_translation"], translation)
+
+
+def test_the_saved_record_states_the_rule_its_install_was_held_to_and_what_it_was_held_against():
+    offsets = {"left": OFFSETS[1], "right": OFFSETS[2]}
+    fits = {"left": {"rms_px": 3.5, "clicks": 9, "frames": 4, "at_translation_limit": False}}
+    record = json.loads(
+        json.dumps(offsets_record(offsets, n_samples=4, install_rule="at least 8 clicks over 3 frames", fits=fits))
+    )
+    statement = record["provenance"]
+    assert (statement["grade"], statement["install_rule"]) == (None, "at least 8 clicks over 3 frames")
+    # A hand the caller names no fit for kept the offset it had: said as a null, never left out.
+    assert statement["evidence"] == {"left": fits["left"], "right": None}
+    # The offsets read back as they did before the file stated any of this.
+    for side in SIDES:
+        assert np.allclose(offsets_from_record(record)[side].trans_m, offsets[side].trans_m, atol=1e-9)
+    without = {key: value for key, value in record.items() if key not in ("schema_version", "provenance")}
+    for side in SIDES:
+        assert np.allclose(offsets_from_record(without)[side].trans_m, offsets[side].trans_m, atol=1e-9)
+
+
+def test_wrist_offsets_written_in_a_newer_layout_are_refused_and_an_older_or_unstated_one_is_read():
+    record = offsets_record({"left": OFFSETS[1], "right": OFFSETS[2]}, n_samples=4)
+    with pytest.raises(CalibrationFileError) as refused:
+        offsets_from_record({**record, "schema_version": 2})
+    assert str(refused.value) == (
+        "wrist_calibration_offsets.json is written in layout 2, and this software reads up to layout 1: "
+        "update the software, or calibrate again with this one"
+    )
+    # A newer layout is one however the number was written.
+    for written in ("2", 2.0, "2.0"):
+        with pytest.raises(CalibrationFileError, match="is written in layout 2"):
+            offsets_from_record({**record, "schema_version": written})
+    # A number of any length is refused in the sentence, and never raises.
+    with pytest.raises(CalibrationFileError, match="^wrist_calibration_offsets.json is written in a layout far"):
+        offsets_from_record({**record, "schema_version": "9" * 5000})
+    for readable in (1, 0, "1", "two", None, True):
+        assert set(offsets_from_record({**record, "schema_version": readable})) == set(SIDES)
 
 
 def test_a_saved_record_says_its_poses_are_the_openxr_ones_and_one_without_the_stamp_is_another_sources():

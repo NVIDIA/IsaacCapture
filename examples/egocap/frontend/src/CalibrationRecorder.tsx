@@ -20,10 +20,20 @@
  * a start is on its way, which the backend finishes whether or not the page waits for it.
  */
 import { useEffect, useReducer, useRef, useState } from "react";
-import { cancelCalibrationRecording, fetchCalibrationRecording, jpegDataUrl, startCalibrationRecording, stopCalibrationRecording } from "./calibrationApi";
+import {
+  cancelCalibrationRecording,
+  fetchCalibrationCheck,
+  fetchCalibrationRecording,
+  jpegDataUrl,
+  startCalibrationCheck,
+  startCalibrationRecording,
+  stopCalibrationCheck,
+  stopCalibrationRecording,
+} from "./calibrationApi";
 import { cuesEnabled, playCue, setCuesEnabled } from "./calibrationCues";
-import type { CalibrationGuide, CalibrationRecording, CalibrationRecordingRequest } from "./calibrationTypes";
+import type { BoardSpec, CalibrationGuide, CalibrationRecording, CalibrationRecordingRequest, LiveCheckRecord, LiveCheckStatus } from "./calibrationTypes";
 import { formatElapsed } from "./RecordingPanel";
+import { sentence } from "./sentence";
 import { SettingsHttpError } from "./settingsApi";
 import { errorMessage } from "./settingsParts";
 
@@ -919,5 +929,224 @@ export function CalibrationRecorder({
         Make a sound when a take starts, is kept or is discarded
       </label>
     </section>
+  );
+}
+
+/** The calls the live check makes; the real routes unless a test passes fakes. */
+export interface CalibrationCheckBackend {
+  /** Starts a check against the board described; nothing is recorded. */
+  start: (controlToken: string, request: { board: BoardSpec }) => Promise<LiveCheckStatus>;
+  /** Reads where the check stands, after a look at the newest live picture. */
+  poll: (controlToken: string, signal: AbortSignal) => Promise<LiveCheckStatus>;
+  /** Ends the check. */
+  stop: (controlToken: string) => Promise<LiveCheckStatus>;
+}
+
+/** The backend's own routes; the check uses these unless a test passes fakes. */
+export const REAL_CALIBRATION_CHECK_BACKEND: CalibrationCheckBackend = { start: startCalibrationCheck, poll: fetchCalibrationCheck, stop: stopCalibrationCheck };
+
+/** What a calibration tool gives the live check it shows. */
+export interface CalibrationCheckProps {
+  /** The board in view, as the tool's form describes it; null while the form describes none that could exist. */
+  board: BoardSpec | null;
+  /** The run's control token, sent with every call. */
+  controlToken: string;
+  /** Why the check cannot be started at all, in the tool's words; null when it can. */
+  unavailable?: string | null;
+  /** Whether the camera reaches the backend through the LiveKit video room, which the check then joins while it runs. */
+  videoRoom?: boolean;
+  /** The calls the check makes; the real routes unless a test passes fakes. */
+  backend?: CalibrationCheckBackend;
+}
+
+/** What the backend answers a read with when no check runs and none ended without being stopped. */
+const NO_CHECK_RUNNING = "no check is running";
+/** Said before a check of a camera that arrives over the video room is started, so that joining the room is no surprise. */
+export const CHECK_JOINS_ROOM =
+  "This camera reaches the backend through the video room. While the check runs, the backend joins the room to see it, as it does for a take, and leaves when the check ends. A take that starts ends the check.";
+
+/** What a verdict rests on, said after it. */
+const VERDICT_BASIS = "Graded on how far the board appears to move, the camera place and lag that implies, and how well the board's poses fit, each against a solve's own limit.";
+/** Each verdict in the operator's words, as the solve's result page names its grades. */
+const VERDICT_WORDS: Record<string, string> = { excellent: "Excellent", acceptable: "Acceptable", bad: "Needs repeating" };
+
+/** What the check says first: why it cannot judge, what to do now, or that it has seen enough. */
+function checkLead(status: LiveCheckStatus): { words: string; tone: "ready" | "stop" | "go" | "warning" } {
+  const found = status.check ?? null;
+  if (status.available === false) return { words: `Nothing to judge: ${bare(status.unavailable_reason ?? "the backend has no live picture of this camera")}.`, tone: "warning" };
+  // On its way into the video room: the backend says what it is waiting for there.
+  if (typeof status.waiting === "string") return { words: status.waiting, tone: "go" };
+  if (found === null) return { words: "Waiting for the first picture.", tone: "go" };
+  if (!found.judged) return { words: found.cannot_judge ?? "This picture cannot be judged.", tone: "stop" };
+  // Enough seen is good news only of the looking: a verdict that the calibration is off is not shown as one.
+  const done = found.verdict === "bad" ? "warning" : "ready";
+  return { words: found.hints[0] ?? "Keep the board in view.", tone: found.enough ? done : "go" };
+}
+
+/** A figure held under two limits, as a measure with the limits under it: met while it is under the first. */
+function underLimit(name: string, value: number | null, limits: [number, number] | undefined, unit: string, scale = 1): Measure | null {
+  if (value === null || limits === undefined) return null;
+  const [excellent, worst] = limits;
+  // The limits are not states of their own: the figure beside them says on which side of each it stands.
+  const parts = [
+    { words: `Excellent under ${short(excellent * scale, 2)} ${unit}`, met: false },
+    { words: `Needs repeating over ${short(worst * scale, 2)} ${unit}`, met: false },
+  ];
+  return { name, figure: `${short(value * scale, 2)} ${unit}`, share: null, met: value < excellent, parts };
+}
+
+/** The check's figures: what was seen so far against what a verdict takes, and each graded figure against the grade's limits. */
+function checkMeasures(found: LiveCheckRecord): Measure[] {
+  const error = (name: string, value: number | null): Measure | null => (value === null ? null : { name, figure: `${short(value, 2)} px`, share: null });
+  return [
+    found.phase === "fixing" ? counted("Views to fix where the board stands", found.fixing.views, found.fixing.views_needed) : null,
+    error("This picture", found.error_px),
+    error("Over the check", found.rms_px),
+    error("Largest", found.worst_px),
+    found.phase === "checking" ? counted("Views with the head moved", found.views, found.views_needed) : null,
+    found.phase === "checking" ? atLeast("Head turned", found.head_turn_deg, found.head_turn_needed_deg, "°") : null,
+    underLimit("Board appears to move", found.board_wander_m, found.limits?.board_wander_m, "mm", 1000),
+    underLimit("Board pose fits the picture to", found.pose_fit_px, found.limits?.pose_fit_px, "px"),
+    // What the board's wander implies of the files, once the views can tell: shown by how far each is off.
+    underLimit("Camera appears to sit off by", found.camera_offset_m ?? null, found.limits?.camera_offset_m, "mm", 1000),
+    underLimit("Camera lag appears off by", typeof found.camera_lag_off_s === "number" ? Math.abs(found.camera_lag_off_s) : null, found.limits?.camera_lag_off_s, "ms", 1000),
+  ].filter((measure): measure is Measure => measure !== null);
+}
+
+/**
+ * A live check of the installed head-camera calibration, with no solve and nothing recorded: started and stopped
+ * here, and followed a few times a second while it runs, each time only after the last answer came. The board
+ * stands still and the operator moves their head; the picture shows each corner seen and where the head pose
+ * says it should be, and the figures say how far apart the two are.
+ */
+export function CalibrationCheck({ board, controlToken, unavailable = null, videoRoom = false, backend = REAL_CALIBRATION_CHECK_BACKEND }: CalibrationCheckProps) {
+  const [status, setStatus] = useState<LiveCheckStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  // What became of a check the backend ended without this page stopping it, in the backend's words.
+  const [ended, setEnded] = useState<string | null>(null);
+  const checking = status !== null && status.phase === "checking";
+  const { poll, stop } = backend;
+
+  useEffect(() => {
+    if (!checking) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    /** Ask where the check stands and, while it runs, again an interval after the answer. */
+    const read = () => {
+      poll(controlToken, controller.signal).then(
+        (answer) => {
+          if (controller.signal.aborted) return;
+          setFailure(null);
+          setStatus(answer);
+          timer = setTimeout(read, RECORDER_POLL_MS);
+        },
+        (error: unknown) => {
+          if (controller.signal.aborted) return;
+          // The backend no longer has the check: there is nothing left to follow. It says so when it ended the
+          // check itself, for a take that started or for a page that stopped asking; otherwise it was restarted.
+          if (saysTakeLost(error)) {
+            setStatus(null);
+            if (error.status === 404 && error.message !== NO_CHECK_RUNNING) setEnded(error.message);
+            else setFailure("the backend no longer has this check. Start it again");
+            return;
+          }
+          setFailure(errorMessage(error));
+          timer = setTimeout(read, RECORDER_POLL_MS);
+        },
+      );
+    };
+    timer = setTimeout(read, RECORDER_POLL_MS);
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [checking, controlToken, poll]);
+
+  // A check left running when the tool moves on is ended: nothing reads it any more. It wrote nothing.
+  const running = useRef(false);
+  running.current = checking;
+  useEffect(
+    () => () => {
+      if (running.current) void stop(controlToken).catch(() => undefined);
+    },
+    [stop, controlToken],
+  );
+
+  /** Start the check, or stop it: one button, so keyboard focus stays where it was. */
+  const toggle = () => {
+    if (busy) return;
+    if (!checking && (board === null || unavailable !== null)) return;
+    setBusy(true);
+    setFailure(null);
+    setEnded(null);
+    // The answer to a stop is kept too: it says once more what the check read and that it wrote nothing.
+    const asked = checking ? backend.stop(controlToken) : backend.start(controlToken, { board: board as BoardSpec });
+    asked.then(setStatus, (error: unknown) => setFailure(errorMessage(error))).finally(() => setBusy(false));
+  };
+
+  const found = status?.check ?? null;
+  const lead = status === null ? null : checkLead(status);
+  const jpeg = typeof status?.preview?.jpeg === "string" ? status.preview.jpeg : null;
+  const held = !checking && (board === null || unavailable !== null);
+  const verdict = found?.verdict ?? null;
+  return (
+    <div className="calib-recorder calib-check">
+      <p className="settings-note">
+        {status?.note ?? "Checks the installed head camera calibration against the live picture, without solving or recording anything. Fix the board where it cannot move, keep it in view, and move your head."}
+      </p>
+      {/* Said while no check runs: once one does, the backend's own note above says that it is in the room. */}
+      {videoRoom && !checking && <p className="settings-note">{CHECK_JOINS_ROOM}</p>}
+      <div className="settings-actions">
+        {/* Held, never disabled, so the button keeps keyboard focus through the start and the stop. */}
+        <button type="button" className={checking ? "settings-quiet" : "settings-primary"} aria-disabled={held || busy} aria-busy={busy} onClick={() => !held && toggle()}>
+          {checking ? "Stop check" : "Start check"}
+        </button>
+        {held && <span className="settings-note tone-warning">{unavailable ?? "Describe the board as printed first."}</span>}
+        {failure !== null && (
+          <span className="settings-note tone-warning" role="alert">
+            {checking ? "The check is not updating" : "Not started"}: {failure}
+          </span>
+        )}
+        {ended !== null && (
+          <span className="settings-note tone-warning" role="alert">
+            {sentence(ended)}.
+          </span>
+        )}
+      </div>
+      {checking && lead !== null && (
+        <div className="calib-live">
+          <p role="status" className={`calib-lead calib-lead--${lead.tone}`}>
+            {lead.words}
+          </p>
+          <div className="calib-live-columns">
+            <figure className="calib-preview">
+              <div className="calib-picture">
+                {jpeg === null ? <div className="camera-placeholder">No live picture</div> : <img src={jpegDataUrl(jpeg)} alt="Live picture, with the board's corners as seen and as predicted from the head pose" />}
+              </div>
+              {/* A picture that is not judged has nothing drawn on it to explain. */}
+              {jpeg !== null && status?.available !== false && <figcaption>Dots are the corners seen. Rings are where the head pose and the installed calibration say they should be.</figcaption>}
+            </figure>
+            <div className="calib-guide">
+              {found !== null && <Measures title="Error of the prediction" measures={checkMeasures(found)} />}
+              {found !== null && (
+                <p className="calib-verdict">
+                  {/* Why there is none yet is the backend's sentence when it has one: it knows what the views lack. */}
+                  {verdict === null ? (found.no_verdict ?? "No verdict yet: it takes views from a head that has moved.") : `Verdict: ${VERDICT_WORDS[verdict] ?? verdict}. ${VERDICT_BASIS}`}
+                </p>
+              )}
+              {found !== null &&
+                (found.notes ?? []).map((note) => (
+                  <p key={note} className="settings-note">
+                    {note}
+                  </p>
+                ))}
+              {found !== null && found.restarts > 0 && <p className="settings-note tone-warning">The check started over {found.restarts === 1 ? "once" : `${found.restarts} times`}: the headset lost or changed its position.</p>}
+              {status?.corrected === true && <p className="settings-note">This camera's video is corrected in this run, so the corrected camera's matrix is used.</p>}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }

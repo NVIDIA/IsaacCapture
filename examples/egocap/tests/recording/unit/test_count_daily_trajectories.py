@@ -337,6 +337,21 @@ def test_count_trajectories_counts_valid_and_excluded(tmp_path):
     assert result[key]["timestamp"] == "2026-01-01-10-00-00"
 
 
+def test_count_trajectories_reports_the_studio_the_session_states_and_its_folder_only_without_one(tmp_path):
+    episode = {0: {"episode_duration": 5.0, "recorded_at": "2026-01-01; 10-00-00"}}
+    key = "Kitchen/2026-01-01-10-00-00"
+    session = _build_session(tmp_path, "Kitchen", "2026-01-01-10-00-00", "station_01", episode)
+    assert count_trajectories(tmp_path, "2026-01-01")[key]["studio"] == "Kitchen"
+    # A label corrected after recording, in the session's config or on its root group, is the studio counted
+    # under; the session is still keyed by the folder it lies in, which a correction never moves.
+    (session / "config.yaml").write_text("meta:\n  egocap_station_name: station_01\n  studio: Larder\n")
+    assert count_trajectories(tmp_path, "2026-01-01")[key]["studio"] == "Larder"
+    _write_zarr_json(session, {"discarded_episode_indices": [], "studio": "Pantry"})
+    counted = count_trajectories(tmp_path, "2026-01-01")
+    assert list(counted) == [key] and counted[key]["studio"] == "Pantry"
+    assert counted[key]["timestamp"] == "2026-01-01-10-00-00"
+
+
 def test_count_trajectories_track_language_false_skips_descriptions(tmp_path):
     _build_session(
         tmp_path,

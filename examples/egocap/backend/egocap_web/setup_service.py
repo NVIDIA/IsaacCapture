@@ -6,8 +6,9 @@
 
 The flow is station, devices, record, wrap-up. The checklist is judged continuously from the capture session, so
 there is nothing to run. With a station in use it is the recording gate: a take is refused while any item fails;
-an item that only warns never holds one. With no stations set up nothing here gates recording, the same
-configuration-free default the station registry keeps; the checklist is then advisory.
+an item that only warns never holds one. A tracking device holds a take only when the station requires it. With
+no stations set up nothing here gates recording, the same configuration-free default the station registry keeps;
+the checklist is then advisory.
 
 The checklist reads the calibration directory and the recording disk, which can stall on a slow mount, so it is
 judged in a worker thread (:meth:`SetupService.refresh`, run as a background duty and by the route). The gate and
@@ -20,7 +21,7 @@ import asyncio
 import logging
 import shutil
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -41,8 +42,10 @@ from .setup_checks import (
     first_failure,
     first_warning,
     free_bytes_under,
+    tracking_device_kind,
 )
 from .station_service import StationService
+from .stations import Station
 
 logger = logging.getLogger("isaaccapture.egocap.setup_service")
 
@@ -59,8 +62,11 @@ _STALE_SECONDS = 10.0
 CHECKS_PENDING = "the station checks are being evaluated"
 
 
-def capture_facts(monitor: CaptureStatusMonitor, config: CaptureStatusConfig) -> CaptureFacts:
-    """The capture session's current state, as the checklist reads it."""
+def capture_facts(
+    monitor: CaptureStatusMonitor, config: CaptureStatusConfig, livekit_seen: Mapping[str, str] | None = None
+) -> CaptureFacts:
+    """The capture session's current state, as the checklist reads it. ``livekit_seen`` is what operator pages
+    last saw of each LiveKit stream: the backend itself receives none of their video between takes."""
     native = monitor.native
     now = time.monotonic()
     status = native.latest_status
@@ -76,6 +82,7 @@ def capture_facts(monitor: CaptureStatusMonitor, config: CaptureStatusConfig) ->
         )
     started = native.started
     livekit = [s for s in started.streams if isinstance(s, p.LiveKitCameraStream)] if started is not None else []
+    devices = status.devices if status is not None else ()
     return CaptureFacts(
         running=running,
         error=None if running else (monitor.snapshot().error_message or "capture is not running"),
@@ -87,14 +94,40 @@ def capture_facts(monitor: CaptureStatusMonitor, config: CaptureStatusConfig) ->
                 connected=device.status is p.DeviceState.CONNECTED,
                 detail=device.error or device.status.name.lower(),
                 headset=device.type == "headset",
+                kind=tracking_device_kind(device.type, device.path),
+                degraded=device.status is p.DeviceState.DEGRADED,
+                # The session's own reason for the state: a degraded device delivers only under some.
+                reason=device.reason.name,
             )
-            for device in (status.devices if status is not None else ())
-            # A device switched off by configuration is not part of this station.
+            for device in devices
+            # A device switched off by configuration is not part of this station, unless it requires it.
             if device.status is not p.DeviceState.DISABLED
+        ),
+        disabled=tuple(
+            kind
+            for device in devices
+            if device.status is p.DeviceState.DISABLED
+            and (kind := tracking_device_kind(device.type, device.path)) is not None
         ),
         cameras=cameras,
         livekit_cameras=frozenset(stream.name for stream in livekit),
         livekit_blocked=unrecordable_reason(started, config.capture_server_url) if livekit else None,
+        livekit_seen=dict(livekit_seen or {}),
+    )
+
+
+def reported_tracking_devices(monitor: CaptureStatusMonitor) -> frozenset[str] | None:
+    """The tracking devices the capture session reports, by the names a station requires them under; None
+    while no status has arrived. A device switched off in the capture configuration is not reported: it
+    cannot be connected until that configuration changes."""
+    status = monitor.native.latest_status
+    if status is None:
+        return None
+    return frozenset(
+        kind
+        for device in status.devices
+        if device.status is not p.DeviceState.DISABLED
+        and (kind := tracking_device_kind(device.type, device.path)) is not None
     )
 
 
@@ -113,6 +146,20 @@ class Evaluation:
     items: tuple[CheckItem, ...]
     #: Monotonic time its facts were sampled, so slow file checks age it.
     at: float
+    #: The tracking devices the station judged required.
+    required: tuple[str, ...] = ()
+
+    def judged(self, station: Station | None) -> bool:
+        """Whether this is a judgement of ``station`` as it stands now: its cameras and what it requires."""
+        return (self.key, self.required) == _judged_by(station)
+
+
+def _judged_by(station: Station | None) -> tuple[tuple[tuple[str, str | None], ...] | None, tuple[str, ...]]:
+    """What the checklist judges a station by, as a comparable value: its camera per role and the tracking
+    devices it requires. A change to either makes an earlier judgement another station's."""
+    if station is None:
+        return None, ()
+    return tuple(sorted(station.camera_roles.items())), station.required_devices
 
 
 class SetupService:
@@ -147,19 +194,9 @@ class SetupService:
         # Evaluations under way, held here because the event loop keeps only weak references to tasks.
         self._evaluations: set[asyncio.Task[Evaluation]] = set()
 
-    def _roles(self) -> dict[str, str | None] | None:
-        """The camera each role of the station in use is filled by, or None with no station in use."""
-        selected = self._stations.registry.selected
-        return dict(selected.camera_roles) if selected is not None else None
-
-    @staticmethod
-    def _key_of(roles: dict[str, str | None] | None) -> tuple[tuple[str, str | None], ...] | None:
-        """The comparable value an evaluation of these roles is kept under."""
-        return tuple(sorted(roles.items())) if roles is not None else None
-
-    def _key(self) -> tuple[tuple[str, str | None], ...] | None:
-        """What an evaluation for the station in use now would be keyed by."""
-        return self._key_of(self._roles())
+    def _station(self) -> Station | None:
+        """The station in use, or None."""
+        return self._stations.registry.selected
 
     async def refresh(self) -> Evaluation:
         """Judge the checklist now and keep the result for the synchronous readers.
@@ -181,15 +218,17 @@ class SetupService:
         """
         async with self._refreshing:
             latest = self._latest
-            if latest is not None and self._finished > asked and latest.key == self._key():
+            if latest is not None and self._finished > asked and latest.judged(self._station()):
                 return latest
-            roles = self._roles()
+            # Read once: the station in use can change while the files are being read.
+            station = self._station()
+            key, required = _judged_by(station)
             # Stamped when the facts are sampled, not when the files answer: a stalled disk must age the result.
             sampled = self._monotonic()
             try:
                 # The capture facts are plain memory and belong to the event loop; only the files leave it.
                 facts = self._facts()
-                items = await asyncio.to_thread(self._judged, facts, roles)
+                items = await asyncio.to_thread(self._judged, facts, station)
                 self._last_failure = None
             except Exception as exc:  # noqa: BLE001 -- the gate must hold with a reason, never raise
                 facts = CaptureFacts()
@@ -202,25 +241,26 @@ class SetupService:
                 if repr(exc) != self._last_failure:
                     self._last_failure = repr(exc)
                     logger.exception("The station checklist could not be evaluated")
-            self._latest = Evaluation(self._key_of(roles), facts, tuple(items), sampled)
+            self._latest = Evaluation(key, facts, tuple(items), sampled, required)
             self._finished += 1
             return self._latest
 
-    def _judged(self, facts: CaptureFacts, roles: dict[str, str | None] | None) -> list[CheckItem]:
-        """The checklist for these facts; blocking file work, run in a worker thread."""
+    def _judged(self, facts: CaptureFacts, station: Station | None) -> list[CheckItem]:
+        """The checklist of ``station`` for these facts; blocking file work, run in a worker thread."""
         return checklist(
             facts,
-            roles,
+            dict(station.camera_roles) if station is not None else None,
             calibration_dir=self._calibration_dir(),
             output_root=self._output_root,
             free_bytes=self._free_bytes,
             require_calibration=self._require_calibration(),
+            required_devices=station.required_devices if station is not None else (),
         )
 
     def _current(self) -> Evaluation | None:
         """The last evaluation while it still speaks for the station in use, else None."""
         latest = self._latest
-        if latest is None or latest.key != self._key():
+        if latest is None or not latest.judged(self._station()):
             return None
         return latest if self._monotonic() - latest.at <= _STALE_SECONDS else None
 
@@ -230,13 +270,17 @@ class SetupService:
         latest = self._latest
         return latest is not None and latest.facts.headset_connected
 
-    def block_reason(self, ignore: frozenset[str] = frozenset()) -> str | None:
+    def block_reason(
+        self, ignore: frozenset[str] = frozenset(), unused_devices: frozenset[str] = frozenset()
+    ) -> str | None:
         """Why station setup does not allow a take now, or None when it does. Reads memory only: it is asked
         on the event loop, by every viewer's sender and by the uptime sample.
 
         ``ignore`` names checklist items, by id, whose failure does not hold this take: a calibration take is
-        what produces the calibration files, so it cannot wait for them. A station problem, a result that is
-        still pending and every other item hold it as they hold any take.
+        what produces the calibration files, so it cannot wait for them. ``unused_devices`` names tracking
+        devices this take does not record with: a station's requirement of one does not hold it, as a camera
+        calibration is not held for a glove. A station problem, a result that is still pending and every
+        other item hold it as they hold any take.
         """
         blocked = self._stations.block_reason()
         if blocked is not None:
@@ -248,7 +292,8 @@ class SetupService:
         # Held rather than guessed: a take admitted on no result could fill a disk nobody measured.
         if current is None:
             return CHECKS_PENDING
-        return first_failure([item for item in current.items if item.id not in ignore])
+        holding = [item for item in current.items if item.id not in ignore and item.device not in unused_devices]
+        return first_failure(holding)
 
     def status(
         self, *, took_today: bool, saved_count: int, report_saved: bool, headset_address_changed: bool
@@ -281,9 +326,13 @@ class SetupService:
     def _station_step(self, headset_address_changed: bool) -> dict[str, Any]:
         """Station: skipped with no stations set up, done once the station in use can record."""
         registry = self._stations.registry
-        if not registry.stations:
-            return _step("station", "Station", SKIPPED, "no stations set up")
         blocked = self._stations.block_reason()
+        if not registry.stations:
+            # No stations because none were saved is the configuration-free default; no stations because the
+            # saved ones could not be read holds recording, and the step says so.
+            if blocked is None:
+                return _step("station", "Station", SKIPPED, "no stations set up")
+            return _step("station", "Station", ATTENTION, blocked)
         if blocked is not None:
             return _step("station", "Station", TODO if registry.selected is None else ATTENTION, blocked)
         # Advisory: a headset pointed at an address this host no longer has cannot connect.

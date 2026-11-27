@@ -10,7 +10,9 @@ Data layout (post Studio/timestamp routing):
     <data_dir>/<Studio>/<YYYY-MM-DD-HH-MM-SS>/episode_*/zarr.json
 
 Each ``<Studio>/<timestamp>`` folder is one session. Its own ``zarr.json``
-carries ``discarded_episode_indices`` (indices that were discarded). Each
+carries ``discarded_episode_indices`` (indices that were discarded) and the
+``studio`` the session is labelled with, which a correction can change without
+moving the folder (see :mod:`egocap.studio.session_studio`). Each
 episode's ``zarr.json`` carries ``episode_duration`` (seconds) and
 ``task_description`` (the instruction string used for that episode).
 
@@ -27,6 +29,8 @@ import json
 from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
+
+from egocap.studio.session_studio import session_studio
 
 
 def make_session_stats() -> dict:
@@ -266,7 +270,9 @@ def count_trajectories(
                     continue
 
                 stats = sessions[session_key]
-                stats["studio"] = studio_dir.name
+                # The label the session states, which a correction changes; the folder's name is only what a
+                # session that states none is known by. The key above stays the folder: it is where the data is.
+                stats["studio"] = session_studio(session_dir, fallback=studio_dir.name, attributes=session_attrs)
                 stats["timestamp"] = session_dir.name
 
                 duration = float(ep_attrs.get("episode_duration") or 0.0)

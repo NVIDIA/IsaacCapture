@@ -8,7 +8,7 @@
  * plans that are previewed and saved.
  */
 import { vi } from "vitest";
-import type { CalibrationRecorderBackend } from "./CalibrationRecorder";
+import type { CalibrationCheckBackend, CalibrationRecorderBackend } from "./CalibrationRecorder";
 import type {
   BoardSpec,
   CalibrationGuide,
@@ -19,6 +19,8 @@ import type {
   CameraJob,
   CameraSolveRequest,
   KeptCameraTake,
+  LiveCheckRecord,
+  LiveCheckStatus,
   RectificationApplied,
   RectificationCamera,
   RectificationListing,
@@ -441,6 +443,8 @@ export function fakeHeadsetBackend(overview: Partial<CalibrationOverview> = {}, 
   };
   return {
     recorder,
+    /** The live check, which a test starts from Set up. */
+    check: fakeCheckBackend(),
     /** The solve as the next read answers it. */
     get job() {
       return job;
@@ -577,4 +581,67 @@ export function fakeRectificationBackend(initial: RectificationListing = RECTIFI
       return listing;
     }),
   } satisfies RectificationBackend & { listing: RectificationListing };
+}
+
+/** What the live check knows once it has seen enough of a true calibration: every figure inside the grade's limits. */
+export const CHECK_RECORD_FIXTURE: LiveCheckRecord = {
+  phase: "checking",
+  fixing: { views: 0, views_needed: 5 },
+  judged: true,
+  cannot_judge: null,
+  error_px: 0.62,
+  rms_px: 0.71,
+  worst_px: 1.34,
+  views: 24,
+  views_needed: 10,
+  head_turn_deg: 41.5,
+  head_turn_needed_deg: 15,
+  board_wander_m: 0.0012,
+  pose_fit_px: 0.21,
+  camera_offset_m: 0.0008,
+  camera_offset_uncertainty_m: 0.0011,
+  camera_lag_off_s: 0.002,
+  limits: { board_wander_m: [0.005, 0.01], pose_fit_px: [1, 2], camera_offset_m: [0.005, 0.01], camera_lag_off_s: [0.01, 0.02] },
+  enough: true,
+  verdict: "excellent",
+  no_verdict: null,
+  notes: [],
+  restarts: 0,
+  hints: ["Enough has been seen: the verdict is below. Go on moving to keep watching it, or stop the check."],
+};
+
+/** A check that has just been started: nothing looked at yet. */
+export const CHECK_FIXTURE: LiveCheckStatus = {
+  phase: "checking",
+  camera: "head_cam",
+  corrected: false,
+  elapsed_s: 0,
+  available: true,
+  unavailable_reason: null,
+  video_room: false,
+  waiting: null,
+  check: null,
+  preview: null,
+  note: "The check reads the installed head_camera_intrinsics.json and head_camera_extrinsics.json. It records nothing and changes no file.",
+};
+
+/** The same check of a camera that arrives over the video room, as the backend answers while it joins the room. */
+export const CHECK_IN_ROOM_FIXTURE: LiveCheckStatus = {
+  ...CHECK_FIXTURE,
+  video_room: true,
+  waiting: "Joining the video room to see this camera.",
+  note: `${CHECK_FIXTURE.note} While it runs the backend is in the video room to see this camera, as it is during a take, and it leaves when the check ends.`,
+};
+
+/** A live check that answers like the real one: started, then polled with whatever `status` holds, then stopped. */
+export function fakeCheckBackend(first: LiveCheckStatus = CHECK_FIXTURE) {
+  const state = { status: first };
+  const backend = {
+    /** What the next poll answers; a test replaces it to move the check on. */
+    state,
+    start: vi.fn(async (_token: string, _request: { board: BoardSpec }) => state.status),
+    poll: vi.fn(async (_token: string, _signal: AbortSignal) => state.status),
+    stop: vi.fn(async (_token: string): Promise<LiveCheckStatus> => ({ phase: "stopped", note: first.note })),
+  };
+  return backend satisfies CalibrationCheckBackend;
 }

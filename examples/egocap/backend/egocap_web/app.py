@@ -44,6 +44,8 @@ from recording_service import (
 
 from . import readiness_text
 from .auto_align import AutoAligner
+from .calibration_check import LiveCheckService
+from .calibration_check_pictures import VideoRoom
 from .calibration_frames import NewestFrames, WatchedLiveKitSource
 from .calibration_routes import router as calibration_router
 from .calibration_service import CalibrationService, stored_camera_roles, stored_camera_type
@@ -62,6 +64,7 @@ from .livekit_recording import (
     sensor_capture_names,
     unrecordable_reason,
 )
+from .livekit_sightings import LiveKitSightings
 from .operator_settings import OperatorSettingsStore, operator_settings_path
 from .operator_settings import router as operator_settings_router
 from .preview_routes import router as preview_router
@@ -82,7 +85,7 @@ from .session_locks import SessionLocks
 from .settings_routes import EffectiveSettings
 from .settings_routes import router as settings_router
 from .setup_routes import router as setup_router
-from .setup_service import CHECKLIST_SECONDS, SetupService, capture_facts
+from .setup_service import CHECKLIST_SECONDS, SetupService, capture_facts, reported_tracking_devices
 from .station_config import (
     DEFAULT_VIDEO_ENCODER,
     ResolvedStation,
@@ -717,6 +720,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             _recorder_livekit_token,
         ),
         decoded_frames,
+        # A take and the live check never run together: the check leaves the room before the recorder joins.
+        before_join=lambda: app.state.calibration_check.yield_to_take(),
     )
     # Shared by the aligner and the end-of-day correction: whichever holds a session's lock has its labels.
     session_locks = SessionLocks()
@@ -788,6 +793,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         session_adapter(
             offered_cameras=monitor.offered_camera_names,
             change_blocked=lambda: _station_change_blocked(coordinator),
+            # The Station tab says when a station requires a device the capture session here does not report.
+            reported_devices=lambda: reported_tracking_devices(monitor),
             show_label=monitor.set_station_label,
             rotate_batch=lambda: _rotate_batch_for_station(coordinator),
             renamed=station_uptime.rename,
@@ -796,9 +803,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     app.state.station_service = station_service
     monitor.set_station_label(station_service.label())
+    # What operator pages see of the LiveKit cameras: between takes the backend is not in their room.
+    livekit_sightings = LiveKitSightings()
+    app.state.livekit_sightings = livekit_sightings
     # The start-of-day flow: the live station checklist, which gates a take for a station in use.
     setup_service = SetupService(
-        facts=lambda: capture_facts(monitor, config),
+        facts=lambda: capture_facts(monitor, config, livekit_sightings.seen()),
         stations=station_service,
         calibration_dir=calibration_dir,
         output_root=recording_output_root,
@@ -837,6 +847,18 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         decoded_frames=decoded_frames,
     )
     app.state.calibration = calibration
+    # The live check of the installed head-camera calibration: it looks at live pictures and writes nothing.
+    app.state.calibration_check = LiveCheckService(
+        monitor=monitor,
+        calibration_dir=calibration_dir,
+        streams=streams,
+        camera_for=calibration.camera_for,
+        # For a head camera that arrives over LiveKit the check joins the room as the recorder does, while it runs.
+        video_room=VideoRoom(
+            lambda camera: monitor.livekit_stream(camera), _recorder_livekit_token, config.capture_server_url
+        ),
+        take_running=lambda: _station_change_blocked(coordinator) is not None,
+    )
     # The rectification tool saves what the launcher applies at the next start, and shows what this run applies.
     app.state.rectification = RectificationService(
         host=calibration, streams=streams, output_root=recording_output_root
@@ -905,6 +927,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         for duty in duties:
             duty.cancel()
         await asyncio.gather(*duties, return_exceptions=True)
+        # A live check may be in the video room; it leaves before the application goes. Whatever its leave
+        # does, the steps of the shutdown after it still run.
+        try:
+            await app.state.calibration_check.aclose()
+        except Exception:  # noqa: BLE001 -- the check's leave must not cut the shutdown short
+            logger.exception("The live calibration check could not be closed")
         # A camera solve runs in a worker thread, which would hold the process until it had finished.
         await calibration.aclose()
         try:

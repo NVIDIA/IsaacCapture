@@ -6,11 +6,11 @@
 import type { ComponentType, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { DEVICES_REFRESH_MS, DevicesTab, type DevicesTabProps } from "./DevicesTab";
+import { ADVISORY_NOTE, DEVICES_REFRESH_MS, DevicesTab, type DevicesTabProps } from "./DevicesTab";
 import { SettingsHttpError } from "./settingsApi";
 import { OPERATOR_SETTINGS_FIXTURE, TOOLS_FIXTURE } from "./settingsTestDoubles";
 import type { SetupStatus } from "./setupApi";
-import { SETUP_ADVISED, SETUP_HELD, SETUP_READY, SETUP_UNCALIBRATED } from "./setupTestDoubles";
+import { SETUP_ADVISED, SETUP_DEVICE_REQUIRED, SETUP_HELD, SETUP_READY, SETUP_UNCALIBRATED } from "./setupTestDoubles";
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => {
@@ -71,6 +71,21 @@ describe("the verdict", () => {
   });
 });
 
+describe("a tracking device the station requires", () => {
+  it("fails in the list with why it holds here, beside one that only warns, and is what the verdict names", async () => {
+    await renderTab(SETUP_DEVICE_REQUIRED);
+    expect(screen.getByRole("status").textContent).toBe("Recording is held: Left glove: disconnected; this station requires it.");
+    expect(rowsOf("Tracking")).toEqual([
+      "✓Pico headset passed",
+      "!Left controllerDisconnectedAdvisory: does not hold recording.",
+      "✗Left glove failedDisconnected; this station requires it",
+      "✗Right glove failedNot reported by the capture session; this station requires it",
+    ]);
+    const rows = within(screen.getByRole("region", { name: "Tracking" })).getAllByRole("listitem");
+    expect(rows.map((row) => row.className)).toEqual(["check-row check-row--pass", "check-row check-row--warn", "check-row check-row--fail", "check-row check-row--fail"]);
+  });
+});
+
 describe("a check whose outcome this page does not know", () => {
   it("is shown as unrecognised with its reason, never as passed or not needed", async () => {
     const [first, ...rest] = SETUP_READY.checks.filter((check) => check.group === "system");
@@ -84,12 +99,24 @@ describe("a check whose outcome this page does not know", () => {
 });
 
 describe("a check that only warns", () => {
-  it("has its own mark, colour class and spoken outcome, and its reason", async () => {
+  it("has its own mark and colour class, its reason, and says in view that it does not hold recording", async () => {
     await renderTab(SETUP_ADVISED);
-    expect(rowsOf("System")).toEqual(["!Camera calibration advisoryMissing head_intrinsics.json, head_extrinsics.json", "✓Free disk space passed211.3 GB free"]);
+    expect(rowsOf("System")).toEqual(["!Camera calibrationMissing head_intrinsics.json, head_extrinsics.jsonAdvisory: does not hold recording.", "✓Free disk space passed211.3 GB free"]);
     const advised = within(screen.getByRole("region", { name: "System" })).getAllByRole("listitem")[0];
     expect(advised.className).toBe("check-row check-row--warn");
-    expect(advised.querySelector(".visually-hidden")?.textContent).toBe(" advisory");
+    // Said once, in view: an advisory row has no hidden word that would be read out beside it.
+    expect(within(advised).getByText(ADVISORY_NOTE)).toBeTruthy();
+    expect(advised.querySelector(".visually-hidden")).toBeNull();
+    // No other outcome carries the note.
+    expect(screen.getAllByText(ADVISORY_NOTE)).toHaveLength(1);
+  });
+
+  it("says the same of a LiveKit camera whose frames no page reports, whose finding names the recorder as what checks next", async () => {
+    const unseen = "not checked here: keep this page in view with the control token entered; the recorder checks this camera itself when a take starts";
+    const checks = SETUP_READY.checks.map((check) => (check.id === "camera:ego" ? { ...check, status: "warn" as const, detail: unseen } : check));
+    await renderTab({ ...SETUP_READY, checks });
+    expect(rowsOf("Cameras")[0]).toBe(`!Ego (head): cam_head${unseen.charAt(0).toUpperCase()}${unseen.slice(1)}Advisory: does not hold recording.`);
+    expect(screen.getByRole("status").textContent).toBe("Station setup allows recording.");
   });
 
   it("leaves the verdict saying recording is allowed", async () => {

@@ -4,7 +4,7 @@
 
 /** The end-of-day calls: what each sends, the backend's own reason on a refusal, and a malformed body. */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { correctSession, fetchDayReport, parseReply, saveDayReport, tallyRows } from "./dayReportApi";
+import { CorrectionRefused, correctSession, correctStudio, fetchDayReport, parseReply, saveDayReport, tallyRows } from "./dayReportApi";
 import { DAY_REPORT_FIXTURE } from "./dayReportTestDoubles";
 import { SettingsHttpError, SettingsParseError } from "./settingsApi";
 
@@ -41,9 +41,44 @@ describe("the day report", () => {
     expect(fn).toHaveBeenCalledWith("/api/day-report/correct", { signal: expect.any(AbortSignal), method: "POST", headers: JSON_AUTH, body: JSON.stringify(correction) });
   });
 
+  it("sends a studio correction as the session and the studio alone, and answers with the label as stored", async () => {
+    const reply = { session: "session_a", studio: "Living_room", updated: ["episode_0", "episode_1"], config_updated: true };
+    const fn = stubFetch(200, reply);
+    const correction = { session: "session_a", studio: "Living room" };
+    await expect(correctStudio("tok", correction)).resolves.toEqual(reply);
+    expect(fn).toHaveBeenCalledWith("/api/day-report/studio", { signal: expect.any(AbortSignal), method: "POST", headers: JSON_AUTH, body: JSON.stringify(correction) });
+  });
+
+  it("surfaces the backend's reason for a refused studio correction, and rejects a reply of the wrong shape", async () => {
+    const waiting = "an interrupted take of this session must be recovered or discarded first: where it is filed depends on the labels it was recorded under";
+    stubFetch(400, { detail: waiting });
+    await expect(correctStudio("tok", { session: "s", studio: "Pantry" })).rejects.toThrow(new CorrectionRefused(waiting, []));
+    for (const body of [{ updated: [] }, { studio: "Pantry", updated: "episode_0" }, {}]) {
+      stubFetch(200, body);
+      await expect(correctStudio("tok", { session: "s", studio: "Pantry" })).rejects.toThrow(SettingsParseError);
+    }
+  });
+
+  it("carries the labels a failed studio correction left changed, and none for any other refusal", async () => {
+    const stuck = "the labels could not all be written, and episode_0 could not be put back: it says Pantry now, and the rest what they said before";
+    stubFetch(400, { detail: stuck, left_changed: ["episode_0"] });
+    const failed = await correctStudio("tok", { session: "s", studio: "Pantry" }).catch((error: unknown) => error);
+    expect(failed).toBeInstanceOf(CorrectionRefused);
+    expect([(failed as CorrectionRefused).message, (failed as CorrectionRefused).leftChanged]).toEqual([stuck, ["episode_0"]]);
+    // A refusal that changed nothing says so by carrying none; a field of the wrong shape is none too.
+    for (const body of [{ detail: "x" }, { detail: "x", left_changed: "episode_0" }, { detail: "x", left_changed: [7] }]) {
+      stubFetch(400, body);
+      const refused = await correctStudio("tok", { session: "s", studio: "Pantry" }).catch((error: unknown) => error);
+      expect((refused as CorrectionRefused).leftChanged).toEqual([]);
+    }
+    stubFetch(400, { detail: "x" });
+    const task = await correctSession("tok", { session: "s", episodes: "0", task: "x" }).catch((error: unknown) => error);
+    expect((task as CorrectionRefused).leftChanged).toEqual([]);
+  });
+
   it("surfaces the backend's reason, or the status when it gave none", async () => {
     stubFetch(400, { detail: "the session is outside the recording output" });
-    await expect(correctSession("tok", { session: "../x", episodes: "0", task: "x" })).rejects.toThrow(new SettingsHttpError("the session is outside the recording output"));
+    await expect(correctSession("tok", { session: "../x", episodes: "0", task: "x" })).rejects.toThrow(new CorrectionRefused("the session is outside the recording output", []));
     stubFetch(403, { detail: "control token rejected" });
     await expect(fetchDayReport("wrong")).rejects.toThrow(new SettingsHttpError("control token rejected"));
     vi.stubGlobal("fetch", vi.fn(async () => new Response("gateway down", { status: 502 })));

@@ -23,9 +23,16 @@
  * refuses to end the take does it let the operator leave regardless: the take is the recorder's like any
  * other, and the recording panel can end it too.
  */
-import { useCallback, useEffect, useId, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useReducer, useRef, useState, type ReactNode } from "react";
 import { InstallRefusal, fetchCalibrationOverview, fetchCameraJob, fetchPickedFrame, installCameraCalibration, missingCredentials, reasonSentence, startCameraSolve, whenCalibrated } from "./calibrationApi";
-import { CalibrationRecorder, REAL_CALIBRATION_RECORDER_BACKEND, type CalibrationRecorderBackend } from "./CalibrationRecorder";
+import {
+  CalibrationCheck,
+  CalibrationRecorder,
+  REAL_CALIBRATION_CHECK_BACKEND,
+  REAL_CALIBRATION_RECORDER_BACKEND,
+  type CalibrationCheckBackend,
+  type CalibrationRecorderBackend,
+} from "./CalibrationRecorder";
 import {
   LENS_MODEL_NAMES,
   knownLensModel,
@@ -55,6 +62,8 @@ export interface HeadsetCalibrationBackend {
   loadOverview: (controlToken: string, signal: AbortSignal) => Promise<CalibrationOverview>;
   /** The recorder's calls; the dialog itself uses them to end a take it is closed over. */
   recorder: CalibrationRecorderBackend;
+  /** The live check's calls; the real routes when a caller's backend names none. */
+  check?: CalibrationCheckBackend;
   /** Starts solving a take in the background and answers with the job. */
   solve: (controlToken: string, request: CameraSolveRequest) => Promise<CameraJob>;
   /** Reads where the solve stands, and its result once done. */
@@ -70,6 +79,7 @@ export interface HeadsetCalibrationBackend {
 export const REAL_HEADSET_CALIBRATION_BACKEND: HeadsetCalibrationBackend = {
   loadOverview: fetchCalibrationOverview,
   recorder: REAL_CALIBRATION_RECORDER_BACKEND,
+  check: REAL_CALIBRATION_CHECK_BACKEND,
   solve: startCameraSolve,
   loadJob: fetchCameraJob,
   loadPick: fetchPickedFrame,
@@ -202,6 +212,14 @@ function headIntrinsicsInstalled(overview: CalibrationOverview): boolean {
   return head !== undefined && usable(overview.files.find((file) => file.name === head.intrinsics_file));
 }
 
+/** Why the head camera's installed calibration cannot be checked live, in a sentence; null when it can. The
+ * check holds live pictures against both of the head camera's files, so both must be installed and readable. */
+function checkUnavailable(overview: CalibrationOverview): string | null {
+  const installed = (name: string) => usable(overview.files.find((file) => file.name === name));
+  if (overview.cameras.find((camera) => camera.role === "ego")?.camera == null) return "No camera is assigned to the head camera role.";
+  return headIntrinsicsInstalled(overview) && installed("head_camera_extrinsics.json") ? null : "Install the head camera's intrinsics and its position on the headset first.";
+}
+
 /** Whether the overview shows a take being recorded right now. */
 function recordingNow(overview: CalibrationOverview): boolean {
   return overview.recording !== null && (overview.recording.phase === "recording" || overview.recording.phase === "stopping");
@@ -312,15 +330,18 @@ const KIND_NAMES: Record<string, string> = {
   wrist: "Controller–glove offset",
 };
 
-/** Who last installed each kind of calibration, and when, one sentence a kind. The ledger keeps one operator and
- * one time per kind, so nothing here says which of a kind's files that install wrote. */
+/** Who last installed each kind of calibration, and when, one line a kind. The ledger keeps one operator and one
+ * time per kind, so nothing here says which of a kind's files that install wrote; it does say which of them an
+ * install found already installed, since such an install changed nothing and must not read as a calibration. */
 function lastInstalls(ledger: CalibrationOverview["ledger"]): string[] {
   return Object.entries(ledger ?? {}).flatMap(([kind, entry]) => {
     const stamp = typeof entry.at === "string" ? entry.at : entry.date;
     const facts = [typeof entry.operator === "string" && entry.operator !== "" ? `by ${entry.operator}` : null, typeof stamp === "string" ? `on ${whenCalibrated(stamp)}` : null].filter((fact) => fact !== null);
     // An entry that names neither says nothing worth a line.
     if (facts.length === 0) return [];
-    return [`${Object.hasOwn(KIND_NAMES, kind) ? KIND_NAMES[kind] : sentence(kind.replace(/_/g, " "))}: last installed ${facts.join(" ")}.`];
+    const unchanged = Array.isArray(entry.unchanged) ? entry.unchanged.filter((name) => typeof name === "string") : [];
+    const left = unchanged.length === 0 ? "" : ` ${unchanged.join(" and ")} ${unchanged.length === 1 ? "was already installed, and installing it" : "were already installed, and installing them"} again changed nothing.`;
+    return [`${Object.hasOwn(KIND_NAMES, kind) ? KIND_NAMES[kind] : sentence(kind.replace(/_/g, " "))}: last installed ${facts.join(" ")}.${left}`];
   });
 }
 
@@ -363,6 +384,7 @@ function SetupStep({
   onContinue,
   solveLast,
   onSolveLast,
+  check,
 }: {
   overview: CalibrationOverview;
   form: SetupForm;
@@ -373,6 +395,8 @@ function SetupStep({
   /** The action that solves a take without recording again, as its label and which take it is of; null when there is no such take. */
   solveLast: { label: string; about: string } | null;
   onSolveLast: () => void;
+  /** The live check of the installed head-camera calibration, shown in a card of its own. */
+  check: ReactNode;
 }) {
   const id = useId();
   const assigned = overview.cameras.filter((camera) => camera.camera !== null);
@@ -386,6 +410,9 @@ function SetupStep({
   // No lens is solved with the position alone, so there is no model to choose for it.
   const lensSolved = mode !== "extrinsic";
   const model = form.model ?? defaultModel;
+  // Said before the take is recorded: the camera sends another size of picture than its lens file was solved at,
+  // which most often means it was started in another picture mode. The backend says what that means for this take.
+  const pictureNote = chosen?.picture_notes?.[lensSolved ? "lens" : "position"] ?? null;
   const dictionaries = DICTIONARIES.includes(form.dictionary) ? DICTIONARIES : [form.dictionary, ...DICTIONARIES];
   /** One board field, typed in the board's own units. */
   const boardField = (key: "squaresX" | "squaresY" | "squareMm" | "markerMm", label: string, step: string) => (
@@ -478,6 +505,7 @@ function SetupStep({
             {rectifiedWords(form.role, chosen?.rectification_waits === true)}
           </p>
         )}
+        {assigned.length > 0 && typeof pictureNote === "string" && pictureNote !== "" && <p className="settings-note tone-warning">Picture size changed: {pictureNote}.</p>}
       </Card>
       <Card title="Board" lead="The ChArUco board as printed. Measure a square and a marker on the print itself: a scaled print changes both.">
         <div className="settings-fields">
@@ -513,6 +541,9 @@ function SetupStep({
             {line}
           </p>
         ))}
+      </Card>
+      <Card title="Check the installed calibration" lead="Whether the head camera's installed lens and position still predict where a still board appears as you move your head. Nothing is solved, recorded or changed.">
+        {check}
       </Card>
       <div className="settings-actions">
         {/* Held, never disabled: the overview is read again under the operator, and a problem it turns up must not
@@ -1189,7 +1220,28 @@ export function HeadsetCalibrationDialog({ onClose, controlToken, operatorName, 
             : finished !== null
               ? { label: "Solve the last take again", take: finished.take ?? null, about: lastSolveOf(finished) }
               : null;
-      return <SetupStep overview={overview.value} form={form} onForm={setForm} problem={problem} onContinue={toRecord} solveLast={solveLast} onSolveLast={() => solveLast !== null && startSolve(solveLast.take)} />;
+      // The check looks at the board the form describes, whichever camera the form is set to calibrate next.
+      const headCheck = (
+        <CalibrationCheck
+          board={checked !== null && "board" in checked ? checked.board : null}
+          controlToken={controlToken}
+          unavailable={checkUnavailable(overview.value)}
+          videoRoom={overview.value.cameras.find((camera) => camera.role === "ego")?.video_room === true}
+          backend={backend.check ?? REAL_CALIBRATION_CHECK_BACKEND}
+        />
+      );
+      return (
+        <SetupStep
+          overview={overview.value}
+          form={form}
+          onForm={setForm}
+          problem={problem}
+          onContinue={toRecord}
+          solveLast={solveLast}
+          onSolveLast={() => solveLast !== null && startSolve(solveLast.take)}
+          check={headCheck}
+        />
+      );
     }
     if (step === "record") {
       return (

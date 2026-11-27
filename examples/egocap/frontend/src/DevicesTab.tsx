@@ -40,9 +40,14 @@ const GROUPS: ReadonlyArray<[CheckGroup, string]> = [
   ["system", "System"],
 ];
 
+/** What an advisory row says in so many words: its finding describes something wrong, and must not be read as
+ * what holds recording. */
+export const ADVISORY_NOTE = "Advisory: does not hold recording.";
+
 /** One device or check: its outcome, its name, and why when it did not simply pass. */
 function CheckRow({ item }: { item: CheckItem }) {
   const outcome = OUTCOMES[item.status];
+  const advisory = item.status === "warn";
   return (
     <li className={`check-row check-row--${item.status}`}>
       <span className="check-mark" aria-hidden="true">
@@ -50,9 +55,11 @@ function CheckRow({ item }: { item: CheckItem }) {
       </span>
       <span className="check-label">
         {item.label}
-        <span className="visually-hidden"> {outcome.word}</span>
+        {/* An advisory row says so in view, below; said here as well it would be read out twice. */}
+        {!advisory && <span className="visually-hidden"> {outcome.word}</span>}
       </span>
       {item.detail !== null && <span className="check-detail">{sentence(item.detail)}</span>}
+      {advisory && <span className="check-detail check-advisory">{ADVISORY_NOTE}</span>}
     </li>
   );
 }

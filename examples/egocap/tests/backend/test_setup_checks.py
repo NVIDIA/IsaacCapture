@@ -23,11 +23,12 @@ from egocap_web.setup_checks import (
     first_failure,
     first_warning,
     free_bytes_under,
+    tracking_device_kind,
 )
 
-HEADSET = DeviceFact("Headset", True, headset=True)
-LEFT = DeviceFact("Left controller", True)
-RIGHT = DeviceFact("Right controller", True)
+HEADSET = DeviceFact("Headset", True, headset=True, kind="headset")
+LEFT = DeviceFact("Left controller", True, kind="controller_left")
+RIGHT = DeviceFact("Right controller", True, kind="controller_right")
 ROLES = {"ego": "cam_head", "wrist_left": "cam_left", "wrist_right": None}
 CALIBRATED = (
     "head_camera_intrinsics.json",
@@ -47,7 +48,9 @@ def _facts(**overrides) -> CaptureFacts:
     return CaptureFacts(**{**base, **overrides})
 
 
-def _items(tmp_path, facts=None, roles=ROLES, free=50 * 1024**3, require_calibration=False) -> list[CheckItem]:
+def _items(
+    tmp_path, facts=None, roles=ROLES, free=50 * 1024**3, require_calibration=False, required_devices=()
+) -> list[CheckItem]:
     def free_bytes(path):
         if isinstance(free, OSError):
             raise free
@@ -60,6 +63,7 @@ def _items(tmp_path, facts=None, roles=ROLES, free=50 * 1024**3, require_calibra
         output_root=tmp_path / "recordings",
         free_bytes=free_bytes,
         require_calibration=require_calibration,
+        required_devices=required_devices,
     )
 
 
@@ -116,6 +120,181 @@ def test_a_device_that_is_not_connected_warns_with_its_own_reason_and_holds_noth
     assert first_warning(items) == "Left controller: degraded"
 
 
+def test_a_device_the_station_requires_fails_when_it_is_not_connected_and_the_others_still_warn(tmp_path):
+    devices = (
+        DeviceFact("Headset", False, "initializing", headset=True, kind="headset"),
+        DeviceFact("Left controller", False, kind="controller_left"),
+        DeviceFact("Left hand", False, "unavailable", kind="glove_left"),
+        DeviceFact("Right hand", True, kind="glove_right"),
+    )
+    items = _items(
+        tmp_path, _facts(devices=devices, mock=True), required_devices=("headset", "glove_left", "glove_right")
+    )
+    assert _by_id(items) | {"calibration": None, "disk": None} == {
+        "device:0": (FAIL, "initializing; this station requires it"),
+        # Not required here: the same state as at a station that says nothing.
+        "device:1": (WARN, "not connected"),
+        "device:2": (FAIL, "unavailable; this station requires it"),
+        # Required and connected: a plain pass.
+        "device:3": (PASS, None),
+        "camera:ego": (PASS, None),
+        "camera:wrist_left": (PASS, None),
+        "camera:wrist_right": (SKIP, "not used by this station"),
+        "calibration": None,
+        "disk": None,
+    }
+    assert first_failure(items) == "Headset: initializing; this station requires it"
+    assert first_warning(items) == "Left controller: not connected"
+
+
+def test_a_device_the_station_requires_is_named_as_the_station_tab_names_it_and_no_other_device_is(tmp_path):
+    # The capture session describes its devices in its own words; a glove is a "hand" to it.
+    devices = (
+        DeviceFact("Pico headset", True, headset=True, kind="headset"),
+        DeviceFact("Left hand", False, "unavailable", kind="glove_left"),
+        DeviceFact("Right hand", False, "unavailable", kind="glove_right"),
+        DeviceFact("Waist tracker", False, "degraded"),
+    )
+    said = _items(tmp_path, _facts(devices=devices, mock=True))
+    # A station that requires nothing shows every device exactly as the session describes it, as it always did.
+    assert [(item.label, item.status) for item in said if item.group == "tracking"] == [
+        ("Pico headset", PASS),
+        ("Left hand", WARN),
+        ("Right hand", WARN),
+        ("Waist tracker", WARN),
+    ]
+    items = _items(tmp_path, _facts(devices=devices, mock=True), required_devices=("glove_left",))
+    # Only the row of a device the station requires takes the station's word, so the box that was ticked and
+    # the row that fails name one thing.
+    assert [(item.label, item.status) for item in items if item.group == "tracking"] == [
+        ("Pico headset", PASS),
+        ("Left glove", FAIL),
+        ("Right hand", WARN),
+        ("Waist tracker", WARN),
+    ]
+    assert first_failure(items) == "Left glove: unavailable; this station requires it"
+
+
+def test_a_required_device_that_is_degraded_meets_its_requirement_only_while_it_still_delivers(tmp_path):
+    def glove(detail: str, reason: str | None) -> DeviceFact:
+        return DeviceFact("Left hand", False, detail, kind="glove_left", degraded=True, reason=reason)
+
+    def tracking(device: DeviceFact) -> tuple[list[tuple[str, str, str | None]], str | None]:
+        items = _items(tmp_path, _facts(devices=(HEADSET, device), mock=True), required_devices=("glove_left",))
+        return [(item.label, item.status, item.detail) for item in items if item.group == "tracking"], (
+            first_failure(items)
+        )
+
+    # A glove streaming with a calibration file it rejected is there and delivering: its own warning stays,
+    # with the device's reason, and it is not said to hold anything.
+    assert tracking(glove("glove calibration failed", "CALIBRATION_FAILED")) == (
+        [("Headset", PASS, None), ("Left glove", WARN, "glove calibration failed")],
+        None,
+    )
+    # Degraded for any other reason, the session says it has nothing to send: Record is held.
+    for detail, reason in [
+        ("glove present but has no current usable skeleton data", "NO_CURRENT_DATA"),
+        ("device error", "DEVICE_ERROR"),
+        # A reason nobody has read for what it means for the data, and a fact that carries none.
+        ("degraded", "SOMETHING_NEWER"),
+        ("degraded", None),
+    ]:
+        rows, held = tracking(glove(detail, reason))
+        assert rows[1] == ("Left glove", FAIL, f"{detail}; this station requires it")
+        assert held == f"Left glove: {detail}; this station requires it"
+    # A station that does not require the glove only warns of it, in every one of those states.
+    unrequired = _items(tmp_path, _facts(devices=(HEADSET, glove("device error", "DEVICE_ERROR")), mock=True))
+    assert first_failure(unrequired) is None
+    assert ("Left hand", WARN, "device error") in [(item.label, item.status, item.detail) for item in unrequired]
+    # Any other state than connected is not there to record with: each holds the take.
+    for state in ("unavailable", "unknown", "initializing", "disconnected", "failed"):
+        gone = (HEADSET, DeviceFact("Left hand", False, state, kind="glove_left"))
+        held = _items(tmp_path, _facts(devices=gone, mock=True), required_devices=("glove_left",))
+        assert first_failure(held) == f"Left glove: {state}; this station requires it"
+
+
+def test_a_required_device_switched_off_in_the_capture_configuration_holds_a_take_in_its_own_sentence(tmp_path):
+    facts = _facts(devices=(HEADSET, LEFT), disabled=("glove_right", "controller_right"), mock=True)
+    # A device that is switched off is no part of a station that does not require it: no row, as before.
+    assert [item.id for item in _items(tmp_path, facts) if item.group == "tracking"] == ["device:0", "device:1"]
+    items = _items(tmp_path, facts, required_devices=("glove_right", "glove_left"))
+    tracking = [(item.id, item.label, item.status, item.detail) for item in items if item.group == "tracking"]
+    assert tracking == [
+        ("device:0", "Headset", PASS, None),
+        ("device:1", "Left controller", PASS, None),
+        (
+            "device:required:glove_left",
+            "Left glove",
+            FAIL,
+            "not reported by the capture session; this station requires it",
+        ),
+        (
+            "device:required:glove_right",
+            "Right glove",
+            FAIL,
+            "switched off in the capture configuration; this station requires it",
+        ),
+    ]
+
+
+def test_a_requirement_this_software_does_not_know_can_never_be_met_and_is_shown_as_a_failing_row(tmp_path):
+    # Read from a stations file a newer build or a hand wrote: kept, never dropped, and never met here.
+    required = ("headset", "tracker_waist", "Headset")
+    items = _items(tmp_path, _facts(devices=(HEADSET,), mock=True), required_devices=required)
+    unknown = "not a tracking device this software knows; this station requires it"
+    assert [(item.id, item.label, item.status, item.detail) for item in items if item.group == "tracking"] == [
+        ("device:0", "Headset", PASS, None),
+        ("device:required:tracker_waist", "tracker_waist", FAIL, unknown),
+        ("device:required:Headset", "Headset", FAIL, unknown),
+    ]
+    assert first_failure(items) == f"tracker_waist: {unknown}"
+
+
+def test_a_required_device_the_session_does_not_report_fails_under_the_name_the_operator_knows(tmp_path):
+    # A glove whose software never started has no entry in the session's report at all.
+    items = _items(
+        tmp_path,
+        _facts(devices=(HEADSET, LEFT), mock=True),
+        required_devices=("glove_right", "controller_left", "controller_right", "glove_left"),
+    )
+    tracking = [(item.id, item.label, item.status, item.detail) for item in items if item.group == "tracking"]
+    unreported = "not reported by the capture session; this station requires it"
+    assert tracking == [
+        ("device:0", "Headset", PASS, None),
+        ("device:1", "Left controller", PASS, None),
+        # In the order the devices are listed to the operator, whatever order the station named them in.
+        ("device:required:controller_right", "Right controller", FAIL, unreported),
+        ("device:required:glove_left", "Left glove", FAIL, unreported),
+        ("device:required:glove_right", "Right glove", FAIL, unreported),
+    ]
+    assert first_failure(items) == f"Right controller: {unreported}"
+    # With no device reported at all there is no tracking data to be late, only the device to be missing.
+    alone = _items(tmp_path, _facts(devices=(), tracking_fresh=False, mock=True), required_devices=("headset",))
+    assert [(item.id, item.status) for item in alone if item.group == "tracking"] == [
+        ("device:required:headset", FAIL)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("device_type", "path", "kind"),
+    [
+        ("headset", "/headset", "headset"),
+        ("headset", "/head/headset", "headset"),
+        ("controller", "/controller/left", "controller_left"),
+        ("controller", "/controller/right", "controller_right"),
+        # Every provider of hand tracking reports at the hand's path, under its own type and description.
+        ("hand_tracker", "/hand/left", "glove_left"),
+        ("hand", "/hand/right", "glove_right"),
+        ("hand_tracker", "/hand/both", None),
+        ("gamepad", "/gamepad", None),
+        ("se3_tracker", "/tracker/left", None),
+        ("controller", "", None),
+    ],
+)
+def test_a_reported_device_is_recognised_by_its_path_whatever_its_provider_calls_it(device_type, path, kind):
+    assert tracking_device_kind(device_type, path) == kind
+
+
 def test_only_devices_the_session_reports_are_judged(tmp_path):
     # No glove is reported, so there is no glove item to fail, whatever the deployment asked for.
     items = _by_id(_items(tmp_path, _facts(devices=(HEADSET,), mock=True)))
@@ -153,21 +332,63 @@ def test_a_camera_that_delivers_frames_in_another_state_than_connected_only_warn
     assert _by_id(_items(tmp_path, _facts(cameras=cameras)))["camera:wrist_left"] == (WARN, "not connected")
 
 
-def test_a_livekit_camera_passes_when_offered_and_fails_with_why_it_cannot_be_recorded(tmp_path):
-    offered = _facts(cameras={}, livekit_cameras=frozenset({"cam_head", "cam_left"}))
-    assert _by_id(_items(tmp_path, offered))["camera:ego"] == (PASS, None)
+def test_a_livekit_camera_passes_only_while_a_page_sees_its_frames_arriving(tmp_path):
+    offered = frozenset({"cam_head", "cam_left"})
+
+    def camera(role: str, seen: dict[str, str] | None) -> tuple[str, str | None]:
+        facts = _facts(cameras={}, livekit_cameras=offered, livekit_seen=seen)
+        return _by_id(_items(tmp_path, facts))[f"camera:{role}"]
+
+    # Offered and recordable is not received: with nothing seen of it the camera warns, and never fails.
+    unseen = (
+        "not checked here: keep this page in view with the control token entered; "
+        "the recorder checks this camera itself when a take starts"
+    )
+    assert camera("ego", None) == camera("ego", {}) == (WARN, unseen)
+    seen = {"cam_head": "receiving", "cam_left": "silent"}
+    assert camera("ego", seen) == (PASS, "frames are arriving in the preview")
+    assert camera("wrist_left", seen) == (
+        WARN,
+        "no frames in the preview: check the camera and its sender; "
+        "the recorder checks this camera itself when a take starts",
+    )
+    assert camera("ego", {"cam_head": "no_track"}) == (
+        WARN,
+        "its sender is not publishing it: start the camera sender; "
+        "the recorder checks this camera itself when a take starts",
+    )
+    assert camera("ego", {"cam_head": "not_connected"}) == (
+        WARN,
+        "the preview cannot join the video room; the recorder checks this camera itself when a take starts",
+    )
+    # What a page sees of another camera says nothing of this one.
+    assert camera("ego", {"cam_left": "receiving"}) == (WARN, unseen)
+    # A page's word never holds a take: the recorder joins the room itself and refuses the take then.
+    silent = _items(
+        tmp_path, _facts(cameras={}, livekit_cameras=offered, livekit_seen={"cam_left": "silent"}, mock=True)
+    )
+    assert first_failure(silent) is None and first_warning(silent).startswith(
+        "Ego (head): cam_head: not checked here"
+    )
+
+
+def test_a_livekit_camera_that_cannot_be_recorded_fails_whatever_a_page_sees_of_it(tmp_path):
     blocked = _facts(
-        cameras=None, livekit_cameras=frozenset({"cam_head", "cam_left"}), livekit_blocked="no capture time"
+        cameras=None,
+        livekit_cameras=frozenset({"cam_head", "cam_left"}),
+        livekit_blocked="no capture time",
+        livekit_seen={"cam_head": "receiving"},
     )
     assert _by_id(_items(tmp_path, blocked))["camera:ego"] == (FAIL, "no capture time")
 
 
 def test_without_a_station_every_offered_camera_is_checked_by_name(tmp_path):
-    items = _items(tmp_path, _facts(livekit_cameras=frozenset({"lk_cam"})), roles=None)
-    assert [item.id for item in items if item.group == "cameras"] == [
-        "camera:cam_head",
-        "camera:cam_left",
-        "camera:lk_cam",
+    seen = {"lk_cam": "receiving"}
+    items = _items(tmp_path, _facts(livekit_cameras=frozenset({"lk_cam"}), livekit_seen=seen), roles=None)
+    assert [(item.id, item.status) for item in items if item.group == "cameras"] == [
+        ("camera:cam_head", PASS),
+        ("camera:cam_left", PASS),
+        ("camera:lk_cam", PASS),
     ]
     assert _by_id(items)["calibration"] == (SKIP, "no station in use")
 
@@ -188,6 +409,36 @@ def test_calibration_needs_the_files_of_the_roles_in_use(tmp_path):
     assert _by_id(_items(tmp_path, roles={"ego": "cam_head", "wrist_left": None, "wrist_right": None}))[
         "calibration"
     ] == (PASS, None)
+
+
+def test_a_calibration_file_of_a_newer_layout_than_this_software_reads_is_said_at_the_start_of_the_day(tmp_path):
+    def calibration(**kwargs):
+        return _by_id(_items(tmp_path, **kwargs))["calibration"]
+
+    def newer(name: str, layout: object = 2) -> str:
+        return (
+            f"{name} is written in layout {layout}, and this software reads up to layout 1: update the "
+            "software, or calibrate again with this one"
+        )
+
+    lens, position = "head_camera_intrinsics.json", "head_camera_extrinsics.json"
+    _calibrate(tmp_path, *CALIBRATED)
+    assert calibration() == (PASS, None)
+    # A station rolled back to this build after a newer one calibrated it: no reader here takes such a file,
+    # and nothing else at the start of the day would say so.
+    _calibrate(tmp_path, position, content='{"pose_source": "openxr", "schema_version": 2}')
+    assert calibration() == (WARN, newer(position))
+    assert calibration(require_calibration=True) == (FAIL, newer(position))
+    # A lens file is asked too, however the number was written, each file in the order the station needs them.
+    _calibrate(tmp_path, lens, content='{"schema_version": "3"}')
+    assert calibration() == (WARN, f"{newer(lens, 3)}; {newer(position)}")
+    # A lens file that cannot be read at all is not this item's to say, as before; its own row lists it.
+    _calibrate(tmp_path, lens, content="not json")
+    assert calibration() == (WARN, newer(position))
+    # The layout this build writes says nothing, and neither does a lens file that states none.
+    _calibrate(tmp_path, lens, content='{"schema_version": 1}')
+    _calibrate(tmp_path, position, content='{"pose_source": "openxr", "schema_version": 1}')
+    assert calibration() == (PASS, None)
 
 
 def test_a_position_or_offsets_made_with_another_tracking_source_are_no_calibration_of_this_station(tmp_path):

@@ -17,7 +17,9 @@ import {
   OVERVIEW_FIXTURE,
   SAVED_TAKE,
   fakeHeadsetBackend,
+  CHECK_FIXTURE,
 } from "./calibrationTestDoubles";
+import { CHECK_JOINS_ROOM } from "./CalibrationRecorder";
 import type { CalibrationFile, CalibrationOverview, CalibrationRecording, CalibrationRecordingRequest, CameraJob, CameraJobResult } from "./calibrationTypes";
 import { InstallRefusal } from "./calibrationApi";
 import { HeadsetCalibrationDialog, SOLVE_POLL_MS, type HeadsetCalibrationDialogProps } from "./HeadsetCalibrationDialog";
@@ -140,7 +142,7 @@ describe("Set up", () => {
     expect(backend.loadOverview).toHaveBeenCalledWith("tok", expect.any(AbortSignal));
     expect(within(screen.getByRole("list", { name: "Steps" })).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["Set up", "Record", "Solve", "Result"]);
     expect(currentStep()).toBe("Set up");
-    expect(Array.from(document.querySelectorAll(".settings-content-body > section")).map((card) => card.getAttribute("aria-label"))).toEqual(["Camera", "Board", "How to move", "Installed now"]);
+    expect(Array.from(document.querySelectorAll(".settings-content-body > section")).map((card) => card.getAttribute("aria-label"))).toEqual(["Camera", "Board", "How to move", "Installed now", "Check the installed calibration"]);
   });
 
   it("offers only the roles that have a camera, the first of them chosen", async () => {
@@ -290,6 +292,23 @@ describe("Set up", () => {
     ]);
     // alex's intrinsics are not put down to blake: no file row names an installer at all.
     expect(screen.getByRole("list", { name: "Installed calibration files" }).textContent).not.toMatch(/installed by|blake|alex/);
+  });
+
+  it("says of a file an install found already installed that installing it again changed nothing", async () => {
+    // blake pressed Install on the solve alex had installed the day before: the ledger notes the press, and that
+    // the file was left as it was. On the left wrist one file of the day's two was really replaced.
+    const ledger = {
+      headset: { date: "2026-11-25", at: "2026-11-25T11:00:00-08:00", operator: "blake", files: ["head_camera_intrinsics.json"], unchanged: ["head_camera_intrinsics.json"] },
+      wrist: { date: "2026-11-25", operator: "alex", files: ["head_camera_intrinsics.json", "head_camera_extrinsics.json"], unchanged: ["head_camera_intrinsics.json", "head_camera_extrinsics.json"] },
+      wrist_left_camera: { date: "2026-11-23", operator: "alex", files: ["left_wrist_camera_intrinsics.json"], unchanged: [] },
+    };
+    await renderDialog({}, fakeHeadsetBackend({ ledger }));
+    const card = region("Installed now");
+    expect(Array.from(card.querySelectorAll(":scope > p.settings-note")).map((line) => line.textContent)).toEqual([
+      "Head camera calibration: last installed by blake on 2026-11-25 11:00. head_camera_intrinsics.json was already installed, and installing it again changed nothing.",
+      "Controller–glove offset: last installed by alex on 2026-11-25. head_camera_intrinsics.json and head_camera_extrinsics.json were already installed, and installing them again changed nothing.",
+      "Left wrist camera calibration: last installed by alex on 2026-11-23.",
+    ]);
   });
 
   it("says nothing of installs on a station that keeps no ledger", async () => {
@@ -560,6 +579,84 @@ describe("a camera whose video is being corrected in this run", () => {
     fireEvent.click(button("Try the solve again"));
     await settle();
     expect(screen.getByRole("alert").textContent).toBe(`The solve did not start: ${corrected}`);
+  });
+});
+
+describe("the live check on Set up", () => {
+  const card = () => region("Check the installed calibration");
+
+  it("starts a check of the head camera against the board on the form, with nothing recorded, and stops it on the way to recording", async () => {
+    const backend = fakeHeadsetBackend();
+    const { check } = backend;
+    await renderDialog({}, backend);
+    expect(within(card()).getByText(/Nothing is solved, recorded or changed\./)).toBeTruthy();
+    fireEvent.change(field("Square size (mm)"), { target: { value: "50" } });
+    fireEvent.click(within(card()).getByRole("button", { name: "Start check" }));
+    await settle();
+    expect(check.start).toHaveBeenCalledWith("tok", { board: expect.objectContaining({ square_length_m: 0.05 }) });
+    expect(within(card()).getByText(CHECK_FIXTURE.note)).toBeTruthy();
+    // Nothing of a take was asked for: the recorder was not touched.
+    expect(backend.recorder.start).not.toHaveBeenCalled();
+    fireEvent.click(button("Continue to recording"));
+    await settle();
+    expect(check.stop).toHaveBeenCalledWith("tok");
+  });
+
+  it("says why there is nothing to check while a head camera file is not installed, and starts nothing", async () => {
+    const backend = fakeHeadsetBackend(WITHOUT_INTRINSICS);
+    const { check } = backend;
+    await renderDialog({}, backend);
+    expect(within(card()).getByText("Install the head camera's intrinsics and its position on the headset first.")).toBeTruthy();
+    fireEvent.click(within(card()).getByRole("button", { name: "Start check" }));
+    await settle();
+    expect(check.start).not.toHaveBeenCalled();
+  });
+
+  it("says that the check joins the video room while it runs when the head camera reaches the backend that way, and only then", async () => {
+    await renderDialog({}, fakeHeadsetBackend());
+    expect(within(card()).queryByText(CHECK_JOINS_ROOM)).toBeNull();
+    cleanup();
+    // The backend says of the head camera that it arrives over the video room; a wrist camera that does is not what the check looks at.
+    const inRoom = (role: string) => OVERVIEW_FIXTURE.cameras.map((camera) => ({ ...camera, video_room: camera.role === role }));
+    await renderDialog({}, fakeHeadsetBackend({ cameras: inRoom("wrist_left") }));
+    expect(within(card()).queryByText(CHECK_JOINS_ROOM)).toBeNull();
+    cleanup();
+    await renderDialog({}, fakeHeadsetBackend({ cameras: inRoom("ego") }));
+    expect(within(card()).getByText(CHECK_JOINS_ROOM)).toBeTruthy();
+  });
+});
+
+describe("a camera that sends another size of picture than its lens file was solved at", () => {
+  const LENS = "head_camera_intrinsics.json was solved on a 640x480 picture, and this camera now sends 1280x960. A solve from this take replaces it with one for the new size: if the size changed by mistake, set the camera's picture mode back before recording";
+  const POSITION = "head_camera_intrinsics.json is for a 640x480 picture, and this camera now sends 1280x960, so the camera's position cannot be solved against it. Solve the lens as well, or set the camera's picture mode back before recording";
+  /** The fixture's cameras with the head camera's picture another size than its lens file's. */
+  const resized = OVERVIEW_FIXTURE.cameras.map((camera) => (camera.role === "ego" ? { ...camera, picture_notes: { lens: LENS, position: POSITION } } : { ...camera, picture_notes: { lens: null, position: null } }));
+
+  it("says so on Set up before anything is recorded, in the backend's words for the take chosen, and still lets it start", async () => {
+    const { backend } = await renderDialog({}, fakeHeadsetBackend({ cameras: resized }));
+    // A take that solves the lens would replace the file made at the other size.
+    const said = screen.getByText(`Picture size changed: ${LENS}.`);
+    expect(said.className).toBe("settings-note tone-warning");
+    expect(screen.queryByText(`Picture size changed: ${POSITION}.`)).toBeNull();
+    fireEvent.change(select("What to solve"), { target: { value: "intrinsic" } });
+    expect(screen.getByText(`Picture size changed: ${LENS}.`)).toBeTruthy();
+    // A take of the position alone builds on that file, and is told it cannot.
+    fireEvent.change(select("What to solve"), { target: { value: "extrinsic" } });
+    expect(screen.getByText(`Picture size changed: ${POSITION}.`)).toBeTruthy();
+    expect(screen.queryByText(`Picture size changed: ${LENS}.`)).toBeNull();
+    // It tells and holds nothing: the start is not a problem, and the take is recorded as chosen.
+    expect(problem()).toBe("");
+    await startRecording();
+    expect(backend.recorder.start.mock.calls[0][1]).toMatchObject({ role: "ego", mode: "extrinsic" });
+  });
+
+  it("says nothing for a camera whose picture is the size of its file, and nothing when the backend does not say", async () => {
+    await renderDialog({}, fakeHeadsetBackend({ cameras: resized }));
+    fireEvent.change(select("Camera"), { target: { value: "wrist_left" } });
+    expect(screen.queryByText(/Picture size changed/)).toBeNull();
+    cleanup();
+    await renderDialog();
+    expect(screen.queryByText(/Picture size changed/)).toBeNull();
   });
 });
 

@@ -19,7 +19,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 
 from .operator_settings import CAMERA_ROLES, CAMERA_TYPES
-from .stations import Station, StationError, StationRegistry, StationStore
+from .stations import TRACKING_DEVICES, Station, StationError, StationRegistry, StationStore
 
 logger = logging.getLogger("isaaccapture.egocap.station_service")
 
@@ -37,6 +37,10 @@ class StationSession(Protocol):
 
     def change_blocked(self) -> str | None:
         """Why the station in use cannot change now, or None when it can."""
+
+    def reported_devices(self) -> frozenset[str] | None:
+        """The tracking devices the capture session reports, by the names a station requires them under, or
+        None while it has reported none of its devices yet."""
 
     def show_label(self, label: str) -> None:
         """Publish the station label every viewer sees."""
@@ -68,7 +72,8 @@ class StationService:
 
     def _load(self) -> StationRegistry:
         """The stored registry; one that is invalid or cannot be read starts empty with a warning the page
-        shows. Capture preview does not depend on stations, so neither stops the backend from starting."""
+        shows, which also holds recording (see :meth:`block_reason`). Capture preview does not depend on
+        stations, so neither stops the backend from starting. A file that is absent is no stations at all."""
         try:
             return self._store.load()
         except StationError as exc:
@@ -100,9 +105,16 @@ class StationService:
         An empty registry blocks nothing: that is the configuration-free default. Once stations exist, one must
         be selected and able to record. While the station in use is being changed nothing may start: the
         take would open a session under the label, or record against the cameras, on their way out.
+
+        A stored registry that could not be read is not an empty one. It may name a station in use and the
+        devices that station requires, so recording is held, with the sentence the Station tab shows, until
+        a change from that tab has replaced or reread the file.
         """
         if self._applying:
             return STATION_CHANGING
+        if self._warning is not None:
+            # A reason is carried without its closing full stop, which each place that prints one adds.
+            return self._warning.rstrip(".")
         if not self._registry.stations:
             return None
         selected = self._registry.selected
@@ -115,6 +127,7 @@ class StationService:
         """The wire form of the registry. ``private`` adds each station's headset address, a LAN detail shown
         only to a caller holding the control token."""
         offered = self._session.offered_cameras()
+        reported = self._session.reported_devices()
         stations = []
         for station in self._registry.stations:
             record = {
@@ -122,6 +135,14 @@ class StationService:
                 "name": station.name,
                 "camera_type": station.camera_type,
                 "camera_roles": dict(station.camera_roles),
+                "required_devices": list(station.required_devices),
+                # What the station requires that the capture session here does not report, and so cannot be
+                # connected here: the checklist holds recording for it, and the Station tab says so beforehand.
+                "unreported_devices": [
+                    device
+                    for device in station.required_devices
+                    if reported is not None and device not in reported
+                ],
                 "problems": station.problems(offered),
             }
             if private:
@@ -132,6 +153,8 @@ class StationService:
             "selected": self._registry.selected_id,
             "roles": list(CAMERA_ROLES),
             "camera_types": list(CAMERA_TYPES),
+            # The devices a station can require, with the names the page shows for them.
+            "tracking_devices": [{"id": device, "name": name} for device, name in TRACKING_DEVICES.items()],
             "label": self._label,
             "locked_reason": self._session.change_blocked(),
         }
@@ -238,6 +261,7 @@ def session_adapter(
     show_label: Callable[[str], None],
     rotate_batch: Callable[[], Awaitable[None]],
     renamed: Callable[[str, str], None],
+    reported_devices: Callable[[], frozenset[str] | None] = lambda: None,
 ) -> StationSession:
     """A :class:`StationSession` built from plain callables, so the application can bind the real monitor,
     recording context and uptime log without this module importing any of them."""
@@ -252,6 +276,10 @@ def session_adapter(
         def change_blocked(self) -> str | None:
             """See :class:`StationSession`."""
             return change_blocked()
+
+        def reported_devices(self) -> frozenset[str] | None:
+            """See :class:`StationSession`."""
+            return reported_devices()
 
         def show_label(self, label: str) -> None:
             """See :class:`StationSession`."""

@@ -299,6 +299,11 @@ MISPLACED_RECORD = "written for another session; this session directory was copi
 #: what the parser, the interpreter or the system said: that text is not written for an operator.
 NOT_A_RECORD = "not a take record"
 RECORD_UNREADABLE = "the file cannot be read"
+#: The diagnostic for a sidecar directory that cannot be listed. It stands alone, with no file's name in front:
+#: nothing says which records the directory holds.
+RECORDS_UNLISTABLE = "the take records cannot be listed"
+
+_MANIFEST_NAME = re.compile(r"episode_.*\.json")
 
 
 @dataclass(frozen=True)
@@ -308,7 +313,8 @@ class SessionScan:
     ``manifests`` are the records of this session. ``misplaced`` are readable records written for another
     session, which is what a copied or renamed session directory holds: their paths name data this directory
     cannot vouch for, so nothing may act on them. ``problems`` is one diagnostic per record that is unreadable
-    or misplaced, naming the file and never a directory.
+    or misplaced, naming the file and never a directory, or the one diagnostic of a sidecar directory that
+    cannot be listed.
     """
 
     manifests: tuple[EpisodeManifest, ...]
@@ -317,30 +323,42 @@ class SessionScan:
 
 
 def scan_session(session_path: Path) -> SessionScan:
-    """Read every record of a session directory, sorting out the ones nothing may act on."""
+    """Read every record of a session directory, sorting out the ones nothing may act on.
+
+    A sidecar directory that cannot be listed is a diagnostic too, never an empty session: a take waiting in
+    it to be recovered would otherwise read as no take at all.
+    """
     manifests, misplaced, problems = [], [], []
     directory = session_path / MANIFEST_DIR
-    if directory.is_dir():
-        for path in sorted(directory.glob("episode_*.json")):
-            try:
-                manifest = read_manifest(path)
-            except ManifestError as exc:
-                problems.append(f"{path.name}: {exc}")
-            except OSError:
-                problems.append(f"{path.name}: {RECORD_UNREADABLE}")
-            except Exception:  # noqa: BLE001 - damaged JSON, a list for an object, a field nobody declared
-                problems.append(f"{path.name}: {NOT_A_RECORD}")
+    if not directory.is_dir():
+        return SessionScan((), (), ())
+    try:
+        # Listed directly: a glob swallows the error of a directory it may not read and lists nothing.
+        with os.scandir(directory) as entries:
+            names = sorted(entry.name for entry in entries if _MANIFEST_NAME.fullmatch(entry.name))
+    except OSError:
+        return SessionScan((), (), (RECORDS_UNLISTABLE,))
+    for name in names:
+        try:
+            manifest = read_manifest(directory / name)
+        except ManifestError as exc:
+            problems.append(f"{name}: {exc}")
+        except OSError:
+            problems.append(f"{name}: {RECORD_UNREADABLE}")
+        except Exception:  # noqa: BLE001 - damaged JSON, a list for an object, a field nobody declared
+            problems.append(f"{name}: {NOT_A_RECORD}")
+        else:
+            if manifest.session_id == session_path.name:
+                manifests.append(manifest)
             else:
-                if manifest.session_id == session_path.name:
-                    manifests.append(manifest)
-                else:
-                    misplaced.append(manifest)
-                    problems.append(f"{path.name}: {MISPLACED_RECORD}")
+                misplaced.append(manifest)
+                problems.append(f"{name}: {MISPLACED_RECORD}")
     return SessionScan(tuple(manifests), tuple(misplaced), tuple(problems))
 
 
 def scan_manifests(session_path: Path) -> tuple[list[EpisodeManifest], list[str]]:
-    """Return every manifest of a session plus a diagnostic for each record that is unreadable or misplaced."""
+    """Return every manifest of a session plus a diagnostic for each record that is unreadable or misplaced,
+    or the one diagnostic of a sidecar directory that cannot be listed."""
     scan = scan_session(session_path)
     return list(scan.manifests), list(scan.problems)
 

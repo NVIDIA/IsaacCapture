@@ -21,8 +21,12 @@ import {
   previewRectification,
   reasonSentence,
   saveRectificationPlans,
+  fetchCalibrationCheck,
+  parseLiveCheck,
+  startCalibrationCheck,
   startCalibrationRecording,
   startCameraSolve,
+  stopCalibrationCheck,
   stopCalibrationRecording,
   whenCalibrated,
 } from "./calibrationApi";
@@ -30,6 +34,8 @@ import {
   BOARD_FIXTURE,
   BORDER_REFUSAL,
   CAMERA_RECORDING_FIXTURE,
+  CHECK_FIXTURE,
+  CHECK_RECORD_FIXTURE,
   FISHEYE_INTRINSICS_FIXTURE,
   GLOVE_RECORDING_FIXTURE,
   HEAD_APPLIED_FIXTURE,
@@ -610,5 +616,34 @@ describe("what the page makes of a calibration reply", () => {
     // A full stop further on does not make a file's name of the first word.
     expect(reasonSentence("one pixel covers 2.4 source pixels. a larger output avoids it")).toBe("One pixel covers 2.4 source pixels. a larger output avoids it");
     expect(reasonSentence("")).toBe("");
+  });
+});
+
+describe("the live check of the installed head-camera calibration", () => {
+  it("is started with the board alone, polled with the control token, and stopped with an empty body", async () => {
+    const fn = stubFetch(200, CHECK_FIXTURE);
+    await expect(startCalibrationCheck("tok", { board: BOARD_FIXTURE })).resolves.toEqual(CHECK_FIXTURE);
+    expect(fn).toHaveBeenLastCalledWith("/api/calibration/check", change({ board: BOARD_FIXTURE }));
+    const found = { ...CHECK_FIXTURE, check: CHECK_RECORD_FIXTURE, preview: { jpeg: "AAAA", width: 640, height: 480 } };
+    const polled = stubFetch(200, found);
+    await expect(fetchCalibrationCheck("tok", new AbortController().signal)).resolves.toEqual(found);
+    expect(polled).toHaveBeenLastCalledWith("/api/calibration/check", READ);
+    const stopped = stubFetch(200, { phase: "stopped", note: CHECK_FIXTURE.note });
+    await expect(stopCalibrationCheck("tok")).resolves.toEqual({ phase: "stopped", note: CHECK_FIXTURE.note });
+    expect(stopped).toHaveBeenLastCalledWith("/api/calibration/check/stop", change({}));
+  });
+
+  it("surfaces the backend's reason with its status, so a check the backend lost can be told from a refusal", async () => {
+    stubFetch(404, { detail: "no check is running" });
+    await expect(fetchCalibrationCheck("tok")).rejects.toMatchObject({ message: "no check is running", status: 404 });
+    stubFetch(409, { detail: "calibrate the headset first: head_camera_extrinsics.json could not be read" });
+    await expect(startCalibrationCheck("tok", { board: BOARD_FIXTURE })).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("rejects a reply that says neither where the check stands nor what it reads, or whose hints are no list", () => {
+    for (const body of [null, {}, { phase: "checking" }, { phase: "recording", note: "x" }, { ...CHECK_FIXTURE, check: { hints: "move" } }]) {
+      expect(() => parseLiveCheck(body)).toThrow("calibration check is malformed");
+    }
+    expect(parseLiveCheck({ ...CHECK_FIXTURE, check: undefined })).toMatchObject({ phase: "checking" });
   });
 });

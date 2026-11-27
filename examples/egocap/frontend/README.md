@@ -90,6 +90,15 @@ when it isn't. Snapshots arrive about once a second, so a per-frame jitter figur
 cannot be derived here and is deliberately not shown; measure jitter on the backend
 or with a direct `/stream{id}` client instead.
 
+A camera that arrives over LiveKit has a tile of its own (`src/LiveKitCameraTile.tsx`), fed by the page's own
+connection to the room. The backend is in that room only while a take records or a calibration check of the
+head camera runs, so with the control token entered and the page in view, the page tells it every two seconds what each such tile sees: frames arriving, a subscribed
+track that sends none, a track its sender has not published, or a room the page could not join
+(`src/livekitSightings.ts`, `POST /api/setup/livekit-preview`). The Devices tab's checklist passes a LiveKit camera
+only while such a report says its frames arrive. A hidden tab presents no frames, so it reports nothing, nor does
+the first interval after it comes back into view. See
+[`../LIVEKIT_PREVIEW.md`](../LIVEKIT_PREVIEW.md#checked-before-a-take).
+
 ## Operator layout
 
 The page is built for an operator mid-take: the cameras fill it, and everything else is either a glance or one click away.
@@ -138,9 +147,17 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
   day, and then only the question holds focus and answers Escape (`useModalFocus` in `settingsParts.tsx`).
 - **Settings (dialog).** Tabs: Station, Devices, Tasks, Display, Advanced (`SettingsPanel.tsx`).
   - *Station* is the Stations card (`StationsCard.tsx`): each station with a radio that puts it in use, the camera
-    filling each role, and why it cannot record yet. *Edit* opens the row's inline editor for its name, camera type and
-    the camera per role, saved together; only one editor is open at a time, and a save sends only the fields that
-    editor changed, so it never undoes a change made in another browser meanwhile. The editor of the station in use
+    filling each role, the tracking devices it requires, and why it cannot record yet. *Edit* opens the row's inline
+    editor for its name, camera type, the camera per role and *Required tracking devices* (a box per device the
+    backend lists), saved together. The help line under the boxes says what a tick asks: recording is held
+    while a ticked device is not delivering its data (switched off, not found, not started yet, switched off in
+    the capture configuration, or connected with nothing to send), and one that still delivers with a problem of
+    its own, such as a rejected calibration file, only warns, as an unticked one does. A requirement the registry holds under a name this build does not know keeps a box of its
+    own, labelled *(not known to this software)*, so it can be unticked, and the row warns that recording is held
+    until it is. The row also warns when a ticked device is one the capture session here does not report
+    (`unreported_devices` of the listing). Only one editor is open
+    at a time, and a save sends only the fields that editor changed, so it never undoes a change made in another
+    browser meanwhile. The editor of the station in use
     ends with the address its headset connects to, and the row warns when this host's address has changed since the
     headset was given it. While a take is being recorded the station in use cannot be replaced, edited or deleted, and
     while an interrupted take waits for recovery the backend refuses a change of the station in use; the card shows
@@ -152,8 +169,8 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
     shows what the settings hold, not what that station held.
   - *Devices* is a live checklist (`DevicesTab.tsx`): the tracking devices and cameras the station needs, its
     calibration files and the free disk space, each passed (`✓`), failed with the reason (`✗`), advisory (`!`, a
-    finding that does not hold recording) or not needed (`–`), under one line that says whether station setup holds
-    recording. The backend judges them continuously and the tab reads them again two seconds after each answer while
+    finding that does not hold recording, which the row says in view: "Advisory: does not hold recording.") or not
+    needed (`–`), under one line that says whether station setup holds recording. The backend judges them continuously and the tab reads them again two seconds after each answer while
     it is shown, so there is nothing to run.
   - Under the checklist, *Require calibration files before recording* is the deployment's choice
     (`require_calibration` in the operator settings, off by default, changed with the control token). Off, missing
@@ -172,7 +189,27 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
     Set up, Record, Solve, Result. Set up chooses the camera, what to solve, the lens model and the board. The lens
     model is *Fisheye* or *Standard (radial-tangential)*, preselected from the default the backend names for the
     station's camera type, and is sent with the take and with its solve; no lens model is sent when only the
-    position on the headset is solved. A camera whose video is being corrected in this run cannot have its lens
+    position on the headset is solved. When the backend says the camera sends another size of picture than its
+    installed lens file was solved at (`picture_notes`), Set up shows *Picture size changed:* with the backend's
+    sentence for the take chosen, before anything is recorded; it holds nothing. Set up also has the card *Check
+    the installed calibration*: the live check (`CalibrationCheck` in `CalibrationRecorder.tsx`), started and
+    stopped from one button, followed a few times a second, which shows the picture with each corner seen and
+    predicted, the prediction's error in pixels, what a verdict still takes and the verdict in the solve's grades,
+    and says in the backend's words that it reads the installed files and writes nothing. Each graded figure has
+    the grade's two limits under it: how far the board appears to move, how well its poses fit the picture, and,
+    once the views can tell, how far the camera appears to sit off and how far its lag appears off. While views
+    that are enough by their count still carry no verdict, the card says why in the backend's sentence
+    (`no_verdict`) and goes on showing the error in pixels; what the backend says beside a verdict (`notes`, such
+    as a lag that was not tested) is shown under it. A verdict that the calibration needs repeating turns the line above the
+    picture from good news to a warning, and a picture the backend does not judge is shown with its reason and
+    without the caption of the marks. When the backend says the head camera reaches it through the video room
+    (`video_room` on the overview's camera), the card says before the start that the backend joins the room
+    while the check runs, as for a take, and that a take ends the check; while it joins, the line above the
+    picture is what the backend says it waits for. A check the backend ended itself (a take started, the page
+    stopped asking, or it ran for its longest) is said in the backend's words, with *Start check* back. Under
+    *Installed now*, a file that an install found already installed is said to have been changed by nothing
+    (`unchanged` in the ledger entry). It is ended when the tool
+    moves on from Set up. A camera whose video is being corrected in this run cannot have its lens
     calibrated from it: Set up says so, holds the choices that solve the lens, and leaves the head camera's
     position. Set up leads with the overview's notes on the run as sent (`rectification.notes`); while the
     launcher's report could not be read (`rectified: null`) the camera is taken neither for corrected nor for
@@ -235,8 +272,9 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
 - **End of day (dialog).** Opened from the rail's last step (`WrapUpDialog.tsx`); it always shows today for the station
   in use and needs the control token. Top to bottom: the takes waiting to be recovered or discarded, when there are any;
   the day's takes by outcome; the station's active and down time, the stretches that blocked it, and a notes field;
-  each session with its takes (outcome, duration, task, operator, what was wrong) and a form that corrects the task of
-  one take or a range; *Save report*, which writes the report on the station and names the files.
+  each session with its takes (outcome, duration, task, studio once any take has one, operator, what was wrong), a
+  form that corrects the task of one take or a range, and a form that corrects the studio the whole session is
+  labelled with; *Save report*, which writes the report on the station and names the files.
   - *Takes waiting for a decision* (`PendingTakesCard.tsx`) lists every take of the recording snapshot's
     `pending_takes`, not of the report: the open session's and those of earlier sessions, of any day. Which takes wait
     is the backend's to say. A row is marked *Pending*; *Rejected, data kept* for a take of the open session that a
@@ -253,6 +291,13 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
   - A session with any take routed into a group shows where each take is recorded, since a routed take is numbered by
     its slot in its group and an unfinished one by its place in the session; with more than one group the correction
     also names the group it changed.
+  - The studio form says what the takes are recorded as and that only the label changes: "the files stay where they
+    are", and for a routed group "in the folder they were recorded under". A correction the backend refuses, or
+    could not write, is shown with its sentence after "Not corrected:": that nothing was changed, or which takes say
+    the new studio, or carry the new task, now. When the reply to either form lists labels a failed correction left
+    changed (`left_changed`, carried by `CorrectionRefused` in `dayReportApi.ts`) the report is read again, so the
+    table shows what the recording holds. A form that was sent is empty again, which disables its button: focus
+    moves from the button to the form's first field, so it does not fall out of the dialog.
   - Notes come from the day report and are saved for the station they were typed for: if another station is in use by
     then the save is refused, the dialog says "The station in use changed; reload the report." and keeps the draft, and
     after *Reload* it is saved for the station the report now shows. Each opening starts from a fresh report, so while
@@ -281,6 +326,28 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
   there is no room for two columns, so the panel goes below the page and the divider is hidden.
 - The 3D view's iframe is never narrower than 640 px: Viser switches to a layout that hides its scene at 576 px and below, and
   crashes its own page when resized across that breakpoint.
+
+## Not yet verified on hardware
+
+The following were seen in this page's tests against scripted backends, and in a browser against the mock capture
+server only:
+
+- The *Required tracking devices* boxes, the failing rows they cause and the Station tab's warning for a ticked
+  device the capture session does not report: no real headset, controller or glove. A row is named as the Station
+  tab names it only for a device the station requires; what a real session calls its other devices was not seen.
+  A degraded or switched-off device was never seen from the mock, which reports only connected or unavailable,
+  so a ticked device that is connected with nothing to send was seen holding recording in tests only.
+- The check card's new figures and sentences (the implied camera offset and lag, why there is no verdict yet,
+  the lag that was not tested): seen with the backend's check run over rendered boards and its answers
+  replayed. On the mock, whose pictures hold no board, none of them appears.
+- The LiveKit preview report: the room and the video element are scripted in the tests, and no LiveKit server was
+  run, so a camera has not been seen to pass.
+- The live check of the installed calibration on Set up: the mock's pictures hold no board, so in a browser only
+  its "board not found" state and its refusal of a picture of another size were seen against the running backend.
+  Its other states were seen with the backend's check run over rendered boards and its answers replayed to the
+  page. No real camera, board or headset was used. For a camera in the video room, the card's sentence and the
+  lines it shows while the backend joins were seen with the backend's answers replayed: no room was run.
+- The *Picture size changed* note, against the mock's one picture size.
 
 ## Status presentation
 

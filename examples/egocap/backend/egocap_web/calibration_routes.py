@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """HTTP surface of the calibration tools: the overview, the calibration recording shared by the headset and
-glove tools, and the camera solve with its cancel, picked frames and install.
+glove tools, the camera solve with its cancel, picked frames and install, and the live check of the installed
+head-camera calibration, which records and writes nothing.
 
 Every route needs the run's control token, reads too: they return camera pictures and who calibrated what. The
 handlers only admit the request and hand it to the one ``CalibrationService`` (calibration_service.py), which
@@ -20,7 +21,7 @@ from typing import Any
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
 
-from .calibration_common import CalibrationRefusal, admitted, admitted_body, jpeg, refused, reply
+from .calibration_common import NOT_READY, CalibrationRefusal, admitted, admitted_body, jpeg, refused, reply
 
 router = APIRouter(prefix="/api/calibration")
 
@@ -132,3 +133,45 @@ async def install_calibration(request: Request) -> JSONResponse:
     if body is None:
         return refusal  # type: ignore[return-value]
     return await _answer(host.install(body))
+
+
+def _live_check(request: Request) -> Any | None:
+    """The live check's service (calibration_check.py), or None before the application has set it."""
+    return getattr(request.app.state, "calibration_check", None)
+
+
+@router.post("/check")
+async def start_check(request: Request) -> JSONResponse:
+    """Start a live check of the installed head-camera calibration. It reads the installed files and writes
+    nothing: no take is recorded."""
+    host, body, refusal = await admitted_body(request)
+    if body is None:
+        return refusal  # type: ignore[return-value]
+    check = _live_check(request)
+    if check is None:
+        return reply({"detail": NOT_READY}, 503)
+    return await _answer(check.start(body))
+
+
+@router.get("/check")
+async def poll_check(request: Request) -> JSONResponse:
+    """Where the live check stands, after a look at the newest live picture."""
+    host, refusal = admitted(request)
+    if host is None:
+        return refusal  # type: ignore[return-value]
+    check = _live_check(request)
+    if check is None:
+        return reply({"detail": NOT_READY}, 503)
+    return await _answer(check.poll())
+
+
+@router.post("/check/stop")
+async def stop_check(request: Request) -> JSONResponse:
+    """End the live check. There is nothing to keep or to undo: it wrote nothing."""
+    host, body, refusal = await admitted_body(request)
+    if body is None:
+        return refusal  # type: ignore[return-value]
+    check = _live_check(request)
+    if check is None:
+        return reply({"detail": NOT_READY}, 503)
+    return reply(await check.stop())

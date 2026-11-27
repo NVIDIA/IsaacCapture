@@ -9,7 +9,7 @@ import { useState } from "react";
 import { SettingsHttpError } from "./settingsApi";
 import { STATIONS_FIXTURE, fakeStationRegistry } from "./settingsTestDoubles";
 import type { HeadsetLink } from "./setupApi";
-import { StationsCard, type StationsBackend } from "./StationsCard";
+import { REQUIRED_HELP, requirementWarnings, StationsCard, type StationsBackend } from "./StationsCard";
 import type { StationListing, StationRecord } from "./stationsApi";
 
 afterEach(cleanup);
@@ -510,6 +510,118 @@ describe("a station's inline editor", () => {
     expect(button("Save").disabled).toBe(true);
     fireEvent.keyDown(field("Bench A", "Name"), { key: "Enter" });
     expect(backend.updateStation).not.toHaveBeenCalled();
+  });
+});
+
+describe("the tracking devices a station requires", () => {
+  const GLOVED: StationRecord = { ...BENCH, required_devices: ["headset", "glove_left"] };
+  const box = (station: string, device: string) => within(within(editor(station)).getByRole("group", { name: "Required tracking devices" })).getByLabelText(device) as HTMLInputElement;
+
+  it("says in the row what a station requires, and nothing for one that requires none", () => {
+    renderCard({ ...TWO_STATIONS, stations: [GLOVED, CART] });
+    expect(within(rows()[0]).getByText("Requires: Headset · Left glove")).toBeTruthy();
+    expect(within(rows()[1]).queryByText(/Requires/)).toBeNull();
+  });
+
+  it("offers every device the backend lists, ticked as saved, and says what a tick does", () => {
+    renderCard({ ...TWO_STATIONS, stations: [GLOVED, CART] });
+    edit(0);
+    const group = within(editor("Bench A")).getByRole("group", { name: "Required tracking devices" });
+    expect(within(group).getAllByRole("checkbox").map((input) => [input.parentElement?.textContent, (input as HTMLInputElement).checked])).toEqual([
+      ["Headset", true],
+      ["Left controller", false],
+      ["Right controller", false],
+      ["Left glove", true],
+      ["Right glove", false],
+    ]);
+    expect(REQUIRED_HELP).toBe(
+      "Recording is held while a ticked device is not delivering its data: switched off, not found, not started yet, switched off in the capture configuration, or connected with nothing to send. One that still delivers with a problem of its own, such as a rejected calibration file, only shows a warning, as a device that is not ticked does.",
+    );
+    expect(group.getAttribute("aria-describedby")).toBe(screen.getByText(REQUIRED_HELP).id);
+    expect(button("Save").disabled).toBe(true); // nothing changed yet
+  });
+
+  it("says in the row when a required device is one the capture session here does not report", () => {
+    const unreported: StationRecord = { ...GLOVED, unreported_devices: ["glove_left"] };
+    renderCard({ ...TWO_STATIONS, stations: [unreported, CART] });
+    const said = within(rows()[0]).getByText("Left glove is not reported by the capture session here: recording is held until it is, or until the requirement is unticked.");
+    expect(said.className).toBe("settings-note tone-warning");
+    expect(within(rows()[1]).queryByText(/not reported/)).toBeNull();
+    cleanup();
+    // Several are named together, and a station whose devices are all reported says nothing.
+    renderCard({ ...TWO_STATIONS, stations: [{ ...GLOVED, required_devices: ["headset", "glove_left", "glove_right"], unreported_devices: ["glove_left", "glove_right"] }, GLOVED] });
+    expect(within(rows()[0]).getByText("Left glove and Right glove are not reported by the capture session here: recording is held until they are, or until the requirement is unticked.")).toBeTruthy();
+    expect(within(rows()[1]).queryByText(/not reported/)).toBeNull();
+    expect(requirementWarnings({ ...GLOVED, required_devices: ["headset", "controller_left", "glove_left"], unreported_devices: ["headset", "controller_left", "glove_left"] }, TWO_STATIONS.tracking_devices ?? [])).toEqual([
+      "Headset, Left controller and Left glove are not reported by the capture session here: recording is held until they are, or until the requirement is unticked.",
+    ]);
+  });
+
+  it("shows a requirement the backend read from its file and does not know, says it holds recording, and lets it be unticked", async () => {
+    const newer: StationRecord = { ...GLOVED, required_devices: ["headset", "tracker_waist"], unreported_devices: ["tracker_waist"] };
+    const { backend } = renderCard({ ...TWO_STATIONS, stations: [newer, CART] });
+    expect(within(rows()[0]).getByText("Requires: Headset · tracker_waist")).toBeTruthy();
+    expect(within(rows()[0]).getByText("tracker_waist is not a tracking device this software knows: recording is held until the requirement is unticked.")).toBeTruthy();
+    edit(0);
+    const unknown = box("Bench A", "tracker_waist (not known to this software)");
+    expect(unknown.checked).toBe(true);
+    expect(button("Save").disabled).toBe(true);
+    fireEvent.click(unknown);
+    // Unticked, its box is gone: nothing this software knows could be ticked in its place.
+    expect(within(editor("Bench A")).queryByLabelText("tracker_waist (not known to this software)")).toBeNull();
+    fireEvent.click(button("Save"));
+    await waitFor(() => expect(backend.updateStation).toHaveBeenCalledWith("tok", "st_1", { required_devices: ["headset"] }));
+  });
+
+  it("saves the whole list alone when only it changed, and the row then says what is required", async () => {
+    const { backend } = renderCard(TWO_STATIONS);
+    edit(0);
+    fireEvent.click(box("Bench A", "Right glove"));
+    fireEvent.click(box("Bench A", "Headset"));
+    fireEvent.click(button("Save"));
+    await waitFor(() => expect(screen.queryByRole("group", { name: "Edit Bench A" })).toBeNull());
+    expect(backend.updateStation).toHaveBeenCalledWith("tok", "st_1", { required_devices: ["glove_right", "headset"] });
+    expect(within(rows()[0]).getByText("Requires: Headset · Right glove")).toBeTruthy();
+  });
+
+  it("clears a requirement with an empty list, and a tick put back is no change", async () => {
+    const { backend } = renderCard({ ...TWO_STATIONS, stations: [GLOVED, CART] });
+    edit(0);
+    fireEvent.click(box("Bench A", "Headset"));
+    fireEvent.click(box("Bench A", "Headset"));
+    expect(button("Save").disabled).toBe(true); // the same devices, ticked in another order
+    fireEvent.click(box("Bench A", "Headset"));
+    fireEvent.click(box("Bench A", "Left glove"));
+    fireEvent.click(button("Save"));
+    await waitFor(() => expect(backend.updateStation).toHaveBeenCalledWith("tok", "st_1", { required_devices: [] }));
+  });
+
+  it("does not send the list when another field is all that changed", async () => {
+    const { backend } = renderCard({ ...TWO_STATIONS, stations: [GLOVED, CART] });
+    edit(0);
+    fireEvent.change(field("Bench A", "Name"), { target: { value: "Bench Z" } });
+    fireEvent.click(button("Save"));
+    await waitFor(() => expect(backend.updateStation).toHaveBeenCalledWith("tok", "st_1", { name: "Bench Z" }));
+  });
+
+  it("holds the boxes while the save is on its way", async () => {
+    let finish: (listing: StationListing) => void = () => undefined;
+    const updateStation = vi.fn(() => new Promise<StationListing>((resolve) => (finish = resolve)));
+    renderCard(TWO_STATIONS, { backend: { updateStation } });
+    edit(0);
+    fireEvent.click(box("Bench A", "Headset"));
+    fireEvent.click(button("Save"));
+    await waitFor(() => expect(box("Bench A", "Headset").disabled).toBe(true));
+    await act(async () => finish(TWO_STATIONS));
+  });
+
+  it("shows no such control for a backend that lists no device to require", () => {
+    const { tracking_devices: _none, ...older } = TWO_STATIONS;
+    renderCard({ ...older, stations: [GLOVED, CART] });
+    expect(within(rows()[0]).queryByText(/Requires/)).toBeNull();
+    edit(0);
+    expect(within(editor("Bench A")).queryByRole("group")).toBeNull();
+    expect(within(editor("Bench A")).queryAllByRole("checkbox")).toEqual([]);
   });
 });
 

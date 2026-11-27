@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 import zarr
 
+from egocap.calibration import provenance
 from egocap.calibration.camera_lag import LATENCY_UNKNOWN
 from egocap.calibration.files import HEAD_EXTRINSICS, OPENXR_POSES, POSE_SOURCE_KEY
 from egocap.recording.aligned_writer import (
@@ -377,6 +378,44 @@ def test_cli_refused_episode_exits_1(tmp_path, capsys):
     assert run_cli(tmp_path / "raw", "--episode", 0, "--index-source", INDEX) == 1
     assert "not aligned:" in capsys.readouterr().err
     assert not (tmp_path / "raw_aligned").exists()
+
+
+def test_cli_a_session_file_of_a_newer_layout_exits_3_since_an_updated_build_aligns_the_take(
+    tmp_path, capsys, monkeypatch
+):
+    session = tmp_path / "raw"
+    build_raw(session, timing=timing_under(0.02))
+    state_a_lag(session)
+    record = json.loads((session / HEAD_EXTRINSICS).read_text())
+    (session / HEAD_EXTRINSICS).write_text(json.dumps({**record, "schema_version": 2}))
+    store_manifest(session)
+    # Not a refusal of the take, which would be the same every time: this build cannot read the file yet.
+    assert run_cli(session, "--episode", 0, "--index-source", INDEX) == align_episode.NEWER_SOFTWARE_NEEDED == 3
+    assert capsys.readouterr().err == (
+        "not aligned: this session's head_camera_extrinsics.json is written in layout 2, and this software "
+        "reads up to layout 1: the take is not aligned, since the camera's lag is stated in that file; update "
+        "the software to align it\n"
+    )
+    assert not (tmp_path / "raw_aligned").exists()
+    # The build the sentence asks for reads that layout, and aligns the same take with the lag taken off.
+    monkeypatch.setattr(provenance, "SCHEMA_VERSION", 2)
+    assert run_cli(session, "--episode", 0, "--index-source", INDEX) == 0
+    assert capsys.readouterr().out.endswith("frames, 70.0 ms of camera lag taken off\n")
+
+
+def test_cli_a_layout_number_of_any_length_is_answered_in_the_sentence_and_never_as_a_crash(tmp_path, capsys):
+    session = tmp_path / "raw"
+    build_raw(session, timing=timing_under(0.02))
+    state_a_lag(session)
+    record = json.loads((session / HEAD_EXTRINSICS).read_text())
+    (session / HEAD_EXTRINSICS).write_text(json.dumps({**record, "schema_version": "9" * 5000}))
+    store_manifest(session)
+    assert run_cli(session, "--episode", 0, "--index-source", INDEX) == align_episode.NEWER_SOFTWARE_NEEDED
+    assert capsys.readouterr().err == (
+        "not aligned: this session's head_camera_extrinsics.json is written in a layout far newer than any this "
+        "software knows, and this software reads up to layout 1: the take is not aligned, since the camera's "
+        "lag is stated in that file; update the software to align it\n"
+    )
 
 
 def test_cli_manifest_session_option(tmp_path, raw, capsys):

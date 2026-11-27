@@ -17,6 +17,7 @@ import { CameraRateTracker, formatCameraStats } from "./cameraRates";
 import { ROLE_LABELS } from "./settingsApi";
 import { roleOfCamera } from "./useOperatorSettings";
 import { LiveKitCameraTile } from "./LiveKitCameraTile";
+import { useLiveKitSightReports } from "./livekitSightings";
 import { useLiveKitPreview } from "./useLiveKitPreview";
 
 const CAMERA_ERROR_RETRY_LIMIT = 3;
@@ -157,12 +158,15 @@ export function CameraGrid({
   live,
   receivedAtMonotonic,
   cameraRoles = null,
+  controlToken = null,
 }: {
   snapshot: PreviewSnapshot | null;
   live: boolean;
   receivedAtMonotonic: number | null;
   /** The assigned ego camera owns the primary tile when it is available. */
   cameraRoles?: Record<string, string | null> | null;
+  /** The run's control token; with it the page tells the backend what its preview receives of each LiveKit camera. */
+  controlToken?: string | null;
 }) {
   const [, forceTick] = useState(0);
   useEffect(() => {
@@ -190,6 +194,9 @@ export function CameraGrid({
 
   // Direct LiveKit tiles sit beside the CaptureServer ones; they have their own connection and readiness.
   const livekit = useLiveKitPreview(liveKitStreams(snapshot?.started));
+  // The backend is in the room only during a take, so the station checklist learns from this page whether each
+  // LiveKit camera's frames are arriving.
+  const noteSight = useLiveKitSightReports(controlToken);
   const cameras = snapshot?.cameras ?? [];
   const livekitShown = livekit.tiles.length > 0 || livekit.phase === "error";
   if (cameras.length === 0 && !livekitShown) {
@@ -267,6 +274,7 @@ export function CameraGrid({
             phase={livekit.phase}
             clock={livekit.clock}
             basis={tile.basis}
+            onSight={(sight) => noteSight(tile.name, sight)}
             // A LiveKit tile is a main view only when no CaptureServer camera claims that place: every head
             // camera when there are several, otherwise the first tile.
             primary={liveKitOnly && (equalHeads ? isHeadTile(tile.name) : index === 0)}

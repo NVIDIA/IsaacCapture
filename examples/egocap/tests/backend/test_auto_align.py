@@ -15,6 +15,7 @@ import pytest
 import yaml
 import zarr
 
+from egocap.calibration.files import HEAD_EXTRINSICS
 from egocap.recording.episode_layout import (
     FINALIZATION_KEEP,
     FINALIZATION_QUARANTINE,
@@ -589,6 +590,70 @@ async def test_an_episode_the_tool_refuses_is_marked_with_its_reason_and_left_un
     await aligner.close(task, 120)
     marker = tmp_path / "out" / "s1_aligned" / ".episode_0.refused"
     assert marker.read_text().strip() and not (tmp_path / "out" / "s1_aligned" / "episode_0").exists()
+
+
+#: What the child runs first when "the software has been updated": a build that reads the next layout.
+UPDATED_BUILD = "from egocap.calibration import provenance\n\nprovenance.SCHEMA_VERSION = 2\n"
+
+
+async def _one_start(out: Path, done) -> list[str]:
+    """One start of the backend's aligner on the output ``out``: what its start-up scan finds, the worker left
+    to run until ``done`` holds, then stopped as a shutdown stops it."""
+    aligner = AutoAligner(out, INDEX)
+    found = [f"{job.session_id}/episode_{job.episode_index}" for job in aligner.scan()]
+    task = asyncio.create_task(aligner.run())
+    # The child is a whole interpreter with its imports to load.
+    for _ in range(1200):
+        if done():
+            break
+        await asyncio.sleep(0.1)
+    await aligner.close(task, 120)
+    assert done()
+    return found
+
+
+async def test_a_take_refused_over_a_newer_session_file_is_not_marked_and_is_aligned_once_the_software_is_updated(
+    tmp_path, monkeypatch, caplog
+):
+    out = tmp_path / "out"
+    session = out / "s1"
+    build_raw(session, timing=timing_under(0.02))
+    state_a_lag(session)
+    stated = json.loads((session / HEAD_EXTRINSICS).read_text())
+    (session / HEAD_EXTRINSICS).write_text(json.dumps({**stated, "schema_version": 2}))
+    write_manifest(session, make_manifest(session, session_id="s1"))
+    marker = out / "s1_aligned" / ".episode_0.refused"
+    aligned = out / "s1_aligned" / "episode_0"
+    caplog.set_level(logging.WARNING, logger=auto_align.logger.name)
+
+    def recorded() -> dict[str, bytes]:
+        return {str(path.relative_to(session)): path.read_bytes() for path in session.rglob("*") if path.is_file()}
+
+    before = recorded()
+
+    # This build reads layout 1: the take is not aligned, the log says what to do, and nothing marks the take
+    # as refused, so every later start finds it again.
+    for _ in range(2):
+        caplog.clear()
+        assert await _one_start(out, lambda: len(caplog.records) > 0) == ["s1/episode_0"]
+        assert [record.getMessage() for record in caplog.records] == [
+            "s1 episode 0 was not time-aligned: not aligned: this session's head_camera_extrinsics.json is "
+            "written in layout 2, and this software reads up to layout 1: the take is not aligned, since the "
+            "camera's lag is stated in that file; update the software to align it"
+        ]
+        assert not marker.exists() and not aligned.exists()
+
+    # The software is updated, as the sentence asks: the next start aligns the take, with its lag taken off.
+    newer = tmp_path / "newer_build"
+    newer.mkdir()
+    (newer / "sitecustomize.py").write_text(UPDATED_BUILD)
+    monkeypatch.setenv("PYTHONPATH", f"{newer}{os.pathsep}{os.environ.get('PYTHONPATH', '')}")
+    assert await _one_start(out, aligned.is_dir) == ["s1/episode_0"]
+    assert not marker.exists()
+    assert zarr.open_group(str(aligned), mode="r").attrs["camera_lag"]["taken_off_s"] == 0.05 + 0.02
+    assert AutoAligner(out, INDEX).scan() == []
+    # Refused or aligned, the recording itself is only read.
+    assert recorded() == before
 
 
 async def test_an_unreadable_manifest_leaves_no_marker_and_a_later_scan_queues_the_episode_again(tmp_path):

@@ -16,7 +16,7 @@ import errno
 import json
 import logging
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -25,7 +25,7 @@ import numpy as np
 import pytest
 import zarr
 
-from egocap.calibration import station_store
+from egocap.calibration import files, station_store
 from egocap.calibration.board import BoardSpec, CalibrationError
 from egocap.calibration.camera_pipeline import CameraCalibrationResult
 from egocap.calibration.files import OPENXR_POSES, POSE_SOURCE_KEY, pose_source_problem
@@ -117,6 +117,7 @@ from recording_service import (
     VideoSample,
     storage_problem,
 )
+from tests.backend import test_setup_checks as day_checks
 from tests.backend.test_recording_adapter import default_tracking_values
 from tests.backend.test_rectification_service import SMALL_CHOICE, launcher_applied
 from tests.recording.unit import calibration_synthetic as synthetic
@@ -322,10 +323,17 @@ class Gate:
     def __init__(self):
         self.failing: dict[str, str] = {}
         self.asked: list[frozenset[str]] = []
+        #: The tracking devices each asking take said it does not record with.
+        self.unused: list[frozenset[str]] = []
 
-    def __call__(self, ignore: frozenset[str] = frozenset()) -> str | None:
+    def __call__(
+        self, ignore: frozenset[str] = frozenset(), unused_devices: frozenset[str] = frozenset()
+    ) -> str | None:
         self.asked.append(ignore)
-        return next((reason for item, reason in self.failing.items() if item not in ignore), None)
+        self.unused.append(unused_devices)
+        # An item named for a tracking device holds only a take that records with that device.
+        left_out = ignore | {f"device:{device}" for device in unused_devices}
+        return next((reason for item, reason in self.failing.items() if item not in left_out), None)
 
 
 class World:
@@ -355,7 +363,13 @@ class World:
                 SimpleNamespace(name=LEFT, width=640, height=480),
             ),
             offered_camera_names=lambda: self.offered,
+            camera_size=lambda name: self.sizes.get(name),
+            livekit_stream=lambda name: SimpleNamespace(name=name) if name in self.over_livekit else None,
         )
+        #: The cameras that reach the backend through the LiveKit room.
+        self.over_livekit: set[str] = set()
+        #: The size of the picture the capture session says each camera sends.
+        self.sizes: dict[str, tuple[int, int]] = {HEAD: (640, 480), LEFT: (640, 480)}
         self.roles: dict[str, str | None] = {"ego": HEAD, "wrist_left": LEFT, "wrist_right": None}
         self.station: SimpleNamespace | None = SimpleNamespace(camera_roles=self.roles, camera_type=None)
         self.stations = SimpleNamespace(registry=SimpleNamespace(selected=self.station))
@@ -936,6 +950,23 @@ async def test_missing_calibration_files_never_hold_the_take_that_produces_them(
     world.gate.failing = {"calibration": "Camera calibration: missing: head_camera_intrinsics.json"}
     assert (await world.service.start_recording(CAMERA_TAKE))["phase"] == "recording"
     assert world.gate.asked == [CALIBRATION_ITEMS] and CALIBRATION_ITEMS == frozenset({"calibration"})
+
+
+async def test_a_tools_take_is_not_held_for_a_required_device_that_tool_does_not_record_with(world):
+    held = "Left glove: not reported by the capture session; this station requires it"
+    world.gate.failing = {"device:glove_left": held}
+    # The headset calibration records the headset and both controllers, and no glove.
+    assert (await world.service.start_recording({**CAMERA_TAKE, "mode": "intrinsic"}))["phase"] == "recording"
+    assert world.gate.unused == [frozenset({"glove_left", "glove_right"})]
+    await world.service.cancel_recording()
+    # The controller-glove offset is fitted on the gloves: its take waits for them.
+    await refused(world.service.start_recording(GLOVE_TAKE), 409, held)
+    assert world.gate.unused[-1] == frozenset()
+    # A device the camera take does record with holds it as it holds any take.
+    world.gate.failing = {"device:controller_left": "Left controller: unavailable; this station requires it"}
+    await refused(
+        world.service.start_recording(CAMERA_TAKE), 409, "Left controller: unavailable; this station requires it"
+    )
 
 
 async def test_a_take_needs_a_camera_the_station_assigns_and_the_session_offers(world):
@@ -2816,6 +2847,62 @@ async def test_a_calibration_solved_for_another_camera_is_not_built_on(world, mo
     assert (await start(GLOVE_TAKE))["phase"] == "recording"
 
 
+async def test_the_overview_says_of_each_file_of_a_newer_layout_that_this_software_cannot_read_it(world):
+    def said(name: str) -> str:
+        return (
+            f"{name} is written in layout 2, and this software reads up to layout 1: update the software, or "
+            "calibrate again with this one"
+        )
+
+    # Every installed file states a newer layout, as on a station rolled back to this build.
+    world.install("head_camera_intrinsics.json", {"schema_version": 2, "K": [[1, 0, 0], [0, 1, 0], [0, 0, 1]]})
+    world.install("head_camera_extrinsics.json", {**POSITION, "schema_version": "2"})
+    world.install(
+        "wrist_calibration_offsets.json", {"n_samples": 40, "pose_source": "openxr", "schema_version": 2.0}
+    )
+    files = {row["name"]: row for row in (await world.service.overview(None))["files"]}
+    for name in ("head_camera_intrinsics.json", "head_camera_extrinsics.json", "wrist_calibration_offsets.json"):
+        assert files[name]["problem"] == said(name)
+    # The layout this build writes is listed without a problem.
+    world.install("head_camera_extrinsics.json", {**POSITION, "schema_version": 1})
+    files = {row["name"]: row for row in (await world.service.overview(None))["files"]}
+    assert "problem" not in files["head_camera_extrinsics.json"]
+
+
+async def test_a_layout_number_of_any_length_is_a_sentence_in_the_overview_and_at_the_start_of_the_day(
+    world, tmp_path
+):
+    def said(name: str) -> str:
+        return (
+            f"{name} is written in a layout far newer than any this software knows, and this software reads up "
+            "to layout 1: update the software, or calibrate again with this one"
+        )
+
+    endless = "9" * 5000
+    lens = {"schema_version": endless, "K": [[1, 0, 0], [0, 1, 0], [0, 0, 1]]}
+    world.install("head_camera_intrinsics.json", lens)
+    world.install("head_camera_extrinsics.json", {**POSITION, "schema_version": endless})
+    world.install(
+        "wrist_calibration_offsets.json", {"n_samples": 40, "pose_source": "openxr", "schema_version": "2.0"}
+    )
+    files = {row["name"]: row for row in (await world.service.overview(None))["files"]}
+    assert files["head_camera_intrinsics.json"]["problem"] == said("head_camera_intrinsics.json")
+    assert files["head_camera_extrinsics.json"]["problem"] == said("head_camera_extrinsics.json")
+    # A number written as text with a fraction part of zero is that number.
+    assert files["wrist_calibration_offsets.json"]["problem"] == (
+        "wrist_calibration_offsets.json is written in layout 2, and this software reads up to layout 1: update "
+        "the software, or calibrate again with this one"
+    )
+    # The start-of-day item reads the same files: it says the sentence, where it could not be evaluated at all.
+    checks = tmp_path / "day"
+    checks.mkdir()
+    day_checks._calibrate(checks, *day_checks.CALIBRATED)
+    newer = json.dumps({**POSITION, "schema_version": endless})
+    day_checks._calibrate(checks, "head_camera_extrinsics.json", content=newer)
+    item = day_checks._by_id(day_checks._items(checks))["calibration"]
+    assert item == (day_checks.WARN, said("head_camera_extrinsics.json"))
+
+
 def test_a_position_or_offsets_that_do_not_say_which_tracking_made_them_are_not_trusted():
     name = "head_camera_extrinsics.json"
     assert POSITION["pose_source"] == "openxr" and pose_source_problem(POSITION, name) is None
@@ -2917,12 +3004,49 @@ async def test_installing_writes_the_stations_files_archives_them_and_stamps_the
     entry = station_store.ledger(world.calibration)["headset"]
     assert entry["operator"] == "Alex_Kim" and entry["files"] == job["installed"]
     assert len(list((world.calibration / "history").rglob("*.json"))) == 2
+    # Each file says from when it is the station's calibration, and that it replaced none; who installed it is
+    # in the ledger alone.
+    assert intrinsics["provenance"]["validity"] == {"valid_from": entry["at"], "supersedes": None}
+    assert position["provenance"]["validity"] == {"valid_from": entry["at"], "supersedes": None}
+    assert "Alex" not in json.dumps(intrinsics) + json.dumps(position)
+    first = files.file_sha256(world.calibration / "head_camera_intrinsics.json")
     # Installing one part again does not list it twice.
     again = await world.service.install({"operator": "alex", "what": ["intrinsics"]})
     assert again["installed"] == job["installed"]
+    # The same solve installed again is the calibration the station already has: the file is left as it is,
+    # since sessions hold its hash, and the ledger alone says who installed it again.
+    assert files.file_sha256(world.calibration / "head_camera_intrinsics.json") == first
+    assert len(list((world.calibration / "history").rglob("*.json"))) == 2
     overview = await world.service.overview(None)
     assert overview["camera_job"]["installed"] == job["installed"]
     assert overview["ledger"]["headset"]["operator"] == "alex"
+    # The note of that second press says it changed nothing, for the page to say so.
+    assert overview["ledger"]["headset"]["unchanged"] == ["head_camera_intrinsics.json"]
+
+
+async def test_one_install_of_two_files_stands_from_one_moment_which_is_the_ledgers(world, monkeypatch):
+    class TickingClock(datetime):
+        """A clock that is a second later at every reading, as two installs either side of a second see it."""
+
+        ticks = 0
+
+        @classmethod
+        def now(cls, tz=None):
+            cls.ticks += 1
+            return datetime(2026, 3, 4, 9, 0, 0, tzinfo=timezone(timedelta(hours=-8))) + timedelta(
+                seconds=cls.ticks
+            )
+
+    await solve_with(world, monkeypatch)
+    monkeypatch.setattr(station_store, "datetime", TickingClock)
+    await world.service.install({"operator": "alex", "what": ["intrinsics", "extrinsics"]})
+    at = station_store.ledger(world.calibration)["headset"]["at"]
+    for name in ("head_camera_intrinsics.json", "head_camera_extrinsics.json"):
+        stated = json.loads((world.calibration / name).read_text())["provenance"]["validity"]
+        assert stated["valid_from"] == at, name
+    # One install, one moment: its two archived copies carry one time in their names.
+    stamps = {path.name.split("_")[0] for path in (world.calibration / "history").rglob("*.json")}
+    assert len(stamps) == 1
 
 
 async def test_installing_ends_the_batch_so_the_next_take_opens_a_session_with_the_installed_files(
@@ -3524,12 +3648,21 @@ async def test_the_overview_shows_what_is_installed_which_cameras_are_live_and_w
         "name": "right_wrist_camera_intrinsics.json",
         "present": False,
     }
-    said_of_every_camera = {"default_model": "pinhole", "rectified": False, "rectification_waits": False}
+    said_of_every_camera = {
+        "default_model": "pinhole",
+        "rectified": False,
+        "rectification_waits": False,
+        # The head camera's file was solved for another camera, which is said of the file; no size is held
+        # against it. No other role has a readable lens file.
+        "picture_notes": {"lens": None, "position": None},
+    }
     assert overview["cameras"] == [
         {
             "role": "ego",
             "camera": HEAD,
             "live": True,
+            # The capture server delivers it: nothing joins a video room to see it.
+            "video_room": False,
             "intrinsics_file": "head_camera_intrinsics.json",
             **said_of_every_camera,
         },
@@ -3537,6 +3670,7 @@ async def test_the_overview_shows_what_is_installed_which_cameras_are_live_and_w
             "role": "wrist_left",
             "camera": LEFT,
             "live": False,
+            "video_room": False,
             "intrinsics_file": "left_wrist_camera_intrinsics.json",
             **said_of_every_camera,
         },
@@ -3544,10 +3678,19 @@ async def test_the_overview_shows_what_is_installed_which_cameras_are_live_and_w
             "role": "wrist_right",
             "camera": None,
             "live": False,
+            "video_room": False,
             "intrinsics_file": "right_wrist_camera_intrinsics.json",
             **said_of_every_camera,
         },
     ]
+    # A camera that reaches the backend through the LiveKit room is said to: the live check joins the room for it.
+    world.over_livekit = {LEFT}
+    assert [camera["video_room"] for camera in (await world.service.overview(None))["cameras"]] == [
+        False,
+        True,
+        False,
+    ]
+    world.over_livekit = set()
     assert (
         overview["ledger"] == {} and overview["recording"] is None and overview["camera_job"] == {"state": "idle"}
     )
@@ -3582,6 +3725,70 @@ async def test_a_ledger_edited_by_hand_is_shown_as_far_as_it_has_the_expected_sh
     }
     # Nothing in it can make the reply impossible to send.
     json.dumps(overview, allow_nan=False)
+
+
+def _picture_notes(overview: dict, role: str = "ego") -> dict:
+    return next(camera for camera in overview["cameras"] if camera["role"] == role)["picture_notes"]
+
+
+async def test_the_overview_says_before_a_take_when_a_camera_sends_another_size_than_its_lens_file_was_solved_at(
+    world,
+):
+    nothing = {"lens": None, "position": None}
+    world.install("head_camera_intrinsics.json", {**good_record(), "camera": HEAD})
+    world.install("left_wrist_camera_intrinsics.json", {**good_record(), "camera": LEFT})
+    # The size the files were solved at: nothing to say.
+    assert _picture_notes(await world.service.overview(None)) == nothing
+    # The camera was started in another picture mode.
+    world.sizes[HEAD], world.sizes[LEFT] = (1280, 960), (320, 240)
+    overview = await world.service.overview(None)
+    assert _picture_notes(overview) == {
+        "lens": (
+            "head_camera_intrinsics.json was solved on a 640x480 picture, and this camera now sends 1280x960. "
+            "A solve from this take replaces it with one for the new size: if the size changed by mistake, set "
+            "the camera's picture mode back before recording"
+        ),
+        "position": (
+            "head_camera_intrinsics.json is for a 640x480 picture, and this camera now sends 1280x960, so the "
+            "camera's position cannot be solved against it. Solve the lens as well, or set the camera's picture "
+            "mode back before recording"
+        ),
+    }
+    # A wrist camera has a lens to solve and no position.
+    wrist = _picture_notes(overview, "wrist_left")
+    assert wrist["position"] is None
+    assert wrist["lens"].startswith("left_wrist_camera_intrinsics.json was solved on a 640x480 picture, and this")
+    # A role with no camera, and one with no lens file, have nothing to hold a size against.
+    assert _picture_notes(overview, "wrist_right") == nothing
+    # The note only tells: the take still starts.
+    world.show(HEAD, board_picture())
+    assert (await world.service.start_recording({**CAMERA_TAKE, "mode": "intrinsic"}))["phase"] == "recording"
+
+
+@pytest.mark.parametrize("case", ["size unknown", "another camera's file", "unreadable file", "no file"])
+async def test_a_size_is_held_against_a_lens_file_only_when_both_are_known_and_the_file_is_this_cameras(
+    world, case
+):
+    world.sizes[HEAD] = (1280, 960)
+    if case == "size unknown":
+        world.install("head_camera_intrinsics.json", {**good_record(), "camera": HEAD})
+        del world.sizes[HEAD]
+    elif case == "another camera's file":
+        # Replaced whatever its size: that is said of the file, not of the picture.
+        world.install("head_camera_intrinsics.json", {**good_record(), "camera": "cam_a"})
+    elif case == "unreadable file":
+        world.install("head_camera_intrinsics.json", {"K": "not a matrix"})
+    assert _picture_notes(await world.service.overview(None)) == {"lens": None, "position": None}
+
+
+async def test_a_corrected_cameras_picture_is_not_held_against_its_lens_files_size(tmp_path):
+    # The published picture has the size its rectification gave it; that case has its own words on the page.
+    for streams in (StreamsState(cameras={HEAD: corrected_stream()}), UnreadStreams(problem="unreadable")):
+        (tmp_path / type(streams).__name__).mkdir()
+        made = World(tmp_path / type(streams).__name__, streams=streams)
+        made.install("head_camera_intrinsics.json", {**good_record(), "camera": HEAD})
+        made.sizes[HEAD] = (1280, 960)
+        assert _picture_notes(await made.service.overview(None)) == {"lens": None, "position": None}
 
 
 async def test_values_a_hand_left_in_the_calibration_files_never_make_the_overview_impossible_to_send(world):
@@ -3649,6 +3856,13 @@ def test_what_a_file_says_reaches_the_page_only_as_far_as_a_reply_can_carry_it()
         "headset": {"date": "2026-03-04", "files": ["head_camera_intrinsics.json"]},
         "wrist": {"date": "2026-03-03", "operator": "alex", "files": []},
     }
+    # The files an install left unchanged are passed on by name, and only names of the entry's own files.
+    lens = "head_camera_intrinsics.json"
+    noted = {"headset": {"files": [lens], "unchanged": [lens, half]}}
+    assert calibration_service._ledger_rows(noted)["headset"]["unchanged"] == [lens]
+    for nothing in ("all", [], ["head_camera_extrinsics.json"], [half]):
+        noted["headset"]["unchanged"] = nothing
+        assert "unchanged" not in calibration_service._ledger_rows(noted)["headset"]
 
 
 async def test_a_calibration_file_replaced_while_the_overview_reads_it_is_listed_without_its_camera(

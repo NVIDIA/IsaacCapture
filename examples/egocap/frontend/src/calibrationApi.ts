@@ -12,6 +12,7 @@
  * change's bound: it plans a correction and may decode a frame of a recorded take first.
  */
 import type {
+  BoardSpec,
   CalibrationFile,
   CalibrationOverview,
   CalibrationPart,
@@ -20,6 +21,7 @@ import type {
   CameraJob,
   CameraSolveRequest,
   InstallBatchOutcome,
+  LiveCheckStatus,
   RectificationCamera,
   RectificationListing,
   RectificationPlanChange,
@@ -265,6 +267,31 @@ export function stopCalibrationRecording(controlToken: string): Promise<Calibrat
 /** Discard the calibration take. */
 export function cancelCalibrationRecording(controlToken: string): Promise<CalibrationRecording> {
   return change("/recording/cancel", controlToken, {}, parseRecording);
+}
+
+/** Checks what the check's display reads without guarding: where it stands and what it says of itself. */
+export function parseLiveCheck(value: unknown): LiveCheckStatus {
+  const record = fieldsOf(value);
+  const check = record.check;
+  const sound = (record.phase === "checking" || record.phase === "stopped") && typeof record.note === "string";
+  if (!sound || (check !== null && check !== undefined && !isTextList(fieldsOf(check).hints))) throw new SettingsParseError("calibration check is malformed");
+  return value as LiveCheckStatus;
+}
+
+/** Start a live check of the installed head-camera calibration against the board described. Nothing is recorded. */
+export function startCalibrationCheck(controlToken: string, request: { board: BoardSpec }): Promise<LiveCheckStatus> {
+  return change("/check", controlToken, request, parseLiveCheck);
+}
+
+/** Read where the live check stands, after a look at the newest live picture; rejects with a 404
+ * `SettingsHttpError` when no check runs. */
+export function fetchCalibrationCheck(controlToken: string, signal?: AbortSignal): Promise<LiveCheckStatus> {
+  return read("/check", controlToken, signal, async (response) => parseLiveCheck(await response.json()));
+}
+
+/** End the live check. It wrote nothing, so there is nothing to keep. */
+export function stopCalibrationCheck(controlToken: string): Promise<LiveCheckStatus> {
+  return change("/check/stop", controlToken, {}, parseLiveCheck);
 }
 
 /** Start solving a take in the background; the reply is the job to poll. */

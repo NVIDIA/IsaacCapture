@@ -2,10 +2,10 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-/** The end-of-day dialog: the day's takes and their outcomes, the station's time and notes, correcting a task, saving. */
+/** The end-of-day dialog: the day's takes and their outcomes, the station's time and notes, correcting a task or a studio, saving. */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { CorrectionReply, DayReportReply } from "./dayReportApi";
+import { CorrectionRefused, type CorrectionReply, type DayReportReply, type StudioCorrectionReply } from "./dayReportApi";
 import { DAY_REPORT_FIXTURE, UPTIME_FIXTURE } from "./dayReportTestDoubles";
 import type { PendingTakeControls } from "./PendingTakesCard";
 import {
@@ -44,6 +44,7 @@ function fakeBackend(reply: DayReportReply | Error = DAY_REPORT_FIXTURE): WrapUp
     }),
     save: vi.fn(async () => ({ ...DAY_REPORT_FIXTURE, saved: { report: "bench_a_2026-03-09_report.json", activity_log: "bench_a_2026-03-09_activity.json" } })),
     correct: vi.fn(async () => ({ session: "s", updated: ["episode_0", "episode_1"], missing: ["episode_2"], config_updated: true })),
+    correctStudio: vi.fn(async () => ({ session: "s", studio: "Living_room", updated: ["episode_0", "episode_1", "episode_2"], config_updated: true })),
     saveNotes: vi.fn(async (_token: string, _station: string, next: string) => {
       notes = next;
       return { ...UPTIME_FIXTURE, notes };
@@ -609,6 +610,30 @@ describe("correcting a task", () => {
     expect((within(sessions).getByLabelText("Correct task") as HTMLInputElement).value).toBe("Wash the cup.");
   });
 
+  it("reads the report again after a task correction that failed and left a take changed, and not after a plain refusal", async () => {
+    const backend = fakeBackend();
+    const stuck = "the labels could not all be written, and episode_0 could not be put back: it carries the new task now, and the rest what they said before";
+    const whole = "episode_1 cannot be rewritten (its folder is read-only), so nothing was changed";
+    // The first correction fails part-way and leaves a take; the second is refused before anything is written.
+    backend.correct = vi
+      .fn<WrapUpBackend["correct"]>()
+      .mockRejectedValueOnce(new CorrectionRefused(stuck, ["episode_0"]))
+      .mockRejectedValue(new CorrectionRefused(whole, []));
+    renderDialog({}, backend);
+    const sessions = await region("Sessions");
+    expect(backend.load).toHaveBeenCalledTimes(1);
+    fireEvent.change(within(sessions).getByLabelText("Takes to correct"), { target: { value: "0-2" } });
+    fireEvent.change(within(sessions).getByLabelText("Correct task"), { target: { value: "Wash the cup." } });
+    fireEvent.click(within(sessions).getByRole("button", { name: "Correct" }));
+    expect(await within(sessions).findByText(`Not corrected: ${stuck}`)).toBeTruthy();
+    // The table shows what the recording holds now, which is no longer what it showed.
+    await waitFor(() => expect(backend.load).toHaveBeenCalledTimes(2));
+    expect((within(sessions).getByLabelText("Correct task") as HTMLInputElement).value).toBe("Wash the cup.");
+    fireEvent.click(within(sessions).getByRole("button", { name: "Correct" }));
+    expect(await within(sessions).findByText(`Not corrected: ${whole}`)).toBeTruthy();
+    expect(backend.load).toHaveBeenCalledTimes(2);
+  });
+
   it("offers each routed group of a session as the place to correct, and none when no take was finalized", async () => {
     const [session] = DAY_REPORT_FIXTURE.report.sessions;
     const routed = {
@@ -647,8 +672,9 @@ describe("correcting a task", () => {
     fireEvent.click(within(sessions).getByRole("button", { name: "Correct" }));
     await waitFor(() => expect(backend.correct).toHaveBeenCalledWith("tok", { session: "Bathroom/2026-03-09-08-40-00", episodes: "0", task: "Wash the cup." }));
     expect(await within(sessions).findByText("Corrected episode_0, episode_1 in Bathroom/2026-03-09-08-40-00. Not found: episode_2.")).toBeTruthy();
-    // The session whose only take was rejected has nothing to relabel, and its unreadable record is reported.
-    expect(sessions.querySelectorAll(".wrap-up-correction")).toHaveLength(1);
+    // The session whose only take was rejected has nothing to relabel, and its unreadable record is reported:
+    // the task and studio forms on the page are both the routed session's.
+    expect(Array.from(sessions.querySelectorAll(".wrap-up-correction legend")).map((legend) => legend.textContent)).toEqual(["Correct a task", "Correct the studio"]);
     expect(within(sessions).getByText("session_nothing_kept")).toBeTruthy();
     expect(within(sessions).getByText("Take record not counted: episode_9.json: unsupported manifest")).toBeTruthy();
   });
@@ -683,6 +709,192 @@ describe("correcting a task", () => {
     ]);
     // One group leaves nothing to choose for a correction.
     expect(within(sessions).queryByLabelText("Recorded under")).toBeNull();
+  });
+});
+
+describe("correcting a session's studio", () => {
+  const studioForm = async () => within(await region("Sessions")).getByRole("group", { name: "Correct the studio" });
+  /** The fixture's day with a studio on its takes, as a recording that was given one reports them. */
+  const labelled = (studios: Array<string | null>): DayReportReply => {
+    const [session] = DAY_REPORT_FIXTURE.report.sessions;
+    return { ...DAY_REPORT_FIXTURE, report: { ...DAY_REPORT_FIXTURE.report, sessions: [{ ...session, episodes: session.episodes.map((episode, index) => ({ ...episode, studio: studios[index] ?? null })) }] } };
+  };
+
+  it("says no studio is recorded, has no studio column, and says the files stay where they are", async () => {
+    renderDialog();
+    const form = await studioForm();
+    expect(within(form).getByText("No studio is recorded for these takes. Only the label in the recording changes: the files stay where they are.")).toBeTruthy();
+    expect(within(await region("Sessions")).getAllByRole("columnheader").map((head) => head.textContent)).not.toContain("Studio");
+    expect((within(form).getByRole("button", { name: "Correct studio" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(form).getByLabelText("Correct studio") as HTMLInputElement).maxLength).toBe(64);
+    // The card says the same of every correction made here.
+    expect(within(await region("Sessions")).getByText(/A take's task and a session's studio can be corrected here; the video and tracking stay as recorded, and the files stay where they are\./)).toBeTruthy();
+  });
+
+  it("shows each take's studio once any take has one, and what the session is recorded as", async () => {
+    renderDialog({}, fakeBackend(labelled(["Kitchen", "Kitchen", "Kitchen", null, null])));
+    const sessions = await region("Sessions");
+    expect(within(sessions).getAllByRole("columnheader").map((head) => head.textContent)).toEqual(["Take", "Outcome", "Time", "Task", "Studio", "Operator", "Issues"]);
+    expect(within(sessions).getAllByRole("row").slice(1).map((row) => row.querySelectorAll("td")[4].textContent)).toEqual(["Kitchen", "Kitchen", "Kitchen", "—", "—"]);
+    expect(within(await studioForm()).getByText(/^Recorded as Kitchen\. Only the label in the recording changes/)).toBeTruthy();
+  });
+
+  it("names every studio when the takes of a session are not labelled alike", async () => {
+    renderDialog({}, fakeBackend(labelled(["Kitchen", "Pantry", "Kitchen", null, null])));
+    expect(within(await studioForm()).getByText(/^Recorded as Kitchen and Pantry\./)).toBeTruthy();
+  });
+
+  it("sends the session and the studio alone, says what was stored and that nothing moved, and reads the report again", async () => {
+    const { backend } = renderDialog();
+    const form = await studioForm();
+    fireEvent.change(within(form).getByLabelText("Correct studio"), { target: { value: "  Living room " } });
+    fireEvent.click(within(form).getByRole("button", { name: "Correct studio" }));
+    expect(await within(form).findByText("Studio set to Living_room for 3 takes. The files were not moved.")).toBeTruthy();
+    expect(backend.correctStudio).toHaveBeenCalledWith("tok", { session: "session_20260309-081500_abc123", studio: "Living room" });
+    expect(backend.correct).not.toHaveBeenCalled();
+    expect((within(form).getByLabelText("Correct studio") as HTMLInputElement).value).toBe("");
+    await waitFor(() => expect(backend.load).toHaveBeenCalledTimes(2));
+  });
+
+  it("counts one take in the singular, and says so when the session holds no recorded take", async () => {
+    const backend = fakeBackend();
+    backend.correctStudio = vi
+      .fn<WrapUpBackend["correctStudio"]>()
+      .mockResolvedValueOnce({ session: "s", studio: "Pantry", updated: ["episode_0"], config_updated: true })
+      .mockResolvedValueOnce({ session: "s", studio: "Pantry", updated: [], config_updated: false });
+    renderDialog({}, backend);
+    const form = await studioForm();
+    fireEvent.change(within(form).getByLabelText("Correct studio"), { target: { value: "Pantry" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Correct studio" }));
+    expect(await within(form).findByText("Studio set to Pantry for 1 take. The files were not moved.")).toBeTruthy();
+    fireEvent.change(within(form).getByLabelText("Correct studio"), { target: { value: "Pantry" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Correct studio" }));
+    expect(await within(form).findByText("Nothing to relabel: no recorded take.")).toBeTruthy();
+  });
+
+  it("shows the backend's reason for a refused correction, such as a take still waiting, and keeps what was typed", async () => {
+    const backend = fakeBackend();
+    const waiting = "an interrupted take of this session must be recovered or discarded first: where it is filed depends on the labels it was recorded under";
+    backend.correctStudio = vi.fn(async () => {
+      throw new SettingsHttpError(waiting);
+    });
+    renderDialog({}, backend);
+    const form = await studioForm();
+    fireEvent.change(within(form).getByLabelText("Correct studio"), { target: { value: "Pantry" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Correct studio" }));
+    expect(await within(form).findByText(`Not corrected: ${waiting}`)).toBeTruthy();
+    expect((within(form).getByLabelText("Correct studio") as HTMLInputElement).value).toBe("Pantry");
+  });
+
+  it("reads the report again after a correction that failed and left a label changed, and not after a plain refusal", async () => {
+    const backend = fakeBackend();
+    const stuck = "the labels could not all be written, and episode_0 could not be put back: it says Pantry now, and the rest what they said before";
+    const open = "this session is open in a recorder; end its batch there before correcting it";
+    // The first correction fails part-way and leaves a label; the second is refused before anything is written.
+    backend.correctStudio = vi
+      .fn<WrapUpBackend["correctStudio"]>()
+      .mockRejectedValueOnce(new CorrectionRefused(stuck, ["episode_0"]))
+      .mockRejectedValue(new CorrectionRefused(open, []));
+    renderDialog({}, backend);
+    const form = await studioForm();
+    expect(backend.load).toHaveBeenCalledTimes(1);
+    fireEvent.change(within(form).getByLabelText("Correct studio"), { target: { value: "Pantry" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Correct studio" }));
+    // The sentence is the backend's, whole: which label stayed, and that the rest are as they were.
+    expect(await within(form).findByText(`Not corrected: ${stuck}`)).toBeTruthy();
+    // The table shows what the disk holds now, which is no longer what it showed.
+    await waitFor(() => expect(backend.load).toHaveBeenCalledTimes(2));
+    expect((within(form).getByLabelText("Correct studio") as HTMLInputElement).value).toBe("Pantry");
+    fireEvent.click(within(form).getByRole("button", { name: "Correct studio" }));
+    expect(await within(form).findByText(`Not corrected: ${open}`)).toBeTruthy();
+    expect(backend.load).toHaveBeenCalledTimes(2);
+  });
+
+  it("offers each routed group as what to relabel, and says its files stay in the folder they were recorded under", async () => {
+    const [session] = DAY_REPORT_FIXTURE.report.sessions;
+    const routed = {
+      ...DAY_REPORT_FIXTURE,
+      report: {
+        ...DAY_REPORT_FIXTURE.report,
+        sessions: [
+          {
+            ...session,
+            episodes: [
+              { ...session.episodes[0], location: "Kitchen/2026-03-09-08-15-00/episode_4", studio: "Kitchen" },
+              { ...session.episodes[1], location: "Bathroom/2026-03-09-08-40-00/episode_0", studio: "Bathroom" },
+            ],
+          },
+        ],
+      },
+    };
+    const backend = fakeBackend(routed);
+    backend.correctStudio = vi.fn(async () => ({ session: "s", studio: "Pantry", updated: ["episode_0"], config_updated: false }));
+    renderDialog({}, backend);
+    const form = await studioForm();
+    const holder = within(form).getByLabelText("Studio recorded under") as HTMLSelectElement;
+    expect(Array.from(holder.options).map((option) => option.value)).toEqual(["Kitchen/2026-03-09-08-15-00", "Bathroom/2026-03-09-08-40-00"]);
+    expect(within(form).getByText("Recorded as Kitchen. Only the label in the recording changes: the files stay where they are, in the folder they were recorded under.")).toBeTruthy();
+    fireEvent.change(holder, { target: { value: "Bathroom/2026-03-09-08-40-00" } });
+    expect(within(form).getByText(/^Recorded as Bathroom\./)).toBeTruthy();
+    fireEvent.change(within(form).getByLabelText("Correct studio"), { target: { value: "Pantry" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Correct studio" }));
+    expect(await within(form).findByText("Studio set to Pantry for 1 take in Bathroom/2026-03-09-08-40-00. The files were not moved.")).toBeTruthy();
+    expect(backend.correctStudio).toHaveBeenCalledWith("tok", { session: "Bathroom/2026-03-09-08-40-00", studio: "Pantry" });
+  });
+
+  it("keeps focus in the form while the correction is being sent, sends it once, and holds the group chosen", async () => {
+    const backend = fakeBackend();
+    let answer: (reply: StudioCorrectionReply) => void = () => {};
+    backend.correctStudio = vi.fn(() => new Promise<StudioCorrectionReply>((resolve) => (answer = resolve)));
+    renderDialog({}, backend);
+    const form = await studioForm();
+    const studio = within(form).getByLabelText("Correct studio") as HTMLInputElement;
+    fireEvent.change(studio, { target: { value: "Pantry" } });
+    studio.focus();
+    fireEvent.click(within(form).getByRole("button", { name: "Correct studio" }));
+    const busy = (await within(form).findByRole("button", { name: "Correcting…" })) as HTMLButtonElement;
+    expect(document.activeElement).toBe(studio);
+    expect([studio.disabled, studio.readOnly]).toEqual([false, true]);
+    expect([busy.disabled, busy.getAttribute("aria-busy"), busy.getAttribute("aria-disabled")]).toEqual([false, "true", "true"]);
+    fireEvent.click(busy);
+    expect(backend.correctStudio).toHaveBeenCalledTimes(1);
+    await act(async () => answer({ session: "s", studio: "Pantry", updated: ["episode_0"], config_updated: true }));
+    await within(form).findByText(/^Studio set to Pantry/);
+    expect(studio.readOnly).toBe(false);
+  });
+
+  it("moves focus from the button to the studio field once the correction is written, since the emptied form disables the button", async () => {
+    renderDialog();
+    const form = await studioForm();
+    const studio = within(form).getByLabelText("Correct studio") as HTMLInputElement;
+    fireEvent.change(studio, { target: { value: "Pantry" } });
+    const send = within(form).getByRole("button", { name: "Correct studio" }) as HTMLButtonElement;
+    send.focus();
+    fireEvent.click(send);
+    await within(form).findByText(/^Studio set to/);
+    expect(send.disabled).toBe(true);
+    expect(document.activeElement).toBe(studio);
+  });
+
+  it("asks before closing over a half-typed studio, also while the task form is empty, and not once it is cleared", async () => {
+    const { props } = renderDialog();
+    const form = await studioForm();
+    const studio = within(form).getByLabelText("Correct studio");
+    fireEvent.change(studio, { target: { value: "Pan" } });
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("group", { name: "Discard unsaved changes?" })).not.toBeNull();
+    expect(props.onClose).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+    // Typing in the task form and clearing it again does not make the studio's draft look saved.
+    const takes = within(await region("Sessions")).getByLabelText("Takes to correct");
+    fireEvent.change(takes, { target: { value: "2" } });
+    fireEvent.change(takes, { target: { value: "" } });
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(props.onClose).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+    fireEvent.change(studio, { target: { value: "" } });
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(props.onClose).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -758,6 +970,20 @@ describe("keyboard focus in the end-of-day dialog", () => {
     await act(async () => answer({ session: "s", updated: ["episode_0"], missing: [], config_updated: true }));
     await within(sessions).findByText(/^Corrected episode_0/);
     expect(task.readOnly).toBe(false);
+  });
+
+  it("moves focus from the button to the takes field once a task correction is written, since the emptied form disables the button", async () => {
+    renderDialog();
+    const sessions = await region("Sessions");
+    const takes = within(sessions).getByLabelText("Takes to correct") as HTMLInputElement;
+    fireEvent.change(takes, { target: { value: "0" } });
+    fireEvent.change(within(sessions).getByLabelText("Correct task"), { target: { value: "Wash the cup." } });
+    const send = within(sessions).getByRole("button", { name: "Correct" }) as HTMLButtonElement;
+    send.focus();
+    fireEvent.click(send);
+    await within(sessions).findByText(/^Corrected /);
+    expect(send.disabled).toBe(true);
+    expect(document.activeElement).toBe(takes);
   });
 });
 

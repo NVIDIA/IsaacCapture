@@ -15,6 +15,8 @@ function take(index: number, disposition: TakeDisposition, seconds: number, extr
     disposition,
     duration_seconds: seconds,
     task: "Pour water.",
+    // A recording that was never given a studio reports none.
+    studio: null,
     task_details: "",
     operator: "alex",
     issues: [],

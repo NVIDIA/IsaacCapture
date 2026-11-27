@@ -22,7 +22,7 @@ import numpy as np
 import pytest
 
 from egocap.calibration import files as calibration_files
-from egocap.calibration import station_store
+from egocap.calibration import provenance, station_store
 from egocap.calibration.files import (
     HEAD_EXTRINSICS,
     HEAD_INTRINSICS,
@@ -112,6 +112,11 @@ def nested_too_deep(content):
     return json.dumps(content).replace(json.dumps(TOO_DEEP), NESTED)
 
 
+def as_given(content):
+    # An installed or archived file as the record it was installed from: without what the install stated.
+    return provenance.without_validity(json.loads(content))
+
+
 def archived(directory, name):
     # Every archived copy of the file, by its path under the history, with what it holds.
     history = directory / HISTORY_DIR
@@ -150,11 +155,17 @@ def test_a_calibration_is_installed_archived_and_noted_in_the_ledger(tmp_path):
         f"{HISTORY_DIR}/2026-03-04/091507_{HEAD_INTRINSICS}",
     ]
     # The live file is one a recorder can load, and the archive is the same content.
-    assert load_intrinsics(directory / HEAD_INTRINSICS).record == INTRINSICS
-    assert (
-        json.loads((directory / HISTORY_DIR / "2026-03-04" / f"091507_{HEAD_INTRINSICS}").read_text())
-        == INTRINSICS
-    )
+    installed_record = load_intrinsics(directory / HEAD_INTRINSICS).record
+    archive = directory / HISTORY_DIR / "2026-03-04" / f"091507_{HEAD_INTRINSICS}"
+    assert json.loads(archive.read_text()) == installed_record
+    # What was installed is the record given, with what only the install knows stated beside it: from when it
+    # is the station's calibration, and that it replaced nothing.
+    assert provenance.without_validity(installed_record) == INTRINSICS
+    assert installed_record["provenance"] == {
+        "validity": {"valid_from": "2026-03-04T09:15:07-08:00", "supersedes": None}
+    }
+    # The record handed in is the caller's, and is left as it was.
+    assert "provenance" not in INTRINSICS
     assert entry == {
         "date": "2026-03-04",
         "at": "2026-03-04T09:15:07-08:00",
@@ -175,7 +186,8 @@ def test_what_an_install_writes_has_the_permissions_of_any_new_file(tmp_path):
         (directory / HEAD_INTRINSICS).chmod(0o600)
         (directory / LEDGER_NAME).chmod(0o600)
         evening = MORNING.replace(hour=18, minute=30, second=0)
-        install(directory, HEAD_INTRINSICS, INTRINSICS, kind="head_camera", operator="day shift", now=evening)
+        solved_again = {**INTRINSICS, "rms_calibrate_camera": 0.3}
+        install(directory, HEAD_INTRINSICS, solved_again, kind="head_camera", operator="day shift", now=evening)
         probe = directory / "probe"
         probe.write_text("")
         ordinary = stat.S_IMODE(probe.stat().st_mode)
@@ -505,7 +517,7 @@ def test_a_ledger_read_but_nested_too_deep_to_write_back_still_gets_the_entry_of
         "operator": "day shift",
         "files": [HEAD_INTRINSICS],
     }
-    assert load_intrinsics(directory / HEAD_INTRINSICS).record == INTRINSICS
+    assert provenance.without_validity(load_intrinsics(directory / HEAD_INTRINSICS).record) == INTRINSICS
     # Every entry an install made is still there; what could not be written back is not.
     stored = json.loads((directory / LEDGER_NAME).read_text())
     assert stored == {"headset": entry, "wrist": NIGHT_ENTRY, **left_of_it}
@@ -786,7 +798,7 @@ def test_history_that_cannot_be_read_does_not_stand_in_for_a_copy(tmp_path):
         now=later,
     )
     kept = tmp_path / HISTORY_DIR / "2026-03-06" / f"091507_replaced_{HEAD_INTRINSICS}"
-    assert json.loads(kept.read_text()) == INTRINSICS
+    assert as_given(kept.read_bytes()) == INTRINSICS
 
 
 @pytest.mark.parametrize("name", CALIBRATION_FILES)
@@ -808,9 +820,216 @@ def test_a_file_placed_by_hand_is_kept_once_however_many_installs_follow_it(tmp_
     }
     # The one kept copy is the hand-placed file, and each install still has its own.
     assert copies[f"2026-03-04/091507_replaced_{name}"] == by_hand
-    assert json.loads(copies[f"2026-03-04/091507_{name}"]) == {"turn": 0}
-    assert json.loads(copies[f"2026-03-04/091507-2_{name}"]) == {"turn": 1}
-    assert json.loads((tmp_path / name).read_text()) == {"turn": 3}
+    assert as_given(copies[f"2026-03-04/091507_{name}"]) == {"turn": 0}
+    assert as_given(copies[f"2026-03-04/091507-2_{name}"]) == {"turn": 1}
+    assert as_given((tmp_path / name).read_bytes()) == {"turn": 3}
+
+
+def test_each_installed_file_names_the_file_it_replaced_by_the_hash_of_its_bytes(tmp_path):
+    def validity(path):
+        return json.loads(path.read_text())["provenance"]["validity"]
+
+    def sha256(path):
+        return calibration_files.file_sha256(path)
+
+    live = tmp_path / HEAD_INTRINSICS
+    install(tmp_path, HEAD_INTRINSICS, INTRINSICS, kind="headset", operator="day shift", now=MORNING)
+    assert validity(live) == {"valid_from": "2026-03-04T09:15:07-08:00", "supersedes": None}
+    first = sha256(live)
+    # The next one names the first by its bytes and by when it says it was made: a chain a reader of any
+    # session's copy can follow, though no installed file is ever rewritten.
+    later = MORNING + timedelta(hours=1)
+    solved_again = {**INTRINSICS, "rms_calibrate_camera": 0.3, "calibrated_at": "2026-03-04T10:14:00-08:00"}
+    install(tmp_path, HEAD_INTRINSICS, solved_again, kind="headset", operator="day shift", now=later)
+    assert validity(live) == {
+        "valid_from": "2026-03-04T10:15:07-08:00",
+        "supersedes": {"sha256": first, "calibrated_at": "2026-03-04T09:14:00-08:00"},
+    }
+    assert sha256(tmp_path / HISTORY_DIR / "2026-03-04" / f"091507_{HEAD_INTRINSICS}") == first
+    # The archived copy of an install is the installed file, validity included.
+    assert (tmp_path / HISTORY_DIR / "2026-03-04" / f"101507_{HEAD_INTRINSICS}").read_bytes() == live.read_bytes()
+
+    # A file placed by hand is named the same way, whatever it holds. Its time is carried only when it is a
+    # date and time: whatever else a hand wrote there would be copied into every later file and every session.
+    for by_hand, made in (
+        (b'{"placed": "by hand"}', None),
+        (b"not json at all", None),
+        (b"[1, 2]", None),
+        (b'{"calibrated_at": "a\\nb"}', None),
+        (b'{"calibrated_at": "by someone on some machine, in a folder of theirs"}', None),
+        (b'{"calibrated_at": 7}', None),
+        (b'{"calibrated_at": "2026-02-01T08:00:00+00:00"}', "2026-02-01T08:00:00+00:00"),
+        # Carried in the one form every date here is written in, whatever form the file used.
+        (b'{"calibrated_at": "2026-02-01 08:00:00"}', "2026-02-01T08:00:00"),
+    ):
+        live.write_bytes(by_hand)
+        replaced = sha256(live)
+        later += timedelta(hours=1)
+        install(tmp_path, HEAD_INTRINSICS, INTRINSICS, kind="headset", operator="day shift", now=later)
+        assert validity(live)["supersedes"] == {"sha256": replaced, "calibrated_at": made}
+
+
+@pytest.mark.parametrize(
+    ("stated", "carried"),
+    [
+        ("2026-03-04T10:20:30+00:00", "2026-03-04T10:20:30+00:00"),
+        ("2026-03-04T10:20:30Z", "2026-03-04T10:20:30+00:00"),
+        ("2026-03-04 10:20:30", "2026-03-04T10:20:30"),
+        ("2026-03-04x10:20:30", "2026-03-04T10:20:30"),
+        ("20260304T102030", "2026-03-04T10:20:30"),
+        ("2026-03-04", "2026-03-04T00:00:00"),
+        ("2026-03-04T10:20:30." + "1234567890" * 3, "2026-03-04T10:20:30.123456"),
+        ("2026-03-04T10:20:30." + "7" * 100_000, "2026-03-04T10:20:30.777777"),
+        ("2026-03-04T10:20:30," + "7" * 80, "2026-03-04T10:20:30.777777"),
+        ("2026-03-04T10:20:30+05:30:15.123456", "2026-03-04T10:20:30+05:30:15.123456"),
+    ],
+    ids=[
+        "as this store writes it",
+        "Z for the offset",
+        "a space between",
+        "another letter between",
+        "no separators",
+        "a date alone",
+        "a fraction of thirty digits",
+        "a fraction of a hundred thousand digits",
+        "a comma and eighty digits",
+        "an offset with seconds",
+    ],
+)
+def test_the_date_of_a_replaced_file_is_carried_in_one_bounded_form_whatever_form_the_file_wrote(
+    tmp_path, stated, carried
+):
+    live = tmp_path / HEAD_INTRINSICS
+    live.write_text(json.dumps({"calibrated_at": stated}))
+    install(tmp_path, HEAD_INTRINSICS, INTRINSICS, kind="headset", operator="day shift", now=MORNING)
+    record = json.loads(live.read_text())
+    assert record["provenance"]["validity"]["supersedes"]["calibrated_at"] == carried
+    # What is carried is copied into every later file and session: never longer than a date and time is.
+    assert len(carried) <= 42 and len(live.read_bytes()) < 2000
+
+
+def test_an_install_says_when_the_file_it_replaced_could_not_be_read(tmp_path):
+    def supersedes():
+        return json.loads((tmp_path / HEAD_INTRINSICS).read_text())["provenance"]["validity"]["supersedes"]
+
+    # Nothing was installed: nothing was replaced.
+    install(tmp_path, HEAD_INTRINSICS, INTRINSICS, kind="headset", operator="day shift", now=MORNING)
+    assert supersedes() is None
+    # A file that is there and cannot be read was replaced all the same, and the next file says so: it names
+    # no bytes, which is not the same as naming nothing.
+    live = tmp_path / HEAD_INTRINSICS
+    live.chmod(0)
+    try:
+        if os.access(live, os.R_OK):
+            pytest.skip("this account reads a file whatever its mode")
+        install(tmp_path, HEAD_INTRINSICS, {**INTRINSICS, "turn": 1}, kind="headset", operator="x", now=MORNING)
+    finally:
+        live.chmod(0o644)
+    assert supersedes() == {"sha256": None, "calibrated_at": None}
+    # A link that leads nowhere is such a file too.
+    live.unlink()
+    live.symlink_to(tmp_path / "nowhere.json")
+    install(tmp_path, HEAD_INTRINSICS, {**INTRINSICS, "turn": 2}, kind="headset", operator="x", now=MORNING)
+    assert supersedes() == {"sha256": None, "calibrated_at": None} and not live.is_symlink()
+
+
+def test_installing_the_record_that_is_installed_leaves_the_file_as_it_is_and_only_notes_the_ledger(tmp_path):
+    solved = dict(INTRINSICS)
+    provenance.stamp(solved, tool=provenance.CAMERA_CALIBRATION, grade="excellent", install_rule="the rule")
+    install(tmp_path, HEAD_INTRINSICS, solved, kind="headset", operator="day shift", now=MORNING)
+    live = tmp_path / HEAD_INTRINSICS
+    first, history = live.read_bytes(), tree(tmp_path / HISTORY_DIR)
+    # The same solve installed again an hour later, by another operator: sessions hold the file's hash, and a
+    # file that supersedes its own earlier install would say a calibration changed when none did.
+    later = MORNING + timedelta(hours=1)
+    entry = install(tmp_path, HEAD_INTRINSICS, solved, kind="headset", operator="night shift", now=later)
+    assert live.read_bytes() == first
+    assert tree(tmp_path / HISTORY_DIR) == history
+    # The ledger says who installed it last and when, and that doing so changed nothing.
+    assert (entry["operator"], entry["at"]) == ("night shift", "2026-03-04T10:15:07-08:00")
+    assert entry["unchanged"] == [HEAD_INTRINSICS]
+    assert ledger(tmp_path)["headset"] == entry
+    # A record that differs in anything is another calibration, and goes in as one.
+    install(
+        tmp_path, HEAD_INTRINSICS, {**solved, "rms_calibrate_camera": 0.3}, kind="headset", operator="x", now=later
+    )
+    assert live.read_bytes() != first
+    assert json.loads(live.read_text())["provenance"]["validity"]["supersedes"]["sha256"] == (
+        calibration_files.file_sha256(tmp_path / HISTORY_DIR / "2026-03-04" / f"091507_{HEAD_INTRINSICS}")
+    )
+    # A file placed by hand that happens to hold the record without any validity is not an install of it.
+    live.write_text(json.dumps(solved))
+    install(tmp_path, HEAD_INTRINSICS, solved, kind="headset", operator="x", now=later + timedelta(hours=1))
+    assert "validity" in json.loads(live.read_text())["provenance"]
+
+
+def test_the_ledger_note_of_an_install_that_changed_nothing_says_so_and_is_no_calibration_done_that_day(tmp_path):
+    def valid_from() -> str:
+        return json.loads((tmp_path / HEAD_INTRINSICS).read_text())["provenance"]["validity"]["valid_from"]
+
+    solved = dict(INTRINSICS)
+    provenance.stamp(solved, tool=provenance.CAMERA_CALIBRATION, grade="excellent", install_rule="the rule")
+    first = install(tmp_path, HEAD_INTRINSICS, solved, kind="headset", operator="alex", now=MORNING)
+    # A real install is noted as it always was, with no word of anything unchanged.
+    assert first == {
+        "date": "2026-03-04",
+        "at": "2026-03-04T09:15:07-08:00",
+        "operator": "alex",
+        "files": [HEAD_INTRINSICS],
+    }
+    assert done_today(tmp_path, "headset", date(2026, 3, 4)) is True
+    # The next day another operator presses Install on the same record. The note is made, names the file as
+    # left unchanged, and is not read as a calibration done that day; the file still stands from the first.
+    next_day = MORNING + timedelta(days=1, hours=2)
+    again = install(tmp_path, HEAD_INTRINSICS, solved, kind="headset", operator="blake", now=next_day)
+    assert again == {
+        "date": "2026-03-05",
+        "at": "2026-03-05T11:15:07-08:00",
+        "operator": "blake",
+        "files": [HEAD_INTRINSICS],
+        "unchanged": [HEAD_INTRINSICS],
+    }
+    assert ledger(tmp_path)["headset"] == again
+    assert valid_from() == "2026-03-04T09:15:07-08:00"
+    assert done_today(tmp_path, "headset", date(2026, 3, 5)) is False
+    # A second file the same operator really installs that day makes it a day's calibration; the first file is
+    # still named as unchanged.
+    position = install(tmp_path, HEAD_EXTRINSICS, EXTRINSICS, kind="headset", operator="blake", now=next_day)
+    assert (position["files"], position["unchanged"]) == ([HEAD_INTRINSICS, HEAD_EXTRINSICS], [HEAD_INTRINSICS])
+    assert done_today(tmp_path, "headset", date(2026, 3, 5)) is True
+    # Once the first file is really replaced, nothing of the entry is unchanged, and the key is gone with it.
+    changed = {**solved, "rms_calibrate_camera": 0.3}
+    replaced = install(tmp_path, HEAD_INTRINSICS, changed, kind="headset", operator="blake", now=next_day)
+    assert replaced["files"] == [HEAD_EXTRINSICS, HEAD_INTRINSICS] and "unchanged" not in replaced
+    assert "unchanged" not in ledger(tmp_path)["headset"]
+
+
+def test_what_a_hand_wrote_under_unchanged_is_shown_only_as_far_as_it_names_the_entrys_files(tmp_path):
+    entry = {"date": "2026-03-04", "operator": "alex", "files": [HEAD_INTRINSICS, HEAD_EXTRINSICS]}
+    for by_hand, shown in (
+        ([HEAD_INTRINSICS, "notes.txt", 7], [HEAD_INTRINSICS]),
+        ([WRIST_OFFSETS], None),
+        ("all", None),
+        ([], None),
+    ):
+        (tmp_path / LEDGER_NAME).write_text(json.dumps({"headset": {**entry, "unchanged": by_hand}}))
+        assert ledger(tmp_path)["headset"].get("unchanged") == shown
+        # Only an entry whose every file was left unchanged is no calibration of that day.
+        assert done_today(tmp_path, "headset", date(2026, 3, 4)) is True
+    everything = {"headset": {**entry, "unchanged": [HEAD_EXTRINSICS, HEAD_INTRINSICS]}}
+    (tmp_path / LEDGER_NAME).write_text(json.dumps(everything))
+    assert done_today(tmp_path, "headset", date(2026, 3, 4)) is False
+
+
+def test_what_a_record_already_states_of_how_it_came_to_be_is_kept_beside_the_validity(tmp_path):
+    solved = dict(INTRINSICS)
+    provenance.stamp(solved, tool=provenance.CAMERA_CALIBRATION, grade="excellent", install_rule="the rule")
+    install(tmp_path, HEAD_INTRINSICS, solved, kind="headset", operator="day shift", now=MORNING)
+    stated = load_intrinsics(tmp_path / HEAD_INTRINSICS).record
+    assert stated["schema_version"] == 1
+    assert sorted(stated["provenance"]) == ["grade", "install_rule", "producer", "validity"]
+    assert provenance.read(stated)["valid_from"] == "2026-03-04T09:15:07-08:00"
+    assert provenance.without_validity(stated) == solved and "validity" not in solved["provenance"]
 
 
 def test_a_file_placed_by_hand_between_two_installs_in_one_second_is_kept_beside_the_first_ones_copies(tmp_path):
@@ -834,7 +1053,7 @@ def test_a_file_placed_by_hand_between_two_installs_in_one_second_is_kept_beside
     }
     assert copies[f"2026-03-04/091507_replaced_{WRIST_OFFSETS}"] == first
     assert copies[f"2026-03-04/091507-2_replaced_{WRIST_OFFSETS}"] == second
-    assert json.loads(copies[f"2026-03-04/091507_{WRIST_OFFSETS}"]) == {"turn": 0}
+    assert as_given(copies[f"2026-03-04/091507_{WRIST_OFFSETS}"]) == {"turn": 0}
 
 
 def test_many_installs_within_one_second_are_still_told_apart_in_the_order_they_were_made(tmp_path):
@@ -850,7 +1069,7 @@ def test_many_installs_within_one_second_are_still_told_apart_in_the_order_they_
     )
 
     copies = archived(tmp_path, HEAD_EXTRINSICS)
-    assert json.loads(copies[f"2026-03-04/091507-11_{HEAD_EXTRINSICS}"]) == {"turn": 10}
+    assert as_given(copies[f"2026-03-04/091507-11_{HEAD_EXTRINSICS}"]) == {"turn": 10}
     # The eleventh is the newest of that second, not the one whose name sorts last: nothing is kept again.
     assert len(copies) == 12 and not [path for path in copies if "_replaced_" in path]
 
@@ -885,7 +1104,7 @@ def test_a_copy_dropped_into_the_history_by_hand_costs_an_extra_kept_copy_and_ne
         now=later,
     )
     kept = tmp_path / HISTORY_DIR / "2026-03-04" / f"101507_replaced_{HEAD_INTRINSICS}"
-    assert json.loads(kept.read_text()) == INTRINSICS
+    assert as_given(kept.read_bytes()) == INTRINSICS
 
 
 def test_the_kept_copy_of_a_replaced_file_is_on_disk_before_the_file_is_replaced(tmp_path, monkeypatch):

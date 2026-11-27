@@ -120,6 +120,8 @@ def test_totals_come_from_the_manifests_with_each_takes_real_disposition(tmp_pat
         "disposition": "flagged",
         "duration_seconds": 8.0,
         "task": "Pour water.",
+        # A recording that was never given a studio has none to report.
+        "studio": None,
         "task_details": "",
         "operator": "alex",
         "issues": ["sustained_freeze"],
@@ -291,6 +293,52 @@ def test_a_task_corrected_after_recording_is_the_one_reported(tmp_path):
     (session / "episode_1" / "zarr.json").write_text(json.dumps({"attributes": attributes}))
     tasks = [e["task"] for e in build_day_report(tmp_path, DAY)["sessions"][0]["episodes"]]
     assert tasks == ["Pour water.", "Place the cup on the shelf."]
+
+
+def test_a_studio_corrected_after_recording_is_the_one_reported_for_a_session_and_for_a_routed_group(tmp_path):
+    session = _session(tmp_path)
+    _take(session, _manifest(0, "FINALIZED"), recorded_at=f"{DAY}; 08-20-00")
+    _take(session, _manifest(1, "FINALIZED"), recorded_at=f"{DAY}; 08-21-00")
+    _take(session, _manifest(2, "SEALED"))
+
+    def studios() -> list[str | None]:
+        return [e["studio"] for e in build_day_report(tmp_path, DAY)["sessions"][0]["episodes"]]
+
+    assert studios() == [None, None, None]
+    # The session's own label speaks for every take of it, the ones with no finalized episode included.
+    (session / "config.yaml").write_text("meta:\n  egocap_station_name: Bench A\n  studio: Pantry\n")
+    assert studios() == ["Pantry", "Pantry", "Pantry"]
+    # A take's own label is the take's.
+    attributes = {"recorded_at": f"{DAY}; 08-21-00", "studio": "Larder"}
+    (session / "episode_1" / "zarr.json").write_text(json.dumps({"attributes": attributes}))
+    assert studios() == ["Pantry", "Larder", "Pantry"]
+    for unusable in ("", "  ", 7):
+        (session / "episode_1" / "zarr.json").write_text(json.dumps({"attributes": {"studio": unusable}}))
+        assert studios()[1] == "Pantry"
+
+    # A routed take lies in a folder named after the studio it was recorded under. The group's own label is
+    # what is reported once it differs; the folder's studio only while the group states none.
+    other = "session_20260309-091500_def456"
+    routed_session = _session(tmp_path, other)
+    group = "Kitchen/2026-03-09-09-15-00"
+    assigned = {"group": group, "slot": 0}
+    _take(routed_session, _manifest(0, "FINALIZED", session=other, studio="Kitchen", assignment=assigned))
+    _take(routed_session, _manifest(1, "CHECKED", session=other, studio="Kitchen"))
+    (tmp_path / group / "episode_0").mkdir(parents=True)
+    stamp = {ROUTE_ATTR: route_id(other, group)}
+    (tmp_path / group / "zarr.json").write_text(json.dumps({"attributes": stamp}))
+    (tmp_path / group / "episode_0" / "zarr.json").write_text(
+        json.dumps({"attributes": {"recorded_at": f"{DAY}; 09-20-00"}})
+    )
+
+    def routed() -> list[str | None]:
+        return [e["studio"] for e in build_day_report(tmp_path, DAY)["sessions"][1]["episodes"]]
+
+    assert routed() == ["Kitchen", "Kitchen"]
+    (tmp_path / group / "zarr.json").write_text(json.dumps({"attributes": {**stamp, "studio": "Pantry"}}))
+    # The take still to be routed keeps the studio it was recorded under, which is where it will be filed.
+    assert routed() == ["Pantry", "Kitchen"]
+    assert build_day_report(tmp_path, DAY)["sessions"][1]["episodes"][0]["location"] == f"{group}/episode_0"
 
 
 def test_an_unusable_recorded_at_falls_back_to_the_checkpoint_time(tmp_path):

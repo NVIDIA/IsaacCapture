@@ -135,6 +135,34 @@ def test_the_monitor_offers_every_camera_of_the_accepted_session_by_name():
     assert monitor.offered_camera_names() == frozenset({"cam_head", "cam_wrist"})
 
 
+def test_the_monitor_says_the_size_of_the_picture_each_offered_camera_sends():
+    import dataclasses
+
+    monitor = CaptureStatusMonitor(CaptureStatusConfig(), backend_instance_id="b1")
+    assert monitor.camera_size("cam_head") is None  # nothing accepted yet
+    tracking = SimpleNamespace(name="cam_head")
+    unsized = dataclasses.replace(_livekit("cam_preview"), width=None, height=None)
+    streams = (tracking, _camera("cam_head"), dataclasses.replace(_livekit("cam_wrist"), width=16), unsized)
+    monitor.native = SimpleNamespace(started=SimpleNamespace(streams=streams))
+    # A CaptureServer camera and a LiveKit stream alike, by name; a stream of another kind is no camera.
+    assert monitor.camera_size("cam_head") == (8, 4)
+    assert monitor.camera_size("cam_wrist") == (16, 4)
+    # A stream that states no size, a camera the session does not offer, and no camera at all.
+    assert monitor.camera_size("cam_preview") is None
+    assert monitor.camera_size("cam_gone") is None and monitor.camera_size(None) is None
+
+
+def test_the_monitor_names_the_livekit_stream_a_camera_arrives_as():
+    monitor = CaptureStatusMonitor(CaptureStatusConfig(), backend_instance_id="b1")
+    assert monitor.livekit_stream("cam_wrist") is None  # nothing accepted yet
+    wrist = _livekit("cam_wrist")
+    monitor.native = SimpleNamespace(started=SimpleNamespace(streams=(_camera("cam_head"), wrist)))
+    assert monitor.livekit_stream("cam_wrist") is wrist
+    # A camera the capture server delivers, one the session does not offer, and no camera at all.
+    assert monitor.livekit_stream("cam_head") is None
+    assert monitor.livekit_stream("cam_gone") is None and monitor.livekit_stream(None) is None
+
+
 def test_a_changed_station_label_is_announced_to_every_viewer_once():
     monitor = CaptureStatusMonitor(CaptureStatusConfig(station_label="Deployment"), backend_instance_id="b1")
     revision = monitor.revision

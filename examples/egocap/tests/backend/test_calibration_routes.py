@@ -928,10 +928,25 @@ def test_the_real_application_records_a_calibration_take_and_gives_the_operators
                 "role": "ego",
                 "camera": "head_human_camera",
                 "live": True,
+                "video_room": False,
                 "intrinsics_file": "head_camera_intrinsics.json",
                 "default_model": "pinhole",
                 "rectified": False,
                 "rectification_waits": False,
+                # Said before the take: the mock camera sends another size of picture than the station's lens
+                # file was solved at, so a lens take would replace that file and a position take contradict it.
+                "picture_notes": {
+                    "lens": (
+                        "head_camera_intrinsics.json was solved on a 640x480 picture, and this camera now sends "
+                        "1280x720. A solve from this take replaces it with one for the new size: if the size "
+                        "changed by mistake, set the camera's picture mode back before recording"
+                    ),
+                    "position": (
+                        "head_camera_intrinsics.json is for a 640x480 picture, and this camera now sends "
+                        "1280x720, so the camera's position cannot be solved against it. Solve the lens as "
+                        "well, or set the camera's picture mode back before recording"
+                    ),
+                },
             }
             assert overview["recording"] is None and overview["glove_session"] is None
 

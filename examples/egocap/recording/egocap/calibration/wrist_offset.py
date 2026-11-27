@@ -22,8 +22,16 @@ import numpy as np
 from scipy.optimize import least_squares
 from scipy.spatial.transform import Rotation
 
+from egocap.calibration import provenance
 from egocap.calibration.camera_model import project
-from egocap.calibration.files import OPENXR_POSES, POSE_SOURCE_KEY, WRIST_OFFSETS, CalibrationFileError, Intrinsics
+from egocap.calibration.files import (
+    OPENXR_POSES,
+    POSE_SOURCE_KEY,
+    WRIST_OFFSETS,
+    CalibrationFileError,
+    Intrinsics,
+    refuse_newer_layout,
+)
 from egocap.calibration.frames import R_FLU_FROM_OPENXR, euler_pose, homogeneous, invert_pose
 
 _LOG = logging.getLogger("isaaccapture.egocap.wrist_offset")
@@ -391,11 +399,20 @@ def optimize(
 
 
 def offsets_record(
-    offsets: Mapping[str, WristOffset], *, n_samples: int, now: datetime | None = None
+    offsets: Mapping[str, WristOffset],
+    *,
+    n_samples: int,
+    now: datetime | None = None,
+    install_rule: str | None = None,
+    fits: Mapping[str, Mapping[str, Any] | None] | None = None,
 ) -> dict[str, Any]:
     """The saved file's content for both hands' offsets, fitted on ``n_samples`` frames.
 
     ``now`` is the calibration time and defaults to the present; it is written with its offset from UTC.
+    ``install_rule`` is the rule the caller holds an install to, in words, and ``fits`` what it held it
+    against: per hand, the fit's figures, or None for a hand whose offset was not fitted this time. Both are
+    stated under the file's ``provenance``, beside what made it; the keys readers of the offsets use are as
+    they were. A wrist-offset fit has no grade, and the file says so with a null.
     """
     # A time without a zone is taken as local, so the stamp always says how far it is from UTC.
     moment = (datetime.now() if now is None else now).astimezone()
@@ -417,6 +434,13 @@ def offsets_record(
             f"hand_{side}_pico_rotation": rotation.tolist(),
             f"hand_{side}_pico_translation": translation.tolist(),
         }
+    # A hand the caller names no fit for kept the offset it had: said as a null, never left out.
+    evidence = None
+    if fits is not None:
+        evidence = {side: None if fits.get(side) is None else dict(fits[side]) for side in SIDES}
+    provenance.stamp(
+        record, tool=provenance.WRIST_OFFSET_FIT, grade=None, install_rule=install_rule, evidence=evidence
+    )
     return record
 
 
@@ -446,6 +470,7 @@ def offsets_from_record(record: Mapping[str, Any], name: str = WRIST_OFFSETS) ->
     record's ``pose_source`` stamp to say, and ``files.pose_source_problem`` reads it: a caller that builds
     on the offsets asks that first, since another tracking source's offsets have this very shape.
     """
+    refuse_newer_layout(record, name)
     offsets = {}
     for side in SIDES:
         entry = record.get(side)

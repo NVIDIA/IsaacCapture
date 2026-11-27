@@ -24,6 +24,13 @@ export const STATIONS_FIXTURE: StationListing = {
   selected: null,
   roles: ["ego", "wrist_left", "wrist_right"],
   camera_types: ["sensing_gmsl", "oak_d"],
+  tracking_devices: [
+    { id: "headset", name: "Headset" },
+    { id: "controller_left", name: "Left controller" },
+    { id: "controller_right", name: "Right controller" },
+    { id: "glove_left", name: "Left glove" },
+    { id: "glove_right", name: "Right glove" },
+  ],
   label: "Station 01",
   locked_reason: null,
 };
@@ -162,6 +169,7 @@ export function fakeStationRegistry(initial: StationListing = STATIONS_FIXTURE) 
       return listing;
     },
     updateStation: async (_token: string, id: string, changes: StationChange): Promise<StationListing> => {
+      // As the backend does: roles are merged, and a list of required devices replaces the saved one.
       replace(id, (station) => ({ ...station, ...changes, camera_roles: { ...station.camera_roles, ...changes.camera_roles } }));
       return relabel();
     },

@@ -26,7 +26,7 @@ import numpy as np
 from fastapi import Request
 from fastapi.responses import JSONResponse, Response
 
-from egocap.calibration import files, station_store
+from egocap.calibration import files, provenance, station_store
 
 from .recording_command import control_token_valid
 from .request_body import read_authorized_json
@@ -149,9 +149,14 @@ def file_holds(path: Path, record: Mapping[str, Any]) -> bool:
     same; whoever asked for it looks here to tell. A file that cannot be read holds nothing.
     """
     try:
+        # Without what the store itself states in the file it writes (when it was installed, what it
+        # replaced), which no caller's record holds.
+        installed = provenance.without_validity(files.read_json_object(Path(path)))
         # Compared as JSON text: a tuple in the record is a list once it has been a file, and a number JSON
         # writes as NaN equals itself there.
-        return json.dumps(files.read_json_object(Path(path)), sort_keys=True) == json.dumps(record, sort_keys=True)
+        return json.dumps(installed, sort_keys=True) == json.dumps(
+            provenance.without_validity(record), sort_keys=True
+        )
     except (files.CalibrationFileError, TypeError, ValueError):
         return False
 

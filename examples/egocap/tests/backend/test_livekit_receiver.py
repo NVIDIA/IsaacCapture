@@ -462,6 +462,25 @@ async def test_stop_cancels_readers_disconnects_once_and_keeps_queued_frames():
     assert (await asyncio.wait_for(rx.next_frame(1), 1)).frame_id == 1
 
 
+async def test_stop_leaves_the_room_whatever_an_earlier_step_of_the_leave_raises():
+    rx = lr.LiveKitFrameReceiver([camera(1, "left")], TOKEN)
+    await rx.start()
+    room = room_of(rx)
+    subscribe(rx)
+    await settle()
+    reader = rx._readers[1]
+
+    async def broken() -> None:
+        raise RuntimeError("the clock sync could not be stopped")
+
+    rx.clock_sync = SimpleNamespace(stop=broken)
+    # The failure is the caller's to hear of, after the room was left and the reader stopped.
+    with pytest.raises(RuntimeError, match="the clock sync could not be stopped"):
+        await rx.stop()
+    assert room.disconnects == 1 and reader.cancelled() and not rx._readers
+    assert not rx.counters[1].subscribed
+
+
 async def test_stop_before_start_is_harmless():
     rx = lr.LiveKitFrameReceiver([camera(1, "left")], TOKEN)
     await rx.stop()

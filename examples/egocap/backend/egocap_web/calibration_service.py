@@ -41,7 +41,7 @@ import cv2
 import numpy as np
 
 from capture_server import protocol as capture_protocol
-from egocap.calibration import station_store
+from egocap.calibration import provenance, station_store
 from egocap.calibration.board import BoardError, BoardSpec, CalibrationError
 from egocap.calibration.camera_pipeline import (
     DEFAULT_LAG_SEARCH_S,
@@ -62,6 +62,7 @@ from egocap.calibration.files import (
     Intrinsics,
     load_headset_extrinsics,
     load_intrinsics,
+    picture_size_note,
     pose_source_problem,
     read_json_object,
 )
@@ -117,6 +118,7 @@ from .rectification_service import (
     run_notes,
     streams_reported,
 )
+from .stations import TRACKING_DEVICES
 from .streams_state import SessionFiles, streams_unknown
 
 logger = logging.getLogger("isaaccapture.egocap.calibration_service")
@@ -131,6 +133,13 @@ PARTS = ("intrinsics", "extrinsics")
 
 #: The checklist item a calibration take is not held for: the take is what produces those files.
 CALIBRATION_ITEMS = frozenset({"calibration"})
+#: The tracking devices each tool's take records with. A station's requirement of any other device does not
+#: hold that tool's take: the headset calibration records the headset and both controllers (the recorder keeps
+#: tracking only while all three are tracked) and no glove; the controller-glove offset is fitted on all five.
+TOOL_DEVICES = {
+    CAMERA_TOOL: frozenset({"headset", "controller_left", "controller_right"}),
+    GLOVE_TOOL: frozenset(TRACKING_DEVICES),
+}
 GLOVE_PHRASE = "controller–glove offset"
 #: The lens models a camera's intrinsics are solved with, and the one each camera type's lens needs when a
 #: request names none: a wide-angle lens is a fisheye, and a lens of an unknown type is taken for the other.
@@ -718,8 +727,9 @@ def _file_row(
     described: Mapping[str, Any], camera: Any = None, record: Mapping[str, Any] | None = None
 ) -> dict[str, Any]:
     """One calibration file as the overview lists it: the store's facts, its headline figure as ``quality``,
-    the camera its solve stamped it with, when it names one, and, for a file of poses whose content is
-    ``record``, why it is not built on (``problem``) when it does not say which tracking made it."""
+    the camera its solve stamped it with, when it names one, and why a file whose content is ``record`` is
+    not built on (``problem``): it is written in a newer layout than this software reads, or it is a file of
+    poses that does not say which tracking made it."""
     row = {key: described[key] for key in ("name", "present", "readable", "calibrated_at") if key in described}
     quality = {key: value for key, value in described.items() if key not in row}
     # A date written by hand can hold text no reply can be encoded with; the file is then shown without one.
@@ -727,10 +737,13 @@ def _file_row(
         row.pop("calibrated_at", None)
     if sendable(camera):
         row["camera"] = camera
-    # A lens is a lens whoever solved it; only poses are tied to the tracking they were measured against.
-    problem = (
-        pose_source_problem(record, row["name"]) if record is not None and row["name"] in _POSE_FILES else None
-    )
+    problem = None
+    if record is not None:
+        # No reader here takes a file of a newer layout, whatever kind of file it is. Then: a lens is a lens
+        # whoever solved it; only poses are tied to the tracking they were measured against.
+        problem = provenance.layout_problem(record, row["name"])
+        if problem is None and row["name"] in _POSE_FILES:
+            problem = pose_source_problem(record, row["name"])
     if problem is not None:
         row["problem"] = problem
     # The same names and units the solve's own result uses, so the page shows one vocabulary.
@@ -761,9 +774,22 @@ def _installed_files(directory: Path) -> list[dict[str, Any]]:
     return rows
 
 
+def _installed_lenses(directory: Path) -> dict[str, Intrinsics]:
+    """The lens file installed for each camera role that has a readable one; file work, for a worker thread.
+    A role whose file is missing or unreadable is left out: the files' own rows say that."""
+    lenses = {}
+    for role, name in ROLE_INTRINSICS.items():
+        try:
+            lenses[role] = load_intrinsics(Path(directory) / name)
+        except CalibrationFileError:
+            continue
+    return lenses
+
+
 def _ledger_rows(ledger: Mapping[str, Any]) -> dict[str, Any]:
-    """The ledger as the page reads it: who last installed each kind of calibration, and when. The file can be
-    edited by hand, so only what has the expected shape, and can be sent at all, is passed on."""
+    """The ledger as the page reads it: who last installed each kind of calibration, when, and which of its
+    files that install left unchanged. The file can be edited by hand, so only what has the expected shape,
+    and can be sent at all, is passed on."""
     rows = {}
     for kind, entry in ledger.items():
         if not sendable(kind) or not isinstance(entry, dict):
@@ -774,6 +800,12 @@ def _ledger_rows(ledger: Mapping[str, Any]) -> dict[str, Any]:
             # Only the names the station keeps: whatever else a hand wrote there names no file of it.
             "files": [name for name in files if name in station_store.CALIBRATION_FILES],
         }
+        # The entry's files that its last install found already installed and left as they were, so the page
+        # does not read the note as a calibration that was made.
+        noted = entry.get("unchanged") if isinstance(entry.get("unchanged"), list) else []
+        unchanged = [name for name in rows[kind]["files"] if name in noted]
+        if unchanged:
+            rows[kind]["unchanged"] = unchanged
     return rows
 
 
@@ -885,6 +917,27 @@ class CalibrationService:
             return None
         return slot
 
+    def _picture_notes(self, role: str, camera: str | None, lens: Intrinsics | None) -> dict[str, str | None]:
+        """What Set up says before a take when ``camera`` sends another size of picture than its installed
+        lens file was solved at: ``lens`` for a take that solves the lens, which would replace that file, and
+        ``position`` for a take of the position alone, which builds on it. Each None when there is nothing to
+        say: no such file, a file solved for another camera, a size that is not known, or the same size."""
+        nothing: dict[str, str | None] = {"lens": None, "position": None}
+        # The size the capture session says the camera sends, which is the size a take records.
+        name, size = ROLE_INTRINSICS[role], self._monitor.camera_size(camera)
+        # A corrected picture has the size its rectification gave it, not the lens's; that case has its own words.
+        corrected = self._streams.rectified(camera) or streams_unknown(self._streams)
+        if lens is None or size is None or corrected:
+            return nothing
+        # A file solved for another camera is replaced whatever its size; that is said of the file itself.
+        if other_camera_problem(lens.record, camera, name) is not None:
+            return nothing
+        return {
+            "lens": picture_size_note(lens, size, name, lens_solved=True),
+            # Only the head camera has a position to solve.
+            "position": picture_size_note(lens, size, name, lens_solved=False) if role == HEAD_ROLE else None,
+        }
+
     def _cameras(self) -> list[tuple[str, str | None, bool]]:
         """Every role with the camera filling it and whether that camera has a live picture."""
         cameras = {role: self.camera_for(role) for role in ROLE_INTRINSICS}
@@ -971,8 +1024,10 @@ class CalibrationService:
         try:
             await self.refresh_roles()
             self._refuse_unless_recorder_free()
-            # A missing calibration file never holds the take that produces it; everything else holds as usual.
-            held = self._setup_gate(ignore=CALIBRATION_ITEMS)
+            # A missing calibration file never holds the take that produces it, and neither does a station's
+            # requirement of a device this tool does not record with; everything else holds as usual.
+            unused = frozenset(TRACKING_DEVICES) - TOOL_DEVICES[request.tool]
+            held = self._setup_gate(ignore=CALIBRATION_ITEMS, unused_devices=unused)
             if held is not None:
                 raise CalibrationRefusal(409, bounded(held))
             camera = self._camera_to_record(request)
@@ -1904,12 +1959,15 @@ class CalibrationService:
     ) -> None:
         """Write each part as the station's file for it, adding its name to ``written``, or to ``unlogged``
         when the file went in and the install then failed; file work, for a worker thread."""
+        # One install is one moment: each file states it as the time it stands from, and the ledger as when
+        # the install was made, so the three agree. Local time with its offset, as the store stamps it.
+        moment = self._wall_clock().astimezone()
         for part in parts:
             name = self._part_file(job, part)
             # The kind the command line installs the role's files under, so the ledger keeps one entry for both.
             kind = station_store.ROLE_KINDS[job.role]
             try:
-                station_store.install(directory, name, job.records[part], kind=kind, operator=operator)
+                station_store.install(directory, name, job.records[part], kind=kind, operator=operator, now=moment)
             except (station_store.StationStoreError, OSError):
                 # The store puts the file in place before it writes its log, so a failure after that leaves
                 # the solve's record as the station's file: installed, whatever the request came to.
@@ -1932,11 +1990,12 @@ class CalibrationService:
         self.settle()
         directory, cameras = self.calibration_dir(), self._cameras()
         roles = [(role, camera) for role, camera, _live in cameras]
-        files, ledger, board = await asyncio.to_thread(
+        files, ledger, board, lenses = await asyncio.to_thread(
             lambda: (
                 _installed_files(directory),
                 station_store.ledger(directory),
                 remembered_board(directory),
+                _installed_lenses(directory),
             )
         )
         # Whether a saved choice waits is the planner's to say, and planning has a worker of its own.
@@ -1952,11 +2011,16 @@ class CalibrationService:
                     "role": role,
                     "camera": camera,
                     "live": live,
+                    # Whether the camera reaches the backend through the LiveKit room, which the live check
+                    # then joins while it runs; said on the page before a check is started.
+                    "video_room": self._monitor.livekit_stream(camera) is not None,
                     "intrinsics_file": ROLE_INTRINSICS[role],
                     "default_model": model,
                     "rectified": None if unknown else self._streams.rectified(camera),
                     # Per camera: a change saved for another camera says nothing of this one's next start.
                     "rectification_waits": waiting[role],
+                    # Said before a take: the camera's picture is not the size its lens file was solved at.
+                    "picture_notes": self._picture_notes(role, camera, lenses.get(role)),
                 }
                 for role, camera, live in cameras
             ],

@@ -91,6 +91,9 @@ KEYS_OF_THE_SAVED_FILE = [
     "corr_right_deg",
     "left",
     "right",
+    # Added beside the keys readers outside this repository use, which are the ones above.
+    "schema_version",
+    "provenance",
 ]
 #: What a head-camera position and wrist offsets say of the tracking their poses came from, as this project's
 #: tools write it, and the sentence for a file that does not.
@@ -1132,6 +1135,25 @@ def test_installing_writes_the_offsets_file_archives_it_and_stamps_the_ledger(re
     entry = json.loads((station / LEDGER_NAME).read_text())["wrist"]
     assert entry["operator"] == "alex" and entry["files"] == [WRIST_OFFSETS]
     assert entry["at"].startswith(entry["date"]) and archived[0].parent.name == entry["date"]
+    # The file states what made it, the rule its install was held to and what each hand's fit rested on, and
+    # from when it is the station's. The operator is in the ledger, not in the file.
+    stated = record["provenance"]
+    assert record["schema_version"] == 1 and stated["producer"]["tool"] == "wrist_offset_fit"
+    assert stated["grade"] is None
+    assert stated["install_rule"] == (
+        "Wrist offsets are installed once every hand fitted rests on at least 8 clicks over at least 3 frames "
+        "and its fit did not stop at the translation limit. The fit's error is shown to the operator and not "
+        "limited."
+    )
+    for side in SIDES:
+        assert stated["evidence"][side] == {
+            "rms_px": summary["fits"][side]["rms_px"],
+            "clicks": PINNING,
+            "frames": 3,
+            "at_translation_limit": False,
+        }
+    assert stated["validity"] == {"valid_from": entry["at"], "supersedes": None}
+    assert "alex" not in json.dumps(record)
 
 
 @pytest.mark.parametrize(
@@ -1732,6 +1754,23 @@ def test_offsets_made_with_another_tracking_source_are_not_started_from_and_the_
     assert json.loads((station / WRIST_OFFSETS).read_text())["pose_source"] == "openxr"
     again = _build(recorded, station).summary()
     assert (again["start"], again["warnings"]) == ("installed", [])
+
+
+def test_installed_offsets_of_a_newer_layout_are_not_started_from_and_the_session_says_so_before_any_click(
+    recorded, station, monkeypatch
+):
+    monkeypatch.setattr(glove_offset_session, "optimize", FakeFits())
+    newer = {**offsets_record(near_truth(), n_samples=12), "schema_version": 2}
+    (station / WRIST_OFFSETS).write_text(json.dumps(newer))
+    summary = _build(recorded, station).summary()
+    # Nothing of the file is taken, and the operator is told what an install will then replace.
+    assert summary["start"] == "zero" and offset_of(summary, "left") == WristOffset()
+    assert summary["warnings"] == [
+        "wrist_calibration_offsets.json is written in layout 2, and this software reads up to layout 1: update "
+        "the software, or calibrate again with this one. The fit starts from zero, and installing replaces "
+        "that file."
+    ]
+    assert summary["install"] == {"allowed": False, "reason": "Fit both hands first"}
 
 
 def test_a_skeleton_whose_joints_are_not_in_the_expected_order_is_said_before_any_click(

@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from egocap_web.station_service import STATION_CHANGING, TAKE_IN_PROGRESS, StationService, session_adapter
@@ -24,6 +26,8 @@ class _Session:
         self.rotation_refusal: str | None = None
         self.rename_failure: OSError | None = None
         self.events: list[tuple[str, str]] = []
+        #: The tracking devices the capture session reports; None while it has said nothing yet.
+        self.reported: frozenset[str] | None = None
 
     def adapter(self):
         return session_adapter(
@@ -32,6 +36,7 @@ class _Session:
             show_label=lambda label: self.events.append(("show", label)),
             rotate_batch=self._rotate,
             renamed=self._renamed,
+            reported_devices=lambda: self.reported,
         )
 
     def _renamed(self, previous: str, name: str) -> None:
@@ -65,6 +70,13 @@ async def test_an_empty_registry_keeps_the_deployment_label_and_blocks_nothing(t
         "selected": None,
         "roles": ["ego", "wrist_left", "wrist_right"],
         "camera_types": ["sensing_gmsl", "oak_d"],
+        "tracking_devices": [
+            {"id": "headset", "name": "Headset"},
+            {"id": "controller_left", "name": "Left controller"},
+            {"id": "controller_right", "name": "Right controller"},
+            {"id": "glove_left", "name": "Left glove"},
+            {"id": "glove_right", "name": "Right glove"},
+        ],
         "label": "Deployment",
         "locked_reason": None,
     }
@@ -280,10 +292,15 @@ async def test_the_registry_survives_a_restart(tmp_path):
 async def test_an_unreadable_registry_starts_empty_with_a_warning_until_it_is_replaced(tmp_path):
     (tmp_path / "stations.json").write_text("not json")
     service, _ = _service(tmp_path)
-    assert service.registry.stations == () and service.block_reason() is None
-    assert "unreadable" in service.listing(private=False)["warning"]
+    unreadable = "Saved stations are unreadable. Adding a station replaces them."
+    assert service.registry.stations == ()
+    assert service.listing(private=False)["warning"] == unreadable
+    # Whatever the file held of stations and what they require is not known here: nothing is recorded on it.
+    # The reason is the warning's words, without the full stop each place that prints a reason adds.
+    assert service.block_reason() == "Saved stations are unreadable. Adding a station replaces them"
     await service.add(BENCH)
     assert "warning" not in service.listing(private=False)
+    assert service.block_reason() == "select a station before recording"
     assert (tmp_path / "stations.json.invalid").read_text() == "not json"
 
 
@@ -298,10 +315,11 @@ async def test_a_registry_that_cannot_be_read_starts_empty_with_a_warning_and_is
 
     monkeypatch.setattr(StationStore, "load", denied)
     service, _ = _service(tmp_path)
-    assert service.registry.stations == () and service.block_reason() is None
-    assert service.listing(private=False)["warning"] == (
-        "Saved stations cannot be read. Check the registry file's permissions."
-    )
+    denied_sentence = "Saved stations cannot be read. Check the registry file's permissions."
+    assert service.registry.stations == ()
+    assert service.listing(private=False)["warning"] == denied_sentence
+    # Held with the same words: the file may hold stations that require devices.
+    assert service.block_reason() == "Saved stations cannot be read. Check the registry file's permissions"
     assert path.exists() and not (tmp_path / "stations.json.invalid").exists()
 
 
@@ -318,3 +336,71 @@ async def test_an_address_decided_for_another_station_or_another_saved_address_i
     assert StationStore(tmp_path / "stations.json").load().selected.headset_address == "10.0.0.9"
     await service.remember_headset_address(cart_id, "10.0.0.9", "10.0.0.42")
     assert service.registry.selected.headset_address == "10.0.0.42"
+
+
+async def test_the_listing_says_what_each_station_requires_and_what_a_station_can_require(tmp_path):
+    service, session, bench_id, cart_id = await _with_two_stations(tmp_path)
+    await service.update(cart_id, {"required_devices": ["glove_right", "headset"]})
+    listing = service.listing(private=False)
+    assert [station["required_devices"] for station in listing["stations"]] == [[], ["headset", "glove_right"]]
+    assert [device["id"] for device in listing["tracking_devices"]] == [
+        "headset",
+        "controller_left",
+        "controller_right",
+        "glove_left",
+        "glove_right",
+    ]
+    assert StationStore(tmp_path / "stations.json").load().find(cart_id).required_devices == (
+        "headset",
+        "glove_right",
+    )
+    # While the capture session has said nothing of its devices, nothing is said of what it lacks.
+    assert [station["unreported_devices"] for station in listing["stations"]] == [[], []]
+    # A device a station requires that the capture session here does not report can never be connected here:
+    # the listing says so, so the Station tab can, before anybody presses Record.
+    session.reported = frozenset({"headset", "controller_left", "controller_right"})
+    assert [station["unreported_devices"] for station in service.listing(private=False)["stations"]] == [
+        [],
+        ["glove_right"],
+    ]
+    session.reported = frozenset({"headset", "glove_right"})
+    assert service.listing(private=False)["stations"][1]["unreported_devices"] == []
+    # Nothing recorded changes with a requirement: no rotation and no new label, even for the station in use.
+    await service.select(cart_id)
+    session.events.clear()
+    await service.update(cart_id, {"required_devices": []})
+    assert session.events == [] and service.registry.selected.required_devices == ()
+
+
+async def test_what_the_station_in_use_requires_cannot_change_during_a_take(tmp_path):
+    service, session, bench_id, cart_id = await _with_two_stations(tmp_path)
+    await service.select(bench_id)
+    session.blocked = TAKE_IN_PROGRESS
+    with pytest.raises(StationError) as refused:
+        await service.update(bench_id, {"required_devices": ["headset"]})
+    assert refused.value.public_message == TAKE_IN_PROGRESS
+    assert service.registry.selected.required_devices == ()
+    # A station that is not in use can be changed at any time.
+    await service.update(cart_id, {"required_devices": ["headset"]})
+    assert service.registry.find(cart_id).required_devices == ("headset",)
+
+
+async def test_a_requirement_read_from_the_file_that_names_no_known_device_is_listed_as_one_nothing_reports(
+    tmp_path,
+):
+    bench = {"id": "st_a", "name": "Bench A", "required_devices": ["headset", "tracker_waist"]}
+    (tmp_path / "stations.json").write_text(json.dumps({"selected": "st_a", "stations": [bench]}))
+    service, session = _service(tmp_path)
+    session.reported = frozenset({"headset"})
+    listed = service.listing(private=False)["stations"][0]
+    assert listed["required_devices"] == ["headset", "tracker_waist"]
+    assert listed["unreported_devices"] == ["tracker_waist"]
+    # An adapter built without the session's devices says nothing of them.
+    quiet = session_adapter(
+        offered_cameras=lambda: None,
+        change_blocked=lambda: None,
+        show_label=lambda label: None,
+        rotate_batch=session._rotate,
+        renamed=lambda previous, name: None,
+    )
+    assert quiet.reported_devices() is None

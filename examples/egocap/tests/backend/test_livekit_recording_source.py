@@ -260,6 +260,38 @@ async def test_a_quiet_stream_times_out_and_leaves_the_room():
     assert FakeReceiver.instances[0].stops == 1
 
 
+async def test_the_source_says_what_prepare_is_waiting_for_and_where_a_failed_one_stopped():
+    streams = [livekit_stream(16)]
+    FakeReceiver.start_gate = asyncio.Event()
+    FakeReceiver.mapping_ready = False
+    source = make_source(streams, timeout=0.05)
+    assert source.stage is None
+
+    async def turns() -> None:
+        for _ in range(5):
+            await asyncio.sleep(0)
+
+    task = asyncio.ensure_future(source.prepare())
+    await turns()
+    assert source.stage == lrec.JOINING
+    FakeReceiver.start_gate.set()
+    await turns()
+    assert source.stage == lrec.FIRST_FRAME
+    preload(streams)
+    await turns()
+    assert source.stage == lrec.CLOCK_MAPPING
+    with pytest.raises(RuntimeError, match="did not answer clock-sync requests"):
+        _ = await task
+    # A failed prepare still says how far it had come; the room has been left.
+    assert source.stage == lrec.CLOCK_MAPPING and FakeReceiver.instances[0].stops == 1
+    # One that succeeds is waiting for nothing, and the next begins from nothing.
+    FakeReceiver.start_gate, FakeReceiver.mapping_ready = None, True
+    FakeReceiver.instances.clear()
+    await prepare_with_frames(source, streams)
+    assert source.stage is None
+    await source.stop()
+
+
 async def test_no_clock_mapping_before_the_timeout_fails_naming_clock_sync_and_leaves_the_room():
     FakeReceiver.mapping_ready = False
     streams = [livekit_stream(16)]

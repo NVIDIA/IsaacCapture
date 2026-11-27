@@ -31,6 +31,7 @@ from egocap.recording.episode_layout import (
     quarantine_destination,
     scan_manifests,
 )
+from egocap.studio.session_studio import session_studio
 
 #: What became of a take, in the order the page lists them. ``recording`` is the take being written right now.
 #: A flagged take and a quarantined one were both marked bad by the capture checks; the first stayed with its
@@ -131,11 +132,29 @@ def take_reasons(manifest: EpisodeManifest) -> tuple[list[str], list[str]]:
     return [issue for result in decided for issue in result.issues], list(report.warnings)
 
 
+def _studio(session_path: Path, manifest: EpisodeManifest, attributes: dict[str, Any]) -> str | None:
+    """The studio a take is labelled with: its finalized episode's own label, else the label of the session
+    or routed group that holds it, else the studio it was recorded under. None for a take with none of these,
+    which is every take of a recording that was never given a studio."""
+    own = attributes.get("studio")
+    if isinstance(own, str) and own.strip():
+        return own
+    group = manifest.assignment.get("group") if manifest.assignment is not None else None
+    # A group's name comes from the manifest; one of another shape names no directory to read a label from.
+    holder = session_path.parent / group if isinstance(group, str) and group else session_path
+    return session_studio(holder, fallback=manifest.studio)
+
+
 def _episode_record(
-    manifest: EpisodeManifest, disposition: str, attributes: dict[str, Any], describe: Describe | None
+    session_path: Path,
+    manifest: EpisodeManifest,
+    disposition: str,
+    attributes: dict[str, Any],
+    describe: Describe | None,
 ) -> dict[str, Any]:
-    """One take as the report lists it. The task is the finalized episode's own when it has one: a task
-    corrected after recording is written there, while the manifest keeps what the take was started with."""
+    """One take as the report lists it. The task and the studio are the finalized episode's own when it has
+    them: a label corrected after recording is written there, while the manifest keeps what the take was
+    started with."""
     corrected = attributes.get("task_description")
     reasons, warnings = take_reasons(manifest)
     return {
@@ -144,6 +163,7 @@ def _episode_record(
         "disposition": disposition,
         "duration_seconds": float(manifest.duration_seconds),
         "task": corrected if isinstance(corrected, str) and corrected else manifest.task,
+        "studio": _studio(session_path, manifest, attributes),
         "task_details": manifest.task_details,
         "operator": manifest.operator,
         "issues": list(manifest.issues),
@@ -167,7 +187,7 @@ def _session_record(
             attributes = _final_attributes(session_path, manifest)
             recorded = _recorded_date(attributes, session_path, manifest)
             disposition = episode_disposition(manifest, active_episode_id)
-            record = _episode_record(manifest, disposition, attributes, describe)
+            record = _episode_record(session_path, manifest, disposition, attributes, describe)
         except OSError:
             # The manifest vanished between the scan and here (a discard finishing); the next read is correct.
             continue

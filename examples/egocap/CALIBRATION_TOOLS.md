@@ -73,6 +73,63 @@ calibrate again* (or the same of `wrist_calibration_offsets.json`):
 
 A lens file is not asked for the stamp: a lens is the same whatever tracks the headset.
 
+**What each file states of how it came to be.** Beside the keys above, every file these tools write carries two
+more, and no key it had before was renamed, removed or given another value (`wrist_calibration_offsets.json`
+included). The files are written with their keys sorted, so the two take their alphabetical places among the
+others; a reader finds every key by its name:
+
+```json
+"schema_version": 1,
+"provenance": {
+  "producer": {"software": "egocap", "version": "0.1.0", "tool": "camera_calibration"},
+  "grade": "excellent",
+  "install_rule": "Intrinsics are installed only when excellent.",
+  "validity": {
+    "valid_from": "2026-01-02T09:15:07+00:00",
+    "supersedes": {"sha256": "<hash of the file it replaced>", "calibrated_at": "2026-01-01T08:00:00+00:00"}
+  }
+}
+```
+
+- `schema_version` is the layout of the file. It is raised when a key a reader depends on changes its meaning or
+  goes, never for an added key. A file that states a layout newer than the software reads is refused by every
+  reader, by name: *head_camera_intrinsics.json is written in layout 2, and this software reads up to layout 1:
+  update the software, or calibrate again with this one*. A file that states none is read as it always was. A
+  layout is read however it is written: a whole number, a float with a whole value, either of them as text,
+  with a sign, leading zeros, a fraction of zero or an exponent (`"2"`, `2.0`, `"2.0"`, `"2e0"`). A number of any
+  length is refused in the same sentence, as *a layout far newer than any this software knows*, and never
+  fails a reader. The refusal shows wherever the file is looked at: the start-of-day calibration item and the file's
+  row in the calibration overview say the sentence, the glove tool shows it in its band of warnings before any
+  click and starts from zero, and the time aligner refuses the take (see "Camera lag in aligned takes").
+- `producer` is what solved the file: the software, its installed version, and the solver (`camera_calibration`
+  for a lens or the head camera's position, `wrist_offset_fit` for the wrist offsets).
+- `grade` and `install_rule` are the solve's grade and the rule it is held to, in the words the result page uses
+  (see "Grades"). They are in the review copy of a solve under `runs/` as well, installed or not. The wrist
+  offsets are not graded, so their `grade` is `null`; their rule is the one the tool enforces, and `evidence`
+  holds what it was held against: per hand the fit's `rms_px`, `clicks`, `frames` and `at_translation_limit`,
+  or `null` for a hand that kept the offset the station already had. The block is a closed set whatever calls
+  the library: a solver or a grade it does not know is refused, the rule is one line of at most 300 characters,
+  `evidence` keeps only the two hands and these four figures, and a figure that is not a finite number is
+  written as `null`.
+- `validity` is written by the install: `valid_from` is the moment the file became the station's calibration,
+  the same moment the ledger notes, and one moment for every file of one install (the lens and the position of
+  a headset calibration say the same time). `supersedes` names the file it replaced by the SHA-256 of its bytes
+  and, where that file said so in a form that reads as a date and time, when it was made, carried as that date
+  in ISO form and never as the text was written; any other text there is not carried. It is `null` when the install replaced no file, and holds `null` for both when a file was
+  there and could not be read. An installed file is never rewritten, since sessions hold its hash; it stands
+  until the next file installed under its name, which names it here. Installing a record that is the installed
+  one, apart from its validity, leaves the file as it is, byte for byte, and only notes the ledger: the file
+  does not supersede itself, and what was prepared against it stays valid. The ledger's note lists such a file
+  under `unchanged`, Set up says of it *... was already installed, and installing it again changed nothing*,
+  and a note of nothing but unchanged files is not a calibration done that day.
+- A file's history can be followed back from any copy through `history/`, as far as the tools installed each
+  file. One copied back from `history/` by hand still states the validity it had, so the files that stood
+  between it and its return are in the archive and in no file's chain.
+
+Nothing in these keys names the machine: no host, no account and no path. The operator who installed a file is in
+the ledger, not in the file, which is copied into every session. A file placed by hand, or made by another tool,
+has none of these keys until it is replaced; installed through the tools as it is, it gains `validity` only.
+
 Beside them the tools keep:
 
 - `history/<YYYY-MM-DD>/`: the archive. Every file installed is copied here as `<HHMMSS>_<file name>` before it goes
@@ -224,6 +281,18 @@ loses its position").
    The lens model (see "Lens models") is offered whenever intrinsics are solved. For a camera whose video is being
    corrected in this run the choices that solve its lens are held (see "A camera whose video is being corrected").
 
+   **A changed picture size is said here, before anything is recorded.** When the capture session says the camera
+   sends another size of picture than its installed lens file was solved at, the step shows *Picture size changed:*
+   and what that means for the take chosen: for a take that solves the lens, *head_camera_intrinsics.json was
+   solved on a 640x480 picture, and this camera now sends 1280x960. A solve from this take replaces it with one for
+   the new size: if the size changed by mistake, set the camera's picture mode back before recording*; for a take
+   of the position alone, that the position *cannot be solved against it*, with the same two ways out. It tells
+   and holds nothing: the take can be recorded. Nothing is said when the size is the file's, when the session
+   states no size for the camera, when the file was solved for another camera (which its row says), or for a
+   camera whose video is being corrected, whose picture has the size its rectification gave it. The size is the
+   one the session declares for the camera, which is the size a take records; a frame of another size is refused
+   by the recorder.
+
    Check the board's numbers against the print. The step lists the installed files, each with when it was
    calibrated and its headline figure, and under them a line for each kind of calibration the ledger holds, such
    as *Head camera calibration: last installed by* the operator *on* the day and time.
@@ -264,6 +333,162 @@ loses its position").
    the backend no longer holds the solve that was shown here, because another was started since. What it holds now
    is shown instead.*, or, when the solve changed while the install was on its way, that the files are from the
    solve shown now, or that they are from the solve that was shown and nothing is installed from the newer one.
+
+### Checking the installed calibration live
+
+Set up has a card, *Check the installed calibration*, that answers one question without solving anything: do the
+head camera's installed lens file and position still predict where a board appears as the head moves? It reads
+`head_camera_intrinsics.json` and `head_camera_extrinsics.json` once, when it starts, and writes nothing: no
+take, no file, no ledger entry, no note of the board. The page says so before and while it runs.
+
+It works for a head camera the capture server delivers and for one that arrives over LiveKit, which is how the
+head camera the launcher bridges arrives. The backend has no picture of a LiveKit camera outside a take, so for
+the time such a check runs, and only then, the backend joins the video room as a viewer of that one camera's
+track; see "A head camera that arrives over LiveKit" below. The card says so before the check is started.
+
+1. Fix the board where it cannot move, describe it in the Board card, and press *Start check*. Keep the board in
+   view and hold your head still: the first five good views fix where the board stands in the world, each one
+   the board's pose in the camera through the installed lens, carried to the world through the installed camera
+   position and the head pose. The view in the middle of the five is taken. A picture taken while the head moves
+   (its motion carries the board's place faster than 5 cm a second) is not one of the five, and the card says
+   *Hold your head still for a moment, with the board in view: the check is fixing where the board stands*: such a
+   picture would put the place off by the head's speed times any error in the camera's lag.
+2. Move your head slowly: turn, nod, tilt, step aside. For each picture the head pose alone now says where the
+   board's corners should be. The picture shows a dot on each corner seen and a ring where it was predicted, with
+   a line between the two, and the card shows the distance in pixels for this picture, over the check, and at its
+   largest. These pixels are shown from the first picture on, whether or not there is a verdict.
+3. The card gives a verdict, *Excellent*, *Acceptable* or *Needs repeating*, once the views can carry one: ten
+   views with the head at least five degrees or five centimeters from where the place was fixed, a turn of at
+   least fifteen degrees in one of them, and a head that has turned about a second axis as well (the rule a solve
+   has for its own views). Go on moving to keep watching it, or press *Stop check*.
+
+**What the verdict grades.** The board never moved, so where it seems to stand from view to view is explained as
+far as it can be, and each part is held against the solve's own limit for it (see "Grades"); the worst decides.
+
+| Figure on the card | What it is | Excellent under | Needs repeating over |
+| --- | --- | --- | --- |
+| *Board appears to move* | How far the board's place wanders over the counted views. | 5 mm | 10 mm |
+| *Board pose fits the picture to* | How well each picture's own board pose fits its corners. | 1 px | 2 px |
+| *Camera appears to sit off by* | The camera offset on the headset that explains the wander best: a camera that sits elsewhere than the file says carries the board's place round with the head's turning. Held against the limits of a solved position's uncertainty. | 5 mm | 10 mm |
+| *Camera lag appears off by* | The error in the stored camera lag that explains the wander best: pictures older or newer than the file says carry the board's place along with the head's motion. Held against the step a solve searches the lag in. | 10 ms | 20 ms |
+
+The offset and the lag are found together, by least squares, with how closely the views pin each. A camera
+position one centimeter off is therefore never *Excellent*, whichever way it is off, and neither is a lag that is
+30 ms off, even with a head that moves slowly; the pixels alone show both, and the wander alone showed neither.
+Three things follow from what the views can and cannot show:
+
+- **One axis is not enough.** A camera's offset along an axis shows only in turns about the other two. Until the
+  head has turned about a second axis the card says *No verdict yet: your head has turned about one axis only, so
+  the camera's place along that axis is not tested*, and the lead says *Nod and tilt your head as well as turning
+  it, keeping the board in view. The board must not move.* There is no verdict then, however large the error.
+- **The offset is graded once the views pin it**: to within half its excellent limit, or when it lies beyond that
+  limit by more than twice what the views leave open. Until then, unless the wander or the fit is already bad,
+  the card says *No verdict yet: the views so far do not pin the camera's place closely enough to grade it.*
+- **A lag shows only while the head moves.** It is graded on the same terms. A verdict from pictures that cannot
+  tell a lag from their own noise (a head that was still in every picture counted, or very few views) is given
+  with the line *The camera's lag is not tested yet: it shows only in pictures taken while your head moves. Keep
+  moving slowly with the board in view to test it.*
+
+The error in pixels is of everything between the board and the prediction: the lens file, the camera position, the
+head tracking and the pairing of each picture with a head pose. A picture's head pose is the one at the picture's
+own time, found between the two tracking samples either side of it after the camera's stored lag
+(`camera_latency_s`) is taken off; the newest pose is later than the picture, and a turning head is elsewhere by
+then. Pictures and tracking arrive on their own schedules, so a picture can be here before the tracking sample
+after it: such a picture waits, up to half a second, until the tracking has reached its time, and is judged then.
+Only when the tracking stays away for that long does the check say that head tracking is not arriving.
+
+The check says when it cannot judge, and what to do:
+
+| It says | When |
+| --- | --- |
+| *The board is not found in the picture: point the camera at it, and move slowly.* | No board in this picture. |
+| *Too little of the board is readable in this picture: show more of it.* | Fewer than eight corners, or corners along one line. |
+| *Head tracking is not arriving: check the headset is on and tracked.* | No head pose at the picture's time: none arrived, or the tracking has a hole of more than 0.1 s there. |
+| *The headset has lost its position: look around the room until it finds it again. The check starts over from where the board stands then.* | The reader of the head track that the solve uses says the position is lost. The check also starts over when the position leaps, and again when it leaps back: the board's place is held to the stretch of tracking it was fixed in. |
+| *Hold your head still for a moment, with the board in view: the check is fixing where the board stands.* | The head was moving in a picture the board's place would have been fixed from. |
+| *Nothing to judge: there is no live picture from this camera.* | The camera stopped sending. |
+| *Nothing to judge: this camera sends a 1280x720 picture, and the installed calibration is for 640x480, so it cannot be checked on this picture: set the camera's picture mode back, or calibrate again.* | The camera was started in another picture mode than the installed lens file was solved on (the sizes are the ones found). A camera matrix does not fit a picture of another size, and a verdict from it would blame the calibration for the mode. Set up says the same of a take under *Picture size changed*. |
+
+and it is refused at the start, with the reason, when the calibration cannot be judged at all:
+
+- a head camera file is missing, unreadable, was solved for another camera, or its position was made with another
+  tracking source (*calibrate the headset first: ...*);
+- a camera the capture server delivers has sent no picture (*there is no live picture from this camera*);
+- a take is being recorded, or a recording command is under way (*a take is being recorded, and the check never
+  runs beside one: finish or discard the take first*). A take that was interrupted and waits to be recovered or
+  discarded is not being recorded, so a check is allowed beside it: the check writes nothing and holds nothing
+  a recovery needs;
+- the launcher's report of the run could not be read, so it is not known whether the camera's pictures are
+  corrected and which camera matrix they are pictures of.
+
+#### A head camera that arrives over LiveKit
+
+The check gets such a camera's video the way a take does, through the recorder's own code: it joins the room
+with a viewer's token, subscribes to that one camera's track, checks the first frame against the size the
+session declares, and waits for the clock mapping the publisher's clock-sync replies give. Each picture's time
+is the publisher's timestamp placed on this computer's clock through that mapping, exactly as a take records it,
+and that clock is the one the head poses are stamped on (which is why the capture server must run on this
+computer, as for recording). The camera's stored lag then comes off it, as for any camera. If this run corrects
+the camera's video, the corrected camera's matrix is used, as above. Nothing is recorded and no file is written.
+
+While it joins, the check says what it waits for:
+
+| It says | When |
+| --- | --- |
+| *Joining the video room to see this camera.* | The room has not answered yet. |
+| *In the video room: waiting for this camera's first picture.* | Joined; the camera's track has sent no frame yet. |
+| *Pictures are arriving: waiting for the camera sender's clock to be matched to this computer's, so that each picture's time can be placed among the head poses.* | Frames arrive, and the publisher has not yet answered a clock exchange well enough. No picture is judged by its arrival time meanwhile. |
+
+A room that cannot be used says so in words, and the backend does not stay in it. The way in has three stages
+and one fixed sentence for each; what the video library or the video server itself said can hold anything, so
+it goes to the backend's log and never to the page:
+
+| It says, after *Nothing to judge:* | The stage that ended |
+| --- | --- |
+| *the video room could not be joined, so the check has no picture of this camera: check that the video server is running and that this computer reaches it, then start the check again* | The join: the room cannot be reached, refuses the token, or does not answer within 15 seconds. |
+| *the video room was joined, and this camera's first picture did not come as a take needs it, so the check has no picture of it: check the camera's sender, then start the check again* | The first picture: none within 10 seconds, or one of another size than the session declares. |
+| *this camera's pictures arrive, and the camera sender's clock could not be matched to this computer's, so their times cannot be placed among the head poses: check the camera's sender, then start the check again* | The clock mapping: the publisher did not answer clock-sync requests well enough. |
+| *the video room was left before this camera's pictures came, so the check has no picture of it: start the check again* | The way in was given up from outside before it ended. |
+
+Once the pictures flow, video that stops says *Nothing to judge: the check gets this camera's video the way a take
+does, and could not: ...*, followed by the recorder's own sentence, composed in this project, since what stops
+the one stops the other: the track was lost, went silent for five seconds, or sent a frame without the
+publisher's timestamp. A camera whose timestamps are not on the publisher's monotonic clock, whose size or rate
+the streams file does not state, or whose tracking comes from another computer is refused before the room is
+joined, with the same lead. After any of these the status no longer says the backend is in the room.
+
+The backend is in the room only between the start of the check and its end. It leaves:
+
+- when the check is stopped, or the tool moves on from Set up (the page stops it);
+- when no page has asked about the check for 20 seconds: the page asks a few times a second, so that long a
+  silence is a page that was closed or lost its connection. A page that asks again is told *the check ended
+  because the page that started it stopped asking about it*. A browser that slows the timers of a hidden tab can
+  cause this; start the check again. The glove calibration's lease is the same length. A check of a camera the
+  capture server delivers holds nothing between two polls and has no lease;
+- when a take starts, from this page or any other: the check ends before the recorder joins the room, and a page
+  still asking is told *the check ended because a take started: the two never run together*. This holds for a
+  check of any camera;
+- when a check is started again, which leaves the room before it joins it again;
+- when the camera's video fails in the room, with the reason;
+- when the check has run for ten minutes, its longest, whoever keeps asking: a page that asks again is told *the
+  check ended after ten minutes, its longest: start it again to go on checking*. This holds for a check of any
+  camera, so that a tab left open keeps the backend neither in the room nor at work;
+- when the backend shuts down.
+
+Leaving is guarded on every one of these ways. Whatever a step of the leave raises, the room is still left (the
+receiver disconnects, and the source is stopped, in a `finally`), the failure goes to the log, and neither a
+take, a stop from the page nor a shutdown is failed by it. A take does not wait long either: the check is over
+at once, the room is given 1.5 seconds to answer the check's leave and the take at most 2 seconds in all, and a
+leave that is slower finishes behind the take, which joins under an identity of its own. While no picture is
+judged (the camera stopped, the board is out of view) head poses are kept for four seconds and no longer.
+
+This is an operator's action for a bounded time. It is not the standing second subscriber the station checklist
+does without (see [`LIVEKIT_PREVIEW.md`](LIVEKIT_PREVIEW.md#checked-before-a-take)): between checks and takes the
+backend is not in the room.
+
+For a camera whose video is being corrected in this run the check uses the corrected camera's matrix, as the
+Controller–glove offset tool's guide does, and says so: the pictures are the corrected camera's, which the lens
+file's numbers do not fit.
 
 ### Live guidance
 
@@ -575,6 +800,12 @@ before it aligns. It reads the copy of the file the take's session carries:
 
 - No file, a file that cannot be read, a file not stamped `"pose_source": "openxr"`, or one that states no usable
   `camera_latency_s`: nothing is taken off, and the take is aligned on its recorded times.
+- A file written in a layout newer than this software reads: the take is refused, with nothing written, under
+  an exit status of its own (3; a refusal for good is 1, an unreadable manifest 2). The background aligner
+  writes no `.refused` marker for it and tries the take again at every start, so it is aligned once the
+  software is updated. The lag is stated in that file and a newer layout may state it otherwise: *this session's
+  head_camera_extrinsics.json is written in layout 2, and this software reads up to layout 1: the take is not
+  aligned, since the camera's lag is stated in that file; update the software to align it*.
 - A lag stated without the `tracking_latency_s` it was measured under: the lag is used as stored.
 - Both stated: the lag is moved by the difference between the tracking latency the take was recorded under and
   the one the lag was measured under, so a station whose `alignment.tracking_latency_s` changed since the headset
@@ -805,7 +1036,9 @@ takes").
    - A station with no offsets installed starts from zero: *No offsets are installed on this station, so the fit
      starts from zero.* So does one whose installed offsets are not stamped with the tracking they were made with,
      and the band of warnings says so: *wrist_calibration_offsets.json was made with another tracking source or
-     another tool: calibrate again. The fit starts from zero, and installing replaces that file.* Installed
+     another tool: calibrate again. The fit starts from zero, and installing replaces that file.* So does one
+     whose installed offsets are written in a newer layout, with that file's refusal in the same band, before
+     any click: the install would replace a file a newer version of the software wrote. Installed
      offsets that cannot be read are not started from either: *The offsets installed on this station could not be
      started from, so the fit starts from zero.* Otherwise *The fit starts from the offsets installed on this
      station.* A controller can be strapped on any way round, so a hand
@@ -1542,6 +1775,50 @@ start its children with. What that leaves unknown:
   constant. None has been checked against real cameras.
 - **A very small corrected picture.** Whether the video encoder can make one is found only when the bridge creates
   it (see "What the launcher does at start").
+- **What the files state of how they came to be** (`schema_version`, `provenance`) was written and read back on
+  synthetic solves only. No reader outside this repository was run against a file that carries the added keys,
+  and no file of a newer layout exists yet: each refusal of one was run on a file a test wrote, and "the software
+  is updated" was a child process told that it reads layout 2. A station that ran the version before the
+  aligner's refusal had its own exit status keeps the `.episode_N.refused` markers that version wrote for such
+  takes; they stay passed over until the marker is deleted by hand. An identical record that holds a
+  not-a-number is not recognised as identical and supersedes itself.
+- **The live check of the installed calibration** was run on rendered boards and written-out head tracks only,
+  and against the mock capture server, whose pictures hold no board. On hardware it is not known: how many pixels
+  of error a sound calibration shows with real tracking noise and a real camera delay, and so whether the grade's
+  limits, chosen for a solve, read a sound calibration as sound; whether the capture time the capture server
+  stamps on a picture and on a tracking sample are close enough to one clock for the head pose at the picture's
+  time to be the right one; how often a headset's position leaps in ordinary use, which starts the check over;
+  and how pictures and tracking samples arrive relative to one another, which decides how often a picture waits
+  for the tracking to reach its time (on the mock it happened within the first few looks).
+- **What the check's verdict rests on that no headset has shown.** The offset and the lag the board's wander
+  implies were found on rendered scenes, this project's and an independent reviewer's: a right calibration
+  reads near zero, a centimeter of offset as a centimeter, 30 ms of lag as 30 ms. Not known on hardware: the
+  noise a real headset's tracking adds to the board's place, which decides how many views pin the offset and
+  the lag (the check takes it to be no less than half a millimeter); whether the 5 cm a second under which a
+  head counts as still while the board's place is fixed suits a worn headset; and whether the limits for the
+  lag, one and two steps of a solve's search, are the right ones.
+- **Known, and left as they are.** Turning the head in place with very quiet tracking reads as a lost position:
+  with the headset under about 11 cm from the axis it turns about and its position steady to a tenth of a
+  millimeter, most pictures say *The headset has lost its position* and no verdict comes. The threshold is the
+  head-track reader's, which a solve uses too, and whether a real headset is that quiet is unmeasured; stepping
+  to the side as well as turning avoids it. Far from the board a right calibration is graded down: at three
+  meters, with corners read to 0.7 px, the board's wander alone reads *Acceptable* or worse, so check from about
+  a meter. Each poll costs the backend's event loop about a third of a millisecond per tracking sample that
+  arrived since the last one, a third of a second after a long pause. A track lost while the check waits for
+  the sender's clock is noticed only when that wait ends, up to ten seconds later. And a developer's setup that
+  corrects the camera's video without the launcher's report has pictures of the corrected camera read with the
+  lens file, so a right calibration reads bad there; takes assume the same report.
+- **The live check of a camera that arrives over LiveKit** was never run against a real room or a real
+  publisher: the room is a scripted frame receiver in the tests, the same stand-in the recorder's LiveKit tests
+  use, and no LiveKit server ran on the machine this was built on. Not known: whether the join, the first frame
+  and a usable clock mapping come within the times allowed (15 s, 10 s, 10 s) on a real network; how a LiveKit
+  picture's mapped time and a tracking sample's time lie relative to one another on a real station, which the
+  check's error in pixels depends on and which is unmeasured; whether the server forwards the track to a second
+  viewer beside the operator's page without disturbing the page's preview; and whether 20 seconds is the right
+  lease for a tablet whose browser throttles a hidden tab.
+- **The picture-size note on Set up** was seen against the mock capture server, which declares one size for its
+  cameras. Whether a real camera started in another sensor mode declares that mode's size to the session, and so
+  whether the note appears for it, has not been seen.
 
 ### What the tools do not do
 
@@ -1582,6 +1859,8 @@ start its children with. What that leaves unknown:
   could not be started; see the backend log* (or *ended*). What the recorder raised stays in the backend log.
 - **A camera that arrives over LiveKit is guided only while a take records.** The backend holds no picture of it
   before the take's first frame. The Rectification preview of such a camera is made on a frame of a recorded take.
+  The one exception is the live check of the installed head calibration, which joins the room for as long as it
+  runs.
 - **The camera's lag is found only as well as the take shows it.** It is found from the take to within a 10 ms
   step, only when the head moved enough for a wrong lag to set the board wandering, and only inside the range
   searched: a lag found at or next to the end of that range is said to be doubtful. A number can be forced from
@@ -1603,8 +1882,11 @@ start its children with. What that leaves unknown:
   projection, a pixel's ray, the board's pose), `intrinsics`, `extrinsics`, `grading` (grades, install policy,
   advice), `guidance` (the camera take's live guide), `camera_pipeline` (pick, solve and grade one camera),
   `camera_lag` (how far a take's pictures lag its tracking, from the stored lag and the latencies it and the take
-  were recorded under), `rectify` (gates, plan, remap table file), `rectification_files` (the files that carry a
-  rectification from one program to the next: the plan, the launcher's streams state, the record of what was done
+  were recorded under), `live_check` (the check of an installed head-camera calibration against live pictures:
+  where the board stands, the prediction's error, the verdict), `provenance` (what a file states of how it came
+  to be: its layout, producer, grade, rule and validity, and the one refusal of a newer layout), `rectify` (gates,
+  plan, remap table file), `rectification_files` (the files that carry a rectification from one program to the
+  next: the plan, the launcher's streams state, the record of what was done
   to a take's pictures, each with its name, layout and reader), `rectify_take` (the offline copy), `station_store`
   (install, history, ledger, the operator-name rule), `wrist_offset` (the fit), `hand_view` (frame sampling,
   overlay, the glove take's live guide), `files` (file names and readers), `frames` (axis conventions). It imports nothing from the

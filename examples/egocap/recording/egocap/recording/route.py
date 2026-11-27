@@ -54,6 +54,7 @@ __all__ = [
     "assign_output",
     "claim_quarantine_group",
     "discard_quarantine_claim",
+    "forget_group",
     "refresh_group_totals",
     "resolve_studio",
 ]
@@ -296,6 +297,27 @@ def discard_quarantine_claim(session_path: Path) -> None:
     if staging.is_dir() and not staging.is_symlink():
         shutil.rmtree(staging, ignore_errors=True)
         fsync_dir(staging.parent)
+
+
+def forget_group(session_path: Path, group: str) -> bool:
+    """Stop sending a session's later takes to ``group``; whether the session had a route to it.
+
+    For a group whose studio or whole-group task was corrected after its takes were filed: it no longer says
+    what a later take of the same studio, task and day was recorded under, and :func:`assign_output` refuses to
+    file a take into a group that says otherwise. With its route dropped, such a take claims a fresh group.
+
+    Only the session's ``routes.json`` is rewritten, and only when it holds a route to the group; nothing is
+    created for a session that never routed. The group, its stamp and its episodes are not touched, and neither
+    is any take's own destination, which is the assignment frozen in its manifest. Damaged routes fail clearly
+    and are left as they are. The caller holds the session's lock.
+    """
+    routes_file = session_path / MANIFEST_DIR / ROUTES_FILE
+    routes = _load_routes(routes_file)
+    kept = {key: recorded for key, recorded in routes.items() if recorded != group}
+    if len(kept) == len(routes):
+        return False
+    write_json_atomic(routes_file, kept)
+    return True
 
 
 def refresh_group_totals(group_dir: Path) -> dict:

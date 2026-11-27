@@ -30,8 +30,8 @@ CaptureServer, serves the browser, and writes recorded sessions to local storage
 
 A station belongs to one operator working at a time. A site usually has several, so the stations
 are kept by the backend and chosen from the page: each has a name, a camera type, the camera that
-fills each role (the operator's view and each wrist), and the capture host address last given to
-its headset. The station in use names every recording and its activity log. A deployment's station
+fills each role (the operator's view and each wrist), the tracking devices it requires, and the
+capture host address last given to its headset. The station in use names every recording and its activity log. A deployment's station
 file still supplies the initial task instruction, the default operator name, the recording output
 location, the cameras requested from CaptureServer, and the station label used while no station has
 been set up. At startup, the backend reads the station's camera names and
@@ -45,9 +45,20 @@ every tracking device and camera, the calibration files of its cameras, and room
 disk. Nothing is run; the checklist is judged continuously. With a station in use a take is refused,
 with the reason, while any item fails; a device or check the station does not use is skipped. An
 item fails for what would stop a take anyway (capture not running, no tracking data, a camera with
-no frames) and for a full disk. What goes beyond that only warns: a device reporting another state
-than connected, and missing calibration files, which are optional unless the deployment requires
-them (an operator setting, off by default). With no stations set up the checklist only advises.
+no frames), for a full disk, and for a tracking device the station requires (its headset, a
+controller or a glove, chosen per station) that is not connected: switched off, not found, not
+started yet, not reported, or switched off in the capture configuration. A required device must be
+delivering its data: one that is connected with nothing to send holds recording, and one that still
+delivers with a problem of its own, such as a rejected calibration file, only warns. A requirement
+fails closed: one the software does not know, as a newer version may have written it, is kept and
+holds recording until it is removed, and stations that were saved and cannot be read hold recording
+until they are replaced. A calibration take is held only by the devices its tool uses. What goes beyond that only warns:
+a device the station does not require reporting another state than connected, and missing
+calibration files, which are optional unless the deployment requires them (an operator setting, off
+by default). A station requires no device until it is told to. A camera whose video arrives
+over LiveKit passes only while an operator's page reports its frames arriving in the preview, since
+the backend joins that video only for the length of a take or of a live check of the head calibration
+that an operator starts; anything else the page reports of it warns with what to check. With no stations set up the checklist only advises.
 
 Before recording, the operator also selects or enters the task being demonstrated, and confirms the
 live preview — camera video and tracked pose — looks correct. Starting an episode requires every required source to be
@@ -74,12 +85,23 @@ The report shows the station's active and down time with its blockers and the op
 can be saved on the station. A dataset-reporting library function also counts each station's valid
 versus excluded episodes from the saved session metadata, for offline use.
 
-A misfiled task can be corrected from the report for one take or a range of a session's takes. Only
-labels change; recorded video and tracking stay as captured, and a session is never moved from the
-page. A correction is refused for the session still open for recording, while a take of that session
-is being time-aligned or another correction of it is being written, and for anything that is not a
-recorded session inside the recording output. A library function, for offline use, relocates an
-older session saved under the wrong studio.
+A misfiled task can be corrected from the report for one take or a range of a session's takes, and
+the studio a whole session is labelled with can be corrected there too. Only labels change; recorded
+video and tracking stay as captured, and a session is never moved: a corrected studio is written into
+the recording's own metadata, and a session that lies in a folder named after the studio it was
+recorded under stays in that folder. The report and the dataset counts read the studio from the
+session's metadata, so they show the corrected one; a file browser shows the folder as it is. A
+correction of either label is refused for a session open for recording, in this backend or in any
+other recorder on the same output, while a take of that session is being time-aligned or another
+correction of it is being written, while the session holds a take that was interrupted and is still
+to be filed by, or into, what is being corrected (the recorder files such a take by the labels it
+was recorded under), and for anything that is not a recorded session inside the recording output.
+Either correction is all or nothing: it is checked whole before its first write, a write that still
+fails puts back what was written, and a correction that answers with a failure either left the
+session as it was or says, from what the disk holds, which labels it could not put back. A group
+whose studio or whole task was really changed stops receiving later takes of its session, which
+claim a fresh group. A library function,
+for offline use, relocates an older session saved under the wrong studio.
 
 ### Timing and calibration requirements
 
@@ -356,6 +378,22 @@ reading directly from the recording output root. It is off by default. Enabled, 
 every file need the control token, which the page exchanges once for a same-site cookie, and a
 request a browser marks as coming from another site is refused. It is independent of
 the recording page: it never reconnects to CaptureServer and never affects a live session.
+
+### Not yet verified on hardware
+
+What this document says of the following has been exercised against the mock capture server, scripted stand-ins
+and synthetic data only:
+
+- A station requiring its tracking devices: which path and type a real headset, controller and glove report under,
+  how quickly each leaves the connected state when it is switched off or loses tracking, and the degraded and
+  switched-off states, which the mock never reports: which of them still deliver data was read from the capture
+  session's own code, not seen from a device.
+- The live check's verdict: the camera offset and lag it finds were seen on rendered scenes only, and the noise
+  of a real headset's tracking, which decides how soon the views pin them, is unmeasured.
+- A LiveKit camera passing only while its frames are seen in the preview: no LiveKit server or camera sender was
+  run.
+- The corrections and the rules that hold them: run on sessions a real recording service wrote with one numeric
+  source, never on a session with recorded video, and never with two backends on one output.
 
 ## 4. Assumptions and scope
 

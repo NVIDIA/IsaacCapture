@@ -4,8 +4,8 @@
 
 /**
  * The end-of-day dialog: what was recorded today at the station in use and what became of each take, the
- * station's active and down time with what blocked it and the operator's notes, correcting a task after
- * recording, and saving the report on the station.
+ * station's active and down time with what blocked it and the operator's notes, correcting a task or a
+ * session's studio after recording, and saving the report on the station.
  *
  * Closing would drop notes that are not saved and a correction that is half typed, so while there are any the
  * dialog asks before it closes, whichever way the close was asked for.
@@ -24,7 +24,9 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  CorrectionRefused,
   correctSession,
+  correctStudio,
   fetchDayReport,
   knownDisposition,
   saveDayReport,
@@ -34,6 +36,8 @@ import {
   type DayReportReply,
   type ReportEpisode,
   type ReportSession,
+  type StudioCorrection,
+  type StudioCorrectionReply,
   type TakeDisposition,
   type TallyRow,
 } from "./dayReportApi";
@@ -55,6 +59,8 @@ export interface WrapUpBackend {
   save: (controlToken: string) => Promise<DayReportReply>;
   /** Corrects the task of a session's takes and answers with which were changed and which were not found. */
   correct: (controlToken: string, correction: Correction) => Promise<CorrectionReply>;
+  /** Corrects the studio a whole session is labelled with, where it lies, and answers with the label as stored. */
+  correctStudio: (controlToken: string, correction: StudioCorrection) => Promise<StudioCorrectionReply>;
   /** Saves the day's notes for `station`; rejects with a 409 `SettingsHttpError` when that is no longer the station in use. */
   saveNotes: (controlToken: string, station: string, notes: string) => Promise<StationUptime>;
 }
@@ -68,7 +74,7 @@ interface NotesDraft {
 }
 
 /** The backend's own routes; the dialog uses these unless a test passes fakes. */
-export const REAL_WRAP_UP_BACKEND: WrapUpBackend = { load: fetchDayReport, save: saveDayReport, correct: correctSession, saveNotes: saveStationNotes };
+export const REAL_WRAP_UP_BACKEND: WrapUpBackend = { load: fetchDayReport, save: saveDayReport, correct: correctSession, correctStudio, saveNotes: saveStationNotes };
 
 /** The longest notes the backend accepts, so the field stops where a save would be refused. */
 const MAX_NOTES_CHARS = 4000;
@@ -304,7 +310,7 @@ export function WrapUpDialog({ open, onClose, controlToken, backend = REAL_WRAP_
                       onStationChanged={() => setStationChanged(true)}
                       onReload={reloadForStation}
                     />
-                    <Sessions sessions={reply.report.sessions} controlToken={controlToken} correct={backend.correct} onCorrected={reload} onTyped={noteCorrectionTyped} />
+                    <Sessions sessions={reply.report.sessions} controlToken={controlToken} correct={backend.correct} correctStudio={backend.correctStudio} onCorrected={reload} onTyped={noteCorrectionTyped} />
                     <SaveReport controlToken={controlToken} save={backend.save} />
                   </>
                 )}
@@ -489,36 +495,39 @@ function Sessions({
   sessions,
   controlToken,
   correct,
+  correctStudio,
   onCorrected,
   onTyped,
 }: {
   sessions: ReportSession[];
   controlToken: string;
   correct: WrapUpBackend["correct"];
+  correctStudio: WrapUpBackend["correctStudio"];
   onCorrected: () => void;
   /** Told which session's correction form holds typed input, and when it no longer does. */
   onTyped: (sessionId: string, typed: boolean) => void;
 }) {
   return (
-    <Card title="Sessions" lead="Each recording session of the day and its takes. A take's task can be corrected here; its video and tracking stay as recorded.">
+    <Card title="Sessions" lead="Each recording session of the day and its takes. A take's task and a session's studio can be corrected here; the video and tracking stay as recorded, and the files stay where they are.">
       {sessions.length === 0 ? (
         <p className="settings-note">Nothing was recorded today.</p>
       ) : (
         sessions.map((session, index) => (
           // The latest session opens by default: it is the one an operator is finishing.
-          <SessionDetails key={session.session_id} session={session} open={index === sessions.length - 1} controlToken={controlToken} correct={correct} onCorrected={onCorrected} onTyped={onTyped} />
+          <SessionDetails key={session.session_id} session={session} open={index === sessions.length - 1} controlToken={controlToken} correct={correct} correctStudio={correctStudio} onCorrected={onCorrected} onTyped={onTyped} />
         ))
       )}
     </Card>
   );
 }
 
-/** One session: its counts in the summary line, its takes and the correction form beneath. */
+/** One session: its counts in the summary line, its takes and the correction forms beneath. */
 function SessionDetails({
   session,
   open,
   controlToken,
   correct,
+  correctStudio,
   onCorrected,
   onTyped,
 }: {
@@ -526,6 +535,7 @@ function SessionDetails({
   open: boolean;
   controlToken: string;
   correct: WrapUpBackend["correct"];
+  correctStudio: WrapUpBackend["correctStudio"];
   onCorrected: () => void;
   onTyped: (sessionId: string, typed: boolean) => void;
 }) {
@@ -540,7 +550,19 @@ function SessionDetails({
   // each group numbers from zero: once any take is held outside the session, a number alone does not name a take.
   // A quarantined take is set apart but keeps its number in the session, so it does not make numbers ambiguous.
   const routed = session.episodes.some((episode) => episode.disposition !== "quarantined" && holderOf(episode) !== sessionId);
-  const noteTyped = useCallback((typed: boolean) => onTyped(sessionId, typed), [onTyped, sessionId]);
+  // A recording that was never given a studio has no column for one.
+  const labelled = session.episodes.some((episode) => (episode.studio ?? null) !== null);
+  // The session has typed input while either of its forms does; each form reports for itself.
+  const typedIn = useRef({ task: false, studio: false });
+  const noteTyped = useCallback(
+    (form: "task" | "studio", typed: boolean) => {
+      typedIn.current[form] = typed;
+      onTyped(sessionId, typedIn.current.task || typedIn.current.studio);
+    },
+    [onTyped, sessionId],
+  );
+  const noteTaskTyped = useCallback((typed: boolean) => noteTyped("task", typed), [noteTyped]);
+  const noteStudioTyped = useCallback((typed: boolean) => noteTyped("studio", typed), [noteTyped]);
   return (
     <details className="wrap-up-session" open={open}>
       <summary>
@@ -568,6 +590,7 @@ function SessionDetails({
                   Time
                 </th>
                 <th scope="col">Task</th>
+                {labelled && <th scope="col">Studio</th>}
                 <th scope="col">Operator</th>
                 <th scope="col">What was wrong</th>
               </tr>
@@ -582,6 +605,7 @@ function SessionDetails({
                   </td>
                   <td className="num-cell">{formatElapsed(episode.duration_seconds * 1000)}</td>
                   <td title={episode.task_details === "" ? undefined : episode.task_details}>{episode.task}</td>
+                  {labelled && <td>{episode.studio ?? "—"}</td>}
                   <td>{episode.operator}</td>
                   <td>
                     <Findings episode={episode} />
@@ -592,9 +616,18 @@ function SessionDetails({
           </table>
         </div>
       )}
-      {holders.length > 0 && <CorrectionForm holders={holders} controlToken={controlToken} correct={correct} onCorrected={onCorrected} onTyped={noteTyped} />}
+      {holders.length > 0 && <CorrectionForm holders={holders} controlToken={controlToken} correct={correct} onCorrected={onCorrected} onTyped={noteTaskTyped} />}
+      {holders.length > 0 && <StudioForm session={session} holders={holders} controlToken={controlToken} correctStudio={correctStudio} onCorrected={onCorrected} onTyped={noteStudioTyped} />}
     </details>
   );
+}
+
+/**
+ * Move focus to `field` when it is on `button`. A form that was just sent is empty again, which disables its
+ * button, and a disabled button drops the focus it held out of the dialog.
+ */
+function focusFieldFrom(button: HTMLButtonElement | null, field: HTMLInputElement | null): void {
+  if (button !== null && document.activeElement === button) field?.focus();
 }
 
 /** Correct the task of one take or a range of takes of a session. */
@@ -620,6 +653,8 @@ function CorrectionForm({
   const [{ busy, failure }, run] = useAction();
   const ready = episodes.trim() !== "" && task.trim() !== "" && !busy;
   const typed = episodes !== "" || task !== "";
+  const range = useRef<HTMLInputElement>(null);
+  const send = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     onTyped(typed);
     // A form that leaves the report has nothing left to lose.
@@ -629,13 +664,18 @@ function CorrectionForm({
   const apply = () =>
     run(async () => {
       setDone(null);
-      const reply = await correct(controlToken, { session: holder, episodes: episodes.trim(), task: task.trim() });
+      const reply = await correct(controlToken, { session: holder, episodes: episodes.trim(), task: task.trim() }).catch((error: unknown) => {
+        // A correction that failed and could not put every take back changed what the table should show.
+        if (error instanceof CorrectionRefused && error.leftChanged.length > 0) onCorrected();
+        throw error;
+      });
       const skipped = reply.missing.length === 0 ? "" : ` Not found: ${reply.missing.join(", ")}.`;
       // With more than one group the take numbers repeat, so the confirmation says which group was changed.
       const where = holders.length > 1 ? ` in ${holder}` : "";
       setDone(`Corrected ${reply.updated.length === 0 ? "nothing" : reply.updated.join(", ")}${where}.${skipped}`);
       setEpisodes("");
       setTask("");
+      focusFieldFrom(send.current, range.current);
       onCorrected();
     });
   return (
@@ -652,10 +692,97 @@ function CorrectionForm({
         </select>
       )}
       <div className="settings-actions">
-        <input className="settings-input wrap-up-range" aria-label="Takes to correct" placeholder="Take or range, e.g. 3 or 2-7" value={episodes} readOnly={busy} aria-disabled={busy} onChange={(e) => setEpisodes(e.target.value)} />
+        <input ref={range} className="settings-input wrap-up-range" aria-label="Takes to correct" placeholder="Take or range, e.g. 3 or 2-7" value={episodes} readOnly={busy} aria-disabled={busy} onChange={(e) => setEpisodes(e.target.value)} />
         <input className="settings-input wrap-up-task" aria-label="Correct task" placeholder="The task these takes actually show" value={task} maxLength={1000} readOnly={busy} aria-disabled={busy} onChange={(e) => setTask(e.target.value)} />
-        <button type="button" className="settings-quiet" disabled={!ready && !busy} aria-disabled={busy} aria-busy={busy} onClick={() => !busy && apply()}>
+        <button ref={send} type="button" className="settings-quiet" disabled={!ready && !busy} aria-disabled={busy} aria-busy={busy} onClick={() => !busy && apply()}>
           {busy ? "Correcting…" : "Correct"}
+        </button>
+      </div>
+      {failure !== null && <p className="settings-note tone-warning">Not corrected: {failure}</p>}
+      {done !== null && failure === null && <p className="settings-note">{done}</p>}
+    </fieldset>
+  );
+}
+
+/** The studios the finalized takes held in `holder` are labelled with, in the order they first appear. */
+function studiosOf(session: ReportSession, holder: string): string[] {
+  const named = session.episodes.filter((episode) => holderOf(episode) === holder).map((episode) => episode.studio ?? null);
+  return [...new Set(named.filter((studio): studio is string => studio !== null))];
+}
+
+/** Correct the studio every take of a session, or of one routed group of it, is labelled with. The label
+ * changes in the recording's own metadata; its files stay where they are. */
+function StudioForm({
+  session,
+  holders,
+  controlToken,
+  correctStudio,
+  onCorrected,
+  onTyped,
+}: {
+  /** The session, for the studio its takes are labelled with now. */
+  session: ReportSession;
+  /** Where the session's finalized takes are: the session itself, or each routed group it filled. */
+  holders: string[];
+  controlToken: string;
+  correctStudio: WrapUpBackend["correctStudio"];
+  onCorrected: () => void;
+  /** Told whether the form holds typed input, which closing the dialog would drop. */
+  onTyped: (typed: boolean) => void;
+}) {
+  const [holder, setHolder] = useState(holders[0]);
+  const [studio, setStudio] = useState("");
+  const [done, setDone] = useState<string | null>(null);
+  const [{ busy, failure }, run] = useAction();
+  const ready = studio.trim() !== "" && !busy;
+  const typed = studio !== "";
+  const field = useRef<HTMLInputElement>(null);
+  const send = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    onTyped(typed);
+    // A form that leaves the report has nothing left to lose.
+    return () => onTyped(false);
+  }, [typed, onTyped]);
+  const recorded = studiosOf(session, holder);
+  /** Apply the correction, say what was written and that nothing moved, and have the report read again. */
+  const apply = () =>
+    run(async () => {
+      setDone(null);
+      const reply = await correctStudio(controlToken, { session: holder, studio: studio.trim() }).catch((error: unknown) => {
+        // A correction that failed and could not put every label back changed what the table should show.
+        if (error instanceof CorrectionRefused && error.leftChanged.length > 0) onCorrected();
+        throw error;
+      });
+      // With more than one group the confirmation says which group was relabelled.
+      const where = holders.length > 1 ? ` in ${holder}` : "";
+      const takes = `${reply.updated.length} ${reply.updated.length === 1 ? "take" : "takes"}`;
+      setDone(reply.updated.length === 0 ? `Nothing to relabel${where}: no recorded take.` : `Studio set to ${reply.studio} for ${takes}${where}. The files were not moved.`);
+      setStudio("");
+      focusFieldFrom(send.current, field.current);
+      onCorrected();
+    });
+  return (
+    <fieldset className="settings-fieldset wrap-up-correction">
+      <legend>Correct the studio</legend>
+      <p className="settings-note">
+        {recorded.length === 0 ? "No studio is recorded for these takes." : `Recorded as ${recorded.join(" and ")}.`} Only the label in the recording changes: the files stay where they are
+        {/* A routed group lies in a folder named after the studio it was recorded under, and stays in it. */}
+        {holder === session.session_id ? "." : ", in the folder they were recorded under."}
+      </p>
+      {holders.length > 1 && (
+        // Held, not disabled, while a correction is sent: disabling the focused field would drop focus out of the dialog.
+        <select className="settings-input" aria-label="Studio recorded under" value={holder} aria-disabled={busy} onChange={(e) => !busy && setHolder(e.target.value)}>
+          {holders.map((name) => (
+            <option key={name} value={name}>
+              {name}
+            </option>
+          ))}
+        </select>
+      )}
+      <div className="settings-actions">
+        <input ref={field} className="settings-input wrap-up-task" aria-label="Correct studio" placeholder="The studio these takes were recorded in" value={studio} maxLength={64} readOnly={busy} aria-disabled={busy} onChange={(e) => setStudio(e.target.value)} />
+        <button ref={send} type="button" className="settings-quiet" disabled={!ready && !busy} aria-disabled={busy} aria-busy={busy} onClick={() => !busy && apply()}>
+          {busy ? "Correcting…" : "Correct studio"}
         </button>
       </div>
       {failure !== null && <p className="settings-note tone-warning">Not corrected: {failure}</p>}

@@ -86,3 +86,16 @@ before any file is written. An existing derived episode is refused, never replac
   rewriting `config.yaml`, and never record into a session that has none.
 - Work that must survive a cancelled caller (notifying the aligner of a kept episode, for one) runs inside the
   owned operation task, not after the awaited result.
+- A label of a recorded session (task, studio) is not corrected while the session holds a take that is still to
+  be filed by, or into, what is being corrected: an unsettled take with a studio in its manifest and no
+  assignment yet, or one whose assignment names the group being corrected. The recorder files a kept take by the
+  labels its manifest froze. Never loosen `assign_output`'s check, and never write a manifest from a correction.
+  A correction holds the recorder's own session lock for its checks and its writes, and one that really changes
+  a routed group's studio or whole task drops the session's route to the group.
+- A correction of a session's studio or task that answers with a failure leaves the labels as they were, or
+  names the ones it could not put back, and says so from what the disk holds.
+- A required device is judged on whether it delivers its data, from the capture session's own reason for its
+  state; a degraded reason nobody has read yet holds recording.
+- Leaving the video room is guarded on every way out: the room is left in a `finally`, and what the leave raises
+  is logged and fails neither a take nor a shutdown.
+- Read a session's studio through `egocap.studio.session_studio`, not from the name of its folder.

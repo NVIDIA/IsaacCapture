@@ -495,9 +495,45 @@ def test_a_take_that_does_not_say_its_tracking_latency_is_refused_a_lag_stored_f
     with pytest.raises(AlignedWriteError) as refusal:
         write(raw, tmp_path / "aligned", 0, HEAD, qualified=QUALIFIED, continuity=CONTINUITY)
     assert str(refusal.value) == LATENCY_UNKNOWN
+    # A refusal of the take itself, the same under any build.
+    assert not isinstance(refusal.value, aligned_writer.NewerLayoutError)
     # Refused before anything is written: no aligned session, no staging left behind, the raw one untouched.
     assert sorted(path.name for path in tmp_path.iterdir()) == ["raw"]
     assert listing(raw) == before
+
+
+@pytest.mark.parametrize(
+    "written", [2, "2", 2.0, 7, "2.0", "9" * 5000], ids=["2", "text", "2.0", "7", "text 2.0", "5000 digits"]
+)
+def test_a_session_whose_extrinsics_file_is_of_a_newer_layout_is_not_aligned_and_the_refusal_says_why(
+    tmp_path, written
+):
+    # A station rolled back to this build, or data aligned by an older build than the one that recorded it: the
+    # keys of a newer layout may not mean what they mean here, the camera's lag among them.
+    raw = tmp_path / "raw"
+    write_session(raw, head_extrinsics={**extrinsics(camera_latency_s=LAG_S), "schema_version": written})
+    before = tree(raw)
+    with pytest.raises(AlignedWriteError) as refusal:
+        align(raw, tmp_path / "aligned")
+    # A number of any length is named without being printed.
+    endless = len(str(written)) > 9
+    layout = "a layout far newer than any this software knows" if endless else f"layout {int(float(written))}"
+    assert str(refusal.value) == (
+        f"this session's head_camera_extrinsics.json is written in {layout}, and this software reads up "
+        "to layout 1: the take is not aligned, since the camera's lag is stated in that file; update the "
+        "software to align it"
+    )
+    # A refusal of its own kind: the take is not at fault, and a build that reads the layout aligns it.
+    assert type(refusal.value) is aligned_writer.NewerLayoutError
+    # Not aligned without the lag either: nothing was written, and the recording is as it was.
+    assert not (tmp_path / "aligned").exists() and tree(raw) == before
+    # The layout this build writes, stated or not, is aligned with the lag taken off.
+    for stated in ({"schema_version": 1}, {}):
+        readable = tmp_path / f"raw{len(stated)}"
+        write_session(readable, head_extrinsics={**extrinsics(camera_latency_s=LAG_S), **stated})
+        align(readable, tmp_path / f"aligned{len(stated)}")
+        taken_off = dict(aligned_episode(tmp_path / f"aligned{len(stated)}").attrs)[CAMERA_LAG_ATTR]
+        assert taken_off["taken_off_s"] == LAG_S
 
 
 def test_a_take_that_cannot_be_read_for_its_tracking_latency_is_refused_in_the_takes_own_words(

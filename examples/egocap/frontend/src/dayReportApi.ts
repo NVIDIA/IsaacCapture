@@ -4,8 +4,8 @@
 
 /**
  * The end-of-day report (`/api/day-report`): today's takes for the station in use, by session, with what
- * became of each; the station's uptime; saving the report on the station; and correcting a task after
- * recording. Every call carries the run's control token: the report names operators and tasks, and a
+ * became of each; the station's uptime; saving the report on the station; and correcting a task or a studio
+ * after recording. Every call carries the run's control token: the report names operators and tasks, and a
  * correction rewrites recorded labels.
  */
 import { CHANGE_TIMEOUT_MS, withTimeout } from "./requestTimeout";
@@ -72,6 +72,8 @@ export interface ReportEpisode {
   duration_seconds: number;
   /** The task it shows: the corrected one when its task was corrected after recording. */
   task: string;
+  /** The studio the take is labelled with, as corrected if it was; null or absent when none is recorded. */
+  studio?: string | null;
   /** The free-text details recorded with the task; "" when none. */
   task_details: string;
   /** The operator who recorded it. */
@@ -140,6 +142,53 @@ export interface CorrectionReply {
   /** Episodes of the range that hold no recorded data to relabel. */
   missing: string[];
   config_updated: boolean;
+}
+
+/** A studio correction for every take of one session or routed group. */
+export interface StudioCorrection {
+  /** The session or routed group to relabel, relative to the recording output. */
+  session: string;
+  /** The studio it was recorded in. */
+  studio: string;
+}
+
+/** `POST /api/day-report/studio`. */
+export interface StudioCorrectionReply {
+  session: string;
+  /** The label as stored: the name given, as one plain word in the task library's spelling. */
+  studio: string;
+  /** The episodes relabelled; empty when the session holds no recorded take. */
+  updated: string[];
+  config_updated: boolean;
+}
+
+/** A correction the backend refused, or could not write. */
+export class CorrectionRefused extends SettingsHttpError {
+  /** The takes and files that still carry the new label after a correction of the studio or of a task failed
+   * part-way and could not put them back, as the backend names them; empty for every refusal that changed
+   * nothing. */
+  readonly leftChanged: string[];
+
+  /** Keep the backend's sentence and what it says was left changed. */
+  constructor(message: string, leftChanged: string[]) {
+    super(message);
+    this.leftChanged = leftChanged;
+  }
+}
+
+/** The backend's reason for refusing a correction, with the labels it says a failed one left changed. */
+async function correctionRefused(response: Response): Promise<CorrectionRefused> {
+  let detail = `HTTP ${response.status}`;
+  let leftChanged: string[] = [];
+  try {
+    const body = (await response.json()) as { detail?: unknown; left_changed?: unknown };
+    if (typeof body.detail === "string") detail = body.detail;
+    // Anything but a list of names says nothing was left changed.
+    if (Array.isArray(body.left_changed) && body.left_changed.every((name) => typeof name === "string")) leftChanged = body.left_changed;
+  } catch {
+    // A non-JSON error body keeps the status-code message.
+  }
+  return new CorrectionRefused(detail, leftChanged);
 }
 
 /** The backend's public reason for a refusal, or the HTTP status when it gave none. */
@@ -224,9 +273,20 @@ export function saveDayReport(controlToken: string): Promise<DayReportReply> {
 export function correctSession(controlToken: string, correction: Correction): Promise<CorrectionReply> {
   return withTimeout(undefined, CHANGE_TIMEOUT_MS, async (signal) => {
     const response = await fetch("/api/day-report/correct", { method: "POST", signal, headers: jsonHeaders(controlToken), body: JSON.stringify(correction) });
-    if (!response.ok) throw await failureOf(response);
+    if (!response.ok) throw await correctionRefused(response);
     const body = (await response.json()) as Partial<CorrectionReply>;
     if (!Array.isArray(body.updated) || !Array.isArray(body.missing)) throw new SettingsParseError("correction reply is malformed");
     return body as CorrectionReply;
+  });
+}
+
+/** Correct the studio a whole session is labelled with. The label changes where the session lies; nothing is moved. */
+export function correctStudio(controlToken: string, correction: StudioCorrection): Promise<StudioCorrectionReply> {
+  return withTimeout(undefined, CHANGE_TIMEOUT_MS, async (signal) => {
+    const response = await fetch("/api/day-report/studio", { method: "POST", signal, headers: jsonHeaders(controlToken), body: JSON.stringify(correction) });
+    if (!response.ok) throw await correctionRefused(response);
+    const body = (await response.json()) as Partial<StudioCorrectionReply>;
+    if (typeof body.studio !== "string" || !Array.isArray(body.updated)) throw new SettingsParseError("studio correction reply is malformed");
+    return body as StudioCorrectionReply;
   });
 }

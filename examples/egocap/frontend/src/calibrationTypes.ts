@@ -131,6 +131,82 @@ export interface CalibrationRecording {
   problem: string | null;
 }
 
+/** What the live check of the installed head-camera calibration knows after one picture. */
+export interface LiveCheckRecord {
+  /** `fixing` while the board's place is being fixed from the first good views, `checking` once it is. */
+  phase: "fixing" | "checking";
+  /** How many views the place has been fixed from so far, and how many it takes. */
+  fixing: { views: number; views_needed: number };
+  /** Whether this picture could be held against the calibration. */
+  judged: boolean;
+  /** Why it could not, as a sentence that says what to do; null when it could. */
+  cannot_judge: string | null;
+  /** This picture's error: how far the corners seen are from the corners the head pose predicts, in pixels. */
+  error_px: number | null;
+  /** The error over every view that tested the calibration, as a root mean square, and the largest of them. */
+  rms_px: number | null;
+  /** The largest error of a view that tested the calibration. */
+  worst_px: number | null;
+  /** Views that tested the calibration (the head had moved from where the place was fixed), and how many a verdict takes. */
+  views: number;
+  /** How many such views a verdict takes. */
+  views_needed: number;
+  /** The furthest the head has turned in one of them, in degrees, and how far a verdict takes. */
+  head_turn_deg: number;
+  /** How far the head must have turned in one of them for a verdict. */
+  head_turn_needed_deg: number;
+  /** How far the board, which never moved, seems to stand from view to view, in meters. */
+  board_wander_m: number | null;
+  /** How well the board's poses fit the picture, in pixels. */
+  pose_fit_px: number | null;
+  /** How far the camera sits from where its file has it, as the board's wander implies, in meters; null until the head has turned about two axes. */
+  camera_offset_m?: number | null;
+  /** How closely the views pin that offset, in meters. */
+  camera_offset_uncertainty_m?: number | null;
+  /** How far the camera's stored lag is off, as the wander implies, in seconds (positive: the pictures are older than the file says); null while no picture counted could show it. */
+  camera_lag_off_s?: number | null;
+  /** The grade's own limits for each graded figure: under the first it is excellent, over the second it needs repeating. */
+  limits: { board_wander_m: [number, number]; pose_fit_px: [number, number]; camera_offset_m?: [number, number]; camera_lag_off_s?: [number, number] };
+  /** Whether enough has been seen for a verdict. */
+  enough: boolean;
+  /** The verdict, in the solve's grades (`excellent`, `acceptable`, `bad`); null until the views can carry one. */
+  verdict: string | null;
+  /** Why views that are enough by their count still carry no verdict, as the backend's sentence; null otherwise. */
+  no_verdict?: string | null;
+  /** What the backend says beside a verdict, such as what it could not test. */
+  notes?: string[];
+  /** How often the check started over because the headset lost or leapt its position. */
+  restarts: number;
+  /** What to do next. */
+  hints: string[];
+}
+
+/** `GET /api/calibration/check`, and the reply to starting or stopping the check. */
+export interface LiveCheckStatus {
+  /** `checking` while a check runs, `stopped` in the reply to stopping it. */
+  phase: "checking" | "stopped";
+  /** The camera being checked. */
+  camera?: string;
+  /** Whether the camera's video is corrected in this run, so the corrected camera's matrix is what is checked with. */
+  corrected?: boolean;
+  /** Seconds since the check started. */
+  elapsed_s?: number;
+  /** False while the check has no picture it can read. */
+  available?: boolean;
+  /** Why it has none. */
+  unavailable_reason?: string | null;
+  /** Whether the backend is in the LiveKit video room for this check: the camera reaches it no other way. */
+  video_room?: boolean;
+  /** What the check waits for before its first picture, in the backend's words, while the room is being joined; null when nothing is. */
+  waiting?: string | null;
+  /** What the last picture looked at found; null before the first. */
+  check?: LiveCheckRecord | null;
+  /** That picture, with the corners seen and the corners predicted drawn on it. */
+  preview?: { jpeg: string; width: number; height: number } | null;
+  /** What the check reads and that it writes nothing, in the backend's words. */
+  note: string;
+}
+
 /** What a tool dialog is given by the page. */
 export interface CalibrationDialogProps {
   /** Asked for when the operator closes the tool; the page returns to Settings. */
@@ -171,6 +247,11 @@ export interface CalibrationLedgerEntry {
    * so the page states them for the kind and reads no file's installer or time from this list.
    */
   files?: string[];
+  /**
+   * The files of `files` that the last install found already installed and left as they were; absent when every
+   * install noted here wrote its file. The page says of these that installing them again changed nothing.
+   */
+  unchanged?: string[];
 }
 
 /** One camera role as the station in use fills it. */
@@ -182,6 +263,9 @@ export interface CalibrationCamera {
   /** Whether the backend holds a live picture of the camera now. A camera that reaches the page over LiveKit has
    * none until a take feeds the backend its picture, so this says nothing of the guidance during a take. */
   live: boolean;
+  /** Whether the camera reaches the backend through the LiveKit video room, which a live check of it joins while it
+   * runs; absent from a backend that does not say. */
+  video_room?: boolean;
   /** The file the role's intrinsics are installed as. */
   intrinsics_file: string;
   /** The lens model a solve of this camera uses when the page names none; absent from a backend that does not say. */
@@ -192,6 +276,17 @@ export interface CalibrationCamera {
   /** Whether a rectification choice saved for this camera differs from what this run applies to it, and starting
    * the capture stack again would apply it; absent from a backend that does not say. */
   rectification_waits?: boolean;
+  /** What to know before a take when the camera sends another size of picture than its installed lens file was
+   * solved at, in the backend's words; absent from a backend that does not say. */
+  picture_notes?: PictureNotes;
+}
+
+/** What a camera's changed picture size means for each kind of take; null where there is nothing to say. */
+export interface PictureNotes {
+  /** For a take that solves the lens: its solve would replace a file made at another size. */
+  lens: string | null;
+  /** For a take that solves the position alone: it builds on a file made at another size, and cannot. */
+  position: string | null;
 }
 
 /** The camera take the backend kept last, whatever was recorded after it, with what it was recorded for. */

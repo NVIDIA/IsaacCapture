@@ -37,6 +37,7 @@ import numpy as np
 import yaml
 import zarr
 
+from egocap.calibration import provenance
 from egocap.calibration.board import CalibrationError
 from egocap.calibration.camera_lag import CAMERA_LAG_KEY, TRACKING_LATENCY_KEY, CameraLag, camera_lag_of_take
 from egocap.calibration.files import (
@@ -98,6 +99,12 @@ class AlignedWriteError(RuntimeError):
     """The aligned episode could not be written or did not validate."""
 
 
+class NewerLayoutError(AlignedWriteError):
+    """The take was not aligned because its session carries a file written in a layout newer than this build
+    reads. Nothing is wrong with the take: a build that reads the layout aligns it, so the refusal is not one
+    to remember against the take."""
+
+
 def _copy_attrs(source: Any, target: Any) -> None:
     """Carry every attribute of a zarr group over to the aligned group."""
     for key, value in source.attrs.items():
@@ -156,9 +163,10 @@ def _session_camera_lag(raw_session: Path, episode_dir: Path) -> CameraLag | Non
     None when the session states no lag that can be used, and the take then aligns on its recorded times.
 
     A session states none when it has no such file, or one that cannot be read, was not made with this
-    project's tracking, or holds no lag. Raises ``AlignedWriteError`` when the lag was stored for a stated
-    tracking latency and the take does not say which it was recorded under: pairing its pictures on a guess
-    would be wrong without a sign of it.
+    project's tracking, or holds no lag. Raises ``NewerLayoutError`` when the file is of a newer layout than
+    this build reads, and ``AlignedWriteError`` when the lag was stored for a stated tracking latency and the
+    take does not say which it was recorded under: pairing its pictures on a guess would be wrong without a
+    sign of it.
     """
     path = raw_session / HEAD_EXTRINSICS
     # A session recorded before the station's headset was calibrated carries no such file.
@@ -171,6 +179,16 @@ def _session_camera_lag(raw_session: Path, episode_dir: Path) -> CameraLag | Non
         # it states no lag, and the log says why nothing was taken off.
         logger.warning("%s; pictures are paired with tracking unshifted", exc)
         return None
+    # A file of a newer layout than this build reads may mean something else by its keys, the lag among them.
+    # Aligning without the lag would pair every picture off by it with nothing in the result to show it, so
+    # the take is refused; the build that wrote the file aligns it.
+    newer = provenance.newer_layout(record)
+    if newer is not None:
+        raise NewerLayoutError(
+            f"this session's {HEAD_EXTRINSICS} is written in {newer}, and this software reads up to "
+            f"layout {provenance.SCHEMA_VERSION}: the take is not aligned, since the camera's lag is stated in "
+            "that file; update the software to align it"
+        )
     # A lag measured against another tracking source's times is no lag against this take's tracking, and no
     # tool of this project builds on such a file.
     untrusted = pose_source_problem(record, HEAD_EXTRINSICS)

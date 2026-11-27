@@ -31,7 +31,7 @@ from typing import Any
 import cv2
 import numpy as np
 
-from egocap.calibration import station_store
+from egocap.calibration import provenance, station_store
 from egocap.calibration.board import CalibrationError
 from egocap.calibration.camera_lag import CameraLagError, camera_lag_of_take
 from egocap.calibration.camera_pipeline import MAX_TRACKING_GAP_S
@@ -94,6 +94,12 @@ LEDGER_KIND = "wrist"
 #: a turn wrong or centimeters off at an RMS near zero, and no hand fitted on at least these was.
 MIN_FRAMES_TO_TRUST = 3
 MIN_CLICKS_TO_TRUST = 8
+#: The rule an install is held to (``_install_blocker``), as the installed file states it.
+INSTALL_RULE = (
+    f"Wrist offsets are installed once every hand fitted rests on at least {MIN_CLICKS_TO_TRUST} clicks over "
+    f"at least {MIN_FRAMES_TO_TRUST} frames and its fit did not stop at the translation limit. The fit's error "
+    "is shown to the operator and not limited."
+)
 #: The RMS above which an offset is taken not to explain its clicks, as a share of the picture's longer side.
 #: In the same measurements a fit left on a wrong orientation kept more than this, and a sound one less.
 _POOR_RMS_SHARE = 0.01
@@ -135,6 +141,20 @@ class _HandFit:
     def pinned_down(self) -> bool:
         """Whether the fit rests on enough clicks over enough frames to be believed."""
         return self.result.n_clicks >= MIN_CLICKS_TO_TRUST and self.frames >= MIN_FRAMES_TO_TRUST
+
+
+def _fit_figures(fit: _HandFit | None) -> dict[str, Any] | None:
+    """What one hand's install was held against, for the installed file to state; None for a hand whose
+    offset was not fitted in this session and is the one the station already had."""
+    if fit is None:
+        return None
+    # Plain numbers: the fit's own may be array scalars, which a JSON file cannot hold.
+    return {
+        "rms_px": float(fit.result.rms_px),
+        "clicks": int(fit.result.n_clicks),
+        "frames": int(fit.frames),
+        "at_translation_limit": bool(fit.result.at_translation_limit),
+    }
 
 
 @dataclasses.dataclass(frozen=True)
@@ -568,7 +588,12 @@ class GloveOffsetSession:
                     raise CalibrationRefusal(409, blocker)
                 # The file states how many frames it was fitted on: the frames whose clicks the fits used.
                 labelled_frames = len({click[0] for click in progress.used})
-                record = offsets_record(progress.offsets, n_samples=labelled_frames)
+                record = offsets_record(
+                    progress.offsets,
+                    n_samples=labelled_frames,
+                    install_rule=INSTALL_RULE,
+                    fits={side: _fit_figures(progress.fits[side]) for side in SIDES},
+                )
                 logged = True
                 try:
                     station_store.install(calibration_dir, WRIST_OFFSETS, record, kind=LEDGER_KIND, operator=name)
@@ -660,6 +685,12 @@ def _starting_offsets(directory: Path) -> tuple[str, dict[str, WristOffset], str
     zero = {side: WristOffset() for side in SIDES}
     try:
         record = read_json_object(directory / WRIST_OFFSETS)
+        # Offsets of a newer layout than this software reads are a calibration the station has, which the
+        # install here will replace: said before any click, not only in the log.
+        newer = provenance.layout_problem(record, WRIST_OFFSETS)
+        if newer is not None:
+            logger.info("The wrist-offset fit starts from zero: %s", newer)
+            return START_ZERO, zero, _UNTRUSTED_OFFSETS.format(problem=newer)
         offsets = offsets_from_record(record)
     except CalibrationFileError as exc:
         # A station that was never fitted has no file, and a damaged file is no better a start than none.

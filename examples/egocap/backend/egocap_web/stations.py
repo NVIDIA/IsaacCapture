@@ -5,10 +5,10 @@
 """The station registry: the stations an operator can choose between, and which one is in use.
 
 A station is a name plus the hardware that fills its roles: the camera type, which offered camera is the ego view
-and which is on each wrist, and the host address last given to the headset. The registry is one JSON file beside
-the operator settings, so every browser sees the same stations and they survive a restart. An empty registry is
-the configuration-free default: nothing is selected, the deployment's own station label applies, and no station
-rule blocks recording.
+and which is on each wrist, the tracking devices it requires, and the host address last given to the headset. The
+registry is one JSON file beside the operator settings, so every browser sees the same stations and they survive
+a restart. An empty registry is the configuration-free default: nothing is selected, the deployment's own station
+label applies, and no station rule blocks recording.
 
 This module holds the values and their validation only. Applying a selection to the running session lives in
 station_service.py, and the HTTP surface in station_routes.py.
@@ -49,8 +49,19 @@ REQUIRED_ROLE = "ego"
 #: Operator-facing role names for messages; the page keeps its own copy for labels.
 _ROLE_NAMES = {"ego": "ego (head)", "wrist_left": "left wrist", "wrist_right": "right wrist"}
 
+#: The tracking devices a station may require before it records, by the name a station stores, each with the
+#: name the operator reads. A required device must be delivering its data before a take; a station that
+#: requires none keeps a device that is not connected a warning.
+TRACKING_DEVICES = {
+    "headset": "Headset",
+    "controller_left": "Left controller",
+    "controller_right": "Right controller",
+    "glove_left": "Left glove",
+    "glove_right": "Right glove",
+}
+
 #: The fields a create or update may carry. ``control_token`` is the legacy body credential, already checked.
-_EDITABLE_FIELDS = ("name", "camera_type", "camera_roles", "headset_address")
+_EDITABLE_FIELDS = ("name", "camera_type", "camera_roles", "headset_address", "required_devices")
 _IGNORED_FIELDS = ("control_token",)
 
 
@@ -103,6 +114,89 @@ def _clean_headset_address(raw: Any) -> str | None:
         raise StationError(f"headset_address {raw.strip()!r} is not an IP address") from None
 
 
+#: The longest a name this build does not know is kept and echoed, and how many of them one refusal echoes.
+_MAX_ECHOED_CHARS = 40
+_ECHOED_NAMES = 5
+
+
+def _echoed(names: list[Any]) -> str:
+    """Names a caller sent that are refused, as the refusal repeats them: a few, each quoted, cut short and
+    with whatever cannot be printed or encoded escaped, so that no caller's text makes the reply."""
+    shown = ", ".join(repr(name)[:_MAX_ECHOED_CHARS] for name in names[:_ECHOED_NAMES])
+    more = len(names) - _ECHOED_NAMES
+    return f"{shown} and {more} more" if more > 0 else shown
+
+
+def _clean_required_devices(raw: Any) -> tuple[str, ...]:
+    """The tracking devices a request says a station requires, in the order they are listed to the operator;
+    None for none. Strict: a request that names a device this build does not know is refused."""
+    if raw is None:
+        return ()
+    if not isinstance(raw, list) or not all(isinstance(name, str) for name in raw):
+        raise StationError("required_devices must be a list of tracking device names")
+    unknown = sorted(set(raw) - set(TRACKING_DEVICES))
+    if unknown:
+        known = ", ".join(TRACKING_DEVICES)
+        raise StationError(f"unknown tracking device(s): {_echoed(unknown)}; a station can require {known}")
+    # One order whatever the request's, so two stations that require the same devices compare and store equal.
+    return tuple(name for name in TRACKING_DEVICES if name in raw)
+
+
+def _kept_requirement(item: Any) -> str:
+    """One stored requirement as this build keeps it: a device's name exactly, or the text that was there,
+    cut short, for a name it does not know. Whatever is no usable text is kept as it would be written out."""
+    if isinstance(item, str):
+        text = item.strip()
+        if text in TRACKING_DEVICES:
+            return text
+        try:
+            text.encode("utf-8")
+        except UnicodeEncodeError:
+            # A name no reply can carry is shown escaped.
+            text = ""
+        if text and text.isprintable():
+            return text[:_MAX_ECHOED_CHARS]
+    return repr(item)[:_MAX_ECHOED_CHARS]
+
+
+#: The most a stored requirement may hold: entries, and characters once written out. Far above anything a build
+#: writes for its handful of devices, and low enough that what is kept of it, shown and written back stays small.
+_MAX_STORED_REQUIREMENTS = 32
+_MAX_STORED_REQUIREMENT_CHARS = 4096
+
+
+def _stored_requirement_text(raw: Any) -> str | None:
+    """A stored station's requirement exactly as its file holds it, as JSON text, so that a save which does
+    not edit the requirement writes it back unchanged; None when the file states none. One that holds more
+    than a station can require is no station record: the registry is then unreadable, which holds recording.
+    """
+    if raw is None:
+        return None
+    too_much = StationError("required_devices holds more than a station can require")
+    # Counted before it is written out, so a list without end is refused without being copied.
+    if isinstance(raw, list) and len(raw) > _MAX_STORED_REQUIREMENTS:
+        raise too_much
+    text = json.dumps(raw)
+    if len(text) > _MAX_STORED_REQUIREMENT_CHARS:
+        raise too_much
+    return text
+
+
+def _stored_required_devices(raw: Any) -> tuple[str, ...]:
+    """The tracking devices a stored station requires. Lenient where the wire is strict, and never dropped:
+    a requirement exists to hold recording, so a file a newer build or a hand wrote must not read as "requires
+    nothing". The devices this build knows come first, in the order they are listed to the operator; whatever
+    else is there follows as a requirement that cannot be met, which the checklist shows as failing.
+    """
+    if raw is None:
+        return ()
+    items = [_kept_requirement(item) for item in (raw if isinstance(raw, list) else [raw])]
+    known = [name for name in TRACKING_DEVICES if name in items]
+    # Kept once each, in the order they were written.
+    unknown = list(dict.fromkeys(name for name in items if name not in TRACKING_DEVICES))
+    return (*known, *unknown)
+
+
 @dataclass(frozen=True)
 class Station:
     """One station: its name and the hardware that fills its roles."""
@@ -114,16 +208,32 @@ class Station:
     camera_roles: dict[str, str | None] = field(default_factory=lambda: {role: None for role in CAMERA_ROLES})
     #: The capture host address last entered in the headset; compared with today's to warn of a change.
     headset_address: str | None = None
+    #: The tracking devices, by their :data:`TRACKING_DEVICES` name, that must be delivering before a take. A
+    #: name read from the file that this build does not know is kept as it was written, cut short: a
+    #: requirement that cannot be met here.
+    required_devices: tuple[str, ...] = ()
+    #: The requirement as the registry file held it, as JSON text, for a station read from the file; None for
+    #: one made or last edited here. Written back as it is, so that a save of anything else never rewrites a
+    #: requirement this build read leniently. No part of what the station is: two stations compare without it.
+    stored_requirement: str | None = field(default=None, compare=False, repr=False)
 
     def stored(self) -> dict[str, Any]:
         """The record as written to the registry file."""
-        return {
+        record: dict[str, Any] = {
             "id": self.station_id,
             "name": self.name,
             "camera_type": self.camera_type,
             "camera_roles": dict(self.camera_roles),
             "headset_address": self.headset_address,
         }
+        if self.stored_requirement is not None:
+            # Read from the file and not edited since: what a newer build or a hand wrote stays as written.
+            record["required_devices"] = json.loads(self.stored_requirement)
+        elif self.required_devices:
+            # Written only when the station requires something, so a station that says nothing stores what
+            # it always did and reads the same in a build that does not know the key.
+            record["required_devices"] = list(self.required_devices)
+        return record
 
     def problems(self, offered_cameras: frozenset[str] | None) -> list[str]:
         """Why this station cannot record yet, most important first; empty when it can.
@@ -157,6 +267,9 @@ def _parse_station(raw: Any) -> Station:
         camera_type=_clean_camera_type(raw.get("camera_type")),
         camera_roles=_station_roles(raw.get("camera_roles")),
         headset_address=_clean_headset_address(raw.get("headset_address")),
+        # Checked for its size first: what is kept of it below is bounded by that.
+        stored_requirement=_stored_requirement_text(raw.get("required_devices")),
+        required_devices=_stored_required_devices(raw.get("required_devices")),
     )
 
 
@@ -174,7 +287,7 @@ def _checked_fields(changes: Any) -> dict[str, Any]:
         raise StationError("a station change must be an object")
     unknown = sorted(set(changes) - set(_EDITABLE_FIELDS) - set(_IGNORED_FIELDS))
     if unknown:
-        raise StationError(f"unknown station field(s): {', '.join(unknown)}")
+        raise StationError(f"unknown station field(s): {_echoed(unknown)}")
     return {key: changes[key] for key in _EDITABLE_FIELDS if key in changes}
 
 
@@ -231,6 +344,7 @@ class StationRegistry:
             camera_type=_clean_camera_type(checked.get("camera_type")),
             camera_roles=_station_roles(checked.get("camera_roles")),
             headset_address=_clean_headset_address(checked.get("headset_address")),
+            required_devices=_clean_required_devices(checked.get("required_devices")),
         )
         return replace(self, stations=(*self.stations, station))
 
@@ -252,6 +366,14 @@ class StationRegistry:
             merged = replace(merged, camera_roles=_station_roles({**current.camera_roles, **roles}))
         if "headset_address" in checked:
             merged = replace(merged, headset_address=_clean_headset_address(checked["headset_address"]))
+        if "required_devices" in checked:
+            # The whole list is replaced: unlike a camera role, a device is either named or it is not. From
+            # here the requirement is this build's own, and no longer what the file held.
+            merged = replace(
+                merged,
+                required_devices=_clean_required_devices(checked["required_devices"]),
+                stored_requirement=None,
+            )
         return replace(
             self,
             stations=tuple(merged if station.station_id == station_id else station for station in self.stations),

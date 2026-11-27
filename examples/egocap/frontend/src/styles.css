@@ -386,6 +386,27 @@ width, so a long line wraps inside it instead of pushing the row's buttons onto 
   border-top: 1px solid var(--border);
 }
 
+/* The tracking devices a station requires: a group of boxes under the editor's fields, named by its legend. */
+.station-required {
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.station-required legend {
+  padding: 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.station-required-boxes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  margin-top: var(--space-2);
+}
+
 /* A destructive action: a delete, a discard or a reset. */
 .settings-danger {
   height: 32px;
@@ -3405,6 +3426,13 @@ below for the narrow/stacked layout). */
 .calib-lead--warning {
   border-left-color: var(--warning);
   font-size: 15px;
+}
+
+/* The live check's verdict: the one line under its figures, as weighty as a measure's name. */
+.calib-verdict {
+  margin: var(--space-3) 0 0;
+  font-size: 15px;
+  font-weight: 600;
 }
 
 /* The live picture carries the take's clock and what was covered, so neither is looked for elsewhere. */

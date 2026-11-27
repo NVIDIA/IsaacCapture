@@ -185,6 +185,39 @@ def test_manifest_round_trip_atomic_and_unsupported_version_reported(tmp_path: P
     assert len(problems) == 1 and "schema_version" in problems[0]
 
 
+@pytest.mark.parametrize("content", ["[]", "null", "7", '"text"', "{", ""])
+def test_a_take_record_that_is_no_object_is_listed_as_unreadable_not_raised(tmp_path: Path, content: str) -> None:
+    """A record that is JSON and no object, or no JSON at all, must not fail the scan with an error of its own."""
+    write_manifest(tmp_path, _manifest(1))
+    manifest_path(tmp_path, 9).write_text(content)
+    found, problems = scan_manifests(tmp_path)
+    assert [m.episode_index for m in found] == [1]
+    assert len(problems) == 1 and problems[0].startswith("episode_9.json: ")
+
+
+def test_a_take_record_or_a_sidecar_that_cannot_be_read_is_a_problem_and_never_no_take(tmp_path: Path) -> None:
+    """A sidecar that cannot be listed says nothing of the takes in it; read as empty, a waiting take is missed."""
+    write_manifest(tmp_path, _manifest(1))
+    write_manifest(tmp_path, _manifest(2))
+    sidecar = tmp_path / ".recording"
+    record = manifest_path(tmp_path, 2)
+    record.chmod(0)
+    try:
+        if os.access(record, os.R_OK):
+            pytest.skip("this account reads a file whatever its mode")
+        found, problems = scan_manifests(tmp_path)
+        assert [m.episode_index for m in found] == [1]
+        # Said by the record's name alone: the report shows these lines, and a path is not an operator's to read.
+        assert problems == ["episode_2.json: cannot be opened: Permission denied"]
+        sidecar.chmod(0)
+        found, problems = scan_manifests(tmp_path)
+        assert found == [] and problems == [".recording: cannot be listed: Permission denied"]
+    finally:
+        sidecar.chmod(0o755)
+        record.chmod(0o644)
+    assert [m.episode_index for m in scan_manifests(tmp_path)[0]] == [1, 2]
+
+
 def test_a_damaged_older_record_is_listed_as_unreadable_not_raised(tmp_path: Path) -> None:
     """A checked older record whose results are missing or damaged must not fail the whole scan."""
     tmp_path = tmp_path / _manifest(1).session_id  # a record is read only in the directory of its own session

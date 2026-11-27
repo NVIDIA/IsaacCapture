@@ -5,9 +5,20 @@
 /** The calibration recorder: starting a take, following it, what the guide shows for each tool, and ending it. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { CalibrationRecorder, HINTS_SHOWN, RECORDER_POLL_MS, type CalibrationRecorderProps } from "./CalibrationRecorder";
-import { BOARD_FIXTURE, CAMERA_GUIDE_FIXTURE, CAMERA_RECORDING_FIXTURE, GLOVE_RECORDING_FIXTURE, SAVED_TAKE, fakeRecorderBackend } from "./calibrationTestDoubles";
-import type { CalibrationRecording, CalibrationRecordingRequest } from "./calibrationTypes";
+import { CalibrationCheck, CalibrationRecorder, CHECK_JOINS_ROOM, HINTS_SHOWN, RECORDER_POLL_MS, type CalibrationCheckProps, type CalibrationRecorderProps } from "./CalibrationRecorder";
+import {
+  BOARD_FIXTURE,
+  CAMERA_GUIDE_FIXTURE,
+  CAMERA_RECORDING_FIXTURE,
+  CHECK_FIXTURE,
+  CHECK_IN_ROOM_FIXTURE,
+  CHECK_RECORD_FIXTURE,
+  GLOVE_RECORDING_FIXTURE,
+  SAVED_TAKE,
+  fakeCheckBackend,
+  fakeRecorderBackend,
+} from "./calibrationTestDoubles";
+import type { CalibrationRecording, CalibrationRecordingRequest, LiveCheckRecord, LiveCheckStatus } from "./calibrationTypes";
 import { SettingsHttpError } from "./settingsApi";
 
 beforeEach(() => vi.useFakeTimers());
@@ -1192,5 +1203,283 @@ describe("the take's cues", () => {
     fireEvent.click(button("Stop and keep"));
     await settle();
     expect(cues()).toBeTruthy();
+  });
+});
+
+describe("the live check of the installed head-camera calibration", () => {
+  /** The check over a fake backend. */
+  async function renderCheck(overrides: Partial<CalibrationCheckProps> = {}, backend = fakeCheckBackend()) {
+    const props: CalibrationCheckProps = { board: BOARD_FIXTURE, controlToken: "tok", backend, ...overrides };
+    const utils = render(<CalibrationCheck {...props} />);
+    await settle();
+    return { ...utils, backend };
+  }
+  /** A check that is running, with what the next polls answer. */
+  async function renderChecking(found: Partial<LiveCheckRecord> | null = {}, status: Partial<LiveCheckStatus> = {}) {
+    const backend = fakeCheckBackend();
+    const rendered = await renderCheck({}, backend);
+    fireEvent.click(button("Start check"));
+    await settle();
+    backend.state.status = { ...CHECK_FIXTURE, preview: { jpeg: "AAAA", width: 640, height: 480 }, check: found === null ? null : { ...CHECK_RECORD_FIXTURE, ...found }, ...status };
+    await settle(RECORDER_POLL_MS);
+    return rendered;
+  }
+  const lead = () => screen.getByRole("status");
+
+  it("says before it starts what it does and that nothing is solved or recorded, and starts with the board on the form", async () => {
+    const { backend } = await renderCheck();
+    expect(screen.getByText(/^Checks the installed head camera calibration against the live picture, without solving or recording anything\./)).toBeTruthy();
+    expect(screen.queryByRole("status")).toBeNull();
+    fireEvent.click(button("Start check"));
+    await settle();
+    expect(backend.start).toHaveBeenCalledWith("tok", { board: BOARD_FIXTURE });
+    // From then on it says what the backend says it reads, and that it writes nothing.
+    expect(screen.getByText("The check reads the installed head_camera_intrinsics.json and head_camera_extrinsics.json. It records nothing and changes no file.")).toBeTruthy();
+    expect(lead().textContent).toBe("Waiting for the first picture.");
+    expect(buttons()).toEqual(["Stop check"]);
+  });
+
+  it("reports the error in pixels as it goes, the figures a verdict takes, and the verdict in the solve's grades", async () => {
+    await renderChecking();
+    expect(lead().textContent).toBe("Enough has been seen: the verdict is below. Go on moving to keep watching it, or stop the check.");
+    expect(lead().className).toContain("calib-lead--ready");
+    // The rows of the list that are measures: a graded figure's limits are rows under it.
+    expect(measures("Error of the prediction").filter(([name]) => name !== undefined)).toEqual([
+      ["This picture", "0.62 px", null],
+      ["Over the check", "0.71 px", null],
+      ["Largest", "1.34 px", null],
+      ["Views with the head moved", "24 of 10", 1],
+      ["Head turned", "41.5 of at least 15°", 1],
+      ["Board appears to move", "1.2 mm", null],
+      ["Board pose fits the picture to", "0.21 px", null],
+      ["Camera appears to sit off by", "0.8 mm", null],
+      ["Camera lag appears off by", "2 ms", null],
+    ]);
+    // Each graded figure has the grade's two limits under it.
+    const limits = Array.from(within(screen.getByRole("region", { name: "Error of the prediction" })).getAllByRole("list")).flatMap((list) => (list.className === "calib-measure-parts" ? [within(list).getAllByRole("listitem").map((item) => item.textContent)] : []));
+    expect(limits).toEqual([
+      ["Excellent under 5 mm", "Needs repeating over 10 mm"],
+      ["Excellent under 1 px", "Needs repeating over 2 px"],
+      ["Excellent under 5 mm", "Needs repeating over 10 mm"],
+      ["Excellent under 10 ms", "Needs repeating over 20 ms"],
+    ]);
+    expect(screen.getByText("Verdict: Excellent. Graded on how far the board appears to move, the camera place and lag that implies, and how well the board's poses fit, each against a solve's own limit.")).toBeTruthy();
+    expect((screen.getByRole("img") as HTMLImageElement).alt).toBe("Live picture, with the board's corners as seen and as predicted from the head pose");
+    expect(screen.getByText("Dots are the corners seen. Rings are where the head pose and the installed calibration say they should be.")).toBeTruthy();
+  });
+
+  it("names a calibration that is off as needing repeating, and gives no verdict before the head has moved enough", async () => {
+    await renderChecking({ verdict: "bad", rms_px: 14.2, board_wander_m: 0.016 });
+    expect(screen.getByText("Verdict: Needs repeating. Graded on how far the board appears to move, the camera place and lag that implies, and how well the board's poses fit, each against a solve's own limit.")).toBeTruthy();
+    // Having seen enough is not shown as good news when what was seen is a calibration that is off.
+    expect(lead().className).toContain("calib-lead--warning");
+    cleanup();
+    await renderChecking({ enough: false, verdict: null, views: 3, head_turn_deg: 6, hints: ["Turn and tilt your head, and step to the side, keeping the board in view. The board must not move."] });
+    expect(screen.getByText("No verdict yet: it takes views from a head that has moved.")).toBeTruthy();
+    expect(lead().className).toContain("calib-lead--go");
+    expect(measures("Error of the prediction").slice(3, 5)).toEqual([
+      ["Views with the head moved", "3 of 10", 0.3],
+      ["Head turned", "6 of at least 15°", 0.4],
+    ]);
+  });
+
+  it("says in the backend's words why enough views still give no verdict, and goes on showing the pixel error", async () => {
+    const reason = "No verdict yet: your head has turned about one axis only, so the camera's place along that axis is not tested.";
+    const todo = "Nod and tilt your head as well as turning it, keeping the board in view. The board must not move.";
+    await renderChecking({ enough: false, verdict: null, no_verdict: reason, hints: [todo], rms_px: 9.8, camera_offset_m: null, camera_lag_off_s: null });
+    expect(screen.getByText(reason)).toBeTruthy();
+    expect(screen.queryByText(/^Verdict:/)).toBeNull();
+    // What to do is the lead, and the error measured so far is still there to be read.
+    expect(lead().textContent).toBe(todo);
+    expect(lead().className).toContain("calib-lead--go");
+    expect(measures("Error of the prediction")[1]).toEqual(["Over the check", "9.8 px", null]);
+    // Nothing is implied of the camera's place or lag yet, so neither is shown.
+    expect(measures("Error of the prediction").map(([name]) => name)).not.toContain("Camera appears to sit off by");
+  });
+
+  it("shows the camera place and lag the board's wander implies, and what the backend says beside a verdict", async () => {
+    const untested = "The camera's lag is not tested yet: it shows only in pictures taken while your head moves. Keep moving slowly with the board in view to test it.";
+    await renderChecking({ verdict: "acceptable", camera_offset_m: 0.0098, camera_lag_off_s: null, notes: [untested] });
+    expect(measures("Error of the prediction").find(([name]) => name === "Camera appears to sit off by")).toEqual(["Camera appears to sit off by", "9.8 mm", null]);
+    expect(measures("Error of the prediction").map(([name]) => name)).not.toContain("Camera lag appears off by");
+    expect(screen.getByText(untested)).toBeTruthy();
+    cleanup();
+    // A lag is shown by how far it is off, whichever way.
+    await renderChecking({ verdict: "bad", camera_lag_off_s: -0.031 });
+    expect(measures("Error of the prediction").find(([name]) => name === "Camera lag appears off by")).toEqual(["Camera lag appears off by", "31 ms", null]);
+  });
+
+  it("shows how far the board's place is fixed while it is being fixed", async () => {
+    await renderChecking({ phase: "fixing", fixing: { views: 2, views_needed: 5 }, error_px: null, rms_px: null, worst_px: null, views: 0, camera_offset_m: null, camera_lag_off_s: null, board_wander_m: null, pose_fit_px: null, enough: false, verdict: null, hints: ["Keep the board in view and still while the check fixes where it stands."] });
+    expect(lead().textContent).toBe("Keep the board in view and still while the check fixes where it stands.");
+    expect(measures("Error of the prediction")).toEqual([["Views to fix where the board stands", "2 of 5", 0.4]]);
+  });
+
+  it("says why a picture cannot be judged, in the backend's sentence, as the first thing", async () => {
+    await renderChecking({ judged: false, cannot_judge: "The headset has lost its position: look around the room until it finds it again. The check starts over from where the board stands then.", restarts: 2 });
+    expect(lead().textContent).toMatch(/^The headset has lost its position/);
+    expect(lead().className).toContain("calib-lead--stop");
+    expect(screen.getByText("The check started over 2 times: the headset lost or changed its position.")).toBeTruthy();
+    cleanup();
+    await renderChecking({ judged: false, cannot_judge: "The board is not found in the picture: point the camera at it, and move slowly.", restarts: 1 });
+    expect(lead().textContent).toBe("The board is not found in the picture: point the camera at it, and move slowly.");
+    expect(screen.getByText("The check started over once: the headset lost or changed its position.")).toBeTruthy();
+  });
+
+  it("says there is nothing to judge without a live picture, and which matrix it uses for a corrected camera", async () => {
+    await renderChecking(null, { available: false, unavailable_reason: "there is no live picture from this camera", preview: null });
+    expect(lead().textContent).toBe("Nothing to judge: there is no live picture from this camera.");
+    expect(lead().className).toContain("calib-lead--warning");
+    expect(screen.getByText("No live picture")).toBeTruthy();
+    cleanup();
+    // A picture of another size than the calibration describes is shown as it came, with no caption of marks that are not drawn.
+    const otherSize = "this camera sends a 1280x720 picture, and the installed calibration is for 640x480, so it cannot be checked on this picture: set the camera's picture mode back, or calibrate again";
+    await renderChecking(null, { available: false, unavailable_reason: otherSize });
+    expect(lead().textContent).toBe(`Nothing to judge: ${otherSize}.`);
+    expect(screen.getByRole("img")).toBeTruthy();
+    expect(screen.queryByText(/^Dots are the corners seen/)).toBeNull();
+    cleanup();
+    await renderChecking({}, { corrected: true });
+    expect(screen.getByText(/^Dots are the corners seen/)).toBeTruthy();
+    expect(screen.getByText("This camera's video is corrected in this run, so the corrected camera's matrix is used.")).toBeTruthy();
+  });
+
+  it("stops from the same button, keeps keyboard focus on it, and says again what the check did not do", async () => {
+    const { backend } = await renderChecking();
+    const stop = button("Stop check");
+    stop.focus();
+    fireEvent.click(stop);
+    await settle();
+    expect(backend.stop).toHaveBeenCalledWith("tok");
+    expect(document.activeElement).toBe(button("Start check"));
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByText(CHECK_FIXTURE.note)).toBeTruthy();
+    // Stopped, it is not asked about any more.
+    const polls = backend.poll.mock.calls.length;
+    await settle(3 * RECORDER_POLL_MS);
+    expect(backend.poll).toHaveBeenCalledTimes(polls);
+  });
+
+  it("asks again only after each answer, and stops the check when the tool moves on", async () => {
+    const backend = fakeCheckBackend();
+    let answer: (status: LiveCheckStatus) => void = () => {};
+    backend.poll = vi.fn(() => new Promise<LiveCheckStatus>((resolve) => (answer = resolve)));
+    const { unmount } = await renderCheck({}, backend);
+    fireEvent.click(button("Start check"));
+    await settle(RECORDER_POLL_MS);
+    await settle(5 * RECORDER_POLL_MS);
+    expect(backend.poll).toHaveBeenCalledTimes(1);
+    await act(async () => answer(CHECK_FIXTURE));
+    await settle(RECORDER_POLL_MS);
+    expect(backend.poll).toHaveBeenCalledTimes(2);
+    unmount();
+    expect(backend.stop).toHaveBeenCalledWith("tok");
+  });
+
+  it("holds the start, with the reason, while the board cannot exist or the check has nothing to check", async () => {
+    const { backend } = await renderCheck({ board: null });
+    expect(button("Start check").getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByText("Describe the board as printed first.")).toBeTruthy();
+    fireEvent.click(button("Start check"));
+    await settle();
+    expect(backend.start).not.toHaveBeenCalled();
+    cleanup();
+    await renderCheck({ unavailable: "Install the head camera's intrinsics and its position on the headset first." }, backend);
+    expect(screen.getByText("Install the head camera's intrinsics and its position on the headset first.")).toBeTruthy();
+    fireEvent.click(button("Start check"));
+    await settle();
+    expect(backend.start).not.toHaveBeenCalled();
+  });
+
+  it("shows the backend's reason for a refused start and stays ready to start", async () => {
+    const backend = fakeCheckBackend();
+    backend.start = vi.fn(async () => {
+      throw new SettingsHttpError("the backend holds no live picture of this camera, so its calibration cannot be checked live: a camera that reaches the page over LiveKit is seen by the backend only while a take records", 409);
+    });
+    await renderCheck({}, backend);
+    fireEvent.click(button("Start check"));
+    await settle();
+    expect(screen.getByRole("alert").textContent).toMatch(/^Not started: the backend holds no live picture of this camera/);
+    expect(buttons()).toEqual(["Start check"]);
+  });
+
+  it("says when a read failed without ending the check, and ends it when the backend no longer has it", async () => {
+    const backend = fakeCheckBackend();
+    backend.poll = vi.fn<typeof backend.poll>().mockResolvedValueOnce(CHECK_FIXTURE).mockRejectedValue(new SettingsHttpError("the backend did not answer in time"));
+    await renderCheck({}, backend);
+    fireEvent.click(button("Start check"));
+    await settle();
+    await settle(RECORDER_POLL_MS);
+    expect(screen.queryByRole("alert")).toBeNull();
+    await settle(RECORDER_POLL_MS);
+    await settle();
+    expect(screen.getByRole("alert").textContent).toBe("The check is not updating: the backend did not answer in time");
+    // The check goes on being asked about: one read that failed ends nothing.
+    expect(buttons()).toEqual(["Stop check"]);
+    const polls = backend.poll.mock.calls.length;
+    await settle(RECORDER_POLL_MS);
+    expect(backend.poll.mock.calls.length).toBeGreaterThan(polls);
+  });
+
+  it("stops following a check the backend no longer has, and says to start it again", async () => {
+    const backend = fakeCheckBackend();
+    backend.poll = vi.fn(async () => {
+      throw new SettingsHttpError("no check is running", 404);
+    });
+    await renderCheck({}, backend);
+    fireEvent.click(button("Start check"));
+    await settle();
+    await settle(RECORDER_POLL_MS);
+    await settle();
+    expect(screen.getByRole("alert").textContent).toBe("Not started: the backend no longer has this check. Start it again");
+    expect(buttons()).toEqual(["Start check"]);
+  });
+
+  it("says in the backend's words what became of a check the backend ended, and takes the words away at the next start", async () => {
+    const backend = fakeCheckBackend();
+    backend.poll = vi.fn(async () => {
+      throw new SettingsHttpError("the check ended because a take started: the two never run together", 404);
+    });
+    await renderCheck({}, backend);
+    fireEvent.click(button("Start check"));
+    await settle();
+    await settle(RECORDER_POLL_MS);
+    await settle();
+    expect(screen.getByRole("alert").textContent).toBe("The check ended because a take started: the two never run together.");
+    expect(buttons()).toEqual(["Start check"]);
+    fireEvent.click(button("Start check"));
+    await settle();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("says before the start that a camera in the video room is joined there for the check, and not of any other camera", async () => {
+    await renderCheck();
+    expect(screen.queryByText(CHECK_JOINS_ROOM)).toBeNull();
+    cleanup();
+    const backend = fakeCheckBackend(CHECK_IN_ROOM_FIXTURE);
+    await renderCheck({ videoRoom: true }, backend);
+    expect(CHECK_JOINS_ROOM).toBe(
+      "This camera reaches the backend through the video room. While the check runs, the backend joins the room to see it, as it does for a take, and leaves when the check ends. A take that starts ends the check.",
+    );
+    expect(screen.getByText(CHECK_JOINS_ROOM)).toBeTruthy();
+    fireEvent.click(button("Start check"));
+    await settle();
+    // While it runs the backend's own note says where it is, so the page's sentence gives way to it.
+    expect(screen.queryByText(CHECK_JOINS_ROOM)).toBeNull();
+    expect(screen.getByText(CHECK_IN_ROOM_FIXTURE.note)).toBeTruthy();
+    // On its way into the room it says what it waits for, as a step under way and not as a fault.
+    expect(lead().textContent).toBe("Joining the video room to see this camera.");
+    expect(lead().className).toContain("calib-lead--go");
+    backend.state.status = { ...CHECK_IN_ROOM_FIXTURE, waiting: "Pictures are arriving: waiting for the camera sender's clock to be matched to this computer's, so that each picture's time can be placed among the head poses." };
+    await settle(RECORDER_POLL_MS);
+    expect(lead().textContent).toMatch(/^Pictures are arriving: waiting for the camera sender's clock/);
+    // In the room and looking: the lead is the check's own again.
+    backend.state.status = { ...CHECK_IN_ROOM_FIXTURE, waiting: null, check: CHECK_RECORD_FIXTURE };
+    await settle(RECORDER_POLL_MS);
+    expect(lead().textContent).toBe(CHECK_RECORD_FIXTURE.hints[0]);
+    // Stopped, the sentence is back for the next start.
+    fireEvent.click(button("Stop check"));
+    await settle();
+    expect(screen.getByText(CHECK_JOINS_ROOM)).toBeTruthy();
   });
 });

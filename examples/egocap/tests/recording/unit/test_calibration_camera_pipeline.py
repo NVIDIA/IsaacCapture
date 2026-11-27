@@ -30,7 +30,7 @@ from calibration_synthetic import (
     write_episode,
 )
 
-from egocap.calibration import camera_pipeline
+from egocap.calibration import camera_pipeline, provenance
 from egocap.calibration.board import BoardDetector, BoardSpec, BoardView, CalibrationError, Detection
 from egocap.calibration.camera_pipeline import (
     DEFAULT_PICKS,
@@ -575,6 +575,30 @@ def test_an_extrinsics_only_run_solves_against_the_installed_intrinsics(episode,
     assert not (work / INTRINSICS_FILE).exists() and (work / EXTRINSICS_FILE).is_file()
     # No intrinsics were solved, so nothing is said of them or of how far out their lens was seen.
     assert not any(line.startswith(("Intrinsics", "Corners seen", "Field of view")) for line in result.log)
+
+
+def test_each_solved_record_states_what_made_it_its_grade_and_the_rule_it_is_installed_under(episode, tmp_path):
+    work = tmp_path / "review"
+    result = _run(episode, work_dir=work)
+    for part, record in (("intrinsics", result.intrinsics), ("extrinsics", result.extrinsics)):
+        stated = provenance.read(record)
+        assert (stated["schema_version"], stated["software"], stated["tool"]) == (
+            1,
+            "egocap",
+            "camera_calibration",
+        )
+        assert stated["version"] == provenance.software_version()
+        # The grade and the rule are the ones the result reports, so the file and the page say the same.
+        assert stated["grade"] == result.grade[part]["grade"]
+        assert stated["install_rule"] == result.grade[part]["install_rule"]
+        # Not yet installed, so nothing says from when it stands.
+        assert stated["valid_from"] is None and "validity" not in record["provenance"]
+    # The copies left for review are the records, statements included.
+    assert json.loads((work / INTRINSICS_FILE).read_text())["provenance"] == result.intrinsics["provenance"]
+    assert json.loads((work / EXTRINSICS_FILE).read_text())["provenance"] == result.extrinsics["provenance"]
+    # A position solved alone is graded alone, and its rule names no intrinsics.
+    alone = _run(episode, mode="extrinsic", installed_intrinsics=INSTALLED).extrinsics
+    assert provenance.read(alone)["install_rule"] == "Extrinsics are installed unless graded bad."
 
 
 def test_an_extrinsics_only_run_without_usable_installed_intrinsics_is_refused(episode):
