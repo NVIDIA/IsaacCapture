@@ -5,9 +5,10 @@
 /**
  * Records a calibration take from inside a calibration tool and guides the operator while it records.
  *
- * The take is an ordinary one, started and ended by the backend through the recorder; this component only asks
- * for it and shows where it stands. While a take records it asks again a few times a second, each time only
- * after the last answer came, and draws the guide's verdict, its hints and whatever figures the tool sends.
+ * The take is the recorder's, started and ended by the backend, which starts it exempt from the capture checks;
+ * this component only asks for it and shows where it stands. While a take records it asks again a few times a
+ * second, each time only after the last answer came, and draws the guide's verdict, its hints and whatever
+ * figures the tool sends.
  * Opened while a take is already being recorded, it picks that take up instead of offering to start one; it
  * looks for one when it opens and again when a start is refused, and keeps looking for one the dialog knows of.
  *

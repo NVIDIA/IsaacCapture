@@ -722,7 +722,8 @@ def newest_uncorrected_takes(output_root: Path, cameras: Mapping[str, tuple[int,
                 changed = os.stat(episode / f"{name}.mp4").st_mtime
             except OSError:
                 continue
-            # A pending take is renamed once it is finalized, so only a kept one has this name and this file.
+            # A pending take is renamed once it is finalized, so only a finalized one has this name and this
+            # file: a kept take, or one the capture checks set aside in quarantine, whose video is as received.
             if os.path.isfile(episode / "zarr.json"):
                 takes.append((changed, str(episode)))
     newest: dict[str, Path] = {}

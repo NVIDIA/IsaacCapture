@@ -562,8 +562,8 @@ export function GloveOffsetDialog({ onClose, controlToken, operatorName, backend
                 {taking ? (
                   <>
                     A take is being recorded. Stop or discard it before closing.{" "}
-                    {/* A backend that cannot end the take must not hold the operator in the dialog: the take is an
-                        ordinary one, which the recording panel behind can still stop or discard. */}
+                    {/* A backend that cannot end the take must not hold the operator in the dialog: the take is the
+                        recorder's like any other, so the recording panel behind can still stop or discard it. */}
                     <button type="button" className="settings-quiet" title="The take keeps recording; end it from the recording panel." onClick={onClose}>
                       Close anyway
                     </button>

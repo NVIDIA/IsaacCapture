@@ -192,6 +192,25 @@ def _public_failure(disk_problem: str | None, otherwise: str) -> str:
     return STORAGE_SENTENCES.get(disk_problem or "", otherwise)
 
 
+#: What the coordinator and the recording service raise on purpose to refuse a command. Anything else that
+#: comes out of one is a failure.
+RECORDER_REFUSALS = (CoordinatorBusyError, StateError, ConfigurationError)
+
+
+def refusal_sentence(coordinator: RecordingSessionCoordinator, exc: BaseException, otherwise: str) -> str:
+    """The sentence an operator reads when the coordinator would not start, stop or discard a take.
+
+    For backend code that records takes of its own through the coordinator (the calibration tools): it words a
+    refusal as the page's commands are answered, so a recorder's refusal is never worded a second way. A
+    refusal raised on purpose is worded by its kind; anything else is a failure, named when the recordings disk
+    caused it and ``otherwise`` when not. What was raised is the caller's to log and is never returned.
+    """
+    # Raised on purpose, it is of a kind that has a sentence. Anything else is told by what the disk refused.
+    if isinstance(exc, RECORDER_REFUSALS):
+        return _public_refusal(exc)
+    return _public_failure(coordinator.recordings_disk_problem(exc), otherwise)
+
+
 _logger = logging.getLogger(__name__)
 
 #: Longest free-text task details a set_task command may carry.

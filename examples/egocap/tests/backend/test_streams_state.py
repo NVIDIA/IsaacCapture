@@ -16,11 +16,14 @@ from types import SimpleNamespace
 
 import pytest
 
+import recording_service.recording_service as service_module
 from egocap.calibration import rectification_files, station_store
 from egocap.calibration.files import ROLE_INTRINSICS, ROLE_LENS_INTRINSICS, intrinsics_from_record
 from egocap.calibration.rectify import OutputGeometry, plan_rectification
 from egocap_web import app as app_module
 from egocap_web import streams_state
+from egocap_web.recording_command import RecordingContext
+from egocap_web.recording_session import RecordingSessionCoordinator
 from egocap_web.streams_state import (
     LENS_CHANGED,
     SESSION_FILE_MISSING,
@@ -34,6 +37,9 @@ from egocap_web.streams_state import (
     streams_state_from_env,
     streams_unknown,
 )
+from recording_service import ConfigurationError, Disposition
+from tests.backend import qc_takes
+from tests.backend.test_takes_left_behind_wire import TOKEN, _lose_capture, _restart, _send
 from tests.recording.unit.calibration_rectify_helpers import fisheye_intrinsics, fisheye_record
 
 HEAD, WRIST = "head_camera", "left_wrist_camera"
@@ -410,6 +416,162 @@ def test_the_recorder_is_told_to_copy_the_runs_files_into_every_session_and_to_r
     assert by_name[HEAD_LENS_FILE].path.read_bytes() == (directory / HEAD_FILE).read_bytes()
     config = app_module._recording_config_factory(monitor(), None, tmp_path / "out", session_files=files)()
     assert config.calibration_assets == assets
+
+
+def test_the_configuration_that_only_looks_at_earlier_sessions_names_the_runs_files_and_writes_none(
+    tmp_path, monkeypatch, caplog
+):
+    state, directory = corrected_run(tmp_path)
+    monkeypatch.setattr(app_module, "calibration_dir", lambda: directory)
+    files, run = SessionFiles(state, lambda: directory), state.path.parent
+
+    def configuration(opens_sessions: bool):
+        factory = app_module._recording_config_factory
+        return factory(monitor(), None, tmp_path / "out", session_files=files, opens_sessions=opens_sessions)()
+
+    # It is built every few seconds to list what earlier sessions left: it neither writes a copy nor looks for one.
+    looking = configuration(False)
+    assert sorted(path.name for path in run.iterdir()) == ["streams_state.json"] and files.problem is None
+    # A session about to record needs the copies, and writes them.
+    recording = configuration(True)
+    assert all(asset.path.is_file() for asset in recording.calibration_assets if asset.required)
+    # Both name the same files, so a take of this run is found recorded under the configuration that looks.
+    assert looking.calibration_assets == recording.calibration_assets
+    assert service_module._digest(looking) == service_module._digest(recording)
+    # A lens replaced since, with the run's copy of it gone, is the next session's to be held for: a look says
+    # nothing of it, and logs nothing however often it is repeated.
+    (directory / HEAD_FILE).write_bytes(lens_bytes(calibrated_at="2026-03-05T09:00:00+00:00"))
+    (run / f"session_{HEAD_LENS_FILE}").unlink()
+    with caplog.at_level(logging.INFO, logger=LOGGER):
+        assert configuration(False).calibration_assets == recording.calibration_assets
+    assert files.problem is None and caplog.records == []
+    configuration(True)
+    assert files.problem == LENS_CHANGED.format(name=HEAD_FILE)
+
+
+async def test_a_look_at_earlier_sessions_during_a_take_does_not_hold_the_take_for_a_file_that_went_missing(
+    tmp_path, monkeypatch
+):
+    """A coordinator wired as the application wires it in a run that corrects the head camera: recording is
+    held while a file of the run's sessions cannot be had, and what earlier sessions left is read again from
+    time to time, during a take too."""
+    state, directory = corrected_run(tmp_path)
+    monkeypatch.setattr(app_module, "calibration_dir", lambda: directory)
+    files, run = SessionFiles(state, lambda: directory), state.path.parent
+    assert files.ensure() is None
+    recorded = SimpleNamespace(camera_descriptors=(qc_takes.CAMERA,), native=SimpleNamespace(started=None))
+
+    def configuration(opens_sessions: bool):
+        return app_module._recording_config_factory(
+            recorded,
+            qc_takes.STATION,
+            tmp_path / "out",
+            video_encoder="opencv_mp4v",
+            session_files=files,
+            opens_sessions=opens_sessions,
+        )
+
+    coordinator = RecordingSessionCoordinator(
+        configuration(True),
+        scan_config_factory=configuration(False),
+        queue_capacity=8192,
+        readiness_check=app_module._held_without_session_files(files, qc_takes.ALWAYS_READY),
+        watch_seconds=0.0,
+    )
+    coordinator.set_task("pour water")
+    episode = await coordinator.start_episode("alex")
+    frames = qc_takes.take_frames()
+    qc_takes.offer(coordinator, frames[: len(frames) // 2])
+    # While the take records, the station's lens is replaced and the run's copy of it goes away.
+    (directory / HEAD_FILE).write_bytes(lens_bytes(calibrated_at="2026-03-05T09:00:00+00:00"))
+    (run / f"session_{HEAD_LENS_FILE}").unlink()
+    await coordinator.refresh_pending()
+    qc_takes.offer(coordinator, frames[len(frames) // 2 :])
+    # The take was recorded whole in a session that carries the files it opened with: it is kept, not interrupted.
+    result = await coordinator.stop_episode(episode.episode_id)
+    assert result.disposition is Disposition.KEPT and files.problem is None
+    assert (result.final_path.parent / HEAD_LENS_FILE).read_bytes() == lens_bytes()
+    # The next session is the one that cannot carry the lens: it is refused, and recording is held from then on.
+    await coordinator.new_batch()
+    with pytest.raises(ConfigurationError):
+        await coordinator.start_episode("alex")
+    assert coordinator.readiness() == (False, LENS_CHANGED.format(name=HEAD_FILE))
+    await coordinator.close(final=True)
+
+
+CANNOT_REOPEN = (
+    "This take's session cannot be reopened under the current settings: its source declarations or calibration "
+    "files have changed. The take was left on disk."
+)
+
+
+async def test_a_take_left_by_a_run_that_corrected_nothing_is_resolved_only_by_a_run_started_the_same_way(
+    tmp_path, monkeypatch
+):
+    """Three backends, one after another, over the same recordings: the second corrects the head camera, so its
+    sessions carry files the first one's session does not hold, and a session is reopened only as it was
+    recorded."""
+    root = tmp_path / "out"
+
+    async def interrupted_take(context) -> str:
+        started = await _send(context, "start_episode")
+        qc_takes.offer(context.coordinator, qc_takes.take_frames()[:60])
+        await _lose_capture(context)
+        return started["snapshot"]["current_episode_id"]
+
+    plain = await _restart(root)
+    uncorrected = await interrupted_take(plain)
+    await plain.coordinator.close(final=True)
+
+    state, directory = corrected_run(tmp_path)
+    monkeypatch.setattr(app_module, "calibration_dir", lambda: directory)
+    files = SessionFiles(state, lambda: directory)
+    assert files.ensure() is None
+    recorded = SimpleNamespace(camera_descriptors=(qc_takes.CAMERA,), native=SimpleNamespace(started=None))
+
+    def configuration(opens_sessions: bool):
+        return app_module._recording_config_factory(
+            recorded,
+            qc_takes.STATION,
+            root,
+            video_encoder="opencv_mp4v",
+            session_files=files,
+            opens_sessions=opens_sessions,
+        )
+
+    coordinator = RecordingSessionCoordinator(
+        configuration(True),
+        scan_config_factory=configuration(False),
+        queue_capacity=8192,
+        readiness_check=qc_takes.ALWAYS_READY,
+        watch_seconds=0.0,
+    )
+    coordinator.set_task("pour water")
+    correcting = RecordingContext(coordinator=coordinator, control_token=TOKEN)
+    await coordinator.refresh_pending()
+    # The take is listed, and nothing is done to it: its session does not hold the files this run requires.
+    (row,) = correcting.snapshot()["pending_takes"]
+    assert (row["episode_id"], row["current"], row["recoverable"]) == (uncorrected, False, False)
+    before = qc_takes.tree(root)
+    for action in ("discard_pending", "recover_pending"):
+        reply = await _send(correcting, action, episode_id=uncorrected)
+        assert (reply["outcome"], reply["reason"]) == ("rejected", CANNOT_REOPEN)
+    assert qc_takes.tree(root) == before
+    # This run's own takes are resolved as ever, and one it leaves behind is the next backend's to list.
+    corrected = await interrupted_take(correcting)
+    await coordinator.close(final=True)
+
+    # Started as the first take was recorded, a backend discards it; the corrected run's take it discards too,
+    # since the files its session holds are none this run requires.
+    again = await _restart(root)
+    assert sorted(row["episode_id"] for row in again.snapshot()["pending_takes"]) == sorted(
+        [uncorrected, corrected]
+    )
+    for episode_id in (uncorrected, corrected):
+        reply = await _send(again, "discard_pending", episode_id=episode_id)
+        assert (reply["outcome"], reply["reason"]) == ("ok", None)
+    assert again.snapshot()["pending_takes"] == []
+    await again.coordinator.close(final=True)
 
 
 def test_a_run_that_corrects_nothing_carries_the_stations_files_and_no_other(tmp_path, monkeypatch):

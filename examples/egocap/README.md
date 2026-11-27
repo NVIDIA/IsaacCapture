@@ -133,7 +133,12 @@ rule exactly and says what it leaves unjudged.
 
 A take started as exempt from the capture checks is otherwise an ordinary saved take: it is checked for storage
 integrity only, counts as kept and is handed to time alignment, and its metadata says `capture_qc_exempt: true`.
-That is for a calibration recording, which holds still on purpose; nothing on the page starts one.
+That is for a calibration recording, which holds still on purpose. The calibration tools under Settings,
+Devices record every take of theirs that way (the headset calibration and the controller–glove offset), and
+the page says of such a take that the capture checks did not run on it. No recording command can ask for it:
+a take started with Record is always judged. A calibration take that is interrupted, or that the integrity
+check rejects, waits on the recording page like any other; see
+[`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md#what-the-tools-do-not-do).
 
 ### Quarantine
 
@@ -280,6 +285,14 @@ raised it; and a full disk that the video encoder is the first to meet.
 the one open for recording. After New batch or a backend restart nothing on the page lists it. Its data stays at
 `<output>/<session>/episode_<N>.pending` until it is removed there, and the day's report counts the take as
 rejected with its data kept.
+
+**A take that waits from before a camera's video was corrected.** A session of a run that corrects a camera's
+video carries that run's files (see [`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md#how-recordings-get-the-files)),
+and a session is reopened to resolve a take only as it was recorded. In a run that corrects a camera, a take that
+a run without correction left behind is listed and neither command works on it: both answer that its session
+cannot be reopened under the current settings, and the take is left on disk. Recover or discard what waits before
+starting the capture stack with a correction, or start it once with `--no-rectify` to do so. The calibration takes
+recorded before a station's first corrected run are the usual case.
 
 **Which station names are followed.** The list of waiting takes holds the sessions recorded under any name the
 station has had. A rename made from the page is recorded whether or not the station is in use at that moment, and

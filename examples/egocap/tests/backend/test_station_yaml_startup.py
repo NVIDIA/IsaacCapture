@@ -207,6 +207,24 @@ def test_the_aligner_is_told_the_cameras_only_when_a_session_opens_for_recording
     assert len(told) == 2 and told[0] is not None and told[1] is None
 
 
+def test_only_the_factory_that_opens_sessions_writes_the_files_a_corrected_runs_sessions_carry(monkeypatch):
+    monkeypatch.delenv("EGOCAP_STATION_CONFIG", raising=False)
+    asked = []
+    real = app_module._recording_config_factory
+
+    def spy(*args, **kwargs):
+        asked.append((kwargs["session_files"], kwargs["opens_sessions"]))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(app_module, "_recording_config_factory", spy)
+    with TestClient(app_module.app) as client:
+        files = client.app.state.calibration._session_files
+    # Both are given the run's files, so both name them. The one that only looks at what earlier sessions left
+    # is built every few seconds, during a take too, and must not look for them: a copy found missing then
+    # would hold recording in the middle of that take.
+    assert asked == [(files, True), (files, False)]
+
+
 def test_a_take_an_earlier_run_left_pending_is_listed_once_the_backend_has_started(monkeypatch, tmp_path):
     import asyncio
     import time

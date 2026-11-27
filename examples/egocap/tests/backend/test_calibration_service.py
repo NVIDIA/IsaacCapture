@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import dataclasses
+import errno
 import json
 import logging
 import threading
@@ -43,6 +44,7 @@ from egocap_web.calibration_common import (
     other_camera_problem,
     reply,
     sendable,
+    with_sentences,
 )
 from egocap_web.calibration_frames import NewestFrames
 from egocap_web.calibration_service import (
@@ -94,8 +96,10 @@ from egocap_web.streams_state import (
     StreamsState,
     UnreadStreams,
 )
+from egocap_web.take_outcome import STORAGE_SENTENCES, describe_result
 from recording_service import (
     CalibrationAsset,
+    CheckResult,
     ConfigurationError,
     Disposition,
     EpisodeInfo,
@@ -104,11 +108,14 @@ from recording_service import (
     NumericSourceSpec,
     Outcome,
     PixelFormat,
+    QcDecision,
     QualityReport,
     RecordingPhase,
     ServiceConfig,
     SourceCounts,
+    StateError,
     VideoSample,
+    storage_problem,
 )
 from tests.backend.test_recording_adapter import default_tracking_values
 from tests.backend.test_rectification_service import SMALL_CHOICE, launcher_applied
@@ -209,10 +216,15 @@ class Recorder:
         #: What a discard ends as; the recorder keeps a take it could not remove, as an interrupted one.
         self.discarded_as = Disposition.DISCARDED
         self.issues: tuple[str, ...] = ()
-        #: Tracking rows the take holds, and what the recorder's checks found in it.
+        #: Tracking rows the take holds, what the checks found in it and what the capture checks decided.
         self.tracking_rows = 120
         self.quality: QualityReport | None = None
         self.capture_quality: QualityReport | None = None
+        self.qc_decision: QcDecision | None = None
+        #: Why no take would be admitted now, as the readiness check words it; None while one would.
+        self.not_ready: str | None = None
+        #: Whether each take was started exempt from the capture checks, in the order they were started.
+        self.exempt: list[bool] = []
         #: Set to make a stop or discard wait, as a take being finalized would.
         self.hold: asyncio.Event | None = None
         self.started = 0
@@ -231,8 +243,16 @@ class Recorder:
         self.calls.append(("set_task", task_text, task_details))
         self.context = SimpleNamespace(task_text=task_text, task_details=task_details)
 
-    async def start_episode(self, operator: str) -> EpisodeInfo:
+    def readiness(self) -> tuple[bool, str | None]:
+        return self.not_ready is None, self.not_ready
+
+    def recordings_disk_problem(self, exc: BaseException) -> str | None:
+        # The recording service's own rule for what a failure says about the recordings disk.
+        return storage_problem(exc, self.root)
+
+    async def start_episode(self, operator: str, *, exempt_from_capture_checks: bool = False) -> EpisodeInfo:
         self.calls.append(("start", operator, self.context.task_text))
+        self.exempt.append(exempt_from_capture_checks)
         if self.start_error is not None:
             raise self.start_error
         self.started += 1
@@ -284,6 +304,7 @@ class Recorder:
             duration_seconds=12.0,
             quality=self.quality,
             issues=self.issues,
+            qc_decision=self.qc_decision,
             capture_quality=self.capture_quality,
         )
         if disposition is Disposition.RECOVERY_REQUIRED:
@@ -452,6 +473,11 @@ def page_command(world: World, action: str, **payload):
     )
 
 
+def page_record(result: EpisodeResult) -> dict:
+    """The recording page's record of a take: what the recording context keeps of the last result."""
+    return describe_result(result)
+
+
 def kept_take(world: World) -> Path:
     """Where the real recorder put the take it last kept."""
     return world.context.coordinator.snapshot().service.last_result.final_path
@@ -532,7 +558,8 @@ async def test_a_cancel_the_recorder_could_not_carry_out_says_the_take_is_still_
     # The recorder keeps a take whose data it could not remove, as an interrupted one, and says why.
     world.recorder.discarded_as = Disposition.RECOVERY_REQUIRED
     world.recorder.issues = ("discard failed: [Errno 5] Input/output error: '/data/session/episode_1.pending'",)
-    with caplog.at_level(logging.INFO, logger="isaaccapture.egocap.calibration_service"):
+    # The recorder's note is logged where a take is described for the page, once for the page and the tool.
+    with caplog.at_level(logging.INFO, logger="isaaccapture.egocap.take_outcome"):
         status = await world.service.cancel_recording()
     assert (status["phase"], status["take"], status["problem"]) == ("failed", None, TAKE_INTERRUPTED)
     # What the recorder says is true of the tool too: the next take is held, and the reason stays in the log.
@@ -541,32 +568,89 @@ async def test_a_cancel_the_recorder_could_not_carry_out_says_the_take_is_still_
     assert (await world.service.poll_recording())["problem"] == TAKE_INTERRUPTED
 
 
+async def test_a_take_the_recorder_is_not_ready_for_is_refused_in_the_readiness_checks_own_sentence(world):
+    # The reason Record on the recording page is refused with, as the backend's readiness check words it.
+    world.recorder.not_ready = "camera 'head_camera' is stale or has no sample yet"
+    await refused(world.service.start_recording(CAMERA_TAKE), 409, world.recorder.not_ready)
+    # The recorder was not asked for anything: no task text was put in the operator's place.
+    assert world.recorder.calls == [] and world.context.revision == 0
+    await refused(world.service.poll_recording(), 404, "no calibration recording has been started")
+    world.recorder.not_ready = None
+    assert (await world.service.start_recording(CAMERA_TAKE))["phase"] == "recording"
+
+
+async def test_a_recorder_that_gives_no_reason_for_not_being_ready_still_refuses_the_take_in_a_sentence(world):
+    world.recorder.readiness = lambda: (False, None)
+    await refused(world.service.start_recording(CAMERA_TAKE), 409, "required sources are not ready")
+    assert world.recorder.calls == []
+
+
 @pytest.mark.parametrize(
-    ("error", "detail"),
+    ("error", "detail", "level"),
     [
-        (CoordinatorBusyError("camera 'head_camera' is stale or has no sample yet"), None),
+        # What the coordinator and the recording service raise is worded for the log, with recorder states, ids
+        # and directories: the tool answers with the sentence the recording page gives for the same refusal.
+        (
+            CoordinatorBusyError("stopping already in progress"),
+            "Another recording command is still running; try again in a moment.",
+            logging.WARNING,
+        ),
+        (
+            StateError("unresolved pending episodes: ['session_20260304-081500_abc123/episode_4']"),
+            "A take is waiting to be recovered or discarded. Resolve it, or start a new batch, before recording.",
+            logging.WARNING,
+        ),
+        (
+            ConfigurationError("required calibration asset missing: /data/run/session_rectification.json"),
+            "A calibration file this station requires is missing or changed; see the backend log.",
+            logging.WARNING,
+        ),
+        (
+            CoordinatorBusyError(
+                "LiveKit video is not ready: [Errno 111] connect call failed ('192.0.2.7', 7880)"
+            ),
+            "LiveKit video is not ready; see the backend log.",
+            logging.WARNING,
+        ),
+        # Anything else is a failure: named when the recordings disk caused it, a pointer to the log when not.
         (
             RuntimeError("[Errno 28] No space left on device: '/data/session'"),
             "the take could not be started; see the backend log",
+            logging.ERROR,
         ),
-        # The recording service words a refused configuration for a log, with the directory of what is missing.
-        (
-            ConfigurationError("required calibration asset missing: /data/run/session_rectification.json"),
-            "the take could not be started; see the backend log",
-        ),
+        ("a full recordings disk", STORAGE_SENTENCES["full"], logging.ERROR),
     ],
 )
-async def test_a_refused_start_puts_the_task_back_and_leaves_no_recording(world, caplog, error, detail):
+async def test_a_refused_start_puts_the_task_back_and_leaves_no_recording(world, caplog, error, detail, level):
+    if error == "a full recordings disk":
+        # A failure on a file under the recording output, as the system reports a disk with no room left.
+        error = OSError(errno.ENOSPC, "No space left on device", str(world.root / SESSION / "episode_1.pending"))
     world.recorder.start_error = error
-    with caplog.at_level(logging.ERROR, logger="isaaccapture.egocap.calibration_service"):
+    with caplog.at_level(logging.WARNING, logger="isaaccapture.egocap.calibration_service"):
         said = await refused(world.service.start_recording(CAMERA_TAKE), 409, detail)
-    # The recorder's own reasons are written for operators; anything else stays in the log.
-    assert said == (detail or str(error)) and "/data" not in said
+    # Nothing the recorder raised reaches the page: no directory, no address, no id and no error number.
+    for raw in ("/data", str(world.root), "192.0.2.7", "Errno", "episode_4", "already in progress"):
+        assert raw not in said
+    # It is in the log instead, with a traceback only for what was not a refusal on purpose.
+    (logged,) = caplog.records
+    assert logged.levelno == level and str(error) in logged.getMessage()
+    assert bool(logged.exc_info) is (level == logging.ERROR)
     assert world.task() == ("Pour water.", "left hand")
     await refused(world.service.poll_recording(), 404, "no calibration recording has been started")
     # Nothing is left claimed: the next start goes through.
     world.recorder.start_error = None
     assert (await world.service.start_recording(CAMERA_TAKE))["phase"] == "recording"
+
+
+@pytest.mark.parametrize("request_body", [CAMERA_TAKE, GLOVE_TAKE])
+async def test_every_take_either_tool_starts_is_started_exempt_from_the_capture_checks(world, request_body):
+    world.calibrate_headset()
+    # Whatever the request claims: the flag is the service's own and no field of a request is read for it.
+    claims = {"exempt_from_capture_checks": False, "capture_qc_exempt": False, "calibration": False}
+    await world.service.start_recording({**request_body, **claims})
+    await world.service.stop_recording()
+    await world.service.start_recording(request_body)
+    assert world.recorder.exempt == [True, True]
 
 
 async def test_a_take_kept_from_another_page_is_noticed_by_the_next_poll(world):
@@ -577,28 +661,131 @@ async def test_a_take_kept_from_another_page_is_noticed_by_the_next_poll(world):
     assert world.task() == ("Pour water.", "left hand")
 
 
+#: What the integrity check finds in a take with an empty camera, and the page's sentence for it.
+NO_CAMERA_ROWS = QualityReport(Outcome.FAILED, ("head_camera: required source has no rows",), (), ())
+NO_CAMERA_ROWS_SAID = "The recorded data failed an integrity check: head_camera: required source has no rows."
+DATA_KEPT = "its data stays on disk and can be discarded on the recording page"
+
+
 @pytest.mark.parametrize(
-    ("disposition", "issues", "problem"),
+    ("disposition", "quality", "issues", "problem"),
     [
+        # Rejected by the integrity check, the only check a calibration take is judged by: its data is kept.
         (
             Disposition.REJECTED,
-            ("required source 'head_camera' has no data", "tracking gap of 1.2 s"),
-            "the take was rejected by the recorder's checks: required source 'head_camera' has no data; "
-            "tracking gap of 1.2 s",
+            NO_CAMERA_ROWS,
+            (),
+            f"the integrity check rejected it; {DATA_KEPT}. {NO_CAMERA_ROWS_SAID}",
         ),
-        (Disposition.REJECTED, (), "the take was rejected by the recorder's checks"),
-        (Disposition.DISCARDED, (), "the take was discarded"),
-        (Disposition.RECOVERY_REQUIRED, ("recording pipeline failed: /data/x",), TAKE_INTERRUPTED),
+        (Disposition.REJECTED, None, (), f"the integrity check rejected it; {DATA_KEPT}"),
+        # A note the recorder wrote for its log is never a reason: it can name a directory.
+        (
+            Disposition.REJECTED,
+            NO_CAMERA_ROWS,
+            ("group totals were not refreshed: [Errno 13] Permission denied: '/data/x'",),
+            f"the integrity check rejected it; {DATA_KEPT}. {NO_CAMERA_ROWS_SAID}",
+        ),
+        (Disposition.DISCARDED, None, (), "the take was discarded"),
+        (Disposition.RECOVERY_REQUIRED, None, ("recording pipeline failed: /data/x",), TAKE_INTERRUPTED),
     ],
 )
-async def test_a_take_that_ended_badly_without_the_tool_fails_with_what_the_recorder_says(
-    world, disposition, issues, problem
+async def test_a_take_that_ended_badly_without_the_tool_fails_with_what_the_recording_page_says(
+    world, disposition, quality, issues, problem
 ):
     await world.service.start_recording(CAMERA_TAKE)
-    world.recorder.issues = issues
+    world.recorder.quality, world.recorder.issues = quality, issues
     world.recorder.finish(disposition)
     status = await world.service.poll_recording()
     assert (status["phase"], status["take"], status["problem"]) == ("failed", None, problem)
+    # Word for word what the recording page shows of the same take, after the tool's own lead.
+    reasons = page_record(world.recorder.last_result)["reasons"]
+    assert disposition is not Disposition.REJECTED or status["problem"].endswith(" ".join(reasons))
+    assert "/data" not in status["problem"] and "Errno" not in status["problem"]
+
+
+#: A camera below its minimum rate, as the capture checks measure and report it.
+SLOW_CAMERA = CheckResult(
+    "camera_min_fps:head_camera",
+    Outcome.FAILED,
+    ("head_camera: 11.20 fps average is below 0.86 x 30.0 = 25.80",),
+    measurements={"fps": 11.2, "minimum_fps": 25.8, "expected_fps": 30.0},
+)
+SLOW_CAMERA_SAID = (
+    "Camera head_camera averaged 11.2 fps, below the minimum of 25.8 fps (0.86 of 30 fps). "
+    "Check the camera's cable and the load on this PC, then record the take again."
+)
+#: A headset that did not move, as the capture checks measure and report it.
+FROZEN_HEAD = CheckResult(
+    "sustained_freeze:pico_controller/head_pose",
+    Outcome.FAILED,
+    ("pico_controller/head_pose: no motion for 2.00s (limit 1.0s, eps 1e-06)",),
+    measurements={"longest_still_s": 2.0, "limit_s": 1.0},
+)
+FROZEN_HEAD_SAID = (
+    "The headset did not move for 2.0 s (limit 1 s). "
+    "Check that the headset and both controllers are on, charged and in view."
+)
+
+
+@pytest.mark.parametrize(
+    ("disposition", "decision", "check", "problem"),
+    [
+        (
+            Disposition.REJECTED,
+            QcDecision.REJECTED_CAMERA,
+            SLOW_CAMERA,
+            f"the capture checks rejected it and removed its media. {SLOW_CAMERA_SAID}",
+        ),
+        (
+            Disposition.KEPT,
+            QcDecision.FLAGGED_BAD,
+            FROZEN_HEAD,
+            f"the capture checks marked it bad. {FROZEN_HEAD_SAID}",
+        ),
+        (
+            Disposition.QUARANTINED,
+            QcDecision.FLAGGED_BAD,
+            FROZEN_HEAD,
+            f"the capture checks marked it bad and set it aside. {FROZEN_HEAD_SAID}",
+        ),
+    ],
+)
+async def test_a_take_the_capture_checks_judged_all_the_same_is_never_taken_for_a_kept_one(
+    world, disposition, decision, check, problem
+):
+    """A calibration take is started exempt, so the recorder never reports one of these of it. A take that was
+    judged all the same is told as the recording page tells it, and never offered to a solve."""
+    await world.service.start_recording(CAMERA_TAKE)
+    world.recorder.disposition, world.recorder.qc_decision = disposition, decision
+    world.recorder.capture_quality = QualityReport(Outcome.FAILED, check.issues, (), (check,))
+    status = await world.service.stop_recording()
+    assert (status["phase"], status["take"], status["problem"]) == ("failed", None, problem)
+    await refused(world.service.start_solve(SOLVE), 404, "record a calibration take first")
+
+
+def test_a_refusal_is_followed_by_whole_sentences_only_as_many_as_a_dialog_shows():
+    assert with_sentences("the take was not kept", []) == "the take was not kept"
+    assert with_sentences("the take was not kept", ["It was short.", "It was dark."]) == (
+        "the take was not kept. It was short. It was dark."
+    )
+    # A sentence that does not fit is left out whole, and so is every one after it, however short.
+    long, fits = "x" * 200 + ".", "y" * 77 + "."
+    assert with_sentences("the take was not kept", [fits, long, "No."]) == f"the take was not kept. {fits}"
+    assert len(with_sentences("the take was not kept", ["z" * 276 + "."])) == 300
+    assert with_sentences("the take was not kept", ["z" * 277 + "."]) == "the take was not kept"
+    # The lead is cut like any refusal text, and nothing follows a lead that fills the dialog.
+    assert with_sentences("w" * 400, ["No."]) == "w" * 300
+
+
+async def test_an_outcome_the_tool_does_not_know_is_never_taken_for_a_kept_take(world):
+    await world.service.start_recording(CAMERA_TAKE)
+    kept = world.recorder.finish(Disposition.KEPT)
+    world.recorder.open = False
+    # The page's record of the take, with a word for its outcome that a later backend might add.
+    world.context.last_result = {**page_record(kept), "outcome": "archived", "reasons": [7, "It was archived."]}
+    status = await world.service.poll_recording()
+    assert (status["phase"], status["take"]) == ("failed", None)
+    assert status["problem"] == "the take was not kept. It was archived."
 
 
 async def test_a_take_rejected_for_holding_no_tracking_says_so_in_words_for_the_operator(world):
@@ -611,24 +798,36 @@ async def test_a_take_rejected_for_holding_no_tracking_says_so_in_words_for_the_
         Outcome.FAILED, ("pico_controller: required source has no rows",), (), ()
     )
     status = await world.service.stop_recording()
+    # The tool's own sentence says why, in place of "the integrity check rejected it"; the page's follows whole.
     assert status["phase"] == "failed" and status["problem"] == (
-        f"{NO_TRACKING_RECORDED}; the take was rejected by the recorder's checks: "
-        "pico_controller: required source has no rows"
+        f"{NO_TRACKING_RECORDED}; {DATA_KEPT}. "
+        "The recorded data failed an integrity check: pico_controller: required source has no rows."
     )
+    assert len(status["problem"]) <= 300
+
+
+async def test_a_reason_that_would_not_fit_whole_is_left_to_the_recording_page(world):
+    await world.service.start_recording(CAMERA_TAKE)
+    world.recorder.disposition = Disposition.REJECTED
+    world.recorder.tracking_rows = 0
+    found = ("pico_controller: required source has no rows", "manus_glove: required source has no rows")
+    world.recorder.quality = QualityReport(Outcome.FAILED, found, (), ())
+    status = await world.service.stop_recording()
+    # The second sentence has no room in the dialog, and half of it would read as another finding.
+    assert status["problem"] == (
+        f"{NO_TRACKING_RECORDED}; {DATA_KEPT}. "
+        "The recorded data failed an integrity check: pico_controller: required source has no rows."
+    )
+    assert len(page_record(world.recorder.last_result)["reasons"]) == 2
 
 
 async def test_a_take_rejected_for_its_camera_carries_the_checks_findings_and_no_word_about_tracking(world):
     await world.service.start_recording(CAMERA_TAKE)
-    world.recorder.disposition = Disposition.REJECTED
-    world.recorder.issues = ("the take was removed",)
-    world.recorder.capture_quality = QualityReport(
-        Outcome.FAILED, ("head_camera: 11.2 fps is below 0.86 of 30",), (), ()
-    )
+    world.recorder.disposition, world.recorder.qc_decision = Disposition.REJECTED, QcDecision.REJECTED_CAMERA
+    world.recorder.capture_quality = QualityReport(Outcome.FAILED, SLOW_CAMERA.issues, (), (SLOW_CAMERA,))
+    # No poll saw a tracking row, and the recorder's own count says the take holds them.
     status = await world.service.stop_recording()
-    assert status["problem"] == (
-        "the take was rejected by the recorder's checks: the take was removed; "
-        "head_camera: 11.2 fps is below 0.86 of 30"
-    )
+    assert status["problem"] == f"the capture checks rejected it and removed its media. {SLOW_CAMERA_SAID}"
 
 
 @pytest.mark.parametrize("tracked", [False, True])
@@ -636,12 +835,11 @@ async def test_with_only_the_pages_record_left_the_polls_say_whether_a_rejected_
     if tracked:
         world.track()
     await world.service.start_recording(CAMERA_TAKE)
-    world.recorder.finish(Disposition.REJECTED)
+    world.context.last_result = page_record(world.recorder.finish(Disposition.REJECTED))
     world.recorder.open = False
-    world.context.last_result = {"episode_id": f"{SESSION}/episode_1", "disposition": "REJECTED", "issues": []}
-    rejected = "the take was rejected by the recorder's checks"
     status = await world.service.poll_recording()
-    assert status["problem"] == (rejected if tracked else f"{NO_TRACKING_RECORDED}; {rejected}")
+    lead = "the integrity check rejected it" if tracked else NO_TRACKING_RECORDED
+    assert status["problem"] == f"{lead}; {DATA_KEPT}"
 
 
 async def test_an_interrupted_take_fails_the_recording_and_holds_the_next_one(world):
@@ -650,28 +848,31 @@ async def test_an_interrupted_take_fails_the_recording_and_holds_the_next_one(wo
     # The take is still the recorder's episode; nothing is writing it, and it waits for the operator.
     assert (await world.service.poll_recording())["problem"] == TAKE_INTERRUPTED
     await refused(world.service.start_recording(CAMERA_TAKE), 409, INTERRUPTED_TAKE_WAITS)
-    # Both sentences send the operator to what the recording page offers for an interrupted take: a new batch.
-    # It has no control that recovers or discards one.
+    # Both sentences send the operator to what the recording page offers for an interrupted take: its Recover
+    # and Discard. A new batch would only leave the take waiting as an earlier session's.
     for sentence in (TAKE_INTERRUPTED, INTERRUPTED_TAKE_WAITS):
-        assert "new batch on the recording page" in sentence
-        assert "recover" not in sentence and "discard" not in sentence
+        assert "recover or discard it on the recording page" in sentence
+        assert "new batch" not in sentence
+    # The operator's task text is back, so the take that waits lends its text to nothing.
+    assert world.task() == ("Pour water.", "left hand")
 
 
 async def test_a_take_whose_session_was_closed_is_settled_from_the_pages_record_of_it(world):
     await world.service.start_recording(CAMERA_TAKE)
-    world.recorder.finish(Disposition.KEPT)
+    world.context.last_result = page_record(world.recorder.finish(Disposition.KEPT))
     world.recorder.open = False
-    world.context.last_result = {"episode_id": f"{SESSION}/episode_1", "disposition": "KEPT", "issues": []}
     status = await world.service.poll_recording()
-    # That record keeps no path: a kept take is its pending directory under its final name.
+    # That record says where the take is, relative to the recording output, as the page names it.
     assert (status["phase"], status["take"]) == ("saved", f"{SESSION}/episode_1")
+    kept = world.episode(f"{SESSION}/episode_1")
+    assert world.service.resolve_take(None, "camera") == kept.resolve()
 
 
 async def test_a_take_nothing_remembers_fails_as_unknown(world):
     await world.service.start_recording(CAMERA_TAKE)
-    world.recorder.finish(Disposition.KEPT)
+    kept = world.recorder.finish(Disposition.KEPT)
     world.recorder.open = False
-    world.context.last_result = {"episode_id": "another", "disposition": "KEPT", "issues": []}
+    world.context.last_result = {**page_record(kept), "episode_id": "another"}
     status = await world.service.poll_recording()
     assert (status["phase"], status["problem"]) == ("failed", OUTCOME_UNKNOWN)
     assert world.task() == ("Pour water.", "left hand")
@@ -819,7 +1020,9 @@ async def test_a_task_change_the_recorder_refuses_refuses_the_take(world):
         raise CoordinatorBusyError("recording session is closing")
 
     world.recorder.set_task = closing
-    await refused(world.service.start_recording(CAMERA_TAKE), 409, "recording session is closing")
+    # The coordinator's own words are for the log; the tool says what the recording page says of the same.
+    shutting_down = "The recorder is shutting down; no recording command is accepted."
+    await refused(world.service.start_recording(CAMERA_TAKE), 409, shutting_down)
     assert world.task() == ("Pour water.", "left hand") and world.context.revision == 0
 
 
@@ -857,34 +1060,47 @@ async def test_stopping_a_take_that_already_ended_elsewhere_answers_with_what_be
     assert ("stopping", f"{SESSION}/episode_1") not in world.recorder.calls
 
 
-async def test_a_stop_the_recorder_checks_reject_fails_the_recording_with_their_findings(world):
+async def test_a_stop_the_integrity_check_rejects_fails_the_recording_with_its_findings(world):
     await world.service.start_recording(CAMERA_TAKE)
-    world.recorder.disposition = Disposition.REJECTED
-    world.recorder.issues = ("required source 'head_camera' has no data",)
+    world.recorder.disposition, world.recorder.quality = Disposition.REJECTED, NO_CAMERA_ROWS
     status = await world.service.stop_recording()
     assert status["phase"] == "failed" and status["take"] is None
-    assert (
-        status["problem"]
-        == "the take was rejected by the recorder's checks: required source 'head_camera' has no data"
-    )
+    assert status["problem"] == f"the integrity check rejected it; {DATA_KEPT}. {NO_CAMERA_ROWS_SAID}"
     assert world.task() == ("Pour water.", "left hand")
 
 
 @pytest.mark.parametrize(
     ("error", "detail"),
     [
-        (CoordinatorBusyError("ingress did not settle yet"), "ingress did not settle yet"),
+        # The recording page's sentences for the same refusals; what was raised stays in the log.
+        (
+            CoordinatorBusyError("ingress did not settle (conversion work still unresolved)"),
+            "The take is still being written; try again in a moment.",
+        ),
+        (
+            StateError("episode 'session_20260304-081500_abc123/episode_1' already has a discard in progress"),
+            "Another recording command is still running; try again in a moment.",
+        ),
         (RuntimeError("/data/session went away"), "the take could not be ended; see the backend log"),
         (
             ConfigurationError("required calibration asset missing: /data/run/session_rectification.json"),
-            "the take could not be ended; see the backend log",
+            "A calibration file this station requires is missing or changed; see the backend log.",
         ),
+        (
+            ConfigurationError("quarantine location is a link: it must be a plain directory"),
+            "The quarantine folder in the recording output is a link, so a take marked bad could not be set "
+            "aside. Make it a plain folder on the recordings disk.",
+        ),
+        ("a full recordings disk", STORAGE_SENTENCES["full"]),
     ],
 )
 async def test_a_stop_the_recorder_refuses_leaves_the_take_recording(world, error, detail):
     await world.service.start_recording(CAMERA_TAKE)
+    if error == "a full recordings disk":
+        error = OSError(errno.ENOSPC, "No space left on device", str(world.root / SESSION / "episode_1.pending"))
     world.recorder.end_error = error
-    await refused(world.service.stop_recording(), 409, detail)
+    said = await refused(world.service.stop_recording(), 409, detail)
+    assert "/data" not in said and str(world.root) not in said and "episode_1" not in said
     status = await world.service.poll_recording()
     # Still recording, under the calibration task, and a later stop goes through.
     assert status["phase"] == "recording" and world.task() == (CALIBRATION_TASK, "")
@@ -932,11 +1148,11 @@ async def test_a_stop_finishes_and_restores_the_task_even_when_the_request_that_
 async def test_a_start_is_followed_and_tracked_even_when_the_request_that_asked_goes_away(world):
     release, start = asyncio.Event(), world.recorder.start_episode
 
-    async def owned_start(operator):
+    async def owned_start(operator, **flags):
         # As the real coordinator starts a take: in a task of its own, which a cancelled caller does not stop.
         async def work():
             await release.wait()
-            return await start(operator)
+            return await start(operator, **flags)
 
         return await asyncio.shield(asyncio.ensure_future(work()))
 

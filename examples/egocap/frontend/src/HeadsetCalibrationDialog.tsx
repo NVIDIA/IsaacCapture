@@ -20,8 +20,8 @@
  *
  * Closing while a take is being recorded, or while one is being started, would leave it recording with nothing
  * in the tool to end it, so the dialog asks first, whichever way the close was asked for. Only when the backend
- * refuses to end the take does it let the operator leave regardless: the take is an ordinary one, and the
- * recording panel can end it too.
+ * refuses to end the take does it let the operator leave regardless: the take is the recorder's like any
+ * other, and the recording panel can end it too.
  */
 import { useCallback, useEffect, useId, useReducer, useRef, useState } from "react";
 import { InstallRefusal, fetchCalibrationOverview, fetchCameraJob, fetchPickedFrame, installCameraCalibration, missingCredentials, reasonSentence, startCameraSolve, whenCalibrated } from "./calibrationApi";
@@ -1313,8 +1313,8 @@ export function HeadsetCalibrationDialog({ onClose, controlToken, operatorName, 
                 {ending.failure !== null && (
                   <>
                     <span className="settings-note tone-warning">The take was not ended: {ending.failure}</span>
-                    {/* A backend that cannot end the take must not hold the operator in the dialog: the take is an
-                        ordinary one, which the recording panel behind can still stop or discard. */}
+                    {/* A backend that cannot end the take must not hold the operator in the dialog: the take is the
+                        recorder's like any other, so the recording panel behind can still stop or discard it. */}
                     <button type="button" className="settings-quiet" title="A take that is still recording can be ended from the recording panel." onClick={onClose}>
                       Close anyway
                     </button>

@@ -250,12 +250,15 @@ It is a separate thing from the controller-to-glove wrist offsets below.
 
 The station's calibration files — the head camera's intrinsics and extrinsics, each wrist camera's
 intrinsics, and the controller-to-glove wrist offsets — are made from the recording page, by the
-calibration tools under Settings, Devices. Each tool records an ordinary take, solves from it, and
-installs the result into the station's calibration directory. `recording/tools/calibrate_station.py
-camera --install` runs the same camera solve on a recorded take without the backend; the wrist
-offsets are made on the page only. The backend copies whichever of those files exist into each
-session as it opens, so a take can be related back to the calibration active when it was recorded;
-an install from the page ends the open batch, so that the next take's session holds the new files.
+calibration tools under Settings, Devices. Each tool records a take of its own through the recorder,
+solves from it, and installs the result into the station's calibration directory. Such a take is
+exempt from the automatic check of capture quality, which a board waved at one camera or hands held
+still would fail; its storage integrity is checked like any take's.
+`recording/tools/calibrate_station.py camera --install` runs the same camera solve on a recorded
+take without the backend; the wrist offsets are made on the page only. The backend copies whichever
+of those files exist into each session as it opens, so a take can be related back to the calibration
+active when it was recorded; an install from the page ends the open batch, so that the next take's
+session holds the new files.
 
 The recorder applies none of them to the data it stores. One of them is applied before the video
 reaches it: a camera's lens calibration drives the correction of that camera's video into the

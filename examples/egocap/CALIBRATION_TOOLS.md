@@ -1550,15 +1550,36 @@ start its children with. What that leaves unknown:
   `wrist_left` and `wrist_right` entries and the wrist intrinsics files are in place for it. The camera sender is
   not part of this tree: where it corrects a wrist picture itself, that has to be switched off first, because a
   picture corrected twice is bent again.
-- **Calibration takes are ordinary takes.** They pass the recorder's checks, are kept, and appear in the day's
-  recordings and in the end-of-day report like any other. One in which no tracking row was recorded fails those
-  checks and is not kept. Their task text is `Calibration: head camera` (or `left wrist camera`,
-  `right wrist camera`, `controller–glove offset`), which is how to tell them apart; the operator's own task text
-  is put back when the take ends. One that was interrupted stays on disk unfinished and holds the next take, like
-  any interrupted take, until a new batch is started on the recording page. The tool says so of its own take (*the
-  take was interrupted and stays on disk unfinished; start a new batch on the recording page to go on*) and
-  refuses to start another meanwhile (*an interrupted take is waiting; start a new batch on the recording page
-  first*).
+- **Calibration takes are the recorder's takes, exempt from the capture checks.** A take either tool records is
+  never judged by the capture checks: a board waved at one camera and hands held still are what those checks
+  reject or set aside. It is never rejected for its camera's rate, flagged or quarantined; its record says why
+  (`capture_checks_exempt` in its manifest, `capture_qc_exempt` in its metadata), and the recording page shows it
+  as kept with *The capture checks did not run on this take.* The tools start their takes that way themselves:
+  nothing a request carries decides it, and no take started from the recording page is exempt. In every other
+  respect they are takes like any other: kept, counted, handed to time alignment, and listed in the day's
+  recordings and in the end-of-day report. Their task text is `Calibration: head camera` (or
+  `left wrist camera`, `right wrist camera`, `controller–glove offset`), which is how to tell them apart; the
+  operator's own task text is put back when the take ends.
+- **A calibration take can still fail, and then it waits on the recording page.** Storage integrity is checked
+  as for any take: one in which no tracking row was recorded fails it and is not kept, and the tool says so (*no
+  tracking was recorded: ...; its data stays on disk and can be discarded on the recording page*), followed by
+  the recording page's own sentence for what the check found. The page lists such a take, with Discard, while
+  the session it was recorded in is the one open for recording. One that was interrupted waits unfinished and
+  holds the next take, like any interrupted take, until it is recovered or discarded on the recording page. The
+  tool says so of its own take (*the take was interrupted and waits unfinished; recover or discard it on the
+  recording page to go on*) and refuses to start another meanwhile (*an interrupted take is waiting; recover or
+  discard it on the recording page first*). A take recovered there is finished exempt, as it was started, and
+  kept; the tool that recorded it does not take it up afterwards, so record the calibration take again.
+- **A take that waits from before rectification was switched on is resolved in a run started without it.** A
+  session of a run that corrects a camera carries that run's files, and the recorder reopens a session to recover
+  or discard a take only as it was recorded. A take that waits from a run that corrected nothing is listed on the
+  recording page of a run that corrects a camera, and both of its buttons are refused there (*This take's session
+  cannot be reopened under the current settings: ...*). Recover or discard what waits before the capture stack is
+  started with a correction, or start it once with `--no-rectify` to do so.
+- **A refusal of the recorder is said as the recording page says it.** When the recorder will not start or end a
+  calibration take, the tool answers with the sentence a refused Record or Stop gets: the readiness reason the
+  page shows, a recordings disk that is full or read-only named in words, and for anything unexpected *the take
+  could not be started; see the backend log* (or *ended*). What the recorder raised stays in the backend log.
 - **A camera that arrives over LiveKit is guided only while a take records.** The backend holds no picture of it
   before the take's first frame. The Rectification preview of such a camera is made on a frame of a recorded take.
 - **The camera's lag is found only as well as the take shows it.** It is found from the take to within a 10 ms

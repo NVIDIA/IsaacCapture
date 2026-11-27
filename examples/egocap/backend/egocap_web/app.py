@@ -201,7 +201,9 @@ def _station_calibration_assets() -> tuple[CalibrationAsset, ...]:
     )
 
 
-def _session_calibration_assets(session_files: SessionFiles | None = None) -> tuple[CalibrationAsset, ...]:
+def _session_calibration_assets(
+    session_files: SessionFiles | None = None, *, opens_sessions: bool = True
+) -> tuple[CalibrationAsset, ...]:
     """The calibration files a new session copies: the station's, and in a run that corrects a camera's video
     the run's own (``session_files``): its record of what was done to each camera's picture and, for each
     corrected camera's role, the corrected camera and the lens it was built from.
@@ -210,14 +212,18 @@ def _session_calibration_assets(session_files: SessionFiles | None = None) -> tu
     corrected role's intrinsics file then describes the recorded video. The run's files are required, unlike
     the station's: a session of corrected video that did not say so would be taken for raw video by everything
     that reads it later.
+
+    ``opens_sessions`` False names the same files without looking for them, for a configuration that only
+    looks at what earlier sessions left (see ``_recording_config_factory``).
     """
     station = _station_calibration_assets()
     if session_files is None:
         return station
-    # Written again here when a copy went away since the backend started. What cannot be had is the recorder's
-    # to refuse this session over, and holds every take after it in the tools' own words
-    # (``_held_without_session_files``).
-    session_files.ensure()
+    if opens_sessions:
+        # Written again here when a copy went away since the backend started. What cannot be had is the
+        # recorder's to refuse this session over, and holds every take after it in the tools' own words
+        # (``_held_without_session_files``).
+        session_files.ensure()
     run = {
         file.name: CalibrationAsset(name=file.name, path=file.source, required=True)
         for file in session_files.files
@@ -301,6 +307,7 @@ def _recording_config_factory(
     video_encoder_options: dict[str, Any] | None = None,
     session_files: SessionFiles | None = None,
     qc_policy: CaptureQcPolicy | None = CaptureQcPolicy(),
+    opens_sessions: bool = True,
 ):
     """Builds the real ``ServiceConfig`` lazily, read fresh each time the
     coordinator actually opens/reopens a session (not once at import time)
@@ -325,7 +332,13 @@ def _recording_config_factory(
     ``qc_policy`` is the station's capture-QC policy, resolved once at backend start. Every camera, however it
     arrives, and the tracking pose streams are judged by it, so no take is recorded as unjudged unless the
     policy switches the checks off. None means the policy could not be read: no configuration is built, since
-    one built from other thresholds would judge takes by numbers nobody chose."""
+    one built from other thresholds would judge takes by numbers nobody chose.
+
+    ``opens_sessions`` False is for the configuration that looks at, and resolves, the takes earlier sessions
+    left pending. It names the run's files, so a take of a corrected run is found recorded under this
+    configuration, and does not write them again: it is built every few seconds, during a take too, and a file
+    found missing then would hold recording in the middle of that take. A session reopened to resolve a take
+    reads its own copies, never the run's."""
 
     def factory() -> ServiceConfig:
         if qc_policy is None:
@@ -383,7 +396,7 @@ def _recording_config_factory(
             qc=QcConfig(required_sources=required, capture=capture_qc),
             # A take the checks mark bad is finalized apart from its session where the station says so.
             quarantine=qc_policy.quarantine,
-            calibration_assets=_session_calibration_assets(session_files),
+            calibration_assets=_session_calibration_assets(session_files, opens_sessions=opens_sessions),
             station_label=station_label() if callable(station_label) else station_label,
         )
         largest_decoded_frame_bytes = max((cam.width * cam.height * 3 for cam in video_sources), default=0)
@@ -723,8 +736,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     session_files = SessionFiles(streams, calibration_dir)
     session_files.ensure()
 
-    def recording_config(on_video_sources: Callable[[frozenset[str], frozenset[str]], None] | None):
-        """The recording configuration factory; ``on_video_sources`` is told the cameras at each build."""
+    def recording_config(
+        on_video_sources: Callable[[frozenset[str], frozenset[str]], None] | None, opens_sessions: bool = True
+    ):
+        """The recording configuration factory; ``on_video_sources`` is told the cameras at each build, and
+        ``opens_sessions`` is False for the one that only looks at what earlier sessions left."""
         return _recording_config_factory(
             monitor,
             # Read at each session open: the station service below owns the label once it exists.
@@ -737,13 +753,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             video_encoder_options=resolved_station.video_encoder_options if resolved_station is not None else None,
             session_files=session_files,
             qc_policy=qc_policy,
+            opens_sessions=opens_sessions,
         )
 
     coordinator = RecordingSessionCoordinator(
         recording_config(aligner.note_video_sources if aligner is not None else None),
         # The same configuration for looking at and resolving takes earlier sessions left pending. It is built
-        # more often than a session opens, so it does not tell the aligner which cameras "the session" records.
-        scan_config_factory=recording_config(None),
+        # more often than a session opens, so it does not tell the aligner which cameras "the session" records
+        # and does not write the run's session files again.
+        scan_config_factory=recording_config(None, opens_sessions=False),
         # Every name the station in use has had, so a take left under an earlier name is still listed. Read
         # when the output is read: the station service below owns the name once it exists.
         station_names=lambda: station_uptime.all_names(station_service.label()),

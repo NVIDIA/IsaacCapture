@@ -17,7 +17,7 @@ import base64
 import json
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -80,6 +80,22 @@ class CalibrationRefusal(Exception):
 def bounded(value: Any) -> str:
     """A text for a refusal, cut to what a dialog shows."""
     return str(value)[:_MAX_DETAIL_CHARS]
+
+
+def with_sentences(lead: str, sentences: Iterable[str]) -> str:
+    """A refusal's ``lead`` followed by the whole ``sentences`` that explain it, as many as a dialog shows.
+
+    A sentence is added whole or not at all: cut short, it would read as another finding than the one made.
+    The lead is cut like any refusal text.
+    """
+    said, joint = bounded(lead), ". "
+    for sentence in sentences:
+        # The first that does not fit ends the list: a later one would be read as following the one before it.
+        if len(said) + len(joint) + len(sentence) > _MAX_DETAIL_CHARS:
+            break
+        # The sentences end in their own full stop, so only the lead needs one put after it.
+        said, joint = f"{said}{joint}{sentence}", " "
+    return said
 
 
 def finite(value: Any) -> Any:

@@ -17,10 +17,12 @@ import pytest
 
 from egocap_web.livekit_recording import own_start_refusal
 from egocap_web.recording_command import (
+    RECORDER_REFUSALS,
     RecordingContext,
     _public_refusal,
     handle_recording_command,
     parse_recording_command,
+    refusal_sentence,
 )
 from egocap_web.recording_session import CoordinatorBusyError
 from recording_service import ConfigurationError, StateError
@@ -174,6 +176,24 @@ def test_each_refusal_is_said_in_a_sentence_written_for_the_operator(raised, sen
     said = _public_refusal(raised)
     assert said == sentence
     assert not any(mark in said for mark in _NOT_FOR_AN_OPERATOR)
+
+
+async def test_backend_code_that_records_takes_of_its_own_is_refused_in_the_same_sentences(tmp_path):
+    """The calibration tools start, stop and discard takes through the coordinator, not through a command."""
+    root = tmp_path / "out"
+    coordinator = make_coordinator(root)
+    otherwise = "the take could not be started; see the backend log"
+    # A refusal on purpose is the sentence a command is answered with, whichever of the three raised it.
+    assert {type(raised) for raised, _ in REFUSALS} == set(RECORDER_REFUSALS)
+    for raised, sentence in REFUSALS:
+        assert refusal_sentence(coordinator, raised, otherwise) == sentence
+    # Anything else is a failure: the recordings disk is named when it is the cause, and only then.
+    full = OSError(errno.ENOSPC, "No space left on device", str(root / "session" / "episode_0.pending"))
+    assert refusal_sentence(coordinator, full, otherwise) == STORAGE[0][1]
+    elsewhere = OSError(errno.ENOSPC, "No space left on device", "/srv/elsewhere/file")
+    assert refusal_sentence(coordinator, elsewhere, otherwise) == otherwise
+    assert refusal_sentence(coordinator, RuntimeError("/srv/session went away"), otherwise) == otherwise
+    await coordinator.close()
 
 
 def _command(context: RecordingContext, action: str, **payload):
