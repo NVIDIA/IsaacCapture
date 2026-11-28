@@ -31,7 +31,8 @@
  * A change of the storage address, the certificate authority or the proxy makes the backend forget the key, and
  * the form then asks for the key before it tests.
  */
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ClipboardEvent, type CSSProperties, type DragEvent, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { NO_HELP, canMaskText, secretBoxProps } from "./secretBox";
 import { useEscapeToClose } from "./settingsParts";
 import { SettingsParseError } from "./settingsApi";
 import {
@@ -129,32 +130,16 @@ function lead(settings: boolean, key: boolean, change: boolean): [string, string
   return ["Say where recordings go.", "It stays on this computer. Once saved, it is not shown again, on this page or anywhere else."];
 }
 
-/** What every box is drawn with: nothing is completed, corrected, remembered or filled in by the browser or by a
- * password manager's extension. */
-const NO_HELP = { autoCapitalize: "off", autoCorrect: "off", spellCheck: false, "data-1p-ignore": true, "data-lpignore": "true", "data-bwignore": true, "data-form-type": "other" } as const;
-
-/** The attributes of a box that holds a storage setting. */
+/** The attributes of a box that holds a storage setting: no typing help, as for every box of this form
+ * (`secretBox.NO_HELP`). */
 const PLAIN_BOX = { type: "text", autoComplete: "off", className: "settings-input", ...NO_HELP } as const;
 
-/** The dots of a masked text box, also set on the box itself so they do not depend on the style sheet. */
-const DOTS = { WebkitTextSecurity: "disc", textSecurity: "disc" } as CSSProperties;
-
-/** Whether this browser can draw a text box's characters as dots. */
-export function canMaskText(css: { supports: (property: string, value: string) => boolean } | undefined = globalThis.CSS): boolean {
-  return typeof css?.supports === "function" && (css.supports("-webkit-text-security", "disc") || css.supports("text-security", "disc"));
-}
-
-/** The attributes of a box that holds a part of the key. Masked, it is a text box drawn as dots: not a password
- * box, so no browser takes the form for a login or a new password and offers to save it. Where the dots cannot
- * be drawn it is a password box marked as a one-time code, the one kind of password box a browser does not
- * offer to save. */
+/** The attributes of a box that holds a part of the key: the page's one box for a secret (`secretBoxProps`),
+ * in this form's classes. Masked, it is a text box drawn as dots, which the style sheet draws too; where the
+ * dots cannot be drawn it is a password box marked as a one-time code. Its text cannot be copied, cut or
+ * dragged out. */
 function keyBox(masked: boolean) {
-  return masked ? ({ type: "text", autoComplete: "off", className: "settings-input upload-key-box", style: DOTS, ...NO_HELP } as const) : ({ type: "password", autoComplete: "one-time-code", className: "settings-input", ...NO_HELP } as const);
-}
-
-/** Do nothing where a browser would copy, cut or drag a key box's text out of it. */
-function keep(event: ClipboardEvent | DragEvent) {
-  event.preventDefault();
+  return { ...secretBoxProps(masked), className: masked ? "settings-input upload-key-box" : "settings-input" };
 }
 
 /** Show the form, send what it holds when the operator saves, and leave nothing of it behind. */
@@ -415,7 +400,7 @@ export function UploadEntryForm({ mode, status, stale, controlToken, operatorNam
     };
   };
   /** What a key box is drawn with. */
-  const keyPart = (name: (typeof KEY_PARTS)[number]) => ({ id: id(KEY_BOX_IDS[name]), ...keyBox(masked), ...named(name), onCopy: keep, onCut: keep, onDragStart: keep });
+  const keyPart = (name: (typeof KEY_PARTS)[number]) => ({ id: id(KEY_BOX_IDS[name]), ...keyBox(masked), ...named(name) });
   /** The line beside a box the imported file sets. */
   const fileNote = (name: string) =>
     fromFile(name) && (

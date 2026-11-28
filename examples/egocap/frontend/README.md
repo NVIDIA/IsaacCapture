@@ -215,7 +215,8 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
       no submit button; Enter in a box is handled by the page. No box has a `name`. The key's boxes are text
       boxes drawn as dots (`-webkit-text-security`, by the class `upload-key-box` and on the box itself), with
       copy, cut and drag prevented; where a browser cannot draw the dots (`canMaskText`) they are password
-      boxes marked `one-time-code`. [`../UPLOAD.md`](../UPLOAD.md#the-keys-boxes) says why.
+      boxes marked `one-time-code`. The attributes are the shared ones of `secretBox.ts`, the same box the
+      control token is typed into. [`../UPLOAD.md`](../UPLOAD.md#the-keys-boxes) says why.
     - *Only at the station computer.* The form is offered when the backend's answer says `at_station` and the
       page was opened under `localhost`, `127.0.0.1` or `[::1]` (`typedHere` in `uploadParts.tsx`); the second
       half is the page's own check, for a forwarder the backend cannot see. Anywhere else the controls that
@@ -462,7 +463,9 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
   above shows them, and the panel draws the last take's outcome above the cameras, not here.
   The control token is typed into a text box drawn as dots, in no form element and with no name (`secretBox.ts`),
   so a browser does not take it for a login and offer to save it; what is typed stays in the box, never in the
-  page's markup, and the box is emptied as the token is set.
+  page's markup, and the box is emptied as the token is set. `secretBox.ts` is the one place a secret's box is
+  built: upload's key boxes take the same attributes from it. The recordings browser is a page of its own
+  (`../recordings_frontend`) and still signs in through a password box in a form.
 - **Side panel (right).** Open until the operator closes it: the hand view on top while it is switched on, then the 3D
   tracking view, then the raw tracking tables and session details (Details scrolls inside itself, so it and the 3D
   view are never pushed off the screen; with the hand view above them a short window has no room for all three, and

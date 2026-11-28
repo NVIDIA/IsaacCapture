@@ -166,4 +166,6 @@ this repository.
   while the backend says `at_station` and the page was opened at the computer's own address (`typedHere`).
   What an imported settings file sets is never put on the screen. The key's boxes are not password boxes in a
   `<form>` and have no `name`, so that no browser offers to save the key: do not turn them back into one.
+  A box for any secret the page takes is built from `secretBoxProps` in `frontend/src/secretBox.ts`, as the
+  control token's and the key's are; do not write its attributes a second time.
   Show `uploadFailure(error)`, never an error's own message.

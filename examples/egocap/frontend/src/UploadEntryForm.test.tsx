@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { SettingsHttpError } from "./settingsApi";
 import { MAX_AUTHORITY_FILE_BYTES, MAX_SETTINGS_FILE_BYTES, NOT_A_SETTINGS_FILE, SETTINGS_FILE_HOLDS_KEY, UPLOAD_NOT_REACHED, UploadHttpError, type UploadStatus } from "./uploadApi";
-import { canMaskText } from "./UploadEntryForm";
+import { canMaskText, secretBoxProps } from "./secretBox";
 import { UploadTab } from "./UploadTab";
 import { fakeUploadBackend, uploadAnswer, type FakeUploadBackend, type UploadAnswerName } from "./uploadTestDoubles";
 
@@ -138,6 +138,20 @@ describe("the entry form, opened to set upload up", () => {
     }
     // Never the kinds a browser offers to save.
     expect(document.querySelector('[autocomplete="new-password"], [autocomplete="current-password"]')).toBeNull();
+  });
+
+  it.each([true, false])("builds each key box from the page's one box for a secret (dots drawn: %s)", async (dots) => {
+    vi.spyOn(CSS, "supports").mockReturnValue(dots);
+    await openForm("not_set_up", "Set up upload");
+    fireEvent.click(screen.getByLabelText("This key runs out after some hours or days"));
+    // The same box drawn alone, from the shared attributes, as the control token's is.
+    const alone = render(<input aria-label="A secret alone" {...secretBoxProps(dots)} />);
+    const shared = alone.getByLabelText("A secret alone") as HTMLInputElement;
+    const said = (part: HTMLInputElement) => Object.fromEntries(part.getAttributeNames().filter((name) => !["id", "class", "aria-label", "aria-describedby", "aria-invalid"].includes(name)).map((name) => [name, part.getAttribute(name)]));
+    for (const label of ["Access key ID", "Secret key", "Session token"]) {
+      expect(said(box(label))).toEqual(said(shared));
+      expect(box(label).className).toBe(dots ? "settings-input upload-key-box" : "settings-input");
+    }
   });
 
   it("tells whether the dots can be drawn from what the browser says it supports", () => {

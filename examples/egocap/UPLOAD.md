@@ -538,7 +538,8 @@ not opened; one that is open when a take starts stays.
 
 A browser offers to save what it takes for a login or a new password, and that offer would put the storage's
 key into the browser's password store, or into an account that syncs it. So the key's boxes are built to look
-like neither (`keyBox` in `UploadEntryForm.tsx`):
+like neither. They are the page's one box for a secret, which the control token is typed into as well
+(`secretBoxProps` in `frontend/src/secretBox.ts`; `keyBox` in `UploadEntryForm.tsx` adds this form's classes):
 
 - They are **text boxes drawn as dots**, not password boxes: `type="text"` with `-webkit-text-security: disc`
   (and the standard `text-security`), set by the style sheet's `.upload-key-box` and again on the box itself.

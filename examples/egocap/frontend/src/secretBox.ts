@@ -14,8 +14,10 @@ import type { ClipboardEvent, CSSProperties, DragEvent } from "react";
 /** The dots of a masked text box, set on the box itself so they do not depend on the style sheet. */
 const DOTS = { WebkitTextSecurity: "disc", textSecurity: "disc" } as CSSProperties;
 
-/** What keeps a browser's and its extensions' typing help away from the box. */
-const NO_HELP = { autoCapitalize: "off", autoCorrect: "off", spellCheck: false, "data-1p-ignore": true, "data-lpignore": "true", "data-bwignore": true, "data-form-type": "other" } as const;
+/** What keeps a browser's and its extensions' typing help away from a box: nothing is completed, corrected,
+ * remembered or filled in by the browser or by a password manager's extension. For a secret's box, and for any
+ * other box of a form that holds one. */
+export const NO_HELP = { autoCapitalize: "off", autoCorrect: "off", spellCheck: false, "data-1p-ignore": true, "data-lpignore": "true", "data-bwignore": true, "data-form-type": "other" } as const;
 
 /** Whether this browser can draw a text box's characters as dots. */
 export function canMaskText(css: { supports: (property: string, value: string) => boolean } | undefined = globalThis.CSS): boolean {
