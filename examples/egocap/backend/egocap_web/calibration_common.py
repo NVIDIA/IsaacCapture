@@ -57,6 +57,11 @@ EPISODE_DIR = re.compile(r"episode_\d+")
 #: previews from: their times or their pixels are not the cameras'.
 DERIVED_SUFFIXES = ("_aligned", "_rectified")
 
+#: Why a name that leads to no finished take is refused, and why one that leads to a take still waiting is:
+#: said in these words by whatever resolves a take, by its name or by its session's record.
+NOT_A_TAKE = "that is not a recorded take"
+TAKE_NOT_FINISHED = "that take was never finished; choose a take that was kept"
+
 #: Room for a few of the recorder's reasons; a longer text is cut, since it is shown in a dialog.
 _MAX_DETAIL_CHARS = 300
 _JPEG_QUALITY = 80

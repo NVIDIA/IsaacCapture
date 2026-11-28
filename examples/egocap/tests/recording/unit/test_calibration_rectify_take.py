@@ -474,6 +474,24 @@ def test_a_camera_whose_calibration_the_gates_refuse_is_left_out_with_the_gates_
     assert "the solve error is 0.90 px" in wrist["reason"] and "ChArUco board" in wrist["reason"]
 
 
+def test_a_session_lens_file_in_a_newer_layout_leaves_its_camera_out_and_the_stations_does_not_stand_in(
+    episode, tmp_path, station
+):
+    # The take's own file states a layout this build does not read: its keys may mean something else there.
+    install(episode.parent, HEAD_INTRINSICS, good_record(schema_version=2))
+    out = tmp_path / "derived" / "episode_3"
+    record = rectify_episode(episode, out, CAMERAS, station_calibration_dir=station, encoder=ENCODER)
+    assert record["cameras"]["head"] == {
+        "rectified": False,
+        "reason": (
+            f"{HEAD_INTRINSICS} is written in layout 2, and this software reads up to layout 1: update the "
+            "software, or calibrate again with this one"
+        ),
+    }
+    # The station holds a file for the role that this build reads, and it is not used in the take's place.
+    assert not (out / "head.mp4").exists() and record["cameras"]["wrist"]["rectified"] is True
+
+
 def test_a_geometry_the_planner_refuses_for_one_lens_leaves_that_camera_out(episode, tmp_path):
     cameras = {**HEAD, "wrist": CameraRectification("wrist_left", OutputGeometry(SIZE, balance=1.0))}
     record = rectify_episode(episode, tmp_path / "derived" / "episode_3", cameras, encoder=ENCODER)

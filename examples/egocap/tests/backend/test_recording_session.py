@@ -34,6 +34,7 @@ from egocap_web.recording_session import (
     OperationKind,
     RecordingSessionCoordinator,
     SessionStatus,
+    TakeHeld,
 )
 from recording_service import (
     Disposition,
@@ -1015,4 +1016,60 @@ async def test_a_start_that_is_refused_at_once_announces_no_take(tmp_path: Path)
     with pytest.raises(CoordinatorBusyError, match="camera not selected"):
         await coordinator.start_episode()
     assert seen == []
+    await coordinator.close()
+
+
+async def test_a_take_is_announced_before_what_is_done_before_it_and_its_start_is_asked_for_until_it_is_answered(
+    tmp_path: Path,
+):
+    coordinator = make_coordinator(tmp_path)
+    coordinator.set_task("t")
+    seen = []
+    release = asyncio.Event()
+
+    async def before_take(operator, devices) -> None:
+        # What is done before a take can last seconds: nothing of the recorder says a take is coming meanwhile.
+        seen.append(("before the take", coordinator.take_asked_for, coordinator.snapshot().active_operation))
+        await release.wait()
+
+    coordinator.on_episode_starting = lambda: seen.append("announced")
+    coordinator.before_take = before_take
+    assert coordinator.take_asked_for is False
+    starting = asyncio.create_task(coordinator.start_episode("alex"))
+    await asyncio.sleep(0)
+    # Announced first, and once: before the first thing the start waits for.
+    assert seen == ["announced", ("before the take", True, None)]
+    assert coordinator.take_asked_for is True
+    release.set()
+    await starting
+    assert seen == ["announced", ("before the take", True, None)]
+    # Answered: the take is being recorded, and that is what says so from here on.
+    assert coordinator.take_asked_for is False
+    assert coordinator.snapshot().service.phase is RecordingPhase.RECORDING
+    await coordinator.close()
+
+
+@pytest.mark.parametrize("held_by", ["readiness", "the operator's gate"])
+async def test_a_take_refused_after_what_is_done_before_it_was_announced_and_is_no_longer_asked_for(
+    tmp_path: Path, held_by: str
+):
+    ready = held_by != "readiness"
+    coordinator = make_coordinator(
+        tmp_path, readiness_check=lambda: (ready, None if ready else "camera not selected")
+    )
+    coordinator.set_task("t")
+    seen = []
+
+    async def before_take(operator, devices) -> None:
+        seen.append("before the take")
+
+    coordinator.on_episode_starting = lambda: seen.append("announced")
+    coordinator.before_take = before_take
+    coordinator.operator_gate = lambda operator, devices: "calibrate the gloves first"
+    said = "camera not selected" if held_by == "readiness" else "calibrate the gloves first"
+    with pytest.raises(TakeHeld, match=said):
+        await coordinator.start_episode("alex")
+    # The announcement stands, and the start is answered: whatever stood aside goes on at its next look.
+    assert seen == ["announced", "before the take"] and coordinator.take_asked_for is False
+    assert coordinator.snapshot().service is None
     await coordinator.close()

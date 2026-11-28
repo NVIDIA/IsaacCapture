@@ -14,19 +14,29 @@ The work runs on a thread of its own and never while a take is being written. De
 a video use every processor core, and the thread shares this process's interpreter with the recorder's frame
 ingestion: a recorder that falls behind fails its take. So a copy is not started during a take, and one that
 is running waits at its next frame while a take is written and goes on when the recorder is idle again. The
-recorder says so itself as a take is about to start (``hold_for_a_take``), before it opens anything; the look
-this job takes at the recorder every quarter second is what holds the copy if that word never came, and what
-lets it go on afterwards. The frames the encoder still has queued are encoded at the lowest priority and on
-half the processor's cores (``ENCODER_THREADS``), so the other half is free for the take.
+recorder says so itself as a take is about to start (``hold_for_a_take``), before the first thing a start
+waits for: what the gloves do before a take, which can last seconds, else the recorder's own opening. That
+goes for every take, a calibration tool's too. The look this job takes at the recorder every quarter second
+is what holds the copy if that word never came, what keeps it held while a start is not answered yet
+(``take_asked``), and what lets it go on afterwards: once the take has ended, or at once when its start was
+refused or held. The frames the encoder still has queued are encoded at the lowest priority and on half the
+processor's cores (``ENCODER_THREADS``), so the other half is free for the take.
+
+What became of a take is asked of the record its session keeps of it, read by the recorder's own reading
+(``recorded_outcome``), never from the take's name alone. A kept take is copied. One the capture checks marked
+bad is looked through and not copied, flagged or set apart in quarantine: a copy holds videos and the record
+of their correction, and nothing in it would say what the checks found. A take that still waits to be
+recovered or discarded, and one that was rejected or discarded, is no take here at all.
 
 A copy lands where the take's name led: in ``<session>_rectified`` under the recording output, a folder of
 the output itself. A take that lies in no session folder, a copy's folder that is a link or a recorded session,
-and a place that does not resolve under the output are refused before anything is written (``copy_place``):
-a link or a take placed there by hand must not send a copy into another recording or out of the output. The
-command line's ``--out`` is not held to this.
+a place in the quarantine folder and a place that does not resolve under the output are refused before
+anything is written (``copy_place``): a link or a take placed there by hand must not send a copy into another
+recording, among the takes set apart or out of the output. The command line's ``--out`` is not held to this.
 
 A copy is not what fills the disk under a take: none starts, and one that is running stops, when the
-recordings disk has less room than the station checklist asks of a take (``setup_checks.MIN_FREE_BYTES``).
+recordings disk has less room than the station checklist asks of a take. The limit and the figures said of it
+are the checklist's own (``setup_checks.short_of_room``).
 
 A copy is told to stop where the library reports its progress, after each frame; the library then removes all
 it made. Every refusal is a ``CalibrationRefusal`` whose sentence is shown to the operator as written.
@@ -51,6 +61,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol, get_args
 
+from egocap.analytics.day_report import FLAGGED, KEPT, PENDING, QUARANTINED, take_disposition
 from egocap.calibration.files import ROLE_INTRINSICS
 from egocap.calibration.rectification_files import lies_in_recorded_session
 from egocap.calibration.rectify import MAX_OUTPUT_SIDE_PX, OutputGeometry, RectificationError, checked_geometry
@@ -67,11 +78,12 @@ from egocap.calibration.rectify_take import (
     rectified_notes,
     rectify_episode,
 )
+from egocap.recording.episode_layout import QUARANTINE_DIR, ManifestError
 from egocap.recording.video_writer_backends import VideoEncoderKind
 
 from . import recordings
-from .calibration_common import CalibrationRefusal, bounded, finite
-from .setup_checks import MIN_FREE_BYTES, free_bytes_under
+from .calibration_common import NOT_A_TAKE, TAKE_NOT_FINISHED, CalibrationRefusal, bounded, finite
+from .setup_checks import free_bytes_under, short_of_room
 
 logger = logging.getLogger("isaaccapture.egocap.rectified_copy")
 
@@ -80,6 +92,8 @@ IDLE, RUNNING, DONE, FAILED, CANCELLED = "idle", "running", "done", "failed", "c
 
 COPY_RUNNING = "a corrected copy is already being written; wait for it, or cancel it"
 NO_COPY_RUNNING = "no corrected copy is being written"
+#: Why no copy is started while the recorder is being asked for a take whose start it has not answered yet.
+TAKE_STARTING = "a take is being started; write the copy once it has ended, or in a moment if it was refused"
 COPY_FAILED = "the corrected copy failed unexpectedly, and nothing was written; see the backend log"
 NO_VIDEO = "the take has no video of this camera"
 PAUSED = (
@@ -98,6 +112,20 @@ COPY_OUTSIDE_OUTPUT = (
     "the corrected copy of this take would land outside the recording output, where none is written from the "
     "page; the rectify command can be told where to write one"
 )
+#: Why a take the capture checks marked bad is looked through and not copied: the copy holds videos and the
+#: record of their correction, and nothing in it would say what the checks found.
+COPY_OF_FLAGGED = (
+    "the capture checks marked this take bad, and a corrected copy of it would not say so; from the page a copy "
+    "is written of kept takes only, and the rectify command can be told where to write one"
+)
+#: Why a take set apart is not copied: its copy would land in the quarantine folder, beside the takes set apart.
+COPY_OF_QUARANTINED = (
+    "this take was set apart in quarantine, where no corrected copy is written; from the page a copy is written "
+    "of kept takes only, and the rectify command can be told where to write one"
+)
+#: Why a take whose session's record of it cannot be used is neither shown nor copied, around the record's fault.
+_OUTCOME_UNKNOWN = "what became of this take cannot be told from its session's record"
+OUTCOME_UNREADABLE = f"{_OUTCOME_UNKNOWN}, which could not be looked up; it is neither shown nor copied"
 #: How the refusal of a copy's folder that is a link, or is itself a recorded session, ends.
 _BY_HAND = "use the rectify command, which can be told where to write"
 RECORDER_UNREADABLE = (
@@ -105,6 +133,8 @@ RECORDER_UNREADABLE = (
     "backend log if it stays so"
 )
 DISK_UNREADABLE = "how much room the recordings disk has could not be read"
+#: How a disk with less room than a take needs is said, before the checklist's own figures for it.
+_DISK_SHORT = "the recordings disk has too little room for a take"
 #: How the sentence of a copy that was stopped for the disk goes on after its reason.
 _STOPPED = "so the copy was stopped and nothing was written"
 
@@ -130,8 +160,6 @@ _STOP_SECONDS = 5.0
 #: How often a running copy asks how much room the recordings disk has, in seconds: a copy writes a few
 #: megabytes a second, and the floor it is held to is gigabytes.
 _DISK_SECONDS = 1.0
-#: The bytes in the unit the checklist states disk space in.
-_GIB = 1024**3
 #: The longest camera name a request may carry: a name is one component of a path.
 _MAX_NAME_CHARS = 255
 
@@ -210,17 +238,50 @@ class _Job:
     task: asyncio.Task[None] | None = None
 
 
+def recorded_outcome(episode: Path, output_root: Path) -> str | None:
+    """What became of the finished take at ``episode`` by the record its session keeps of it, as the day
+    report names it: kept, flagged or quarantined. None for a take no record under ``output_root`` owns, which
+    its name alone then vouches for. Reads files, for a worker thread.
+
+    Refused in a sentence for anything else: a take that waits to be recovered or discarded is not finished
+    (409) whatever its directory is named, one that was rejected or discarded is no take to look at (404),
+    and a record that cannot be used leaves what became of the take unknown (409). The reading is the
+    recorder's own (``egocap.analytics.day_report.take_disposition``); nothing of a record is read here.
+    """
+    try:
+        outcome = take_disposition(Path(output_root).resolve(), episode)
+    except ManifestError as unusable:
+        # The record's fault in the words the recorder's own scan shows, which name no file or directory.
+        detail = f"{_OUTCOME_UNKNOWN} ({bounded(unusable)}); it is neither shown nor copied"
+        raise CalibrationRefusal(409, detail) from None
+    except (OSError, RuntimeError):
+        logger.exception("A take's record could not be looked up")
+        raise CalibrationRefusal(409, OUTCOME_UNREADABLE) from None
+    if outcome in (None, KEPT, FLAGGED, QUARANTINED):
+        return outcome
+    raise CalibrationRefusal(409, TAKE_NOT_FINISHED) if outcome == PENDING else CalibrationRefusal(404, NOT_A_TAKE)
+
+
 def copy_place(episode: Path, output_root: Path) -> Path:
     """Where the page's copy of the take at ``episode`` is written: the library's default place, held to the
-    recording output ``output_root``. Refused (409) for a take that lies directly in the output, for a copy's
-    folder that is a link or is itself a recorded session, and for a place that does not resolve under the
-    output. Looks at the filesystem, for a worker thread.
+    recording output ``output_root``. Refused (409) for a take the capture checks marked bad or set apart, for
+    a take that lies directly in the output, for a copy's folder that is a link or is itself a recorded
+    session, and for a place that does not resolve under the output or lies in the quarantine folder. A take
+    that is not finished by its session's record is refused as ``recorded_outcome`` refuses it. Looks at the
+    filesystem, for a worker thread.
 
     The take's name was confined to the output with links resolved; this confines where its copy goes. Without
     it a link standing as ``<session>_rectified`` sends the copy into another recorded session or out of the
-    output, and a take with no session folder sends it beside the output itself.
+    output, a take with no session folder sends it beside the output itself, and a take set apart sends it
+    among the takes in quarantine.
     """
     base = Path(output_root).resolve()
+    # Asked first: what became of the take decides before where its copy would go is looked at.
+    outcome = recorded_outcome(episode, base)
+    if outcome == FLAGGED:
+        raise CalibrationRefusal(409, COPY_OF_FLAGGED)
+    if outcome == QUARANTINED:
+        raise CalibrationRefusal(409, COPY_OF_QUARANTINED)
     place = default_rectified_dir(episode)
     folder = place.parent
     # The session of such a take is the output itself, and "beside the session" is beside the output.
@@ -234,6 +295,10 @@ def copy_place(episode: Path, output_root: Path) -> Path:
         )
     if base not in folder.resolve().parents:
         raise CalibrationRefusal(409, COPY_OUTSIDE_OUTPUT)
+    # By where it would land too, for a take put there with no record of it. Without regard to case: on a disk
+    # that ignores it, another spelling names the same quarantine folder.
+    if folder.resolve().relative_to(base).parts[0].casefold() == QUARANTINE_DIR:
+        raise CalibrationRefusal(409, COPY_OF_QUARANTINED)
     # A recorded session that happens to carry a copy's folder's name is a recording all the same.
     if lies_in_recorded_session(place):
         raise CalibrationRefusal(
@@ -241,11 +306,6 @@ def copy_place(episode: Path, output_root: Path) -> Path:
             f"{folder.name} is a recorded session, and a corrected copy is never written into one; {_BY_HAND}",
         )
     return place
-
-
-def _room(free: int) -> str:
-    """Free space and the room a take needs, as the station checklist states them."""
-    return f"{free / _GIB:.1f} GB free and a take needs {MIN_FREE_BYTES / _GIB:.0f} GB"
 
 
 def refuse_unless_browsable() -> None:
@@ -364,18 +424,21 @@ class RectifiedCopyService:
         watch_seconds: float = _WATCH_SECONDS,
         free_bytes: Callable[[Path], int] = lambda path: free_bytes_under(path, shutil.disk_usage),
         disk_seconds: float = _DISK_SECONDS,
+        take_asked: Callable[[], bool] = lambda: False,
     ) -> None:
         """``host`` is the calibration service and ``output_root`` the recording output, which every copy is
         held to. ``rectify`` writes the copy and is the library's own unless a test passes one, and
         ``watch_seconds`` is how often a running copy is checked against the recorder. ``free_bytes`` answers
         how much room the disk under a directory has, as the station checklist asks it, and ``disk_seconds``
-        is how often a running copy asks."""
+        is how often a running copy asks. ``take_asked`` says whether the recorder was asked for a take whose
+        start it has not answered yet: until it has, nothing else of the recorder says a take is coming."""
         self._host = host
         self._output_root = Path(output_root)
         self._rectify = rectify
         self._watch_seconds = watch_seconds
         self._free_bytes = free_bytes
         self._disk_seconds = disk_seconds
+        self._take_asked = take_asked
         self._job: _Job | None = None
         # True from a start request's admission until its job exists or it is refused.
         self._starting = False
@@ -395,8 +458,9 @@ class RectifiedCopyService:
     async def start(self, body: Mapping[str, Any]) -> dict[str, Any]:
         """Start writing a corrected copy of a kept take in the background and answer with the job. Refused
         on a station whose recordings may not be browsed, while another copy is being written, while the
-        recorder is writing a take, for a take whose copy has no place under the recording output, and on a
-        disk with less room than a take needs."""
+        recorder is writing a take or has one to start, for a take that is not a kept one by its session's
+        record, for a take whose copy has no place under the recording output, and on a disk with less room
+        than a take needs."""
         # Before the request is even read: on such a station nothing it could say would be carried out.
         refuse_unless_browsable()
         request = parse_copy_request(body)
@@ -437,14 +501,16 @@ class RectifiedCopyService:
             # A disk that cannot say how much room it has is not written a copy on the hope that it has some.
             logger.exception("The room on the recordings disk could not be read for a corrected copy")
             return f"{DISK_UNREADABLE}, so no corrected copy is written; see the backend log"
-        if free < MIN_FREE_BYTES:
-            return f"the recordings disk has {_room(free)}, so no corrected copy is written; free some space first"
+        # The checklist's own limit and its own figures: a copy is held to what holds a take.
+        short = short_of_room(free)
+        if short is not None:
+            return f"{_DISK_SHORT} ({short}), so no corrected copy is written; free some space first"
         return None
 
     def _refuse_during_a_take(self) -> None:
-        """Refuse (409) while the recorder is writing a take: the copy would compete with it for the processor.
-        A recorder that cannot say is refused too (503), in a sentence: unheld, a copy could run through a
-        take."""
+        """Refuse (409) while the recorder is writing a take, or was asked for one whose start it has not
+        answered: the copy would compete with it for the processor. A recorder that cannot say is refused too
+        (503), in a sentence: unheld, a copy could run through a take."""
         try:
             blocked = self._host.take_in_progress()
         except Exception:  # noqa: BLE001 -- whatever keeps the recorder from answering is a refusal, not a 500
@@ -452,15 +518,19 @@ class RectifiedCopyService:
             raise CalibrationRefusal(503, RECORDER_UNREADABLE) from None
         if blocked is not None:
             raise CalibrationRefusal(409, blocked)
+        # A take that was asked for is not being written yet, and may be a moment away from it.
+        if self._take_asked():
+            raise CalibrationRefusal(409, TAKE_STARTING)
 
     def hold_for_a_take(self) -> None:
         """Stop the running copy from handing its encoder another frame, now: a take is about to start.
 
-        Called by the recorder as it starts a take, before it opens anything, on the event loop. The copy waits
-        where it reports its next frame, and what it had queued is encoded at the lowest priority, so the
-        start of the take is not kept waiting. Nothing is held for good here: the look this job takes at the
-        recorder decides from then on, and lets the copy go on once the recorder is idle, as it also does
-        after a start that came to nothing.
+        Called by the recorder on the event loop, before the first thing a start waits for (what the gloves
+        do before a take, else the recorder's own opening). The copy waits where it reports its next frame,
+        and what it had queued is encoded at the lowest priority, so the start of the take is not kept
+        waiting. Nothing is held for good here: the look this job takes at the recorder decides from then on.
+        It keeps the copy held for as long as the take's start is not answered, and lets it go on once the
+        recorder is idle, as it also does after a start that was refused or held.
         """
         job = self._job
         if job is not None and job.state == RUNNING:
@@ -498,7 +568,8 @@ class RectifiedCopyService:
         is read here, on the event loop; the worker thread only waits on what this sets."""
         try:
             while True:
-                held = self._host.take_in_progress() is not None
+                # A take that is asked for can wait a while before the recorder calls it under way.
+                held = self._take_asked() or self._host.take_in_progress() is not None
                 # Read by the worker after each frame: cleared, it waits there until this sets it again.
                 if held:
                     job.may_run.clear()
@@ -521,9 +592,9 @@ class RectifiedCopyService:
             logger.exception("The room on the recordings disk could not be read; the corrected copy is stopped")
             job.error = f"{DISK_UNREADABLE}, {_STOPPED}; see the backend log"
             raise _CopyStopped from None
-        if free < MIN_FREE_BYTES:
-            room = f"the recordings disk is down to {_room(free)}"
-            job.error = f"{room}, {_STOPPED}; free some space and write the copy again"
+        short = short_of_room(free)
+        if short is not None:
+            job.error = f"{_DISK_SHORT} ({short}), {_STOPPED}; free some space and write the copy again"
             raise _CopyStopped
 
     def _copy(self, job: _Job, episode: Path, place: Path, directory: Path) -> dict[str, Any]:

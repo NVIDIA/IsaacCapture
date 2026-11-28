@@ -22,8 +22,10 @@ const ROOT = "/api/calibration/rectification";
 export interface TakeFolder {
   /** The folder's name. */
   name: string;
-  /** Whether the folder is a kept take, which can be opened, and not a folder that holds takes. */
+  /** Whether the folder is a take that can be opened, and not a folder that holds takes or a take that still waits. */
   take: boolean;
+  /** What the recorder made of a take that can be opened: kept, flagged or quarantined. Null or absent when no record of its session says. */
+  outcome?: string | null;
   /** When the folder last changed, in seconds since the epoch. */
   mtime: number;
 }
@@ -334,7 +336,9 @@ function isSize(value: unknown): boolean {
 /** Checks the folders' names and which of them are takes. */
 export function parseTakeListing(value: unknown): TakeListing {
   const record = fieldsOf(value);
-  if (typeof record.path !== "string" || !listOf(record.entries, (entry) => typeof entry.name === "string" && typeof entry.take === "boolean")) throw new SettingsParseError("take listing is malformed");
+  // What became of a take is words or nothing; a backend that does not say leaves the key out.
+  const outcomeSound = (outcome: unknown) => outcome === undefined || outcome === null || typeof outcome === "string";
+  if (typeof record.path !== "string" || !listOf(record.entries, (entry) => typeof entry.name === "string" && typeof entry.take === "boolean" && outcomeSound(entry.outcome))) throw new SettingsParseError("take listing is malformed");
   return value as TakeListing;
 }
 
@@ -414,7 +418,7 @@ function send<T>(path: string, controlToken: string, body: unknown, bound: numbe
   });
 }
 
-/** Read the folders under `path` of the recording output, each marked as a kept take or not. */
+/** Read the folders under `path` of the recording output, each marked as a take that can be opened or not. */
 export function fetchTakes(controlToken: string, path: string, signal?: AbortSignal): Promise<TakeListing> {
   return read(`/takes?path=${encodeURIComponent(path)}`, controlToken, signal, parseTakeListing);
 }

@@ -158,7 +158,8 @@ camera or stream, what was measured against which limit, and what to check. A me
 problem marks the take bad but keeps it, letting downstream consumers decide for themselves whether
 to use it; by a station switch that is on by default it is quarantined, set apart from its session
 under the recording output, and otherwise it stays with its session, flagged. Either way it is not
-time-aligned. A measured camera failure rejects the take and removes its media, since a recording
+time-aligned, and the page writes no corrected (rectified) copy of it, though an operator can look
+through it there. A measured camera failure rejects the take and removes its media, since a recording
 missing its camera content is not useful: a camera whose rate while it ran was under its minimum, or
 that recorded too few frames for the take's length. A storage-integrity failure also rejects the take, but
 keeps its data and reports where it is for inspection. The thresholds are deployment policy, read

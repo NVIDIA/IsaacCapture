@@ -102,7 +102,11 @@ others; a reader finds every key by its name:
   length is refused in the same sentence, as *a layout far newer than any this software knows*, and never
   fails a reader. The refusal shows wherever the file is looked at: the start-of-day calibration item and the file's
   row in the calibration overview say the sentence, the glove tool shows it in its band of warnings before any
-  click and starts from zero, and the time aligner refuses the take (see "Camera lag in aligned takes").
+  click and starts from zero, and the time aligner refuses the take (see "Camera lag in aligned takes"). The
+  rectification tool says it for a station file it would plan with. Of a take's own lens file it says it in place
+  of the corrected views (*the take's own calibration cannot be used: head_camera_intrinsics.json is written in
+  layout 2, ...*), names the file with nothing else known of it, not even the camera it is stamped for, and
+  leaves that camera out of a corrected copy with the sentence; the station's file does not stand in for it.
 - `producer` is what solved the file: the software, its installed version, and the solver (`camera_calibration`
   for a lens or the head camera's position, `wrist_offset_fit` for the wrist offsets).
 - `grade` and `install_rule` are the solve's grade and the rule it is held to, in the words the result page uses
@@ -1783,6 +1787,39 @@ folder, and would otherwise open a take being written, or a folder of copies, as
 that list the output or show a frame admit a request as the recordings browser does: the control token in
 `X-Control-Token`, and nothing a browser marks as sent by another site.
 
+**Which takes these are.** What became of a take is asked of the record its session keeps of it, read the way
+the end-of-day report reads it (`day_report.take_disposition`), and never told from the name of its directory
+alone:
+
+| What the recorder made of the take | Listed as a take | Looked through | Corrected copy |
+| --- | --- | --- | --- |
+| Kept | yes | yes | yes |
+| Kept, but flagged: the capture checks marked it bad | yes | yes | no: *the capture checks marked this take bad, and a corrected copy of it would not say so; from the page a copy is written of kept takes only, and the rectify command can be told where to write one* |
+| Quarantined, under `_quarantine/<session>` | yes | yes | no: *this take was set apart in quarantine, where no corrected copy is written; from the page a copy is written of kept takes only, and the rectify command can be told where to write one* |
+| Waiting to be recovered or discarded, a discard that was started included | no | no: *that take was never finished; choose a take that was kept* (409) | no, in the same sentence |
+| Rejected, its data kept or removed; discarded | no | no | no |
+
+The list names each take by this: *Kept take*, *Flagged take, marked bad by the capture checks*, *Quarantined
+take, marked bad by the capture checks*. A take marked bad is looked through so that an operator can see what the
+checks saw. It is not copied: a copy holds videos and the record of their correction, and nothing in it would say
+that the take was marked bad. The copy of a quarantined take would also land in the quarantine folder, as
+`_quarantine/<session>_rectified`, among the takes set apart; no copy is written anywhere under `_quarantine`,
+whatever is found there. A take that waits
+lies under its pending name, which the recordings browser hides. One that was renamed and whose record does not
+say so yet (the recorder stopped between the two) carries a finished take's name, is listed as a folder that is
+no take, and is opened once it has been recovered on the recording page. A take whose record cannot be used is
+not shown or copied either: *what became of this take cannot be told from its session's record (not a take
+record); it is neither shown nor copied*. A take with no such record at all, as one recorded before the records
+existed or copied in by hand, is told by its directory as before.
+
+The folder of copies, `<session>_rectified`, holds one folder per copied take with the corrected videos and
+`rectification.json`, and nothing else of the session: no recorder's record, no session configuration, no
+calibration file and no glove calibration. So it is no recorded session to anything that reads the recording
+output: the recorder's list of takes waiting for a decision, the end-of-day report and its label corrections
+(*that directory is not a recorded session*), the time aligner and the daily count, which leaves `_rectified`
+folders out by name as it leaves `_aligned` ones out. A label correction of the session changes nothing in its
+copies, which carry no label.
+
 **The recordings browser's switch.** Listing the recording output and showing pictures of takes is browsing
 recordings over the web, so everything in this section is held to the switch the recordings browser is held to:
 `EGOCAP_RECORDINGS_ENABLED`, which is off unless it is set to `1` (or `true`, `yes`) where the backend is
@@ -1811,7 +1848,10 @@ because they must work on a station that leaves the switch off. With the control
   shows it before and after (see "The tool"). It names no take.
 
 None of these lists anything. A name given to the first two that is no kept take is answered *that is not a
-recorded take* (404), so whoever holds the control token can tell which names are kept takes.
+recorded take* (404), so whoever holds the control token can tell which names are kept takes. The recording page
+and the end-of-day report are not held to the switch either: with the control token they name the takes of the
+day and the takes waiting for a decision by where they lie under the recording output, and show no picture and
+serve no file of them.
 
 **The take's screen** takes the place of the camera cards, which keep what they hold; *Back to the cameras*, or
 Escape, returns to them. It opens on the head camera where that is known, else on the take's first camera.
@@ -1917,7 +1957,8 @@ already corrected, so it is not corrected again*. *Encoder* and *Quality* choose
 the `--quality` option). The button is held, with the reason beside it, for what the backend would refuse: no
 camera, a video with no role, two videos given one role, a framing or a quality out of range, an encoder the
 backend's computer cannot run, a copy that is already there (*A corrected copy of this take is already there
-(...), and a copy is never replaced.*), a take whose copy has no place, and a copy being written.
+(...), and a copy is never replaced.*), a take whose copy has no place, a take the capture checks marked bad (see
+"Which takes these are"), and a copy being written.
 
 *Quality* takes a whole number from 1 to 51 written in plain digits. An encoder is offered only where it can run:
 the backend asks its ffmpeg once which encoders it has, and one it lacks is listed as *(not available here)*,
@@ -1940,15 +1981,20 @@ written, in each of these cases, and the take's screen says the same beside the 
   written into one; use the rectify command, which can be told where to write*.
 - The place does not resolve under the recording output: *the corrected copy of this take would land outside the
   recording output, where none is written from the page; the rectify command can be told where to write one*.
+- The place lies in the quarantine folder, for a take found under `_quarantine` whether or not a record says it
+  was set apart: the sentence of a quarantined take above.
 
-The command line's `--out` is not held to this.
+The command line's `--out` is not held to this; left to its default place, the command refuses the quarantine
+folder too.
 
 **Room on the disk.** A copy is never what fills the disk under a take. None starts, and one that is running
 stops and removes what it made, when the recordings disk has less free space than the station checklist asks of
-a take (10 GB, `setup_checks.MIN_FREE_BYTES`): *the recordings disk has 9.2 GB free and a take needs 10 GB, so no
-corrected copy is written; free some space first*, and for a running copy *the recordings disk is down to 9.2 GB
-free and a take needs 10 GB, so the copy was stopped and nothing was written; free some space and write the copy
-again*. The disk is asked before a copy starts and once a second while it is written. A disk that cannot say how
+a take (10 GB, `setup_checks.MIN_FREE_BYTES`). The limit and the figures are the checklist's own
+(`setup_checks.short_of_room`), in the words its *Free disk space* item fails with: *the recordings disk has too
+little room for a take (9.2 GB free; 10 GB needed), so no corrected copy is written; free some space first*, and
+for a running copy *the recordings disk has too little room for a take (9.2 GB free; 10 GB needed), so the copy
+was stopped and nothing was written; free some space and write the copy again*. The disk is asked before a copy
+starts and once a second while it is written. A disk that cannot say how
 much room it has is treated as one that has none (*how much room the recordings disk has could not be read, so no
 corrected copy is written; see the backend log*).
 
@@ -1972,10 +2018,18 @@ stands aside when a take starts: *Paused while a take is being recorded: writing
 the recorder needs. It goes on when the take has ended.* It goes on by itself, and can be cancelled while it
 waits.
 
-The recorder tells the copy itself, as it starts any take and before it opens anything for it, and from then on
-the copy hands its encoder no further frame: the frame in work is finished, and no other is begun. The backend
-also looks at the recorder every quarter of a second. That look is what lets the copy go on once the recorder is
-idle (also after a start that came to nothing), and what holds the copy should the recorder's word not have come.
+The recorder tells the copy itself as a take is asked for, and from then on the copy hands its encoder no further
+frame: the frame in work is finished, and no other is begun. It tells it before the first thing the start of a
+take waits for. At a station that is what the gloves do before a take (looking up the operator's glove
+calibration, and starting capture again when another operator's was loaded), which can last seconds; only after
+it are the station's readiness and the operator's glove calibration asked, and only then does the recorder open
+anything. This holds for every take: the recording page's, and a calibration tool's, which the capture checks
+do not judge and which may record with only some of the devices. A copy is not started in that time either: *a
+take is being started; write the copy once it has ended, or in a moment if it was refused*. The backend also
+looks at the recorder every quarter of a second. That look keeps the copy held for as long as the start of the
+take has not been answered, lets it go on once the recorder is idle (at the next look after a take that was
+refused or held, as for a station that is not ready or an operator with no glove calibration), and holds the
+copy should the recorder's word not have come.
 A recorder whose state cannot be read starts no copy (*whether a take is being recorded could not be read, so no
 corrected copy is started; try again, and see the backend log if it stays so*), and one that can no longer be
 watched stops the copy that is running.
@@ -2380,7 +2434,12 @@ uv run python recording/tools/calibrate_station.py rectify <recordings>/<session
 
 Each `--camera ROLE=NAME` writes the take's video `NAME.mp4` again, corrected into the picture asked for, with the
 intrinsics of `ROLE`. One geometry applies to every camera named. The copy goes to `--out`, by default
-`<session>_rectified/<episode>` beside the session. It holds one video per rectified camera and
+`<session>_rectified/<episode>` beside the session. For a take the recorder set apart, which lies under
+`_quarantine/<session>`, that default would be in the quarantine folder, and the command writes nothing there:
+*not rectified: this take lies in the quarantine folder, where no copy is written beside it; say where to write
+one with --out*. The command reads no record of what became of a take: it corrects the take it is given, a
+flagged one included, and whoever runs it answers for where the copy goes. The copy holds one video per rectified
+camera and
 `rectification.json`: for each rectified camera the record a plan gives (see "What is recorded") with
 `calibration_source`, `source_video` and `frames`, and for each camera left out `"rectified": false` and the
 `reason`. The record's `oversample` says which oversample the copy was made at, and its `encoder` (`name`,
@@ -2695,7 +2754,12 @@ start its children with. What that leaves unknown:
   recorder driven by the mock CaptureServer on one twelve-core development computer, which is not a station and
   does not run a station's operating system. There the lowest priority alone did not shorten a take's start and
   holding the encoder to half the cores did. What either does on a station, whether half the cores is the right
-  share there, and whether a take that starts under a copy loses frames on real cameras, is not measured.
+  share there, and whether a take that starts under a copy loses frames on real cameras, is not measured. That a
+  copy stands aside through what the gloves do before a take was run against the real recorder with a wait
+  standing in for the gloves; with real gloves, whose restart of capture lasts seconds, it has not been seen.
+- **Takes marked bad, and takes that wait, in the take tools.** Kept, flagged, quarantined, interrupted, rejected
+  and half-discarded takes were recorded for the tests by the real recorder from frames built in the test, on one
+  computer. No take of a station was listed, looked through or refused there.
 - **What a take's files claim, and what is not read through a link.** Links, a named pipe, a take that claims
   more frames than a day holds and a video that declares a picture too large were tried in tests, on one
   filesystem, which ignores case. That names are told apart without regard to case was tried there only.

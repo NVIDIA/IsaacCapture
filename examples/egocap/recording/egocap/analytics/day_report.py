@@ -25,11 +25,17 @@ from egocap.recording.dataset_check import report_from_dict
 from egocap.recording.episode_layout import (
     FINALIZATION_QUARANTINE,
     MANIFEST_DIR,
+    MISPLACED_RECORD,
+    NOT_A_RECORD,
+    RECORD_UNREADABLE,
     EpisodeManifest,
+    ManifestError,
     final_dir,
     manifest_path,
     quarantine_destination,
     quarantine_group,
+    read_identity,
+    read_manifest,
     scan_manifests,
 )
 from egocap.studio.session_studio import session_studio
@@ -53,6 +59,8 @@ DISPOSITIONS = (KEPT, FLAGGED, QUARANTINED, REJECTED, DISCARDED, PENDING, RECORD
 Describe = Callable[[EpisodeManifest], Mapping[str, Any]]
 
 _SESSION_STARTED = re.compile(r"^session_(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})_")
+#: A take's id as its episode directory states it: the session's own name, then the episode's.
+_EPISODE_ID = re.compile(r"^([^/\\]+)/episode_(\d+)$")
 
 
 def episode_disposition(manifest: EpisodeManifest, active_episode_id: str | None = None) -> str:
@@ -67,6 +75,51 @@ def episode_disposition(manifest: EpisodeManifest, active_episode_id: str | None
     if manifest.storage_phase in ("QUARANTINED", "REJECTED", "DISCARDED"):
         return manifest.storage_phase.lower()
     return RECORDING if manifest.episode_id == active_episode_id else PENDING
+
+
+def take_disposition(output_root: Path, episode_dir: Path) -> str | None:
+    """What became of the take whose data lies at ``episode_dir``, by the record of the session that recorded
+    it: one of :data:`DISPOSITIONS`. None when no session under ``output_root`` has a record that owns the
+    directory: a take recorded without such records, or a copy of one put somewhere else.
+
+    For a program that is handed an episode directory and must not take a take that waits, or one the
+    recorder set apart, for a kept one. The directory names its take in its own metadata; the record is read
+    in that take's session and must lead back to this very directory, as the take being written or as the
+    finished one. ``ManifestError``, in words fit to show, when a record stands there and cannot be used: what
+    became of the take is then not known.
+    """
+    try:
+        identity = read_identity(Path(episode_dir))
+    except AttributeError:
+        # Metadata that is no object names no take.
+        identity = None
+    named = _EPISODE_ID.match(identity) if isinstance(identity, str) else None
+    # A directory that names no take, or a session by a name that is no folder's, is nobody's.
+    if named is None or named.group(1) in (".", ".."):
+        return None
+    session = Path(output_root) / named.group(1)
+    try:
+        manifest = read_manifest(manifest_path(session, int(named.group(2))))
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except ManifestError:
+        raise
+    except OSError:
+        raise ManifestError(RECORD_UNREADABLE) from None
+    except Exception:  # noqa: BLE001 - damaged JSON, a list for an object, a field nobody declared
+        raise ManifestError(NOT_A_RECORD) from None
+    # A record written for another session vouches for no data here, as in a session's own scan.
+    if manifest.session_id != session.name:
+        raise ManifestError(MISPLACED_RECORD)
+    here = Path(episode_dir).resolve()
+    if here == (session / manifest.pending_path).resolve():
+        return episode_disposition(manifest)
+    try:
+        finished = final_dir(session, manifest).resolve()
+    except (OSError, ValueError):
+        # The record leads nowhere it may: whatever this directory is, it is not that record's take.
+        return None
+    return episode_disposition(manifest) if finished == here else None
 
 
 def _final_attributes(session_path: Path, manifest: EpisodeManifest) -> dict[str, Any]:

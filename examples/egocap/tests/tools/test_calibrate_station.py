@@ -1769,6 +1769,25 @@ def _rectified_line(entry, whose, size="640x480"):
     )
 
 
+def test_rectify_writes_no_copy_into_the_quarantine_folder_unless_it_is_told_where(tmp_path, calibrated):
+    # A take the recorder set apart: "beside its session" would be among the takes in quarantine.
+    quarantine = tmp_path / "recordings" / "_quarantine"
+    take = _recorded_session(quarantine / "session") / "episode"
+    synthetic.write_episode(take, frames=FRAMES)
+    before = synthetic.tree_snapshot(tmp_path / "recordings")
+    code, out, err = _rectify(take, calibrated)
+    assert (code, out) == (1, "")
+    assert err.strip() == (
+        "not rectified: this take lies in the quarantine folder, where no copy is written beside it; say where "
+        "to write one with --out"
+    )
+    assert synthetic.tree_snapshot(tmp_path / "recordings") == before
+    # Told where, it writes there, and nothing in the quarantine folder.
+    code, _out, _err = _rectify(take, calibrated, "--out", tmp_path / "copies" / "episode")
+    assert code == 0 and _files(tmp_path / "copies" / "episode") == [f"{CAMERA}.mp4", RECORD_NAME]
+    assert synthetic.tree_snapshot(tmp_path / "recordings") == before
+
+
 #: What is said of a camera rectified with the station's calibration because the take's session held none.
 STATION_USED = (
     f"  the take's session holds no {HEAD_INTRINSICS}, so the station's was used as it is now, which may not be "

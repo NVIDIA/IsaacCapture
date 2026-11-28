@@ -40,6 +40,8 @@ TRACKING, CAMERAS, SYSTEM = "tracking", "cameras", "system"
 
 #: Free space, under the recording output, below which a take is refused: a take that fills the disk is lost.
 MIN_FREE_BYTES = 10 * 1024**3
+#: The bytes in the unit disk space is stated in.
+_GIB = 1024**3
 
 #: Operator-facing role names, shared by the items below.
 ROLE_NAMES = {"ego": "Ego (head)", "wrist_left": "Left wrist", "wrist_right": "Right wrist"}
@@ -365,6 +367,23 @@ def _glove_item(gloves: GloveFact, required: bool) -> CheckItem:
     return CheckItem(GLOVE_ITEM, SYSTEM, "Glove calibration", FAIL if required else WARN, gloves.problem)
 
 
+def _free_words(free: int) -> str:
+    """Free disk space as it is stated wherever it is: in gigabytes, to one decimal."""
+    return f"{free / _GIB:.1f} GB free"
+
+
+def short_of_room(free: int, min_free_bytes: int = MIN_FREE_BYTES) -> str | None:
+    """How a disk with ``free`` bytes falls short of the room a take needs, as the checklist states it:
+    ``3.0 GB free; 10 GB needed``. None when it has that room.
+
+    The one comparison with the limit and the one wording of the shortfall. The checklist's item asks here, and
+    so does whatever else must not write where a take could then not be recorded, such as a corrected copy.
+    """
+    if free >= min_free_bytes:
+        return None
+    return f"{_free_words(free)}; {min_free_bytes / _GIB:.0f} GB needed"
+
+
 def _disk_item(output_root: Path, free_bytes: Callable[[Path], int], min_free_bytes: int) -> CheckItem:
     """Whether the recording output has room for takes."""
     try:
@@ -373,13 +392,10 @@ def _disk_item(output_root: Path, free_bytes: Callable[[Path], int], min_free_by
         return CheckItem(
             "disk", SYSTEM, "Free disk space", FAIL, f"cannot read the recording output: {exc.strerror}"
         )
-    gib = 1024**3
-    detail = f"{free / gib:.1f} GB free"
-    if free < min_free_bytes:
-        return CheckItem(
-            "disk", SYSTEM, "Free disk space", FAIL, f"{detail}; {min_free_bytes / gib:.0f} GB needed"
-        )
-    return CheckItem("disk", SYSTEM, "Free disk space", PASS, detail)
+    short = short_of_room(free, min_free_bytes)
+    if short is not None:
+        return CheckItem("disk", SYSTEM, "Free disk space", FAIL, short)
+    return CheckItem("disk", SYSTEM, "Free disk space", PASS, _free_words(free))
 
 
 def checklist(

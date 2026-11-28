@@ -332,9 +332,15 @@ class RecordingSessionCoordinator:
         # automatic mid-recording interruption path through one mechanism,
         # since both already run through _run_operation/these same impl
         # methods. None (the default) means no one is listening yet.
-        #: Called as a take is about to start, once the start is admitted and before anything is opened for it,
-        #: so that work which would compete with the take for the processor can stand aside first.
+        #: Called as a take is about to start, so that work which would compete with the take for the
+        #: processor can stand aside first: before ``before_take``, the one thing a start waits for that can
+        #: take a while, and otherwise before the recorder opens anything. For every take, a calibration
+        #: tool's too. A take that is refused or held after ``before_take`` was announced all the same;
+        #: ``take_asked_for`` says when its start has been answered. A start refused before anything was
+        #: waited for is not announced.
         self.on_episode_starting: Callable[[], None] | None = None
+        # The starts that were asked for and have not been answered yet.
+        self._takes_asked = 0
         self.on_episode_started: Callable[[], None] | None = None
         self.on_episode_result: Callable[[EpisodeResult], None] | None = None
         #: Called with each episode finalized as kept, including one recovered after an interruption.
@@ -528,8 +534,34 @@ class RecordingSessionCoordinator:
         a calibration tool's take that does not use them all; None, as for
         every take from the page, means all of them. It is handed to
         ``before_take`` and ``operator_gate`` and changes nothing else."""
+        self._takes_asked += 1
+        try:
+            return await self._admitted_start(operator, exempt_from_capture_checks, devices)
+        finally:
+            # Answered: the take is being recorded, or was refused or held.
+            self._takes_asked -= 1
+
+    @property
+    def take_asked_for(self) -> bool:
+        """Whether a take was asked for and its start has not been answered yet: it is being checked, waits
+        for what ``before_take`` does, or is about to be registered as the operation under way. Until then
+        nothing else here says a take is coming."""
+        return self._takes_asked > 0
+
+    async def _admitted_start(
+        self, operator: str, exempt_from_capture_checks: bool, devices: Collection[str] | None
+    ) -> EpisodeInfo:
+        """The whole of ``start_episode``: what is done before the take, its checks in their order, and the
+        start itself as one retained operation. The take is announced (``on_episode_starting``) before the
+        first thing here that can take time."""
+        announce = self.on_episode_starting
         # First, so that every check below is made of the station as it stands for this operator.
         if self.before_take is not None:
+            # Announced before it: what is done before a take can last seconds, and nothing else says a take
+            # is coming until the start is under way.
+            if announce is not None:
+                announce()
+                announce = None
             await self.before_take(operator, devices)
         if self._closing:
             raise CoordinatorBusyError("recording session is closing")
@@ -545,10 +577,10 @@ class RecordingSessionCoordinator:
         frozen_context = replace(
             self._context, operator=operator, exempt_from_capture_checks=exempt_from_capture_checks
         )
-        # Announced here, in the same turn of the event loop that registers the start below: whoever stands
-        # aside for a take does so before the take's first await, and finds a start under way when it next looks.
-        if self.on_episode_starting is not None:
-            self.on_episode_starting()
+        # Nothing above was waited for: announced now, before the recorder opens anything. A start refused
+        # above was refused at once, and no take was coming.
+        if announce is not None:
+            announce()
         return await self._run_operation(OperationKind.STARTING, partial(self._start_episode_impl, frozen_context))
 
     async def _start_episode_impl(self, frozen_context: TaskContext) -> EpisodeInfo:

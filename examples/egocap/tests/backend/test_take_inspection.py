@@ -250,7 +250,7 @@ async def test_the_listing_shows_the_folders_of_the_recording_output_and_marks_t
         ("episode_2", False),
     ]
     assert all(isinstance(entry["mtime"], float) for entry in inside["entries"])
-    assert sorted(inside["entries"][0]) == ["mtime", "name", "take"]
+    assert sorted(inside["entries"][0]) == ["mtime", "name", "outcome", "take"]
 
 
 async def test_the_listing_is_the_recordings_browsers_own(tool, output, monkeypatch):
@@ -263,7 +263,9 @@ async def test_the_listing_is_the_recordings_browsers_own(tool, output, monkeypa
     monkeypatch.setattr(take_inspection.recordings, "directory_listing", listing)
     listed = await tool.takes("session_a")
     assert asked == [(output.resolve(), "session_a")]
-    assert listed == {"path": "session_a", "entries": [{"name": "episode_0", "take": True, "mtime": 1.0}]}
+    # A take no record of a session owns is told by its directory, and nothing says what became of it.
+    entry = {"name": "episode_0", "take": True, "outcome": None, "mtime": 1.0}
+    assert listed == {"path": "session_a", "entries": [entry]}
 
 
 async def test_a_recording_output_that_does_not_exist_yet_lists_nothing(host, tmp_path):
@@ -1217,3 +1219,40 @@ async def test_a_take_whose_copy_has_no_place_is_described_with_the_sentence_a_c
     assert linked["problem"].startswith("session_a_rectified is a link, and a corrected copy is written only into")
     # Nothing was made by asking.
     assert list(tmp_path.glob("episode_*")) == [] and not (output.parent / "recordings_rectified").exists()
+
+
+# --- a calibration file written in a layout newer than this build reads ----------------------------------------
+
+NEWER_LAYOUT = (
+    f"{HEAD_INTRINSICS} is written in layout 2, and this software reads up to layout 1: update the software, "
+    "or calibrate again with this one"
+)
+
+
+async def test_a_session_lens_file_in_a_newer_layout_is_named_and_none_of_its_keys_is_taken_for_what_it_says(
+    tool, host, output
+):
+    # A newer layout may mean something else by the keys this build knows: the file is there, and that is all.
+    freeze(output / "session_a", HEAD_INTRINSICS, good_record(camera=WRIST, schema_version=2))
+    host.roles = {"ego": HEAD, "wrist_left": None, "wrist_right": None}
+    described = await tool.describe(TAKE)
+    assert described["lenses"]["ego"] == {
+        "file": HEAD_INTRINSICS,
+        "model": None,
+        "rms_px": None,
+        "calibrated_at": None,
+        "camera": None,
+    }
+    # The camera it is stamped for is not read either: the wrist camera is not told to fill the head's role.
+    roles = {row["camera"]: (row["role"], row["role_told_by"]) for row in described["cameras"]}
+    assert roles == {HEAD: ("ego", "station"), WRIST: (None, None)}
+
+
+async def test_a_frame_is_not_corrected_with_a_lens_file_in_a_newer_layout_and_the_sentence_says_why(tool, output):
+    freeze(output / "session_a", HEAD_INTRINSICS, good_record(camera=HEAD, schema_version=2))
+    reply = await tool.frame(ASK)
+    why = f"the take's own calibration cannot be used: {NEWER_LAYOUT}"
+    assert reply["views"]["corrected"] == {"unavailable": why} == reply["views"]["stored"]
+    assert reply["headline"] == f"Shown as recorded only: {why}."
+    # The picture as recorded needs no lens, and is shown.
+    assert number_of(picture_of(reply["views"]["recorded"])) == 0

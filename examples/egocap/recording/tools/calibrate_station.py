@@ -124,6 +124,7 @@ from egocap.calibration.rectify_take import (
 )
 from egocap.calibration.take import CalibrationTake
 from egocap.core.data_root import calibration_dir
+from egocap.recording.episode_layout import QUARANTINE_DIR
 from egocap.recording.video_writer_backends import VideoEncoderKind
 
 logger = logging.getLogger("isaaccapture.egocap.calibrate_station")
@@ -872,6 +873,16 @@ def _rectify(args: argparse.Namespace) -> int:
         return 1
     directory = args.calibration_dir or calibration_dir()
     out = args.out or default_rectified_dir(args.episode)
+    # A take the recorder set apart lies in the quarantine folder, and "beside its session" is in there too,
+    # among the takes set apart. A place that is named is the caller's to choose. Without regard to case: on a
+    # disk that ignores it, another spelling names the same folder.
+    if args.out is None and out.parent.parent.name.casefold() == QUARANTINE_DIR:
+        print(
+            "not rectified: this take lies in the quarantine folder, where no copy is written beside it; "
+            "say where to write one with --out",
+            file=sys.stderr,
+        )
+        return 1
     role_of = dict(zip(names, roles))
     # Left unsaid, each camera gets the oversample its own reduction needs; a number given is used as it is,
     # which is how a station whose plan states it records.

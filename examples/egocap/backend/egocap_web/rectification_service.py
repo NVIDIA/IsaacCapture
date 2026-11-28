@@ -949,16 +949,24 @@ class RectificationService:
     work and planning, on the planning worker.
     """
 
-    def __init__(self, *, host: RectificationHost, streams: StreamsState, output_root: Path) -> None:
+    def __init__(
+        self,
+        *,
+        host: RectificationHost,
+        streams: StreamsState,
+        output_root: Path,
+        take_asked: Callable[[], bool] = lambda: False,
+    ) -> None:
         """``host`` is the calibration service, ``streams`` what the launcher applied in this run, and
-        ``output_root`` the recording output, where a take to preview on is looked for."""
+        ``output_root`` the recording output, where a take to preview on is looked for. ``take_asked`` says
+        whether the recorder was asked for a take whose start it has not answered yet, for the copy job."""
         self._host = host
         self._streams = streams
         self._output_root = Path(output_root)
         #: Looking through a kept take one frame at a time; its decoding and planning run on the planning worker.
         self.takes = TakeInspection(host=host, output_root=self._output_root, run=planned)
         #: The corrected copy of a kept take, written in the background.
-        self.copies = RectifiedCopyService(host=host, output_root=self._output_root)
+        self.copies = RectifiedCopyService(host=host, output_root=self._output_root, take_asked=take_asked)
 
     async def aclose(self) -> None:
         """Stop what the tool runs in the background, when the application stops: a copy being written is

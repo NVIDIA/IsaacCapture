@@ -465,3 +465,13 @@ def test_an_ordinary_folder_still_counts_by_its_list_of_discarded_takes(tmp_path
     )
     counted = count_trajectories(tmp_path, "2026-01-01")["Kitchen/2026-01-01-10-00-00"]
     assert (counted["valid"], counted["excluded"]) == (1, 1)
+
+
+def test_a_folder_of_corrected_copies_beside_a_session_is_not_counted_as_collected_data(tmp_path):
+    episodes = {0: {"episode_duration": 5.0, "recorded_at": "2026-01-01; 10-00-00"}}
+    _build_session(tmp_path, "Kitchen", "2026-01-01-10-00-00", "station_01", episodes=episodes)
+    # A copy's folder holds videos and the record of their correction. Even one given a session's own metadata
+    # by hand is the same takes a second time, and counts for nothing.
+    _build_session(tmp_path, "Kitchen", "2026-01-01-10-00-00_rectified", "station_01", episodes=episodes)
+    assert list(count_trajectories(tmp_path, "2026-01-01")) == ["Kitchen/2026-01-01-10-00-00"]
+    assert compute_station_data_breakdown(tmp_path, "station_01", "2026-01-01")["total_seconds"] == 5.0

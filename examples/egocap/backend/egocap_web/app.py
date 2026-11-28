@@ -955,9 +955,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     # The rectification tool saves what the launcher applies at the next start, and shows what this run applies.
     app.state.rectification = RectificationService(
-        host=calibration, streams=streams, output_root=recording_output_root
+        host=calibration,
+        streams=streams,
+        output_root=recording_output_root,
+        # A take can wait on the gloves before the recorder calls it under way; a copy stays held meanwhile.
+        take_asked=lambda: coordinator.take_asked_for,
     )
-    # A corrected copy being written stands aside as any take is about to start, before the recorder opens it.
+    # A corrected copy being written stands aside for any take before the first thing its start waits for:
+    # the gloves' look-up and their restart of capture, and then the recorder's own opening.
     coordinator.on_episode_starting = app.state.rectification.copies.hold_for_a_take
     # A calibration take records under a task text of its own; the recording page has the operator's put back
     # before it publishes the task or starts a take.
@@ -1034,8 +1039,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             logger.exception("The live calibration check could not be closed")
         # A camera solve runs in a worker thread, which would hold the process until it had finished.
         await calibration.aclose()
-        # So would a corrected copy of a take, which also removes what it had made so far.
-        await app.state.rectification.aclose()
+        # So would a corrected copy of a take, which also removes what it had made so far. Whatever its stop
+        # does, the gloves and the recorder are still closed after it: a take being written must be finished.
+        try:
+            await app.state.rectification.aclose()
+        except Exception:  # noqa: BLE001 -- the take tools' stop must not cut the shutdown short
+            logger.exception("The take tools could not be closed")
         # A guided glove calibration is cancelled on CaptureServer; capture is not asked for again.
         await gloves.aclose()
         try:

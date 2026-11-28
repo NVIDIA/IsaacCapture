@@ -16,7 +16,12 @@ recorded and stored; the picture the lens delivered was never written, so neithe
 is made up from what is left.
 
 A take is chosen from the recordings browser's own listing (``recordings.directory_listing``), with the folders
-that hold copies made from a recording left out. One request decodes one frame and answers with the views asked
+that hold copies made from a recording left out. What may be looked through is a finished take: kept, or
+marked bad by the capture checks, flagged in its session or set apart in quarantine, which an operator looks
+at to see what the checks saw. A take that still waits to be recovered or discarded, and one that was rejected
+or discarded, is not listed as a take and not opened, whatever its directory is named: what became of a take
+is asked of the record its session keeps of it, by the recorder's own reading
+(``rectified_copy.recorded_outcome``). One request decodes one frame and answers with the views asked
 for, each no larger than a cap. Stepping through a video would otherwise start a decoder and seek for every
 step, so the video being looked at stays open, with the frames decoded last, until another is opened or
 nothing has asked for a while. All of it runs on the planning worker, one piece at a time.
@@ -94,6 +99,7 @@ from .rectified_copy import (
     camera_name,
     copy_geometry,
     copy_place,
+    recorded_outcome,
     refuse_unless_browsable,
 )
 
@@ -249,26 +255,35 @@ def parse_frame_request(body: Mapping[str, Any]) -> FrameRequest:
 # --- the listing a take is chosen from --------------------------------------------------------------------------
 
 
-def _is_take(directory: Path) -> bool:
-    """Whether a directory is a finalized take: named as an episode and holding what the recorder writes last."""
-    return EPISODE_DIR.fullmatch(directory.name) is not None and os.path.isfile(directory / "zarr.json")
+def _as_take(directory: Path, output_root: Path) -> tuple[bool, str | None]:
+    """Whether a directory is a take to look through, and what became of it by the record its session keeps
+    (``recorded_outcome``: kept, flagged or quarantined; None when no record says). A take is named as an
+    episode, holds what the recorder writes last, and is finished by that record. Reads files."""
+    if EPISODE_DIR.fullmatch(directory.name) is None or not os.path.isfile(directory / "zarr.json"):
+        return False, None
+    try:
+        return True, recorded_outcome(directory, output_root)
+    except CalibrationRefusal:
+        # Still waiting by its record, or a record nobody can use: opening it would be refused the same way.
+        return False, None
 
 
 def take_listing(output_root: Path, path: str) -> dict[str, Any]:
     """The folders under ``path`` of the recording output, as the recordings browser lists them, each marked
-    as a kept take or not; a 404 for a path that leads to no folder there. Files are left out: a take is a
-    folder. So are the folders of copies made from a recording, which are not takes to look through. File
-    work, for a worker thread."""
+    as a take to look through or not, with what became of a take that is one (``outcome``); a 404 for a path
+    that leads to no folder there. Files are left out: a take is a folder. So are the folders of copies made
+    from a recording, which are not takes to look through. File work, for a worker thread."""
     base = Path(output_root).resolve()
     listing = recordings.directory_listing(base, path)
     if listing is None:
         raise CalibrationRefusal(404, NOT_A_FOLDER)
-    folders = [
-        {"name": entry["name"], "take": _is_take(base / path / entry["name"]), "mtime": entry["mtime"]}
-        for entry in listing["entries"]
+    folders = []
+    for entry in listing["entries"]:
         # Without regard to case: on a disk that ignores it, another spelling names the same folder of copies.
-        if entry["is_dir"] and not entry["name"].casefold().endswith(DERIVED_SUFFIXES)
-    ]
+        if not entry["is_dir"] or entry["name"].casefold().endswith(DERIVED_SUFFIXES):
+            continue
+        take, outcome = _as_take(base / path / entry["name"], base)
+        folders.append({"name": entry["name"], "take": take, "outcome": outcome, "mtime": entry["mtime"]})
     return {"path": listing["path"], "entries": folders}
 
 
@@ -385,9 +400,12 @@ def _session_lenses(episode: Path) -> dict[str, dict[str, Any] | None]:
             lenses[role] = None
             continue
         try:
-            lenses[role] = _calibration_facts(held.name, files.read_json_object(held))
+            record = files.read_json_object(held)
+            # A layout newer than this build reads: its keys may mean something else there, so none is taken.
+            files.refuse_newer_layout(record, held.name)
         except CalibrationFileError:
-            lenses[role] = _calibration_facts(held.name, {})
+            record = {}
+        lenses[role] = _calibration_facts(held.name, record)
     return lenses
 
 
@@ -874,7 +892,7 @@ class TakeInspection:
 
     def _describe(self, take: str, assigned: Mapping[str, str | None]) -> dict[str, Any]:
         """The description of a take; file work, for the worker."""
-        episode = self._host.resolve_take(take, _TOOL)
+        episode = self._finished(take)
         try:
             reader = CalibrationTake(episode)
             cameras = reader.cameras()
@@ -916,6 +934,14 @@ class TakeInspection:
             }
         )
 
+    def _finished(self, take: str) -> Path:
+        """The episode directory a take's name leads to, refused unless the take is finished by the record its
+        session keeps of it: a directory can carry a finished take's name while its take still waits. Looks at
+        the filesystem, for the worker."""
+        episode = self._host.resolve_take(take, _TOOL)
+        recorded_outcome(episode, self._output_root)
+        return episode
+
     def _copy_of(self, episode: Path) -> dict[str, Any]:
         """Where a corrected copy of a take would be written from the page, as takes are named, and whether
         one is there already; or, with no name, why none can be written there, in the sentence a copy's
@@ -940,7 +966,7 @@ class TakeInspection:
 
     def _frame(self, request: FrameRequest) -> dict[str, Any]:
         """One frame's reply; decoding and planning, for the worker."""
-        episode = self._host.resolve_take(request.take, _TOOL)
+        episode = self._finished(request.take)
         video = self._video
         # Another take, or another camera of it: the video that was open is let go of first.
         if video is None or (video.episode, video.camera) != (episode, request.camera):

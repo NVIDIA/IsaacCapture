@@ -20,7 +20,7 @@ import cv2
 import pytest
 
 from egocap.calibration import rectify_take
-from egocap.calibration.files import HEAD_INTRINSICS, LEFT_WRIST_INTRINSICS
+from egocap.calibration.files import HEAD_INTRINSICS, LEFT_WRIST_INTRINSICS, WRIST_OFFSETS
 from egocap.calibration.rectify import OutputGeometry, plan_rectification
 from egocap.calibration.rectify_take import (
     DEFAULT_ENCODER,
@@ -29,8 +29,10 @@ from egocap.calibration.rectify_take import (
     RectifyTakeError,
     rectify_episode,
 )
-from egocap_web import rectified_copy
+from egocap.recording.episode_layout import CALIBRATION_RECORD, MANIFEST_DIR
+from egocap_web import rectified_copy, setup_checks
 from egocap_web.calibration_common import CalibrationRefusal
+from egocap_web.glove_pairs import ARCHIVE_NAMES
 from egocap_web.recordings import BROWSING_OFF
 from egocap_web.rectified_copy import (
     CANCELLED,
@@ -183,6 +185,43 @@ async def test_a_copy_is_written_beside_the_session_in_the_background_and_only_r
     video.release()
     # The recorded session is exactly as it was.
     assert snapshot(output / "session_a") == before
+    await tool.aclose()
+
+
+async def test_a_copy_holds_the_videos_it_corrected_and_what_was_done_to_them_and_nothing_else_of_the_session(
+    host, output
+):
+    session = output / "session_a"
+    # What a session of a station with gloves keeps beside its takes: the operator's glove pair, the record
+    # of the calibration files it froze, the wrist offsets, and the recorder's own records.
+    for name in (*ARCHIVE_NAMES.values(), CALIBRATION_RECORD, WRIST_OFFSETS, "zarr.json"):
+        (session / name).write_text("{}")
+    (session / MANIFEST_DIR).mkdir()
+    (session / MANIFEST_DIR / "episode_0.json").write_text("{}")
+    tool = service(host)
+    await tool.start({**BODY, "cameras": {HEAD: "ego", WRIST: "wrist_left"}})
+    job = await finished(tool)
+    assert job["state"] == DONE
+    copies = output / "session_a_rectified"
+    # The wrist camera has no lens file and is left as recorded: its video is not carried over either.
+    assert sorted(path.relative_to(copies).as_posix() for path in copies.rglob("*")) == [
+        "episode_0",
+        f"episode_0/{HEAD}.mp4",
+        f"episode_0/{RECORD_NAME}",
+    ]
+    # The record says what the folder is: each camera asked for, and what was or was not done to its video.
+    record = json.loads((copies / "episode_0" / RECORD_NAME).read_text())
+    assert sorted(record["cameras"]) == [HEAD, WRIST]
+    assert (
+        record["cameras"][HEAD]["rectified"] is True and record["cameras"][HEAD]["calibration_source"] == "session"
+    )
+    assert record["cameras"][WRIST] == {
+        "rectified": False,
+        "reason": f"neither the take's session nor the station holds {LEFT_WRIST_INTRINSICS}",
+    }
+    # Nothing in it names a place on this computer, the glove pair or its operator.
+    written = (copies / "episode_0" / RECORD_NAME).read_text()
+    assert str(output) not in written and ".mcal" not in written
     await tool.aclose()
 
 
@@ -635,6 +674,26 @@ async def test_a_take_none_of_whose_cameras_can_be_corrected_fails_with_each_cam
     await tool.aclose()
 
 
+async def test_a_session_lens_file_in_a_newer_layout_is_refused_in_a_sentence_and_the_stations_does_not_stand_in(
+    host, output, tmp_path
+):
+    # The take's own file is there, in a layout this build does not read; the station holds one it does read.
+    freeze(output / "session_a", HEAD_INTRINSICS, good_record(camera=HEAD, schema_version=2))
+    freeze(host.directory, HEAD_INTRINSICS, good_record(camera=HEAD))
+    tool = service(host)
+    before = holdings(tmp_path)
+    await tool.start(BODY)
+    job = await finished(tool)
+    assert job["state"] == FAILED
+    assert job["error"] == (
+        f"no camera video could be rectified ({HEAD}: {HEAD_INTRINSICS} is written in layout 2, and this "
+        f"software reads up to layout 1: update the software, or calibrate again with this one; {WRIST}: no "
+        "camera role was given for this video)"
+    )
+    assert holdings(tmp_path) == before
+    await tool.aclose()
+
+
 async def test_a_copy_that_dies_of_anything_else_says_so_without_its_cause(host, caplog):
     def dies(episode, out, cameras, **options):
         raise RuntimeError(f"cannot write {out}")
@@ -899,11 +958,15 @@ async def test_no_copy_is_started_on_a_disk_with_less_room_than_a_take_needs(hos
     before = holdings(tmp_path)
     refusal = await refused(tool.start(BODY), 409)
     assert refusal.detail == (
-        "the recordings disk has 10.0 GB free and a take needs 10 GB, so no corrected copy is written; free some "
-        "space first"
+        "the recordings disk has too little room for a take (10.0 GB free; 10 GB needed), so no corrected copy "
+        "is written; free some space first"
     )
-    # The disk that is asked about is the one the recordings are on, and the floor is the station checklist's.
-    assert asked == [host.output_root] and rectified_copy.MIN_FREE_BYTES == 10 * 1024**3
+    # The disk that is asked about is the one the recordings are on. The floor is the station checklist's, and
+    # so are the figures: the words its own item fails with for the same disk.
+    assert asked == [host.output_root] and setup_checks.MIN_FREE_BYTES == 10 * 1024**3
+    assert rectified_copy.short_of_room is setup_checks.short_of_room
+    item = setup_checks._disk_item(host.output_root, free, setup_checks.MIN_FREE_BYTES)
+    assert (item.status, item.detail) == (setup_checks.FAIL, "10.0 GB free; 10 GB needed")
     assert tool.status() == {"state": IDLE} and holdings(tmp_path) == before
     # With exactly the room a take needs, a copy starts.
     roomy = service(host, free_bytes=lambda path: 10 * 1024**3)
@@ -928,8 +991,8 @@ async def test_a_copy_stops_and_leaves_nothing_when_the_disk_falls_under_the_roo
         job["error"]
         == job["message"]
         == (
-            "the recordings disk is down to 3.0 GB free and a take needs 10 GB, so the copy was stopped and "
-            "nothing was written; free some space and write the copy again"
+            "the recordings disk has too little room for a take (3.0 GB free; 10 GB needed), so the copy was "
+            "stopped and nothing was written; free some space and write the copy again"
         )
     )
     assert holdings(tmp_path) == before

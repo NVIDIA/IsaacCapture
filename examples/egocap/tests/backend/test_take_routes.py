@@ -24,7 +24,13 @@ from egocap.calibration.files import HEAD_INTRINSICS
 from egocap_web import rectification_routes
 from egocap_web.recordings import BROWSING_OFF
 from egocap_web.rectification_service import RectificationService
-from egocap_web.rectified_copy import COPY_RUNNING, NO_COPY_RUNNING, RectifiedCopyService, copy_options
+from egocap_web.rectified_copy import (
+    COPY_RUNNING,
+    NO_COPY_RUNNING,
+    TAKE_STARTING,
+    RectifiedCopyService,
+    copy_options,
+)
 from egocap_web.streams_state import StreamsState
 from egocap_web.take_inspection import TakeInspection
 from tests.backend.kept_takes import HEAD, TakeHostDouble, freeze, number_of, snapshot, write_kept_take
@@ -315,3 +321,50 @@ def test_the_real_application_has_the_recorder_hold_a_copy_as_a_take_is_about_to
         assert coordinator.on_episode_starting == copies.hold_for_a_take
         # And the job is held to the recording output the application records into.
         assert copies._output_root == tmp_path / "recordings"
+
+
+def test_the_real_application_refuses_a_copy_while_the_recorder_has_a_take_to_answer_and_closes_past_the_tools(
+    monkeypatch, unused_tcp_port, tmp_path, caplog
+):
+    from egocap_web import app as app_module
+
+    monkeypatch.setenv("EGOCAP_CAPTURE_SERVER_URL", f"ws://127.0.0.1:{unused_tcp_port}")
+    monkeypatch.setenv("EGOCAP_CALIBRATION_DIR", str(tmp_path / "calibration"))
+    monkeypatch.delenv("EGOCAP_OPERATOR_SETTINGS_FILE", raising=False)
+    monkeypatch.delenv("EGOCAP_STATION_CONFIG", raising=False)
+    monkeypatch.setattr(app_module, "_recording_output_root", lambda data_dir: tmp_path / "recordings")
+    after: list[str] = []
+    with TestClient(app_module.app) as client:
+        state = client.app.state
+        coordinator = state.recording_context.coordinator
+        auth = {"X-Control-Token": state.recording_context.control_token}
+        assert coordinator.take_asked_for is False
+        # A take was asked for and its start is not answered: the gloves are being looked up, say. The copy
+        # job reads that from the recorder itself, and starts nothing meanwhile.
+        coordinator._takes_asked += 1
+        waiting = client.post(f"{ROOT}/copy", json=COPY, headers=auth)
+        assert (waiting.status_code, waiting.json()) == (409, {"detail": TAKE_STARTING})
+        coordinator._takes_asked -= 1
+        # Answered, the next request gets as far as its take, which this output does not hold.
+        answered = client.post(f"{ROOT}/copy", json=COPY, headers=auth)
+        assert (answered.status_code, answered.json()) == (404, {"detail": "that is not a recorded take"})
+
+        async def broken() -> None:
+            raise KeyError("take tools that cannot be closed")
+
+        closing_gloves, closing_recorder = state.gloves.aclose, coordinator.close
+
+        async def gloves_closed() -> None:
+            after.append("the gloves were closed")
+            await closing_gloves()
+
+        async def recorder_closed(**how):
+            after.append("the recorder was closed")
+            return await closing_recorder(**how)
+
+        state.rectification.aclose = broken
+        state.gloves.aclose = gloves_closed
+        coordinator.close = recorder_closed
+    # The steps of the shutdown after the take tools still ran, in their order.
+    assert after == ["the gloves were closed", "the recorder was closed"]
+    assert "The take tools could not be closed" in caplog.text

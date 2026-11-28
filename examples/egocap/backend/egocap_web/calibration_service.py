@@ -81,7 +81,9 @@ from .calibration_common import (
     EPISODE_DIR,
     HEAD_ROLE,
     INSTALLED_UNLOGGED,
+    NOT_A_TAKE,
     ROLE_PHRASES,
+    TAKE_NOT_FINISHED,
     CalibrationRefusal,
     bounded,
     decoded_jpeg,
@@ -159,8 +161,6 @@ INTERRUPTED_TAKE_WAITS = "an interrupted take is waiting; recover or discard it 
 CALIBRATE_HEADSET_FIRST = "calibrate the headset first"
 INTRINSICS_FIRST = "the head camera's intrinsics must be installed before its position is solved alone"
 RECORD_A_TAKE_FIRST = "record a calibration take first"
-NOT_A_TAKE = "that is not a recorded take"
-TAKE_NOT_FINISHED = "that take was never finished; choose a take that was kept"
 TAKE_DAMAGED = "the take could not be opened: its recorded data is damaged"
 CANCELLED = "cancelled"
 TAKE_INTERRUPTED = (

@@ -217,6 +217,15 @@ function crumbs(path: string): Array<{ name: string; path: string }> {
   return parts.map((name, index) => ({ name, path: parts.slice(0, index + 1).join("/") }));
 }
 
+/** What a take in the list is called: by what the recorder made of it, where its session's record says. A take
+ * the capture checks marked bad is not called kept: it can be looked through, and no copy is written of it. */
+function takeWords(outcome: string | null | undefined): string {
+  if (outcome === "flagged") return "Flagged take, marked bad by the capture checks";
+  if (outcome === "quarantined") return "Quarantined take, marked bad by the capture checks";
+  // A take no record speaks for is one by its folder, as before; any other word is not passed off as kept.
+  return outcome === undefined || outcome === null || outcome === "kept" ? "Kept take" : "Take";
+}
+
 /**
  * The folders of the recording output, walked one at a time, newest first; a kept take is opened, any other
  * folder is entered. The listing is the backend's, which leaves out what is not a take to look through.
@@ -305,7 +314,7 @@ export function TakeChooser({ controlToken, backend, onChoose }: { controlToken:
                 )}
                 <span className="take-list-name">{entry.name}</span>
                 <span className="settings-note">
-                  {entry.take ? "Kept take" : "Folder"} · changed {changedWords(entry.mtime)}
+                  {entry.take ? takeWords(entry.outcome) : "Folder"} · changed {changedWords(entry.mtime)}
                 </span>
               </li>
             );

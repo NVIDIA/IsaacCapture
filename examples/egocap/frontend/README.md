@@ -298,7 +298,11 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
     first.
     Above the cameras' cards the tool has a *Recorded takes* card (`TakeTools.tsx`): the backend's corrected copy
     in a line, while there is or has been one, and *Choose a take*, which walks the folders of the recording
-    output newest first and opens a kept take. On a station that left the recordings browser switched off
+    output newest first and opens a take: a kept one, or one the capture checks marked bad, which the list
+    names as flagged or quarantined (the listing's `outcome`), which can be looked through, and whose copy
+    the backend refuses in a sentence the screen shows beside the button. A
+    take that still waits to be recovered or discarded is listed as a folder that cannot be opened. On a
+    station that left the recordings browser switched off
     (`EGOCAP_RECORDINGS_ENABLED`) the copy's state carries the backend's sentence for it (`browsing_off`), and
     the card shows that sentence in place of *Choose a take* and lists nothing; until the backend has said
     which it is, the card offers no list. An open take's screen (`TakeInspection.tsx`) takes the place of the
@@ -404,6 +408,11 @@ server only:
   page. No real camera, board or headset was used. For a camera in the video room, the card's sentence and the
   lines it shows while the backend joins were seen with the backend's answers replayed: no room was run.
 - The *Picture size changed* note, against the mock's one picture size.
+- **The Rectification tool's take screens** were driven in a browser against the backend over the mock
+  CaptureServer, on synthetic takes: a drawn scene through the test suite's synthetic fisheye. No take a station
+  recorded was looked through or copied from the page, so how the three views read on real pictures, and how a
+  step of the slider feels on a station's long takes, is not known. See
+  [`../CALIBRATION_TOOLS.md`](../CALIBRATION_TOOLS.md), "Not yet verified on hardware".
 
 ## Status presentation
 
@@ -618,11 +627,3 @@ present -- no separate frontend server in production.
 npm run lint   # tsc --noEmit
 npm run test   # vitest run
 ```
-
-## Not yet verified on hardware
-
-- **The Rectification tool's take screens** were driven in a browser against the backend over the mock
-  CaptureServer, on synthetic takes: a drawn scene through the test suite's synthetic fisheye. No take a station
-  recorded was looked through or copied from the page, so how the three views read on real pictures, and how a
-  step of the slider feels on a station's long takes, is not known. See
-  [`../CALIBRATION_TOOLS.md`](../CALIBRATION_TOOLS.md), "Not yet verified on hardware".

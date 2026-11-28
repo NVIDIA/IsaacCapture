@@ -77,6 +77,25 @@ describe("the card among the cameras", () => {
     expect(onOpen).toHaveBeenCalledWith(TAKE_NAME);
   });
 
+  it("names a take the capture checks marked bad as flagged or quarantined, never as kept, and still opens it", async () => {
+    const marked = { path: TAKE_SESSION, entries: [{ name: "episode_0", take: true, outcome: "kept", mtime: 4 }, { name: "episode_1", take: true, outcome: "flagged", mtime: 3 }, { name: "episode_2", take: true, outcome: "quarantined", mtime: 2 }, { name: "episode_3", take: true, outcome: "something new", mtime: 1 }] };
+    const { backend, onOpen } = renderCard(COPY_IDLE_FIXTURE, fakeTakeBackend({ listings: { "": { path: "", entries: [{ name: TAKE_SESSION, take: false, mtime: 1 }] }, [TAKE_SESSION]: marked } }));
+    fireEvent.click(chooseButton());
+    await screen.findByRole("list", { name: "Folders in the recording output" });
+    fireEvent.click(screen.getByRole("button", { name: `Folder ${TAKE_SESSION}` }));
+    await screen.findByRole("list", { name: `Folders in ${TAKE_SESSION}` });
+    expect(backend.takes).toHaveBeenLastCalledWith("tok", TAKE_SESSION, expect.any(AbortSignal));
+    expect(entries().map((entry) => entry?.replace(/ · changed .*$/, ""))).toEqual([
+      "Openepisode_0Kept take",
+      "Openepisode_1Flagged take, marked bad by the capture checks",
+      "Openepisode_2Quarantined take, marked bad by the capture checks",
+      // A word this page does not know is not passed off as kept.
+      "Openepisode_3Take",
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: `Open take ${TAKE_SESSION}/episode_1` }));
+    expect(onOpen).toHaveBeenCalledWith(`${TAKE_SESSION}/episode_1`);
+  });
+
   it("walks back up by the breadcrumb, which marks the folder being listed", async () => {
     renderCard();
     fireEvent.click(chooseButton());

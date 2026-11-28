@@ -163,6 +163,12 @@ describe("a body of the wrong shape", () => {
     expect(parseTakeListing(TAKE_ROOT_FIXTURE)).toBe(TAKE_ROOT_FIXTURE);
   });
 
+  it("reads what became of a listed take as words or nothing, and refuses anything else", () => {
+    const listed = { path: "s", entries: [{ name: "episode_0", take: true, outcome: "flagged", mtime: 1 }, { name: "episode_1", take: true, outcome: null, mtime: 2 }] };
+    expect(parseTakeListing(listed)).toBe(listed);
+    expect(() => parseTakeListing({ path: "s", entries: [{ name: "episode_0", take: true, outcome: 3, mtime: 1 }] })).toThrow("take listing is malformed");
+  });
+
   it("refuses a description without its take, its cameras or where a copy goes", () => {
     expect(() => parseTakeDescription({ ...TAKE_DESCRIPTION_FIXTURE, take: 3 })).toThrow("take description is malformed");
     expect(() => parseTakeDescription({ ...TAKE_DESCRIPTION_FIXTURE, cameras: [{ camera: "head_cam", frames: 3, recorded: "raw" }] })).toThrow("take description is malformed");

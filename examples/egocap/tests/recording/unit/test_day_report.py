@@ -10,8 +10,17 @@ from pathlib import Path
 import pytest
 
 from egocap.analytics import day_report
-from egocap.analytics.day_report import build_day_report, episode_disposition, recorded_seconds
-from egocap.recording.episode_layout import ROUTE_ATTR, EpisodeManifest, manifest_path, route_id, write_manifest
+from egocap.analytics.day_report import build_day_report, episode_disposition, recorded_seconds, take_disposition
+from egocap.recording.episode_layout import (
+    IDENTITY_ATTR,
+    MISPLACED_RECORD,
+    ROUTE_ATTR,
+    EpisodeManifest,
+    ManifestError,
+    manifest_path,
+    route_id,
+    write_manifest,
+)
 
 DAY = "2026-03-09"
 SESSION = "session_20260309-081500_abc123"
@@ -591,3 +600,140 @@ def test_a_session_whose_records_cannot_be_listed_is_passed_over_and_the_rest_is
     report = build_day_report(tmp_path, DAY)
     assert [s["session_id"] for s in report["sessions"]] == [SESSION]
     assert str(tmp_path) not in json.dumps(report)
+
+
+# --- what became of the take an episode directory holds ---------------------------------------------------------
+
+
+def _stamped(directory: Path, index: int, session: str = SESSION) -> Path:
+    """An episode directory that names its take the way the recorder stamps one."""
+    directory.mkdir(parents=True)
+    stamp = {"attributes": {IDENTITY_ATTR: f"{session}/episode_{index}"}}
+    (directory / "zarr.json").write_text(json.dumps(stamp))
+    return directory
+
+
+def _quarantine_folder(root: Path, session: str = SESSION) -> Path:
+    """The folder a session's quarantined takes are set apart in, claimed for that session."""
+    folder = root / "_quarantine" / session
+    folder.mkdir(parents=True)
+    stamp = {"attributes": {ROUTE_ATTR: route_id(session, f"_quarantine/{session}")}}
+    (folder / "zarr.json").write_text(json.dumps(stamp))
+    return folder
+
+
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [({}, "kept"), ({"qc_decision": "PASSED"}, "kept"), ({"qc_decision": "FLAGGED_BAD"}, "flagged")],
+)
+def test_a_finished_take_in_its_session_is_kept_or_flagged_by_its_sessions_record(tmp_path, fields, expected):
+    session = _session(tmp_path)
+    _take(session, _manifest(3, "FINALIZED", **fields))
+    assert take_disposition(tmp_path, _stamped(session / "episode_3", 3)) == expected
+
+
+def test_a_take_set_apart_is_quarantined_by_the_record_its_session_kept(tmp_path):
+    session = _session(tmp_path)
+    _take(session, _manifest(2, "QUARANTINED", qc_decision="FLAGGED_BAD", finalization="QUARANTINE"))
+    episode = _stamped(_quarantine_folder(tmp_path) / "episode_2", 2)
+    assert take_disposition(tmp_path, episode) == "quarantined"
+
+
+def test_a_routed_take_is_found_by_the_session_it_names_and_not_by_the_folder_it_lies_in(tmp_path):
+    session = _session(tmp_path)
+    group = "Kitchen/2026-03-09-08-15-00"
+    _take(session, _manifest(0, "FINALIZED", studio="Kitchen", assignment={"group": group, "slot": 4}))
+    episode = _stamped(tmp_path / group / "episode_4", 0)
+    (tmp_path / group / "zarr.json").write_text(json.dumps({"attributes": {ROUTE_ATTR: route_id(SESSION, group)}}))
+    assert take_disposition(tmp_path, episode) == "kept"
+
+
+@pytest.mark.parametrize(
+    ("phase", "fields", "expected"),
+    [
+        ("WRITING", {}, "pending"),
+        ("SEALED", {}, "pending"),
+        ("CHECKED", {"qc_decision": "PASSED", "finalization": "KEEP"}, "pending"),
+        # Marked for discard and not yet removed: still waiting, and never a kept take.
+        ("SEALED", {"discard_requested": True}, "pending"),
+        # Rejected for integrity with its data kept for whoever resolves it.
+        ("REJECTED", {"qc_decision": "REJECTED_INTEGRITY", "finalization": "RETAIN"}, "rejected"),
+        ("DISCARDED", {}, "discarded"),
+    ],
+)
+def test_a_take_still_under_its_pending_name_is_never_a_kept_one(tmp_path, phase, fields, expected):
+    session = _session(tmp_path)
+    _take(session, _manifest(1, phase, **fields))
+    assert take_disposition(tmp_path, _stamped(session / "episode_1.pending", 1)) == expected
+
+
+def test_a_take_renamed_and_not_yet_recorded_as_finished_is_pending_under_its_final_name(tmp_path):
+    session = _session(tmp_path)
+    # Interrupted between the rename and the record of it: the directory looks finished and the take waits.
+    _take(session, _manifest(5, "CHECKED", qc_decision="PASSED", finalization="KEEP"))
+    assert take_disposition(tmp_path, _stamped(session / "episode_5", 5)) == "pending"
+
+
+def test_a_directory_no_record_owns_has_no_outcome(tmp_path):
+    session = _session(tmp_path)
+    _take(session, _manifest(0, "FINALIZED"))
+    # No metadata, metadata that names no take, and metadata that is no object at all.
+    bare = tmp_path / "loose" / "episode_0"
+    bare.mkdir(parents=True)
+    assert take_disposition(tmp_path, bare) is None
+    (bare / "zarr.json").write_text(json.dumps({"attributes": {IDENTITY_ATTR: 7}}))
+    assert take_disposition(tmp_path, bare) is None
+    (bare / "zarr.json").write_text("[]")
+    assert take_disposition(tmp_path, bare) is None
+    # A session name that is no folder's name.
+    (bare / "zarr.json").write_text(json.dumps({"attributes": {IDENTITY_ATTR: "../episode_0"}}))
+    assert take_disposition(tmp_path, bare) is None
+    # A take of a session that is not under this output, and one whose session never recorded it.
+    assert take_disposition(tmp_path, _stamped(tmp_path / "a" / "episode_0", 0, "session_gone")) is None
+    assert take_disposition(tmp_path, _stamped(session / "episode_9", 9)) is None
+    # A copy of a recorded take somewhere else names the take, and is not the directory its record leads to.
+    assert take_disposition(tmp_path, _stamped(tmp_path / f"{SESSION}_rectified" / "episode_0", 0)) is None
+    assert take_disposition(tmp_path, _stamped(session / "episode_0", 0)) == "kept"
+
+
+def test_a_directory_its_record_cannot_lead_to_has_no_outcome(tmp_path):
+    session = _session(tmp_path)
+    # Quarantined by its record, with a folder claimed by nobody standing where it would have been set apart.
+    _take(session, _manifest(2, "QUARANTINED", qc_decision="FLAGGED_BAD", finalization="QUARANTINE"))
+    unclaimed = tmp_path / "_quarantine" / SESSION
+    assert take_disposition(tmp_path, _stamped(unclaimed / "episode_2", 2)) is None
+
+
+@pytest.mark.parametrize(
+    ("content", "said"),
+    [
+        ("{not json", "not a take record"),
+        ("[]", "not a take record"),
+        (json.dumps({"schema_version": 99}), "unsupported manifest schema_version 99"),
+    ],
+)
+def test_a_record_that_cannot_be_used_is_said_and_never_read_as_no_record(tmp_path, content, said):
+    session = _session(tmp_path)
+    manifest_path(session, 4).write_text(content)
+    with pytest.raises(ManifestError) as refused:
+        take_disposition(tmp_path, _stamped(session / "episode_4", 4))
+    assert str(refused.value) == said
+
+
+def test_a_record_that_cannot_be_opened_is_said_in_words_that_name_no_path(tmp_path):
+    session = _session(tmp_path)
+    # A directory under the record's name: the read fails, and the take is not passed for one without a record.
+    manifest_path(session, 4).mkdir()
+    with pytest.raises(ManifestError) as refused:
+        take_disposition(tmp_path, _stamped(session / "episode_4", 4))
+    assert str(refused.value) == "the file cannot be read"
+
+
+def test_a_record_written_for_another_session_vouches_for_no_take_here(tmp_path):
+    session = _session(tmp_path)
+    # A session directory that was copied or renamed keeps the records of the session it was.
+    other = "session_20260309-070000_other1"
+    write_manifest(session, _manifest(0, "FINALIZED", session=other))
+    with pytest.raises(ManifestError) as refused:
+        take_disposition(tmp_path, _stamped(session / "episode_0", 0))
+    assert str(refused.value) == MISPLACED_RECORD
