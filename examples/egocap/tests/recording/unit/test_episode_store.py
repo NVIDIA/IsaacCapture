@@ -511,8 +511,25 @@ def test_current_records_are_validated_strictly(tmp_path: Path, changes) -> None
 
 def test_the_current_schema_version_is_written_and_every_earlier_one_is_still_readable(tmp_path: Path) -> None:
     write_manifest(tmp_path, _manifest(0))
-    assert json.loads(manifest_path(tmp_path, 0).read_text())["schema_version"] == 5 == MANIFEST_SCHEMA_VERSION
-    assert set(READABLE_SCHEMA_VERSIONS) == {1, 2, 3, 4, 5}
+    assert json.loads(manifest_path(tmp_path, 0).read_text())["schema_version"] == 6 == MANIFEST_SCHEMA_VERSION
+    assert set(READABLE_SCHEMA_VERSIONS) == {1, 2, 3, 4, 5, 6}
+
+
+def test_whether_a_takes_capture_was_synthetic_is_kept_as_it_was_given_and_unknown_when_never_said(
+    tmp_path: Path,
+) -> None:
+    for index, given in enumerate((True, False, None)):
+        manifest = _manifest(index)
+        manifest.synthetic_capture = given
+        write_manifest(tmp_path, manifest)
+        assert read_manifest(manifest_path(tmp_path, index)).synthetic_capture is given
+    # A record written before the field existed says nothing either way.
+    older = json.loads(manifest_path(tmp_path, 0).read_text())
+    del older["synthetic_capture"]
+    older["schema_version"] = 5
+    manifest_path(tmp_path, 0).write_text(json.dumps(older))
+    read = read_manifest(manifest_path(tmp_path, 0))
+    assert read.synthetic_capture is None and read.schema_version == MANIFEST_SCHEMA_VERSION
 
 
 def test_a_version_three_manifest_without_continuity_reads_as_no_evidence(tmp_path: Path) -> None:

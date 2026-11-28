@@ -47,10 +47,10 @@ from .constants import PENDING_SUFFIX
 logger = logging.getLogger("isaaccapture.egocap.episode_layout")
 
 MANIFEST_DIR = ".recording"
-MANIFEST_SCHEMA_VERSION = 5
+MANIFEST_SCHEMA_VERSION = 6
 #: Older records are decoded onto the current fields when read and rewritten at the current version only when
 #: next saved; nothing is migrated at startup.
-READABLE_SCHEMA_VERSIONS = (1, 2, 3, 4, 5)
+READABLE_SCHEMA_VERSIONS = (1, 2, 3, 4, 5, 6)
 _EPISODE_NAME = re.compile(r"^episode_(\d+)(\.pending)?$")
 
 #: What finalization does with a checked take, recorded durably so recovery never re-derives it from policy:
@@ -108,6 +108,10 @@ class EpisodeManifest:
     # True for a take started as exempt from the capture checks (a calibration recording): it is finalized
     # unjudged. Frozen at the start, so a recovery after a restart treats the take the same way.
     capture_checks_exempt: bool = False
+    # Whether the take's capture came from a synthetic source (a mock or a replayed recording) and not from live
+    # hardware, as whoever started the take was told by the capture side: True, False, or None when it was not
+    # known (and on manifests written before it existed). Frozen at the start; a practice take stays one.
+    synthetic_capture: bool | None = None
     # True once a discard of this take was asked for, recorded before anything is deleted. Its data may be partly
     # or wholly gone from then on, so the take is never finished as kept, and its emptied directory is still its
     # own: a discard interrupted at any point can be repeated.
