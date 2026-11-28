@@ -346,9 +346,9 @@ def test_an_error_that_carries_the_key_or_the_settings_shows_neither(tmp_path, s
 def _printed(flow: _Flow, monkeypatch) -> None:
     real = upload_keychain.KeyStore.save
 
-    def save(self, key, owner):
+    def save(self, key, owner, item):
         print("saving", key.secret.reveal(), file=sys.stderr)
-        return real(self, key, owner)
+        return real(self, key, owner, item)
 
     monkeypatch.setattr(upload_keychain.KeyStore, "save", save)
 
@@ -356,9 +356,9 @@ def _printed(flow: _Flow, monkeypatch) -> None:
 def _logged(flow: _Flow, monkeypatch) -> None:
     real = upload_keychain.KeyStore.save
 
-    def save(self, key, owner):
+    def save(self, key, owner, item):
         logging.getLogger("isaaccapture.egocap.upload_keychain").debug("saving %s", key.token.reveal())
-        return real(self, key, owner)
+        return real(self, key, owner, item)
 
     monkeypatch.setattr(upload_keychain.KeyStore, "save", save)
 
@@ -441,9 +441,9 @@ def _recorded(flow: _Flow, monkeypatch) -> None:
 def _written(flow: _Flow, monkeypatch) -> None:
     real = upload_keychain.KeyStore.save
 
-    def save(self, key, owner):
+    def save(self, key, owner, item):
         (flow.station.out / "note.txt").write_text(key.key_id.reveal())
-        return real(self, key, owner)
+        return real(self, key, owner, item)
 
     monkeypatch.setattr(upload_keychain.KeyStore, "save", save)
 

@@ -38,8 +38,10 @@ _FRESH: dict[str, Any] = {
     "paused": False,
     "key": None,
     "key_gone": None,
-    # Whether an item of an earlier key may still be in a keychain that could not be asked to remove it.
+    # Whether an item of an earlier key may still be in a keychain that could not be asked to remove it, and
+    # the name of that item in the keychain.
     "key_left": False,
+    "left_item": None,
     "test": None,
     "hold": None,
     "in_flight": [],
@@ -49,9 +51,9 @@ _FRESH: dict[str, Any] = {
 _TEXT, _MAYBE_TEXT, _FLAG = (str,), (str, type(None)), (bool,)
 _NUMBER, _MAYBE_NUMBER = (int, float), (int, float, type(None))
 #: Why a station has no key any more, as the status words it.
-KEY_GONE_REASONS = ("forgotten", "missing", "run_out", "address_changed", "restarted", "replaced")
+KEY_GONE_REASONS = ("forgotten", "missing", "run_out", "address_changed", "restarted", "replaced", "value_lost")
 #: The fields of each record and the types each may have. A field that is absent reads as None.
-_KEY = {"where": _TEXT, "since": _TEXT, "by": _TEXT, "id": _TEXT, "server": _TEXT}
+_KEY = {"where": _TEXT, "since": _TEXT, "by": _TEXT, "id": _TEXT, "server": _TEXT, "item": _TEXT}
 _KEY_GONE = {"why": _TEXT, "at": _TEXT, "by": _TEXT}
 _HOLD = {"kind": _TEXT, "at": _TEXT, "batch": _MAYBE_TEXT, "clock_ahead_s": _MAYBE_NUMBER, "folder": _MAYBE_TEXT}
 _TEST = {
@@ -91,6 +93,8 @@ def _trusted(name: str, value: Any) -> Any:
     fields without looking again, so a file edited by hand or left by another version must not reach them."""
     if name in ("auto", "paused", "key_left"):
         return value if isinstance(value, bool) else None
+    if name == "left_item":
+        return value if isinstance(value, str) else None
     if name == "key":
         return value if _fits(value, _KEY) and value["where"] in (KEYCHAIN, MEMORY) else None
     if name == "key_gone":
@@ -115,6 +119,17 @@ class StateStore:
         self._settings = settings
         self._guard = threading.Lock()
         self._cached: dict[str, Any] | None = None
+        self._unreadable = False
+
+    @property
+    def unreadable(self) -> bool:
+        """Whether the state file was there, or may have been, and could not be read when this run first
+        looked: its place refused, the file unreadable, or its content not a state. The station then runs as a
+        fresh one, and what the file may have said (a key in the keychain, above all) is not taken for unsaid:
+        nothing is tidied away on the word of a file that could not be read."""
+        with self._guard:
+            self._load()
+            return self._unreadable
 
     @property
     def _path(self) -> Path:
@@ -133,6 +148,11 @@ class StateStore:
                 pass
             except Exception as error:  # noqa: BLE001 - unreadable however it fails, a deep nesting included
                 logger.warning("upload's saved state could not be read (%s); starting fresh", type(error).__name__)
+                self._unreadable = True
+            if stored is not None and not isinstance(stored, dict):
+                # Read, and not a state: as little to go by as a file that could not be read.
+                logger.warning("upload's saved state is not a state; starting fresh")
+                self._unreadable = True
             known = stored if isinstance(stored, dict) else {}
             self._cached = {}
             for name, default in _FRESH.items():
@@ -158,4 +178,6 @@ class StateStore:
             make_private_directory(self._settings.directory)
             write_private_json(self._path, changed)
             self._cached = changed
+            # What is written now is a record that can be read: the one that could not be is replaced.
+            self._unreadable = False
             return copy.deepcopy(changed)

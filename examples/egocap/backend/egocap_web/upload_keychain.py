@@ -38,7 +38,9 @@ KEYCHAIN, MEMORY = "keychain", "memory"
 
 #: The one keychain item: found again under these two names, which say nothing about the storage.
 _SERVICE = "egocap-upload"
-_ACCOUNT = "access-key"
+#: The item's name as it was before each configuration directory had a name of its own for its item. An item
+#: under it is nobody's key: it is not used, and it is taken out when it is found.
+OLD_ITEM = "access-key"
 
 #: The operating systems' own keychains, as ``keyring`` names them. Nothing else is ever used.
 _SYSTEM_KEYCHAINS = (
@@ -201,9 +203,10 @@ class KeyStore:
         found = self._keychains()
         return found[0] if found else None
 
-    def save(self, key: AccessKey, owner: Owner = NO_OWNER) -> str:
+    def save(self, key: AccessKey, owner: Owner = NO_OWNER, item: str = OLD_ITEM) -> str:
         """Keep ``key`` as the station's key, with whose it is, and say where it is kept: ``KEYCHAIN`` or
-        ``MEMORY``.
+        ``MEMORY``. ``item`` is the name of the keychain item, which is the configuration directory's own: two
+        directories of one login neither share an item nor remove each other's.
 
         The keychain is asked to give the key back before it is trusted with it; one that cannot, or that
         fails, leaves the key in memory. Why it failed is logged by kind only.
@@ -211,8 +214,8 @@ class KeyStore:
         keychain, encoded = self._keychain(), _encoded(key, owner)
         if keychain is not None:
             try:
-                keychain.set_password(_SERVICE, _ACCOUNT, encoded)
-                stored = keychain.get_password(_SERVICE, _ACCOUNT)
+                keychain.set_password(_SERVICE, item, encoded)
+                stored = keychain.get_password(_SERVICE, item)
                 # Compared in constant time: both sides are the key.
                 if isinstance(stored, str) and hmac.compare_digest(stored.encode(), encoded.encode()):
                     self._in_memory = None
@@ -225,7 +228,7 @@ class KeyStore:
         self._in_memory = (key, owner)
         return MEMORY
 
-    def load(self, in_keychain: bool = False, owner: Owner = NO_OWNER) -> AccessKey | None:
+    def load(self, in_keychain: bool = False, owner: Owner = NO_OWNER, item: str = OLD_ITEM) -> AccessKey | None:
         """The station's key from where the station's record says it is kept, or None when it is not there.
 
         ``in_keychain`` is whether the record says it was put in a keychain; otherwise it is the one held in
@@ -241,7 +244,7 @@ class KeyStore:
                 logger.warning("the keychain that holds the access key cannot be reached")
                 raise KeychainFailed
             try:
-                stored = keychain.get_password(_SERVICE, _ACCOUNT)
+                stored = keychain.get_password(_SERVICE, item)
                 found = _decoded(stored) if stored is not None else None
             except Exception as error:  # noqa: BLE001 - a locked keychain, a lost session bus, a damaged item
                 logger.warning("the keychain could not be read (%s)", type(error).__name__)
@@ -256,16 +259,16 @@ class KeyStore:
             raise KeyOfAnother
         return key
 
-    def remove_item(self) -> bool | None:
-        """Remove the key's item from the keychain and say what is known of it afterwards: True when a
+    def remove_item(self, item: str = OLD_ITEM) -> bool | None:
+        """Remove the item of that name from the keychain and say what is known of it afterwards: True when a
         keychain was asked and holds no item of ours now, False when it could not be asked or would not
         remove it (the item may still be there), None when no keychain can be reached at all."""
         keychain = self._keychain()
         if keychain is None:
             return None
         try:
-            if keychain.get_password(_SERVICE, _ACCOUNT) is not None:
-                keychain.delete_password(_SERVICE, _ACCOUNT)
+            if keychain.get_password(_SERVICE, item) is not None:
+                keychain.delete_password(_SERVICE, item)
             return True
         except Exception as error:  # noqa: BLE001 - see load()
             logger.warning("the keychain could not remove the access key (%s)", type(error).__name__)

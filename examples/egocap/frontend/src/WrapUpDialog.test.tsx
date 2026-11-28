@@ -1339,6 +1339,27 @@ describe("upload at the end of the day", () => {
     expect(within(card).getByText(/^Never uploaded: pending, rejected and discarded takes, calibration takes, takes recorded with mock capture, and the day's report and notes\./)).toBeTruthy();
   });
 
+  it("says in the card that takes are held: as the state when nothing else is left, as the backend's notice beside an upload", async () => {
+    renderDialog({ uploadBackend: fakeUploadBackend("takes_held") });
+    let card = await uploadCard();
+    expect(await within(card).findByRole("heading", { name: "3 takes are held: a file in them cannot be sent as it is." })).toBeTruthy();
+    expect(within(within(card).getByRole("list", { name: "What to check" })).getAllByRole("listitem")).toHaveLength(3);
+    expect(within(card).queryByRole("note")).toBeNull();
+    cleanup();
+    const sending = uploadAnswer("held_while_uploading");
+    renderDialog({ uploadBackend: fakeUploadBackend(sending) });
+    card = await uploadCard();
+    const notice = await within(card).findByRole("note");
+    expect(notice.textContent?.trim()).toBe(`${sending.notices[0].headline} ${sending.notices[0].detail}`);
+    expect(notice.querySelector("svg.upload-mark")?.getAttribute("class")).toContain("upload-mark--attention");
+    // The card shows that one notice and no other.
+    cleanup();
+    renderDialog({ uploadBackend: fakeUploadBackend("memory") });
+    card = await uploadCard();
+    await within(card).findByRole("list", { name: "Batches" });
+    expect(within(card).queryByRole("note")).toBeNull();
+  });
+
   it("says nothing about saving while saving would end nothing: the switch off, or upload not set up", async () => {
     renderDialog({ uploadBackend: fakeUploadBackend("waiting") });
     const card = await uploadCard();

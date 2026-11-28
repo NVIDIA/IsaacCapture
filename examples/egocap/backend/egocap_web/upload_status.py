@@ -42,6 +42,8 @@ TRYING_AGAIN = "trying_again"
 SETTLING = "settling"
 STOPPED = "stopped"
 PAUSED = "paused"
+#: Nothing waits and nothing is being sent, and takes are held for a file that is not sent as it is.
+TAKES_HELD = "takes_held"
 UP_TO_DATE = "up_to_date"
 #: Upload itself could not start; nothing of it can be used until the station's services start again.
 UNAVAILABLE = "unavailable"
@@ -58,10 +60,11 @@ _STATE_OF_GONE = {
     "address_changed": KEY_DROPPED,
     "restarted": KEY_LOST,
     "replaced": KEY_FORGOTTEN,
+    "value_lost": KEY_DROPPED,
 }
 #: The states in which the station could upload if asked to.
 _READY = frozenset(
-    {WAITING, QUEUED, UPLOADING, PAUSED_RECORDING, TRYING_AGAIN, SETTLING, STOPPED, PAUSED, UP_TO_DATE}
+    {WAITING, QUEUED, UPLOADING, PAUSED_RECORDING, TRYING_AGAIN, SETTLING, STOPPED, PAUSED, TAKES_HELD, UP_TO_DATE}
 )
 
 
@@ -125,6 +128,8 @@ class Snapshot:
     requested: bool = False
     #: Whether the uploader is waiting for the storage to answer a request of an earlier run.
     settling: bool = False
+    #: Whether upload's own record could not be read when this run first looked at it.
+    state_unreadable: bool = False
 
 
 def _kinds_sentence(row: BatchRow) -> str:
@@ -295,6 +300,11 @@ def _setup(snap: Snapshot, at_station: bool) -> dict[str, Any]:
                 "address, its certificate authority or the proxy was changed: a key is kept for the storage it "
                 "was entered for."
             ),
+            "value_lost": (
+                f"None on this station. It was forgotten {text.when(gone['at'], today)}: a file that upload keeps "
+                "beside its storage settings was lost or could not be trusted, and without it the station "
+                "cannot tell which storage the key was entered for."
+            ),
             "restarted": (
                 "None on this station. It was held in memory, and the station's services were restarted since."
             ),
@@ -311,8 +321,9 @@ def _setup(snap: Snapshot, at_station: bool) -> dict[str, Any]:
         # While the key may still be in a keychain that could not be asked, that is said, and never "removed".
         about += f" {text.KEY_LEFT}" if left else ""
     else:
-        # Never "none" while a key is known to be perhaps there.
+        # Never "none" while a key is known to be perhaps there, or while the record could not be read.
         about = text.KEY_UNRECORDED if snap.state.get("key_left") else "None on this station."
+        about = text.KEY_NOT_KNOWN if snap.state_unreadable else about
     key_part = {
         "present": key is not None,
         "where": key["where"] if key is not None else None,
@@ -397,7 +408,15 @@ def _state(snap: Snapshot) -> str:
     if any(row.waits for row in snap.rows):
         # About to be sent: the switch is on, or Upload now was pressed and the worker has not begun yet.
         return QUEUED if state["auto"] or snap.requested else WAITING
-    return UP_TO_DATE
+    # Never "up to date" while takes are held: nothing waits, and not everything is uploaded.
+    return TAKES_HELD if _held_totals(snap.rows)["takes"] else UP_TO_DATE
+
+
+def _held_totals(rows: list[BatchRow]) -> dict[str, int]:
+    """The takes that are held for a file that is not sent as it is, and the batches they are in: counted
+    apart from what waits, since nothing sends them until someone puts the file right."""
+    held = [row.never.get("odd", 0) for row in rows]
+    return {"batches": sum(1 for number in held if number), "takes": sum(held)}
 
 
 def _waiting_totals(rows: list[BatchRow]) -> dict[str, int]:
@@ -473,6 +492,8 @@ def _lines(snap: Snapshot, state: str) -> dict[str, Any]:
     elif state == KEY_RUN_OUT:
         worded = text.failure(client.KEY_EXPIRED)
         headline, detail, actions = worded["headline"], worded["detail"], ["enter_key"]
+    elif state == KEY_DROPPED and gone.get("why") == "value_lost":
+        headline, detail, actions = text.VALUE_LOST["headline"], text.VALUE_LOST["detail"], ["enter_key"]
     elif state == KEY_DROPPED:
         headline = "The storage address was changed, so the access key was forgotten."
         detail = (
@@ -529,6 +550,9 @@ def _lines(snap: Snapshot, state: str) -> dict[str, Any]:
             )
     elif state == SETTLING:
         headline, detail, actions = text.SETTLING["headline"], text.SETTLING["detail"], ["pause"]
+    elif state == TAKES_HELD:
+        headline = text.takes_held(_held_totals(snap.rows)["takes"])
+        detail, steps, actions = text.TAKES_HELD_DETAIL, list(text.TAKES_HELD_STEPS), []
     elif state == STOPPED:
         stopped = snap.stopped
         worded = text.failure(stopped["kind"])
@@ -636,17 +660,21 @@ _HEADER = {
 def _header(snap: Snapshot, state: str) -> dict[str, str]:
     """Upload's line in the header of every screen."""
     waiting = _waiting_totals(snap.rows)
+    held = _held_totals(snap.rows)["takes"]
+    if state == TAKES_HELD:
+        return {"text": f"Upload needs attention: {text.count(held, 'take')} held", "shape": "attention"}
     if state == UPLOADING:
         row = next((row for row in snap.rows if row.session_id == snap.running), None)
         words = f"Uploading: {row.takes_uploaded} of {text.count(row.takes, 'take')}" if row else "Uploading"
-        return {"text": words, "shape": "active"}
-    if state in (WAITING, QUEUED):
+        shape = "active"
+    elif state in (WAITING, QUEUED):
         lead = "Upload off" if state == WAITING else "Upload"
-        return {
-            "text": f"{lead}: {text.count(waiting['batches'], 'batch', 'batches')} waiting",
-            "shape": "waiting",
-        }
-    words, shape = _HEADER[state]
+        words, shape = f"{lead}: {text.count(waiting['batches'], 'batch', 'batches')} waiting", "waiting"
+    else:
+        words, shape = _HEADER[state]
+    if held and state in _READY:
+        # What can be sent goes on and is said as ever; the held takes are said beside it, never left out.
+        words += f"; {text.count(held, 'take')} held"
     return {"text": words, "shape": shape}
 
 
@@ -754,6 +782,13 @@ def describe(snap: Snapshot, at_station: bool, station_problem: str | None = Non
         notices.append({"id": "memory", **MEMORY_NOTICE})
     if snap.state.get("key_left"):
         notices.append({"id": "key_left", **text.KEY_LEFT_NOTICE})
+    if snap.state_unreadable and snap.settings_problem is None:
+        notices.append({"id": "state_unreadable", **text.STATE_UNREADABLE_NOTICE})
+    held = _held_totals(snap.rows)
+    if held["takes"] and state != TAKES_HELD:
+        # Beside whatever else the state line is about; when it is about nothing else, it says this itself.
+        detail = f"{text.TAKES_HELD_DETAIL} {text.TAKES_HELD_WHAT_TO_DO}"
+        notices.append({"id": "takes_held", "headline": text.takes_held(held["takes"]), "detail": detail})
     if snap.mock_capture:
         notices.append({"id": "mock", **text.MOCK_NOTICE})
     ready = state in _READY
@@ -784,6 +819,7 @@ def describe(snap: Snapshot, at_station: bool, station_problem: str | None = Non
         "batches": [_row(row, snap, state, next_up) for row in snap.rows],
         "batches_note": "A batch can be uploaded once it has ended.",
         "waiting": _waiting_totals(snap.rows),
+        "takes_held": held,
         "older_uploaded": snap.older_uploaded,
         "never_note": text.NEVER_UPLOADED,
         "what_goes_where": [{"take": take, "to": to} for take, to in text.WHAT_GOES_WHERE],

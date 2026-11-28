@@ -65,6 +65,10 @@ function saysElsewhere(notice: UploadNotice): boolean {
   return notice.id === "remote" || notice.id === "address";
 }
 
+/** The notices that ask for something to be done, drawn with the attention mark as well as their own edge, so
+ * that neither is told by colour alone. */
+const ATTENTION_NOTICES: readonly string[] = ["takes_held", "state_unreadable"];
+
 /** The form to open for an action of the state line. */
 const ENTRY_MODE: Partial<Record<UploadAction, UploadEntryMode>> = { set_up: "first", enter_settings: "first", change_settings: "change", enter_key: "key", replace_key: "key" };
 
@@ -203,6 +207,11 @@ function UploadTabBody({ controlToken, operatorName, onQuestionChange, backend =
     <>
       {notices.map((notice) => (
         <div key={notice.id} id={saysElsewhere(notice) ? remoteId : undefined} className={`upload-notice upload-notice--${notice.id}`} role="note">
+          {ATTENTION_NOTICES.includes(notice.id) && (
+            <>
+              <UploadMark shape="attention" />{" "}
+            </>
+          )}
           <strong>{notice.headline}</strong> {notice.detail}
         </div>
       ))}

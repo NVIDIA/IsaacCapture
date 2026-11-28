@@ -569,6 +569,27 @@ describe("upload's line in the header", () => {
     expect(await within(settings).findByRole("heading", { name: "Uploading is paused while a take is being recorded." })).toBeTruthy();
   });
 
+  it("says that takes are held, with the attention shape and the backend's words, and opens the tab that says what to do", async () => {
+    stubRoutes({ "/api/upload": UPLOAD_ANSWERS.takes_held });
+    mount();
+    const line = await screen.findByRole("button", { name: "Upload needs attention: 3 takes held" });
+    // The shape is the mark's own outline, beside the words: neither is the colour alone.
+    expect(line.className).toBe("upload-line upload-line--attention");
+    expect(line.querySelector("svg")?.getAttribute("class")).toBe("outcome-icon upload-mark upload-mark--attention");
+    expect(line.querySelector(".upload-line-text")?.textContent).toBe("Upload needs attention: 3 takes held");
+    fireEvent.click(line);
+    const settings = screen.getByRole("dialog", { name: "Settings" });
+    expect(await within(settings).findByRole("heading", { name: "3 takes are held: a file in them cannot be sent as it is." })).toBeTruthy();
+    expect(within(within(settings).getByRole("list", { name: "What to check" })).getAllByRole("listitem")).toHaveLength(3);
+  });
+
+  it("ends an upload's line with the held takes while others are being sent", async () => {
+    stubRoutes({ "/api/upload": UPLOAD_ANSWERS.held_while_uploading });
+    mount();
+    const line = await screen.findByRole("button", { name: "Uploading: 22 of 38 takes; 2 takes held" });
+    expect(line.className).toBe("upload-line upload-line--active");
+  });
+
   it("is not drawn without the control token, or while upload's state cannot be read", async () => {
     const fetched = stubRoutes({ "/api/upload": UPLOAD_ANSWERS.waiting });
     mount({ controlToken: null });

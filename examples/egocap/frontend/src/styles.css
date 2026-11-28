@@ -5201,8 +5201,15 @@ dialog itself scroll. */
   color: var(--text-main);
 }
 
-.upload-notice--memory {
+.upload-notice--memory,
+.upload-notice--takes_held,
+.upload-notice--state_unreadable {
   border-left-color: var(--warning);
+}
+
+/* The attention mark of a notice that asks for something to be done, in line with its first words. */
+.upload-notice > .upload-mark {
+  vertical-align: text-bottom;
 }
 
 /* The one switch: a track and a thumb, with its word beside it. */

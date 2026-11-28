@@ -511,6 +511,56 @@ def odd_takes(number: int) -> str:
     )
 
 
+def takes_held(number: int) -> str:
+    """The state line, and the notice, while takes are held for a file that is not sent as it is."""
+    plural = number > 1
+    return (
+        f"{count(number, 'take')} {'are' if plural else 'is'} held: a file in {'them' if plural else 'it'} "
+        "cannot be sent as it is."
+    )
+
+
+#: What is said under it: what a held take is, what commonly causes it, and where each one is named.
+TAKES_HELD_DETAIL = (
+    "The other takes are uploaded as usual. A held take has a file that also has a name somewhere else (a hard "
+    "link), or a file or folder with a control character in its name. A backup tool that makes hard links "
+    "inside the recordings folder does this to every take. This station's log names each held take and why."
+)
+#: What to do about it, in order.
+TAKES_HELD_STEPS = (
+    "Look in this station's log for \"a take is held\": each line names a take's folder and which of the two "
+    "it is.",
+    "Put it right: have the backup tool copy instead of link, or keep its copies outside the recordings "
+    "folder; or rename the file or folder that has the odd name.",
+    "Restart the station's services. The takes are then uploaded.",
+)
+#: The same in one line, for the notice beside a state that is about something else.
+TAKES_HELD_WHAT_TO_DO = "Put the file right, then restart the station's services: the takes are then uploaded."
+#: Said when upload's own record could not be read at the start.
+STATE_UNREADABLE_NOTICE = {
+    "headline": "This station's record of upload could not be read.",
+    "detail": (
+        "Upload's own record (whether a key was entered, the last test, the switch) could not be read when the "
+        "station's services started, so the station runs as if nothing had been recorded: the switch is off and "
+        "no key is known. A key in this computer's keychain is left there untouched. Restart the station's "
+        "services once the record can be read again; or enter the key again, which starts a new record."
+    ),
+}
+#: The line about the key while the record that would say whether there is one could not be read.
+KEY_NOT_KNOWN = (
+    "Not known: this station's record of upload could not be read. A key in this computer's keychain is left "
+    "untouched."
+)
+#: The key forgotten because the station's own value for its digests was lost: no setting changed.
+VALUE_LOST = {
+    "headline": "A file upload keeps beside its settings was lost, so the access key was forgotten.",
+    "detail": (
+        "Without that file this station cannot tell which storage the key was entered for, so the key is not "
+        "used. No storage setting was changed and nothing was sent. Enter the key again and test the connection."
+    ),
+}
+
+
 def may_write_elsewhere(writable: int) -> str:
     """What is said of the other folders when one may not be written to."""
     if writable == 0:

@@ -378,6 +378,53 @@ def test_waiting_for_an_earlier_request_is_a_state_of_its_own_and_not_an_upload_
     assert _told(_snap(rows, state=_state(auto=True, paused=True), settling=True))["state"] == "paused"
 
 
+def test_held_takes_are_never_up_to_date_and_are_said_beside_whatever_else_goes_on():
+    done = _row("done", takes_uploaded=37, bytes_uploaded=3_900_000_000, never={"odd": 2})
+    only_held = _row("held", number=2, counts={}, never={"odd": 1}, takes=0, bytes=0)
+    told = _told(_snap([done, only_held]))
+    assert told["state"] == "takes_held" and told["ready"] is True and told["actions"] == []
+    assert told["headline"] == "3 takes are held: a file in them cannot be sent as it is."
+    assert told["detail"] == text.TAKES_HELD_DETAIL and told["steps"] == list(text.TAKES_HELD_STEPS)
+    assert told["line"] == {"text": "Upload needs attention: 3 takes held", "shape": "attention"}
+    assert told["takes_held"] == {"batches": 2, "takes": 3} and told["notices"] == []
+    assert "up to date" not in json.dumps(told).lower()
+    # While other takes wait or are sent, the state is theirs: the held ones are said in the header and a notice.
+    waiting = _row("waiting", number=3)
+    for snap, line in (
+        (_snap([done, waiting]), "Upload off: 1 batch waiting; 2 takes held"),
+        (_snap([done, waiting], state=_state(auto=True)), "Upload: 1 batch waiting; 2 takes held"),
+        (
+            _snap([done, waiting], state=_state(auto=True), running="waiting"),
+            "Uploading: 0 of 37 takes; 2 takes held",
+        ),
+        (_snap([done, waiting], state=_state(paused=True)), "Upload paused; 2 takes held"),
+    ):
+        both = _told(snap)
+        assert both["state"] != "takes_held" and both["line"]["text"] == line
+        (notice,) = both["notices"]
+        assert notice["id"] == "takes_held" and notice["headline"].startswith("2 takes are held")
+        assert notice["detail"].endswith(text.TAKES_HELD_WHAT_TO_DO)
+        assert both["takes_held"] == {"batches": 1, "takes": 2} and both["waiting"]["takes"] == 37
+    # A station that cannot upload for another reason says that reason in its header, and the notice beside it.
+    no_key = _told(_snap([done], state=_state(key=None)))
+    assert no_key["line"]["text"] == "Upload waiting: no access key"
+    assert [notice["id"] for notice in no_key["notices"]] == ["takes_held"]
+    # With none held nothing of this is said.
+    plain = _told(_snap([_row("done", takes_uploaded=37, bytes_uploaded=1)]))
+    assert plain["state"] == "up_to_date" and plain["takes_held"] == {"batches": 0, "takes": 0}
+
+
+def test_a_record_that_could_not_be_read_is_said_in_a_notice():
+    told = _told(_snap(state=_state(key=None, test=None), state_unreadable=True))
+    assert [notice["id"] for notice in told["notices"]] == ["state_unreadable"]
+    assert told["notices"][0] == {"id": "state_unreadable", **text.STATE_UNREADABLE_NOTICE}
+    # The line about the key does not say there is none: that is what could not be read.
+    assert told["setup"]["key"]["sentence"] == text.KEY_NOT_KNOWN
+    # Where the settings' place is refused, that is the thing to put right, and it is the one thing said.
+    refused = st.describe(_snap(settings=None, settings_problem=us.IN_SOURCE, state_unreadable=True), True)
+    assert refused["state"] == "settings_refused" and refused["notices"] == []
+
+
 def test_a_stop_says_where_it_stopped_and_what_to_check():
     rows = [_row("one", takes_uploaded=17, bytes_uploaded=1_000)]
     told = _told(_snap(rows, stopped={"kind": client.UNREACHABLE, "batch": "one", "tries": 5}))
@@ -478,6 +525,7 @@ def test_what_is_promised_for_the_open_batch_is_what_its_own_row_says_with_mock_
         ("address_changed", "key_dropped", "a key is kept for the storage it was entered for"),
         ("restarted", "key_lost", "the station's services were restarted since"),
         ("replaced", "key_forgotten", "was not the one this station had recorded"),
+        ("value_lost", "key_dropped", "a file that upload keeps beside its storage settings was lost"),
     ],
 )
 def test_a_station_without_its_key_says_why(why, state, said):
@@ -499,7 +547,7 @@ def test_a_key_that_may_be_left_in_the_keychain_is_never_said_to_be_removed():
     assert unrecorded["state"] == "needs_key" and unrecorded["setup"]["key"]["sentence"] == text.KEY_UNRECORDED
     assert "None on this station" not in json.dumps(unrecorded)
     assert _told(_snap([], state=_state(key=None)))["setup"]["key"]["sentence"] == "None on this station."
-    for why in ("forgotten", "run_out", "address_changed", "restarted", "missing", "replaced"):
+    for why in ("forgotten", "run_out", "address_changed", "restarted", "missing", "replaced", "value_lost"):
         gone = {"why": why, "at": STAMP, "by": "sam"}
         left = _told(_snap([], state=_state(key=None, key_gone=gone, key_left=True)))
         # The line about the key and the state line say where it may still be, and the notice says what happens.

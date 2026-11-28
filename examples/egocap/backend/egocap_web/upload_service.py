@@ -47,23 +47,25 @@ from . import upload_status as status
 from . import upload_text as text
 from .upload_check import PART_BYTES, UNUSABLE, ConnectionTest, TestOutcome, refused_settings
 from .upload_keychain import KEYCHAIN as IN_KEYCHAIN
-from .upload_keychain import MEMORY, AccessKey, KeychainFailed, KeyOfAnother, KeyStore
+from .upload_keychain import MEMORY, OLD_ITEM, AccessKey, KeychainFailed, KeyOfAnother, KeyStore
 from .upload_ledger import ALIGNED, TAKES, UPLOADED, Ledger
 from .upload_plan import (
     ALIGNED_GROUP_NAMES,
     MOCK,
     ODD,
+    UNLISTED,
     BatchPlan,
     EndedBatches,
+    PlannedTake,
     aligned_copy,
     group_files,
     has_control_character,
-    holds_odd_file,
     is_plain_name,
     plan_batch,
     recorder_group_names,
     session_paths,
     take_files,
+    why_held,
 )
 from .upload_settings import ALIGNED as ALIGNED_FOLDER
 from .upload_settings import SettingsRefused, SettingsStore, UploadSettings, parse_settings
@@ -235,6 +237,8 @@ class UploadService:
         self._settling = False
         #: Takes and copies found to hold a file that is not sent as it is, by section and location.
         self._odd: dict[tuple[str, str], bool] = {}
+        #: The held takes and copies this run has already named in the log.
+        self._held_logged: set[Path] = set()
         self._wake = threading.Event()
         self._closing = threading.Event()
         #: Raised by every command that makes what the worker is doing out of date.
@@ -333,16 +337,16 @@ class UploadService:
         with self._key_lock:
             record = self._state.read()["key"]
             dropped = record is not None and (old is None or record["server"] != new.server_digest())
-            left = self._let_go_of_key(record, must=old is not None) if dropped else False
+            left = self._let_go_of_key(record, must=old is not None) if dropped else {}
             saved = self._settings_store.save(new, saved_by)
 
             def apply(state: dict[str, Any]) -> None:
                 """A new revision: the last test no longer speaks for it, and nothing holds it yet."""
                 state["hold"] = None
                 if dropped:
-                    state["key"] = None
-                    state["key_gone"] = {"why": "address_changed", "at": _now(), "by": saved_by}
-                    state["key_left"] = left
+                    state.update(
+                        key=None, key_gone={"why": "address_changed", "at": _now(), "by": saved_by}, **left
+                    )
 
             self._state.change(apply)
         with self._guard:
@@ -350,9 +354,10 @@ class UploadService:
         self._drop_wish()
         self._invalidate()
 
-    def _let_go_of_key(self, record: dict[str, Any] | None, *, must: bool) -> bool:
-        """Remove the station's key from where it is kept; returns whether an item of it may be left in a
-        keychain that could not be asked. The caller holds the key lock.
+    def _let_go_of_key(self, record: dict[str, Any] | None, *, must: bool) -> dict[str, Any]:
+        """Remove the station's key from where it is kept; returns what the state is to say about an item
+        that may be left in a keychain that could not be asked (see :meth:`_left_after`). The caller holds the
+        key lock.
 
         ``record`` is the key's record. With ``must``, a key the record says is in a keychain is either
         removed there or the command is refused (``KEYCHAIN_FAILED``) with nothing changed: a key that may
@@ -360,14 +365,28 @@ class UploadService:
         what may be left is said.
         """
         in_keychain = record is not None and record["where"] == IN_KEYCHAIN
-        gone = self._keys.remove_item()
+        # Under the name the record itself gives: the directory's present name for its item may be another.
+        item = record["item"] if record is not None else self._settings_store.item_name()
+        gone = self._keys.remove_item(item)
         if must and in_keychain and gone is not True:
             raise UploadRefused(KEYCHAIN_FAILED)
         self._keys.drop_from_memory()
-        if gone is None:
-            # No keychain to ask: an item is there if this key was put in one, or an earlier one was left.
-            return in_keychain or bool(self._state.read()["key_left"])
-        return not gone
+        return self._left_after(gone, item, in_keychain)
+
+    def _left_after(self, gone: bool | None, item: str, was_there: bool) -> dict[str, Any]:
+        """What the state is to say about a key that may be left in a keychain, after the item ``item`` was
+        asked to be removed: ``gone`` is the keychain's answer (removed or not there, not removed, nobody to
+        ask) and ``was_there`` whether a key was put under that name.
+
+        Noted with the item's name, so that it can be taken out later under that very name; an earlier note
+        about an item of another name stands until that item is gone.
+        """
+        state = self._state.read()
+        if gone is False or (gone is None and was_there):
+            return {"key_left": True, "left_item": item}
+        if gone and state["left_item"] in (None, item):
+            return {"key_left": False, "left_item": None}
+        return {"key_left": state["key_left"], "left_item": state["left_item"]}
 
     def save_key(self, key: AccessKey, saved_by: str) -> str:
         """Keep ``key`` as the station's access key and return where it is kept.
@@ -384,14 +403,18 @@ class UploadService:
             # The item says whose it is: this server's, under this record. A record put back from another day
             # then finds a key that is not its own.
             record_id, server = secrets.token_urlsafe(9), settings.server_digest()
-            where = self._keys.save(key, (server, record_id))
-            left = False
+            # The item's name is this configuration directory's own: another directory of the same login has
+            # another, and neither finds, uses nor removes the other's key.
+            item = self._settings_store.item_name()
+            where = self._keys.save(key, (server, record_id), item)
             if where == MEMORY:
                 # The keychain did not take the key. Whatever it holds under the key's name is not the
                 # station's key any more: removed now when it can be, else noted and removed later.
-                gone = self._keys.remove_item()
+                gone = self._keys.remove_item(item)
                 was_there = before["key"] is not None and before["key"]["where"] == IN_KEYCHAIN
-                left = gone is False or (gone is None and (was_there or before["key_left"]))
+                left = self._left_after(gone, item, was_there)
+            else:
+                left = self._left_after(True, item, False)
             record = {
                 "where": where,
                 "since": _now(),
@@ -399,8 +422,9 @@ class UploadService:
                 "id": record_id,
                 # The server this key was entered for: it is never handed out for settings that name another.
                 "server": server,
+                "item": item,
             }
-            self._state.change(lambda state: state.update(key=record, key_gone=None, hold=None, key_left=left))
+            self._state.change(lambda state: state.update(key=record, key_gone=None, hold=None, **left))
         with self._guard:
             self._stopped = None
         self._drop_wish()
@@ -412,7 +436,7 @@ class UploadService:
         with self._key_lock:
             left = self._let_go_of_key(self._state.read()["key"], must=True)
             gone = {"why": "forgotten", "at": _now(), "by": forgotten_by}
-            self._state.change(lambda state: state.update(key=None, key_gone=gone, hold=None, key_left=left))
+            self._state.change(lambda state: state.update(key=None, key_gone=gone, hold=None, **left))
         self._drop_wish()
         self._invalidate()
 
@@ -560,6 +584,7 @@ class UploadService:
                 mock_capture=self._mock_capture,
                 requested=self._requested,
                 settling=self._settling,
+                state_unreadable=self._state.unreadable,
             )
 
     def describe(self, at_station: bool, station_problem: str | None = None) -> dict[str, Any]:
@@ -669,44 +694,60 @@ class UploadService:
             if record is None or record["server"] == settings.server_digest():
                 return
             left = self._let_go_of_key(record, must=False)
-            gone = {"why": "address_changed", "at": _now(), "by": ""}
-            self._change_state(lambda state: state.update(key=None, key_gone=gone, hold=None, key_left=left))
+            # Said for what it was: the station's own value lost at this start, or settings that name another
+            # server.
+            why = "value_lost" if self._settings_store.salt_lost else "address_changed"
+            gone = {"why": why, "at": _now(), "by": ""}
+            self._change_state(lambda state: state.update(key=None, key_gone=gone, hold=None, **left))
         self._drop_wish()
-        logger.warning("the settings on disk name another server than the key's; the key is forgotten")
+        told = {
+            "value_lost": "the value for upload's digests was lost",
+            "address_changed": "the settings on disk name another server than the key's",
+        }
+        logger.warning("%s; the key is forgotten", told[why])
 
     def _tidy_keychain(self) -> None:
         """Take out of the keychain a key under upload's name that is not the station's key.
 
-        Two ways there can be one: an earlier key was replaced or dropped while the keychain could not be
-        reached (noted in the state as left), or the station's record of a key was lost or put back from
-        another day (not noted anywhere, so it is looked for after every start of a station that has upload
-        settings). Such a key is never used. A keychain that is there and would not answer or let go is asked
-        again seldom (``_LEFT_KEY_SECONDS``): asking a locked keychain can put a question on the screen, which
-        is also why a station that never set upload up is not asked at all. The page is then told a key may
-        be in it. While no keychain is there at all, nothing can be known; every round looks for one.
+        Three ways there can be one: an earlier key was replaced or dropped while the keychain could not be
+        reached (noted in the state as left, with its item's name); the station's record of a key was lost
+        (the state file is absent, or was read and names no key), which is looked for after every start of a
+        station that has upload settings; or an item of the name every directory once shared. None is ever
+        used. Only this configuration directory's own item names are asked for, so another directory of the
+        same login keeps its key.
+
+        A state file that could not be read is not a state without a key: the keychain is then left alone,
+        and the page says so. A keychain that is there and would not answer or let go is asked again seldom
+        (``_LEFT_KEY_SECONDS``): asking a locked keychain can put a question on the screen, which is also why
+        a station that never set upload up is not asked at all. The page is then told a key may be in it.
+        While no keychain is there at all, nothing can be known; every round looks for one.
         """
+        if self._state.unreadable:
+            return
         with self._guard:
             set_up = self._settings is not None or self._settings_problem is not None
         with self._key_lock:
             state = self._state.read()
+            if not (state["key_left"] or (set_up and self._unrecorded_possible)):
+                return
+            if time.monotonic() - self._left_key_asked < self._left_key_seconds:
+                return
+            own = self._settings_store.item_name()
+            names = {OLD_ITEM, own, state["left_item"] or own}
             if state["key"] is not None and state["key"]["where"] == IN_KEYCHAIN:
-                # The key in the keychain is the station's (whether it is, is asked each time it is read):
-                # nothing of another one is left beside it.
-                gone = True
-            elif not (state["key_left"] or (set_up and self._unrecorded_possible)):
-                return
-            elif time.monotonic() - self._left_key_asked < self._left_key_seconds:
-                return
-            else:
-                gone = self._keys.remove_item()
+                # The item of that name is the station's key (whether it is, is asked each time it is read).
+                names.discard(state["key"]["item"])
+            answers = [self._keys.remove_item(name) for name in sorted(names)]
+            # Known to be gone, known to be perhaps there, or not known at all (no keychain to ask).
+            gone = False if False in answers else None if None in answers else True
             if gone:
                 self._unrecorded_possible = False
             elif gone is False:
                 self._left_key_asked = time.monotonic()
-            # Known to be gone, known to be perhaps there, or not known at all (no keychain to ask).
             left = state["key_left"] if gone is None else not gone
             if left != state["key_left"]:
-                self._change_state(lambda state: state.update(key_left=left))
+                noted = (state["left_item"] or own) if left else None
+                self._change_state(lambda state: state.update(key_left=left, left_item=noted))
 
     # --- looking at the batches ------------------------------------------------------------------------------
 
@@ -720,7 +761,19 @@ class UploadService:
         if cached is None or cached[0] != written:
             cached = (written, plan_batch(session.parent, session))
             self._plans[session.name] = cached
+            for directory, rule in cached[1].held.values():
+                self._log_held(directory, rule)
         return cached[1]
+
+    def _log_held(self, directory: Path, rule: str) -> None:
+        """Name a held take, or a held copy, in the log: its directory and the rule that held it, once in a
+        run. The page says how many are held; which they are is a path, and paths belong in the log. Never the
+        file's other name: that is somewhere this station has no business looking."""
+        if directory not in self._held_logged:
+            self._held_logged.add(directory)
+            # Written with its control characters spelled out, which is what one of the rules is about.
+            shown = str(directory).encode("unicode_escape").decode("ascii")
+            logger.warning("a take is held and not uploaded (%s): %s", rule, shown)
 
     def _size(self, tree: _Tree) -> int:
         """The bytes of a take or copy, counted once: a finished take's files do not change in size."""
@@ -735,21 +788,31 @@ class UploadService:
             self._sizes[key] = total
         return self._sizes[key]
 
-    def _trees(self, plan: BatchPlan, with_copies: bool) -> list[_Tree]:
+    def _trees(self, plan: BatchPlan, planned: list[PlannedTake], with_copies: bool) -> list[_Tree]:
         """Everything of a batch there is to send: its takes, then the aligned copies the station has made."""
         takes = [
             _Tree(plan.session_id, TAKES, take.folder, take.location, take.directory, take.episode_id)
-            for take in plan.takes
+            for take in planned
         ]
         copies = []
-        for take in plan.takes if with_copies else ():
+        for take in planned if with_copies else ():
             copy = aligned_copy(take)
-            # A copy that holds a file that is not sent as it is, is not sent: looked at once, then kept.
-            if copy is not None and not self._odd.setdefault((ALIGNED, take.location), holds_odd_file(copy)):
+            if copy is not None and not self._copy_is_held(take, copy):
                 copies.append(
                     _Tree(plan.session_id, ALIGNED, ALIGNED_FOLDER, take.location, copy, take.episode_id)
                 )
         return takes + copies
+
+    def _copy_is_held(self, take: PlannedTake, copy: Path) -> bool:
+        """Whether a time-aligned copy holds a file that is not sent as it is: looked at once, then kept, and
+        named in the log when it does."""
+        key = (ALIGNED, take.location)
+        if key not in self._odd:
+            rule = why_held(copy)
+            self._odd[key] = rule is not None
+            if rule is not None:
+                self._log_held(copy, rule)
+        return self._odd[key]
 
     def _look(self) -> None:
         """Read which batches there are, which have ended and what of each waits. Read-only."""
@@ -770,16 +833,23 @@ class UploadService:
             ended, wait = self._ended.ended(session, open_session)
             if ended is None:
                 look_again = wait if look_again is None else min(look_again, wait)
-            trees = self._trees(plan, with_copies) if ended else []
+            # A take found held at a send (a second name that appeared after the batch was planned) is held
+            # from then on, whatever a later plan makes of it, and is counted with the held ones.
+            planned = [take for take in plan.takes if not self._odd.get((TAKES, take.location))]
+            never = dict(plan.never)
+            if len(planned) < len(plan.takes):
+                never[ODD] = never.get(ODD, 0) + len(plan.takes) - len(planned)
+            trees = self._trees(plan, planned, with_copies) if ended else []
             waiting = [
                 tree
                 for tree in trees
                 if not self._ledger.is_uploaded(plan.session_id, tree.section, tree.location)
             ]
-            row = self._row(plan, day, numbers.get(day) if day else None, ended, trees, waiting)
+            row = self._row(plan, planned, never, day, numbers.get(day) if day else None, ended, trees, waiting)
             # A batch of an earlier day that is sent whole is counted and left out of the list, and so is one
-            # that never had anything to send.
-            if ended and not waiting and day is not None and day < today - datetime.timedelta(days=1):
+            # that never had anything to send; but never one with takes that are held, which must stay said.
+            old = day is not None and day < today - datetime.timedelta(days=1)
+            if ended and not waiting and old and not never.get(ODD):
                 older += bool(trees)
                 continue
             batches.append(_Batch(plan, ended, trees, waiting, row))
@@ -790,6 +860,8 @@ class UploadService:
     def _row(
         self,
         plan: BatchPlan,
+        planned: list[PlannedTake],
+        never: dict[str, int],
         day: datetime.date | None,
         number: int | None,
         ended: bool | None,
@@ -798,7 +870,7 @@ class UploadService:
     ) -> status.BatchRow:
         """A batch's numbers for the page."""
         counts: dict[str, int] = {}
-        for take in plan.takes:
+        for take in planned:
             counts[take.outcome] = counts.get(take.outcome, 0) + 1
         sent = [tree for tree in trees if tree not in waiting]
         stamps = [
@@ -814,8 +886,8 @@ class UploadService:
             ended_at=changed.isoformat(timespec="seconds") if changed else None,
             ended=ended,
             counts=counts,
-            never=dict(plan.never),
-            takes=len(plan.takes),
+            never=never,
+            takes=len(planned),
             takes_uploaded=sum(tree.section == TAKES for tree in sent),
             copies=sum(tree.section == ALIGNED for tree in trees),
             copies_uploaded=sum(tree.section == ALIGNED for tree in sent),
@@ -967,7 +1039,7 @@ class UploadService:
                 return None
             in_keychain = record["where"] == IN_KEYCHAIN
             try:
-                key = self._keys.load(in_keychain, (record["server"], record["id"]))
+                key = self._keys.load(in_keychain, (record["server"], record["id"]), record["item"])
             except KeychainFailed:
                 self._hold({"kind": KEYCHAIN, "at": _now()})
                 return None
@@ -977,21 +1049,16 @@ class UploadService:
                 # out, or noted as left when it cannot be, and the page asks for the key again.
                 left = self._let_go_of_key(record, must=False)
                 replaced = {"why": "replaced", "at": _now(), "by": ""}
-                self._change_state(lambda state: state.update(key=None, key_gone=replaced, key_left=left))
+                self._change_state(lambda state: state.update(key=None, key_gone=replaced, **left))
                 self._drop_wish()
                 return None
             if key is None:
                 # Recorded and not there: removed from the keychain by something other than this page, or
                 # held in a memory that is no longer this process's. There is no key any more.
                 gone = {"why": "missing" if in_keychain else "restarted", "at": _now(), "by": ""}
-
-                def apply(state: dict[str, Any]) -> None:
-                    """No key any more; a keychain that answered and holds none has nothing left in it."""
-                    state.update(key=None, key_gone=gone)
-                    if in_keychain:
-                        state["key_left"] = False
-
-                self._change_state(apply)
+                # A keychain that answered and holds none has nothing left under that name.
+                left = self._left_after(True, record["item"], False) if in_keychain else {}
+                self._change_state(lambda state: state.update(key=None, key_gone=gone, **left))
                 self._drop_wish()
                 return None
         _no_core_dumps()
@@ -1098,7 +1165,7 @@ class UploadService:
                 self._hold({"kind": client.KEY_EXPIRED, "at": _now()})
                 return
             gone = {"why": "run_out", "at": _now(), "by": ""}
-            self._change_state(lambda state: state.update(key=None, key_gone=gone, hold=None, key_left=left))
+            self._change_state(lambda state: state.update(key=None, key_gone=gone, hold=None, **left))
         self._drop_wish()
 
     # --- sending ---------------------------------------------------------------------------------------------
@@ -1253,13 +1320,11 @@ class UploadService:
         disk: a file changed since it was read, or the take was reported as rewritten meanwhile (a corrected
         task). It then stays part-way and is sent again.
         """
-        if self._odd.get((TAKES, tree.location)) or holds_odd_file(tree.directory):
+        rule = why_held(tree.directory)
+        if rule is not None or self._odd.get((TAKES, tree.location)):
             # A file with a second name, or a name with a control character, appeared since the batch was
-            # looked at: the take is held whole, and its copy with it. It is planned again, and then said to
-            # be held.
-            self._odd[(tree.section, tree.location)] = True
-            self._plans.pop(tree.session_id, None)
-            return False
+            # looked at: the take is held whole, and its copy with it, from now on.
+            return self._hold_tree(tree, rule)
         prefix = object_name(settings.folder(tree.folder), tree.location)
         # Read before the first file is looked at: a report that arrives from here on is seen at the end.
         changes = self._ledger.changes(tree.session_id, tree.location)
@@ -1284,6 +1349,9 @@ class UploadService:
                 self._note(tree, {"state": "partial", "episode_id": tree.episode_id, "done": done}, save=due)
                 saved_at = time.monotonic() if due else saved_at
             listed.append({"name": name, "bytes": found.st_size, "sha256": digest})
+        if not listed:
+            # Nothing of it could be listed to be sent: a take is never called uploaded with no file in it.
+            return self._hold_tree(tree, UNLISTED)
         if may_list:
             self._compare_listing(storage, prefix, listed, tree, epoch)
         total = sum(file["bytes"] for file in listed)
@@ -1317,6 +1385,16 @@ class UploadService:
             # Reported as rewritten while it was sent: nothing of it is taken as sent, and it goes again whole.
             self._note(tree, {"state": "partial", "episode_id": tree.episode_id, "done": {}})
         return recorded
+
+    def _hold_tree(self, tree: _Tree, rule: str | None) -> bool:
+        """Hold a take or a copy that turned out, at its send, not to be sendable as it is; returns False, as
+        the send of something that was not recorded as uploaded does. ``rule`` is why, or None for a copy that
+        is held only because its take is. The batch is planned again, so that the page says it."""
+        if rule is not None:
+            self._log_held(tree.directory, rule)
+        self._odd[(tree.section, tree.location)] = True
+        self._plans.pop(tree.session_id, None)
+        return False
 
     def _still_as_sent(self, tree: _Tree, done: dict[str, list[Any]]) -> tuple[dict[str, list[Any]], bool]:
         """What of a take is on disk now exactly as it was when it was sent, by size and time: the records of

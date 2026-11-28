@@ -71,7 +71,9 @@ describe("useUploadStatus", () => {
 
   it("says which states are worth reading every second", () => {
     expect(["testing", "queued", "uploading", "paused_recording", "trying_again", "settling"].map((state) => uploadIsBusy(uploadAnswer("waiting", { state })))).toEqual([true, true, true, true, true, true]);
-    expect(["waiting", "paused", "stopped", "up_to_date", "not_set_up", "held"].map((state) => uploadIsBusy(uploadAnswer("waiting", { state })))).toEqual([false, false, false, false, false, false]);
+    expect(["waiting", "paused", "stopped", "up_to_date", "not_set_up", "held", "takes_held"].map((state) => uploadIsBusy(uploadAnswer("waiting", { state })))).toEqual([false, false, false, false, false, false, false]);
+    // Held takes are nothing to watch by themselves; beside an upload, the upload is.
+    expect([uploadIsBusy(uploadAnswer("takes_held")), uploadIsBusy(uploadAnswer("held_while_uploading"))]).toEqual([false, true]);
     expect(uploadIsBusy(null)).toBe(false);
   });
 

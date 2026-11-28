@@ -65,6 +65,8 @@ _MAX_REGION_CHARS = 64
 _MAX_CA_CHARS = 256 * 1024
 #: How long the random value for digests is, written as hexadecimal digits.
 _SALT_HEX_CHARS = 64
+#: How much of the digest that names a directory's keychain item is in the name.
+_ITEM_TAG_CHARS = 16
 _BUCKET_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
 _REGION_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
@@ -416,6 +418,7 @@ class SettingsStore:
         self._keep_out = tuple(keep_out)
         self._logged: str | None = None
         self._salt: str | None = None
+        self._salt_lost = False
 
     @property
     def directory(self) -> Path:
@@ -475,8 +478,28 @@ class SettingsStore:
         which is the safe side.
         """
         if self._salt is None:
-            self._salt = self._stored_salt() or self._new_salt()
+            stored = self._stored_salt()
+            # Settings that are there without their value had one once: it is lost, not new.
+            self._salt_lost = not stored and self._has_settings_file()
+            self._salt = stored or self._new_salt()
         return self._salt
+
+    def _has_settings_file(self) -> bool:
+        """Whether a settings file is in the directory, as far as it can be looked at."""
+        return os.path.exists(self._directory / SETTINGS_FILE_NAME)
+
+    @property
+    def salt_lost(self) -> bool:
+        """Whether the random value had to be made anew at this run although the station already had settings:
+        it was lost, damaged or not private. Every digest made before is then another's."""
+        self.salt()
+        return self._salt_lost
+
+    def item_name(self) -> str:
+        """The name of this configuration directory's item in the keychain: derived from its random value, so
+        that it is the directory's own, and in a way that does not give the value away."""
+        own = hmac.new(self.salt().encode(), b"keychain item", hashlib.sha256).hexdigest()[:_ITEM_TAG_CHARS]
+        return f"access-key-{own}"
 
     def _stored_salt(self) -> str:
         """The value in the file when the place and the file are this login's own and it is one; else empty."""

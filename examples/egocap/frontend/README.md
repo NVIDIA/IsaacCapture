@@ -235,6 +235,12 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
       reasons the page words (pending, rejected, discarded, calibration, no data found); takes recorded with
       mock capture, takes held over a file that cannot be sent as it is, and any reason a newer backend
       counts are said by the backend's sentence for the row, and a reason's name is never shown as sent.
+    - *Takes that are held.* The state `takes_held` is drawn like any other state, with the backend's three
+      steps under it and the attention mark; it is not a state that is read every second. Beside another
+      state the backend sends the notice `takes_held`, which the tab and End of day's Upload card draw with the
+      attention mark before its words, as the tab does the notice `state_unreadable`; the header's line shows
+      the backend's words ("...; 2 takes held", or "Upload needs attention: 2 takes held" with the attention
+      shape). No count is composed by the page: the status's `takes_held` field is read and not shown.
     - *Forget key* asks first in a dialog of the page (`ForgetKeyDialog.tsx`), opened over Settings, with "Keep
       the key" focused; Escape and a click beside it keep the key. The question says that the station is asked
       and promises no removal; the tab then shows the station's answer.

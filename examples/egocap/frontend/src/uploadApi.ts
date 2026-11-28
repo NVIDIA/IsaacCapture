@@ -42,6 +42,7 @@ export type UploadState =
   | "settling"
   | "stopped"
   | "paused"
+  | "takes_held"
   | "up_to_date"
   | "unavailable";
 
@@ -56,8 +57,10 @@ export type UploadLineShape = "off" | "waiting" | "active" | "paused" | "retry" 
 
 /** An extra line above the state line: `remote` (the page is open on another device), `address` (it is open on
  * the station computer, at an address that does not name it), `memory` (the station has no keychain, so the key
- * is held in memory), `key_left` (an earlier key may still be in a keychain that could not be reached) or `mock`
- * (the station records from mock capture, whose takes are never uploaded). */
+ * is held in memory), `key_left` (an earlier key may still be in a keychain that could not be reached), `mock`
+ * (the station records from mock capture, whose takes are never uploaded), `takes_held` (takes are held over a
+ * file that cannot be sent as it is, while others wait or are being sent) or `state_unreadable` (upload's own
+ * record could not be read when the station's services started). */
 export interface UploadNotice {
   /** Which notice it is. */
   id: string;
@@ -218,6 +221,14 @@ export interface UploadRule {
   to: string;
 }
 
+/** The takes that are held because a file in them cannot be sent as it is, counted apart from what waits. */
+export interface UploadHeld {
+  /** How many batches hold such takes. */
+  batches: number;
+  /** How many takes are held. */
+  takes: number;
+}
+
 /** `GET /api/upload`, and the answer to every command. */
 export interface UploadStatus {
   /** Whether this browser is the station computer, the only place a key or a storage setting may be typed. */
@@ -259,6 +270,8 @@ export interface UploadStatus {
   never_note: string;
   /** How many earlier batches, uploaded whole, the list leaves out. */
   older_uploaded: number;
+  /** The takes held over a file that cannot be sent as it is; the backend's sentences say what to do. */
+  takes_held: UploadHeld;
   /** Where each kind of take is uploaded to. */
   what_goes_where: UploadRule[];
   /** The sentence under that list. */
@@ -494,6 +507,7 @@ export function parseUploadStatus(value: unknown): UploadStatus {
   const auto = isRecord(value.auto) ? value.auto : {};
   const notices = Array.isArray(value.notices) ? value.notices.filter(isRecord) : [];
   const rules = Array.isArray(value.what_goes_where) ? value.what_goes_where.filter(isRecord) : [];
+  const held = isRecord(value.takes_held) ? value.takes_held : {};
   return {
     // Anything but a plain "yes" holds the controls that type a key or a setting.
     at_station: value.at_station === true,
@@ -515,6 +529,7 @@ export function parseUploadStatus(value: unknown): UploadStatus {
     batches_note: textOf(value.batches_note),
     never_note: textOf(value.never_note),
     older_uploaded: numberOf(value.older_uploaded),
+    takes_held: { batches: numberOf(held.batches), takes: numberOf(held.takes) },
     what_goes_where: rules.map((rule) => ({ take: textOf(rule.take), to: textOf(rule.to) })),
     what_goes_where_note: textOf(value.what_goes_where_note),
   };

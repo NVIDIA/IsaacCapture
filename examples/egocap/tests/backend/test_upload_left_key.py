@@ -106,15 +106,16 @@ def test_a_locked_keychain_is_asked_again_seldom_and_the_note_goes_when_it_lets_
     rig.service.round()
     entered = rig.http.put("/api/upload/key", json=dict(KEY))
     assert entered.json()["setup"]["key"]["where"] == "memory" and rig.notices() == ["memory", "key_left"]
-    asked: list[int] = []
+    asked: list[str] = []
     remove_item = rig.service._keys.remove_item
-    rig.service._keys.remove_item = lambda: (asked.append(1), remove_item())[1]
+    rig.service._keys.remove_item = lambda name: (asked.append(name), remove_item(name))[1]
     # Once a minute at the most: a locked keychain may ask the person at the screen each time it is asked.
     rig.service._left_key_seconds = 3600.0
     rig.service._left_key_asked = float("-inf")
     for _ in range(3):
         rig.service.round()
-    assert len(asked) == 1 and rig.in_keychain
+    # One round asked, under the names a key of this directory can be under; the others did not.
+    assert len(asked) == len(set(asked)) == 2 and rig.in_keychain
     rig.station.keychain.failing = set()
     rig.service._left_key_seconds = 0.0
     rig.service.round()

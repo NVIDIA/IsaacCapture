@@ -25,6 +25,7 @@ def test_a_fresh_station_has_the_switch_off_and_nothing_else(tmp_path: Path):
         "key": None,
         "key_gone": None,
         "key_left": False,
+        "left_item": None,
         "test": None,
         "hold": None,
         "in_flight": [],
@@ -36,6 +37,7 @@ def test_a_change_is_written_privately_and_survives_a_restart(tmp_path: Path):
     settings = SettingsStore(tmp_path / "upload")
     store = StateStore(settings)
     key = {"where": "keychain", "since": "2026-11-27T08:52:00", "by": "alex", "id": "one", "server": "a server"}
+    key["item"] = "an item"
     returned = store.change(lambda state: state.update(auto=True, key=dict(key)))
     assert returned["auto"] is True
     path = settings.directory / STATE_FILE_NAME
@@ -53,7 +55,17 @@ def test_a_damaged_or_older_file_reads_as_far_as_it_can_be_trusted(tmp_path: Pat
     settings.directory.mkdir(mode=0o700)
     (settings.directory / STATE_FILE_NAME).write_text(content)
     state = StateStore(settings).read()
-    assert set(state) == {"auto", "paused", "key", "key_gone", "key_left", "test", "hold", "in_flight"}
+    assert set(state) == {
+        "auto",
+        "paused",
+        "key",
+        "key_gone",
+        "key_left",
+        "left_item",
+        "test",
+        "hold",
+        "in_flight",
+    }
     assert state["auto"] is (content.startswith("{"))
 
 
@@ -90,9 +102,17 @@ _TEST = {
 _GOOD = {
     "auto": True,
     "paused": False,
-    "key": {"where": "memory", "since": "2026-11-27T08:52:00", "by": "alex", "id": "one", "server": "a server"},
+    "key": {
+        "where": "memory",
+        "since": "2026-11-27T08:52:00",
+        "by": "alex",
+        "id": "one",
+        "server": "a server",
+        "item": "an item",
+    },
     "key_gone": {"why": "forgotten", "at": "2026-11-27T15:02:00", "by": "sam"},
     "key_left": True,
+    "left_item": "an item",
     "test": _TEST,
     "hold": {"kind": "key_unknown", "at": "2026-11-27T09:00:00"},
     "in_flight": [{"name": "a/b", "attempt": "one"}],
@@ -116,8 +136,8 @@ def test_a_state_this_code_wrote_is_read_back_whole(tmp_path: Path):
         ("auto", "yes"),
         ("paused", 1),
         ("key", "x"),
-        ("key", {"where": "a file", "since": "s", "by": "b", "id": "i", "server": "d"}),
-        ("key", {"where": "keychain", "since": 5, "by": "b", "id": "i", "server": "d"}),
+        ("key", {"where": "a file", "since": "s", "by": "b", "id": "i", "server": "d", "item": "n"}),
+        ("key", {"where": "keychain", "since": 5, "by": "b", "id": "i", "server": "d", "item": "n"}),
         # A key's record that does not say which server it was entered for is not a record to act on.
         ("key", {"where": "keychain", "since": "s", "by": "b", "id": "i"}),
         ("key_left", "perhaps"),
@@ -140,6 +160,7 @@ def test_a_state_this_code_wrote_is_read_back_whole(tmp_path: Path):
 def test_a_field_of_another_shape_reads_as_if_it_were_not_there(tmp_path: Path, name, value):
     state = _stored(tmp_path, {**_GOOD, name: value})
     fresh = {"auto": False, "paused": False, "key_left": False, "in_flight": []}
+    assert _stored(tmp_path, {**_GOOD, "left_item": 7})["left_item"] is None
     assert state[name] == fresh.get(name)
     # The other fields are read as they are.
     assert all(state[other] == _GOOD[other] for other in _GOOD if other != name)
@@ -155,3 +176,43 @@ def test_a_state_file_too_deep_to_parse_reads_as_fresh(tmp_path: Path):
     settings.directory.mkdir(mode=0o700)
     (settings.directory / STATE_FILE_NAME).write_text('{"auto": ' + "[" * 100000 + "]" * 100000 + "}")
     assert StateStore(settings).read()["auto"] is False
+
+
+@pytest.mark.parametrize(
+    "content", ["not json", "[1]", '"a text"', '{"auto": ' + "[" * 100000 + "]" * 100000 + "}"]
+)
+def test_a_state_file_that_could_not_be_read_is_said_to_be_so_and_is_not_a_state_without_a_key(
+    tmp_path: Path, content
+):
+    settings = SettingsStore(tmp_path / "upload")
+    settings.directory.mkdir(mode=0o700)
+    (settings.directory / STATE_FILE_NAME).write_text(content)
+    store = StateStore(settings)
+    assert store.unreadable is True and store.read()["key"] is None
+    # Once a record is written it can be read: the one that could not be is replaced.
+    store.change(lambda state: state.update(paused=True))
+    assert store.unreadable is False and StateStore(settings).unreadable is False
+
+
+def test_a_state_file_that_is_absent_or_names_no_key_was_read(tmp_path: Path):
+    settings = SettingsStore(tmp_path / "upload")
+    assert StateStore(settings).unreadable is False
+    settings.directory.mkdir(mode=0o700)
+    (settings.directory / STATE_FILE_NAME).write_text(json.dumps({"auto": True, "key": {"where": "nowhere"}}))
+    store = StateStore(settings)
+    assert store.unreadable is False and store.read()["key"] is None
+
+
+def test_a_state_file_this_login_may_not_read_or_in_a_refused_place_could_not_be_read(tmp_path: Path):
+    settings = SettingsStore(tmp_path / "upload")
+    settings.directory.mkdir(mode=0o700)
+    path = settings.directory / STATE_FILE_NAME
+    path.write_text(json.dumps({"auto": True}))
+    path.chmod(0o000)
+    try:
+        assert StateStore(settings).unreadable is True
+    finally:
+        path.chmod(0o600)
+    repository = tmp_path / "repository"
+    (repository / ".git").mkdir(parents=True)
+    assert StateStore(SettingsStore(repository)).unreadable is True

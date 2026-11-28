@@ -53,6 +53,7 @@ __all__ = [
     "group_files",
     "has_control_character",
     "holds_odd_file",
+    "why_held",
     "is_plain_name",
     "plan_batch",
     "take_files",
@@ -105,6 +106,9 @@ class BatchPlan:
     never: dict[str, int] = field(default_factory=dict)
     #: The same takes one by one: why each is never uploaded, by take.
     skipped: dict[str, str] = field(default_factory=dict)
+    #: The takes that are held for a file that is not sent as it is: each one's directory and which rule held
+    #: it (see :func:`why_held`), by take.
+    held: dict[str, tuple[Path, str]] = field(default_factory=dict)
     #: Records that could not be read: takes the plan cannot account for.
     unreadable: int = 0
     #: When the last of its records was written, as the file system's time.
@@ -150,20 +154,32 @@ def _own_file(path: Path) -> bool:
         found = os.lstat(path)
     except OSError:
         return False
-    return stat.S_ISREG(found.st_mode) and found.st_nlink == 1
+    # One name, or none where a file system does not count them: either way no second name is known.
+    return stat.S_ISREG(found.st_mode) and found.st_nlink <= 1
 
 
-def holds_odd_file(directory: Path) -> bool:
-    """Whether a take, or a time-aligned copy, holds something that is not sent as it is: a regular file that
-    has a second name somewhere (a hard link), or a file or directory whose name holds a control character.
+#: Why a take is held, as the log names it: a file of it has a second name; a name in it holds a control
+#: character; or none of its files can be listed to be sent.
+LINKED, NAMED, UNLISTED = (
+    "a file with a link count above one",
+    "a name with a control character",
+    "no file to send",
+)
+
+
+def why_held(directory: Path) -> str | None:
+    """Why a take, or a time-aligned copy, is not sent as it is, or None when it is: a regular file that has a
+    second name somewhere (a hard link), a file or directory whose name holds a control character, or no file
+    at all that could be sent.
 
     Such a take is held whole, and said to be: sending it without the file would call an incomplete take
     complete, and sending the file would send what may be another file's content, or name an object after an
-    escape or a line end.
+    escape or a line end; and a take is never called uploaded with nothing of it sent.
     """
+    sendable = 0
     for current, names, files in os.walk(directory, followlinks=False):
         if any(has_control_character(name) for name in (*names, *files)):
-            return True
+            return NAMED
         for name in files:
             try:
                 found = os.lstat(Path(current) / name)
@@ -171,15 +187,22 @@ def holds_odd_file(directory: Path) -> bool:
                 # Gone since the listing: nothing of it to send.
                 continue
             if stat.S_ISREG(found.st_mode) and found.st_nlink > 1:
-                return True
-    return False
+                return LINKED
+            sendable += stat.S_ISREG(found.st_mode)
+    return None if sendable else UNLISTED
+
+
+def holds_odd_file(directory: Path) -> bool:
+    """Whether a take, or a time-aligned copy, is held: see :func:`why_held`."""
+    return why_held(directory) is not None
 
 
 def _uploadable(
     root: Path, session_path: Path, manifest: EpisodeManifest, outcome: str
-) -> tuple[PlannedTake | None, str]:
+) -> tuple[PlannedTake | None, str, tuple[Path, str] | None]:
     """The take as planned; or None, with why, when its data is not where its record says or not its own
-    (``MISSING``), or holds a file that is not sent as it is (``ODD``)."""
+    (``MISSING``), or is held for a file that is not sent as it is (``ODD``, with its directory and the rule
+    that held it)."""
     try:
         directory = final_dir(session_path, manifest)
         # The directory must carry this take's own stamp: one that was copied over or swapped is not uploaded.
@@ -189,13 +212,14 @@ def _uploadable(
         location = directory.relative_to(root).as_posix()
     except (OSError, ValueError, KeyError, TypeError):
         # Not where its record says, or a record whose words about the place are not of the expected shape.
-        return None, MISSING
+        return None, MISSING, None
     if not owned:
-        return None, MISSING
-    if has_control_character(location) or holds_odd_file(directory):
-        # Its place has a control character in its name, or it holds a file that is not sent as it is.
-        return None, ODD
-    return PlannedTake(manifest.episode_id, manifest.episode_index, outcome, location, directory), MISSING
+        return None, MISSING, None
+    # Its place has a control character in its name, or it holds a file that is not sent as it is.
+    rule = NAMED if has_control_character(location) else why_held(directory)
+    if rule is not None:
+        return None, ODD, (directory, rule)
+    return PlannedTake(manifest.episode_id, manifest.episode_index, outcome, location, directory), MISSING, None
 
 
 def plan_batch(root: Path, session_path: Path) -> BatchPlan:
@@ -205,6 +229,7 @@ def plan_batch(root: Path, session_path: Path) -> BatchPlan:
     takes: list[PlannedTake] = []
     never: dict[str, int] = {}
     skipped: dict[str, str] = {}
+    held: dict[str, tuple[Path, str]] = {}
     changed_at = 0.0
     for manifest in sorted(scan.manifests, key=lambda record: record.episode_index):
         try:
@@ -213,7 +238,7 @@ def plan_batch(root: Path, session_path: Path) -> BatchPlan:
             # The record went away since the scan (a discard finishing); the next plan no longer has it.
             continue
         outcome = episode_disposition(manifest)
-        planned = None
+        planned, why = None, None
         if manifest.synthetic_capture is not None and manifest.synthetic_capture is not False:
             # Recorded from the capture side's mock or a replay, by the take's own record: a practice take,
             # whatever became of it. Only a record that says no, or does not say, is a real take: any other
@@ -222,7 +247,7 @@ def plan_batch(root: Path, session_path: Path) -> BatchPlan:
         elif manifest.capture_checks_exempt:
             reason = CALIBRATION
         elif outcome in FOLDER_OF_OUTCOME:
-            planned, reason = _uploadable(root, session_path, manifest, outcome)
+            planned, reason, why = _uploadable(root, session_path, manifest, outcome)
         else:
             reason = outcome
         if planned is not None:
@@ -230,8 +255,12 @@ def plan_batch(root: Path, session_path: Path) -> BatchPlan:
         else:
             never[reason] = never.get(reason, 0) + 1
             skipped[manifest.episode_id] = reason
+        if why is not None:
+            held[manifest.episode_id] = why
     # A record written for another session is one nothing may act on; it is counted with the unreadable ones.
-    return BatchPlan(session_path.name, session_path, tuple(takes), never, skipped, len(scan.problems), changed_at)
+    return BatchPlan(
+        session_path.name, session_path, tuple(takes), never, skipped, held, len(scan.problems), changed_at
+    )
 
 
 def take_files(directory: Path) -> list[tuple[str, Path]]:

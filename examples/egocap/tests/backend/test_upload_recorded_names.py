@@ -269,7 +269,7 @@ def test_a_take_that_holds_a_file_with_a_second_name_is_held_whole_and_said_to_b
     told = station.service.describe(True)
     (row,) = told["batches"]
     # The good take is uploaded; the two are held, said in a sentence of their own, and nothing waits forever.
-    assert told["state"] == "up_to_date" and row["state"] == "uploaded" and row["never"] == {"odd": 2}
+    assert told["state"] == "takes_held" and row["state"] == "uploaded" and row["never"] == {"odd": 2}
     assert row["sentence"].endswith(text.odd_takes(2)) and text.odd_takes(1).startswith("1 take holds a file")
     assert not any("episode_1" in name or "episode_2" in name for name in station.sent())
     assert not any(b"PRIVATE" in body for body in station.store.objects.values())
@@ -308,7 +308,7 @@ def test_a_second_name_that_appears_after_the_batch_was_looked_at_holds_the_take
     station.service.round()
     told = station.service.describe(True)
     (row,) = told["batches"]
-    assert told["state"] == "up_to_date" and row["never"] == {"odd": 1}
+    assert told["state"] == "takes_held" and row["never"] == {"odd": 1}
     assert (row["takes"], row["takes_uploaded"], row["copies"], row["copies_uploaded"]) == (1, 1, 0, 0)
     sent = station.sent()
     # Nothing of the held take, its copy included; the other take, and not its copy.

@@ -45,6 +45,8 @@ repository.
   | Upload waiting: no access key | There is no key on this station. Enter one. |
   | Upload waiting: access key run out | The key had an end date and it has passed. Enter a new one. |
   | Upload needs attention | Something has to be done. Open the tab: it says what, in order. |
+  | Upload needs attention: 3 takes held | Everything else is uploaded, and three takes are held because a file in them cannot be sent as it is. Open the tab: it says what to do. |
+  | Uploading: 22 of 38 takes; 2 takes held | The line of whatever is going on, ending with the takes that are held meanwhile. |
   | Upload up to date | Every finished batch is uploaded. |
 
 - **The Upload tab.** At the top, one sentence that says where upload stands, a line under it, the steps to
@@ -182,14 +184,24 @@ it: it is never uploaded. The time-aligned copies are the only copies that are.
 takes it changed are uploaded again with their time-aligned copies, whether they had been uploaded or were
 being sent at that moment. A session is not uploaded while a correction is being written into it.
 
-**A take that is held.** A take is held, and its batch's row says so, when one of its files cannot be sent as
-it is: a file that also has a name somewhere else (a hard link), or a file or folder with a control character in
-its name. The row then ends with, for example, "2 takes hold a file that cannot be sent as it is (a file that
-also has a name somewhere else, or a name with a control character in it): not uploaded until that is put right
-and the station's services are started again." The other takes of the batch are uploaded; the day's report
-lists a held take as "Held: a file in it cannot be sent as it is". The recorder never writes such files itself.
-The usual cause is a backup tool that works inside the recordings and makes its snapshots with hard links: tell
-your team, and see the station checklist.
+**A take that is held.** A take is held when one of its files cannot be sent as it is: a file that also has a
+name somewhere else (a hard link), or a file or folder with a control character in its name. The recorder never
+writes such files itself; the usual cause is a backup tool that works inside the recordings and makes its
+snapshots with hard links. The other takes are uploaded as usual, and a held take is never left unsaid:
+
+- **While other takes wait or are being sent**, the header's line ends with "; 2 takes held", the tab shows a
+  notice above the state line ("2 takes are held: a file in them cannot be sent as it is."), and so does End of
+  day's Upload card.
+- **When nothing else is left to send**, the station does not say "up to date": the header says "Upload needs
+  attention: 2 takes held" and the tab's state line says the same, with the steps.
+- The batch's row ends with "2 takes hold a file that cannot be sent as it is (...): not uploaded until that is
+  put right and the station's services are started again.", and the day's report lists each such take as
+  "Held: a file in it cannot be sent as it is".
+
+What to do, as the tab lists it: look in this station's log for "a take is held" (each line names a take's
+folder and which of the two reasons it is); put it right, by having the backup tool copy instead of link or
+keep its copies outside the recordings folder, or by renaming the file or folder with the odd name; then
+restart the station's services. The takes are then uploaded. Tell your team, and see the station checklist.
 
 **"Waiting for the storage to answer an earlier request."** After a pause, a new key or a test, a request that
 was already on its way may still be unanswered. Nothing new is sent until the storage has answered it or the
@@ -237,7 +249,14 @@ by itself; there is nothing to press. With a storage that has stopped answering 
   the keychain is not the one that record was made for: it is not used, it is taken out, and the tab says "The
   key found in this computer's keychain ... was not the one this station had recorded". Enter the key and test
   again. The same happens after the small file `digest-salt` beside the settings was lost or replaced: the tab
-  then says the storage address was changed, although it was not. Nothing is lost either way.
+  then says "A file upload keeps beside its settings was lost, so the access key was forgotten." No storage
+  setting was changed and nothing was sent; enter the key again and test the connection. And once, after an
+  update, to a key that was saved by an earlier version of upload. Nothing is lost in any of these.
+- **"This station's record of upload could not be read."** Upload's own record (whether a key was entered, the
+  last test, the switch) could not be read when the station's services started. The station then runs as if
+  nothing had been recorded: the switch is off, and the Access key row says "Not known: this station's record of
+  upload could not be read. A key in this computer's keychain is left untouched." The notice goes when the
+  record can be read at a later start, or when a key is entered again.
 - **A settings file replaced on the disk** by a tool, and not through the page, is noticed: when it names
   another storage the key is forgotten and the page asks for it; when it names the same storage with another
   bucket, region or folder the page asks for a new test.
@@ -445,8 +464,8 @@ What holds everywhere:
 | The destination and client settings | `station-upload.json` in `<XDG_CONFIG_HOME or ~/.config>/egocap/upload/` | Mode 0600 in a 0700 directory, written whole. Refused inside a git checkout, this source tree, the recording output or the calibration directory, through a link, with another owner or an open mode |
 | The certificate authority | `storage-ca.pem` beside it | The text the page sent, for the client to read |
 | Upload's state | `state.json` beside it | The switch, the pause, when and by whom the key was saved, the last test, and digests that tie the key and the test to the settings they were made for. While a large file is being sent in parts it also names that file |
-| The digests' random value | `digest-salt` beside it | A random value of this station's own, private to the login, mixed into every digest, so that the state file alone confirms no guessed address or bucket. It is never in the state file. When it is lost, damaged or not private, a new one is made at the next start: every digest made before is then another's, so the key is forgotten (the state is `key_dropped`, although no address changed) and the last test no longer counts. That is the safe side: the operator enters the key and tests again |
-| The access key | The operating system's keychain, one item | Through `keyring`, and only the operating systems' own keychains, by name: `keyring`'s configuration cannot point it at a file store. With no usable keychain, this process's memory. Beside the key the item holds a digest of the server the key was entered for and the id of the station's record, so the item says whose it is |
+| The digests' random value | `digest-salt` beside it | A random value of this station's own, private to the login, mixed into every digest, so that the state file alone confirms no guessed address or bucket. It is never in the state file. When it is lost, damaged or not private, a new one is made at the next start: every digest made before is then another's, so the key is forgotten (the state is `key_dropped`, with sentences of its own that say a file beside the settings was lost and that no storage setting was changed) and the last test no longer counts. That is the safe side: the operator enters the key and tests again |
+| The access key | The operating system's keychain, one item | Through `keyring`, and only the operating systems' own keychains, by name: `keyring`'s configuration cannot point it at a file store. With no usable keychain, this process's memory. Beside the key the item holds a digest of the server the key was entered for and the id of the station's record, so the item says whose it is. The item's name is the configuration directory's own (`access-key-` and sixteen digits derived from the directory's random value, which they do not give away), and the key's record names its item: two configuration directories of one login neither share an item nor remove each other's |
 | What was uploaded | `.egocap/uploads/<session>.json` under the recording output | Private. It names no destination: only the random revision of the settings that were in force |
 | On the storage, beside the takes | `.upload-records/` in each folder | One small record for each take: its files' names relative to the take, their sizes and SHA-256. It is what says a take arrived whole |
 | On the storage, the test's files | `.upload-check/` in each folder | An upload-only key cannot remove them, so they stay |
@@ -459,11 +478,16 @@ removed (`station_config.py`). `storage` is an ordinary word there and is accept
 **A key is used only by the record it was entered for.** A configuration folder put back from another day
 (settings and state together) finds a key in the keychain that is not its own: nothing is signed with it, it is
 taken out of the keychain, and the page asks for the key again (`key_forgotten`, with a sentence that says
-why). The same happens once to a key saved before the item said whose it is. When the state file is lost while
-a key is in the keychain, the next start of a station that has upload settings asks the keychain to take out
-the key that no record owns. A station that never set upload up is not asked, since asking a locked keychain
-can put a question on the screen; a keychain that would not answer is asked again once a minute at most; while
-no keychain can be reached at all nothing can be known, and every round looks for one.
+why). The same happens once to a key saved before the item said whose it is, and to one saved under the name
+all configuration directories once shared (`access-key`): such an item is not used and is taken out when it is
+found, so a key saved earlier is asked for again once. When the state file is absent, or was read and names no
+key, while a key is in the keychain, the next start of a station that has upload settings asks the keychain to
+take out the key that no record owns. A station that never set upload up is not asked, since asking a locked
+keychain can put a question on the screen; a keychain that would not answer is asked again once a minute at
+most; while no keychain can be reached at all nothing can be known, and every round looks for one. **A state
+file that could not be read** (not readable, not a state, its place refused) **leaves the keychain alone**:
+the station runs as if nothing had been recorded, says so in the notice `state_unreadable`, and takes no key
+out.
 
 Once a key is held, core files are switched off for the backend process (the soft `RLIMIT_CORE` is set to
 zero): a core file would hold the key. The price is that a crash of the recorder in the same process leaves no
@@ -646,7 +670,20 @@ All are in [`pyproject.toml`](pyproject.toml), the two runtime ones as regular d
   a file beside the takes that is hard-linked, or named in the session's record under another spelling than the
   directory's own (on a file system that is blind to case). A recordings disk snapshotted with hard links
   (`rsync --link-dest`, some backup tools working inside the output) has its takes held: such tools must copy,
-  not link, or work outside the output. Making a hard link needs rights over the linked file.
+  not link, or work outside the output. Making a hard link needs rights over the linked file. A link count of 0
+  (a file system that does not count names) is the take's own file. A take none of whose files can be listed
+  is held as well ("no file to send"), never recorded as uploaded.
+- **A held take is never left unsaid.** The status counts held takes apart from what waits (`takes_held`:
+  batches and takes). While anything else waits or is sent the state is that one's, the header's line ends
+  with "; n takes held" and the notice `takes_held` says it; when nothing else is left the state is
+  `takes_held` (never `up_to_date`), with its steps, the header "Upload needs attention: n takes held" and
+  `ready` still true, so the switch and Upload now are not held by it. A batch of an earlier day that is
+  uploaded but for held takes stays on the list. The station's log names each held take once in a run, one
+  line a take: "a take is held and not uploaded (<rule>): <the take's directory>", the rule being "a file with
+  a link count above one", "a name with a control character" or "no file to send". The file's other name is
+  never looked for or logged.
+- **The canary's limit.** `test_upload_canary.py` does not catch a thread that is renamed to a secret inside a
+  request and ends before the search; a thread started under such a name is caught. Left as it is.
 - **Requests already on their way when Forget key answers still go out**, signed with that key: the rest of a
   file in parts and its clean-up, a handful at most. The page says "forgotten" a moment early.
 - **A request an earlier run left on its way is waited for** before anything new is sent. While that takes more

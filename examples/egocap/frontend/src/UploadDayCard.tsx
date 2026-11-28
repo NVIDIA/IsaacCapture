@@ -94,6 +94,14 @@ export function UploadDayCard({ controlToken, backend, saved, onOpenUpload }: Up
           <div className={`upload-state upload-state--compact upload-state--${markShape(status.line.shape)}`}>
             <UploadStateText status={status} />
           </div>
+          {/* Takes that are held while others wait or are sent: the backend's notice, as the Upload tab shows it. */}
+          {status.notices
+            .filter((notice) => notice.id === "takes_held")
+            .map((notice) => (
+              <p key={notice.id} className="settings-note" role="note">
+                <UploadMark shape="attention" /> <strong>{notice.headline}</strong> {notice.detail}
+              </p>
+            ))}
           {/* What saving the report will do, while it would do something and has not been done. */}
           {ending.kind === "before" && status.end_of_day !== null && <p className="settings-note">{status.end_of_day}</p>}
           {ending.kind === "told" && ending.sentence !== null && (

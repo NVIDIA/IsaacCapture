@@ -74,6 +74,10 @@ const BUTTONS: Record<UploadAnswerName, string[]> = {
   test_not_current: ["Test connection"],
   settling: ["Pause uploading"],
   held_files: ["Upload now"],
+  takes_held: [],
+  held_while_uploading: ["Pause uploading"],
+  state_unreadable: ["Enter access key"],
+  key_dropped_value_lost: ["Enter access key"],
 };
 
 describe("the Upload tab", () => {
@@ -317,6 +321,72 @@ describe("the Upload tab", () => {
     expect(within(rows[1]).getByText(/2 takes hold a file that cannot be sent as it is \(a file that also has a name somewhere else, or a name with a control character in it\): not uploaded until that is put right and the station's services are started again\.$/)).toBeTruthy();
     expect(within(rows[1]).getByText("Never uploaded: 2 discarded.")).toBeTruthy();
     expect(rows[1].textContent).not.toMatch(/\bodd\b/);
+  });
+
+  it("says that takes are held when nothing else is left to send: the backend's sentences and steps, the attention mark, and nothing held by it", async () => {
+    const raw = uploadAnswer("takes_held");
+    const { backend } = await renderTab("takes_held");
+    const line = stateLine();
+    expect(within(line).getByRole("heading", { name: "3 takes are held: a file in them cannot be sent as it is." })).toBeTruthy();
+    expect(within(line).getByText(/^The other takes are uploaded as usual\. A held take has a file that also has a name somewhere else \(a hard link\)/)).toBeTruthy();
+    // What to do, in the backend's three steps, in order.
+    expect(raw.steps).toHaveLength(3);
+    expect(within(within(line).getByRole("list", { name: "What to check" })).getAllByRole("listitem").map((step) => step.textContent)).toEqual(raw.steps);
+    expect(within(line).queryAllByRole("button")).toEqual([]);
+    // Told by the mark's shape and the words, not by the colour of the line alone.
+    expect(line.className).toContain("upload-state--attention");
+    expect(line.querySelector("svg.upload-mark")?.getAttribute("class")).toContain("upload-mark--attention");
+    // The state line says it, so no notice repeats it; and it never reads as "up to date".
+    expect(screen.queryAllByRole("note")).toEqual([]);
+    expect(document.body.textContent).not.toMatch(/Every finished batch is uploaded|up to date/i);
+    // Nothing is held by it: the switch is on and can be switched off, and the row says which takes.
+    const toggle = screen.getByRole("switch", { name: "Upload automatically" });
+    expect([toggle.getAttribute("aria-checked"), held(toggle)]).toEqual(["true", false]);
+    expect(within(card("Batches")).getByText(/3 takes hold a file that cannot be sent as it is/)).toBeTruthy();
+    expect(commands(backend)).toEqual([]);
+  });
+
+  it("says beside the state that takes are held while others wait or are being sent, in the backend's notice with the attention mark", async () => {
+    for (const name of ["held_while_uploading", "held_files"] as const) {
+      const raw = uploadAnswer(name);
+      const said = raw.notices.find((notice) => notice.id === "takes_held");
+      expect(said).toBeDefined();
+      await renderTab(name);
+      // The state line is the uploading's or the waiting's own.
+      expect(within(stateLine()).getByRole("heading", { name: raw.headline })).toBeTruthy();
+      const notice = screen.getByRole("note");
+      expect(notice.textContent?.trim()).toBe(`${said?.headline} ${said?.detail}`);
+      expect(said?.detail).toMatch(/Put the file right, then restart the station's services: the takes are then uploaded\.$/);
+      expect(notice.className).toBe("upload-notice upload-notice--takes_held");
+      expect(notice.querySelector("svg.upload-mark")?.getAttribute("class")).toContain("upload-mark--attention");
+      cleanup();
+    }
+  });
+
+  it("says that upload's own record could not be read, in the backend's notice and its line about the key", async () => {
+    const raw = uploadAnswer("state_unreadable");
+    await renderTab("state_unreadable");
+    const notice = screen.getByRole("note");
+    expect(notice.textContent?.trim()).toBe(`${raw.notices[0].headline} ${raw.notices[0].detail}`);
+    expect(raw.notices[0].headline).toBe("This station's record of upload could not be read.");
+    expect(notice.className).toBe("upload-notice upload-notice--state_unreadable");
+    expect(notice.querySelector("svg.upload-mark")?.getAttribute("class")).toContain("upload-mark--attention");
+    expect(within(card("Set-up")).getByText("Not known: this station's record of upload could not be read. A key in this computer's keychain is left untouched.")).toBeTruthy();
+    expect(within(stateLine()).getByRole("button", { name: "Enter access key" })).toBeTruthy();
+  });
+
+  it("says in the backend's own sentences that the key was forgotten because a file beside the settings was lost", async () => {
+    await renderTab("key_dropped_value_lost");
+    expect(within(stateLine()).getByRole("heading", { name: "A file upload keeps beside its settings was lost, so the access key was forgotten." })).toBeTruthy();
+    expect(within(stateLine()).getByText(/^Without that file this station cannot tell which storage the key was entered for, so the key is not used\. No storage setting was changed and nothing was sent\./)).toBeTruthy();
+    expect(within(card("Set-up")).getByText(/^None on this station\. It was forgotten today at 12:31: a file that upload keeps beside its storage settings was lost or could not be trusted/)).toBeTruthy();
+  });
+
+  it("leaves the other notices as they were: no attention mark on the one about memory", async () => {
+    await renderTab("memory");
+    const notice = screen.getByRole("note");
+    expect(notice.className).toBe("upload-notice upload-notice--memory");
+    expect(notice.querySelector("svg")).toBeNull();
   });
 
   it("shows the wait for the storage to answer an earlier request as the backend words it, with Pause", async () => {

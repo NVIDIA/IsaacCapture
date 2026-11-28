@@ -104,6 +104,14 @@ describe("reading the upload status", () => {
     expect(batch.test.groups[0].checks[0]).toEqual({ id: "address", group: "", title: "", state: "waiting", word: "", sentence: "", steps: [] });
   });
 
+  it("reads how many takes are held, and none when a backend of another version does not say", () => {
+    expect(parseUploadStatus(UPLOAD_ANSWERS.takes_held).takes_held).toEqual({ batches: 1, takes: 3 });
+    expect(parseUploadStatus(UPLOAD_ANSWERS.waiting).takes_held).toEqual({ batches: 0, takes: 0 });
+    const { takes_held: _left_out, ...older } = UPLOAD_ANSWERS.waiting;
+    expect(parseUploadStatus(older).takes_held).toEqual({ batches: 0, takes: 0 });
+    expect(parseUploadStatus({ ...UPLOAD_ANSWERS.waiting, takes_held: { batches: "2", takes: null, where: "typed/kept" } }).takes_held).toEqual({ batches: 0, takes: 0 });
+  });
+
   it("rejects bodies it could not show", () => {
     const { setup: _dropped, ...withoutSetup } = UPLOAD_ANSWERS.waiting;
     for (const body of [null, [], {}, { state: "waiting" }, { headline: "x" }, withoutSetup, { ...UPLOAD_ANSWERS.waiting, setup: { settings: {}, key: {}, connection: {} } }, { ...UPLOAD_ANSWERS.waiting, batches: [{ name: "no id" }] }]) {
