@@ -187,7 +187,9 @@ being sent at that moment. A session is not uploaded while a correction is being
 **A take that is held.** A take is held when one of its files cannot be sent as it is: a file that also has a
 name somewhere else (a hard link), or a file or folder with a control character in its name. The recorder never
 writes such files itself; the usual cause is a backup tool that works inside the recordings and makes its
-snapshots with hard links. The other takes are uploaded as usual, and a held take is never left unsaid:
+snapshots with hard links. The one second name upload knows is the station's own: when a kept take is
+time-aligned, its videos are not copied into the aligned copy but linked, and such a take and its copy are
+uploaded like any other. The other takes are uploaded as usual, and a held take is never left unsaid:
 
 - **While other takes wait or are being sent**, the header's line ends with "; 2 takes held", the tab shows a
   notice above the state line ("2 takes are held: a file in them cannot be sent as it is."), and so does End of
@@ -670,7 +672,12 @@ All are in [`pyproject.toml`](pyproject.toml), the two runtime ones as regular d
   a file beside the takes that is hard-linked, or named in the session's record under another spelling than the
   directory's own (on a file system that is blind to case). A recordings disk snapshotted with hard links
   (`rsync --link-dest`, some backup tools working inside the output) has its takes held: such tools must copy,
-  not link, or work outside the output. Making a hard link needs rights over the linked file. A link count of 0
+  not link, or work outside the output. Making a hard link needs rights over the linked file. One second name
+  is the station's own and holds nothing: the time aligner links a kept take's videos into its aligned copy
+  (`aligned_writer._link_or_copy`), so each has exactly two names, in the take and under the same name in
+  `<group>_aligned/<episode>`. Upload takes a file with two names for the take's own only when its other name
+  is that very place and is the same file, not a link standing there (`upload_plan._aligned_twin`); with a
+  third name anywhere, or a second name anywhere else, the take and its copy are held. A link count of 0
   (a file system that does not count names) is the take's own file. A take none of whose files can be listed
   is held as well ("no file to send"), never recorded as uploaded.
 - **A held take is never left unsaid.** The status counts held takes apart from what waits (`takes_held`:
@@ -721,7 +728,9 @@ and from a keychain held in memory by the tests.
   were tried with requests made for the purpose; nothing was tried against a real proxy or tunnel.
 - **Held takes and hard links.** That a take with a hard-linked file or a control character in a name is held,
   and that a backup tool's snapshot inside the recordings causes it, is known only from the tests; no backup
-  tool was run against a station's recordings.
+  tool was run against a station's recordings. That a take the station time-aligned is uploaded with its copy
+  was run with the real aligner on a take built in the test and the storage stand-in, on one file system; no
+  station's aligned take was uploaded.
 - **A configuration folder put back from another day**, and a lost `digest-salt`: that the key is then not used
   and asked for again is known only from the tests' stand-in keychain.
 - **A storage that stops answering.** "Waiting for the storage to answer an earlier request" was produced with

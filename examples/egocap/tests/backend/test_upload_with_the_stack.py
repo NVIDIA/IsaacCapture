@@ -14,7 +14,9 @@ copy, by one answer of the application.
 
 from __future__ import annotations
 
+import asyncio
 import json
+import os
 import time
 from pathlib import Path
 
@@ -27,18 +29,22 @@ from egocap.calibration.files import (
     WRIST_OFFSETS,
 )
 from egocap.calibration.rectification_files import RECORD_NAME
-from egocap.recording.episode_layout import manifest_path, read_manifest
+from egocap.recording.episode_layout import manifest_path, read_manifest, write_manifest
 from egocap_web import app as app_module
+from egocap_web.auto_align import AutoAligner
 from egocap_web.glove_pairs import ARCHIVE_NAMES
 from egocap_web.rectified_copy import TAKE_STARTING
 from egocap_web.upload_plan import (
     CALIBRATION,
+    LINKED,
     MOCK,
     EndedBatches,
     group_files,
     plan_batch,
     recorder_group_names,
     session_paths,
+    take_files,
+    why_held,
 )
 from recording_service import (
     CalibrationAsset,
@@ -51,6 +57,9 @@ from recording_service import (
     ServiceConfig,
 )
 from tests.backend.qc_takes import make_coordinator, offer, take_frames
+from tests.backend.test_auto_align import INDEX, _result
+from tests.backend.upload_fakes import FOLDERS, Station
+from tests.recording.unit.test_align_kept_episode import build_raw, make_manifest, timing_under
 
 #: What a session of the whole station is given beside its takes: the station's calibration files (one with the
 #: statement of how it came to be), the run's record of its correction and the lens it was built from, the
@@ -234,3 +243,78 @@ def test_a_take_that_was_asked_for_holds_the_uploader_and_the_corrected_copy_by_
         _wait(lambda: upload._recording is True)
         written = client.post("/api/calibration/rectification/copy", json=copy, headers=auth)
         assert (written.status_code, written.json()) == (409, {"detail": "finish the take being recorded first"})
+
+
+# --- a take the station time-aligned ----------------------------------------------------------------------------
+
+
+async def _aligned_by_the_real_aligner(root: Path) -> tuple[Path, Path]:
+    """A kept take and the copy the real time aligner made of it: the take's session, and the copy."""
+    session = root / "s1"
+    build_raw(session, timing=timing_under(0.02))
+    write_manifest(session, make_manifest(session, session_id="s1"))
+    aligner = AutoAligner(root, INDEX)
+    aligner.submit(_result(index=0, session_id="s1", final_path=session / "episode_0"))
+    await aligner.close(asyncio.create_task(aligner.run()), 120)
+    copy = root / "s1_aligned" / "episode_0"
+    assert copy.is_dir()
+    return session, copy
+
+
+async def test_a_take_the_station_time_aligned_is_uploaded_with_its_copy_although_their_videos_share_a_file(
+    tmp_path, stand_in
+):
+    station = Station(tmp_path, stand_in)
+    session, copy = await _aligned_by_the_real_aligner(station.out)
+    take = session / "episode_0"
+    # The aligner does not copy the videos, it links them: each has two names, the take's and the copy's.
+    videos = sorted(path.name for path in take.iterdir() if path.suffix == ".mp4")
+    assert videos and all(os.lstat(take / name).st_nlink == 2 for name in videos)
+    assert all(os.path.samefile(take / name, copy / name) for name in videos)
+    assert (why_held(take), why_held(copy)) == (None, None)
+    assert {name for name, _path in take_files(take)} >= set(videos)
+    assert {name for name, _path in take_files(copy)} >= set(videos)
+    station.set_up()
+    station.service.upload_now()
+    station.service.round()
+    assert station.state() == "up_to_date"
+    sent = station.sent()
+    for name in videos:
+        assert f"{FOLDERS['kept_folder']}/s1/episode_0/{name}" in sent
+        assert f"{FOLDERS['aligned_folder']}/s1/episode_0/{name}" in sent
+    assert station.service.take_states("s1")["e0"]["state"] == "uploaded"
+
+
+async def test_a_second_name_is_the_aligners_only_between_a_take_and_its_own_copy(tmp_path):
+    session, copy = await _aligned_by_the_real_aligner(tmp_path / "recordings")
+    take = session / "episode_0"
+    video = sorted(path.name for path in take.iterdir() if path.suffix == ".mp4")[0]
+    # A third name, anywhere: the file is no longer the take's and its copy's alone, and both are held.
+    os.link(take / video, tmp_path / "taken-out.mp4")
+    assert (why_held(take), why_held(copy)) == (LINKED, LINKED)
+    assert video not in {name for name, _path in take_files(take)}
+    (tmp_path / "taken-out.mp4").unlink()
+    assert (why_held(take), why_held(copy)) == (None, None)
+    # Two names of which the second is not in the copy: another file's content put in the take.
+    (copy / video).unlink()
+    os.link(take / video, tmp_path / "elsewhere.mp4")
+    assert why_held(take) == LINKED
+    # A file of its own at the copy's place does not make the take's second name the copy's.
+    (copy / video).write_bytes(b"another file")
+    assert why_held(take) == LINKED
+    # Neither does a link standing there, though it leads to the very file.
+    (copy / video).unlink()
+    (copy / video).symlink_to(take / video)
+    assert why_held(take) == LINKED
+    # Deeper in a take the aligner links nothing: a second name there is never its own.
+    (tmp_path / "elsewhere.mp4").unlink()
+    (copy / video).unlink()
+    os.link(take / video, copy / video)
+    assert why_held(take) is None
+    nested = next(path for path in take.iterdir() if path.is_dir())
+    inner = next(path for path in nested.rglob("*") if path.is_file())
+    twin = copy / inner.relative_to(take)
+    twin.parent.mkdir(parents=True, exist_ok=True)
+    twin.unlink(missing_ok=True)
+    os.link(inner, twin)
+    assert why_held(take) == LINKED
