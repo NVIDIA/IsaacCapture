@@ -689,6 +689,75 @@ describe("RecordingPanel", () => {
     expect(screen.getByLabelText(/control token/i)).not.toBeNull();
   });
 
+  it("takes the control token in a box no browser reads as a login: a text box drawn as dots, in no form, with no name", () => {
+    vi.stubGlobal("CSS", { supports: () => true });
+    try {
+      const { container } = render(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot()} controlToken={null} />);
+      const box = screen.getByLabelText(/control token/i) as HTMLInputElement;
+      expect(box.type).toBe("text");
+      expect(box.getAttribute("autocomplete")).toBe("off");
+      expect(box.getAttribute("name")).toBeNull();
+      expect(box.style.getPropertyValue("-webkit-text-security") || (box.style as unknown as Record<string, string>).WebkitTextSecurity).toBe("disc");
+      expect(box.closest("form")).toBeNull();
+      expect(container.querySelector('input[type="password"]')).toBeNull();
+      expect((screen.getByRole("button", { name: "Set control token" }) as HTMLButtonElement).type).toBe("button");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("falls back to a password box marked as a one-time code where the dots cannot be drawn, still in no form", () => {
+    vi.stubGlobal("CSS", { supports: () => false });
+    try {
+      render(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot()} controlToken={null} />);
+      const box = screen.getByLabelText(/control token/i) as HTMLInputElement;
+      expect(box.type).toBe("password");
+      expect(box.getAttribute("autocomplete")).toBe("one-time-code");
+      expect(box.getAttribute("name")).toBeNull();
+      expect(box.closest("form")).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("never writes the typed control token into the page's markup, and empties the box as it hands the token on", () => {
+    const setControlToken = vi.fn();
+    const { container } = render(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot()} controlToken={null} setControlToken={setControlToken} />);
+    const box = screen.getByLabelText(/control token/i) as HTMLInputElement;
+    const button = screen.getByRole("button", { name: "Set control token" }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    fireEvent.change(box, { target: { value: "marker-control-token" } });
+    expect(button.disabled).toBe(false);
+    expect(container.outerHTML).not.toContain("marker-control-token");
+    fireEvent.click(button);
+    expect(setControlToken).toHaveBeenCalledExactlyOnceWith("marker-control-token");
+    expect(box.value).toBe("");
+    expect(container.outerHTML).not.toContain("marker-control-token");
+  });
+
+  it("sets the control token on Enter, and sets nothing for a box that holds only spaces", () => {
+    const setControlToken = vi.fn();
+    render(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot()} controlToken={null} setControlToken={setControlToken} />);
+    const box = screen.getByLabelText(/control token/i) as HTMLInputElement;
+    fireEvent.change(box, { target: { value: "   " } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(setControlToken).not.toHaveBeenCalled();
+    fireEvent.change(box, { target: { value: "typed-token" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(setControlToken).toHaveBeenCalledExactlyOnceWith("typed-token");
+  });
+
+  it("lets nothing be copied, cut or dragged out of the control token's box", () => {
+    render(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot()} controlToken={null} />);
+    const box = screen.getByLabelText(/control token/i) as HTMLInputElement;
+    fireEvent.change(box, { target: { value: "typed-token" } });
+    // fireEvent returns false when the handler prevented the event's default.
+    expect(fireEvent.copy(box)).toBe(false);
+    expect(fireEvent.cut(box)).toBe(false);
+    expect(fireEvent.dragStart(box)).toBe(false);
+    expect(box.value).toBe("typed-token");
+  });
+
   it("clicking Clear calls clearControlToken, and the entry form reappears empty", () => {
     const clearControlToken = vi.fn();
     const { rerender } = render(

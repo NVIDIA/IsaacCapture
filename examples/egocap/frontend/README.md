@@ -460,6 +460,9 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
 - **Control dock (bottom).** Record / Stop-Save / Discard are large; an unset operator or control-token field leads the dock,
   and once set shrinks to a quiet line. The dock hides the recording panel's own header and status line, since the bar
   above shows them, and the panel draws the last take's outcome above the cameras, not here.
+  The control token is typed into a text box drawn as dots, in no form element and with no name (`secretBox.ts`),
+  so a browser does not take it for a login and offer to save it; what is typed stays in the box, never in the
+  page's markup, and the box is emptied as the token is set.
 - **Side panel (right).** Open until the operator closes it: the hand view on top while it is switched on, then the 3D
   tracking view, then the raw tracking tables and session details (Details scrolls inside itself, so it and the 3D
   view are never pushed off the screen; with the hand view above them a short window has no room for all three, and
