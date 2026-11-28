@@ -318,3 +318,36 @@ async def test_a_second_name_is_the_aligners_only_between_a_take_and_its_own_cop
     twin.unlink(missing_ok=True)
     os.link(inner, twin)
     assert why_held(take) == LINKED
+
+
+async def test_a_second_name_reached_through_a_linked_copy_folder_or_take_directory_is_not_the_aligners(tmp_path):
+    session, copy = await _aligned_by_the_real_aligner(tmp_path / "recordings")
+    take = session / "episode_0"
+    # A file from outside the recordings, given a name in the take: two names, its own place and the take.
+    outside = tmp_path / "elsewhere" / "episode_0"
+    outside.mkdir(parents=True)
+    (outside / "private.bin").write_bytes(b"not a recording")
+    os.link(outside / "private.bin", take / "private.bin")
+    assert why_held(take) == LINKED
+    # The take's directory in the copy made a link to the outside file's directory: the twin's place then
+    # resolves to the outside file itself, which is the same file and no link, and must still not pass.
+    kept_aside = copy.with_name("episode_0.kept-aside")
+    copy.rename(kept_aside)
+    copy.symlink_to(outside, target_is_directory=True)
+    assert os.path.samefile(copy / "private.bin", take / "private.bin")
+    assert why_held(take) == LINKED
+    assert "private.bin" not in {name for name, _path in take_files(take)}
+    copy.unlink()
+    kept_aside.rename(copy)
+    # The copy's folder itself made a link to a place elsewhere that holds the same directory and file.
+    aligned = copy.parent
+    aligned_aside = aligned.with_name("s1_aligned.kept-aside")
+    aligned.rename(aligned_aside)
+    aligned.symlink_to(tmp_path / "elsewhere", target_is_directory=True)
+    assert os.path.samefile(aligned / "episode_0" / "private.bin", take / "private.bin")
+    assert why_held(take) == LINKED
+    # Put back as the aligner left it, and without the outside file, the take is the aligner's again.
+    aligned.unlink()
+    aligned_aside.rename(aligned)
+    (take / "private.bin").unlink()
+    assert (why_held(take), why_held(copy)) == (None, None)

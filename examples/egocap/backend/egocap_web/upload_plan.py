@@ -180,6 +180,10 @@ def _only_names_are_its_own(found: os.stat_result, twin: Path | None) -> bool:
     if found.st_nlink != 2 or twin is None:
         return False
     try:
+        # The copy's folder and the take's directory in it must stand there themselves. Reached through a link,
+        # the twin's place could be anywhere, and a file from outside the recordings would pass for the copy's.
+        if not all(stat.S_ISDIR(os.lstat(above).st_mode) for above in (twin.parent, twin.parent.parent)):
+            return False
         # Asked of the name itself: a link standing at the twin's place is not that file's second name.
         other = os.lstat(twin)
     except OSError:
