@@ -1161,7 +1161,10 @@ class CalibrationService:
         try:
             # Exempt, for every take either tool starts: a board waved at one camera and hands held still are
             # what the capture checks reject or set aside. The flag is this code's own: no request names it.
-            episode = await coordinator.start_episode(request.operator, exempt_from_capture_checks=True)
+            # It is held only by what its tool records with: said with the take, for whoever gates it.
+            episode = await coordinator.start_episode(
+                request.operator, exempt_from_capture_checks=True, devices=TOOL_DEVICES[request.tool]
+            )
         except Exception as exc:  # noqa: BLE001 -- a refusal or a full disk: the task text must go back
             self._restore_task()
             raise CalibrationRefusal(409, self._recorder_refusal(exc, "started", TAKE_NOT_STARTED)) from None

@@ -104,6 +104,9 @@ before any file is written. An existing derived episode is refused, never replac
 - The configuration that only looks at earlier sessions (`opens_sessions=False`) is built every few seconds and
   during a take: nothing it calls may write a file, take a copy or note that a session opened, and it requires
   no file of a session it reopens.
+- A calibration tool's take is held only by the tracking devices its tool records with
+  (`calibration_service.TOOL_DEVICES`), for a station's required devices and for the gloves' calibration alike.
+  What still holds a take that records with no glove is about the session it is recorded into, never its operator.
 - What the backend says while it keeps capture from running is the capture monitor's sentence (`doing`); a
   checklist row, a readiness reason or a tool's refusal for that moment repeats it and adds no wording of its own.
 - A correction of a session's studio or task that answers with a failure leaves the labels as they were, or

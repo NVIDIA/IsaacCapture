@@ -281,7 +281,10 @@ which files it offers and takes an operator's two by name. It restarts the captu
 gloves in three cases only, and never under a take: when a take is asked for by an operator whose
 pair is not the one loaded (that take is refused while the restart lasts, and the operator presses
 Record again), when the pair of the operator in use is found changed, in CaptureServer's list or in
-the folder itself, and around a glove calibration. It does so for one operator at a time: while
+the folder itself, and around a glove calibration. A calibration tool's take that records with no
+glove, the headset calibration's, is not such a take: it changes neither the operator in use nor
+the pair loaded, and is not refused for an operator who has no pair. Capture is restarted for one
+operator at a time: while
 capture is away for one operator's pair, or has only just come back with it, another operator's
 take changes nothing and is refused. That hold ends by itself after thirty seconds without a
 session that runs, so a pair capture cannot start with gives way to the next operator's. The

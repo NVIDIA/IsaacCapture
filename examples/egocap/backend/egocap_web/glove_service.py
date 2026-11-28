@@ -45,7 +45,7 @@ import threading
 import time
 import uuid
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -89,6 +89,7 @@ from .glove_pairs import (
 from .reasons import SEE_LOG, quoted
 from .recording_command import normalize_operator
 from .setup_checks import GloveFact
+from .stations import GLOVE_DEVICES
 
 logger = logging.getLogger("isaaccapture.egocap.glove_service")
 
@@ -272,6 +273,14 @@ _SIDE_NAMES = {p.HandSide.LEFT: LEFT, p.HandSide.RIGHT: RIGHT}
 #: A path that is never a file: what a session is told to copy for a hand that has no file loaded, so the
 #: session's own record says the gloves had none.
 _NEVER_A_FILE = Path(os.devnull)
+
+
+def _records_gloves(devices: Collection[str] | None) -> bool:
+    """Whether a take records with a glove, from the tracking devices it is said to record with: every take
+    does unless it names its devices and names no glove, as the headset calibration's does."""
+    return devices is None or not GLOVE_DEVICES.isdisjoint(devices)
+
+
 #: What folder work answers when the folder did not answer in time.
 _NO_ANSWER: Any = object()
 
@@ -777,10 +786,14 @@ class GloveService:
                     await self._bring_in_line()
         return operator
 
-    async def before_take(self, operator: str) -> None:
+    async def before_take(self, operator: str, devices: Collection[str] | None = None) -> None:
         """Make the operator of a take that is asked for the operator in use, and bring capture in line with
         that operator's pair. Awaited by the recorder before it checks anything about the take, the
         calibration tools' takes included; ``take_gate`` then says what, if anything, holds the take.
+
+        ``devices`` are the tracking devices the take records with, None for all. A take that records with
+        no glove (the headset tool's) changes nothing here: nobody's pair is looked up, the operator in use
+        stays, and capture goes on with what it has loaded. Whether calibration is required is read all the same.
 
         The pair of an operator who is not the one in use is looked up first, for a moment only. Capture
         restarts only when that pair is another than the one loaded; the take is then refused for as long
@@ -795,6 +808,11 @@ class GloveService:
         from what is known.
         """
         if not self._uses_gloves or self._closing or not operator or self._calibrating():
+            return
+        # Left as it is, an answer held for another operator's take included. Only the setting is read, as
+        # for any take: the gate answers by it as it is now.
+        if not _records_gloves(devices):
+            await self._read_required()
             return
         self._held = None
         try:
@@ -1157,19 +1175,24 @@ class GloveService:
 
     # --- what the recorder, the checklist and the uptime log ask -------------------------------------------
 
-    def take_gate(self, operator: str) -> str | None:
+    def take_gate(self, operator: str, devices: Collection[str] | None = None) -> str | None:
         """Why a take of ``operator`` may not start now on account of the gloves, else None. Asked on the event
         loop as the take is admitted, after ``before_take``, so it answers from memory.
 
         It refuses while the gloves are calibrated, while a change of pair is under way, held back or still
         owed, for an operator ``before_take`` did not make the one in use, against a session that copied other
         files, and, where calibration is required, for an operator without a calibration that stands.
+
+        ``devices`` are the tracking devices the take records with, None for all. A take that records with
+        no glove is not asked whose it is (see ``_session_gate``).
         """
         # Capture is given up for a calibration at any station, with gloves or without.
         if self._calibrating():
             return CALIBRATING
         if not self._uses_gloves or not operator:
             return None
+        if not _records_gloves(devices):
+            return self._session_gate()
         if operator != self._operator:
             held = self._held
             return held[1] if held is not None and held[0] == operator else LOOKING_UP.format(operator=operator)
@@ -1190,6 +1213,33 @@ class GloveService:
         if problem is not None:
             return problem
         # The recorder would refuse the session over a required file it cannot copy, in words with a directory.
+        return None if self._copy_looked else CHECKING_COPY
+
+    def _session_gate(self) -> str | None:
+        """Why a take that records with no glove may not start now, else None: what would have the session it
+        is recorded into hold another copy of the pair than capture runs with, and nothing about its operator.
+
+        Such a take does not wait for a pair, its operator's or anybody's. It waits while capture is being
+        restarted for one, while capture has yet to load files that changed under it, against a session that
+        copied other files, and, where calibration is required, until a session can copy the loaded pair.
+        """
+        # A change of pair is under way: capture is about to go, is away, or has just come back and the batch
+        # is being ended for it.
+        if self._changing:
+            return self._monitor.doing or self._reload or ONLY_JUST_BACK
+        # A session opened now would copy the files as they are, which capture has not loaded yet.
+        if self._reload is not None:
+            return self._reload
+        # A session copies the calibration files once, when it opens.
+        if self._session_open():
+            # Recorded into the open session, which has its copy: nothing more is copied for this take.
+            return NEW_BATCH_FIRST if self._copied != self._load_count else None
+        # With nothing loaded there is nothing a session must keep; with nothing required, nothing it must.
+        if not self._required or self._loaded is None:
+            return None
+        # A session the take opens would be given neither file, and takes with the gloves would follow in it.
+        if self._copy_problem is not None:
+            return self._copy_problem
         return None if self._copy_looked else CHECKING_COPY
 
     def capture_note(self) -> str | None:

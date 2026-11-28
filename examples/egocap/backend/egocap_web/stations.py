@@ -59,6 +59,8 @@ TRACKING_DEVICES = {
     "glove_left": "Left glove",
     "glove_right": "Right glove",
 }
+#: The ones that are gloves: what a take must record with for the gloves' calibration to concern it.
+GLOVE_DEVICES = frozenset({"glove_left", "glove_right"})
 
 #: The fields a create or update may carry. ``control_token`` is the legacy body credential, already checked.
 _EDITABLE_FIELDS = ("name", "camera_type", "camera_roles", "headset_address", "required_devices")

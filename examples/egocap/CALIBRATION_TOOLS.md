@@ -206,8 +206,9 @@ holds a take (a station camera that delivers nothing, no tracking, a full disk) 
 
 The same setting decides for the gloves. At a station with gloves the checklist has a "Glove calibration" item
 for the operator in use (see "Glove calibration"): off, an operator without a pair, or with a file that was
-refused, is a warning and takes are recorded; on, the item fails, and a take is refused, a calibration take
-included, for an operator whose pair is not loaded or whose glove did not take its file. That refusal is made as
+refused, is a warning and takes are recorded; on, the item fails, and a take is refused for an operator whose
+pair is not loaded or whose glove did not take its file. The take of the Controller–glove offset tool is such a
+take; the headset calibration's, which records with no glove, is not refused for it. That refusal is made as
 the take is asked for and for the take's own operator, by the setting as it is read at that moment; the item
 shows how things stand for the operator in use and holds no take by itself. For the gloves the setting holds a
 take whether or not a station is in use. For the cameras' files it holds one only at a station in use: with no
@@ -1050,6 +1051,18 @@ nor copy the files into sessions, and says so.
 the station file names (`operator_name`), where it names one. Nothing else changes it. A page that says who its
 operator is, as the Glove calibration tool does when it opens and at **Look for the files again**, only has that
 operator's pair looked up and shown.
+
+**A take that records with no glove changes nothing.** A calibration tool's take is held only by what that tool
+records with. The headset calibration records the headset and the controllers, so its take is not a take "asked
+for" in the sense above: its operator does not become the one in use, nobody's pair is looked up, capture is not
+restarted, and the take is not refused for an operator without a pair, also where calibration is required. It is
+recorded with whatever pair capture has loaded, into the batch that is open, and that session's copy of the pair
+stays as it is. The take of the Controller–glove offset tool records with the gloves and is a take like any
+other. What still holds the headset tool's take on the gloves' account concerns the session it is recorded into,
+never its operator: a restart of capture for the gloves that is under way, files that changed in the folder and
+that capture has yet to load, a batch that was opened with another pair (*start a new batch first: this one was
+opened with another glove calibration*), and, where calibration is required and a pair is loaded, a new session
+that could not copy it.
 
 To look a pair up, the backend asks CaptureServer which files it lists and takes the operator's two by name.
 The capture session is ended and another started for the gloves in three cases only, and never under a take:

@@ -610,6 +610,155 @@ async def test_naming_the_files_for_a_look_at_earlier_sessions_takes_no_copy_and
     assert await rig.take("Sam") is None
 
 
+# --- a take that records with no glove ---------------------------------------------------------------------------
+
+#: The tracking devices each calibration tool's take records with, as the tools say them.
+HEADSET_TAKE = frozenset({"headset", "controller_left", "controller_right"})
+GLOVE_TAKE = HEADSET_TAKE | {"glove_left", "glove_right"}
+
+
+async def test_a_take_that_records_with_no_glove_changes_nothing_and_is_not_refused_for_an_operator_without_a_pair(
+    make_rig, monkeypatch
+):
+    rig = await make_rig()
+    rig.required = True
+    write_pair(rig.station.directory, "Alex", b"alex left", b"alex right")
+    first = await _capturing(rig)
+    assert await rig.take("Alex") is None
+    # A session is open with Alex's files, which capture runs with.
+    assert _session_would_copy(rig) == {"left": b"alex left", "right": b"alex right"}
+    rig.session_open = True
+    restarts = _restarts(rig, monkeypatch)
+    queries = _queries(monkeypatch)
+
+    def untouched() -> bool:
+        """Whether capture, the batch and the operator in use are what they were."""
+        state = rig.gloves.state()
+        same_capture = (rig.session(), rig.files(), restarts.asked, rig.rotations) == (first, ALEX, [], 0)
+        return same_capture and (state["in_use"], state["problem"]) == ("Alex", None)
+
+    # Sam has no pair. The headset calibration records with no glove: its take is not asked whose it is.
+    await rig.gloves.before_take("Sam", HEADSET_TAKE)
+    assert rig.gloves.take_gate("Sam", HEADSET_TAKE) is None
+    assert untouched() and queries.asked == 0
+    # Sam's own take and the take of the tool that records with the gloves are refused as before, and
+    # nothing is changed for them either: an operator without a pair restarts nothing where one is required.
+    missing = pairs.NO_PAIR.format(operator="Sam")
+    assert await rig.take("Sam") == missing
+    await rig.gloves.before_take("Sam", GLOVE_TAKE)
+    assert rig.gloves.take_gate("Sam", GLOVE_TAKE) == missing
+    assert untouched()
+    # The answer held for Sam's own take is not taken away by a take without gloves under another name.
+    await rig.gloves.before_take("Kim", HEADSET_TAKE)
+    assert rig.gloves.take_gate("Sam") == missing
+    # Alex records on with the session as it was.
+    assert await rig.take("Alex") is None and untouched()
+
+
+async def test_a_take_with_no_glove_is_held_only_for_the_session_it_would_be_recorded_into(
+    make_rig, monkeypatch, tmp_path
+):
+    rig = await make_rig()
+    folder = rig.station.directory
+    write_pair(folder, "Alex", b"alex left", b"alex right")
+    write_pair(folder, "Sam", b"sam left", b"sam right")
+    await _capturing(rig)
+    assert await rig.take("Alex") is None
+    rig.gloves.session_assets()
+    rig.session_open = True
+    # A change of pair is under way: capture restarts for Sam, then the batch is being ended for it.
+    rig.rotation_held = asyncio.Event()
+    changing = asyncio.ensure_future(rig.take("Sam"))
+
+    def back_with_sams() -> bool:
+        """Whether capture runs again, with Sam's files."""
+        return rig.monitor.native.started is not None and rig.files() == SAM and rig.monitor.snapshot().running
+
+    await poll_until(back_with_sams, timeout_s=10.0)
+    assert rig.gloves.take_gate("Kim", HEADSET_TAKE) == service.ONLY_JUST_BACK
+    # The batch is ended for Sam's pair; the session the next take opens copies it.
+    rig.session_open = False
+    rig.rotation_held.set()
+    assert await changing is None
+    assert rig.gloves.take_gate("Kim", HEADSET_TAKE) is None
+    rig.gloves.session_assets()
+    rig.session_open = True
+    # A batch that could not be ended still holds another pair's copy: no take is recorded into it.
+    rig.rotation_fails = True
+    assert await rig.take("Alex") == service.NEW_BATCH_FIRST
+    await rig.running()
+    assert rig.gloves.take_gate("Kim", HEADSET_TAKE) == service.NEW_BATCH_FIRST
+    rig.session_open, rig.rotation_fails = False, False
+    assert rig.gloves.take_gate("Kim", HEADSET_TAKE) is None
+    # Files that changed in the folder and that capture has yet to load: a session opened now would copy
+    # what capture does not run with.
+    write_pair(folder, "Alex", b"other left", b"other right")
+    rig.blocked = TAKE
+    await rig.gloves.settle()
+    assert rig.gloves.take_gate("Kim", HEADSET_TAKE) == service.FILES_CHANGED
+    rig.blocked = None
+    await rig.recording("Alex")
+    assert rig.gloves.take_gate("Kim", HEADSET_TAKE) is None
+
+
+async def test_where_calibration_is_required_a_take_with_no_glove_waits_for_a_session_that_can_copy_the_pair(
+    make_rig, monkeypatch, tmp_path
+):
+    # The backend was given another folder than the one the capture server loads from.
+    elsewhere = tmp_path / "elsewhere"
+    rig = await make_rig(folder=elsewhere)
+    write_pair(rig.station.directory, "Alex", b"alex left", b"alex right")
+    await _capturing(rig)
+    gone = service.FILES_GONE.format(names="Alex_left.mcal and Alex_right.mcal")
+    # Not required: the session records both files as absent, and the take goes on, as any take does.
+    assert rig.gloves.take_gate("Kim", HEADSET_TAKE) is None
+    # Required, which is read as the take is asked for: a session the take opened would be given neither file,
+    # and takes with the gloves would follow in it. The take waits, in the words that say what is missing.
+    rig.required = True
+    await rig.gloves.before_take("Kim", HEADSET_TAKE)
+    assert rig.gloves.take_gate("Kim", HEADSET_TAKE) == gone
+    # A session that is already open has its copy: nothing more is copied for a take recorded into it.
+    rig.gloves.session_assets()
+    rig.session_open = True
+    assert rig.gloves.take_gate("Kim", HEADSET_TAKE) is None
+    rig.session_open = False
+    # With the files there, capture loads them as the folder now shows them, and the take goes on.
+    write_pair(elsewhere, "Alex", b"alex left", b"alex right")
+    await rig.recording("Alex")
+    assert rig.gloves.take_gate("Kim", HEADSET_TAKE) is None
+    # Until a look has answered for a pair that was just loaded, the take waits for it.
+    write_pair(rig.station.directory, "Sam")
+    write_pair(elsewhere, "Sam")
+    monkeypatch.setattr(service, "_FOLDER_SECONDS", 0.1)
+    hung = _hung_folder(monkeypatch)
+    try:
+        await asyncio.wait_for(rig.take("Sam"), timeout=5.0)
+        await rig.running()
+        assert rig.files() == SAM
+        assert rig.gloves.take_gate("Kim", HEADSET_TAKE) == service.CHECKING_COPY
+    finally:
+        hung.release.set()
+    await rig.recording("Sam")
+    assert rig.gloves.take_gate("Kim", HEADSET_TAKE) is None
+
+
+async def test_at_a_station_with_no_pair_loaded_a_take_with_no_glove_starts_where_calibration_is_required(
+    make_rig,
+):
+    rig = await make_rig()
+    rig.required = True
+    first = await _capturing(rig, "Sam")
+    assert rig.files() == NO_FILES
+    missing = pairs.NO_PAIR.format(operator="Sam")
+    assert await rig.take("Sam") == missing
+    await rig.gloves.before_take("Sam", HEADSET_TAKE)
+    assert rig.gloves.take_gate("Sam", HEADSET_TAKE) is None
+    # The session it opens says the gloves had no file, which is what capture runs with.
+    assert _session_would_copy(rig) == {"left": None, "right": None}
+    assert not any(asset.required for asset in rig.gloves.session_assets())
+    assert rig.session() == first and rig.rotations == 0
+
+
 # --- a page that names an operator is shown their pair, and nothing follows from it ------------------------------
 
 

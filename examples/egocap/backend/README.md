@@ -246,9 +246,10 @@ The flow is station, devices, record, wrap-up ([`setup_service.py`](egocap_web/s
   shows exactly the rows it showed before requirements existed.
 - **A calibration take is held only by the devices its tool uses.** The head-camera tool's take uses the headset
   and the controllers, the glove tool's all five (`calibration_service.TOOL_DEVICES`); a required device the
-  tool does not use never holds that take, as the calibration item never does. The gloves' calibration is not
-  a device requirement: every take says whose it is and is held by the gloves' gate (see [Gloves](#gloves)),
-  the headset tool's too. Being exempt from the capture
+  tool does not use never holds that take, as the calibration item never does. The gloves' calibration goes by
+  the same list: a tool's take says which devices it records with (`start_episode(..., devices=...)`), and one
+  that records with no glove is neither refused for an operator without a pair nor a reason to restart capture
+  (see [Gloves](#gloves)). Being exempt from the capture
   checks is a separate matter and changes nothing here: a tool's take is still held by its own devices, by a
   station problem and by the recorder's readiness, in the same sentences as Record, and the device and
   checks exemptions end with that take.
@@ -326,8 +327,8 @@ calibration files of the operator in use ([`glove_service.py`](egocap_web/glove_
   up, is sent nothing more until it has answered, and does not hold the process's exit at shutdown.
 - **The operator in use** is the one whose take was last asked for, and at startup the operator the station file
   names. `RecordingSessionCoordinator.start_episode` first awaits `before_take`, for the page's takes and the
-  calibration tools' alike: the take's operator's pair is looked up, that operator becomes the one in use, and
-  capture is restarted when their pair is not the one loaded. `before_take` is bounded and never raises. It
+  calibration tools' alike: for a take that records with the gloves the take's operator's pair is looked up,
+  that operator becomes the one in use, and capture is restarted when their pair is not the one loaded. `before_take` is bounded and never raises. It
   reads `require_calibration` as the take is asked for, waits `_TAKE_WAIT_SECONDS` (1.5 s) at most for that
   setting and for the look, gives the folder `_FOLDER_SECONDS` (5 s) to show the loaded files and the recorder
   `_BATCH_SECONDS` (5 s) to end the batch, and logs what goes wrong.
@@ -337,10 +338,18 @@ calibration files of the operator in use ([`glove_service.py`](egocap_web/glove_
   another glove calibration`. Nothing else changes the operator in use: `POST /api/gloves/operator` only has a
   pair looked up and shown. What `before_take` set off and what the gate says reach the page as they are
   written: the coordinator refuses with `TakeHeld`, which the command handler and the calibration tools pass on
-  where every other refusal of the recorder is replaced by the sentence for its kind. A calibration tool's take
-  is a take like any other here, exempt from the capture checks or not: it says whose it is, and is held by the
-  gate. That is apart from the tracking devices a station requires, which hold a tool's take only where the
-  tool records with them.
+  where every other refusal of the recorder is replaced by the sentence for its kind.
+- **A take that records with no glove** is the headset tool's: both hooks are handed the tracking devices a
+  take records with (`calibration_service.TOOL_DEVICES`; none named means all, as for every take from the
+  page), and `stations.GLOVE_DEVICES` says which of them are gloves. For such a take `before_take` changes
+  nothing: no pair is looked up, the operator in use stays, capture is not restarted. The gate does not ask
+  whose take it is, so an operator without a pair is not refused where calibration is required. It holds the
+  take only for the session it would be recorded into (`GloveService._session_gate`): while a change of pair is
+  under way, while capture has yet to load files that changed in the folder, against an open session that
+  copied another pair (`start a new batch first: ...`), and, where calibration is required and a pair is
+  loaded, until a new session can copy it. The take is recorded with the pair that is loaded, and the open
+  session's copy is not touched. The Controller–glove offset tool records with the gloves: its take is gated
+  like a take from the page, exempt from the capture checks or not.
 - **Capture is restarted for the gloves in three cases**, never under a take: when a take is asked for by an
   operator whose pair is not the one loaded (that take is refused while the restart lasts, and Record is pressed
   again; a take for which nothing has to change is admitted at once), when the pair of the operator in use is

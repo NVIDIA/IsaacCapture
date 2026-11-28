@@ -22,6 +22,7 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from fastapi.testclient import TestClient
 
 import recording_service.recording_service as service_module
@@ -38,6 +39,7 @@ from egocap_web.station_uptime import DOWN, READY
 from recording_service import CalibrationAsset
 from tests.backend.glove_rig import StationThread, write_pair
 from tests.backend.qc_takes import ALWAYS_READY, CAMERA, STATION, take_frames
+from tests.backend.test_calibration_service import POSITION
 from tests.backend.test_day_report_with_takes_waiting import (
     _files,
     _interrupted,
@@ -47,10 +49,13 @@ from tests.backend.test_day_report_with_takes_waiting import (
     _task,
 )
 from tests.backend.test_glove_routes import (
+    _capture_session,
     _capturing,
     _command,
     _copies,
     _finish,
+    _gloves,
+    _loaded_by_capture,
     _poll,
     _press_until_admitted,
     _ready,
@@ -59,6 +64,7 @@ from tests.backend.test_glove_routes import (
 )
 from tests.backend.test_setup_routes import BOARD
 from tests.backend.test_takes_left_behind_wire import _context, _rows, _send, _take
+from tests.recording.unit.calibration_rectify_helpers import good_record
 
 #: A take the capture checks mark bad, which this station sets apart: nothing tracked moves.
 NOTHING_MOVES = dict(frozen_head=True, frozen_hands=True)
@@ -66,6 +72,13 @@ LEFT, RIGHT = (pairs.ARCHIVE_NAMES[side] for side in pairs.SIDES)
 PAIR = {LEFT: b"alex left calibration", RIGHT: b"alex right calibration"}
 CAPTURE_CALIBRATING = f"Capture session: {service.CALIBRATING}"
 GLOVE_NOT_REPORTED = "Left glove: not reported by the capture session; this station requires it"
+
+
+@pytest.fixture(autouse=True)
+def capture_settled_as_soon_as_it_runs(monkeypatch):
+    """Have capture count as settled the moment it runs again, so a test that changes operators does not wait
+    the seconds a station does."""
+    monkeypatch.setattr(service, "_SETTLED_SECONDS", 0.0)
 
 
 class _Gloves:
@@ -376,5 +389,72 @@ def test_a_take_left_by_a_session_that_kept_no_pair_is_resolved_once_calibration
             _ready(client)
             assert _command(client, "Alex", "start_episode") == ("ok", None)
             assert _finish(client, "Alex") == alexs
+    finally:
+        station.stop()
+
+
+# --- a take that records with no glove -----------------------------------------------------------------------
+
+
+def test_the_headset_tools_take_starts_for_an_operator_without_a_pair_and_changes_nothing_of_the_gloves(
+    monkeypatch, unused_tcp_port, tmp_path
+):
+    station = StationThread(tmp_path, monkeypatch, unused_tcp_port)
+    write_pair(station.directory, "Alex", PAIR[LEFT], PAIR[RIGHT])
+    _station_environment(monkeypatch, tmp_path, station)
+    # The controller-glove offset tool builds on the head camera's installed calibration.
+    calibration = tmp_path / "calibration"
+    calibration.mkdir()
+    (calibration / "head_camera_intrinsics.json").write_text(json.dumps(good_record()))
+    (calibration / "head_camera_extrinsics.json").write_text(json.dumps(POSITION))
+    tool = "/api/calibration/recording"
+    try:
+        with TestClient(real_app) as client:
+            context = client.app.state.recording_context
+            auth = {"X-Control-Token": context.control_token}
+            _capturing(client)
+            context.coordinator.set_task("Pour water.")
+            settings = {"camera_roles": {"ego": "head_human_camera"}, "require_calibration": True}
+            assert client.put("/api/operator-settings", json=settings, headers=auth).status_code == 200
+            # Alex, who has a pair, records: capture runs with it and the open session keeps its copy.
+            _ready(client)
+            _press_until_admitted(client, "Alex")
+            alexs = _finish(client, "Alex")
+            assert _copies(alexs) == {"left": PAIR[LEFT], "right": PAIR[RIGHT]}
+            capture, loaded = _capture_session(client), _loaded_by_capture(client)
+            assert loaded == ("Alex_left.mcal", "Alex_right.mcal")
+
+            # Sam has no pair, and one is required. Record is refused, and so is the take of the tool that
+            # records with the gloves, in the gloves' own sentence.
+            missing = pairs.NO_PAIR.format(operator="Sam")
+            assert _command(client, "Sam", "start_episode") == ("rejected", missing)
+            gloved = client.post(tool, json={"tool": "glove", "operator": "Sam"}, headers=auth)
+            assert (gloved.status_code, gloved.json()) == (409, {"detail": missing})
+
+            # The headset calibration records with no glove: Sam's take of it starts, exempt from the capture
+            # checks, and is kept.
+            request = {"tool": "camera", "role": "ego", "mode": "intrinsic", "operator": "Sam", "board": BOARD}
+            started = client.post(tool, json=request, headers=auth)
+            assert started.status_code == 200, started.json()
+            time.sleep(0.5)
+            stopped = client.post(f"{tool}/stop", json={}, headers=auth).json()
+            assert (stopped["phase"], stopped["problem"]) == ("saved", None), stopped
+            kept = context.snapshot()["last_result"]
+            assert (kept["outcome"], kept["qc_decision"], kept["location"]) == ("kept", "SKIPPED", stopped["take"])
+            session, episode = kept["episode_id"].split("/")
+            record = json.loads((alexs / ".recording" / f"{episode}.json").read_text())
+            assert (record["operator"], record["capture_checks_exempt"]) == ("Sam", True)
+            # Nothing of the gloves changed for it: capture was not restarted and runs with the same pair, Alex
+            # is still the operator in use, and the take lies in the open session, whose copy is as it was.
+            assert (_capture_session(client), _loaded_by_capture(client)) == (capture, loaded)
+            assert (_gloves(client)["in_use"], session) == ("Alex", alexs.name)
+            assert _copies(alexs) == {"left": PAIR[LEFT], "right": PAIR[RIGHT]}
+
+            # Sam's own next take is refused as before, and Alex records on in the same session.
+            assert _command(client, "Sam", "start_episode") == ("rejected", missing)
+            _ready(client)
+            assert _command(client, "Alex", "start_episode") == ("ok", None)
+            assert _finish(client, "Alex") == alexs
+            assert _capture_session(client) == capture
     finally:
         station.stop()

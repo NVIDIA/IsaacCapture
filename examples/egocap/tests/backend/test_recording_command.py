@@ -783,10 +783,14 @@ async def test_only_a_take_that_is_asked_for_says_who_its_operator_is_and_before
         asked.append("readiness")
         return ready[0]
 
-    async def before_take(operator: str) -> None:
+    named: list[object] = []
+
+    async def before_take(operator: str, devices: object) -> None:
+        named.append(devices)
         asked.append(("before_take", operator))
 
-    def gate(operator: str) -> str | None:
+    def gate(operator: str, devices: object) -> str | None:
+        named.append(devices)
         asked.append(("gate", operator))
         return None
 
@@ -811,6 +815,8 @@ async def test_only_a_take_that_is_asked_for_says_who_its_operator_is_and_before
     )
     assert started["outcome"] == "ok"
     assert asked[:3] == [("before_take", "Alex_Kim"), "readiness", ("gate", "Alex_Kim")]
+    # A take from the page names no devices of its own: it records with all the station has.
+    assert named == [None, None]
     episode = started["snapshot"]["current_episode_id"]
     # Stopping it from a page under another name, and what that page does next, says nothing again.
     stopped = await handle_recording_command(
@@ -867,7 +873,7 @@ async def test_the_operator_gate_holds_a_take_of_any_caller_with_its_reason_afte
     asked: list[str] = []
     held: list[str | None] = ["the glove calibration for Alex is being looked up; record again in a moment"]
 
-    def gate(operator: str) -> str | None:
+    def gate(operator: str, devices: object) -> str | None:
         asked.append(operator)
         return held[0]
 
