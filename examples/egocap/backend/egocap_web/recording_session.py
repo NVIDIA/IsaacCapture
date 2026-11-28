@@ -146,6 +146,12 @@ class CoordinatorBusyError(Exception):
     a bug."""
 
 
+class TakeHeld(CoordinatorBusyError):
+    """A take refused before anything was opened, in a sentence that is already written for the operator:
+    the readiness check's reason, which the recording snapshot publishes too, or what the operator's gate
+    said. A caller that words refusals for the page shows this one as it is."""
+
+
 @dataclass(frozen=True)
 class TaskContext:
     """The committed next-task context, validated/stored outside
@@ -515,11 +521,11 @@ class RecordingSessionCoordinator:
             raise CoordinatorBusyError("recording session failed; use New batch before recording again")
         ready, reason = self.readiness()
         if not ready:
-            raise CoordinatorBusyError(reason or "required sources are not ready")
+            raise TakeHeld(reason or "required sources are not ready")
         # After readiness: what holds every operator comes first, and is said first.
         held = self.operator_gate(operator) if self.operator_gate is not None else None
         if held is not None:
-            raise CoordinatorBusyError(held)
+            raise TakeHeld(held)
         frozen_context = replace(
             self._context, operator=operator, exempt_from_capture_checks=exempt_from_capture_checks
         )

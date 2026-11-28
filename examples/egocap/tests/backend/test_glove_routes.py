@@ -938,7 +938,7 @@ def test_closing_the_application_during_a_calibration_cancels_it_on_the_capture_
             RecordingPhase.RECOVERY_REQUIRED,
             True,
             None,
-            "an interrupted take is waiting; start a new batch on the recording page first",
+            "an interrupted take is waiting; recover or discard it on the recording page first",
         ),
     ],
 )
@@ -1005,7 +1005,9 @@ async def test_while_capture_is_away_for_the_gloves_the_uptime_log_still_hears_w
 ):
     away = CaptureFacts(running=False, error=service.CALIBRATING)
     world = SimpleNamespace(facts=away, free=50 * 1024**3, required=False, station_problem=None, pausing=True)
-    bench = SimpleNamespace(camera_roles={"ego": "cam_head", "wrist_left": None, "wrist_right": None})
+    bench = SimpleNamespace(
+        camera_roles={"ego": "cam_head", "wrist_left": None, "wrist_right": None}, required_devices=()
+    )
     stations = SimpleNamespace(
         label=lambda: "Bench A",
         block_reason=lambda: world.station_problem,

@@ -104,7 +104,7 @@ from .station_config import (
 from .station_routes import router as station_router
 from .station_service import TAKE_IN_PROGRESS, StationService, session_adapter
 from .station_uptime import DOWN, READY, RECORDING, UPTIME_DIR, UptimeLog, UptimeSampler
-from .stations import StationError, StationStore, station_store_path
+from .stations import TRACKING_DEVICES, StationError, StationStore, station_store_path
 from .streams_state import (
     STREAMS_UNREAD_HOLDS_RECORDING,
     SessionFiles,
@@ -365,7 +365,8 @@ def _recording_config_factory(
 
     ``session_files`` are the files a session carries because this run corrects a camera's video; see
     ``_session_calibration_assets``. ``glove_assets``, read at each session open, are the copy of the glove
-    calibration files capture runs with, at a station with gloves.
+    calibration files capture runs with, at a station with gloves; for the configuration that only looks, the
+    same two names with nothing to copy.
 
     ``qc_policy`` is the station's capture-QC policy, resolved once at backend start. Every camera, however it
     arrives, and the tracking pose streams are judged by it, so no take is recorded as unjudged unless the
@@ -599,8 +600,9 @@ def _station_state(
     and neither is capture that is away while the gloves are calibrated or another operator's glove
     calibration is loaded: the station is in use for that, and counts as ready. What does not follow from
     capture being away is logged all the same: ``setup`` is asked for the station's problems and for every
-    checklist item but the ones in ``_FOLLOWS_CAPTURE``. A camera or a tracker cannot be seen while capture
-    is away, so nothing is logged of them until it is back."""
+    checklist item but the ones in ``_FOLLOWS_CAPTURE`` and the rows of the tracking devices, required or
+    not. A camera or a tracker cannot be seen while capture is away, so nothing is logged of them until it
+    is back."""
     station = stations.label()
     service = coordinator.snapshot().service
     # An interrupted take is still the service's episode, but nothing records until it is resolved.
@@ -610,7 +612,13 @@ def _station_state(
         return station, RECORDING, None
     if gloves is not None and gloves.pausing_capture():
         # Capture is not asked: it is away, which here is no fault. A full disk or a station problem is one.
-        blocked = setup.block_reason(ignore=_FOLLOWS_CAPTURE) if setup is not None else None
+        # A tracking device the station requires is like a camera here: it cannot deliver while capture is
+        # away and takes a moment once it is back, so its row is not asked either.
+        blocked = (
+            setup.block_reason(ignore=_FOLLOWS_CAPTURE, unused_devices=frozenset(TRACKING_DEVICES))
+            if setup is not None
+            else None
+        )
         return (station, READY, None) if blocked is None else (station, DOWN, blocked)
     blocked = context.setup_block()
     if blocked is not None:
@@ -817,8 +825,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             session_files=session_files,
             qc_policy=qc_policy,
             opens_sessions=opens_sessions,
-            # Read at each session open: the glove service below owns which files capture runs with.
-            glove_assets=lambda: gloves.session_assets(),
+            # Read at each session open: the glove service below owns which files capture runs with. The
+            # configuration that only looks names the two files and takes no copy: asking for the copy is how
+            # the glove service knows which pair the open session holds.
+            glove_assets=(lambda: gloves.session_assets()) if opens_sessions else (lambda: gloves.archive_names()),
         )
 
     coordinator = RecordingSessionCoordinator(
@@ -940,6 +950,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             lambda camera: monitor.livekit_stream(camera), _recorder_livekit_token, config.capture_server_url
         ),
         take_running=lambda: _station_change_blocked(coordinator) is not None,
+        # A check does not run while the backend keeps capture from running: there is no tracking to judge by.
+        capture_away=lambda: gloves.capture_note(),
     )
     # The rectification tool saves what the launcher applies at the next start, and shows what this run applies.
     app.state.rectification = RectificationService(

@@ -45,7 +45,7 @@ from tests.support.capture_server import poll_until, start_capture_server
 
 #: What the recorder says while a take forbids a change of capture: one being recorded, one that waits.
 TAKE = "finish the take being recorded first"
-INTERRUPTED = "an interrupted take is waiting; start a new batch on the recording page first"
+INTERRUPTED = "an interrupted take is waiting; recover or discard it on the recording page first"
 
 ALEX = ("Alex_left.mcal", "Alex_right.mcal")
 SAM = ("Sam_left.mcal", "Sam_right.mcal")
@@ -567,6 +567,42 @@ async def test_a_session_opened_with_another_pair_holds_a_take_until_a_new_batch
     await rig.running()
     assert rig.files() == SAM and await rig.take("Sam") == service.NEW_BATCH_FIRST
     # A new batch: the next session copies what is loaded now.
+    rig.session_open = False
+    assert await rig.take("Sam") is None
+    rig.gloves.session_assets()
+    rig.session_open = True
+    assert await rig.take("Sam") is None
+
+
+async def test_naming_the_files_for_a_look_at_earlier_sessions_takes_no_copy_and_requires_none(make_rig):
+    rig = await make_rig()
+    rig.required = True
+    write_pair(rig.station.directory, "Alex")
+    write_pair(rig.station.directory, "Sam")
+    await _capturing(rig)
+    assert await rig.take("Alex") is None
+    # The session that opens copies Alex's files, which are required here.
+    opened = rig.gloves.session_assets()
+    rig.session_open = True
+    assert [(asset.name, asset.path.name, asset.required) for asset in opened] == [
+        ("glove_calibration_left.mcal", "Alex_left.mcal", True),
+        ("glove_calibration_right.mcal", "Alex_right.mcal", True),
+    ]
+    # The pair changes and the batch cannot be ended: the open session still holds Alex's files.
+    rig.rotation_fails = True
+    assert await rig.take("Sam") == service.NEW_BATCH_FIRST
+    await rig.running()
+    assert rig.files() == SAM
+    # A configuration that looks at what earlier sessions left is built every few seconds, with a session open.
+    # It names the same two files, so a take recorded here is found recorded under it; it asks for no copy, so
+    # the open session is still known to hold another pair; and it requires neither file, so a session that
+    # was given none, or another operator's, is reopened to resolve its take.
+    for _ in range(3):
+        named = rig.gloves.archive_names()
+        assert [asset.name for asset in named] == [asset.name for asset in opened]
+        assert not any(asset.required or asset.path.exists() for asset in named)
+    assert await rig.take("Sam") == service.NEW_BATCH_FIRST
+    # Asking for the copy is what a session's opening does: it is then taken to hold what is loaded.
     rig.session_open = False
     assert await rig.take("Sam") is None
     rig.gloves.session_assets()
@@ -1631,6 +1667,7 @@ async def test_a_station_without_gloves_asks_the_capture_server_nothing_and_hold
     assert rig.gloves.fact() is None and rig.gloves.named_detail() is None
     assert _glove_item(None, True, tmp_path) is None
     assert rig.gloves.take_gate("Anyone") is None and rig.gloves.session_assets() == ()
+    assert rig.gloves.archive_names() == ()
     assert rig.gloves.pausing_capture() is False
     state = rig.gloves.state("Sam")
     assert (state["uses_gloves"], state["required"], state["operator"], state["in_use"]) == (

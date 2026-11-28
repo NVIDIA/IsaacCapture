@@ -155,6 +155,12 @@ and the note stays in the backend log.
   recordings disk, a used-up quota and a read-only or unwritable recordings folder each have a sentence of their
   own, given only for a failure on a file under the recording output; a failure elsewhere on the machine, or
   one that names no file and did not come from one of the recorder's own writers, keeps the general sentence.
+  A take that is held before anything is opened is refused in the sentence it was held with
+  (`recording_session.TakeHeld`): the readiness reason, which is `not_ready_reason`, or what the operator's gate
+  said (the gloves': see [Gloves](#gloves)). The coordinator asks readiness itself, after it has been told whose
+  take it is, so a restart of capture that this take set off is the reason given. The same refusal reaches a
+  calibration tool's take through `refusal_sentence`. Any other refusal of the coordinator is worded by its
+  kind, as before.
 - Shutting the backend down while a take is being recorded discards that take; the capture checks are not
   asked.
 - `start_episode` is refused while the quarantine folder of the recording output is a link, a file or on another
@@ -240,7 +246,9 @@ The flow is station, devices, record, wrap-up ([`setup_service.py`](egocap_web/s
   shows exactly the rows it showed before requirements existed.
 - **A calibration take is held only by the devices its tool uses.** The head-camera tool's take uses the headset
   and the controllers, the glove tool's all five (`calibration_service.TOOL_DEVICES`); a required device the
-  tool does not use never holds that take, as the calibration item never does. Being exempt from the capture
+  tool does not use never holds that take, as the calibration item never does. The gloves' calibration is not
+  a device requirement: every take says whose it is and is held by the gloves' gate (see [Gloves](#gloves)),
+  the headset tool's too. Being exempt from the capture
   checks is a separate matter and changes nothing here: a tool's take is still held by its own devices, by a
   station problem and by the recorder's readiness, in the same sentences as Record, and the device and
   checks exemptions end with that take.
@@ -327,7 +335,12 @@ calibration files of the operator in use ([`glove_service.py`](egocap_web/glove_
   (30 s). `operator_gate`, asked from memory as the take is admitted, then says what holds the take, if
   anything; a batch that was not ended in time is held with `start a new batch first: this one was opened with
   another glove calibration`. Nothing else changes the operator in use: `POST /api/gloves/operator` only has a
-  pair looked up and shown.
+  pair looked up and shown. What `before_take` set off and what the gate says reach the page as they are
+  written: the coordinator refuses with `TakeHeld`, which the command handler and the calibration tools pass on
+  where every other refusal of the recorder is replaced by the sentence for its kind. A calibration tool's take
+  is a take like any other here, exempt from the capture checks or not: it says whose it is, and is held by the
+  gate. That is apart from the tracking devices a station requires, which hold a tool's take only where the
+  tool records with them.
 - **Capture is restarted for the gloves in three cases**, never under a take: when a take is asked for by an
   operator whose pair is not the one loaded (that take is refused while the restart lasts, and Record is pressed
   again; a take for which nothing has to change is admitted at once), when the pair of the operator in use is
@@ -417,7 +430,16 @@ calibration files of the operator in use ([`glove_service.py`](egocap_web/glove_
   change of pair ends the open batch. The two names are part of every session's configuration at a station that
   runs the glove plugin: resolve pending (interrupted) takes before such a station is upgraded to a version that
   keeps these copies, and before the glove plugin is switched on or off. A take left pending across that change
-  cannot be resumed.
+  cannot be finished until the station is set up as it was (its row says so); it can still be discarded.
+  The copy is taken once, when a session opens (`GloveService.session_assets`, which is how the service knows
+  which pair the open session holds). The configuration that looks at what earlier sessions left, and reopens
+  one to recover or discard a take, names the two files and takes no copy (`GloveService.archive_names`): it
+  is built every few seconds, during a take too, and it requires neither file, so a session that was given no
+  pair, or another operator's, is reopened by its own record whatever is required today.
+  The copy stays with its session. A take that is discarded takes nothing of it; a take set apart has both
+  files copied into the session's quarantine folder, or neither (a copy that fails takes back what it had
+  placed, the take waits, and finishing it copies again); and a correction of the session's labels from the
+  end-of-day report neither touches the pair nor is held by it.
 - **The guided calibration** gives the capture session up (CaptureServer runs one or the other), runs
   CaptureServer's calibration on a connection of its own, and brings capture back on every path. A completed
   calibration's two files are put in place by `glove_pairs.save`, which takes only a result that names the two
@@ -439,6 +461,17 @@ calibration files of the operator in use ([`glove_service.py`](egocap_web/glove_
   reason. During such a pause the station's own problems, the disk, the camera calibration files and a checklist
   that could not be evaluated are still logged; a camera, the tracking or the headset cannot be seen while
   capture is given up (`_FOLLOWS_CAPTURE` in [`app.py`](egocap_web/app.py)) and are logged once capture is back.
+  The rows of the tracking devices are left out the same way, also the ones a station requires: a required
+  glove that has not reported in the moment after capture came back is not logged against the station, though
+  Record is held for it in the device's own sentence.
+- **What is said while the backend keeps capture from running** is one sentence, the capture monitor's
+  (`doing`): the capture status carries it, the readiness check gives it (`_held_while_capture_changes`), and
+  the checklist's capture item shows it in place of every device and camera row, so at a station in use Record
+  is held with `Capture session: ` and that sentence. A tracking device the station requires is not said to be
+  missing meanwhile; once capture is back its own row says how it stands. The live check of the head-camera
+  calibration is refused with the same sentence, and one that runs when capture is taken away ends (`the check
+  ended because capture was restarted: start it again once capture is back`): it does not carry what it gathered
+  into another capture session, and does not stay in the video room meanwhile.
 
 Not yet verified on hardware. Nothing here was run with real gloves, a real headset or real cameras: the tests
 use CaptureServer's mock acquisition and its scripted stand-in for the glove maker's calibration program, which

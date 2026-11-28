@@ -963,7 +963,7 @@ async def test_a_calibration_never_starts_while_a_take_is_recorded_or_waits(make
     rig = await make_rig()
     await _capturing(rig)
     first = rig.session()
-    for blocked in (TAKE, "an interrupted take is waiting; start a new batch on the recording page first"):
+    for blocked in (TAKE, "an interrupted take is waiting; recover or discard it on the recording page first"):
         rig.blocked = blocked
         with pytest.raises(GloveRefusal) as refused:
             await rig.gloves.start_calibration("Alex")

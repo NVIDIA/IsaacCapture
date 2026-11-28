@@ -482,6 +482,12 @@ The backend is in the room only between the start of the check and its end. It l
 - when a take starts, from this page or any other: the check ends before the recorder joins the room, and a page
   still asking is told *the check ended because a take started: the two never run together*. This holds for a
   check of any camera;
+- when the backend itself takes capture away, within about a second: it restarts capture to load another
+  operator's glove calibration, or gives it up while the gloves are calibrated. A page still asking is told *the
+  check ended because capture was restarted: start it again once capture is back*, and a check started
+  meanwhile is refused with what the backend is doing (*the gloves are being calibrated, so the cameras and
+  tracking are paused; they come back when it is finished or cancelled*). Capture comes back as another
+  session, and a check does not carry what it gathered across it. This holds for a check of any camera;
 - when a check is started again, which leaves the room before it joins it again;
 - when the camera's video fails in the room, with the reason;
 - when the check has run for ten minutes, its longest, whoever keeps asking: a page that asks again is told *the
@@ -1225,8 +1231,8 @@ What Record answers on account of the gloves:
 | The take's operator is not the one in use, and capture has not run for 3 seconds since the backend restarted it or brought it back. | *capture has only just come back; record again in a moment* |
 | The take's operator is not the one in use, capture has settled, and the operator who was refused first while it changed is served first, for 5 seconds at most. | *a take that was asked for before this one is served first; record again in a moment* |
 | CaptureServer could not say whether the take's operator has files, and another operator's files are loaded. | *the capture server could not say whether Sam has glove calibration files (…), so capture was left as it is; record again in a moment*. The reason is CaptureServer's own, *it did not answer in time*, *it has not answered yet* (the press did not wait for the answer) or *the look failed; see the backend log*. |
-| The take's operator is not the one in use, and a take is being recorded or an interrupted take waits. | What holds it, by itself, and nothing is changed: *finish the take being recorded first*, or *an interrupted take is waiting; start a new batch on the recording page first*. |
-| A change of pair for the operator in use waits for a take. | *the glove calibration for Alex is not loaded yet: an interrupted take is waiting; start a new batch on the recording page first; capture then restarts for it* |
+| The take's operator is not the one in use, and a take is being recorded or an interrupted take waits. | What holds it, by itself, and nothing is changed: *finish the take being recorded first*, or *an interrupted take is waiting; recover or discard it on the recording page first*. |
+| A change of pair for the operator in use waits for a take. | *the glove calibration for Alex is not loaded yet: an interrupted take is waiting; recover or discard it on the recording page first; capture then restarts for it* |
 | The loaded files changed in the folder, and capture has yet to be started again with them. | *the glove calibration files in the folder changed since capture loaded them; capture restarts between takes to load them as they are now* |
 | The open batch was opened with other files and could not be ended, or was not ended within 5 seconds. | *start a new batch first: this one was opened with another glove calibration* |
 | The gloves are being calibrated. | *the gloves are being calibrated, so the cameras and tracking are paused; they come back when it is finished or cancelled* |
@@ -1337,7 +1343,7 @@ Alex's is loaded when Alex next records; the cameras and tracking restart for it
    being calibrated, so the cameras and tracking are paused; they come back when it is finished or cancelled*,
    and Record is held with the same sentence. A calibration never starts while a take is being recorded or an
    interrupted take waits; the tool then says *finish the take being recorded first* or *an interrupted take is
-   waiting; start a new batch on the recording page first*, and capture is not touched. It is refused before
+   waiting; recover or discard it on the recording page first*, and capture is not touched. It is refused before
    capture is touched, too, for a name too long to name the files, for an operator whose files this station's
    disk would confuse with another operator's, and at a backend that could not save the result.
 2. **The steps.** The glove software decides the steps, and each is shown as it gives it: its instruction as the
@@ -1456,7 +1462,7 @@ A press the backend refuses changes nothing, and the tool shows the sentence:
 | Start, for a name too long to name files or one this disk would confuse with another operator's. | The two sentences under "Whose files, and where they are kept". |
 | Start, at a backend that was not given the folder. | *glove calibration cannot be saved from this page: the backend was not told where the glove calibration files are kept; whoever looks after the station sets that when starting it* |
 | Start, while a calibration runs. | *the gloves are already being calibrated* |
-| Start, while a take is being recorded or an interrupted take waits. | *finish the take being recorded first*, or *an interrupted take is waiting; start a new batch on the recording page first* |
+| Start, while a take is being recorded or an interrupted take waits. | *finish the take being recorded first*, or *an interrupted take is waiting; recover or discard it on the recording page first* |
 | Ready, before CaptureServer has offered a step. | *the calibration has not reached its first step yet* |
 | Ready, for a step that is no longer the one waiting. | *that step is no longer the one waiting for you; the page shows the current step* |
 | Ready, as the calibration ends or after it. | *the calibration ended before the step was started*, or *that glove calibration has ended* |

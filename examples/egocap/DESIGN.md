@@ -295,9 +295,14 @@ viewer who does not hold the control token is told whether each glove has a file
 file's name, which is its operator's. The page's Glove calibration tool makes
 the pair by driving CaptureServer's guided calibration. CaptureServer runs a calibration or a
 capture session, never both, so the backend gives the capture session up for the calibration and
-brings it back whatever becomes of it. A session uses the pair the capture session was started
-with and keeps a copy of it. This is a separate thing from the controller-to-glove wrist offsets
-below.
+brings it back whatever becomes of it. While the backend keeps capture away in either way, every
+page gives the one sentence that says so: the capture status, the reason beside Record, and the
+checklist, whose single capture item stands for every device and camera, so a tracking device the
+station requires is not said to be missing meanwhile. The live check of the head-camera calibration
+does not run across such a moment. A session uses the pair the capture session was started
+with and keeps a copy of it; the copy stays with the session when a take of it is discarded, goes
+whole into the folder a take is set apart in, and is no part of a label correction. This is a
+separate thing from the controller-to-glove wrist offsets below.
 
 Not yet verified on hardware: no glove calibration was made or loaded with real gloves. Choosing the
 pair, restarting the capture session for it and the guided calibration were run against

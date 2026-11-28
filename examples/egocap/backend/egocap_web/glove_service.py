@@ -1258,6 +1258,22 @@ class GloveService:
             for side in SIDES
         )
 
+    def archive_names(self) -> tuple[CalibrationAsset, ...]:
+        """The two files a session of a station with gloves keeps, by name alone, for a configuration that
+        looks at what earlier sessions left and reopens one to resolve a take.
+
+        Such a configuration is built every few seconds and during a take, so this notes nothing: it is not
+        the open session's copy (see ``session_assets``). It names the files, so a take recorded here is found
+        recorded under the same configuration, and requires neither: a session reopened to resolve a take
+        reads its own copies, whoever its operator was and whether or not it was given a pair.
+        """
+        if not self._uses_gloves:
+            return ()
+        return tuple(
+            CalibrationAsset(name=ARCHIVE_NAMES[side], path=_NEVER_A_FILE / ARCHIVE_NAMES[side], required=False)
+            for side in SIDES
+        )
+
     def _hand_problems(self) -> dict[str, str | None]:
         """What each glove said of the file it was given: a sentence for a hand whose glove refused it."""
         native, pair = self._monitor.native, self._loaded

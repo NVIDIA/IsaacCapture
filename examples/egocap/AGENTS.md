@@ -98,6 +98,14 @@ before any file is written. An existing derived episode is refused, never replac
   only a recorder writes a beat.
 - A line or a refusal shown to an operator carries no path and nothing a parser, the interpreter or the system
   said; `scan_session` is the one reader of a session's take records.
+- A refusal of a take that is already a sentence for the operator (readiness, the operator's gate) is raised
+  as `TakeHeld`; nothing else of the recorder's is passed to the page as it was raised. Do not ask readiness
+  before `start_episode` to get at its sentence: `before_take` runs first and may change it.
+- The configuration that only looks at earlier sessions (`opens_sessions=False`) is built every few seconds and
+  during a take: nothing it calls may write a file, take a copy or note that a session opened, and it requires
+  no file of a session it reopens.
+- What the backend says while it keeps capture from running is the capture monitor's sentence (`doing`); a
+  checklist row, a readiness reason or a tool's refusal for that moment repeats it and adds no wording of its own.
 - A correction of a session's studio or task that answers with a failure leaves the labels as they were, or
   names the ones it could not put back, and says so from what the disk holds.
 - A required device is judged on whether it delivers its data, from the capture session's own reason for its

@@ -1143,8 +1143,8 @@ class CalibrationService:
         """Put the calibration task text in place and start the take, exempt from the capture checks; the
         operator's text goes back if the start is refused."""
         coordinator = self._context.coordinator
-        # Asked as Record on the recording page asks it: the reason is the backend's own sentence for the
-        # operator, where the coordinator's refusal of a start it is not ready for is worded for the log.
+        # Asked before the task text is changed, so a recorder that is not ready leaves it alone. The
+        # coordinator asks again once it has told whose take this is, and refuses in the same sentence.
         ready, reason = coordinator.readiness()
         if not ready:
             raise CalibrationRefusal(409, bounded(reason or SOURCES_NOT_READY))
