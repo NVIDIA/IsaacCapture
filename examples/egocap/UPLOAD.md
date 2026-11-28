@@ -140,7 +140,9 @@ to send to whoever helps you.
   still writing it.
 - **Every finished batch not yet uploaded is sent, oldest first**, also batches of earlier days.
 - **Uploading waits while a take is being recorded** and carries on by itself when the take ends. There is no
-  setting for this.
+  setting for this. It waits from the moment Record is pressed, also through the seconds in which the station
+  looks up the operator's glove calibration and starts capture again for it, and it carries on at once when
+  the take is refused or held. A calibration tool's take holds it the same way.
 - **Pause uploading** stops it at once, until you press **Carry on**, which takes up what was being sent. If
   nothing was being sent and the switch is off, Carry on only lifts the pause, and the tab says to press Upload
   now after it.
@@ -159,14 +161,26 @@ What goes where:
 | Rejected, or discarded | Nowhere |
 | A calibration take | Nowhere |
 | Recorded with mock capture | Nowhere |
+| A corrected (rectified) copy of a take | Nowhere |
 
 A take recorded with mock capture is a practice take: it stays on the station. While the station records from
 mock capture the tab says so, and a batch of nothing but such takes is listed as "Mock capture".
 
 With a take go the files the recorder itself wrote beside it: its configuration, the batch's metadata and the
-calibration files it kept with the batch. A note or any other file someone put in a recording's folder is never
-sent. The day's report and notes are never uploaded. Uploading moves and changes nothing on the station: the
-recordings stay where they are.
+calibration files it kept with the batch. Those are the camera calibration files with their statement of how
+they came to be, the wrist offsets, the record of how the cameras' pictures were corrected
+(`rectification.json`) with the lens files it was built from, and the copy of the operator's glove calibration
+the batch was recorded with. A note or any other file someone put in a recording's folder is never sent. The
+day's report and notes are never uploaded. Uploading moves and changes nothing on the station: the recordings
+stay where they are.
+
+**Corrected copies stay on the station.** A corrected (rectified) copy of a take, written from the Rectification
+tool or by the `rectify` command into `<session>_rectified`, is made from a recording and can be made again from
+it: it is never uploaded. The time-aligned copies are the only copies that are.
+
+**A corrected label is sent again.** When a take's task or a session's studio is corrected at End of day, the
+takes it changed are uploaded again with their time-aligned copies, whether they had been uploaded or were
+being sent at that moment. A session is not uploaded while a correction is being written into it.
 
 **A take that is held.** A take is held, and its batch's row says so, when one of its files cannot be sent as
 it is: a file that also has a name somewhere else (a hard link), or a file or folder with a control character in
@@ -391,13 +405,27 @@ What holds everywhere:
 
 - **Which takes, and where.** A take's outcome is the day report's own, so upload and the report cannot
   disagree. A batch has ended when it is not the recorder's open session, its lock is free, and two looks a
-  watch time apart found its beat unchanged.
+  watch time apart found its beat unchanged. A label correction holds that lock while it checks and writes, so
+  a session being corrected is not ended to upload; afterwards the correction, of a task or of a studio, hands
+  the takes it rewrote to `takes_changed`, and one that failed with a label it could not put back hands over
+  every take of the session.
 - **A recording is never touched.** Upload reads a session and writes nothing into it or beside it.
 - **Only what the recorder wrote is sent.** With a take go the files the recorder itself writes beside the takes
   (its configuration, the root's metadata, the calibration files it preserved). Any other file found there is
-  never sent.
-- **Recording comes first.** The backend tells the worker a few times a second whether a take is being
-  recorded; the worker asks before every file and every part, so parts in flight finish and no new one starts.
+  never sent. The preserved files are named by the recorder's own record of them
+  (`.recording/calibration_assets.json`), so whatever the application hands a session is sent with it and
+  nothing needs listing here: today the station's calibration files, the run's `rectification.json` and lens
+  files, and the session's copy of the glove pair. A folder beside a session is a batch only when it holds the
+  recorder's records, so `<session>_rectified` and `_quarantine` are none; a quarantined take is sent from
+  where its session's record says it lies.
+- **Recording comes first.** The backend tells the worker a few times a second whether a take is coming or
+  being recorded; the worker asks before every file and every part, so parts in flight finish and no new one
+  starts. The answer is the application's one answer for work in the background
+  (`take_holds_background_work` in `app.py`), which the corrected-copy job goes by too: true from the moment a
+  take is asked for (`RecordingSessionCoordinator.take_asked_for`), through what the gloves do before it, and
+  while it is written.
+- **Every take says where its capture came from.** The mark is written by the recorder for every take it
+  starts, the page's and a calibration tool's alike, and is kept through a recovery.
 - **Sentences are the backend's.** Every sentence an operator reads is in `upload_text.py` or composed in
   `upload_status.py` from counts, sizes and times. The page shows them as sent and adds button labels, the
   form's own labels and hints, the Forget key question, the notice described under

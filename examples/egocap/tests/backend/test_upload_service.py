@@ -34,6 +34,7 @@ from egocap_web.upload_keychain import KeyStore
 from egocap_web.upload_ledger import LEDGER_DIR
 from egocap_web.upload_service import UploadRefused
 from egocap_web.upload_unavailable import UNAVAILABLE, UnavailableUpload, started
+from recording_service import OutputScan
 from tests.backend import qc_takes
 from tests.backend.upload_fakes import FOLDERS, Station, add_take, make_session, session_name
 from tests.support.s3_stand_in import UPLOAD_ONLY, Key, StandIn
@@ -1375,7 +1376,11 @@ def _report_app(station: Station) -> TestClient:
     """The day report's routes over the station's recordings and its uploader, as the application wires them."""
     app = FastAPI()
     app.include_router(day_report_routes.router)
-    recorder = SimpleNamespace(snapshot=lambda: SimpleNamespace(service=None, active_operation=None))
+    recorder = SimpleNamespace(
+        snapshot=lambda: SimpleNamespace(service=None, active_operation=None),
+        # A correction holds the session closed to recorders by the recorder's own rule.
+        hold_closed_session=lambda session: OutputScan(watch_seconds=0.0).held_closed(session),
+    )
     app.state.recording_context = SimpleNamespace(control_token="t" * 43, coordinator=recorder)
     app.state.station_service = SimpleNamespace(label=lambda: "Bench A")
     app.state.station_uptime = UptimeLog(station.out / "station_status")

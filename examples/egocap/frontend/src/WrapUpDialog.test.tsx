@@ -1013,7 +1013,8 @@ describe("a correction beside takes that wait", () => {
     renderBoth(controls());
     const sessions = await region("Sessions");
     const body = document.querySelector(".settings-content-body") as HTMLElement;
-    expect(Array.from(body.children).slice(0, 4).map((card) => card.getAttribute("aria-label"))).toEqual(["Takes waiting for a decision", "Takes", "Station time", "Sessions"]);
+    // Upload's card follows the takes that wait; the report's own cards are in their order after it.
+    expect(Array.from(body.children).slice(0, 5).map((card) => card.getAttribute("aria-label"))).toEqual(["Takes waiting for a decision", "Upload", "Takes", "Station time", "Sessions"]);
     expect(within(sessions).getAllByRole("columnheader").map((head) => head.textContent)).toEqual(["Take", "Outcome", "Time", "Task", "Studio", "Operator", "What was wrong"]);
     expect(within(sessions).getByRole("group", { name: "Correct a task" })).toBeTruthy();
     expect(within(sessions).getByRole("group", { name: "Correct the studio" })).toBeTruthy();
@@ -1470,6 +1471,22 @@ describe("upload at the end of the day", () => {
     fireEvent.click(within(screen.getByRole("group", { name: "Discard unsaved changes?" })).getByRole("button", { name: "Discard" }));
     expect(props.onClose).toHaveBeenCalledTimes(1);
     expect(onOpenUpload).toHaveBeenCalledTimes(2);
+  });
+
+  it("lists a take's studio and whether it was uploaded side by side, with both correction forms under them", async () => {
+    const session = DAY_REPORT_FIXTURE.report.sessions[0];
+    const labelled = session.episodes.map((episode, index) => ({ ...episode, studio: "Kitchen", upload: index === 0 ? { state: "uploaded", at: "2026-03-09T14:08:21-08:00", word: "Uploaded 14:08" } : { state: "waiting", at: null, word: "Waiting" } }));
+    const report = { ...DAY_REPORT_FIXTURE, report: { ...DAY_REPORT_FIXTURE.report, sessions: [{ ...session, episodes: labelled }] } };
+    renderDialog({}, fakeBackend(report));
+    const sessions = await region("Sessions");
+    expect(within(sessions).getAllByRole("columnheader").map((head) => head.textContent)).toEqual(["Take", "Outcome", "Time", "Task", "Studio", "Operator", "What was wrong", "Upload"]);
+    const first = within(sessions).getAllByRole("row")[1];
+    expect(Array.from(first.children).map((cell) => cell.textContent)).toContain("Kitchen");
+    expect(first.lastElementChild?.textContent).toBe("Uploaded 14:08");
+    // The card says what it lists and what can be corrected in it, once each.
+    expect(within(sessions).getByText("Each recording session of the day and its takes, and whether each take was uploaded, never where to. A take's task and a session's studio can be corrected here; the video and tracking stay as recorded, and the files stay where they are.")).toBeTruthy();
+    expect(within(sessions).getByRole("group", { name: "Correct a task" })).toBeTruthy();
+    expect(within(sessions).getByRole("group", { name: "Correct the studio" })).toBeTruthy();
   });
 
   it("says in each take's row whether it was uploaded, in the backend's words, and never where to", async () => {

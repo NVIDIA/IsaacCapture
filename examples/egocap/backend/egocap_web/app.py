@@ -975,13 +975,20 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # A check does not run while the backend keeps capture from running: there is no tracking to judge by.
         capture_away=lambda: gloves.capture_note(),
     )
+
+    def take_holds_background_work() -> bool:
+        """Whether a take is coming or being written, so that work in the background stands aside: the one
+        answer the corrected-copy job and the uploader both go by. A take that was asked for can wait on the
+        gloves before the recorder calls it under way, and holds them from then; one that is refused or held
+        lets them go on."""
+        return coordinator.take_asked_for or calibration.take_in_progress() is not None
+
     # The rectification tool saves what the launcher applies at the next start, and shows what this run applies.
     app.state.rectification = RectificationService(
         host=calibration,
         streams=streams,
         output_root=recording_output_root,
-        # A take can wait on the gloves before the recorder calls it under way; a copy stays held meanwhile.
-        take_asked=lambda: coordinator.take_asked_for,
+        take_asked=take_holds_background_work,
     )
     # A corrected copy being written stands aside for any take before the first thing its start waits for:
     # the gloves' look-up and their restart of capture, and then the recorder's own opening.
@@ -1014,10 +1021,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Finished batches are uploaded on a thread of the uploader's own, for as long as the backend runs. Its
     # settings live in this login's configuration directory, never among the recordings or the calibration.
     def tell(uploader: Any) -> None:
-        """Tell an uploader whether a take is being recorded, by the fact the calibration tools go by, and
-        which session the recorder has open."""
+        """Tell an uploader whether a take is coming or being recorded, by the answer the corrected-copy job
+        goes by too, and which session the recorder has open."""
         uploader.observe(
-            recording=calibration.take_in_progress() is not None,
+            recording=take_holds_background_work(),
             open_session=coordinator.open_session_id(),
             mock_capture=_capture_is_synthetic(monitor),
         )

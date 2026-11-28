@@ -1329,3 +1329,56 @@ def test_an_uploader_that_knows_nothing_of_a_batch_leaves_the_report_as_it_was(t
     _session(tmp_path, takes=(_manifest(0, "FINALIZED"),))
     report = client.get("/api/day-report", headers=AUTH).json()["report"]
     assert "upload" not in report["sessions"][0]["episodes"][0]
+
+
+def test_a_studio_correction_hands_every_relabelled_take_to_the_uploader_to_send_again(tmp_path: Path):
+    client, _recorder = _client(tmp_path)
+    uploads = _Uploads()
+    client.app.state.upload = uploads
+    session = _session(tmp_path, takes=(_manifest(0, "FINALIZED"), _manifest(1, "FINALIZED")))
+    corrected = _studio(client, session=SESSION, studio="Pantry")
+    assert corrected.status_code == 200 and corrected.json()["updated"] == ["episode_0", "episode_1"]
+    # The label is in each take's own metadata, so what was uploaded of each is no longer what is on disk.
+    assert uploads.changed == [(session.resolve(), ["episode_0", "episode_1"])]
+
+
+def test_a_correction_that_changed_nothing_tells_the_uploader_nothing(tmp_path: Path):
+    client, _recorder = _client(tmp_path)
+    uploads = _Uploads()
+    client.app.state.upload = uploads
+    _session(tmp_path, takes=(_manifest(0, "DISCARDED"),))
+    corrected = _studio(client, session=SESSION, studio="Pantry")
+    assert corrected.status_code == 200 and corrected.json()["updated"] == []
+    assert uploads.changed == []
+
+
+def test_a_correction_that_could_not_put_every_label_back_has_every_take_of_the_session_sent_again(
+    tmp_path, monkeypatch
+):
+    client, _ = _client(tmp_path)
+    uploads = _Uploads()
+    client.app.state.upload = uploads
+    _settled_day(tmp_path)
+    real = relabel._replace_file
+    wrote: list[Path] = []
+
+    def disk(path: Path, content: bytes) -> None:
+        wrote.append(path)
+        # The session's own label cannot be written, and after that neither can the first take: it stays.
+        if path.name == "config.yaml" or (path.parent.name == "episode_0" and len(wrote) > 2):
+            raise OSError(5, "Input/output error")
+        real(path, content)
+
+    monkeypatch.setattr(relabel, "_replace_file", disk)
+    refused = _studio(client, session=SESSION, studio="Pantry")
+    assert refused.status_code == 400 and refused.json()["left_changed"] == ["episode_0"]
+    # The correction failed, and a take's files are not what they were all the same. Which takes hold a label
+    # that stayed is not told take by take, so the uploader is handed every take the session holds.
+    ((group, names),) = uploads.changed
+    assert group == (tmp_path / SESSION).resolve()
+    assert names == sorted(path.name for path in (tmp_path / SESSION).glob("episode_*"))
+    assert "episode_0" in names and len(names) > 1
+
+
+def test_a_session_whose_takes_cannot_be_listed_after_a_failed_correction_tells_the_uploader_nothing(tmp_path):
+    assert day_report_routes._take_names(tmp_path / "no-such-session") == []
