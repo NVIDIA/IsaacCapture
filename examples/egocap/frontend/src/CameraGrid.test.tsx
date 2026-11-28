@@ -113,6 +113,20 @@ describe("Camera role assignments", () => {
     expect(screen.getByText("Left wrist")).toBeTruthy();
   });
 
+  it("lays the three standard roles out as one large ego tile and both wrist tiles beside it, in the order listed", () => {
+    const base = makeSnapshot("1", 0);
+    const names = ["wrist_left_camera", "head_camera", "wrist_right_camera"];
+    const snapshot = { ...base, cameras: names.map((name, i) => ({ ...base.cameras[0], stream_id: i + 1, name, url: `/stream${i + 1}?a=1` })) };
+    const { container } = render(
+      <CameraGrid snapshot={snapshot} live={true} receivedAtMonotonic={performance.now()} cameraRoles={{ ego: "head_camera", wrist_left: "wrist_left_camera", wrist_right: "wrist_right_camera" }} />,
+    );
+    // The three-camera grid: the main tile takes the first column, the other two stack in the second.
+    expect(container.querySelector(".camera-grid-items")?.className).toContain("camera-grid-items--n3");
+    const tiles = Array.from(container.querySelectorAll(".camera-tile"));
+    expect(tiles.map((tile) => tile.querySelector(".camera-role")?.textContent)).toEqual(["Left wrist", "Ego (head)", "Right wrist"]);
+    expect(tiles.map((tile) => tile.classList.contains("camera-tile--primary"))).toEqual([false, true, false]);
+  });
+
   it("restores the head-camera fallback after clearing the ego role", () => {
     const snapshot = twoCameras();
     const { container, rerender } = render(<CameraGrid snapshot={snapshot} live={true} receivedAtMonotonic={null} cameraRoles={{ ego: "wrist_camera" }} />);

@@ -27,6 +27,8 @@ import { GloveOffsetDialog } from "./GloveOffsetDialog";
 import { HeadsetCalibrationDialog } from "./HeadsetCalibrationDialog";
 import { OperatorBar } from "./OperatorBar";
 import { SidebarResizer } from "./SidebarResizer";
+import { SidebarToggle } from "./SidebarToggle";
+import { loadSidebarOpen, saveSidebarOpen } from "./sidebarOpen";
 import {
   SIDEBAR_DEFAULT_PX,
   SIDEBAR_MIN_PX,
@@ -442,6 +444,9 @@ function SessionDetails({
   );
 }
 
+/** The side panel's element id, which its open/close button names as the thing it controls. */
+const SIDEBAR_ID = "op-sidebar";
+
 const FEED_HEALTH_LABEL: Record<string, string> = {
   connecting: "connecting",
   ok: "current",
@@ -478,9 +483,9 @@ export default function App() {
   // A live take frames the cameras in red, so the state reads from across the room; never from a stale feed.
   const recording = presentation.live && recordingSnapshot?.episodePhase === "RECORDING";
   const [panelPhase, setPanelPhase] = useState<RecordingPhase>("idle");
-  // The side panel is always showing: the hand view while it is on, then the 3D view above the raw data. Its width
-  // is the operator's to choose by dragging the divider; the cameras, status bar and controls take whatever it
-  // leaves. The choice is remembered.
+  // The side panel holds the hand view while it is on, then the 3D view above the raw data. Its width is the
+  // operator's to choose by dragging the divider; the cameras, status bar and controls take whatever it leaves.
+  // The choice is remembered, and is kept while the panel is closed.
   const [sidebarWidth, setSidebarWidth] = useState(() => clampSidebarWidth(loadSidebarWidth(), window.innerWidth));
   const [resizing, setResizing] = useState(false);
   // The latest clamped width, readable from event handlers without a stale closure (a drag end must save the final value).
@@ -498,7 +503,25 @@ export default function App() {
     window.addEventListener("resize", refit);
     return () => window.removeEventListener("resize", refit);
   }, []);
+  // Open or closed is this browser's choice too, flipped by the button on the panel's edge and by Settings.
+  const [sidebarOpen, setSidebarOpen] = useState(loadSidebarOpen);
+  // What the last open or close did, for a screen reader. Empty until the operator does either.
+  const [sidebarNotice, setSidebarNotice] = useState("");
+  const sidebarToggleRef = useRef<HTMLButtonElement | null>(null);
+  /** Open or close the side panel, remember the choice and say what happened. */
+  const showSidebar = useCallback((open: boolean) => {
+    setSidebarOpen(open);
+    saveSidebarOpen(open);
+    setSidebarNotice(open ? "The side panel is open." : "The side panel is closed. The cameras take the full width.");
+  }, []);
+  /** Open or close from the panel's own button. Focus is put on the button, since not every browser focuses a
+   * button that is clicked, and it is the one control that undoes what was just done. */
+  const toggleSidebar = () => {
+    showSidebar(!sidebarOpen);
+    sidebarToggleRef.current?.focus();
+  };
   // The hand view is this browser's choice, flipped by the setting in Settings and by the panel's own Hide button.
+  // It is independent of the side panel being open: closing the panel leaves it as it was.
   const [handViewShown, setHandViewShown] = useState(loadHandViewShown);
   const sidebarRef = useRef<HTMLElement | null>(null);
   /** Show or hide the hand view and remember the choice. */
@@ -628,6 +651,8 @@ export default function App() {
         sidebarWidth={sidebarWidth}
         sidebarDefault={SIDEBAR_DEFAULT_PX}
         onResetSidebar={() => applyWidth(SIDEBAR_DEFAULT_PX, true)}
+        sidebarOpen={sidebarOpen}
+        onSidebarOpen={showSidebar}
         handViewShown={handViewShown}
         onHandViewShown={showHandView}
         controlToken={controlToken}
@@ -637,7 +662,7 @@ export default function App() {
       />
       <div
         inert={modalOpen}
-        className={`op-body${resizing ? " op-body--resizing" : ""}`}
+        className={`op-body${resizing ? " op-body--resizing" : ""}${unavailable || sidebarOpen ? "" : " op-body--sidebar-closed"}`}
         style={{ "--op-sidebar-width": `${sidebarWidth}px` } as CSSProperties}
       >
         <main className="app-main op-main">
@@ -695,41 +720,64 @@ export default function App() {
         </main>
         {!unavailable && (
           <>
-            <SidebarResizer
-              width={sidebarWidth}
-              min={SIDEBAR_MIN_PX}
-              max={maxSidebarWidth(window.innerWidth)}
-              // Pointer moves during a drag are saved once, at drag end; a key press outside a drag is saved at once.
-              onResize={(width) => applyWidth(width, !resizing)}
-              onReset={() => applyWidth(SIDEBAR_DEFAULT_PX, true)}
-              onDragChange={(dragging) => {
-                setResizing(dragging);
-                if (!dragging) saveSidebarWidth(sidebarWidthRef.current);
-              }}
-            />
-            <aside ref={sidebarRef} tabIndex={-1} className="op-sidebar" aria-label={handViewShown ? "Hand view, 3D view and details" : "3D view and details"}>
-              {handViewShown && (
-                <section className="op-panel op-panel--hands" aria-label="Hand view">
-                  <HandView trackingSample={presentation.live ? trackingSample : null} onHide={hideHandView} />
-                </section>
-              )}
-              {/* Always in the page, so a screen reader hears the change when the panel goes and learns where to bring it back. */}
+            {/* The boundary between the main column and the side panel: the open/close button, then the divider. */}
+            <div className="op-rail">
+              <SidebarToggle ref={sidebarToggleRef} open={sidebarOpen} controls={SIDEBAR_ID} onToggle={toggleSidebar} />
+              {/* Always in the page, so a screen reader hears that the panel went or came back. */}
               <p className="visually-hidden" role="status">
-                {handViewShown ? "" : "The hand view is hidden. Show it again in Settings, under Display."}
+                {sidebarNotice}
               </p>
-              <section className="op-panel op-panel--3d" aria-label="3D view">
-                <PoseViserPanel
-                  visualization={snapshot?.visualization ?? null}
-                  backendInstanceId={snapshot?.backend_instance_id ?? null}
+              {sidebarOpen && (
+                <SidebarResizer
+                  width={sidebarWidth}
+                  min={SIDEBAR_MIN_PX}
+                  max={maxSidebarWidth(window.innerWidth)}
+                  // Pointer moves during a drag are saved once, at drag end; a key press outside a drag is saved at once.
+                  onResize={(width) => applyWidth(width, !resizing)}
+                  onReset={() => applyWidth(SIDEBAR_DEFAULT_PX, true)}
+                  onDragChange={(dragging) => {
+                    setResizing(dragging);
+                    if (!dragging) saveSidebarWidth(sidebarWidthRef.current);
+                  }}
                 />
-              </section>
-              <section className="op-panel op-panel--details" aria-label="Details">
-                <CaptureTree
-                  trackingSample={presentation.live ? trackingSample : null}
-                  diagnostic={snapshot?.tracking?.diagnostic ?? null}
-                />
-                <SessionDetails response={response} live={presentation.live} freshnessLabel={presentation.freshnessLabel} />
-              </section>
+              )}
+            </div>
+            {/* The element stays while closed, hidden and empty, so the button always names something that exists.
+             * Its content is mounted only while open: a closed panel draws nothing and the 3D view holds no connection. */}
+            <aside
+              id={SIDEBAR_ID}
+              hidden={!sidebarOpen}
+              ref={sidebarRef}
+              tabIndex={-1}
+              className="op-sidebar"
+              aria-label={handViewShown ? "Hand view, 3D view and details" : "3D view and details"}
+            >
+              {sidebarOpen && (
+                <>
+                  {handViewShown && (
+                    <section className="op-panel op-panel--hands" aria-label="Hand view">
+                      <HandView trackingSample={presentation.live ? trackingSample : null} onHide={hideHandView} />
+                    </section>
+                  )}
+                  {/* Always in the page, so a screen reader hears the change when the panel goes and learns where to bring it back. */}
+                  <p className="visually-hidden" role="status">
+                    {handViewShown ? "" : "The hand view is hidden. Show it again in Settings, under Display."}
+                  </p>
+                  <section className="op-panel op-panel--3d" aria-label="3D view">
+                    <PoseViserPanel
+                      visualization={snapshot?.visualization ?? null}
+                      backendInstanceId={snapshot?.backend_instance_id ?? null}
+                    />
+                  </section>
+                  <section className="op-panel op-panel--details" aria-label="Details">
+                    <CaptureTree
+                      trackingSample={presentation.live ? trackingSample : null}
+                      diagnostic={snapshot?.tracking?.diagnostic ?? null}
+                    />
+                    <SessionDetails response={response} live={presentation.live} freshnessLabel={presentation.freshnessLabel} />
+                  </section>
+                </>
+              )}
             </aside>
           </>
         )}

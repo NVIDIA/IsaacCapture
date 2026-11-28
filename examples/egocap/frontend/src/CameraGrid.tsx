@@ -213,11 +213,15 @@ export function CameraGrid({
   const headIndex = cameras.findIndex((cam) => /head/i.test(cam.name));
   const primaryIndex = egoIndex !== -1 ? egoIndex : headIndex === -1 ? 0 : headIndex;
   // With only LiveKit video, every head camera is a main view of equal size; any other camera (a wrist camera)
-  // stacks smaller beside them. With no more than one named head, the first tile is the main view.
+  // stacks smaller beside them. With no more than one named head, the main view is chosen as it is above: the
+  // assigned ego camera, else the one named head, else the first tile.
   const liveKitOnly = cameras.length === 0;
   const isHeadTile = (name: string): boolean => /head/i.test(name);
   const headTiles = liveKitOnly ? livekit.tiles.filter((tile) => isHeadTile(tile.name)).length : 0;
   const equalHeads = headTiles >= 2;
+  const liveKitEgoIndex = livekit.tiles.findIndex((tile) => tile.name === cameraRoles?.ego);
+  const liveKitHeadIndex = livekit.tiles.findIndex((tile) => isHeadTile(tile.name));
+  const liveKitPrimaryIndex = liveKitEgoIndex !== -1 ? liveKitEgoIndex : liveKitHeadIndex === -1 ? 0 : liveKitHeadIndex;
   const sideTiles = livekit.tiles.length - headTiles;
   const gridClass = equalHeads
     ? `camera-grid-items--heads${sideTiles === 0 ? " camera-grid-items--heads-only" : ""}`
@@ -276,8 +280,8 @@ export function CameraGrid({
             basis={tile.basis}
             onSight={(sight) => noteSight(tile.name, sight)}
             // A LiveKit tile is a main view only when no CaptureServer camera claims that place: every head
-            // camera when there are several, otherwise the first tile.
-            primary={liveKitOnly && (equalHeads ? isHeadTile(tile.name) : index === 0)}
+            // camera when there are several, otherwise the one chosen above.
+            primary={liveKitOnly && (equalHeads ? isHeadTile(tile.name) : index === liveKitPrimaryIndex)}
           />
         ))}
       </div>

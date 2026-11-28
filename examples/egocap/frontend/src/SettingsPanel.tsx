@@ -8,8 +8,8 @@
  * Tabs, in the order an operator sets up a station: Station (the stations, the one in use, and each station's
  * cameras; the camera setup itself while there are no stations), Devices (the live checklist of what the station
  * in use needs, whether calibration files are required, and the calibration tools), Tasks (the catalogs the task
- * picker offers, imports, and the preselected task), Display (this browser's choices, the hand view among them,
- * and the keyboard shortcuts), Advanced (what the deployment is running with, read-only). Station, Tasks and the calibration
+ * picker offers, imports, and the preselected task), Display (this browser's choices, the hand view and the side
+ * panel among them, and the keyboard shortcuts), Advanced (what the deployment is running with, read-only). Station, Tasks and the calibration
  * requirement are saved by the backend for every browser and need the run's control token to change, as
  * recording commands do; the rest of Devices only reports; Display is this browser's only; Advanced values are
  * set where the backend is launched.
@@ -104,6 +104,10 @@ export interface SettingsPanelProps {
   sidebarWidth: number;
   sidebarDefault: number;
   onResetSidebar: () => void;
+  /** Whether the side panel is open on the recording screen, for the Display tab. */
+  sidebarOpen: boolean;
+  /** Opens or closes the side panel and remembers the choice in this browser. */
+  onSidebarOpen: (open: boolean) => void;
   /** Whether the hand view is shown on the recording screen, for the Display tab. */
   handViewShown: boolean;
   /** Shows or hides the hand view and remembers the choice in this browser. */
@@ -465,14 +469,17 @@ const SHORTCUTS: ReadonlyArray<[string, string]> = [
   ["Enter / Esc", "Save / cancel the task editor"],
 ];
 
-/** This browser's choices: whether the hand view is shown and how wide the side panel is; then the shortcuts. */
+/** This browser's choices: whether the hand view is shown, whether the side panel is open and how wide it is; then
+ * the shortcuts. */
 function DisplayTab({
   sidebarWidth,
   sidebarDefault,
   onResetSidebar,
+  sidebarOpen,
+  onSidebarOpen,
   handViewShown,
   onHandViewShown,
-}: Pick<SettingsPanelProps, "sidebarWidth" | "sidebarDefault" | "onResetSidebar" | "handViewShown" | "onHandViewShown">) {
+}: Pick<SettingsPanelProps, "sidebarWidth" | "sidebarDefault" | "onResetSidebar" | "sidebarOpen" | "onSidebarOpen" | "handViewShown" | "onHandViewShown">) {
   return (
     <>
       <Card title="Hand view" lead="Remembered in this browser only.">
@@ -485,6 +492,13 @@ function DisplayTab({
         </p>
       </Card>
       <Card title="Layout" lead="Remembered in this browser only.">
+        <label className="settings-check">
+          <input type="checkbox" checked={sidebarOpen} aria-describedby="side-panel-help" onChange={(e) => onSidebarOpen(e.target.checked)} />
+          Show the side panel
+        </label>
+        <p className="settings-note" id="side-panel-help">
+          The hand view, the 3D view and the details, beside the cameras. Closed, the cameras, the status bar and the controls take the full width, and the Open side panel button brings it back. Its width is kept.
+        </p>
         <dl className="kv-list">
           <Row label="Side panel width" value={`${sidebarWidth} px${sidebarWidth === sidebarDefault ? " (default)" : ""}`} />
         </dl>
@@ -644,6 +658,8 @@ export function SettingsPanel({
   sidebarWidth,
   sidebarDefault,
   onResetSidebar,
+  sidebarOpen,
+  onSidebarOpen,
   handViewShown,
   onHandViewShown,
   controlToken,
@@ -745,7 +761,7 @@ export function SettingsPanel({
             {tab === "station" && <StationTab stationSetup={stationSetup} setup={setup} controlToken={controlToken} backend={backend} cameraSources={cameraSources} setupUnread={setupUnread} onReload={reloadStationSetup} onStations={setStations} onSetup={updateStationSetup} />}
             {tab === "devices" && <DevicesTab setup={setup} controlToken={controlToken} loadSetup={backend.loadSetup} stationSetup={stationSetup} saveRequireCalibration={saveRequireCalibration} onOpenTool={onOpenTool} focusTool={focusTool} />}
             {tab === "tasks" && <TasksTab stationSetup={stationSetup} controlToken={controlToken} backend={backend} onSetup={updateStationSetup} />}
-            {tab === "display" && <DisplayTab sidebarWidth={sidebarWidth} sidebarDefault={sidebarDefault} onResetSidebar={onResetSidebar} handViewShown={handViewShown} onHandViewShown={onHandViewShown} />}
+            {tab === "display" && <DisplayTab sidebarWidth={sidebarWidth} sidebarDefault={sidebarDefault} onResetSidebar={onResetSidebar} sidebarOpen={sidebarOpen} onSidebarOpen={onSidebarOpen} handViewShown={handViewShown} onHandViewShown={onHandViewShown} />}
             {tab === "advanced" && (controlToken === null ? <p className="settings-note">Enter the control token in the recording panel to view deployment settings.</p> : <AdvancedTab deployment={deployment} />)}
           </div>
         </div>

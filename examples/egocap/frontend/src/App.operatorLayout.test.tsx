@@ -124,7 +124,7 @@ describe("operator page layout", () => {
     expect(screen.getByRole("separator", { name: "Resize side panel" })).not.toBeNull();
   });
 
-  it("always shows the side panel, the 3D view above the details under the hand view, with no drawer to open", () => {
+  it("shows the side panel until it is closed, the 3D view above the details under the hand view, with no drawer over the page", () => {
     const { container } = mount({ snapshot: snapshot({ visualization: { status: "ready", url: "http://lab:8085/", diagnostic: null } }) });
     const panels = Array.from(container.querySelectorAll(".op-sidebar .op-panel")).map((p) => p.getAttribute("aria-label"));
     expect(panels).toEqual(["Hand view", "3D view", "Details"]);
@@ -138,6 +138,14 @@ describe("operator page layout", () => {
     const { container } = mount({ phase: "unavailable", snapshot: null, recordingSnapshot: null });
     expect(container.querySelector(".op-sidebar")).toBeNull();
     expect(screen.queryByRole("separator")).toBeNull();
+  });
+
+  it("offers no button for a side panel that is not there while the feed is unavailable", () => {
+    window.localStorage.setItem("egocap.sidebar", "closed");
+    const { container } = mount({ phase: "unavailable", snapshot: null, recordingSnapshot: null });
+    expect(screen.queryByRole("button", { name: /side panel/ })).toBeNull();
+    expect(container.querySelector(".op-rail")).toBeNull();
+    expect(container.querySelector(".op-body")?.className).not.toContain("op-body--sidebar-closed");
   });
 
   it("frames the cameras in red only for a live take", () => {
@@ -241,6 +249,225 @@ describe("hand view on the recording screen", () => {
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     fireEvent.click(within(screen.getByRole("dialog", { name: "Settings" })).getByRole("button", { name: "Display" }));
     expect((screen.getByRole("checkbox", { name: "Show the hand view" }) as HTMLInputElement).checked).toBe(false);
+  });
+});
+
+describe("opening and closing the side panel", () => {
+  const ready = () => snapshot({ visualization: { status: "ready", url: "http://lab:8085/", diagnostic: null } });
+  const closeButton = () => screen.getByRole("button", { name: "Close side panel" });
+  const openButton = () => screen.getByRole("button", { name: "Open side panel" });
+  const said = (container: HTMLElement) => container.querySelector(".op-rail [role='status']")?.textContent;
+  const widthOf = (container: HTMLElement) => (container.querySelector(".op-body") as HTMLElement).style.getPropertyValue("--op-sidebar-width");
+
+  function windowWidth(width: number) {
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
+  }
+
+  it("is open by default, with a button on its edge that names the panel it closes", () => {
+    const { container } = mount({ snapshot: ready() });
+    expect(container.querySelector(".op-body")?.className).not.toContain("op-body--sidebar-closed");
+    expect(screen.queryByRole("button", { name: "Open side panel" })).toBeNull();
+    expect(closeButton().getAttribute("aria-expanded")).toBe("true");
+    expect(document.getElementById(closeButton().getAttribute("aria-controls") ?? "")).toBe(container.querySelector(".op-sidebar"));
+    // The button sits on the boundary, ahead of the divider and the panel it closes.
+    expect(container.querySelector(".op-body > .op-main + .op-rail + .op-sidebar")).not.toBeNull();
+    expect(container.querySelector(".op-rail > .op-sidebar-toggle")).toBe(closeButton());
+    // The arrow is decoration: the button is named by its words alone.
+    expect(closeButton().querySelector("[aria-hidden='true']")?.textContent).toBe("»");
+  });
+
+  it("closes from its button: the panel, its divider and the 3D view leave the page, and the main column is marked full width", () => {
+    const { container } = mount({ snapshot: ready(), trackingSample: handSample(handDisplay(syntheticHand("left")), handDisplay(syntheticHand("right"))) });
+    expect(container.querySelector(".op-sidebar iframe")).not.toBeNull();
+    fireEvent.click(closeButton());
+    expect(container.querySelector(".op-body")?.className).toContain("op-body--sidebar-closed");
+    // Gone for a screen reader too: no landmark, no divider, nothing left inside the hidden element.
+    expect(screen.queryByRole("complementary")).toBeNull();
+    expect(screen.queryByRole("separator")).toBeNull();
+    const panel = container.querySelector(".op-sidebar") as HTMLElement;
+    expect(panel.hidden).toBe(true);
+    expect(panel.childElementCount).toBe(0);
+    // The 3D view is not kept alive behind a closed panel.
+    expect(container.querySelector("iframe")).toBeNull();
+    expect(container.querySelector(".hand-view")).toBeNull();
+    // The rest of the page is as it was.
+    expect(container.querySelector(".op-stage .camera-grid")).not.toBeNull();
+    expect(container.querySelector(".op-dock .recording-panel")).not.toBeNull();
+    expect(screen.getByRole("region", { name: "Operator status" })).not.toBeNull();
+    // The same button now opens it, and still names an element that exists.
+    expect(screen.queryByRole("button", { name: "Close side panel" })).toBeNull();
+    expect(openButton().getAttribute("aria-expanded")).toBe("false");
+    expect(document.getElementById(openButton().getAttribute("aria-controls") ?? "")).toBe(panel);
+    expect(openButton().querySelector("[aria-hidden='true']")?.textContent).toBe("«");
+  });
+
+  it("opens again from the same place, with the hand view, the 3D view and the details back in order", () => {
+    const { container } = mount({ snapshot: ready() });
+    fireEvent.click(closeButton());
+    fireEvent.click(openButton());
+    expect(container.querySelector(".op-body")?.className).not.toContain("op-body--sidebar-closed");
+    expect((container.querySelector(".op-sidebar") as HTMLElement).hidden).toBe(false);
+    expect(sidePanels(container)).toEqual(["Hand view", "3D view", "Details"]);
+    expect(container.querySelector(".op-sidebar iframe")).not.toBeNull();
+    expect(screen.getByRole("complementary", { name: "Hand view, 3D view and details" })).not.toBeNull();
+    expect(screen.getByRole("separator", { name: "Resize side panel" })).not.toBeNull();
+    expect(closeButton().getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("moves focus to the button that undoes the change, when closing and when opening", () => {
+    mount();
+    const settings = screen.getByRole("button", { name: "Settings" });
+    settings.focus();
+    fireEvent.click(closeButton());
+    expect(document.activeElement).toBe(openButton());
+    settings.focus();
+    fireEvent.click(openButton());
+    expect(document.activeElement).toBe(closeButton());
+  });
+
+  it("says what happened in a polite status line, and nothing before the operator acts", () => {
+    const { container } = mount();
+    expect(container.querySelector(".op-rail [role='status']")).not.toBeNull();
+    expect(said(container)).toBe("");
+    fireEvent.click(closeButton());
+    expect(said(container)).toBe("The side panel is closed. The cameras take the full width.");
+    fireEvent.click(openButton());
+    expect(said(container)).toBe("The side panel is open.");
+  });
+
+  it("remembers the choice in this browser and starts closed on the next load, without announcing it", () => {
+    const first = mount();
+    fireEvent.click(closeButton());
+    expect(window.localStorage.getItem("egocap.sidebar")).toBe("closed");
+    first.unmount();
+    const { container } = mount({ snapshot: ready() });
+    expect(container.querySelector(".op-body")?.className).toContain("op-body--sidebar-closed");
+    expect(screen.queryByRole("complementary")).toBeNull();
+    expect(container.querySelector("iframe")).toBeNull();
+    expect(said(container)).toBe("");
+    fireEvent.click(openButton());
+    expect(window.localStorage.getItem("egocap.sidebar")).toBe("open");
+  });
+
+  it("still opens and closes when the browser blocks storage, starting open", () => {
+    const blocked = () => {
+      throw new Error("blocked");
+    };
+    const getItem = vi.spyOn(Storage.prototype, "getItem").mockImplementation(blocked);
+    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(blocked);
+    try {
+      const { container } = mount();
+      expect(container.querySelector(".op-body")?.className).not.toContain("op-body--sidebar-closed");
+      fireEvent.click(closeButton());
+      expect(container.querySelector(".op-body")?.className).toContain("op-body--sidebar-closed");
+      fireEvent.click(openButton());
+      expect(screen.getByRole("complementary", { name: "Hand view, 3D view and details" })).not.toBeNull();
+    } finally {
+      getItem.mockRestore();
+      setItem.mockRestore();
+    }
+  });
+
+  it("keeps the chosen width while closed and gives it back on opening", () => {
+    windowWidth(1600);
+    const { container } = mount();
+    fireEvent.keyDown(screen.getByRole("separator", { name: "Resize side panel" }), { key: "ArrowLeft", shiftKey: true });
+    expect(widthOf(container)).toBe("556px");
+    fireEvent.click(closeButton());
+    expect(window.localStorage.getItem("egocap.sidebarWidth")).toBe("556");
+    fireEvent.click(openButton());
+    expect(widthOf(container)).toBe("556px");
+    expect(screen.getByRole("separator", { name: "Resize side panel" }).getAttribute("aria-valuenow")).toBe("556");
+    windowWidth(1024);
+  });
+
+  it("opens at the remembered width when it was closed on the last load", () => {
+    windowWidth(1600);
+    window.localStorage.setItem("egocap.sidebarWidth", "620");
+    window.localStorage.setItem("egocap.sidebar", "closed");
+    const { container } = mount();
+    fireEvent.click(openButton());
+    expect(widthOf(container)).toBe("620px");
+    windowWidth(1024);
+  });
+
+  it("refits a closed panel's width to a smaller window, so it opens leaving the main column its room", () => {
+    windowWidth(1600);
+    const { container } = mount();
+    fireEvent.keyDown(screen.getByRole("separator", { name: "Resize side panel" }), { key: "End" });
+    fireEvent.click(closeButton());
+    windowWidth(1200);
+    fireEvent(window, new Event("resize"));
+    fireEvent.click(openButton());
+    expect(widthOf(container)).toBe("640px"); // 1200 - 560
+    // The refit is the window's doing, not the operator's choice.
+    expect(window.localStorage.getItem("egocap.sidebarWidth")).toBe("1000");
+    windowWidth(1024);
+  });
+
+  it("leaves the hand view's own setting alone: shown stays shown and hidden stays hidden across a close and open", () => {
+    const { container } = mount();
+    fireEvent.click(closeButton());
+    expect(window.localStorage.getItem("egocap.handView")).toBeNull();
+    fireEvent.click(openButton());
+    expect(sidePanels(container)).toEqual(["Hand view", "3D view", "Details"]);
+    fireEvent.click(screen.getByRole("button", { name: "Hide the hand view" }));
+    fireEvent.click(closeButton());
+    expect(window.localStorage.getItem("egocap.handView")).toBe("off");
+    fireEvent.click(openButton());
+    expect(sidePanels(container)).toEqual(["3D view", "Details"]);
+    expect(window.localStorage.getItem("egocap.handView")).toBe("off");
+    expect(screen.getByRole("complementary", { name: "3D view and details" })).not.toBeNull();
+  });
+
+  it("opens and closes from Settings, Display, with the page behind following at once and focus staying in the dialog", () => {
+    const { container } = mount();
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const dialog = screen.getByRole("dialog", { name: "Settings" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Display" }));
+    const setting = within(dialog).getByRole("checkbox", { name: "Show the side panel" }) as HTMLInputElement;
+    expect(setting.checked).toBe(true);
+    setting.focus();
+    fireEvent.click(setting);
+    expect(setting.checked).toBe(false);
+    expect(container.querySelector(".op-body")?.className).toContain("op-body--sidebar-closed");
+    expect((container.querySelector(".op-sidebar") as HTMLElement).hidden).toBe(true);
+    expect(window.localStorage.getItem("egocap.sidebar")).toBe("closed");
+    expect(said(container)).toBe("The side panel is closed. The cameras take the full width.");
+    // The dialog owns focus: the page's button does not take it.
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    fireEvent.click(setting);
+    expect(setting.checked).toBe(true);
+    expect(container.querySelector(".op-body")?.className).not.toContain("op-body--sidebar-closed");
+    expect(window.localStorage.getItem("egocap.sidebar")).toBe("open");
+    // The hand view's switch beside it is a separate setting.
+    expect((within(dialog).getByRole("checkbox", { name: "Show the hand view" }) as HTMLInputElement).checked).toBe(true);
+  });
+
+  it("shows the setting switched off after the panel was closed from its button", () => {
+    mount();
+    fireEvent.click(closeButton());
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Settings" })).getByRole("button", { name: "Display" }));
+    expect((screen.getByRole("checkbox", { name: "Show the side panel" }) as HTMLInputElement).checked).toBe(false);
+  });
+
+  it("leaves the recording shortcuts working while the panel is closed and its button has focus", () => {
+    const send = vi.fn().mockResolvedValue({ outcome: "ok", reason: null });
+    mount({ sendRecordingCommand: send, recordingSnapshot: recording({ episodePhase: "RECORDING", currentEpisodeId: "e1", currentEpisodeElapsedMs: 0 }) });
+    fireEvent.click(closeButton());
+    expect(document.activeElement).toBe(openButton());
+    fireEvent.keyDown(window, { key: "w" });
+    expect(send).toHaveBeenCalledTimes(1);
+    // Closing and opening are layout only: neither sends a command.
+    fireEvent.click(openButton());
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the red frame of a live take around the cameras while closed", () => {
+    const { container } = mount({ recordingSnapshot: recording({ episodePhase: "RECORDING", currentEpisodeElapsedMs: 5000 }) });
+    fireEvent.click(closeButton());
+    expect(container.querySelector(".op-stage")?.className).toContain("op-stage--recording");
   });
 });
 

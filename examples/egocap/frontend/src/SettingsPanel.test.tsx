@@ -76,6 +76,8 @@ function renderPanel(overrides: Partial<Parameters<typeof SettingsPanel>[0]> = {
     sidebarWidth: 460,
     sidebarDefault: 460,
     onResetSidebar: vi.fn(),
+    sidebarOpen: true,
+    onSidebarOpen: vi.fn(),
     handViewShown: true,
     onHandViewShown: vi.fn(),
     controlToken: "tok" as string | null,
@@ -539,6 +541,37 @@ describe("Display tab's hand view setting", () => {
   it("needs no control token: it is this browser's choice", () => {
     renderPanel({ initialTab: "display", controlToken: null });
     expect((screen.getByRole("checkbox", { name: "Show the hand view" }) as HTMLInputElement).disabled).toBe(false);
+  });
+});
+
+describe("Display tab's side panel setting", () => {
+  it("shows whether the side panel is open, beside its width, and asks the page to flip it", () => {
+    const { props, unmount } = renderPanel({ initialTab: "display", sidebarOpen: true, sidebarWidth: 600 });
+    const card = screen.getByRole("region", { name: "Layout" });
+    expect(within(card).getByText("Remembered in this browser only.")).toBeTruthy();
+    expect(within(card).getByText("600 px")).toBeTruthy();
+    const setting = within(card).getByRole("checkbox", { name: "Show the side panel" }) as HTMLInputElement;
+    expect(setting.checked).toBe(true);
+    // The box is described by what the panel holds, what closing it does and how to bring it back.
+    expect(document.getElementById(setting.getAttribute("aria-describedby") ?? "")?.textContent).toBe(
+      "The hand view, the 3D view and the details, beside the cameras. Closed, the cameras, the status bar and the controls take the full width, and the Open side panel button brings it back. Its width is kept.",
+    );
+    fireEvent.click(setting);
+    expect(props.onSidebarOpen).toHaveBeenCalledExactlyOnceWith(false);
+    expect(props.onHandViewShown).not.toHaveBeenCalled();
+    unmount();
+    const closed = renderPanel({ initialTab: "display", sidebarOpen: false });
+    const box = screen.getByRole("checkbox", { name: "Show the side panel" }) as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    fireEvent.click(box);
+    expect(closed.props.onSidebarOpen).toHaveBeenCalledExactlyOnceWith(true);
+  });
+
+  it("needs no control token, and leaves the width reset usable while the panel is closed", () => {
+    const { props } = renderPanel({ initialTab: "display", controlToken: null, sidebarOpen: false, sidebarWidth: 600 });
+    expect((screen.getByRole("checkbox", { name: "Show the side panel" }) as HTMLInputElement).disabled).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Reset side panel width" }));
+    expect(props.onResetSidebar).toHaveBeenCalledTimes(1);
   });
 });
 
