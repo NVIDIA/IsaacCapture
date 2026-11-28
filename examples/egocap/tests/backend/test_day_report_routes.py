@@ -1248,3 +1248,84 @@ def test_a_correction_by_another_spelling_of_a_directory_finds_it_held_by_the_al
     )
     assert (refused.status_code, refused.json()) == (400, {"detail": reason})
     assert _tree(tmp_path) == before
+
+
+class _Uploads:
+    """What the uploader tells the report, and what the correction tells the uploader."""
+
+    def __init__(self):
+        self.changed: list[tuple[Path, list[str]]] = []
+
+    def take_states(self, session_id: str) -> dict:
+        return {
+            f"{session_id}/episode_0": {"state": "uploaded", "at": "2026-11-27T11:53:00", "word": "Uploaded 11:53"}
+        }
+
+    def takes_changed(self, group: Path, names) -> None:
+        self.changed.append((group, list(names)))
+
+
+def test_the_report_says_whether_each_take_was_uploaded_and_never_where(tmp_path: Path):
+    client, _recorder = _client(tmp_path)
+    client.app.state.upload = _Uploads()
+    _session(tmp_path, takes=(_manifest(0, "FINALIZED"), _manifest(1, "DISCARDED")))
+    report = client.get("/api/day-report", headers=AUTH).json()["report"]
+    uploads = [episode["upload"] for episode in report["sessions"][0]["episodes"]]
+    assert uploads == [
+        {"state": "uploaded", "at": "2026-11-27T11:53:00", "word": "Uploaded 11:53"},
+        {"state": "never", "at": None, "word": "Never"},
+    ]
+    saved = client.post("/api/day-report/save", headers=AUTH, json={})
+    assert saved.status_code == 200
+    stored = json.loads((tmp_path / "station_status" / saved.json()["saved"]["report"]).read_text())
+    assert [episode["upload"]["state"] for episode in stored["report"]["sessions"][0]["episodes"]] == [
+        "uploaded",
+        "never",
+    ]
+    # Without an uploader the report is as it always was.
+    del client.app.state.upload
+    plain = client.get("/api/day-report", headers=AUTH).json()["report"]
+    assert "upload" not in plain["sessions"][0]["episodes"][0]
+
+
+def test_a_corrected_take_is_handed_to_the_uploader_to_send_again(tmp_path: Path):
+    client, _recorder = _client(tmp_path)
+    uploads = _Uploads()
+    client.app.state.upload = uploads
+    session = _session(tmp_path, takes=(_manifest(0, "FINALIZED"), _manifest(1, "FINALIZED")))
+    body = {"session": SESSION, "episodes": "1", "task": "Pour juice."}
+    assert client.post("/api/day-report/correct", headers=AUTH, json=body).status_code == 200
+    assert uploads.changed == [(session.resolve(), ["episode_1"])]
+
+
+class _FailingUploads:
+    """An uploader whose own files fail it."""
+
+    def take_states(self, session_id: str) -> dict:
+        raise PermissionError("/a/path")
+
+    def takes_changed(self, group: Path, names) -> None:
+        raise PermissionError("/a/path")
+
+
+def test_neither_the_report_nor_a_correction_fails_over_the_uploader(tmp_path: Path, caplog):
+    client, _recorder = _client(tmp_path)
+    client.app.state.upload = _FailingUploads()
+    session = _session(tmp_path, takes=(_manifest(0, "FINALIZED"),))
+    report = client.get("/api/day-report", headers=AUTH)
+    assert report.status_code == 200 and "upload" not in report.json()["report"]["sessions"][0]["episodes"][0]
+    # The correction is applied and answered as applied; that the uploader could not be told is logged.
+    body = {"session": SESSION, "episodes": "0", "task": "Pour juice."}
+    corrected = client.post("/api/day-report/correct", headers=AUTH, json=body)
+    assert corrected.status_code == 200 and corrected.json()["updated"] == ["episode_0"]
+    attributes = json.loads((session / "episode_0" / "zarr.json").read_text())["attributes"]
+    assert attributes["task_description"] == "Pour juice."
+    assert "could not be told of a correction: PermissionError" in caplog.text and "/a/path" not in caplog.text
+
+
+def test_an_uploader_that_knows_nothing_of_a_batch_leaves_the_report_as_it_was(tmp_path: Path):
+    client, _recorder = _client(tmp_path)
+    client.app.state.upload = SimpleNamespace(take_states=lambda session_id: None)
+    _session(tmp_path, takes=(_manifest(0, "FINALIZED"),))
+    report = client.get("/api/day-report", headers=AUTH).json()["report"]
+    assert "upload" not in report["sessions"][0]["episodes"][0]

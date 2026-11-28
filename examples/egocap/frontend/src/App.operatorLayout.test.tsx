@@ -7,7 +7,7 @@
  * holds the hand view, the 3D view and raw data. useCaptureSession is mocked so each test controls the snapshot directly.
  */
 import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import App from "./App";
 import { OVERVIEW_FIXTURE, RECTIFICATION_FIXTURE } from "./calibrationTestDoubles";
 import type { CalibrationDialogProps } from "./calibrationTypes";
@@ -19,6 +19,8 @@ import { CAMERA_STOPPED, HEADSET_FROZEN, RECOVER_RUNS_CHECKS, SESSION, earlierTa
 import type { RecordingSnapshot } from "./recordingTypes";
 import { OPERATOR_SETTINGS_FIXTURE, STATIONS_FIXTURE, TOOLS_FIXTURE } from "./settingsTestDoubles";
 import { SETUP_HELD, SETUP_READY } from "./setupTestDoubles";
+import { ENDED_SENTENCE, UPLOAD_ANSWERS } from "./uploadTestDoubles";
+import { UPLOAD_IDLE_REFRESH_MS } from "./useUploadStatus";
 import { useCaptureSession, type CaptureSessionState } from "./useCaptureSession";
 
 vi.mock("./useCaptureSession", async (importOriginal) => {
@@ -549,6 +551,121 @@ describe("the last take's outcome on the page", () => {
     const card = await screen.findByRole("region", { name: "Takes waiting for a decision" });
     expect((within(card).getByRole("button", { name: "Discard take 7" }) as HTMLButtonElement).disabled).toBe(true);
     expect(within(card).getByText("Finish the take being recorded first")).not.toBeNull();
+  });
+});
+
+describe("upload's line in the header", () => {
+  it("shows the backend's words beside a shape, read with the control token, and opens the Upload tab", async () => {
+    const fetched = stubRoutes({ "/api/upload": UPLOAD_ANSWERS.paused_recording });
+    mount();
+    const line = await screen.findByRole("button", { name: "Upload paused while recording" });
+    expect(line.querySelector("svg")?.getAttribute("class")).toBe("outcome-icon upload-mark upload-mark--paused");
+    expect(line.closest("header")?.className).toBe("app-header");
+    const [, init] = fetched.mock.calls.find(([url]) => url === "/api/upload") ?? [];
+    expect((init?.headers as Record<string, string>)["X-Control-Token"]).toBe("token");
+    fireEvent.click(line);
+    const settings = screen.getByRole("dialog", { name: "Settings" });
+    expect(within(settings).getByRole("button", { name: "Upload" }).getAttribute("aria-current")).toBe("page");
+    expect(await within(settings).findByRole("heading", { name: "Uploading is paused while a take is being recorded." })).toBeTruthy();
+  });
+
+  it("is not drawn without the control token, or while upload's state cannot be read", async () => {
+    const fetched = stubRoutes({ "/api/upload": UPLOAD_ANSWERS.waiting });
+    mount({ controlToken: null });
+    await waitFor(() => expect(readsOf(fetched, "/api/station-uptime")).toBe(1));
+    expect(readsOf(fetched, "/api/upload")).toBe(0);
+    expect(document.querySelector(".upload-line")).toBeNull();
+    cleanup();
+    const unanswered = stubRoutes({});
+    mount();
+    await waitFor(() => expect(readsOf(unanswered, "/api/upload")).toBe(1));
+    expect(document.querySelector(".upload-line")).toBeNull();
+  });
+
+  it("is read every few seconds, every second while something is sent, and at once when a dialog closes", async () => {
+    vi.useFakeTimers();
+    try {
+      const routes: Record<string, unknown> = { "/api/upload": UPLOAD_ANSWERS.waiting };
+      const fetched = stubRoutes(routes);
+      mount();
+      await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+      expect(screen.getByRole("button", { name: "Upload off: 2 batches waiting" })).toBeTruthy();
+      routes["/api/upload"] = UPLOAD_ANSWERS.uploading;
+      await act(async () => void (await vi.advanceTimersByTimeAsync(UPLOAD_IDLE_REFRESH_MS - 1)));
+      expect(readsOf(fetched, "/api/upload")).toBe(1);
+      await act(async () => void (await vi.advanceTimersByTimeAsync(1)));
+      expect(screen.getByRole("button", { name: "Uploading: 22 of 38 takes" })).toBeTruthy();
+      await act(async () => void (await vi.advanceTimersByTimeAsync(1_000)));
+      expect(readsOf(fetched, "/api/upload")).toBe(3);
+      // Settings opened and closed: the line is read at each, not at its next turn.
+      fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+      await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+      expect(readsOf(fetched, "/api/upload")).toBe(4);
+      routes["/api/upload"] = UPLOAD_ANSWERS.up_to_date;
+      fireEvent.click(within(screen.getByRole("dialog", { name: "Settings" })).getByRole("button", { name: "Close" }));
+      await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+      expect(screen.getByRole("button", { name: "Upload up to date" })).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("upload's form and question over the page", () => {
+  it("suspend the recording shortcuts and keep the page behind them inert, whichever control has focus", async () => {
+    stubRoutes({ "/api/upload": UPLOAD_ANSWERS.waiting });
+    const send = vi.fn().mockResolvedValue({ outcome: "ok", reason: null });
+    const { container } = mount({ sendRecordingCommand: send });
+    fireEvent.click(await screen.findByRole("button", { name: "Upload off: 2 batches waiting" }));
+    const settings = screen.getByRole("dialog", { name: "Settings" });
+    // The Forget key question, opened over Settings.
+    fireEvent.click(await within(settings).findByRole("button", { name: "Forget key" }));
+    const question = screen.getByRole("alertdialog", { name: "Forget this station's access key?" });
+    expect(container.querySelector(".op-body")?.hasAttribute("inert")).toBe(true);
+    expect(container.querySelector(".op-body")?.contains(question)).toBe(false);
+    for (const key of ["a", "w", "s", "r", "t", " "]) fireEvent.keyDown(document.activeElement as Element, { key });
+    fireEvent.click(within(question).getByRole("button", { name: "Keep the key" }));
+    // The key form: a letter typed into a key box is a letter of the key, never a command.
+    fireEvent.click(within(settings).getByRole("button", { name: "Replace key" }));
+    const secret = within(settings).getByLabelText("Secret key");
+    secret.focus();
+    for (const key of ["a", "w", "s", "r", "t", " "]) {
+      fireEvent.keyDown(secret, { key });
+      fireEvent.keyDown(window, { key });
+    }
+    expect(send).not.toHaveBeenCalled();
+    expect(container.querySelector(".op-body")?.hasAttribute("inert")).toBe(true);
+  });
+});
+
+describe("upload at the end of the day, on the page", () => {
+  it("tells upload the day is ending when the report is saved, not when End of day opens, and goes to the Upload tab from its card", async () => {
+    const fetched = stubRoutes({
+      "/api/setup": SETUP_READY,
+      "/api/day-report": DAY_REPORT_FIXTURE,
+      "/api/day-report/save": { ...DAY_REPORT_FIXTURE, saved: { report: "bench_a_2026-03-09_report.json", activity_log: "bench_a_2026-03-09_activity.json" } },
+      "/api/upload": UPLOAD_ANSWERS.uploading,
+      "/api/upload/end-of-day": { ...UPLOAD_ANSWERS.uploading, ended_open_batch: true, ended_sentence: ENDED_SENTENCE },
+    });
+    mount();
+    fireEvent.click(await screen.findByRole("button", { name: /Wrap up/ }));
+    const dialog = screen.getByRole("dialog", { name: "End of day" });
+    // Before the report is saved the card says what saving will do, and nothing was sent.
+    expect(await within(dialog).findByText(/^Saving the report ends the open batch/)).toBeTruthy();
+    expect(readsOf(fetched, "/api/upload/end-of-day")).toBe(0);
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Save report" }));
+    expect(await within(dialog).findByText(ENDED_SENTENCE, { exact: false })).toBeTruthy();
+    const [, init] = fetched.mock.calls.find(([url]) => url === "/api/upload/end-of-day") ?? [];
+    expect([init?.method, (init?.headers as Record<string, string>)["X-Control-Token"], init?.body]).toEqual(["POST", "token", "{}"]);
+    expect(readsOf(fetched, "/api/upload/end-of-day")).toBe(1);
+    // The report was saved before the command was sent.
+    const order = fetched.mock.calls.map(([url]) => url).filter((url) => url === "/api/day-report/save" || url === "/api/upload/end-of-day");
+    expect(order).toEqual(["/api/day-report/save", "/api/upload/end-of-day"]);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Open Upload" }));
+    expect(screen.queryByRole("dialog", { name: "End of day" })).toBeNull();
+    const settings = screen.getByRole("dialog", { name: "Settings" });
+    expect(within(settings).getByRole("button", { name: "Upload" }).getAttribute("aria-current")).toBe("page");
+    expect(await within(settings).findByRole("region", { name: "Upload state" })).toBeTruthy();
   });
 });
 

@@ -25,6 +25,7 @@ function take(index: number, disposition: TakeDisposition, seconds: number, extr
     warnings: [],
     media_removed: false,
     location: `${SESSION}/episode_${index}`,
+    upload: null,
     ...extra,
   };
 }

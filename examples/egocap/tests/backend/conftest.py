@@ -12,6 +12,11 @@ import sys
 from pathlib import Path
 
 import pytest
+import trustme
+
+from egocap_web import upload_keychain
+from tests.backend import upload_fakes  # noqa: F401 - imported here so it keeps the real keychain listing
+from tests.support.s3_stand_in import Key, StandIn
 
 # build_support.py lives at egocap/ root, one level above tests/ -- not a
 # package, so it needs its directory on sys.path to import by name.
@@ -40,3 +45,53 @@ def built_recordings_frontend_dist() -> Path:
     than running for every backend test."""
     (dist_dir,) = build_frontends((RECORDINGS_FRONTEND_DIR,))
     return dist_dir
+
+
+@pytest.fixture(autouse=True)
+def _no_real_keychain(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test reaches this computer's keychain: by default there is none, and a test that needs one passes
+    its own stand-in to the key store."""
+    monkeypatch.setattr(upload_keychain, "system_keychains", lambda: [])
+
+
+#: The one bucket and key the upload tests' stand-in storage knows; names reserved for documentation.
+STAND_IN_BUCKET = "example-bucket"
+STAND_IN_KEY_ID = "example-key-id"
+STAND_IN_SECRET = "example-secret-value"
+
+
+def _filled(store: StandIn) -> StandIn:
+    store.buckets.add(STAND_IN_BUCKET)
+    store.keys[STAND_IN_KEY_ID] = Key(STAND_IN_SECRET)
+    return store
+
+
+@pytest.fixture
+def stand_in():
+    """An S3-compatible storage on a loopback port, holding its objects in memory."""
+    store = _filled(StandIn())
+    yield store
+    store.close()
+
+
+@pytest.fixture(scope="session")
+def test_authority() -> trustme.CA:
+    """A certificate authority made for this test run; its key exists in memory only."""
+    return trustme.CA()
+
+
+@pytest.fixture
+def tls_stand_in(test_authority: trustme.CA):
+    """The stand-in storage behind TLS, with a certificate only the test's authority vouches for."""
+    store = _filled(StandIn(certificate=test_authority.issue_cert("127.0.0.1", "localhost")))
+    yield store
+    store.close()
+
+
+@pytest.fixture(autouse=True)
+def _own_configuration_directory(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """Every test has a configuration directory of its own, so the upload settings of the login that runs the
+    tests are neither read nor written."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path_factory.mktemp("config")))

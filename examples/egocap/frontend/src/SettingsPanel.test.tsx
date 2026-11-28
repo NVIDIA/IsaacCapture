@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /** The Settings dialog: tabs, the token-gated station and task changes, the live device checklist, catalog import
- * and removal, display and the read-only deployment tab. */
+ * and removal, display and the read-only deployment tab. The Upload tab's own tests are in `UploadTab.test.tsx`;
+ * here is what the dialog gives it. */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import { SettingsPanel, type SettingsBackend, type StationSetup } from "./SettingsPanel";
@@ -13,6 +14,7 @@ import { KITCHEN_FIXTURE, OPERATOR_SETTINGS_FIXTURE, SETTINGS_FIXTURE, STATIONS_
 import type { SetupStatus } from "./setupApi";
 import { SETUP_HELD, SETUP_READY } from "./setupTestDoubles";
 import type { StationRecord } from "./stationsApi";
+import { fakeUploadBackend } from "./uploadTestDoubles";
 
 afterEach(cleanup);
 
@@ -102,10 +104,10 @@ describe("SettingsPanel shell", () => {
     expect(backend.loadStationSetup).not.toHaveBeenCalled();
   });
 
-  it("offers Station, Devices, Tasks, Display and Advanced, in that order", () => {
+  it("offers Station, Devices, Tasks, Upload, Display and Advanced, in that order", () => {
     renderPanel();
     const nav = screen.getByRole("navigation", { name: "Settings sections" });
-    expect(within(nav).getAllByRole("button").map((button) => button.textContent)).toEqual(["Station", "Devices", "Tasks", "Display", "Advanced"]);
+    expect(within(nav).getAllByRole("button").map((button) => button.textContent)).toEqual(["Station", "Devices", "Tasks", "Upload", "Display", "Advanced"]);
   });
 
   it("opens on the Station tab, switches tabs, and closes on Escape or Close", async () => {
@@ -498,6 +500,95 @@ describe("Tasks tab", () => {
     expect((within(catalogs).getByLabelText("Use Kitchen.csv in the task editor") as HTMLInputElement).disabled).toBe(true);
     expect((screen.getByLabelText("Choose a CSV file") as HTMLInputElement).disabled).toBe(true);
     expect(screen.getAllByText(/Enter the control token in the recording panel/).length).toBeGreaterThan(0);
+  });
+});
+
+describe("Upload tab", () => {
+  it("is given the control token and the operator's name, and reads nothing until it is shown", async () => {
+    const uploadBackend = fakeUploadBackend("needs_key");
+    renderPanel({ operatorName: "alex", uploadBackend });
+    await stations();
+    expect(uploadBackend.calls).toEqual([]);
+    fireEvent.click(tab("Upload"));
+    expect(screen.getByRole("heading", { name: "Upload" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Where recordings go is set. Enter the access key." })).toBeTruthy();
+    expect(uploadBackend.calls).toEqual([{ name: "load", args: ["tok", expect.any(AbortSignal)] }]);
+    fireEvent.click(screen.getAllByRole("button", { name: "Enter access key" })[0]);
+    fireEvent.change(screen.getByLabelText("Access key ID"), { target: { value: "typed-key-id" } });
+    fireEvent.change(screen.getByLabelText("Secret key"), { target: { value: "typed-secret-part" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save and test" }));
+    await screen.findByRole("button", { name: "Stop the test" });
+    expect(uploadBackend.calls.find((call) => call.name === "saveKey")?.args).toEqual(["tok", { access_key_id: "typed-key-id", secret_key: "typed-secret-part" }, "alex"]);
+  });
+
+  it("asks for the control token without it", () => {
+    const uploadBackend = fakeUploadBackend();
+    renderPanel({ controlToken: null, initialTab: "upload", uploadBackend });
+    expect(screen.getByText("Enter the control token in the recording panel to see and change upload.")).toBeTruthy();
+    expect(uploadBackend.calls).toEqual([]);
+  });
+
+  it("leaves Escape to the Forget key question and to the entry form while one is open, and takes it back after", async () => {
+    const { props } = renderPanel({ initialTab: "upload", uploadBackend: fakeUploadBackend("waiting") });
+    const forget = await screen.findByRole("button", { name: "Forget key" });
+    forget.focus();
+    fireEvent.click(forget);
+    expect(screen.getByRole("alertdialog", { name: "Forget this station's access key?" })).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(props.onClose).not.toHaveBeenCalled();
+    // Focus is back in the Settings dialog, on the button that asked.
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Forget key" }));
+    fireEvent.click(screen.getByRole("button", { name: "Replace key" }));
+    expect(screen.getByRole("form")).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("form")).toBeNull());
+    expect(props.onClose).not.toHaveBeenCalled();
+    await act(async () => undefined);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives Escape back to the dialog when the tab is left with the form open", async () => {
+    const { props } = renderPanel({ initialTab: "upload", uploadBackend: fakeUploadBackend("waiting") });
+    fireEvent.click(await screen.findByRole("button", { name: "Replace key" }));
+    fireEvent.click(tab("Display"));
+    await act(async () => undefined);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps Tab inside the dialog while the entry form is open, More settings closed", async () => {
+    renderPanel({ initialTab: "upload", uploadBackend: fakeUploadBackend("not_set_up") });
+    fireEvent.click(await screen.findByRole("button", { name: "Set up upload" }));
+    const dialog = screen.getByRole("dialog", { name: "Settings" });
+    const start = screen.getByRole("button", { name: "Import settings file" });
+    start.focus();
+    const visited: string[] = [];
+    for (let step = 0; step < 40; step += 1) {
+      fireEvent.keyDown(document.activeElement as Element, { key: "Tab" });
+      const at = document.activeElement as HTMLElement;
+      expect(dialog.contains(at)).toBe(true);
+      // A box by its label (no box of the form has a name), anything else by its text.
+      visited.push(at instanceof HTMLInputElement ? (at.labels?.[0]?.textContent ?? "") : (at.textContent ?? ""));
+      if (at === start) break;
+    }
+    // Every box of the form is reached in reading order; the boxes inside the closed More settings are skipped.
+    expect(visited.slice(0, 11)).toEqual([
+      "Storage address",
+      "Bucket",
+      "Region",
+      "Folder for kept takes",
+      "Folder for time-aligned copies",
+      "Folder for flagged and quarantined takes",
+      expect.stringContaining("More settings"),
+      "Access key ID",
+      "Secret key",
+      "This key runs out after some hours or days",
+      "Save and test",
+    ]);
+    expect(visited).not.toContain("Size of each part of a large file (MB)");
+    expect(visited.at(-1)).toBe("Import settings file");
   });
 });
 

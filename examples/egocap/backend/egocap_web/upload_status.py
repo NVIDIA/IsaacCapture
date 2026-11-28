@@ -1,0 +1,817 @@
+# SPDX-FileCopyrightText: 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""What the page is told about upload: one state, its sentences, the set-up, the test and the batches.
+
+A pure function of what the upload service knows at one moment (:class:`Snapshot`). Every field of the answer
+is listed here and built from counts, sizes, times and fixed sentences (upload_text.py). The settings are in the
+snapshot only so that "which values are set" can be told: no address, bucket, folder or key is put into the
+answer, and the tests search the whole answer for them.
+"""
+
+from __future__ import annotations
+
+import datetime
+from dataclasses import dataclass, field
+from typing import Any
+
+from . import upload_kinds as client
+from . import upload_text as text
+from .upload_keychain import MEMORY
+from .upload_settings import ALIGNED, UploadSettings
+
+# The states of the Upload tab. Exactly one holds at a time.
+NOT_SET_UP = "not_set_up"
+SETTINGS_REFUSED = "settings_refused"
+NEEDS_KEY = "needs_key"
+KEY_FORGOTTEN = "key_forgotten"
+KEY_RUN_OUT = "key_run_out"
+KEY_DROPPED = "key_dropped"
+KEY_LOST = "key_lost"
+NEEDS_TEST = "needs_test"
+TESTING = "testing"
+TEST_FAILED = "test_failed"
+HELD = "held"
+WAITING = "waiting"
+QUEUED = "queued"
+UPLOADING = "uploading"
+PAUSED_RECORDING = "paused_recording"
+TRYING_AGAIN = "trying_again"
+#: Ready and wanted, and waiting for the storage to answer a request an earlier run left on its way.
+SETTLING = "settling"
+STOPPED = "stopped"
+PAUSED = "paused"
+UP_TO_DATE = "up_to_date"
+#: Upload itself could not start; nothing of it can be used until the station's services start again.
+UNAVAILABLE = "unavailable"
+
+#: Why a request is not taken for the station computer's own page: it comes from another device (or cannot be
+#: told from one), or the page is open at an address that does not name this computer.
+REMOTE, ODD_ADDRESS = "remote", "address"
+
+#: Why there is no key, as the state it puts the tab in.
+_STATE_OF_GONE = {
+    "forgotten": KEY_FORGOTTEN,
+    "missing": KEY_FORGOTTEN,
+    "run_out": KEY_RUN_OUT,
+    "address_changed": KEY_DROPPED,
+    "restarted": KEY_LOST,
+    "replaced": KEY_FORGOTTEN,
+}
+#: The states in which the station could upload if asked to.
+_READY = frozenset(
+    {WAITING, QUEUED, UPLOADING, PAUSED_RECORDING, TRYING_AGAIN, SETTLING, STOPPED, PAUSED, UP_TO_DATE}
+)
+
+
+@dataclass
+class BatchRow:
+    """One batch as the worker last saw it."""
+
+    session_id: str
+    day: datetime.date | None
+    number: int | None
+    started_at: str | None
+    ended_at: str | None
+    #: True once no recorder has it open, False while one has, None while that is not known yet.
+    ended: bool | None
+    #: Takes that are uploaded, by outcome (kept, flagged, quarantined), and takes that never are, by why.
+    counts: dict[str, int] = field(default_factory=dict)
+    never: dict[str, int] = field(default_factory=dict)
+    takes: int = 0
+    takes_uploaded: int = 0
+    #: Time-aligned copies the station has made of this batch's kept takes, and how many of them were sent.
+    copies: int = 0
+    copies_uploaded: int = 0
+    bytes: int = 0
+    bytes_uploaded: int = 0
+    uploaded_at: str | None = None
+
+    @property
+    def waits(self) -> bool:
+        """Whether it has ended and something of it is still to send."""
+        return self.ended is True and (self.takes_uploaded < self.takes or self.copies_uploaded < self.copies)
+
+    @property
+    def done(self) -> bool:
+        """Whether it has ended, had something to send, and all of it was sent."""
+        return self.ended is True and self.takes > 0 and not self.waits
+
+
+@dataclass
+class Snapshot:
+    """Everything the answer is built from."""
+
+    now: datetime.datetime
+    settings: UploadSettings | None
+    settings_problem: str | None
+    #: The saved state (upload_state.py): the switch, the pause, the key's record, the last test, a hold.
+    state: dict[str, Any]
+    rows: list[BatchRow]
+    recording: bool = False
+    #: The checks of a test that is running now, else None.
+    testing: list[dict[str, Any]] | None = None
+    #: The batch being sent now, else None; with ``retry`` set while a failed request waits to be tried again.
+    running: str | None = None
+    retry: dict[str, Any] | None = None
+    #: Why sending stopped until someone presses Retry now, else None.
+    stopped: dict[str, Any] | None = None
+    #: Batches uploaded whole on earlier days, which the list leaves out.
+    older_uploaded: int = 0
+    #: Whether the capture side says it serves its mock now; None while that is not known.
+    mock_capture: bool | None = None
+    #: Whether an Upload now was pressed and is still to be carried out.
+    requested: bool = False
+    #: Whether the uploader is waiting for the storage to answer a request of an earlier run.
+    settling: bool = False
+
+
+def _kinds_sentence(row: BatchRow) -> str:
+    """What a batch holds: "35 kept and 2 flagged", or what there is when nothing of it is uploaded."""
+    parts = [f"{number} {outcome}" for outcome, number in row.counts.items() if number]
+    if not parts:
+        never, mock = sum(row.never.values()), row.never.get("mock", 0)
+        if never and mock == never:
+            # Said for what it is: a practice batch is not one whose upload went wrong.
+            return f"{text.count(mock, 'take')} recorded with mock capture, never uploaded"
+        return f"{text.count(never, 'take')}, none of them uploaded" if never else "no takes"
+    return " and ".join([", ".join(parts[:-1]), parts[-1]]) if len(parts) > 1 else parts[0]
+
+
+def _only_mock(row: BatchRow) -> bool:
+    """Whether a batch holds takes and every one of them was recorded with mock capture."""
+    return row.takes == 0 and row.never.get("mock", 0) > 0 and row.never["mock"] == sum(row.never.values())
+
+
+def _practice(row: BatchRow, snap: Snapshot) -> bool:
+    """Whether an open batch is a practice batch: the capture side serves its mock and it holds no real take."""
+    return bool(snap.mock_capture) and row.takes == 0
+
+
+def _mixed(row: BatchRow, snap: Snapshot) -> bool:
+    """Whether an open batch holds real takes and also takes that are never uploaded for being recorded with
+    mock capture, or is getting such takes now."""
+    return row.takes > 0 and (bool(snap.mock_capture) or row.never.get("mock", 0) > 0)
+
+
+def _progress(row: BatchRow) -> str:
+    """How far a batch is: "22 of 38 takes, 2.3 of 4.0 GB"."""
+    takes = f"{row.takes_uploaded} of {text.count(row.takes, 'take')}"
+    return f"{takes}, {text.size(row.bytes_uploaded)} of {text.size(row.bytes)}"
+
+
+def _row(row: BatchRow, snap: Snapshot, state: str, next_up: str | None) -> dict[str, Any]:
+    """One batch as the page lists it: its name, a sentence, a word for its state and its numbers."""
+    today = snap.now.date()
+    name = text.batch_name(row.day, row.number, today)
+    span = f"{text.clock(row.started_at)} to {text.clock(row.ended_at)}".strip()
+    has_key = snap.state["key"] is not None
+    if row.ended is None:
+        # Not open on this station and not yet seen to have ended: said as that, never as open.
+        began = f"Started at {text.clock(row.started_at)}. " if row.started_at else ""
+        sentence = f"{began}{text.BATCH_JUST_ENDED}"
+        word, word_state = ("Will wait", "will_wait") if not has_key else ("Not yet", "not_yet")
+    elif row.ended is False:
+        # Open: it is never sent as it is. One that holds no real take while the capture side serves its mock
+        # is a practice batch, said so rather than as one that will be sent.
+        practice = _practice(row, snap)
+        if practice:
+            why = text.MOCK_BATCH_OPEN
+        elif snap.recording:
+            why = "A take is being recorded."
+        elif not has_key:
+            why = "When it ends it waits here for a key."
+        elif snap.state["auto"] and state in _READY:
+            why = "It is uploaded when it ends."
+        else:
+            why = "It can be uploaded once it has ended."
+        if _mixed(row, snap):
+            why += f" {text.MOCK_TAKES_NEVER}"
+        sentence = f"Open since {text.clock(row.started_at)}. {why}" if row.started_at else f"Open. {why}"
+        word, word_state = ("Will wait", "will_wait") if not has_key else ("Not yet", "not_yet")
+        if practice:
+            word, word_state = "Mock capture", "mock"
+    else:
+        sentence = (
+            f"{span}. {_kinds_sentence(row)}, {text.size(row.bytes)}."
+            if row.takes
+            else f"{span}. {_kinds_sentence(row)}."
+        )
+        if row.takes and row.never.get("mock"):
+            # Beside the takes that are uploaded, the ones that never are, so nobody looks for them.
+            sentence += f" {text.count(row.never['mock'], 'take')} recorded with mock capture: never uploaded."
+        if row.never.get("odd"):
+            # Held, and said to be: a take that is not sent for what one of its files is must not look lost.
+            sentence += f" {text.odd_takes(row.never['odd'])}"
+        if _only_mock(row):
+            word, word_state = "Mock capture", "mock"
+        elif row.takes == 0:
+            word, word_state = "Nothing to upload", "nothing"
+        elif row.done:
+            at = text.clock(row.uploaded_at)
+            same_day = text.when(row.uploaded_at, today).startswith("today")
+            word = f"Uploaded at {at}" if at and same_day else "Uploaded"
+            word_state = "uploaded"
+        elif snap.running == row.session_id:
+            word, word_state = {
+                TRYING_AGAIN: ("Trying again", "trying_again"),
+                PAUSED_RECORDING: ("Paused", "paused"),
+            }.get(state, ("Uploading", "uploading"))
+        elif snap.stopped is not None and snap.stopped.get("batch") == row.session_id:
+            word, word_state = "Stopped", "stopped"
+        elif not has_key:
+            word, word_state = "Waiting for a key", "waiting_for_key"
+        elif snap.running is not None and next_up == row.session_id:
+            word, word_state = "Next", "next"
+        elif state == PAUSED:
+            word, word_state = "Paused", "paused"
+        else:
+            word, word_state = "Waiting", "waiting"
+    return {
+        "id": row.session_id,
+        "name": name,
+        "day": row.day.isoformat() if row.day is not None else None,
+        "number": row.number,
+        "open": row.ended is False,
+        "sentence": sentence,
+        "word": word,
+        "state": word_state,
+        "progress": _progress(row) if row.takes else "",
+        "takes": row.takes,
+        "takes_uploaded": row.takes_uploaded,
+        "copies": row.copies,
+        "copies_uploaded": row.copies_uploaded,
+        "bytes": row.bytes,
+        "bytes_uploaded": row.bytes_uploaded,
+        "kinds": dict(row.counts),
+        "never": dict(row.never),
+        "uploaded_at": row.uploaded_at,
+    }
+
+
+def _setup(snap: Snapshot, at_station: bool) -> dict[str, Any]:
+    """The set-up at the side: where recordings go, the key and the connection, each said without its value."""
+    today = snap.now.date()
+    saved, key, gone, test = snap.settings, snap.state["key"], snap.state["key_gone"], snap.state["test"]
+    if saved is not None:
+        sentence = f"Set {text.when(saved.saved_at, today)} by {saved.saved_by}. "
+        sentence += "The address, bucket and folders are not shown."
+        if not at_station:
+            sentence += " They are changed at the station computer."
+        where = {
+            "set": True,
+            "saved_at": saved.saved_at,
+            "saved_by": saved.saved_by,
+            "which": saved.which_are_set(),
+        }
+    else:
+        sentence = "Not set on this station."
+        where = {"set": False, "saved_at": None, "saved_by": None, "which": {}}
+    where["sentence"] = sentence
+    place = "this computer's" if at_station else "the station computer's"
+    if key is not None and key["where"] == MEMORY:
+        about = (
+            f"Held in memory since {text.when(key['since'], today)}, entered by {key['by']}. This computer has no "
+            "keychain the station can use, so the key is gone when the station's services stop. It is never shown."
+        )
+    elif key is not None:
+        about = (
+            f"In {place} keychain since {text.when(key['since'], today)}, saved by {key['by']}. It is never shown."
+        )
+        about += (
+            " Anyone using this computer's login can upload with it."
+            if at_station
+            else " A key is entered at the station computer."
+        )
+    elif gone is not None:
+        left = bool(snap.state.get("key_left"))
+        about = {
+            "forgotten": f"None on this station. Forgotten {text.when(gone['at'], today)} by {gone['by']}.",
+            "run_out": f"Run out {text.when(gone['at'], today)}."
+            + ("" if left else " It was removed from this station."),
+            "address_changed": (
+                f"None on this station. It was forgotten {text.when(gone['at'], today)}, when the storage "
+                "address, its certificate authority or the proxy was changed: a key is kept for the storage it "
+                "was entered for."
+            ),
+            "restarted": (
+                "None on this station. It was held in memory, and the station's services were restarted since."
+            ),
+            "missing": (
+                f"None on this station. Since {text.when(gone['at'], today)} it is no longer in this computer's "
+                "keychain: it was removed there, not on this page."
+            ),
+            "replaced": (
+                f"None on this station. The key found in this computer's keychain {text.when(gone['at'], today)} "
+                "was not the one this station had recorded, as happens when the configuration folder is put "
+                "back from another day. It was not used."
+            ),
+        }[gone["why"]]
+        # While the key may still be in a keychain that could not be asked, that is said, and never "removed".
+        about += f" {text.KEY_LEFT}" if left else ""
+    else:
+        # Never "none" while a key is known to be perhaps there.
+        about = text.KEY_UNRECORDED if snap.state.get("key_left") else "None on this station."
+    key_part = {
+        "present": key is not None,
+        "where": key["where"] if key is not None else None,
+        "since": key["since"] if key is not None else None,
+        "by": key["by"] if key is not None else None,
+        "sentence": about,
+    }
+    current = _current_test(snap)
+    passed_at = test["at"] if test is not None and test["passed"] else None
+    last = f" It last passed {text.when(passed_at, today)}." if passed_at else ""
+    if key is None:
+        run_out = gone is not None and gone["why"] == "run_out"
+        connection = (
+            "Cannot be tested with a key that has run out." if run_out else "Cannot be tested without a key."
+        ) + last
+    elif current is not None and current["passed"]:
+        connection = f"Passed the test {text.when(current['at'], today)}."
+    elif current is not None:
+        connection = f"Failed the test {text.when(current['at'], today)}." + last
+    else:
+        connection = "Not tested with these settings and this key." + last
+    return {
+        "settings": where,
+        "key": key_part,
+        "connection": {
+            "sentence": connection,
+            "passed_at": passed_at,
+            "testable": saved is not None and key is not None,
+        },
+    }
+
+
+def speaks_for(test: dict[str, Any], saved: UploadSettings, key: dict[str, Any]) -> bool:
+    """Whether a test's result was made with these settings and this key.
+
+    The settings by their saved revision and by the digest of everything in them that decides where data
+    goes: the revision is a text the settings file itself carries, so it alone is not taken for the settings.
+    """
+    made_for = (test["revision"], test["destination"], test["key"])
+    return made_for == (saved.revision, saved.destination_digest(), key["id"])
+
+
+def _current_test(snap: Snapshot) -> dict[str, Any] | None:
+    """The last test, when it was made with the settings and the key that are in force now."""
+    test, key, saved = snap.state["test"], snap.state["key"], snap.settings
+    if test is None or key is None or saved is None:
+        return None
+    return test if speaks_for(test, saved, key) else None
+
+
+def _state(snap: Snapshot) -> str:
+    """The one state the tab is in."""
+    state, key = snap.state, snap.state["key"]
+    if snap.settings_problem is not None:
+        return SETTINGS_REFUSED
+    if snap.settings is None:
+        return NOT_SET_UP
+    if snap.testing is not None:
+        return TESTING
+    if key is None:
+        gone = state["key_gone"]
+        return _STATE_OF_GONE[gone["why"]] if gone is not None else NEEDS_KEY
+    if state["hold"] is not None:
+        return HELD
+    current = _current_test(snap)
+    if current is None:
+        return NEEDS_TEST
+    if not current["passed"]:
+        return TEST_FAILED
+    if state["paused"] and snap.stopped is None:
+        # Said from the moment Pause is pressed, also while the worker is still letting go of what it sent.
+        return PAUSED
+    if snap.settling and (state["auto"] or snap.requested):
+        # Wanted, and held up by a request of an earlier run: said as that, not as an upload that stands still.
+        return SETTLING
+    if snap.running is not None:
+        if snap.retry is not None:
+            return TRYING_AGAIN
+        return PAUSED_RECORDING if snap.recording else UPLOADING
+    if snap.stopped is not None:
+        return STOPPED
+    if any(row.waits for row in snap.rows):
+        # About to be sent: the switch is on, or Upload now was pressed and the worker has not begun yet.
+        return QUEUED if state["auto"] or snap.requested else WAITING
+    return UP_TO_DATE
+
+
+def _waiting_totals(rows: list[BatchRow]) -> dict[str, int]:
+    """What waits to be sent: batches, takes and bytes."""
+    waiting = [row for row in rows if row.waits]
+    return {
+        "batches": len(waiting),
+        "takes": sum(row.takes - row.takes_uploaded for row in waiting),
+        "bytes": sum(row.bytes - row.bytes_uploaded for row in waiting),
+    }
+
+
+def _waiting_sentence(waiting: dict[str, int]) -> str:
+    """ "2 batches are waiting to be uploaded: 75 takes, 7.9 GB." """
+    verb = "is" if waiting["batches"] == 1 else "are"
+    takes = f"{text.count(waiting['takes'], 'take')}, " if waiting["takes"] else ""
+    batches = text.count(waiting["batches"], "batch", "batches")
+    return f"{batches} {verb} waiting to be uploaded: {takes}{text.size(waiting['bytes'])}."
+
+
+def _failure_lines(kind: str, record: dict[str, Any]) -> dict[str, Any]:
+    """A failure of the test or of an upload as the state line's sentences and buttons."""
+    worded = text.failure(kind, clock_ahead_s=record.get("clock_ahead_s"), folder=record.get("folder"))
+    detail = worded["detail"]
+    if kind == client.FORBIDDEN and "writable" in record:
+        detail = f"{text.may_write_elsewhere(record['writable'])} {detail}"
+    return {
+        "headline": worded["headline"],
+        "detail": detail,
+        "actions": worded["actions"],
+        "steps": worded["steps"],
+    }
+
+
+def _lines(snap: Snapshot, state: str) -> dict[str, Any]:
+    """The state line: the sentence, the line under it, and the buttons it offers."""
+    today = snap.now.date()
+    rows = {row.session_id: row for row in snap.rows}
+    waiting = _waiting_totals(snap.rows)
+    open_row = next((row for row in snap.rows if row.ended is False), None)
+    open_name = text.batch_name(open_row.day, open_row.number, today, possessive=True) if open_row else ""
+    gone = snap.state["key_gone"] or {}
+    steps: list[str] = []
+    if state == SETTINGS_REFUSED:
+        return _failure_lines(snap.settings_problem, {})
+    if state == NOT_SET_UP:
+        headline = "Upload is not set up on this station."
+        detail = (
+            "Recordings stay on this computer until it is. You need two things from your team: the storage "
+            "settings file and an access key."
+        )
+        actions = ["set_up"]
+    elif state == TESTING:
+        headline = "Testing the connection to the remote storage."
+        detail = "Only small test files are sent. No recording is touched."
+        actions = ["stop_test"]
+    elif state == NEEDS_KEY:
+        headline = "Where recordings go is set. Enter the access key."
+        detail = "Nothing is uploaded from this station until a key is entered and the connection is tested."
+        actions = ["enter_key"]
+    elif state == KEY_FORGOTTEN:
+        headline = "The access key is forgotten. Nothing more is uploaded."
+        detail = (
+            f"{text.KEY_LEFT} "
+            if snap.state.get("key_left")
+            else f"It was removed from this computer {text.when(gone.get('at'), today)}. "
+        )
+        detail += (
+            f"{open_name[0].upper()}{open_name[1:]} will wait on this station when it ends. " if open_name else ""
+        )
+        detail += "Enter a key to carry on."
+        actions = ["enter_key"]
+    elif state == KEY_RUN_OUT:
+        worded = text.failure(client.KEY_EXPIRED)
+        headline, detail, actions = worded["headline"], worded["detail"], ["enter_key"]
+    elif state == KEY_DROPPED:
+        headline = "The storage address was changed, so the access key was forgotten."
+        detail = (
+            "A key is kept only for the storage it was entered for, so it can never be sent to another. Enter "
+            "the key for the storage that is set now."
+        )
+        actions = ["enter_key"]
+    elif state == KEY_LOST:
+        headline = "The access key is gone: it was held in memory only."
+        detail = (
+            "This computer has no keychain the station can use, and the station's services were restarted. "
+            "Nothing is lost. Enter the key again to carry on."
+        )
+        actions = ["enter_key"]
+    elif state == HELD:
+        hold = snap.state["hold"]
+        return _failure_lines(hold["kind"], hold)
+    elif state == NEEDS_TEST:
+        headline = "The connection has not been tested with these settings and this key."
+        detail = "Nothing is sent until the test has passed. " + text.TEST_HOLDS
+        actions = ["test"]
+    elif state == TEST_FAILED:
+        test = _current_test(snap)
+        return _failure_lines(test["kind"], test)
+    elif state in (UPLOADING, PAUSED_RECORDING, TRYING_AGAIN):
+        row = rows.get(snap.running)
+        name = text.batch_name(row.day, row.number, today, possessive=True) if row else "a batch"
+        to_go = text.size(row.bytes - row.bytes_uploaded) if row else ""
+        after = [other for other in snap.rows if other.waits and other.session_id != snap.running]
+        then = f", then {text.batch_name(after[0].day, after[0].number, today, possessive=True)}" if after else ""
+        actions = ["pause"]
+        if state == UPLOADING:
+            headline = (
+                f"Uploading {name}: {row.takes_uploaded} of {text.count(row.takes, 'take')}."
+                if row
+                else "Uploading."
+            )
+            detail = (
+                f"{to_go} to go{then}. Recording can carry on: uploading waits while a take is being recorded."
+            )
+        elif state == PAUSED_RECORDING:
+            headline = "Uploading is paused while a take is being recorded."
+            detail = f"It carries on by itself when the take ends. {name[0].upper()}{name[1:]} has {to_go} to go."
+            actions = []
+        else:
+            retry = snap.retry
+            busy = retry["kind"] == client.BUSY
+            cause = "The storage is busy." if busy else "The storage did not answer."
+            headline = f"{cause} Trying again in {text.count(max(1, round(retry['in_s'])), 'second')}."
+            sent = sum(other.takes_uploaded for other in snap.rows)
+            detail = (
+                f"This is try {retry['try']} of {retry['of']}. The {text.count(sent, 'take')} already uploaded "
+                "stay uploaded. There is nothing you need to do."
+            )
+    elif state == SETTLING:
+        headline, detail, actions = text.SETTLING["headline"], text.SETTLING["detail"], ["pause"]
+    elif state == STOPPED:
+        stopped = snap.stopped
+        worded = text.failure(stopped["kind"])
+        row = rows.get(stopped.get("batch"))
+        cause = {
+            client.UNREACHABLE: "the storage could not be reached",
+            client.BUSY: "the storage stayed busy",
+            client.DAMAGED: "files kept arriving damaged",
+            client.BROKEN_PARTS: "the storage kept losing a file sent in parts",
+            "disk": "a recording could not be read from this computer's disk",
+            "record": "the list of what was uploaded could not be written",
+        }.get(stopped["kind"], "the storage could not be reached")
+        headline = f"Uploading stopped: {cause}."
+        if row is not None:
+            name = text.batch_name(row.day, row.number, today, possessive=True)
+            detail = (
+                f"{name[0].upper()}{name[1:]} stopped at take {row.takes_uploaded + 1} of {row.takes}, after "
+                f"{text.count(stopped['tries'], 'try', 'tries')}. The {text.count(row.takes_uploaded, 'take')} "
+                "already uploaded are safe and are not sent again. Recording is not affected."
+            )
+        else:
+            detail = "What was uploaded is safe and is not sent again. Recording is not affected."
+        local = stopped["kind"] in ("disk", "record")
+        steps = (
+            [
+                "Check this computer's recordings disk: this station's log says what could not be read or "
+                "written.",
+                "Press Retry now.",
+            ]
+            if local
+            else [
+                worded["steps"][0],
+                "Press Test connection. It says which part does not answer.",
+                "Press Retry now.",
+            ]
+        )
+        actions = ["upload_now"]
+    elif state == PAUSED:
+        headline = "Uploading is paused."
+        # Carry on takes up what was being sent. With the switch off and nothing asked for, it only lifts the
+        # pause, and that is said.
+        carries_on = snap.state["auto"] or snap.requested
+        detail = (
+            "Nothing is sent until you press Carry on."
+            if carries_on
+            else "Nothing is sent. Upload automatically is off: press Carry on, then Upload now."
+        )
+        detail += f" {_waiting_sentence(waiting)}" if waiting["batches"] else ""
+        actions = ["resume"]
+    elif state == WAITING:
+        headline = _waiting_sentence(waiting)
+        detail = "Upload automatically is off, so nothing leaves this station until you press Upload now."
+        actions = ["upload_now"]
+    elif state == QUEUED:
+        headline = _waiting_sentence(waiting)
+        detail = (
+            "Uploading starts by itself. Recording can carry on: uploading waits while a take is being recorded."
+        )
+        actions = ["pause"]
+    else:
+        headline = (
+            "Every finished batch is uploaded."
+            if any(row.done for row in snap.rows) or snap.older_uploaded
+            else "Nothing is waiting to be uploaded."
+        )
+        detail = ""
+        if open_row is not None:
+            # What is promised for the open batch is what its own row says: nothing for a practice batch.
+            if _practice(open_row, snap):
+                ends = text.MOCK_BATCH_OPEN
+            else:
+                ends = (
+                    "It is uploaded when it ends."
+                    if snap.state["auto"]
+                    else "It can be uploaded once it has ended."
+                )
+                ends += f" {text.MOCK_TAKES_NEVER}" if _mixed(open_row, snap) else ""
+            detail = f"{open_name[0].upper()}{open_name[1:]} is still open. {ends}"
+        actions = []
+    return {"headline": headline, "detail": detail, "actions": actions, "steps": steps}
+
+
+#: The header's one line, by state: its words and the shape the page draws beside them.
+_HEADER = {
+    NOT_SET_UP: ("Upload not set up", "off"),
+    SETTINGS_REFUSED: ("Upload needs attention", "attention"),
+    NEEDS_KEY: ("Upload waiting: no access key", "waiting"),
+    KEY_FORGOTTEN: ("Upload waiting: no access key", "waiting"),
+    KEY_DROPPED: ("Upload waiting: no access key", "waiting"),
+    KEY_LOST: ("Upload waiting: no access key", "waiting"),
+    KEY_RUN_OUT: ("Upload waiting: access key run out", "waiting"),
+    NEEDS_TEST: ("Upload needs attention", "attention"),
+    TESTING: ("Upload: testing the connection", "active"),
+    TEST_FAILED: ("Upload needs attention", "attention"),
+    HELD: ("Upload needs attention", "attention"),
+    PAUSED_RECORDING: ("Upload paused while recording", "paused"),
+    TRYING_AGAIN: ("Upload: trying again", "retry"),
+    SETTLING: ("Upload: waiting for the storage", "retry"),
+    STOPPED: ("Upload needs attention", "attention"),
+    PAUSED: ("Upload paused", "paused"),
+    UP_TO_DATE: ("Upload up to date", "ok"),
+}
+
+
+def _header(snap: Snapshot, state: str) -> dict[str, str]:
+    """Upload's line in the header of every screen."""
+    waiting = _waiting_totals(snap.rows)
+    if state == UPLOADING:
+        row = next((row for row in snap.rows if row.session_id == snap.running), None)
+        words = f"Uploading: {row.takes_uploaded} of {text.count(row.takes, 'take')}" if row else "Uploading"
+        return {"text": words, "shape": "active"}
+    if state in (WAITING, QUEUED):
+        lead = "Upload off" if state == WAITING else "Upload"
+        return {
+            "text": f"{lead}: {text.count(waiting['batches'], 'batch', 'batches')} waiting",
+            "shape": "waiting",
+        }
+    words, shape = _HEADER[state]
+    return {"text": words, "shape": shape}
+
+
+def _switch_sentence(snap: Snapshot, state: str) -> str:
+    """What stands under the Upload automatically switch."""
+    on = snap.state["auto"]
+    if on and snap.state["key"] is None:
+        return "On, and waiting for an access key. It carries on by itself once a key is entered."
+    if on:
+        return (
+            "On, each batch is uploaded when it ends, and End of day ends the open batch and uploads it too. "
+            "Uploading waits while a take is being recorded. The switch belongs to this station computer, not to "
+            "one operator."
+        )
+    if state in _READY:
+        return "Off, and it stays off until someone switches it on."
+    return "Off, and it stays off until someone switches it on. It can be switched on once upload is set up."
+
+
+def _test_part(snap: Snapshot) -> dict[str, Any]:
+    """The connection test: its checks in their two groups, how far it is, and the report as text."""
+    test = snap.state["test"]
+    running = snap.testing is not None
+    checks = snap.testing if running else (test["checks"] if test is not None else [])
+    made = [check for check in checks if check["state"] not in ("waiting", "running")]
+    groups = [
+        {
+            "id": group,
+            "title": title,
+            "note": note,
+            "checks": [check for check in checks if check["group"] == group],
+        }
+        for group, title, note in text.TEST_GROUPS
+    ]
+    at = test["at"] if test is not None and not running else None
+    return {
+        "running": running,
+        "checked": len(made),
+        "of": len(checks),
+        "passed": None if running or test is None else bool(test["passed"]),
+        "current": _current_test(snap) is not None and not running,
+        "at": at,
+        "groups": groups,
+        "report": text.report_text(checks, text.when(at, snap.now.date())) if checks and not running else "",
+        "report_note": text.TEST_REPORT_NOTE,
+    }
+
+
+REMOTE_NOTICE = {
+    "headline": "Upload is set up and changed at the station computer only.",
+    "detail": (
+        "This page is open on another device. From here you can watch uploads, pause and start them, test the "
+        "connection and forget the key. Keys and storage settings are typed at the station, so they never travel "
+        "over the network."
+    ),
+}
+ADDRESS_NOTICE = {
+    "headline": "This page is open at an address that does not name this computer.",
+    "detail": (
+        "A key and a storage setting are entered only where the page is open at http://localhost or 127.0.0.1 "
+        "on the station computer. Open it there, with the same port, to set upload up or change it. Everything "
+        "else works from here."
+    ),
+}
+MEMORY_NOTICE = {
+    "headline": "This computer has no keychain the station can use: the key is held in memory.",
+    "detail": (
+        "It is never written to a file. It lasts until the station's services are stopped or this computer is "
+        "shut down, restarted or logged out; then enter the key again. Uploading works as usual until then."
+    ),
+}
+
+
+def _switch_held(on: bool, ready: bool, at_station: bool, station_problem: str | None) -> str | None:
+    """Why the switch cannot be switched on from this page now, or None. Switching it off is never held."""
+    if on:
+        return None
+    if not ready:
+        return text.TEST_HOLDS
+    if at_station:
+        return None
+    return text.NOT_A_LOOPBACK_ADDRESS if station_problem == ODD_ADDRESS else text.AUTO_AT_STATION
+
+
+def _open_here(snap: Snapshot) -> bool:
+    """Whether a recorder of this station has a batch open, as the uploader last saw it."""
+    return any(row.ended is False for row in snap.rows)
+
+
+def describe(snap: Snapshot, at_station: bool, station_problem: str | None = None) -> dict[str, Any]:
+    """The whole answer for the page. ``at_station`` is whether the request came from the station computer's
+    own page, which is where a key or a setting may be typed and the switch switched on; when it did not,
+    ``station_problem`` says why (``REMOTE`` when not given)."""
+    state = _state(snap)
+    lines = _lines(snap, state)
+    waiting_rows = [row for row in snap.rows if row.waits]
+    next_up = next((row.session_id for row in waiting_rows if row.session_id != snap.running), None)
+    key = snap.state["key"]
+    notices = []
+    if not at_station and station_problem == ODD_ADDRESS:
+        notices.append({"id": "address", **ADDRESS_NOTICE})
+    elif not at_station:
+        notices.append({"id": "remote", **REMOTE_NOTICE})
+    if key is not None and key["where"] == MEMORY:
+        notices.append({"id": "memory", **MEMORY_NOTICE})
+    if snap.state.get("key_left"):
+        notices.append({"id": "key_left", **text.KEY_LEFT_NOTICE})
+    if snap.mock_capture:
+        notices.append({"id": "mock", **text.MOCK_NOTICE})
+    ready = state in _READY
+    on = bool(snap.state["auto"])
+    aligned_set = snap.settings is not None and bool(snap.settings.folder(ALIGNED))
+    return {
+        "at_station": at_station,
+        "state": state,
+        "headline": lines["headline"],
+        "detail": lines["detail"],
+        "actions": lines["actions"],
+        "steps": lines["steps"],
+        "notices": notices,
+        "line": _header(snap, state),
+        "ready": ready,
+        "held": None if ready else text.TEST_HOLDS,
+        "auto": {
+            "on": on,
+            "sentence": _switch_sentence(snap, state),
+            "held": _switch_held(on, ready, at_station, station_problem),
+        },
+        # Said before the day's report is saved, by the rule the end-of-day command goes by.
+        "end_of_day": text.END_OF_DAY_WILL_END if on and ready and _open_here(snap) else None,
+        "paused": bool(snap.state["paused"]),
+        "recording": snap.recording,
+        "setup": _setup(snap, at_station),
+        "test": _test_part(snap),
+        "batches": [_row(row, snap, state, next_up) for row in snap.rows],
+        "batches_note": "A batch can be uploaded once it has ended.",
+        "waiting": _waiting_totals(snap.rows),
+        "older_uploaded": snap.older_uploaded,
+        "never_note": text.NEVER_UPLOADED,
+        "what_goes_where": [{"take": take, "to": to} for take, to in text.WHAT_GOES_WHERE],
+        "what_goes_where_note": text.WHAT_GOES_WHERE_NOTE
+        if aligned_set or snap.settings is None
+        else f"{text.WHAT_GOES_WHERE_NOTE} {text.NO_ALIGNED_COPIES}",
+    }
+
+
+def unavailable(at_station: bool, station_problem: str | None = None) -> dict[str, Any]:
+    """The answer for the page when upload itself could not start: every field the page reads, saying that
+    upload needs attention and that nothing of it can be used. Recording does not depend on it."""
+    nothing = {"auto": False, "paused": False, "key": None, "key_gone": None, "test": None, "hold": None}
+    empty = Snapshot(
+        now=datetime.datetime.now().astimezone(), settings=None, settings_problem=None, state=nothing, rows=[]
+    )
+    told = describe(empty, at_station, station_problem)
+    refused = text.REFUSALS["unavailable"]
+    told.update(
+        state=UNAVAILABLE,
+        headline=text.COULD_NOT_START["headline"],
+        detail=text.COULD_NOT_START["detail"],
+        actions=[],
+        steps=[],
+        line={"text": "Upload needs attention", "shape": "attention"},
+        ready=False,
+        held=refused,
+    )
+    told["auto"] = {"on": False, "sentence": refused, "held": refused}
+    told["setup"]["connection"]["testable"] = False
+    return told

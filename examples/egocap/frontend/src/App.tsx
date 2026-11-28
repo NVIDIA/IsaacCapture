@@ -46,6 +46,9 @@ import { RectificationDialog } from "./RectificationDialog";
 import { SettingsPanel, type SettingsTab } from "./SettingsPanel";
 import { StepRail, type OpenableStep } from "./StepRail";
 import { UptimeChip } from "./UptimeChip";
+import type { UploadLine } from "./uploadApi";
+import { UploadMark, markShape } from "./uploadMarks";
+import { useUploadStatus } from "./useUploadStatus";
 import { useSetup } from "./useSetup";
 import { WrapUpDialog } from "./WrapUpDialog";
 import { useOperatorSettings } from "./useOperatorSettings";
@@ -223,17 +226,36 @@ function providerTone(status: ProviderStatus["status"]): Tone {
   return PROVIDER_TONE[status] ?? "neutral";
 }
 
-/** The page's top bar: app title, capture mode, feed-health status and the Settings button.
+/** Upload's one line in the header: a shape and a few words, as the backend sent them, opening the Upload tab.
+ * Nothing is drawn until the status has been read, which needs the control token. */
+function UploadHeaderLine({ line, onOpen }: { line: UploadLine | null; onOpen: () => void }) {
+  if (line === null) return null;
+  const shape = markShape(line.shape);
+  return (
+    <button type="button" className={`upload-line upload-line--${shape}`} onClick={onOpen} aria-haspopup="dialog">
+      <UploadMark shape={shape} />
+      {/* The words stay for a screen reader where a narrow window shows the shape alone. */}
+      <span className="upload-line-text">{line.text}</span>
+    </button>
+  );
+}
+
+/** The page's top bar: app title, upload's line, capture mode, feed-health status and the Settings button.
  * There is no page/tab navigation -- the generic capture display and the
  * Ego Capture UI recording panel are always-present siblings on one page, and
  * Settings, the end-of-day report and the calibration tools open as dialogs over them rather than replacing them. */
 function AppHeader({
   response,
   feedHealthLabel,
+  uploadLine,
+  onOpenUpload,
   onOpenSettings,
 }: {
   response: CaptureStatusResponse | null;
   feedHealthLabel: string;
+  /** Upload's line as last read; null before the first answer. */
+  uploadLine: UploadLine | null;
+  onOpenUpload: () => void;
   onOpenSettings: () => void;
 }) {
   return (
@@ -242,6 +264,7 @@ function AppHeader({
         <span className="app-name">Ego Capture UI</span>
       </div>
       <div className="header-right">
+        <UploadHeaderLine line={uploadLine} onOpen={onOpenUpload} />
         <span className="mode-badge">{modeLabel(response?.mode ?? null)}</span>
         {/* Announces feed-health changes (e.g. "Delayed") but not the
          * separately-rendered sample-age ticker, so visitors using a
@@ -564,6 +587,8 @@ export default function App() {
   // control token goes with it, so the reply says which address the headset connects to.
   const [setupGeneration, refreshSetup] = useReducer((n: number) => n + 1, 0);
   const setup = useSetup(`${setupGeneration}|${recordingSnapshot?.notReadyReason ?? ""}|${response?.station_label ?? ""}|${takesOfBatch}`, { controlToken, scope: response?.station_label ?? "" });
+  // Upload's line in the header. Read again at once when a dialog that can change upload closes or opens.
+  const upload = useUploadStatus(controlToken, { refreshKey: dialog });
   /** Open Settings on the given tab, as a fresh dialog. */
   const openSettings = (tab: SettingsTab) => {
     setSettingsTab(tab);
@@ -616,13 +641,24 @@ export default function App() {
 
   return (
     <div className="app-shell app-shell--operator">
-      <AppHeader response={response} feedHealthLabel={FEED_HEALTH_LABEL[feedHealth]} onOpenSettings={() => openSettings("station")} />
+      <AppHeader
+        response={response}
+        feedHealthLabel={FEED_HEALTH_LABEL[feedHealth]}
+        uploadLine={upload.status?.line ?? null}
+        onOpenUpload={() => openSettings("upload")}
+        onOpenSettings={() => openSettings("station")}
+      />
       <StepRail steps={setup?.steps ?? null} onOpen={openStep} />
       {/* Mounted only while open, so every opening starts from a fresh report and an empty notes draft. */}
       {dialog === "wrap_up" && (
         <WrapUpDialog
           open
           onClose={closeWrapUp}
+          onOpenUpload={() => {
+            // The same as closing, then Settings on its Upload tab.
+            refreshSetup();
+            openSettings("upload");
+          }}
           controlToken={controlToken}
           pending={
             recordingSnapshot === null
@@ -646,6 +682,7 @@ export default function App() {
         key={settingsOpenings}
         initialTab={settingsTab}
         initialFocusTool={leftForTool}
+        operatorName={operatorToken}
         open={settingsOpen}
         onClose={closeSettings}
         sidebarWidth={sidebarWidth}

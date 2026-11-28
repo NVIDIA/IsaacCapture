@@ -1,0 +1,171 @@
+# SPDX-FileCopyrightText: 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""What was uploaded, kept in upload's own files outside every recorded session.
+
+One private JSON file per batch under the hidden ``.egocap/uploads/`` directory of the recording output. It
+says, for each take and each time-aligned copy, whether it was uploaded, when, how many files and bytes, and the
+digest of the list of its files; while one is part-way, which of its files are already sent. Nothing is written
+into a session, so a recording that is copied or shared carries no trace of having been uploaded, and no record
+here holds an address, a bucket or a folder: the destination is named only by the random revision of the
+settings that were in force.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import stat
+import threading
+from pathlib import Path
+from typing import Any
+
+from .upload_settings import write_private_json
+
+logger = logging.getLogger("isaaccapture.egocap.upload_ledger")
+
+LEDGER_DIR = Path(".egocap") / "uploads"
+LEDGER_SCHEMA = 1
+
+#: The two things uploaded for a take, each with a record of its own: its data and its time-aligned copy.
+TAKES, ALIGNED = SECTIONS = ("takes", "aligned")
+UPLOADED = "uploaded"
+
+
+def _count(batch: dict[str, Any], location: str) -> int:
+    """A take's count of changes in a batch's record; a damaged count reads as none."""
+    count = batch["changes"].get(location, 0)
+    return count if isinstance(count, int) and not isinstance(count, bool) else 0
+
+
+class Ledger:
+    """Reads and writes the batches' upload records. One thread writes; any thread may read."""
+
+    def __init__(self, output_root: Path) -> None:
+        """The records live under ``output_root``, beside the sessions and never inside one."""
+        self._directory = output_root / LEDGER_DIR
+        self._guard = threading.Lock()
+        self._batches: dict[str, dict[str, Any]] = {}
+
+    def _path(self, session_id: str) -> Path:
+        """The record file of one batch."""
+        return self._directory / f"{session_id}.json"
+
+    def _batch(self, session_id: str) -> dict[str, Any]:
+        """One batch's record, read once and then kept. A missing or damaged file is an empty record: its
+        takes are then sent again, which a storage takes as the same objects written twice."""
+        found = self._batches.get(session_id)
+        if found is None:
+            stored: Any = None
+            try:
+                stored = json.loads(self._path(session_id).read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                pass
+            except (OSError, ValueError) as error:
+                logger.warning(
+                    "an upload record could not be read (%s); its batch is sent again", type(error).__name__
+                )
+            usable = isinstance(stored, dict) and stored.get("schema") == LEDGER_SCHEMA
+            found = stored if usable else {"schema": LEDGER_SCHEMA, "session_id": session_id}
+            for section in (*SECTIONS, "groups", "changes"):
+                if not isinstance(found.get(section), dict):
+                    found[section] = {}
+            self._batches[session_id] = found
+        return found
+
+    def entry(self, session_id: str, section: str, location: str) -> dict[str, Any] | None:
+        """A copy of what is recorded for one take (``TAKES``) or its aligned copy (``ALIGNED``), or None."""
+        with self._guard:
+            found = self._batch(session_id)[section].get(location)
+            return json.loads(json.dumps(found)) if found is not None else None
+
+    def is_uploaded(self, session_id: str, section: str, location: str) -> bool:
+        """Whether the take, or its aligned copy, is recorded as uploaded whole."""
+        with self._guard:
+            found = self._batch(session_id)[section].get(location)
+            return found is not None and found.get("state") == UPLOADED
+
+    def record(
+        self, session_id: str, section: str, location: str, entry: dict[str, Any], save: bool = True
+    ) -> None:
+        """Replace what is recorded for one take or aligned copy; ``save`` False leaves the file for later,
+        for progress that is noted more often than it is worth writing."""
+        with self._guard:
+            held = self._batch(session_id)[section]
+            before = held.get(location)
+            held[location] = entry
+            if save:
+                self._save_or_undo(session_id, held, location, before)
+
+    def changes(self, session_id: str, location: str) -> int:
+        """How often a take's files were reported as rewritten so far (see :meth:`send_again`)."""
+        with self._guard:
+            return _count(self._batch(session_id), location)
+
+    def record_uploaded(
+        self, session_id: str, section: str, location: str, entry: dict[str, Any], changes_seen: int
+    ) -> bool:
+        """Record a take or copy as uploaded, unless its files were reported as rewritten since the sender
+        read ``changes_seen``: what was sent is then no longer what is on disk, nothing is recorded, and False
+        is returned. Asked and written under one lock, so a report cannot fall between the two."""
+        with self._guard:
+            batch = self._batch(session_id)
+            if _count(batch, location) != changes_seen:
+                return False
+            before = batch[section].get(location)
+            batch[section][location] = entry
+            self._save_or_undo(session_id, batch[section], location, before)
+            return True
+
+    def group(self, session_id: str, name: str) -> dict[str, str]:
+        """The digest of each file last sent for one group of a batch, by file name."""
+        with self._guard:
+            return dict(self._batch(session_id)["groups"].get(name, {}))
+
+    def record_group(self, session_id: str, name: str, digests: dict[str, str]) -> None:
+        """Replace the digests of one group's files and write the record."""
+        with self._guard:
+            held = self._batch(session_id)["groups"]
+            before = held.get(name)
+            held[name] = dict(digests)
+            self._save_or_undo(session_id, held, name, before)
+
+    def save(self, session_id: str) -> None:
+        """Write a batch's record now."""
+        with self._guard:
+            self._save(session_id)
+
+    def _save_or_undo(self, session_id: str, held: dict[str, Any], name: str, before: Any) -> None:
+        """Write a record after one of its entries changed. When it cannot be written the entry is put back,
+        so that what is held in memory never says more than what is on disk."""
+        try:
+            self._save(session_id)
+        except OSError:
+            if before is None:
+                del held[name]
+            else:
+                held[name] = before
+            raise
+
+    def _save(self, session_id: str) -> None:
+        """Write one record whole, private to this login. The guard is held by the caller."""
+        self._directory.mkdir(mode=stat.S_IRWXU, parents=True, exist_ok=True)
+        write_private_json(self._path(session_id), self._batches[session_id])
+
+    def send_again(self, session_id: str, locations: set[str]) -> int:
+        """Forget that these takes and their aligned copies were uploaded, because their files changed since;
+        returns how many records that dropped.
+
+        Each take's count of changes is raised too, also when nothing was recorded for it yet: a take that is
+        being sent at this moment is then not recorded as uploaded when its sending ends.
+        """
+        with self._guard:
+            batch = self._batch(session_id)
+            dropped = sum(
+                batch[section].pop(location, None) is not None for section in SECTIONS for location in locations
+            )
+            for location in locations:
+                batch["changes"][location] = _count(batch, location) + 1
+            self._save(session_id)
+            return dropped

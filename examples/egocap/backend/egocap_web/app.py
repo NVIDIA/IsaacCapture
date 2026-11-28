@@ -25,6 +25,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from capture_server.protocol import CaptureMode
 from egocap.core.data_root import calibration_dir, glove_calibration_dir
 from egocap.recording.capture_qc_policy import (
     CaptureQcPolicy,
@@ -113,6 +114,8 @@ from .streams_state import (
     streams_unknown,
 )
 from .task_file_routes import router as task_file_router
+from .upload_routes import router as upload_router
+from .upload_unavailable import started as started_upload
 from .viser_scene import VisualizationScene
 
 logger = logging.getLogger(__name__)
@@ -550,6 +553,17 @@ def _recording_readiness_check(
     return check
 
 
+def _capture_is_synthetic(monitor: CaptureStatusMonitor) -> bool | None:
+    """Whether CaptureServer says it serves a synthetic source: its mock, or a recording it replays.
+
+    Its own word, sent once when the capture session began, and the fact the page's mock mark is drawn from.
+    CaptureServer runs wholly as one or the other, so this is true of every stream it serves. None while no
+    capture session has begun.
+    """
+    started = monitor.native.started
+    return None if started is None else started.mode is CaptureMode.MOCK
+
+
 #: The recording phases in which no take is being written, so the station in use may change.
 _STATION_CHANGE_PHASES = (RecordingPhase.IDLE, RecordingPhase.RECOVERY_REQUIRED, RecordingPhase.CLOSED)
 
@@ -574,6 +588,12 @@ STATION_CHANGE_REFUSED = "the recording session cannot change stations in its cu
 _UPTIME_SAMPLE_SECONDS = 2.0
 #: How often a connected headset's host address is compared with the one remembered for the station.
 _HEADSET_MEMORY_SECONDS = 30.0
+#: How often the uploader is told whether a take is being recorded: it starts nothing new this long into a take
+#: at most.
+_UPLOAD_OBSERVE_SECONDS = 0.25
+#: How long shutdown waits for the uploader's thread. It lets go of the storage within a moment, whatever the
+#: storage is doing; this bounds the rest.
+_UPLOAD_SHUTDOWN_SECONDS = 2.0
 #: How often the takes earlier sessions left behind are read again: whether one can be recovered depends on the
 #: cameras accepted by now. After the first read only the sessions that still hold one are opened again.
 _PENDING_TAKES_SECONDS = 5.0
@@ -857,6 +877,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         initial_context=initial_context,
         livekit_source=livekit_source,
         tracking_latency=resolved_station.latency if resolved_station is not None else None,
+        # Written into each take's record when it starts: a take recorded from the mock is never uploaded.
+        capture_is_synthetic=lambda: _capture_is_synthetic(monitor),
     )
     monitor.set_recording(coordinator)
     # Whose glove calibration files capture runs with, and the guided calibration; it restarts capture or gives
@@ -988,6 +1010,38 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         qc_policy=qc_policy,
         qc_error=qc_config_error,
     )
+
+    # Finished batches are uploaded on a thread of the uploader's own, for as long as the backend runs. Its
+    # settings live in this login's configuration directory, never among the recordings or the calibration.
+    def tell(uploader: Any) -> None:
+        """Tell an uploader whether a take is being recorded, by the fact the calibration tools go by, and
+        which session the recorder has open."""
+        uploader.observe(
+            recording=calibration.take_in_progress() is not None,
+            open_session=coordinator.open_session_id(),
+            mock_capture=_capture_is_synthetic(monitor),
+        )
+
+    def make_uploader() -> Any:
+        """The uploader for this station. Its modules are imported here, inside the guarded step: they need
+        the storage client's library, and a computer without it must still start and record."""
+        from .upload_service import UploadService  # noqa: PLC0415
+        from .upload_settings import SettingsStore  # noqa: PLC0415
+
+        return UploadService(
+            recording_output_root, SettingsStore(keep_out=(recording_output_root, calibration_dir()))
+        )
+
+    # Built, told and started in one guarded step: whatever fails in upload's own start (the client library,
+    # its settings' place, its saved state, a thread) leaves a stand-in that says so on the page, and the
+    # application starts and records all the same.
+    upload = started_upload(make_uploader, tell)
+    app.state.upload = upload
+
+    async def tell_upload() -> None:
+        """The uploader's periodic word from the event loop about takes."""
+        tell(upload)
+
     # The station's state is sampled every few seconds for the uptime log.
     sampler = UptimeSampler()
 
@@ -1016,6 +1070,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             _every(_PENDING_TAKES_SECONDS, coordinator.refresh_pending, "the list of pending takes")
         ),
         asyncio.create_task(_every(_GLOVE_SETTLE_SECONDS, gloves.settle, "the glove calibration in use")),
+        # The uploader pauses while a take is being recorded; it learns that here, from the event loop.
+        asyncio.create_task(_every(_UPLOAD_OBSERVE_SECONDS, tell_upload, "telling the uploader about takes")),
     ]
     aligner_task: asyncio.Task[None] | None = None
     if aligner is not None:
@@ -1056,6 +1112,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             # retire any in-flight take cleanly. An unreleased close is
             # surfaced, not silently discarded.
             close_result = await coordinator.close(final=True)
+            # After the recorder closed: nothing new is recorded, and what the uploader has in flight is
+            # abandoned cleanly. Joining its thread stays off the event loop.
+            try:
+                await asyncio.to_thread(upload.close, _UPLOAD_SHUTDOWN_SECONDS)
+            except Exception as exc:  # noqa: BLE001 -- the uploader's stop must not keep the capture owner running
+                logger.error("the uploader did not stop cleanly: %s", type(exc).__name__)
             if aligner is not None and aligner_task is not None:
                 # After the recorder closed, so its last kept episode is queued; bounded so shutdown is too.
                 await aligner.close(aligner_task, _ALIGNER_SHUTDOWN_SECONDS)
@@ -1089,6 +1151,7 @@ app.include_router(calibration_router)
 app.include_router(glove_offset_router)
 app.include_router(glove_router)
 app.include_router(rectification_router)
+app.include_router(upload_router)
 # PoC demo integration: browse/download recorded files, off unless
 # EGOCAP_RECORDINGS_ENABLED=1. Not part of the final system design -- see
 # recordings.py's own module docstring.

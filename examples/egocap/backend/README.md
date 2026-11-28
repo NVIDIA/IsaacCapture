@@ -56,6 +56,9 @@ glove calibration or a guided glove calibration makes it do.
 | `POST /api/calibration/glove/session/fit`, `POST /api/calibration/glove/session/reset`, `POST /api/calibration/glove/session/install` | Changes to the labelling session; each answers with the session and is 404 without one, and 409 while another fit or install of it is still running. A change may name the session it means (`session`: its `id`) and is then 409 once a newer session has replaced that one, so clicks placed on one session's frames are never fitted to another's; a change that names none means the current session. `fit` takes the page's whole click list (`clicks`: `sample`, `side`, `finger`, `u`, `v`, at most one per fingertip of a hand in a frame) and fits each hand that has at least three usable clicks; a hand with fewer keeps its offset. 400 for a malformed click, 409 once what the session was prepared from has changed (`stale`). `reset` goes back to the offsets the session started from and forgets its fits. `install` (`operator`) writes `wrist_calibration_offsets.json` into the calibration directory, archived and stamped in the ledger under `wrist`; 400 without an operator name, or with one the station store's rule refuses (longer than 128 characters, a control character, half of a surrogate pair), the same rule as the headset tool's install; 409 with `install.reason` while the offsets may not be installed (a hand that started from zero has no fit, a fitted hand's clicks are too few or on too few frames to pin its offset down, or a fit stopped at the furthest offset the tool fits); and 409 when what the session was prepared from (the head camera's calibration, the installed offsets, the take, the calibration directory) is no longer what it was, in which case the session says so in `stale` and the frames are prepared again. Putting another station of the registry in use is not such a change: the calibration directory is the backend's and stays where it is. Like the headset tool's install, it ends the recording batch for the takes recorded next and says so in `recording_batch`; offsets that went live before the calibration log could be written are installed all the same, and the reply is a 503 with `detail` (`wrist_calibration_offsets.json is installed, but the calibration log was not updated`, then what became of the batch), `installed: true` and `recording_batch`; if that step itself breaks, the reply is a 500 whose sentence says that the offsets were installed and a new batch must be started by hand. Whatever else breaks unexpectedly in a session route is logged and answered with a 500 and a fixed sentence. |
 | `GET /api/livekit-token?room=ROOM` | Viewer token (subscribe and data messages, no media publishing) for a LiveKit room the session offers (404 otherwise, 503 without signing credentials). Which streams exist comes from CaptureServer's session message. |
 | `GET /api/task-files`, `GET /api/task-files/{name}` | Read-only task-catalog API; see [`../data/taskfiles/README.md`](../data/taskfiles/README.md). |
+| `GET /api/upload` | Everything the page shows about uploading finished recordings to the station's remote storage, with `X-Control-Token`: one `state` with its sentences (`headline`, `detail`, `steps`), the buttons it offers (`actions`), upload's line in the page's header (`line`), the "Upload automatically" switch (`auto`), the set-up (`setup`: that where recordings go and the key are set, when and by whom, never what to), the connection test (`test`) and the batches (`batches`). `at_station` says whether the request came from the station computer's own page. When upload itself could not start, the state is `unavailable` and every command answers `503 {"detail", "reason": "unavailable"}`. No answer of any upload route holds an address, a bucket, a folder or any part of a key, and every one is `Cache-Control: no-store`. See [Upload](#upload). |
+| `PUT /api/upload/settings`, `PUT /api/upload/key` | Save where recordings go (`{"settings": {...}, "merge": bool, "operator": name}`) and hand the access key to the keychain (`{"access_key_id", "secret_key", "session_token"?, "operator"}`). Answered only to the station computer's own page (403 with a sentence from anywhere else, and to a request that carries no loopback `Origin`), with `X-Control-Token` in the header, and with bounded bodies. A refused value is named (`400 {"detail", "field"}`) and never repeated; `409 {"detail", "reason"}` when a save cannot be made now. Both answer with the status of `GET /api/upload`. |
+| `POST /api/upload/{command}` | The commands, each with `X-Control-Token` and answering with the status: `test` and `stop-test` (the connection test), `auto` (`{"on": bool}`; switching on only at the station computer and only once the test has passed), `now` (upload what waits; also the retry after a stop), `pause`, `resume`, `forget-key` (`{"operator": name}`) and `end-of-day` (sent by the page once the day's report is saved; ends the open batch so that it is uploaded when the switch is on; the answer adds `ended_open_batch` and `ended_sentence`; 409 while a take is being recorded; the status's `end_of_day` is the sentence for what it will do, or null). `409 {"detail", "reason"}` when a command cannot be carried out now. |
 | `POST /recordings/api/session` | Exchanges `X-Control-Token` for the recordings browser's same-site, HTTP-only cookie, scoped to `/recordings`. |
 | `GET /recordings/...` | The optional recordings browser's API and file routes, off unless `EGOCAP_RECORDINGS_ENABLED=1`. The listing and every file need the control token (header) or that cookie, else 401, and a request from another site is 403; see [`../recordings_frontend/README.md`](../recordings_frontend/README.md). |
 
@@ -690,6 +693,34 @@ only for a session that states none. What still shows the folder: `location` in 
 | `EGOCAP_ALLOWED_ORIGINS` | none (same-origin only) | Comma-separated extra origins allowed to open `WS /api/session` — needed when the frontend is hosted separately or behind a reverse proxy. |
 | `EGOCAP_TRUSTED_HOSTNAMES` | unset (dev default) | Comma-separated hostnames trusted for the same-origin fallback on `WS /api/session`. Leaving this unset derives the expected origin from the request's own `Host` header, which is fine for local development but not a safe default for a deployment reachable from an untrusted network. |
 | `EGOCAP_VISER_ENABLED` and related `EGOCAP_VISER_*` | on | The embedded 3D tracking view; see [`frontend/README.md`](../frontend/README.md). |
+
+### Upload
+
+Finished batches are uploaded to an S3-compatible remote storage by a worker thread of this process
+(`upload_service.py`), for as long as the backend runs. [`../UPLOAD.md`](../UPLOAD.md) is the guide: what an
+operator sees, the checklist for a new station, where the settings and the key live, and what has not been
+verified against a real storage. What matters at this level:
+
+- **No setting of this process configures it.** Where recordings go is a file in the login's configuration
+  directory, the key is in the operating system's keychain, and both are entered on the page. There is no
+  environment variable, command-line flag or station-file field for either, and a station file that holds a
+  credential's name or an `upload` section that is not a plain yes or no holds recording until the field is
+  removed.
+- **A key or a storage setting is accepted from the station computer's own page only**, and so is switching
+  "Upload automatically" on: a loopback peer, no header a proxy adds, a loopback `Host`, and a page that says it
+  is open at that same host and port (`Origin`, which those three requests must carry). Behind a reverse proxy no
+  request qualifies, so a key is entered by opening the page at the loopback address on the station. A forwarder
+  on the station that hides the far device completely cannot be told apart: do not put one in front of the page.
+- **Nothing of the storage is in an answer, a log line or an error.** The sentences an operator reads are in
+  `upload_text.py`; the storage's and the client library's own text is never passed on.
+- **The day's report says whether each take was uploaded** (`upload: {"state": "uploaded" | "waiting" | "never" |
+  "mock", "at", "word"}` on each take of `GET /api/day-report` and of the saved report, `word` being the text
+  for the page's column), never where to. A task correction marks the corrected takes to be sent again.
+- **A take recorded with mock capture is never uploaded.** Its record says so from the moment it starts
+  (`synthetic_capture`), by the capture side's own report; a take whose record does not say is treated as a
+  real take.
+- **A recording is only read.** What was uploaded is kept in `.egocap/uploads/` under the recording output,
+  outside every session.
 
 ## Not yet verified on hardware
 

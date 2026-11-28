@@ -21,8 +21,12 @@
  *
  * Takes waiting to be recovered or discarded lead the dialog, with the two commands. They come from the recording
  * snapshot, not from the report, so one of an earlier day is listed too.
+ *
+ * Upload has a card of its own (`UploadDayCard`), and each take's row says whether it was uploaded, never where
+ * to. Saving the report is what tells upload that the day is ending; opening the dialog changes nothing. The
+ * report itself is never uploaded.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import {
   CorrectionRefused,
   correctSession,
@@ -49,6 +53,8 @@ import { SettingsHttpError } from "./settingsApi";
 import { Card, errorMessage, useAction, useEscapeToClose, useModalFocus, type Loaded } from "./settingsParts";
 import { saveStationNotes, type StationUptime, type UptimeBlocker } from "./stationsApi";
 import { formatActivity, formatTotal } from "./stationTime";
+import { REAL_UPLOAD_BACKEND, type UploadBackend } from "./uploadApi";
+import { UploadDayCard } from "./UploadDayCard";
 import { counted, takeNumber, type OutcomeShape } from "./takeOutcomeText";
 
 /** The calls the dialog makes; the page uses the real ones and tests pass fakes. */
@@ -138,10 +144,15 @@ export interface WrapUpDialogProps {
   backend?: WrapUpBackend;
   /** The takes waiting to be recovered or discarded, with the two commands; null or left out, none are listed. */
   pending?: PendingTakeControls | null;
+  /** The calls the Upload card makes; the real routes unless a test passes fakes. */
+  uploadBackend?: UploadBackend;
+  /** Asked for when the operator leaves for the Upload tab, after any question about unsaved input; left out, the
+   * Upload card has no such button. */
+  onOpenUpload?: () => void;
 }
 
 /** Show the takes that wait, the day's takes, the station's time and notes, and the correction and report actions. */
-export function WrapUpDialog({ open, onClose, controlToken, backend = REAL_WRAP_UP_BACKEND, pending = null }: WrapUpDialogProps) {
+export function WrapUpDialog({ open, onClose, controlToken, backend = REAL_WRAP_UP_BACKEND, pending = null, uploadBackend = REAL_UPLOAD_BACKEND, onOpenUpload }: WrapUpDialogProps) {
   const dialogRef = useModalFocus(open);
   // Whether the question before a discard is open over this dialog; Escape is then that question's to answer.
   const [questionOpen, setQuestionOpen] = useState(false);
@@ -160,6 +171,8 @@ export function WrapUpDialog({ open, onClose, controlToken, backend = REAL_WRAP_
   // notes save that asked for the read succeeded, and the notes draft is only reachable through the report.
   const [readFailure, setReadFailure] = useState<string | null>(null);
   const reload = useCallback(() => setGeneration((n) => n + 1), []);
+  // Counts saves of the report: each one is when upload is told that the day is ending.
+  const [reportSaves, countReportSave] = useReducer((n: number) => n + 1, 0);
   const { load } = backend;
   // The sessions whose correction form holds typed input. Only consulted when a close is asked for, so a ref.
   const typedCorrections = useRef(new Set<string>());
@@ -176,11 +189,24 @@ export function WrapUpDialog({ open, onClose, controlToken, backend = REAL_WRAP_
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
   const closeButton = useRef<HTMLButtonElement>(null);
   const keepButton = useRef<HTMLButtonElement>(null);
-  /** Close, or ask first while notes are unsaved or a correction is typed. */
-  const requestClose = useCallback(() => {
-    if (notesDraft !== null || typedCorrections.current.size > 0) setConfirmingDiscard(true);
+  // Where the operator asked to go when the dialog closes: back to the page, or on to the Upload tab.
+  const leavingFor = useRef<"page" | "upload">("page");
+  /** Leave the dialog for where the operator asked to go. */
+  const leave = useCallback(() => {
+    if (leavingFor.current === "upload" && onOpenUpload !== undefined) onOpenUpload();
     else onClose();
-  }, [notesDraft, onClose]);
+  }, [onClose, onOpenUpload]);
+  /** Leave, or ask first while notes are unsaved or a correction is typed. */
+  const requestLeave = useCallback(
+    (to: "page" | "upload") => {
+      leavingFor.current = to;
+      if (notesDraft !== null || typedCorrections.current.size > 0) setConfirmingDiscard(true);
+      else leave();
+    },
+    [notesDraft, leave],
+  );
+  /** Close, with that question first. */
+  const requestClose = useCallback(() => requestLeave("page"), [requestLeave]);
   // Escape asks to close like the button does; over the question it answers "keep editing", never "discard".
   useEscapeToClose(open && !questionOpen, confirmingDiscard ? () => setConfirmingDiscard(false) : requestClose);
   useEffect(() => {
@@ -258,7 +284,7 @@ export function WrapUpDialog({ open, onClose, controlToken, backend = REAL_WRAP_
                   className="settings-danger"
                   onClick={() => {
                     setConfirmingDiscard(false);
-                    onClose();
+                    leave();
                   }}
                 >
                   Discard
@@ -280,6 +306,8 @@ export function WrapUpDialog({ open, onClose, controlToken, backend = REAL_WRAP_
               <>
                 {/* From the recording snapshot, so it does not wait for the report and outlasts a failed read of it. */}
                 <PendingTakesCard pending={pending} onResolved={reload} onQuestionChange={setQuestionOpen} />
+                {/* Its own reads, so it neither waits for the report nor goes with a failed read of it. */}
+                <UploadDayCard controlToken={controlToken} backend={uploadBackend} saved={reportSaves} onOpenUpload={onOpenUpload === undefined ? undefined : () => requestLeave("upload")} />
                 {state.kind === "loading" && <p className="settings-note">Loading…</p>}
                 {state.kind === "error" && <p className="settings-note tone-warning">The report is unavailable: {state.message}</p>}
                 {reply !== null && (
@@ -317,7 +345,7 @@ export function WrapUpDialog({ open, onClose, controlToken, backend = REAL_WRAP_
                       onReload={reloadForStation}
                     />
                     <Sessions sessions={reply.report.sessions} controlToken={controlToken} correct={backend.correct} correctStudio={backend.correctStudio} onCorrected={reload} onTyped={noteCorrectionTyped} />
-                    <SaveReport controlToken={controlToken} save={backend.save} />
+                    <SaveReport controlToken={controlToken} save={backend.save} onSaved={countReportSave} />
                   </>
                 )}
               </>
@@ -364,6 +392,13 @@ function OutcomeCell({ episode }: { episode: ReportEpisode }) {
   // The media of a camera rejection is gone; the data of an integrity failure is still on disk.
   const kind = known === "rejected" && episode.media_removed !== null ? (episode.media_removed ? ", media removed" : ", data kept") : "";
   return <OutcomeMark shape={view.shape}>{`${view.label}${kind}`}</OutcomeMark>;
+}
+
+/** Whether one take was uploaded, in the backend's own words for the column ("Uploaded 14:08", "Waiting",
+ * "Never", "Mock capture: never uploaded"). A backend that sends no words has its state shown as it came. */
+function uploadWord(episode: ReportEpisode): string {
+  if (episode.upload === null) return "—";
+  return episode.upload.word ?? episode.upload.state;
 }
 
 /** What was wrong with one take, in the backend's sentences: every reason written out, since one take can fail
@@ -514,7 +549,7 @@ function Sessions({
   onTyped: (sessionId: string, typed: boolean) => void;
 }) {
   return (
-    <Card title="Sessions" lead="Each recording session of the day and its takes. A take's task and a session's studio can be corrected here; the video and tracking stay as recorded, and the files stay where they are.">
+    <Card title="Sessions" lead="Each recording session of the day and its takes, and whether each take was uploaded, never where to. A take's task and a session's studio can be corrected here; the video and tracking stay as recorded, and the files stay where they are.">
       {sessions.length === 0 ? (
         <p className="settings-note">Nothing was recorded today.</p>
       ) : (
@@ -569,6 +604,8 @@ function SessionDetails({
   );
   const noteTaskTyped = useCallback((typed: boolean) => noteTyped("task", typed), [noteTyped]);
   const noteStudioTyped = useCallback((typed: boolean) => noteTyped("studio", typed), [noteTyped]);
+  // Listed only when the backend says it for this session: one that does not upload has no such column.
+  const uploads = session.episodes.some((episode) => episode.upload !== null);
   return (
     <details className="wrap-up-session" open={open}>
       <summary>
@@ -599,6 +636,7 @@ function SessionDetails({
                 {labelled && <th scope="col">Studio</th>}
                 <th scope="col">Operator</th>
                 <th scope="col">What was wrong</th>
+                {uploads && <th scope="col">Upload</th>}
               </tr>
             </thead>
             <tbody>
@@ -616,6 +654,7 @@ function SessionDetails({
                   <td>
                     <Findings episode={episode} />
                   </td>
+                  {uploads && <td>{uploadWord(episode)}</td>}
                 </tr>
               ))}
             </tbody>
@@ -797,8 +836,9 @@ function StudioForm({
   );
 }
 
-/** Save the report as a file on the station and say what was written. */
-function SaveReport({ controlToken, save }: { controlToken: string; save: WrapUpBackend["save"] }) {
+/** Save the report as a file on the station and say what was written. `onSaved` is told of each save that
+ * succeeded, and of none that failed: upload is told that the day is ending only once the report is on disk. */
+function SaveReport({ controlToken, save, onSaved }: { controlToken: string; save: WrapUpBackend["save"]; onSaved: () => void }) {
   const [saved, setSaved] = useState<string | null>(null);
   const [{ busy, failure }, run] = useAction();
   /** Write the report and name the files, so the operator knows where the day's record is. */
@@ -807,6 +847,7 @@ function SaveReport({ controlToken, save }: { controlToken: string; save: WrapUp
       const reply = await save(controlToken);
       const files = [reply.saved?.report, reply.saved?.activity_log].filter((name): name is string => typeof name === "string");
       setSaved(`Saved ${files.join(" and ")} in station_status under the recording output.`);
+      onSaved();
     });
   return (
     <div className="settings-actions">
@@ -815,6 +856,7 @@ function SaveReport({ controlToken, save }: { controlToken: string; save: WrapUp
       </button>
       {failure !== null && <span className="settings-note tone-warning">Not saved: {failure}</span>}
       {saved !== null && failure === null && <span className="settings-note">{saved}</span>}
+      <span className="settings-note">The report is saved on this station. The report itself is never uploaded.</span>
     </div>
   );
 }

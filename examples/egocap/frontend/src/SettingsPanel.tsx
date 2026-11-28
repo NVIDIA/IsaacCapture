@@ -8,11 +8,13 @@
  * Tabs, in the order an operator sets up a station: Station (the stations, the one in use, and each station's
  * cameras; the camera setup itself while there are no stations), Devices (the live checklist of what the station
  * in use needs, whether calibration files are required, and the calibration tools), Tasks (the catalogs the task
- * picker offers, imports, and the preselected task), Display (this browser's choices, the hand view and the side
- * panel among them, and the keyboard shortcuts), Advanced (what the deployment is running with, read-only). Station, Tasks and the calibration
- * requirement are saved by the backend for every browser and need the run's control token to change, as
- * recording commands do; the rest of Devices only reports; Display is this browser's only; Advanced values are
- * set where the backend is launched.
+ * picker offers, imports, and the preselected task), Upload (whether finished recordings leave the station for
+ * its remote storage, and its set-up), Display (this browser's choices, the hand view and the side panel among
+ * them, and the keyboard shortcuts), Advanced (what the deployment is running with, read-only). Station, Tasks
+ * and the calibration requirement are saved by the backend for every browser and need the run's control token
+ * to change, as recording commands do; the rest of Devices only reports; Upload is the station's and is
+ * described in `UploadTab`; Display is this browser's only; Advanced values are set where the backend is
+ * launched.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CameraSetupCard } from "./CameraSetupCard";
@@ -20,6 +22,8 @@ import { DevicesTab } from "./DevicesTab";
 import { OutcomeIcon } from "./outcomeMarks";
 import { Card, LoadState, TokenHint, errorMessage, useAction, useEscapeToClose, useModalFocus, type Loaded } from "./settingsParts";
 import { StationsCard } from "./StationsCard";
+import type { UploadBackend } from "./uploadApi";
+import { UploadTab } from "./UploadTab";
 import { fetchSetup, type SetupStatus } from "./setupApi";
 import { addStation, deleteStation, fetchStations, selectStation, updateStation, type StationChange, type StationListing } from "./stationsApi";
 import {
@@ -87,12 +91,13 @@ export const REAL_SETTINGS_BACKEND: SettingsBackend = {
   loadSetup: fetchSetup,
 };
 
-export type SettingsTab = "station" | "devices" | "tasks" | "display" | "advanced";
+export type SettingsTab = "station" | "devices" | "tasks" | "upload" | "display" | "advanced";
 
 const TABS: ReadonlyArray<{ id: SettingsTab; label: string }> = [
   { id: "station", label: "Station" },
   { id: "devices", label: "Devices" },
   { id: "tasks", label: "Tasks" },
+  { id: "upload", label: "Upload" },
   { id: "display", label: "Display" },
   { id: "advanced", label: "Advanced" },
 ];
@@ -126,7 +131,11 @@ export interface SettingsPanelProps {
    * Open button on the Devices tab takes focus once listed, so focus returns to the control the tool was opened
    * from. Null for any other opening. */
   initialFocusTool?: string | null;
+  /** The operator's name as the page has it, which the Upload tab sends with a save; null or absent for none. */
+  operatorName?: string | null;
   backend?: SettingsBackend;
+  /** The calls the Upload tab makes; the real routes unless a test passes fakes. */
+  uploadBackend?: UploadBackend;
 }
 
 /** Loads `load` each time the dialog opens, so a backend restart shows its new values; abandons a load the
@@ -668,7 +677,9 @@ export function SettingsPanel({
   onOpenTool,
   initialTab = "station",
   initialFocusTool = null,
+  operatorName = null,
   backend = REAL_SETTINGS_BACKEND,
+  uploadBackend,
 }: SettingsPanelProps) {
   const dialogRef = useModalFocus(open);
   const [tab, setTab] = useState<SettingsTab>(initialTab);
@@ -686,7 +697,10 @@ export function SettingsPanel({
   // Whether the newest of those reads failed, leaving the camera setup on screen older than the registry.
   const [setupUnread, setSetupUnread] = useState(false);
 
-  useEscapeToClose(open, onClose);
+  // Whether the Upload tab has its form or its question open: Escape then answers that, and does not close the dialog.
+  const [questionOpen, setQuestionOpen] = useState(false);
+
+  useEscapeToClose(open && !questionOpen, onClose);
 
   if (!open) return null;
 
@@ -761,6 +775,7 @@ export function SettingsPanel({
             {tab === "station" && <StationTab stationSetup={stationSetup} setup={setup} controlToken={controlToken} backend={backend} cameraSources={cameraSources} setupUnread={setupUnread} onReload={reloadStationSetup} onStations={setStations} onSetup={updateStationSetup} />}
             {tab === "devices" && <DevicesTab setup={setup} controlToken={controlToken} loadSetup={backend.loadSetup} stationSetup={stationSetup} saveRequireCalibration={saveRequireCalibration} onOpenTool={onOpenTool} focusTool={focusTool} />}
             {tab === "tasks" && <TasksTab stationSetup={stationSetup} controlToken={controlToken} backend={backend} onSetup={updateStationSetup} />}
+            {tab === "upload" && <UploadTab controlToken={controlToken} operatorName={operatorName} onQuestionChange={setQuestionOpen} backend={uploadBackend} />}
             {tab === "display" && <DisplayTab sidebarWidth={sidebarWidth} sidebarDefault={sidebarDefault} onResetSidebar={onResetSidebar} sidebarOpen={sidebarOpen} onSidebarOpen={onSidebarOpen} handViewShown={handViewShown} onHandViewShown={onHandViewShown} />}
             {tab === "advanced" && (controlToken === null ? <p className="settings-note">Enter the control token in the recording panel to view deployment settings.</p> : <AdvancedTab deployment={deployment} />)}
           </div>

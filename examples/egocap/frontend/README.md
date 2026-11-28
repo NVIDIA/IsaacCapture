@@ -146,7 +146,13 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
   open. A calibration tool takes Settings' place, and closing it returns to Settings on the Devices tab. Each dialog
   holds keyboard focus and returns it to the control that opened it; the discard question can open over End of
   day, and then only the question holds focus and answers Escape (`useModalFocus` in `settingsParts.tsx`).
-- **Settings (dialog).** Tabs: Station, Devices, Tasks, Display, Advanced (`SettingsPanel.tsx`).
+- **Header.** Beside the capture mode and the feed's health stands upload's one line (`UploadHeaderLine` in
+  `App.tsx`): a shape and a few words, both as the backend sent them in `line` of `GET /api/upload`, and a
+  button that opens Settings on its Upload tab. It is read with the control token, every five seconds, every
+  second while a connection test or an upload runs, and at once when a dialog opens or closes
+  (`useUploadStatus.ts`); nothing is drawn before the first answer. Like the page's other reads it carries on
+  while the browser tab is hidden.
+- **Settings (dialog).** Tabs: Station, Devices, Tasks, Upload, Display, Advanced (`SettingsPanel.tsx`).
   - *Station* is the Stations card (`StationsCard.tsx`): each station with a radio that puts it in use, the camera
     filling each role, the tracking devices it requires, and why it cannot record yet. *Edit* opens the row's inline
     editor for its name, camera type, the camera per role and *Required tracking devices* (a box per device the
@@ -178,6 +184,62 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
     calibration files are an advisory item and takes are allowed; on, they fail and hold recording. A change is
     followed by an immediate read of the checklist. The calibration tools are listed beneath it, each opening its
     own dialog (see "Calibration tools" below).
+  - *Upload* (`UploadTab.tsx`) shows whether finished recordings leave the station for its remote storage; the
+    operator's guide is [`../UPLOAD.md`](../UPLOAD.md). The tab reads `GET /api/upload` once a second while it is
+    shown and draws everything from that one answer: the state line (a mark, the backend's `headline`, `detail` and
+    `steps`, and a button for each of its `actions`), the last connection test with every check, the "Upload
+    automatically" switch, the batches, the set-up rows and where each kind of take goes. Every sentence is the
+    backend's, shown as sent; the page adds the buttons' labels (`uploadParts.tsx`), the marks (`uploadMarks.tsx`,
+    one outline for each state, so none is told by colour alone), the form's labels, the Forget key question and
+    one notice of its own. A command's answer is shown at once and a read sent before it is dropped. A control that
+    cannot be used now is held, not disabled: it keeps its place and can be focused, with the reason it points
+    at beside it. When a command changes the state line and the pressed button goes with the old state, focus
+    moves to the state line.
+    - *The form* (`UploadEntryForm.tsx`) is where a storage setting and the key are typed: for a first set-up,
+      for a change (every box empty, only the filled ones sent, to be merged), or for the key alone. Nothing
+      typed is put in React state: the boxes are uncontrolled, read when the operator saves and emptied as soon
+      as their part is sent. So no typed value is written into an attribute of the document, web storage, the
+      address or a log line, and leaving the form by any way leaves none (`uploadNothingKept.test.tsx` proves
+      it). Save and test sends the settings, then the key, then starts the test, and stops at the first refusal
+      with the backend's sentence. A refused setting keeps the settings as typed and empties the key's boxes; a
+      refused key is emptied from the page and pasted again; a 403 empties everything and closes the form.
+      Escape cancels the form without closing Settings. A refusal's `field` is looked up in the form's own
+      table of boxes and is never part of a selector.
+    - *An imported settings file is never shown.* "Import settings file" reads the file as text in the browser
+      and keeps its values in a ref of the open form until the save or Cancel. No box is filled: each box the
+      file sets stays empty and says "Set by the settings file.", and a typed value replaces the file's for
+      that box. A file with anything named like a key, at any depth, is refused before anything of it is kept
+      or sent (`readSettingsFile` in `uploadApi.ts`), and a file larger than the backend takes is not read. The
+      certificate authority file is held the same way, and is not read when it is too large.
+    - *No browser is invited to remember the key.* The form is a `div` with `role="form"`, not a `<form>`, with
+      no submit button; Enter in a box is handled by the page. No box has a `name`. The key's boxes are text
+      boxes drawn as dots (`-webkit-text-security`, by the class `upload-key-box` and on the box itself), with
+      copy, cut and drag prevented; where a browser cannot draw the dots (`canMaskText`) they are password
+      boxes marked `one-time-code`. [`../UPLOAD.md`](../UPLOAD.md#the-keys-boxes) says why.
+    - *Only at the station computer.* The form is offered when the backend's answer says `at_station` and the
+      page was opened under `localhost`, `127.0.0.1` or `[::1]` (`typedHere` in `uploadParts.tsx`); the second
+      half is the page's own check, for a forwarder the backend cannot see. Anywhere else the controls that
+      open the form, and switching "Upload automatically" on, are held with a notice as the reason: the
+      backend's `remote` or `address` notice, or the page's own when only the page can tell. The switch also
+      shows the backend's own sentence for why it cannot be switched on here (`auto.held`). The form is drawn
+      only while the rule holds: a status that says otherwise, a status that is gone (the control token
+      changed) or a 403 closes it and empties it, and the tab says so (`uploadEntryGuard.test.tsx`). It is not
+      opened while a take is being recorded or while the newest read of the status failed; an open form stays
+      through both, and sends nothing until the status is read again.
+    - *What the page words itself.* Button labels, the form's labels and hints, and fixed sentences for what
+      only the page knows. Nothing the backend decides: not where the key is kept, which addresses it takes or
+      what an unset number comes to. An answer that is not the backend's is never quoted: `uploadFailure` in
+      `uploadApi.ts` gives the backend's sentence, the HTTP status or one of the page's fixed sentences for
+      whatever a call rejected with, and every upload request is sent with `cache: "no-store"` and
+      `redirect: "error"`. A batch row's own line "Never uploaded: 2 discarded, 1 pending." counts only the
+      reasons the page words (pending, rejected, discarded, calibration, no data found); takes recorded with
+      mock capture, takes held over a file that cannot be sent as it is, and any reason a newer backend
+      counts are said by the backend's sentence for the row, and a reason's name is never shown as sent.
+    - *Forget key* asks first in a dialog of the page (`ForgetKeyDialog.tsx`), opened over Settings, with "Keep
+      the key" focused; Escape and a click beside it keep the key. The question says that the station is asked
+      and promises no removal; the tab then shows the station's answer.
+    - *When drawing the tab fails*, `UploadBoundary` (`uploadParts.tsx`) shows one fixed sentence in its place
+      and the rest of Settings stays; the form's boxes leave the page with the tab.
   - *Display* holds this browser's own choices: *Show the hand view* (see [Hand view](#hand-view)), then *Show the
     side panel* and the side panel's width, then the keyboard shortcuts. Nothing on it needs the control token.
   - *Advanced* shows what the deployment runs with, read-only. Its *Capture checks* card names the thresholds takes are
@@ -328,10 +390,19 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
     ended. The calls and their types are in `takeApi.ts`.
 - **End of day (dialog).** Opened from the rail's last step (`WrapUpDialog.tsx`); it always shows today for the station
   in use and needs the control token. Top to bottom: the takes waiting to be recovered or discarded, when there are any;
-  the day's takes by outcome; the station's active and down time, the stretches that blocked it, and a notes field;
-  each session with its takes (outcome, duration, task, studio once any take has one, operator, what was wrong), a
-  form that corrects the task of one take or a range, and a form that corrects the studio the whole session is
-  labelled with; *Save report*, which writes the report on the station and names the files.
+  upload's card; the day's takes by outcome; the station's active and down time, the stretches that blocked it, and a notes field;
+  each session with its takes (outcome, duration, task, studio once any take has one, operator, what was wrong,
+  and whether it was uploaded, in the backend's own words for the column), a form that corrects the task of one
+  take or a range, and a form that corrects the studio the whole session is labelled with; *Save report*, which
+  writes the report on the station and names the files. The report itself is never uploaded.
+  - *Upload* (`UploadDayCard.tsx`). Opening the dialog changes nothing. Each successful *Save report* sends
+    `POST /api/upload/end-of-day`, after the report is on disk; a save that failed sends nothing. With "Upload
+    automatically" on, the backend then ends the open batch so that it is uploaded. Before the save the card
+    shows the status's `end_of_day` sentence (what saving will do, or nothing when it will do nothing), and
+    afterwards the answer's `ended_sentence`. While a take is being recorded the backend refuses, and the card
+    shows its sentence with *Try again*, which sends the command alone. The card then shows the state line and the batches
+    as the Upload tab does, offers Pause uploading, Carry on and Upload now, and *Open Upload* leaves for the
+    Upload tab (after the question about unsaved notes, when there are any). It opens no form and starts no test.
   - *Takes waiting for a decision* (`PendingTakesCard.tsx`) lists every take of the recording snapshot's
     `pending_takes`, not of the report: the open session's and those of earlier sessions, of any day. Which takes wait
     is the backend's to say. A row is marked *Pending*; *Rejected, data kept* for a take of the open session that a

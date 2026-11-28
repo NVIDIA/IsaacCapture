@@ -60,6 +60,19 @@ export function tallyRows(tally: Tally): TallyRow[] {
   return [...known, ...others];
 }
 
+/** Whether a take was uploaded. Whether, and never where to: the report can be saved and passed on. */
+export interface TakeUpload {
+  /** `uploaded`, `waiting` (it will be, or will be again after a correction), `never` (a pending, rejected,
+   * discarded or calibration take) or `mock` (recorded with mock capture, so never uploaded), or a word this page
+   * does not know. */
+  state: string;
+  /** When it was uploaded, as the backend stored it; null for a take that was not. */
+  at: string | null;
+  /** The column's text, as the backend worded it: "Uploaded 11:53", "Waiting", "Never", "Mock capture: never
+   * uploaded". Null from a backend that sends none; the page then shows the state as it came. */
+  word: string | null;
+}
+
 /** One take as the report lists it. Every sentence in it was composed by the backend. */
 export interface ReportEpisode {
   /** The take's index in its session. */
@@ -92,6 +105,8 @@ export interface ReportEpisode {
   /** Where the take's data is, relative to the recording output: `<session or group>/episode_<n>`, or
    * `_quarantine/<session>/episode_<n>` for a quarantined take. */
   location: string;
+  /** Whether the take was uploaded; null from a backend that does not upload. */
+  upload: TakeUpload | null;
 }
 
 /** One recording session's takes of the day. */
@@ -214,6 +229,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** Whether a take was uploaded, as sent; null when the backend does not say. */
+function parseUpload(value: unknown): TakeUpload | null {
+  if (!isRecord(value) || typeof value.state !== "string") return null;
+  return { state: value.state, at: typeof value.at === "string" ? value.at : null, word: typeof value.word === "string" ? value.word : null };
+}
+
 /** One take with the fields a backend of another version can leave out filled in, so the dialog reads them
  * without guarding. A take whose disposition is not a word is refused: it could not be shown as anything. */
 function parseEpisode(value: unknown): ReportEpisode {
@@ -226,6 +247,7 @@ function parseEpisode(value: unknown): ReportEpisode {
     reasons: sentences(value.reasons),
     warnings: sentences(value.warnings),
     media_removed: typeof value.media_removed === "boolean" ? value.media_removed : null,
+    upload: parseUpload(value.upload),
   };
 }
 
