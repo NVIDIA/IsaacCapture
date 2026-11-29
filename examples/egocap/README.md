@@ -399,20 +399,54 @@ The sender settings come from the checked-in profile `configs/default-camera-set
 built from the same effective values. [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md) says which component owns which
 setting and lists every key.
 
+**All the station's cameras.** A profile may hold from one to three mono streams, one for each station camera:
+the head camera and the two wrist cameras. The launcher then deploys and starts one sender for all of them, writes
+one receiver config that lists each stream with its own size and CUDA IPC name, and starts one bridge with a
+`--stream` for each, every stream under a LiveKit track of its own. Which stream is which camera is said at every
+start, with `--stream-role STREAM=ROLE` for each stream; the launcher takes no role from a stream's name or its
+place in the profile, and refuses to start while a stream of several has none:
+
+```bash
+uv run python tools/start_system.py --orin user@orin --deploy-script PATH --livekit-server PATH --bridge PATH \
+  --sender-config YOUR_COPY_OF_THE_EXAMPLE --station-config YOUR_STATION_FILE \
+  --stream-role head=ego --stream-role left_wrist=wrist_left --stream-role right_wrist=wrist_right
+```
+
+The station file is part of the command: the default one requests CaptureServer cameras, which the launcher
+refuses to start without. `recording/egocap/stations/ego_stations.bridged.example.yaml` is a template for a
+station whose cameras all arrive through the bridge.
+
+`configs/three-camera-settings.example.yaml` shows such a profile, with a placeholder for every value that belongs
+to one station; the launcher refuses it until each is filled in. The streams run at one frame rate, share the one
+link between the Orin and the PC, and `--fps` and `--bitrate-mbps` set every stream alike. See
+[`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md#a-profile-for-three-cameras) for what the streams share, what the
+station file and the station's roles on the page must then name, and the bitrate.
+
 **Rectification.** When the station's rectification plan (`rectification/plan.json` in the calibration directory,
-saved by the page's Rectification tool) switches on the camera role of the bridged stream, the launcher plans that
-correction from the role's installed lens calibration before anything is started, writes a remap table into its
-run directory and starts the bridge with `--gpu-step <stream>:rectify=<table>`. The video is then published, shown
+saved by the page's Rectification tool) switches on the camera role of a bridged stream, the launcher plans that
+correction from the role's own installed lens calibration before anything is started, writes a remap table into its
+run directory and starts the bridge with `--gpu-step <stream>:rectify=<table>`. Each bridged stream is planned by
+itself, from its own role's calibration and saved choice, and has a table of its own. The video is then published, shown
 and recorded corrected, at the plan's output size, and every session recorded in the run says so: its
 `rectification.json` records the correction, its intrinsics file for that camera describes the corrected picture,
 and the lens it was corrected from is kept beside it. Where the plan states an oversample, the table makes a
 picture that many times the size and the bridge's downscale shrinks it to the output. A plan that cannot be built
-stops the start with the reason; there is no fallback to uncorrected video. `--no-rectify` publishes the video as received whatever the plan says, which calibrating a
-camera's lens needs. `--stream-role STREAM=ROLE` names the camera role a bridged stream fills (the profile's stream
-is `ego` by default). The launcher tells the backend what it applied through a file named in
+stops the start with the reason, for whichever camera it is; there is no fallback to uncorrected video, and no run in which one camera of several is left uncorrected without a word. `--no-rectify` publishes the video as received whatever the plan says, which calibrating a
+camera's lens needs. `--stream-role STREAM=ROLE` names the camera role a bridged stream fills (a profile's only
+stream is `ego` by default). The launcher tells the backend what it applied to each camera through a file named in
 `EGOCAP_STREAMS_STATE`. See
 [`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md#what-the-launcher-does-at-start) for the steps and the refusals, and
 its [Limits](CALIBRATION_TOOLS.md#limits) for what of this has and has not been run.
+
+Not yet verified on hardware:
+
+- **Three cameras through the launcher have never been run on an Orin.** No Jetson, GMSL camera or CUDA GPU was
+  at hand: the three-stream start was run against stand-ins for the programs it starts, and
+  `configs/three-camera-settings.example.yaml` holds a placeholder for every station value. A first run must check
+  that each stream arrives as the camera its role says, that each corrected picture is corrected with its own
+  camera's calibration, the GPU's memory and load with three decode, remap and encode pipelines, the bitrate the
+  link between the Orin and the PC carries, that time sync settles for all three streams, and what happens when
+  one camera drops. [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md#not-yet-verified-on-hardware) says how to check each.
 
 ### Integration boundary
 
