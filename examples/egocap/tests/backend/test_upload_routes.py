@@ -193,7 +193,8 @@ def test_settings_and_a_key_are_saved_at_the_station_and_never_come_back(station
     for answer in (saved, keyed, client.get("/api/upload")):
         for value in (
             station.store.url,
-            str(station.store.port),
+            # Host and port together: the port alone is a number like any other, and a reply holds numbers.
+            f"127.0.0.1:{station.store.port}",
             "example-bucket",
             *FOLDERS.values(),
             *KEY.values(),

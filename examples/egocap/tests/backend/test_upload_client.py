@@ -437,7 +437,8 @@ def test_the_librarys_own_logging_is_off_and_ours_names_nothing(stand_in: StandI
         _kind(lambda: uc.Storage(_settings(stand_in), _key("nobody")).check_key("incoming/"))
     assert "the storage request put_object failed: busy (SlowDown)" in caplog.text
     for value in (
-        str(stand_in.port),
+        # The storage's address as host and port together: its port alone is a number like any other.
+        f"127.0.0.1:{stand_in.port}",
         STAND_IN_BUCKET,
         "marked-object-name",
         STAND_IN_KEY_ID,
@@ -492,5 +493,6 @@ def test_a_level_set_on_the_librarys_loggers_or_on_the_root_still_reaches_no_han
     # This module's own line arrived, so the handler was listening; nothing of the library's did.
     assert "the storage request put_object failed: busy (SlowDown)" in said
     assert not [line for line in collected.lines if line.startswith(("botocore", "urllib3"))]
-    for value in ("marked-session-token", "dated", str(stand_in.port), STAND_IN_BUCKET, "marked-object-name"):
+    address = f"127.0.0.1:{stand_in.port}"
+    for value in ("marked-session-token", "dated", address, STAND_IN_BUCKET, "marked-object-name"):
         assert value not in said

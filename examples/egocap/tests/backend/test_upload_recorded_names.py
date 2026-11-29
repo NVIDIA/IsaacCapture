@@ -22,7 +22,7 @@ from egocap_web import upload_plan as plan
 from egocap_web import upload_service as service_module
 from egocap_web import upload_text as text
 from egocap_web.upload_ledger import LEDGER_DIR
-from tests.backend.upload_fakes import FOLDERS, Station, add_take, make_session
+from tests.backend.upload_fakes import FOLDERS, Station, add_take, make_session, session_name
 from tests.support.s3_stand_in import StandIn
 
 
@@ -373,7 +373,7 @@ def test_files_beside_the_takes_are_taken_by_their_own_spelling_and_never_with_a
 
 
 def test_a_session_that_is_a_link_to_a_directory_elsewhere_is_not_uploaded(station: Station, tmp_path: Path):
-    real = make_session(tmp_path / "another-disk", "session_20261127-090000_linked")
+    real = make_session(tmp_path / "another-disk", session_name(clock="090000", tail="linked"))
     add_take(real, 0, "kept")
     (station.out / real.name).symlink_to(real, target_is_directory=True)
     own = make_session(station.out)
@@ -387,9 +387,10 @@ def test_a_session_that_is_a_link_to_a_directory_elsewhere_is_not_uploaded(stati
 
 
 def test_a_session_or_a_group_whose_own_name_has_a_control_character_stops_nothing(station: Station):
-    odd = make_session(station.out, "session_20261127-110000_odd\nname")
+    # Named after today, like every session here: a batch of an earlier day leaves the list once uploaded.
+    odd = make_session(station.out, session_name(clock="110000", tail="odd") + "\nname")
     add_take(odd, 0, "kept")
-    routed = make_session(station.out, "session_20261127-120000_routed")
+    routed = make_session(station.out, session_name(clock="120000", tail="routed"))
     add_take(routed, 0, "kept", studio="Studio\x1b[31m A")
     add_take(routed, 1, "kept")
     station.set_up()

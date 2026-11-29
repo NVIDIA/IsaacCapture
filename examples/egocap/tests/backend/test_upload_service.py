@@ -153,7 +153,8 @@ def test_the_ledger_is_private_names_no_destination_and_sits_outside_every_sessi
     (record,) = list(ledger.iterdir())
     assert stat.S_IMODE(os.lstat(record).st_mode) == 0o600 and stat.S_IMODE(os.lstat(ledger).st_mode) == 0o700
     text = record.read_text()
-    for value in (str(station.store.port), BUCKET, *FOLDERS.values(), KEY_ID):
+    # The address as host and port together: the port alone is five digits, and a digest can hold the same.
+    for value in (f"127.0.0.1:{station.store.port}", BUCKET, *FOLDERS.values(), KEY_ID):
         assert value not in text
     entry = json.loads(text)["takes"][f"{session.name}/episode_0"]
     assert entry["state"] == "uploaded" and entry["files"] == 3 and len(entry["sha256"]) == 64
@@ -1244,9 +1245,11 @@ def test_upload_now_pressed_before_a_batch_is_known_to_have_ended_is_not_lost(tm
         add_take(make_session(station.out), 0, "kept")
         station.service.upload_now()
         station.wait_for(lambda: station.sent() != [] and station.state() == "up_to_date")
+        # The press is used up once the worker has looked again and found nothing more to send, which is a
+        # moment after the take is seen at the storage: waited for here, while the worker still runs.
+        station.wait_for(lambda: station.service._requested is False)
     finally:
         station.service.close()
-    assert station.service._requested is False
 
 
 def test_a_press_stays_wanted_only_while_a_batchs_end_is_unknown_and_the_press_is_fresh(station: Station):

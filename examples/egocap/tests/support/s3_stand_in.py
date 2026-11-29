@@ -79,6 +79,9 @@ class StandIn:
         self.page_size = 1000
         #: Called with (method, path) for every request before it is answered, on the request's own thread.
         self.on_request: Callable[[str, str], None] | None = None
+        #: A first part of the path that the storage's address ends with, as a storage behind a gateway has:
+        #: every request must begin with it, and bucket and name are what follows. Empty for none.
+        self.base = ""
         self._guard = threading.Lock()
         self._attempt = 0
         handler = _handler(self)
@@ -91,11 +94,16 @@ class StandIn:
             self._server.socket = context.wrap_socket(self._server.socket, server_side=True)
             scheme = "https"
         self.port = self._server.server_address[1]
-        self.url = f"{scheme}://127.0.0.1:{self.port}"
+        self._scheme = scheme
         self._thread = threading.Thread(
             target=self._server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
         )
         self._thread.start()
+
+    @property
+    def url(self) -> str:
+        """The storage's address: the scheme, this computer, the port, and the base path when one is set."""
+        return f"{self._scheme}://127.0.0.1:{self.port}" + (f"/{self.base}" if self.base else "")
 
     def close(self) -> None:
         self._server.shutdown()
@@ -255,7 +263,13 @@ def _handler(store: StandIn):
                 return self._refuse(fault.status, fault.code)
             try:
                 key = self._key(body)
-                bucket, _, name = unquote(address.path).lstrip("/").partition("/")
+                path = unquote(address.path).lstrip("/")
+                if store.base:
+                    # Reached under its base path only, as a storage behind a gateway is.
+                    under, _, path = path.partition("/")
+                    if under != store.base:
+                        raise _Refusal(404, "NoSuchBucket")
+                bucket, _, name = path.partition("/")
                 if bucket not in store.buckets:
                     raise _Refusal(404, "NoSuchBucket")
                 self._operate(key, bucket, name, dict(parse_qsl(address.query, True)), body)

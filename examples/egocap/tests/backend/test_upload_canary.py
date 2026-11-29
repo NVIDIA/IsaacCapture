@@ -11,6 +11,11 @@ logger, everything printed to the standard output and error, every warning, the 
 started, every file under the recordings and the configuration directory (the ledger and the saved day report
 among them), this process's arguments and its environment.
 
+Every planted value is one that nothing else can produce: a word, "Mark" and random digits. The storage's
+address is planted that way too, as a marker in its path, and looked for besides as its host and port together.
+It is not looked for as a bare port: a port is a number, and a reply that counts bytes can hold the same
+number. When the search fails it says which kind of value it found and where, never the value.
+
 The last tests are of the search itself: a leak planted in a patched module must fail it. Two places it cannot
 look are a file written outside the test's own directories and the command line of a child process; the upload
 modules start no process, which ``test_upload_modules_start_no_process`` holds them to.
@@ -21,6 +26,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -43,8 +49,10 @@ from egocap_web import (
 )
 from egocap_web.session_locks import SessionLocks
 from egocap_web.station_uptime import UptimeLog
+from egocap_web.upload_client import Storage, StorageError
+from egocap_web.upload_keychain import AccessKey, Secret
 from egocap_web.upload_ledger import LEDGER_DIR, Ledger
-from egocap_web.upload_settings import CA_FILE_NAME, SALT_FILE_NAME, SETTINGS_FILE_NAME
+from egocap_web.upload_settings import CA_FILE_NAME, SALT_FILE_NAME, SETTINGS_FILE_NAME, parse_settings
 from egocap_web.upload_state import STATE_FILE_NAME
 from tests.backend.upload_fakes import Station, add_take, make_session, marker, session_name
 from tests.support.s3_stand_in import Key, StandIn
@@ -55,6 +63,12 @@ TOKEN = "t" * 43
 def _whole(answer) -> str:
     """A reply as everything it carries: its body, and every header's name and value."""
     return answer.text + "\n" + "\n".join(f"{name}: {value}" for name, value in answer.headers.items())
+
+
+def _held(kinds: dict[str, str], text: str) -> list[str]:
+    """The kinds of planted value a text holds, by what each is called. A failure names these and never the
+    values: its output is read by whoever runs the tests."""
+    return [kind for kind, value in kinds.items() if value in text]
 
 
 class _Flow:
@@ -74,6 +88,10 @@ class _Flow:
             "aligned_folder": f"{marker('aligned')}/in",
             "flagged_folder": f"{marker('aside')}/in",
         }
+        # The storage is reached under a path that is a marker: its address then holds a text nothing else can
+        # produce, where its port alone is a number that a count of bytes can equal.
+        self.address = marker("address")
+        store.base = self.address
         store.buckets.add(self.bucket)
         store.keys[self.key["access_key_id"]] = Key(self.key["secret_key"], token=self.key["session_token"])
         app = FastAPI()
@@ -93,19 +111,52 @@ class _Flow:
         headers = {"X-Control-Token": TOKEN, "Origin": "http://127.0.0.1:8000"}
         self.client = TestClient(app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 5), headers=headers)
         self.replies: list[str] = []
+        #: Which request each reply answered, in the same order: its method and path, which hold no value.
+        self.asked: list[str] = []
+
+    @property
+    def key_kinds(self) -> dict[str, str]:
+        """The parts of the planted key, each by what it is called."""
+        names = {
+            "access_key_id": "the key ID",
+            "secret_key": "the secret key",
+            "session_token": "the session token",
+        }
+        return {names[part]: value for part, value in self.key.items()}
+
+    @property
+    def destination_kinds(self) -> dict[str, str]:
+        """The planted destination, each value by what it is called. The address twice: the marker in its path,
+        and its host and port together, which is how a client library writes where it connects."""
+        names = {
+            "kept_folder": "kept takes",
+            "aligned_folder": "aligned copies",
+            "flagged_folder": "flagged takes",
+        }
+        folders = {f"the folder for {names[kind]}": folder.split("/")[0] for kind, folder in self.folders.items()}
+        return {
+            "the bucket": self.bucket,
+            **folders,
+            "the storage address (its path)": self.address,
+            "the storage address (its host and port)": f"127.0.0.1:{self.station.store.port}",
+        }
 
     @property
     def secrets(self) -> list[str]:
-        return list(self.key.values())
+        return list(self.key_kinds.values())
 
     @property
     def destination(self) -> list[str]:
-        store = self.station.store
-        return [self.bucket, *(folder.split("/")[0] for folder in self.folders.values()), f":{store.port}"]
+        return list(self.destination_kinds.values())
+
+    def keep(self, answer) -> None:
+        """Keep a reply, with its headers, and which request it answered."""
+        self.replies.append(_whole(answer))
+        self.asked.append(f"{answer.request.method} {answer.request.url.path}, {answer.status_code}")
 
     def send(self, method: str, path: str, body: dict | None = None) -> dict:
         answer = self.client.request(method, path, json=body)
-        self.replies.append(_whole(answer))
+        self.keep(answer)
         return answer.json()
 
     def status_from_afar(self) -> dict:
@@ -113,7 +164,7 @@ class _Flow:
         there too."""
         far = TestClient(self.client.app, base_url="http://192.0.2.10:8000", client=("192.0.2.77", 5))
         answer = far.get("/api/upload", headers={"X-Control-Token": TOKEN})
-        self.replies.append(_whole(answer))
+        self.keep(answer)
         return answer.json()
 
     def status(self) -> dict:
@@ -180,22 +231,30 @@ def search(caplog, capfd, recwarn, monkeypatch):
 
 
 def _search(flow: _Flow, logs: str, printed: str = "", warned: str = "", threads: str = "") -> None:
-    """Fail when a planted value is anywhere it must not be."""
-    everything = flow.secrets + flow.destination
-    for reply in flow.replies:
-        assert not any(value in reply for value in everything), "a reply holds a planted value"
-    assert not any(value in logs for value in everything), "a log line holds a planted value"
-    assert not any(value in printed for value in everything), "something printed holds a planted value"
-    assert not any(value in warned for value in everything), "a warning holds a planted value"
-    assert not any(value in threads for value in everything), "a thread's name holds a planted value"
+    """Fail when a planted value is anywhere it must not be, saying which kind of value and where, and never
+    the value itself."""
+    everything = {**flow.key_kinds, **flow.destination_kinds}
+    for asked, reply in zip(flow.asked, flow.replies, strict=True):
+        found = _held(everything, reply)
+        assert not found, f"a reply holds a planted value: {', '.join(found)}, in the answer to {asked}"
+    for where, text in (
+        ("a log line", logs),
+        ("something printed", printed),
+        ("a warning", warned),
+        ("a thread's name", threads),
+    ):
+        found = _held(everything, text)
+        assert not found, f"{where} holds a planted value: {', '.join(found)}"
     config = flow.station.config
     for path in _files(flow.tmp_path):
         content = path.read_bytes().decode("utf-8", errors="replace")
         # No file anywhere holds any part of the key: it lives in the keychain stand-in, which is memory.
-        assert not any(value in content for value in flow.secrets), f"{path.name} holds a part of the key"
+        found = _held(flow.key_kinds, content)
+        assert not found, f"{path.name} holds a part of the key: {', '.join(found)}"
         # The destination is in the station's settings file and nowhere else.
         if path != config / SETTINGS_FILE_NAME:
-            assert not any(value in content for value in flow.destination), f"{path.name} holds the destination"
+            found = _held(flow.destination_kinds, content)
+            assert not found, f"{path.name} holds the destination: {', '.join(found)}"
     known = {SETTINGS_FILE_NAME, STATE_FILE_NAME, CA_FILE_NAME, SALT_FILE_NAME}
     assert {path.name for path in config.iterdir()} <= known
     for path in config.iterdir():
@@ -205,8 +264,13 @@ def _search(flow: _Flow, logs: str, printed: str = "", warned: str = "", threads
     assert not ledger.is_dir() or all(path.suffix == ".json" for path in ledger.iterdir())
     # This process's arguments and environment, as another user of the computer could read them.
     listed = subprocess.run(["ps", "-o", "args=", "-p", str(os.getpid())], capture_output=True, text=True).stdout
-    assert not any(value in listed + " ".join(sys.argv) for value in everything)
-    assert not any(value in name + content for name, content in os.environ.items() for value in everything)
+    found = _held(everything, listed + " ".join(sys.argv))
+    assert not found, f"this process's arguments hold a planted value: {', '.join(found)}"
+    for name, content in os.environ.items():
+        found = _held(everything, name + content)
+        # The variable's name is said only when it holds no planted value itself.
+        said = name if not _held(everything, name) else "a variable"
+        assert not found, f"the environment holds a planted value: {', '.join(found)}, in {said}"
 
 
 def _sessions(station: Station) -> None:
@@ -313,13 +377,13 @@ def test_malformed_and_refused_requests_echo_nothing(tmp_path, stand_in, search)
     flow.set_up()
     elsewhere = TestClient(flow.client.app, base_url="http://192.0.2.10:8000", client=("192.0.2.77", 5))
     answer = elsewhere.put("/api/upload/key", json=flow.key, headers={"X-Control-Token": TOKEN})
-    flow.replies.append(_whole(answer))
+    flow.keep(answer)
     too_long = dict(flow.key, secret_key=flow.key["secret_key"] * 2000)
-    flow.replies.append(_whole(flow.client.put("/api/upload/key", json=too_long)))
+    flow.keep(flow.client.put("/api/upload/key", json=too_long))
     # Numbers no file should hold, and a host the storage client would refuse.
     for odd in ({"attempts": float("inf")}, {"endpoint": f"https://{flow.bucket}_x.example.com"}):
         raw = json.dumps({"settings": {**flow.folders, "bucket": flow.bucket, **odd}})
-        flow.replies.append(_whole(flow.client.put("/api/upload/settings", content=raw)))
+        flow.keep(flow.client.put("/api/upload/settings", content=raw))
     search(flow)
 
 
@@ -475,6 +539,84 @@ def test_a_leak_planted_in_a_patched_module_fails_the_search(
     flow.day_report()
     with pytest.raises(AssertionError, match=found):
         search(flow)
+
+
+def test_a_number_that_equals_the_storages_port_is_not_taken_for_its_address(tmp_path, stand_in, search):
+    flow = _Flow(tmp_path, stand_in)
+    _sessions(flow.station)
+    flow.set_up()
+    assert flow.test()["state"] == "waiting"
+    port = stand_in.port
+    # A count of bytes, a time in seconds, a size in a header: numbers that can be the very number of the port.
+    flow.replies.append(f'{{"bytes":{port},"bytes_uploaded":{port},"since":{port}123}}\ncontent-length: {port}')
+    flow.asked.append("a reply that counts")
+    search(flow)
+    # The address itself, as a client library or a careless sentence would write it, is found in every form.
+    for leaked in (flow.station.store.url, f"http://127.0.0.1:{port}", f"connecting to 127.0.0.1:{port}"):
+        flow.replies.append(leaked)
+        flow.asked.append("a reply that names the storage")
+        with pytest.raises(AssertionError, match="the storage address"):
+            search(flow)
+        flow.replies.pop()
+        flow.asked.pop()
+
+
+def test_every_planted_value_is_one_that_nothing_else_produces(tmp_path, stand_in):
+    flow = _Flow(tmp_path, stand_in)
+    planted = {**flow.key_kinds, **flow.destination_kinds}
+    host_and_port = planted.pop("the storage address (its host and port)")
+    # A word, "Mark" and twelve random digits: no digest, tag, time or count has that shape.
+    assert len(planted) == 8 and all(
+        re.fullmatch(r"[a-z]+mark[0-9a-f]{12}", value.lower()) for value in planted.values()
+    )
+    assert len(set(planted.values())) == len(planted)
+    # The one value that is not a marker cannot stand in a text unless the text names this storage.
+    assert host_and_port == f"127.0.0.1:{stand_in.port}" and flow.address in stand_in.url
+    assert flow.secrets + flow.destination == [*flow.key_kinds.values(), *flow.destination_kinds.values()]
+
+
+def test_a_failed_search_says_which_kind_of_value_and_where_and_never_the_value(
+    tmp_path, stand_in, search, monkeypatch
+):
+    flow = _Flow(tmp_path, stand_in)
+    _sessions(flow.station)
+    _told_afar(flow, monkeypatch)
+    flow.set_up()
+    flow.test()
+    with pytest.raises(AssertionError) as failed:
+        search(flow)
+    said = str(failed.value)
+    assert said.startswith("a reply holds a planted value: ")
+    assert "the storage address (its path), the storage address (its host and port)" in said
+    assert "in the answer to GET /api/upload, 200" in said
+    assert not any(value in said for value in flow.secrets + flow.destination)
+
+
+def test_the_stand_in_storage_is_reached_under_its_base_path_only(stand_in):
+    stand_in.base = "behind-a-gateway"
+    assert stand_in.url == f"http://127.0.0.1:{stand_in.port}/behind-a-gateway"
+    settings = parse_settings(
+        {
+            "endpoint": stand_in.url,
+            "bucket": "example-bucket",
+            "region": stand_in.region,
+            "kept_folder": "kept",
+            "flagged_folder": "aside",
+            "connect_timeout_s": 2,
+            "read_timeout_s": 2,
+        }
+    )
+    key = AccessKey(Secret("example-key-id"), Secret("example-secret-value"))
+    Storage(settings, key, None).put("kept/a", b"x")
+    assert stand_in.objects[("example-bucket", "kept/a")] == b"x"
+    assert all(
+        path.startswith("/behind-a-gateway/example-bucket") for _method, path, _headers in stand_in.requests
+    )
+    # Without the base in its address, a client reaches no bucket.
+    stand_in.base = "another-base"
+    with pytest.raises(StorageError) as refused:
+        Storage(settings, key, None).put("kept/b", b"x")
+    assert refused.value.kind == "no_bucket" and ("example-bucket", "kept/b") not in stand_in.objects
 
 
 def test_upload_modules_start_no_process():
