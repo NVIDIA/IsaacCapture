@@ -72,7 +72,7 @@ _LENS_MODEL = "brown_conrady"
 
 _RING_SLOTS = 3  # consumers may still hold the previous frames
 
-_INSTALL = "uv pip install -e ./examples/camera_viz --no-sources"
+_INSTALL = 'uv pip install -e "./examples/camera_viz[oakd]" --no-sources'
 
 
 def _camera_viz():

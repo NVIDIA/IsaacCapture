@@ -220,7 +220,7 @@ def test_without_camera_viz_the_config_names_the_install_step(tmp_path, monkeypa
     with pytest.raises(
         ConfigError,
         match=r"camera_viz example, which is not in this environment.*"
-        r"uv pip install -e \./examples/camera_viz --no-sources",
+        r'uv pip install -e "\./examples/camera_viz\[oakd\]" --no-sources',
     ):
         AppConfig.load(_write(tmp_path, ZED_SOURCE))
 

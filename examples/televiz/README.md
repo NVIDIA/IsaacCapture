@@ -39,16 +39,17 @@ Run every command from the repository root.
    ```
 
 2. **The examples.** The camera is opened by the code of
-   [camera_viz](../camera_viz), so install both:
+   [camera_viz](../camera_viz), so install both. The `oakd` extra adds
+   depthai, which an OAK-D needs:
 
    ```bash
-   uv pip install -e ./examples/camera_viz --no-sources
+   uv pip install -e "./examples/camera_viz[oakd]" --no-sources
    uv pip install -e ./examples/televiz --no-sources
    ```
 
 3. **CuPy for CUDA 13.** Only on a machine with the CUDA 13 Toolkit: the
    steps above install CuPy for CUDA 12, so swap it, and again whenever you
-   reinstall the wheel.
+   reinstall the wheel or camera_viz.
 
    ```bash
    uv pip uninstall cupy-cuda12x
@@ -70,8 +71,8 @@ Run every command from the repository root.
 
    It prints the rates of a drawn camera and of the tracker, both about 60 Hz.
 
-6. **Your camera.** A ZED or an OAK-D needs its own package:
-   see [Cameras](#cameras).
+6. **Your camera.** A ZED needs its SDK's Python API and an OAK-D a udev
+   rule: see [Cameras](#cameras).
 
 ## Run
 
@@ -131,14 +132,8 @@ camera has a config in `configs/` to start from.
 | A side-by-side stereo recording | `replay.yaml` | No recording is shipped: name your own, with its calibration file. |
 | None: a drawn room | `synthetic.yaml` | Checks the install, the tracker and the display without hardware. |
 
-**OAK-D.** Install camera_viz with its `oakd` extra, which adds depthai:
-
-```bash
-uv pip install -e "./examples/camera_viz[oakd]" --no-sources
-```
-
-The machine also needs the Luxonis udev rule; the Camera Streaming guide gives
-it under
+**OAK-D.** The machine needs the Luxonis udev rule; the Camera Streaming
+guide gives it under
 [OAK-D USB permissions](https://nvidia.github.io/IsaacCapture/main/references/camera_streaming.html#oak-d-usb-permissions).
 
 **ZED.** Install the ZED SDK on the machine, then its Python API into the
