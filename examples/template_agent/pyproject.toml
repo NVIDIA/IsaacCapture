@@ -21,8 +21,10 @@ dependencies = [
 # `only-include` + `sources`, not `packages`, and no __init__.py above
 # template_agent -- see the packaging rules in examples/README.md. The directory
 # is taken whole, so the wheel carries arm.toml.
-[tool.hatch.build.targets.wheel]
+[tool.hatch.build]
 only-include = ["python/isaaccapture_examples/template_agent"]
+
+[tool.hatch.build.targets.wheel]
 sources = ["python"]
 
 [tool.uv.sources]
