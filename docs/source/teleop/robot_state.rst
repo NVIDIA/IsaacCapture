@@ -1086,6 +1086,16 @@ the example runs beside a Teleop Session Server or a robot app on the same
 machine: it disturbs neither, and its stand-in robot is not refused as a
 second robot.
 
+:code-dir:`examples/template_agent` adds the way back: a template for a whole
+agent loop around one joints series. Its robot app publishes a simulated
+arm's readings; its harness reads them, calls a policy and sends the next
+action over a connection of the template's own, because the library carries no
+action. The robot app applies an action under joint limits, a speed limit and
+a watchdog, and writes down how old the reading was that the action was
+decided on. Camera pictures are optional and do not travel through the
+library. ``python -m isaaccapture_examples.template_agent`` runs it; its
+README is a guide for an agent of your own. It was never run on a real arm.
+
 Not Included
 ------------
 
