@@ -666,6 +666,13 @@ an OpenXR runtime and sends the same data over TCP to
 runtime on the plugin’s behalf. Use it when the gloves are on another
 machine.</p></li>
 </ul>
+<p><code class="docutils literal notranslate"><span class="pre">install_manus.sh</span></code> does not install the bridge. Build and install it from the
+repository root on the runtime machine:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>cmake<span class="w"> </span>-S<span class="w"> </span>.<span class="w"> </span>-B<span class="w"> </span>build
+cmake<span class="w"> </span>--build<span class="w"> </span>build<span class="w"> </span>--target<span class="w"> </span>remote_device_bridge<span class="w"> </span>-j
+cmake<span class="w"> </span>--install<span class="w"> </span>build<span class="w"> </span>--component<span class="w"> </span>remote_device_bridge
+</pre></div>
+</div>
 <p>In remote mode:</p>
 <ul class="simple">
 <li><p>Start the runtime, then the bridge, then the plugin. The plugin connects
