@@ -36,4 +36,5 @@ endif()
 
 if(BUILD_EXAMPLES AND BUILD_PYTHON_BINDINGS)
     add_subdirectory(examples/robot_state)
+    add_subdirectory(examples/template_agent)
 endif()
