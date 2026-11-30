@@ -371,9 +371,10 @@ run from another directory) fails with ``ResolutionImpossible`` / ``No solution 
 .. admonition:: Smaller ``retargeters-lite`` extra
 
    ``retargeters-lite`` installs only SciPy. The full ``retargeters`` extra adds
-   dex-retargeting, PyTorch and Pinocchio, which ``DexHandRetargeter`` and the
-   joint-space retargeters import. When you need neither, for example to keep a
-   Jetson install small, install the lite extra instead:
+   dex-retargeting and PyTorch, which ``DexHandRetargeter`` and ``DexBiManualRetargeter``
+   need, and Pinocchio, which ``JointStateRetargeter`` needs for ``mode="ee_pose"``.
+   When you use none of these, for example to keep a Jetson install small, install the
+   lite extra instead:
 
    .. code-block:: bash
 

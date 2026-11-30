@@ -56,7 +56,7 @@ The layout below reflects the actual ``CMakeLists.txt`` hierarchy (root ``CMakeL
 CMake integration
 -----------------
 
-The project uses a modern CMake target-based approach. Libraries export namespaced alias targets (e.g. ``oxr::oxr_core``, ``deviceio::deviceio_session``, ``isaacteleop_schema``); include directories are propagated. These targets exist only in the build tree: ``cmake --install`` installs no Isaac Capture libraries, headers, or package config files. See the respective ``CMakeLists.txt`` in ``src/core`` and under ``examples/`` for target names and usage.
+The project uses a modern CMake target-based approach. Libraries export namespaced alias targets (e.g. ``oxr::oxr_core``, ``deviceio::deviceio_session``, ``isaacteleop_schema``); include directories are propagated. These targets exist only in the build tree: ``cmake --install`` installs no Isaac Capture headers or CMake package config files. See the respective ``CMakeLists.txt`` in ``src/core`` and under ``examples/`` for target names and usage.
 
 Using the Python wheel
 ----------------------
@@ -140,8 +140,11 @@ After a successful build and install, relative to your build directory:
   - Wheels: ``install/wheels/``
   - Plugins: ``install/plugins/``
   - Examples: ``install/examples/``
-  - ``install/lib/``, ``install/include/``, and ``install/share/`` hold only fetched third-party
-    dependencies, such as the OpenXR loader.
+  - ``install/lib/``, ``install/include/``, and ``install/share/`` hold fetched third-party
+    dependencies, such as the OpenXR loader and MuJoCo (``libisaacteleop_mujoco.so``). When the
+    MANUS or Haptikos plugin is built, ``install/lib/`` also holds its vendor SDK libraries and
+    the MANUS plugin's ``libIsaacTeleopPluginsManus.so``, and ``install/bin/`` holds
+    ``manus_hand_tracker_printer``.
 
 Troubleshooting
 ---------------
