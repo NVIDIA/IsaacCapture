@@ -176,8 +176,10 @@ struct InputEnded
 };
 
 /**
- * @brief A last event: the subscription failed, or the source was lost, restarted or changed its description. A source
- * whose stop looks the same as a crash reports both this way, and ends with InputEnded only after detach().
+ * @brief A last event: the subscription failed, or the source was lost, restarted or changed its description. Exactly
+ * one last event arrives, and detach() after it has no effect. From a source whose stop looks the same as a crash, a
+ * stop requested with detach() ends with InputEnded unless the input fails first, while the source stopping on its own,
+ * cleanly or not, ends with InputFailed.
  */
 struct InputFailed
 {
