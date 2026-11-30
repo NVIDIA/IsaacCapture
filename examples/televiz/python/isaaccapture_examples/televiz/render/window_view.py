@@ -482,7 +482,14 @@ class DesktopWindow:
         # glDrawPixels needs a context of the old fixed-function kind.
         glfw.window_hint(glfw.CONTEXT_VERSION_MAJOR, 2)
         glfw.window_hint(glfw.CONTEXT_VERSION_MINOR, 1)
-        self._window = glfw.create_window(width, height, self._title, None, None)
+        # From EGL first, where a drawn camera's renderer takes its own
+        # context: libglvnd refuses an EGL context while a GLX one of
+        # NVIDIA's driver is current, on any thread.
+        for api in (glfw.EGL_CONTEXT_API, glfw.NATIVE_CONTEXT_API):
+            glfw.window_hint(glfw.CONTEXT_CREATION_API, api)
+            self._window = glfw.create_window(width, height, self._title, None, None)
+            if self._window:
+                break
         if not self._window:
             raise RuntimeError("display.mode window could not create a window")
         glfw.make_context_current(self._window)

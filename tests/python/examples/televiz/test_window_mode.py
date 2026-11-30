@@ -581,10 +581,14 @@ class Glfw:
     KEY_SPACE, KEY_0, KEY_KP_0, KEY_R, KEY_A = 32, 48, 320, 82, 65
 
     CONTEXT_VERSION_MAJOR, CONTEXT_VERSION_MINOR = 1, 2
+    CONTEXT_CREATION_API, NATIVE_CONTEXT_API, EGL_CONTEXT_API = 3, 4, 5
 
-    def __init__(self, can_init=True, can_create=True):
+    def __init__(self, can_init=True, can_create=True, has_egl=True):
         self.can_init = can_init
         self.can_create = can_create
+        self.has_egl = has_egl
+        self.hints = {}
+        self.context_api = None  # of the window that was created
         self.closing = False
         self.terminated = False
         self.destroyed = []
@@ -597,10 +601,14 @@ class Glfw:
         return self.can_init
 
     def window_hint(self, hint, value):
-        pass
+        self.hints[hint] = value
 
     def create_window(self, width, height, title, monitor, share):
-        return "window" if self.can_create else None
+        api = self.hints.get(self.CONTEXT_CREATION_API)
+        if not self.can_create or (api == self.EGL_CONTEXT_API and not self.has_egl):
+            return None
+        self.context_api = api
+        return "window"
 
     def make_context_current(self, window):
         pass
@@ -766,6 +774,18 @@ def test_a_window_that_cannot_be_created_leaves_nothing_open(monkeypatch):
     with pytest.raises(RuntimeError, match="could not create a window"):
         window.open()
     assert glfw.terminated and glfw.destroyed == []
+
+
+@pytest.mark.parametrize("has_egl", [True, False])
+def test_the_window_takes_its_context_from_egl_where_it_can(monkeypatch, has_egl):
+    # A drawn camera's renderer has an EGL context of its own in this process.
+    glfw = Glfw(has_egl=has_egl)
+    monkeypatch.setitem(sys.modules, "glfw", glfw)
+    monkeypatch.setattr(wv, "_load_gl", lambda: SimpleNamespace())
+    window = wv.DesktopWindow(_camera(), Mailbox("images"))
+    window.open()
+    wanted = glfw.EGL_CONTEXT_API if has_egl else glfw.NATIVE_CONTEXT_API
+    assert glfw.context_api == wanted
 
 
 def test_a_missing_opengl_library_closes_the_window_and_says_so(monkeypatch):
