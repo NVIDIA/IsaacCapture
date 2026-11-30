@@ -26,7 +26,7 @@ from isaaccapture_examples.camera_viz.sources import (
     check_stereo_camera,
     describe_stereo_camera,
 )
-from isaaccapture_examples.camera_viz.sources import oakd_stereo as oakd
+from isaaccapture_examples.camera_viz.sources import oakd
 
 PAIR = {"name": "oak", "type": "oakd", "stereo": True, "width": 64, "height": 40}
 WITH_PICTURE = {

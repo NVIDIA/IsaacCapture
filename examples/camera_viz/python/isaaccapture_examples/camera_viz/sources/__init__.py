@@ -17,8 +17,7 @@ from ..pipeline import FrameSource
 
 from ._helpers import PairedFrameSource, set_notify_sink, set_verbose
 from .argus import ArgusSource
-from .oakd import OakdSource
-from .oakd_stereo import OakdStereoSource
+from .oakd import OakdSource, OakdStereoSource
 from .rtp_h264 import RtpH264Source
 from .synthetic import SyntheticSource, SyntheticStereoSource
 from .v4l2 import V4l2Source
