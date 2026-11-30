@@ -524,7 +524,12 @@ are imported from their original source and are licensed under the
 explicit third-party exceptions. Review and stage any automatic edits before
 committing. Checked-in third-party files record upstream’s terms; see <em>What stops
 the Release build</em> in <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/scripts/sbom/README.md" rel="noopener noreferrer" target="_blank">scripts/sbom/README.md</a>.</p>
-<p>You can also run <code class="docutils literal notranslate"><span class="pre">reuse</span> <span class="pre">spdx</span> <span class="pre">-o</span> <span class="pre">project.spdx</span></code> to generate an SPDX report for the project.</p>
+<p>To generate an SPDX report for the project, run this from the repository root. It uses the
+<code class="docutils literal notranslate"><span class="pre">reuse</span></code> version pinned in <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/scripts/sbom/pyproject.toml" rel="noopener noreferrer" target="_blank">scripts/sbom/pyproject.toml</a>, so you do not install
+<code class="docutils literal notranslate"><span class="pre">reuse</span></code> yourself:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>uv<span class="w"> </span>run<span class="w"> </span>--project<span class="w"> </span>scripts/sbom<span class="w"> </span>reuse<span class="w"> </span>spdx<span class="w"> </span>-o<span class="w"> </span>project.spdx
+</pre></div>
+</div>
 </section>
 </section>
 
