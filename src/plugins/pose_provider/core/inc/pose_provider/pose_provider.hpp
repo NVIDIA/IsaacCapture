@@ -21,7 +21,7 @@ inline constexpr std::chrono::milliseconds kMaxProviderTimeout{ 3'600'000 };
 struct ProviderConfig
 {
     //! From construction until the camera input is ready and the run is started; initialize() is not interrupted, but
-    //! a setup or initialize() that completes after it fails the run.
+    //! a camera source description or initialize() that completes after it fails the run.
     std::chrono::milliseconds startup_timeout{ 30'000 };
     //! From entering Draining until the engine has drained.
     std::chrono::milliseconds drain_timeout{ 5'000 };
@@ -43,7 +43,8 @@ enum class ProviderComponent
     Provider, //!< abort(), no start within the startup timeout, or an internal error.
     Setup, //!< The source description does not resolve to a setup, or the engine rejected the setup.
     Engine, //!< An engine call threw, a fatal error, an out-of-contract estimate, or no drain within the drain timeout.
-    CameraInput, //!< No source description within the startup timeout, or the input failed or ended before a finish.
+    CameraInput, //!< No source description within the startup timeout or one that completes after it, or the input
+                 //!< failed or ended before a finish.
 };
 
 struct ProviderStatus

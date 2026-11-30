@@ -493,6 +493,18 @@ TEST_CASE("Startup failures end the run with the failing component", "[unit][pos
         reason = "not started within the startup timeout";
         calls = Calls{ "validate_configuration", "initialize", "stop" };
     }
+    SECTION("the camera source description arrives after the startup timeout")
+    {
+        provider.emplace(timed_startup, fake_engine(script), std::make_unique<FakeCameraInput>(camera));
+        provider->update();
+        CHECK(provider->status().state == ProviderState::Preparing);
+        std::this_thread::sleep_for(2 * kStartupTimeout);
+        camera->push(fake_stereo_description());
+        provider->update();
+        component = ProviderComponent::CameraInput;
+        reason = "the camera source description arrived after the startup timeout";
+        calls = Calls{ "stop" };
+    }
     SECTION("start requested after the startup timeout")
     {
         provider.emplace(timed_startup, fake_engine(script), ready_input(camera));
@@ -503,6 +515,19 @@ TEST_CASE("Startup failures end the run with the failing component", "[unit][pos
         provider->update();
         component = ProviderComponent::Provider;
         reason = "not started within the startup timeout";
+        calls = Calls{ "validate_configuration", "initialize", "stop" };
+    }
+    SECTION("the camera input fails while Ready, after the startup timeout")
+    {
+        provider.emplace(timed_startup, fake_engine(script), ready_input(camera));
+        provider->update();
+        CHECK(provider->status().state == ProviderState::Ready);
+        std::this_thread::sleep_for(2 * kStartupTimeout);
+        camera->push(InputFailed{ "transport lost" });
+        provider->update();
+        // The camera events are taken before the deadline is checked.
+        component = ProviderComponent::CameraInput;
+        reason = "the camera input failed: transport lost";
         calls = Calls{ "validate_configuration", "initialize", "stop" };
     }
 
