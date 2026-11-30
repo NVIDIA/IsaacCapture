@@ -719,6 +719,78 @@ TEST_CASE("a description is checked without sums that can wrap", "[unit][camera]
     // A frame rate that is not known is described as 0.
     REQUIRE(with([](GroupDescription& group) { group.streams[0].frame_rate = 0.0; }).empty());
 
+    // What a camera says of its lens, of where a sensor is and of its inertial sensor.
+    const Intrinsics lens{ 500.0, 500.0, 320.0, 240.0, DistortionModel::NONE, {} };
+    REQUIRE(with([&](GroupDescription& group) { group.streams[0].intrinsics = lens; }).empty());
+    REQUIRE_THAT(with(
+                     [&](GroupDescription& group)
+                     {
+                         group.streams[0].intrinsics = lens;
+                         group.streams[0].intrinsics->fx = 0.0;
+                     }),
+                 Catch::Matchers::ContainsSubstring("focal lengths"));
+    // A lens has as many distortion coefficients as its model: none for an ideal pinhole or
+    // a model this build does not know, four for the fisheye model, and for OpenCV's the
+    // lengths OpenCV takes.
+    const auto with_distortion = [&](DistortionModel model, std::size_t count)
+    {
+        return with(
+            [&](GroupDescription& group)
+            {
+                group.streams[0].intrinsics = lens;
+                group.streams[0].intrinsics->distortion_model = model;
+                group.streams[0].intrinsics->distortion.assign(count, 0.01);
+            });
+    };
+    for (const std::size_t count : { 4, 5, 8, 12, 14 })
+    {
+        REQUIRE(with_distortion(DistortionModel::OPENCV, count).empty());
+    }
+    REQUIRE(with_distortion(DistortionModel::FISHEYE, 4).empty());
+    REQUIRE(with_distortion(DistortionModel::UNKNOWN, 0).empty());
+    for (const auto& [model, count] : std::vector<std::pair<DistortionModel, std::size_t>>{
+             { DistortionModel::NONE, 1 },
+             { DistortionModel::UNKNOWN, 4 },
+             { DistortionModel::FISHEYE, 5 },
+             { DistortionModel::FISHEYE, 14 },
+             { DistortionModel::OPENCV, 0 },
+             { DistortionModel::OPENCV, 6 },
+             { DistortionModel::OPENCV, MAX_DISTORTION_COEFFICIENTS + 1 },
+         })
+    {
+        REQUIRE_THAT(with_distortion(model, count), Catch::Matchers::ContainsSubstring("as its lens model has"));
+    }
+    REQUIRE_THAT(
+        with(
+            [&](GroupDescription& group)
+            {
+                group.streams[0].intrinsics = lens;
+                group.streams[0].intrinsics->distortion_model = DistortionModel::FISHEYE;
+                group.streams[0].intrinsics->distortion = { 0.1, 0.2, std::numeric_limits<double>::quiet_NaN(), 0.4 };
+            }),
+        Catch::Matchers::ContainsSubstring("all numbers"));
+    REQUIRE_THAT(with(
+                     [](GroupDescription& group) {
+                         group.streams[0].pose = Pose{ {}, { 0.0, 0.0, 0.0, 2.0 } };
+                     }),
+                 Catch::Matchers::ContainsSubstring("quaternion of length one"));
+    REQUIRE(with([](GroupDescription& group) { group.imu = ImuDescription{ 400.0, 800, Pose{} }; }).empty());
+    REQUIRE_THAT(with(
+                     [](GroupDescription& group) {
+                         group.imu = ImuDescription{ 0.0, 800, {} };
+                     }),
+                 Catch::Matchers::ContainsSubstring("rate above zero"));
+    REQUIRE_THAT(with(
+                     [](GroupDescription& group) {
+                         group.imu = ImuDescription{ 400.0, 1, {} };
+                     }),
+                 Catch::Matchers::ContainsSubstring("ring of between"));
+    REQUIRE_THAT(with(
+                     [](GroupDescription& group) {
+                         group.imu = ImuDescription{ 400.0, MAX_IMU_SAMPLES + 1, {} };
+                     }),
+                 Catch::Matchers::ContainsSubstring("ring of between"));
+
     // A stream in CUDA memory says on which device.
     REQUIRE_THAT(with([](GroupDescription& group) { group.streams[0].memory = MemoryKind::CUDA; }),
                  Catch::Matchers::ContainsSubstring("does not say on which device"));
