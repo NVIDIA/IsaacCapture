@@ -800,7 +800,8 @@ names one:
      - Close the reader. ``RobotState`` is also a context manager.
 
 Every reading also has ``series``, ``age_s``, ``receive_age_s``, ``fresh``,
-``clock_two_way``, ``sequence`` and ``sample_time_ns`` (see `Ages`_).
+``clock_two_way``, ``sequence``, ``sample_time_ns``, ``publish_time_ns`` and
+``receive_time_ns`` (see `Ages`_).
 
 - **A read can return None.** ``joints()``, ``gripper()``, ``status()`` and
   ``record()`` return ``None`` when the series has no reading yet, when its
@@ -960,6 +961,10 @@ session; in a local session both are one machine.
   from its arrival and goes stale like any other.
 - ``sample_time_ns`` is the time of the reading on the robot machine's clock.
   Do not compare it with a time taken on another machine; use ``age_s``.
+- ``publish_time_ns`` is the time of the publish call on the robot machine's
+  clock, and ``receive_time_ns`` is the time the reading arrived at the server,
+  or in a local session the time of the publish call, as
+  ``time.monotonic_ns()`` of the machine the reader runs on.
 - ``sequence`` counts the readings of the series since the robot app entered
   its session: every publish call that returned ``True`` in a local session,
   every reading that reached the server in a remote one, where a slow network
@@ -1080,6 +1085,16 @@ keeps its reader socket in a temporary folder (``--robot-state-socket``), so
 the example runs beside a Teleop Session Server or a robot app on the same
 machine: it disturbs neither, and its stand-in robot is not refused as a
 second robot.
+
+:code-dir:`examples/template_agent` adds the way back: a template for a whole
+agent loop around one joints series. Its robot app publishes a simulated
+arm's readings; its harness reads them, calls a policy and sends the next
+action over a connection of the template's own, because the library carries no
+action. The robot app applies an action under joint limits, a speed limit and
+a watchdog, and writes down how old the reading was that the action was
+decided on. Camera pictures are optional and do not travel through the
+library. ``python -m isaaccapture_examples.template_agent`` runs it; its
+README is a guide for an agent of your own. It was never run on a real arm.
 
 Not Included
 ------------
