@@ -75,8 +75,13 @@ from isaaccapture_examples.agentic_remote.human.retarget import (  # noqa: E402
 from isaaccapture_examples.agentic_remote.human.types import (  # noqa: E402
     FeedStep,
     GraphStep,
+    MAX_AHEAD_TURN_RAD,
+    WRIST_KEEP,
+    WRIST_RULES,
+    WRIST_SECOND,
     HumanSettings,
     IkSettings,
+    ReachSettings,
     RetargetSettings,
     TeleopSettings,
 )
@@ -183,13 +188,15 @@ class Thor:
 
     It grants a takeover from nobody and a hand-back at rest, asks for a
     released grip after each grant, and follows an engaged joint target by at
-    most max_step on a joint per pass (None: at once). speed is the human
-    joint speed limit its WELCOME names. A drive is one stretch of engaged
+    most max_step on a joint per pass (None: at once), every joint by the
+    same share of its way, as the robot app's speed clamp cuts a step. speed
+    is the human joint speed limit its WELCOME names. A drive is one stretch of engaged
     targets; its first start_passes passes send nothing, as while the robot
     app reads the arm. With a step_limit a target farther than that from the
     measured pose at a drive's first step, and from the last joint target
     sent after it, is refused: the arm holds and a released grip is asked
-    for. A joint in blocked does not follow.
+    for. A joint in blocked does not follow, and takes no part in the share
+    of the others.
     """
 
     def __init__(
@@ -323,9 +330,15 @@ class Thor:
             return
         self.steps.append(off)
         limit = math.inf if self.max_step is None else self.max_step
+        # The robot app's speed clamp: the joints that follow go the same
+        # share of their way, the farthest of them limit at most.
+        ways = [goal - at for at, goal in zip(last, message.q)]
+        follow = [joint for joint in range(len(ways)) if joint not in self.blocked]
+        far = max((abs(ways[joint]) for joint in follow), default=0.0)
+        share = 1.0 if far <= limit else limit / far
         self.target_q = [
-            at if joint in self.blocked else at + min(limit, max(-limit, goal - at))
-            for joint, (at, goal) in enumerate(zip(last, message.q))
+            at + share * way if joint in follow else at
+            for joint, (at, way) in enumerate(zip(last, ways))
         ]
         self.q = list(self.target_q)
         self.sent += 1
@@ -351,7 +364,11 @@ class Rig:
         ik = self.settings.ik
         self.graph = HumanGraph(self.settings.retarget)
         self.solver = Solver.from_apai(
-            ik.apai_arm, max_iter=ik.max_iter, tol=ik.tol, max_jump_rad=ik.max_jump_rad
+            ik.apai_arm,
+            max_iter=ik.max_iter,
+            tol=ik.tol,
+            max_jump_rad=ik.max_jump_rad,
+            reach=ik.reach,
         )
         self.thor = thor
         # The ROBOT_STATEs on their way to the logic; it sees the oldest.
@@ -609,6 +626,15 @@ def rig_settings(**retarget: float) -> HumanSettings:
     settings = load_human_settings(CONFIGS / "human_rebot.yaml")
     changed = dataclasses.replace(settings.retarget, **retarget)
     return dataclasses.replace(settings, retarget=changed)
+
+
+def rig_reach(**reach: Any) -> HumanSettings:
+    """configs/human_rebot.yaml; reach replaces keys of its ik.reach block."""
+    settings = rig_settings()
+    rules = dataclasses.replace(settings.ik.reach, **reach)
+    return dataclasses.replace(
+        settings, ik=dataclasses.replace(settings.ik, reach=rules)
+    )
 
 
 def tip_way(direction: Sequence[float]) -> np.ndarray:
@@ -1296,7 +1322,11 @@ class Timed:
         ik = settings.ik
         graph = HumanGraph(settings.retarget)
         solver = Solver.from_apai(
-            ik.apai_arm, max_iter=ik.max_iter, tol=ik.tol, max_jump_rad=ik.max_jump_rad
+            ik.apai_arm,
+            max_iter=ik.max_iter,
+            tol=ik.tol,
+            max_jump_rad=ik.max_jump_rad,
+            reach=ik.reach,
         )
         seen = [thor.states[0][1]]
         feed = ScriptFeed(graph, rows, state=lambda: seen[0])
@@ -1618,10 +1648,15 @@ def legs(*moves: tuple[Sequence[float], float]) -> list[dict]:
     return rows
 
 
-def on_the_rig_table(rows: list[dict], seconds: float, start: Sequence[float]) -> Drive:
+def on_the_rig_table(
+    rows: list[dict],
+    seconds: float,
+    start: Sequence[float],
+    settings: HumanSettings | None = None,
+) -> Drive:
     """Run a script from start under a Thor that names the rig's box and table."""
     thor = RigThor(start, owner="human", start_passes=START_READ)
-    rig = Rig(rows, thor, rig_settings(), state_passes=4)
+    rig = Rig(rows, thor, settings or rig_settings(), state_passes=4)
     rig.welcome = dataclasses.replace(
         rig.welcome,
         human_tip_box=RIG_BOX,
@@ -1678,12 +1713,16 @@ def test_on_the_rig_a_squeeze_with_the_tip_at_the_table_starts_as_any_other():
     assert not any("raise" in m.note for m in of(rig.sent, HumanSetpoint))
 
 
-def test_on_the_rig_a_hand_beyond_the_joint_box_is_followed_along_it():
+WRISTS = pytest.mark.parametrize("wrist", list(WRIST_RULES))
+
+
+@WRISTS
+def test_on_the_rig_a_hand_beyond_the_joint_box_is_followed_along_it(wrist):
     # From STRETCHED the hand goes 40 cm forward in 0.8 s and then 15 cm to
     # the left in 0.3 s. The front wall of the tip box is 16 cm away; the
     # second joint comes to its bound for a person before the tip is there.
     rows = legs(((0.40, 0.0, 0.0), 0.8), ((0.40, 0.15, 0.0), 0.3))
-    drive = on_the_rig_table(rows, 0.4 + 1.1 + 4.0, STRETCHED)
+    drive = on_the_rig_table(rows, 0.4 + 1.1 + 4.0, STRETCHED, rig_reach(wrist=wrist))
     rig, thor = drive.rig, drive.thor
     # Nothing ended the engagement, and the Thor refused nothing.
     assert drive.ended == {} and drive.counts["engagements"] == 1
@@ -1715,7 +1754,8 @@ def test_on_the_rig_a_hand_beyond_the_joint_box_is_followed_along_it():
     )
 
 
-def test_on_the_rig_a_hand_out_of_reach_and_back_is_followed_with_no_new_squeeze():
+@WRISTS
+def test_on_the_rig_a_hand_out_of_reach_and_back_is_followed_with_no_new_squeeze(wrist):
     # Under a Thor that names no box: the reach of the arm model itself. The
     # hand goes 45 cm forward in 0.9 s, 20 cm to the left in 0.4 s, stays for
     # a second and comes back to 10 cm forward in 0.9 s.
@@ -1726,7 +1766,7 @@ def test_on_the_rig_a_hand_out_of_reach_and_back_is_followed_with_no_new_squeeze
         ((0.10, 0.20, 0.0), 0.9),
     )
     thor = RigThor(STRETCHED, owner="human", start_passes=START_READ)
-    rig = Rig(rows, thor, rig_settings(), state_passes=4)
+    rig = Rig(rows, thor, rig_reach(wrist=wrist), state_passes=4)
     rig.run(0.4 + 2.3)
     out = engaged(rig.sent)[-1]
     reached = rig.tip(thor.q) - rig.tip(rig.solver.inside(STRETCHED))
@@ -1746,6 +1786,471 @@ def test_on_the_rig_a_hand_out_of_reach_and_back_is_followed_with_no_new_squeeze
     assert drive.off_the_hand() == pytest.approx((0.0, 0.0), abs=2e-3)
     assert engaged(rig.sent)[-1].note == "" and rig.logic.stand == ""
     print(f"\nout of reach: the tip came {100 * reached[0]:.1f} cm forward")
+
+
+# Out of reach on the rig's files, the tip's position first. The Thor names
+# what the rig's robot file gives a person: the tip box, the joint box and
+# the table clearance over the table plane. "As far as the arm can" is
+# measured against the nearest point the arm model reaches by position
+# alone, which knows nothing of the wrist.
+
+RIG_PERSON = yaml.safe_load(RIG_ROBOT_FILE.read_text(encoding="utf-8"))["limits"][
+    "human"
+]
+# The gap to that nearest point that counts as having come as far, m.
+AS_FAR_M = 0.02
+# Where the hand goes beyond the reach and where it then goes sideways, as
+# the way of the tip in the robot's base axes: x forward, y left, z up.
+BEYOND = {
+    "forward": ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0)),
+    "up": ((0.0, 0.0, 1.0), (0.0, 1.0, 0.0)),
+    "left": ((0.0, 1.0, 0.0), (0.0, 0.0, 1.0)),
+    "forward and left": ((0.7071, 0.7071, 0.0), (0.0, 0.0, 1.0)),
+    "forward and up": ((0.7071, 0.0, 0.7071), (0.0, 1.0, 0.0)),
+    "right and up": ((0.0, -0.7071, 0.7071), (1.0, 0.0, 0.0)),
+}
+
+
+def named_by_the_rig(rig: Rig) -> None:
+    """Let the rig's WELCOME name a person's limits of the rig's robot file."""
+    table_plane = RIG_FLOOR
+    rig.welcome = dataclasses.replace(
+        rig.welcome,
+        human_tip_box=[RIG_PERSON["workspace_min"], RIG_PERSON["workspace_max"]],
+        human_tip_floor=table_plane + RIG_PERSON["table_clearance_m"],
+        human_joint_box=[RIG_PERSON["joint_min"], RIG_PERSON["joint_max"]],
+    )
+
+
+def by_position_alone(rig: Rig, point: Sequence[float], seed: Sequence[float]) -> float:
+    """How near the tip comes to point by its position alone, from seed, m.
+
+    Damped least squares on the three position rows only, the joints where
+    the joint target of a person may be, the best of 400 steps.
+    """
+    margin = logic_module.JOINT_BOX_MARGIN_RAD
+    low = np.array(rig.solver.inside(np.array(RIG_PERSON["joint_min"]) + margin))
+    high = np.array(rig.solver.inside(np.array(RIG_PERSON["joint_max"]) - margin))
+    q = np.clip(np.array(seed, dtype=float), low, high)
+    target = np.array(point, dtype=float)
+    best = float(np.linalg.norm(rig.tip(q) - target))
+    for _ in range(400):
+        at = rig.tip(q)
+        gap = target - at
+        jacobian = np.zeros((3, len(q)))
+        for joint in range(len(q)):
+            probe = q.copy()
+            probe[joint] += 1e-5
+            jacobian[:, joint] = (rig.tip(probe) - at) / 1e-5
+        # A joint on a bound that the step pushes outward takes no part.
+        pull = jacobian.T @ gap
+        free = ~(((q <= low + 1e-9) & (pull < 0)) | ((q >= high - 1e-9) & (pull > 0)))
+        part = jacobian[:, free]
+        step = np.zeros(len(q))
+        step[free] = part.T @ np.linalg.solve(part @ part.T + 1e-4 * np.eye(3), gap)
+        scale = min(1.0, 0.05 / max(1e-12, float(np.abs(step).max())))
+        q = np.clip(q + scale * step, low, high)
+        best = min(best, float(np.linalg.norm(rig.tip(q) - target)))
+    return best
+
+
+class Beyond:
+    """A hand that goes beyond the reach, sideways out there, and back.
+
+    out and side are ways of the tip in the base axes; the hand goes metres
+    along out at 40 cm a second, holds for 2 s, goes 15 cm along side in
+    0.5 s, holds for 2.5 s and comes back to where it was squeezed.
+    """
+
+    HOLD_S, ASIDE_S, HOLD_ASIDE_S, BACK_S, REST_S = 2.0, 0.5, 2.5, 1.5, 3.0
+
+    def __init__(
+        self,
+        start: Sequence[float],
+        out: Sequence[float],
+        side: Sequence[float],
+        metres: float,
+        settings: HumanSettings,
+    ) -> None:
+        self.out_s = metres / 0.4
+        far = metres * np.array(out)
+        aside = far + 0.15 * np.array(side)
+        rows = legs(
+            (far, self.out_s),
+            (far, self.HOLD_S),
+            (aside, self.ASIDE_S),
+            (aside, self.HOLD_ASIDE_S),
+            ((0.0, 0.0, 0.0), self.BACK_S),
+        )
+        self.start = start
+        self.thor = RigThor(start, owner="human", start_passes=START_READ)
+        self.rig = rig = Rig(rows, self.thor, settings, state_passes=4)
+        named_by_the_rig(rig)
+        self.home = rig.solver.fk(rig.solver.inside(start))
+        low, high, _ = logic_module._named_box(rig.welcome)
+        self.room = (low, high)
+        # Where the tip is asked to be: the hand's point, held inside the room.
+        self.asked = [
+            np.clip(self.home[:3, 3] + way, low, high) for way in (far, aside)
+        ]
+        # Out there: the joint target, how far its tip is from the point asked
+        # for, how near that point is by position alone, how far the wrist
+        # is from the hand's orientation, and the notes of the last second.
+        rig.run(0.4 + self.out_s + self.HOLD_S)
+        self.out = self.stood(0)
+        rig.run(self.ASIDE_S + self.HOLD_ASIDE_S)
+        self.aside = self.stood(1)
+        rig.run(self.BACK_S + self.REST_S)
+        self.drive = Drive(rig, self.thor, start)
+
+    def stood(self, leg: int) -> SimpleNamespace:
+        rig = self.rig
+        q = np.array(self.thor.q)
+        hand = rig.logic.last.commanded_target
+        return SimpleNamespace(
+            q=q,
+            short=float(np.linalg.norm(rig.tip(q) - self.asked[leg])),
+            reached=by_position_alone(rig, self.asked[leg], q),
+            gave=turn_between(rig.solver.fk(q), hand),
+            notes=[m.note for m in engaged(rig.sent)[-round(1.0 / PASS_S) :]],
+            stand=rig.logic.stand,
+        )
+
+    def limits_held(self) -> None:
+        """Every limit of a pass held on every pass of the engagement."""
+        rig, drive, settings = self.rig, self.drive, self.rig.settings
+        # The joint speed share, the hand speed limit of the tip, the
+        # hold-back and the lead; nothing ended the engagement and the Thor
+        # refused nothing.
+        drive.healthy()
+        # The hand speed limit of the tip's turn.
+        poses = [rig.solver.fk(q) for q in drive.targets]
+        turns = [turn_between(a, b) for a, b in zip(poses, poses[1:])]
+        assert max(turns) <= 1.02 * settings.retarget.max_angular_velocity * PASS_S
+        # The joint box of a person, as far inside as the joint target stops.
+        margin = logic_module.JOINT_BOX_MARGIN_RAD
+        assert np.all(
+            drive.targets >= np.array(RIG_PERSON["joint_min"]) + margin - 1e-9
+        )
+        assert np.all(
+            drive.targets <= np.array(RIG_PERSON["joint_max"]) - margin + 1e-9
+        )
+        # The tip box, 1 cm inside its walls, and the stop over the table,
+        # within what a solve and a cut step leave of a pose.
+        tips = np.array([pose[:3, 3] for pose in poses])
+        slack = 5 * settings.ik.tol
+        assert np.all(tips >= self.room[0] - slack)
+        assert np.all(tips <= self.room[1] + slack)
+        # The wrist never gave way further than the rule allows.
+        hands = [step.ee_target for step in rig.steps if step.engaged]
+        gave = [turn_between(pose, hand) for pose, hand in zip(poses, hands[1:])]
+        assert max(gave) <= settings.ik.reach.max_wrist_give_rad + 1e-6
+
+    def back(self) -> tuple[float, float]:
+        """How far the arm stands from the hand's pose at the end: m and rad."""
+        return self.drive.off_the_hand()
+
+
+@pytest.mark.parametrize("metres", [0.30, 0.45])
+@pytest.mark.parametrize("way", list(BEYOND))
+@pytest.mark.parametrize("pose", list(POSES))
+def test_on_the_rig_a_hand_beyond_the_reach_is_followed_as_far_as_the_arm_reaches(
+    pose, way, metres
+):
+    settings = rig_settings()
+    assert settings.ik.reach.wrist == WRIST_SECOND
+    run = Beyond(POSES[pose], *BEYOND[way], metres, settings)
+    rig = run.rig
+    run.limits_held()
+    for stood in (run.out, run.aside):
+        # The tip came as far as the arm reaches by position alone, out
+        # there and after the hand's move sideways, and stands.
+        assert stood.short <= stood.reached + AS_FAR_M
+        if stood.short > 0.01:
+            # Short of the hand's point: the note says what holds the arm.
+            assert stood.stand and all(stood.stand in note for note in stood.notes)
+            assert stood.stand == "out of reach" or stood.stand.startswith(
+                "at a joint limit: joint "
+            )
+    # The tip went along with the hand's move sideways.
+    wanted = run.asked[1] - run.asked[0]
+    went = rig.tip(run.aside.q) - rig.tip(run.out.q)
+    assert float(went @ wanted) > 0.0 and np.linalg.norm(went) > 0.02
+    # Back in reach the arm is at the hand's pose again, with the hand's
+    # orientation, with no new squeeze; the note is gone.
+    metres_off, rad_off = run.back()
+    assert metres_off < 2e-3 and rad_off < 2e-3
+    assert rig.logic.stand == "" and run.drive.counts["engagements"] == 1
+    last = engaged(rig.sent)[-1].note
+    assert "out of reach" not in last and "at a joint limit" not in last
+    print(
+        f"\n{pose}, {way}, {100 * metres:.0f} cm: {1000 * run.out.short:.1f} mm short "
+        f"({1000 * run.out.reached:.1f} by position alone), aside "
+        f"{1000 * run.aside.short:.1f} ({1000 * run.aside.reached:.1f}); the wrist "
+        f"gave way by {run.out.gave:.2f} and {run.aside.gave:.2f} rad"
+    )
+
+
+@pytest.mark.parametrize(
+    "pose, way", [("ready", "up"), ("stretched", "right and up"), ("near", "up")]
+)
+def test_on_the_rig_with_the_wrist_kept_the_arm_stands_short_of_what_it_reaches(
+    pose, way
+):
+    first = Beyond(POSES[pose], *BEYOND[way], 0.45, rig_settings())
+    kept = Beyond(POSES[pose], *BEYOND[way], 0.45, rig_reach(wrist=WRIST_KEEP))
+    kept.limits_held()
+    # The gripper keeps the hand's angle within 0.1 rad, and the tip stops
+    # more than 3 cm short of where the tip's position first takes it.
+    for stood, nearer in ((kept.out, first.out), (kept.aside, first.aside)):
+        assert stood.gave < 0.1 < nearer.gave
+        assert stood.short > nearer.short + 0.03
+        assert stood.stand and all(stood.stand in note for note in stood.notes)
+    metres_off, rad_off = kept.back()
+    assert metres_off < 2e-3 and rad_off < 2e-3 and kept.rig.logic.stand == ""
+
+
+def test_on_the_rig_the_wrist_gives_way_no_further_than_the_file_allows():
+    whole = rig_settings().ik.reach.max_wrist_give_rad
+    free = Beyond(POSES["ready"], *BEYOND["up"], 0.45, rig_settings())
+    assert 0.2 * whole < free.out.gave < whole
+    # A fifth of the rig's bound: the wrist comes to it and the tip goes no
+    # further; the engagement goes on and the arm comes back all the same.
+    cap = 0.2 * whole
+    held = Beyond(
+        POSES["ready"], *BEYOND["up"], 0.45, rig_reach(max_wrist_give_rad=cap)
+    )
+    held.limits_held()
+    assert held.out.gave == pytest.approx(cap, abs=5e-3) and held.out.gave <= cap + 1e-6
+    assert held.out.short > free.out.short + 0.03
+    assert held.out.stand and all(held.out.stand in note for note in held.out.notes)
+    metres_off, rad_off = held.back()
+    assert metres_off < 2e-3 and rad_off < 2e-3
+
+
+# A hand that comes back from out of reach. Out there the arm stands folded
+# or with a joint near its stop, and some poses of the way back solve only
+# by a jump, also for an eighth of a pass's step: the pose, the way of the
+# tip out and sideways in the base axes, and how far out, m. TURNED: the arm
+# turned to the right, half raised.
+TURNED = (0.5, 1.3, 1.0, 0.0, 0.2, 0.0)
+RETURNS = {
+    "toward the base and down from READY": (READY, (-3, 0, -2), (0, 1, 0), 0.36),
+    "back, left and up from TURNED, then up": (TURNED, (-1, 1, 1), (0, 0, 1), 0.45),
+    "back, left and up from NEAR": (NEAR, (-1, 1, 1), (1, 0, 0), 0.30),
+    "back and up from STRETCHED": (STRETCHED, (-1, 0, 1), (0, 1, 0), 0.45),
+    "back, left and up from TURNED": (TURNED, (-1, 1, 1), (0, 1, 0), 0.45),
+}
+
+
+@pytest.mark.parametrize("name", list(RETURNS))
+def test_on_the_rig_a_jump_on_the_way_back_from_out_of_reach_ends_no_engagement(
+    name, monkeypatch
+):
+    start, way, side, metres = RETURNS[name]
+    out = np.array(way, dtype=float) / np.linalg.norm(way)
+    # Whether the solve of each pass stayed a jump through every halving.
+    stayed: list[bool] = []
+    solve = HumanLogic._solve
+
+    def counted(logic: HumanLogic, *pass_: Any) -> Any:
+        solved, pose = solve(logic, *pass_)
+        stayed.append(solved.problem.startswith("IK jump"))
+        return solved, pose
+
+    monkeypatch.setattr(HumanLogic, "_solve", counted)
+    run = Beyond(start, out, side, metres, rig_settings())
+    rig = run.rig
+    # Some passes had such a jump: none ended the engagement, and every
+    # limit of a pass held on every pass, on the way back as on the way out.
+    assert sum(stayed) > 0 and run.drive.counts["jump"] == 0
+    run.limits_held()
+    # The arm is at the hand's pose again, with the hand's orientation, with
+    # no new squeeze; the note is gone.
+    metres_off, rad_off = run.back()
+    assert metres_off < 2e-3 and rad_off < 2e-3
+    assert rig.logic.stand == "" and run.drive.counts["engagements"] == 1
+    assert run.drive.steps[-25:].max() < 1e-9
+    print(f"\n{name}: {sum(stayed)} passes whose solve stayed a jump")
+
+
+# Hands held still out of reach, on the rig's files. The rest rule of
+# ik.reach: while the hand is still and the tip comes no nearer it, every
+# joint is at rest within rest_within_s and none goes further than
+# rest_joint_way_rad. The ways the hand goes out, as ways of the tip in the
+# robot's base axes.
+STILL_POSES = {**POSES, "turned": TURNED}
+STILL_WAYS = [
+    (1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1),
+    (1, 1, 0), (1, -1, 0), (-1, 1, 0), (-1, -1, 0),
+    (1, 0, 1), (1, 0, -1), (-1, 0, 1), (-1, 0, -1),
+    (0, 1, 1), (0, 1, -1), (0, -1, 1), (0, -1, -1),
+    (-3, 0, -2), (3, 28, 10), (5, -10, 25), (1, 1, 1), (-1, 1, 1), (-1, -1, -1),
+]  # fmt: skip
+
+
+class Held:
+    """A hand that goes metres along a way at 40 cm a second and holds still.
+
+    What the joint target did from the hand's stop on: the last pass on
+    which the pose asked for moved.
+    """
+
+    HOLD_S = 2.5
+
+    def __init__(
+        self,
+        start: Sequence[float],
+        way: Sequence[float],
+        metres: float,
+        settings: HumanSettings,
+    ) -> None:
+        out = metres * np.array(way, dtype=float) / np.linalg.norm(way)
+        out_s = metres / 0.4
+        self.thor = thor = RigThor(start, owner="human", start_passes=START_READ)
+        rows = legs((out, out_s), (out, self.HOLD_S))
+        self.rig = rig = Rig(rows, thor, settings, state_passes=4)
+        named_by_the_rig(rig)
+        rig.run(0.4 + out_s + self.HOLD_S)
+        self.drive = drive = Drive(rig, thor, start)
+        reach = settings.ik.reach
+        low, high, _ = logic_module._named_box(rig.welcome)
+        asked = np.clip(drive.home[:3, 3] + out, low, high)
+        targets = drive.targets
+        tips = np.array([rig.tip(q) for q in targets])
+        # How far the tip of each joint target is from the hand's point, and
+        # what each joint target brought it nearer than the one before.
+        self.off = np.linalg.norm(tips - asked, axis=1)
+        gains = self.off[:-1] - self.off[1:]
+        goals = [step.ee_target for step in rig.steps]
+        moved = [
+            index
+            for index in range(1, len(goals))
+            if goals[index] is not None
+            and goals[index - 1] is not None
+            and not np.array_equal(goals[index], goals[index - 1])
+        ]
+        # The joint target of the pass on which the hand last moved.
+        stop = moved[-1] - (len(goals) - len(targets))
+        least = reach.still_tip_m_s * PASS_S - 1e-7
+        nearer = [at + 1 for at in range(stop, len(gains)) if gains[at] >= least]
+        # The joint target of the last pass that brought the tip nearer.
+        self.moment = moment = nearer[-1] if nearer else stop
+        steps = np.abs(np.diff(targets, axis=0))
+        # How far each joint went from that moment on, and how long after
+        # it the last joint moved, s.
+        self.ways = steps[moment:].sum(axis=0)
+        last = np.nonzero(steps.max(axis=1) > 0.0)[0]
+        self.rest_s = max(0, int(last[-1]) + 1 - moment) * PASS_S if len(last) else 0.0
+        # How far each joint went, in all, on the passes under the still hand
+        # that brought the tip no nearer.
+        idle = [at for at in range(stop, len(gains)) if gains[at] < least]
+        self.idle_ways = steps[idle].sum(axis=0)
+        # How much nearer the hand's point the tip came from that moment on.
+        self.nearer_m = float(self.off[moment] - self.off[-1])
+
+
+@pytest.mark.parametrize("pose", list(STILL_POSES))
+def test_on_the_rig_the_joints_come_to_rest_under_a_hand_held_still_out_of_reach(
+    pose,
+):
+    settings = rig_settings()
+    reach = settings.ik.reach
+    within, most = reach.rest_within_s, reach.rest_joint_way_rad
+    after = []
+    for way in STILL_WAYS:
+        for metres in (0.30, 0.45):
+            held = Held(STILL_POSES[pose], way, metres, settings)
+            drive, thor = held.drive, held.thor
+            where = f"{pose}, {way}, {metres} m"
+            # One engagement that nothing ended, no joint faster than its
+            # share of the Thor's clamp.
+            assert drive.ended == {} and drive.counts["engagements"] == 1, where
+            assert thor.refused == [] and drive.counts["needs_release"] == 0, where
+            assert drive.steps.max() <= JOINT_SPEED_SHARE * thor.clamp + 1e-9, where
+            # From the last pass that brought the tip nearer the hand: every
+            # joint is at rest within the rest time, and none went further
+            # than the bound.
+            assert held.rest_s <= within + 1e-9, where
+            assert held.ways.max() <= most + 1e-9, where
+            # Nor did all the passes under the still hand that brought the
+            # tip no nearer, taken together.
+            assert held.idle_ways.max() <= most + 1e-9, where
+            # The tip came no nearer the hand meanwhile than a tip that
+            # stands does in the rest time, and went no further from it.
+            assert abs(held.nearer_m) <= reach.still_tip_m_s * within + 1e-4, where
+            after.append((held.ways.max(), held.rest_s))
+    ways, rests = (np.array(column) for column in zip(*after))
+    print(
+        f"\n{pose}: {len(after)} hands; in {int(np.sum(ways > 1e-9))} a joint moved "
+        f"after the tip stood, by {ways.max():.4f} rad at most (the bound is "
+        f"{most:g}), the last of them {rests.max():.2f} s after it (the rest "
+        f"time is {within:g} s)"
+    )
+
+
+def test_on_the_rig_the_keys_of_the_file_rule_what_moves_under_a_still_hand():
+    # From TURNED the hand goes 45 cm back, left and up: the tip comes to the
+    # hand's point with the gripper turned off the hand's angle.
+    hand = (TURNED, (-1, 1, 1), 0.45)
+    rig = rig_settings().ik.reach
+    whole_arm = SimpleNamespace(wrist_joints=6)
+    no_rest = SimpleNamespace(rest_within_s=60.0, rest_joint_way_rad=100.0)
+    # With every joint named as a wrist joint and no rest rule to speak of,
+    # the base joint swings by more than 1 rad for the gripper's angle after
+    # the tip has come to stand, for more than a second.
+    free = Held(*hand, rig_reach(**vars(whole_arm), **vars(no_rest)))
+    assert free.ways[0] > 1.0 and free.rest_s > 1.0
+    assert free.off[-1] < 1e-3 and abs(free.nearer_m) < 1e-3
+    # The rest rule of the rig's file alone bounds that swing.
+    bounded = Held(*hand, rig_reach(**vars(whole_arm)))
+    assert bounded.ways.max() <= rig.rest_joint_way_rad + 1e-9
+    assert bounded.rest_s <= rig.rest_within_s + 1e-9
+    # The wrist joints of the rig's file alone leave the base, the shoulder
+    # and the elbow where they are once the tip stands.
+    large = len(TURNED) - rig.wrist_joints
+    wrist = Held(*hand, rig_reach(**vars(no_rest)))
+    assert wrist.ways[:large].max() < 1e-3 and wrist.off[-1] < 1e-3
+    # Other bounds in the file are the bounds the arm keeps.
+    for within, most in ((0.1, 0.002), (0.5, 0.2)):
+        other = Held(*hand, rig_reach(rest_within_s=within, rest_joint_way_rad=most))
+        assert other.rest_s <= within + 1e-9 and other.ways.max() <= most + 1e-9
+
+
+@pytest.mark.parametrize(
+    "way, metres", [((0, 1, -1), 0.30), ((-1, 1, 1), 0.45)], ids=["left", "back"]
+)
+def test_on_the_rig_a_grippers_angle_left_off_the_hand_is_taken_up_when_the_hand_moves(
+    way, metres
+):
+    # From NEAR the hand goes out of reach, holds for 3 s, comes back in
+    # 1.5 s and holds still for 4 s; then it goes 2 cm to the left in a
+    # second and comes back in another.
+    out = metres * np.array(way, dtype=float) / np.linalg.norm(way)
+    out_s = metres / 0.4
+    home, aside = (0.0, 0.0, 0.0), (0.0, 0.02, 0.0)
+    rows = legs(
+        (out, out_s), (out, 3.0), (home, 1.5), (home, 4.0), (aside, 1.0), (home, 1.0)
+    )
+    thor = RigThor(NEAR, owner="human", start_passes=START_READ)
+    rig = Rig(rows, thor, rig_settings(), state_passes=4)
+    named_by_the_rig(rig)
+    rig.run(0.4 + out_s + 3.0 + 1.5 + 4.0)
+    still = Drive(rig, thor, NEAR)
+    # The tip came back to the still hand and stood before the gripper had
+    # its angle: the joints are at rest, the gripper more than 0.2 rad off.
+    metres_off, rad_off = still.off_the_hand()
+    assert metres_off < 2e-3 and rad_off > 0.2
+    assert still.steps[-100:].max() < 1e-9 and still.ended == {}
+    # The hand moves: the arm goes on, and is at the hand's pose again with
+    # the hand's angle, with no new squeeze.
+    rig.run(1.0 + 1.0 + 2.0)
+    moved = Drive(rig, thor, NEAR)
+    assert moved.off_the_hand() == pytest.approx((0.0, 0.0), abs=2e-3)
+    assert moved.ended == {} and moved.counts["engagements"] == 1
+    assert thor.refused == [] and rig.logic.stand == ""
+    assert moved.steps.max() <= JOINT_SPEED_SHARE * thor.clamp + 1e-9
+    print(f"\n{way}, {metres} m: the gripper stood {rad_off:.2f} rad off the hand")
 
 
 # The files
@@ -1800,20 +2305,50 @@ def test_the_shipped_human_files_load():
         ("teleop", TeleopSettings),
         ("retarget", RetargetSettings),
         ("ik", IkSettings),
+        ("ik.reach", ReachSettings),
     ):
         names |= {f"{block}.{field.name}" for field in dataclasses.fields(kind)}
+    names.remove("ik.reach")  # a block of its own
+    reach_keys = [field.name for field in dataclasses.fields(ReachSettings)]
     for name in ("human.yaml", "human_rebot.yaml"):
         assert set(shipped(name)) == names, name
         text = (CONFIGS / name).read_text(encoding="utf-8")
         assert text.startswith("# SPDX-FileCopyrightText: ")
         beside = comment_above(text, "loop_hz")
         assert "LIMITER_PASS_S" in beside and beside.endswith(LOOP_HZ_BOUND), name
+        # Every rule of a hand out of reach has its comment, and each number
+        # with a unit names it there.
+        for key in reach_keys:
+            beside = comment_above(text, key)
+            assert len(beside) > 40, (name, key)
+            unit = "m" if "_m" in key else "rad" if "_rad" in key else None
+            unit = unit or ("s" if key.endswith("_s") else None)
+            assert unit is None or re.search(rf", {unit}\b", beside), (name, key)
+        assert comment_above(text, "wrist").count("second:") == 1
+        assert comment_above(text, "wrist").count("keep:") == 1
+
+    # Out of reach both files put the tip's position first, with the first
+    # values of every rule of it.
+    assert rig.ik.reach == demo.ik.reach == ReachSettings()
+    assert demo.ik.reach.wrist == WRIST_SECOND and set(WRIST_RULES) == {
+        "second",
+        "keep",
+    }
+    reach = demo.ik.reach
+    assert reach.max_wrist_give_rad < MAX_AHEAD_TURN_RAD
+    assert reach.wrist_cost_m_per_rad < reach.turn_weight_m_per_rad
+    # Fewer wrist joints than the arm has joints: the others do not move
+    # for the gripper's angle alone. A tip that stands is slower than a hand
+    # that is still, and the rest time is longer than a pass.
+    assert 1 <= reach.wrist_joints < 6
+    assert reach.still_tip_m_s < reach.still_hand_m_s
+    assert reach.rest_within_s > 1.0 / demo.loop_hz and reach.rest_joint_way_rad > 0.0
 
     # What each file asks for can be built: the graph, and the arm model.
     for settings in (demo, rig):
         HumanGraph(settings.retarget)
-        solver = Solver.from_apai(settings.ik.apai_arm)
-        assert solver.n_joints == 6
+        solver = Solver.from_apai(settings.ik.apai_arm, reach=settings.ik.reach)
+        assert solver.n_joints == 6 and solver.reach == settings.ik.reach
         assert settings.teleop.retry_s >= 2.0
         # The Thor shows the program's stage for longer than an attempt lasts.
         keep_s = RobotAppConfig.default().human.stage_keep_s
@@ -2017,6 +2552,96 @@ TOO_LARGE = "a whole number too large to print"
         ({"ik": {"max_iter": True}}, "ik.max_iter must be a whole number"),
         ({"ik": {"apai_arm": ""}}, "ik.apai_arm must be text"),
         ({"ik": {"max_jump_rad": 0}}, "ik.max_jump_rad must be above 0"),
+        ({"ik": {"reach": [1]}}, "ik.reach must be a mapping"),
+        ({"ik": {"reach": {"wrists": 1}}}, "unknown setting(s): ik.reach.wrists"),
+        (
+            {"ik": {"reach": {"wrist": "first"}}},
+            "ik.reach.wrist must be one of second, keep, got 'first'",
+        ),
+        (
+            {"ik": {"reach": {"max_wrist_give_rad": MAX_AHEAD_TURN_RAD}}},
+            f"ik.reach.max_wrist_give_rad must be above 0 and below "
+            f"{MAX_AHEAD_TURN_RAD:g}",
+        ),
+        (
+            {"ik": {"reach": {"max_wrist_give_rad": 0}}},
+            "ik.reach.max_wrist_give_rad must be above 0",
+        ),
+        (
+            {"ik": {"reach": {"wrist_cost_m_per_rad": 0.2}}},
+            "ik.reach.wrist_cost_m_per_rad must be below "
+            "ik.reach.turn_weight_m_per_rad (0.1), got 0.2",
+        ),
+        (
+            {"ik": {"reach": {"turn_weight_m_per_rad": 0.0005}}},
+            "ik.reach.wrist_cost_m_per_rad must be below "
+            "ik.reach.turn_weight_m_per_rad (0.0005), got 0.001",
+        ),
+        (
+            {"ik": {"reach": {"damping_m_per_rad": -1}}},
+            "ik.reach.damping_m_per_rad must be above 0",
+        ),
+        (
+            {"ik": {"reach": {"min_gain_m": "2"}}},
+            "ik.reach.min_gain_m must be a number",
+        ),
+        (
+            {"ik": {"reach": {"step_shares": [0.5, 1.0]}}},
+            "ik.reach.step_shares must be numbers above 0 and at most 1, the "
+            "largest first, got [0.5, 1.0]",
+        ),
+        (
+            {"ik": {"reach": {"step_shares": 0.5}}},
+            "ik.reach.step_shares must be numbers above 0 and at most 1",
+        ),
+        (
+            {"ik": {"reach": {"position_shares": []}}},
+            "ik.reach.position_shares must be numbers above 0 and at most 1",
+        ),
+        (
+            {"ik": {"reach": {"position_shares": [1.5]}}},
+            "ik.reach.position_shares must be numbers above 0 and at most 1",
+        ),
+        (
+            {"ik": {"reach": {"position_shares": [1.0, 0.0]}}},
+            "ik.reach.position_shares must be numbers above 0 and at most 1",
+        ),
+        (
+            {"ik": {"reach": {"position_shares": [1.0, "half"]}}},
+            "ik.reach.position_shares[1] must be a number",
+        ),
+        (
+            {"ik": {"reach": {"wrist_joints": 0}}},
+            "ik.reach.wrist_joints must be a whole number of 1 or more, got 0",
+        ),
+        (
+            {"ik": {"reach": {"wrist_joints": 2.5}}},
+            "ik.reach.wrist_joints must be a whole number of 1 or more, got 2.5",
+        ),
+        (
+            {"ik": {"reach": {"rest_within_s": 0}}},
+            "ik.reach.rest_within_s must be above 0, got 0",
+        ),
+        (
+            {"ik": {"reach": {"rest_joint_way_rad": -0.05}}},
+            "ik.reach.rest_joint_way_rad must be above 0, got -0.05",
+        ),
+        (
+            {"ik": {"reach": {"rest_joint_way_rad": "0.05"}}},
+            "ik.reach.rest_joint_way_rad must be a number",
+        ),
+        (
+            {"ik": {"reach": {"still_hand_m_s": 0}}},
+            "ik.reach.still_hand_m_s must be above 0, got 0",
+        ),
+        (
+            {"ik": {"reach": {"still_hand_rad_s": None}}},
+            "ik.reach.still_hand_rad_s must be a number",
+        ),
+        (
+            {"ik": {"reach": {"still_tip_m_s": float("inf")}}},
+            "ik.reach.still_tip_m_s must be a finite number",
+        ),
         ({"buttons": {"hold_s": -1}}, "buttons.hold_s must be above 0"),
         ({"state": {"max_age_s": "1"}}, "state.max_age_s must be a number"),
         (
@@ -2058,6 +2683,18 @@ TOO_LARGE = "a whole number too large to print"
 def test_a_setting_the_file_does_not_know_or_cannot_use_is_refused(data, said):
     with pytest.raises(HumanConfigError, match=re.escape(said)):
         human_settings(data)
+
+
+def test_more_wrist_joints_than_the_arm_has_end_with_exit_code_2(tmp_path, capsys):
+    # How many joints the arm has is known once its model is loaded.
+    file = tmp_path / "human.yaml"
+    file.write_text("ik:\n  reach:\n    wrist_joints: 7\n", encoding="utf-8")
+    assert load_human_settings(file).ik.reach.wrist_joints == 7
+    assert human_main.main(["--config", str(file)], attach=never) == 2
+    assert capsys.readouterr().err == (
+        "human program: the settings cannot be used: ik.apai_arm 'mock': "
+        "ik.reach.wrist_joints must be at most the arm model's 6 joints, got 7\n"
+    )
 
 
 def test_what_python_cannot_read_or_print_in_the_file_ends_with_exit_code_2(
@@ -2102,7 +2739,11 @@ def test_a_file_names_only_what_differs_from_the_first_values(tmp_path):
                 "controller_to_base": turned,
                 "stage_yaw_deg": -90,
             },
-            "ik": {"apai_arm": "rebot_rs", "max_failures": 9},
+            "ik": {
+                "apai_arm": "rebot_rs",
+                "max_failures": 9,
+                "reach": {"wrist": "keep", "position_shares": [1, 0.5]},
+            },
             "buttons": {"hold_s": 2},
             "rates": {"loop_hz": 25, "idle_hz": 10},
             "state": None,  # a block with nothing in it
@@ -2118,12 +2759,18 @@ def test_a_file_names_only_what_differs_from_the_first_values(tmp_path):
             controller_to_base=((0.0, 1.0, 0.0), (-1.0, 0.0, 0.0), (0.0, 0.0, 1.0)),
             stage_yaw_deg=-90.0,
         ),
-        ik=IkSettings(apai_arm="rebot_rs", max_failures=9),
+        ik=IkSettings(
+            apai_arm="rebot_rs",
+            max_failures=9,
+            reach=ReachSettings(wrist=WRIST_KEEP, position_shares=(1.0, 0.5)),
+        ),
         hold_s=2.0,
         loop_hz=25.0,
         idle_hz=10.0,
     )
     assert isinstance(settings.loop_hz, float) and settings.teleop.attempts == 3
+    # A reach block with nothing in it keeps every first value.
+    assert human_settings({"ik": {"reach": None}}).ik.reach == ReachSettings()
     with pytest.raises(HumanConfigError, match=r"cannot read .*missing\.yaml"):
         load_human_settings(tmp_path / "missing.yaml")
     broken = tmp_path / "broken.yaml"

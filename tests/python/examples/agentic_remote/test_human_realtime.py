@@ -38,6 +38,9 @@ pytest.importorskip("isaaccapture.retargeters")
 from isaaccapture_examples.agentic_remote.human import (  # noqa: E402
     logic as logic_module,
 )
+from isaaccapture_examples.agentic_remote.human.__main__ import (  # noqa: E402
+    load_human_settings,
+)
 from isaaccapture_examples.agentic_remote.human.feed import ScriptFeed  # noqa: E402
 from isaaccapture_examples.agentic_remote.human.ik import Solver  # noqa: E402
 from isaaccapture_examples.agentic_remote.robot_app.config import (  # noqa: E402
@@ -190,6 +193,7 @@ def running(
         settings["teleop"]["endpoint"] = NO_SERVER
         file = folder / "human_realtime.yaml"
         file.write_text(yaml.safe_dump(settings), encoding="utf-8")
+        ik = load_human_settings(file).ik
         program = start(file, *("--report-s", "0.2"), feed=feed)
         watcher.ws.wait_state(lambda s: s.owner == "human", WAIT_S)
 
@@ -205,7 +209,13 @@ def running(
             feed=feeds[0],
             logic=logics[0],
             trace=trace,
-            solver=Solver.from_apai(settings["ik"]["apai_arm"]),
+            solver=Solver.from_apai(
+                ik.apai_arm,
+                max_iter=ik.max_iter,
+                tol=ik.tol,
+                max_jump_rad=ik.max_jump_rad,
+                reach=ik.reach,
+            ),
             ended=ended,
             leads=leads,
             notes=notes,
