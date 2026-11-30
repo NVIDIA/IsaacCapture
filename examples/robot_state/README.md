@@ -11,7 +11,7 @@ teleop session; a stand-in harness reads them back by name through
 `isaaccapture.robot_state` and prints them.
 
 ```bash
-uv pip install -e ./examples/robot_state
+uv pip install -e ./examples/robot_state --no-sources
 python -m isaaccapture_examples.robot_state
 ```
 
