@@ -53,7 +53,7 @@ as soon as the engine is ready; an application cannot start it separately.
 
 | Option | Meaning |
 | --- | --- |
-| `--startup-timeout=<seconds>` | Time allowed from launch for the camera input to become ready and the run to start; engine initialization is not interrupted, but a setup or initialization that completes after it fails the run |
+| `--startup-timeout=<seconds>` | Time allowed from launch for the camera input to become ready and the run to start; engine initialization is not interrupted, but a camera source description or initialization that completes after it fails the run |
 | `--drain-timeout=<seconds>` | Time allowed from a finish request until the engine has processed its accepted input |
 | `--plugin-root-id=<id>` | Set by the plugin launcher |
 

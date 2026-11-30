@@ -374,13 +374,16 @@ void PoseProvider::prepare()
     {
         return;
     }
+    // Checked before a source description that has arrived is used, so a late one fails the run too.
+    if (Clock::now() >= startup_deadline_)
+    {
+        const char* what = source_ ? "the camera source description arrived after the startup timeout" :
+                                     "no camera source description within the startup timeout";
+        fail(ProviderComponent::CameraInput, std::string(what) + " (" + ms_text(config_.startup_timeout) + ")");
+        return;
+    }
     if (!source_)
     {
-        if (Clock::now() >= startup_deadline_)
-        {
-            fail(ProviderComponent::CameraInput,
-                 "no camera source description within the startup timeout (" + ms_text(config_.startup_timeout) + ")");
-        }
         return;
     }
 
