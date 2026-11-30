@@ -16,9 +16,15 @@ arm on 2026-11-16, at 0.1 rad/s, with the agent program on the workstation and t
 repository holds no record of that run. A run folder of 2026-11-17 was made on the rig with the agent program's full
 stack (section 4), the camera connection and the robot connection between the two machines, and holds the
 measurements of 14 moves and 4 jaw commands. The README marks no step of its checklist for the rig as run: no record
-of the session of 2026-11-16 says which steps passed. No headset has been connected to any of it, no person has
-driven the arm, and the human program, the program that turns a person's hand motion into joint targets (section
-21), has not run on a Thor. Every duration is an estimate, and so is every line count that is not marked "as built".
+of the session of 2026-11-16 says which steps passed. A person drove the real arm in a session on the rig on
+2026-11-18, of which the repository holds no record either: by the agent program's record of that run, a person took
+the arm over with the headset's controller and moved it, a close of the jaws by the controller's trigger held an
+object, and the openings by the trigger, which that build made in small steps, did not move the jaws (section 12
+step 5). No test has run a headset. On which machine the human program, the program that turns a person's hand motion
+into joint targets (section 21), ran in that session is not recorded. Three things built later that day have not run
+on the arm: the jaws opening in one opening under the trigger (section 12 step 5), the robot app's speed clamp that
+cuts every joint by the same share, and the rules for a hand out of reach (both in section 21). Every duration is an
+estimate, and so is every line count that is not marked "as built".
 Section 21 states where the build departs from this file in the human path (how a person drives the arm with the
 headset's controller, section 2), and sections 16 and 21 list what waits for the project owner's decision.
 
@@ -326,7 +332,7 @@ optional: a robot app that leaves one out is still read, and the protocol versio
 
 | Field | What it names | What the human program does with it | When it is absent |
 |---|---|---|---|
-| `human_max_joint_speed` | The joint speed limit of the human limit set, in rad/s (`limits.human.max_joint_speed`). The Thor follows a person's joint target at 0.98 of it, its speed clamp (`SPEED_MARGIN` in `robot_app/human.py`) | Moves the joint target it sends at 0.9 of that clamp (`JOINT_SPEED_SHARE` in `human/logic.py`), every joint by the same share of its way, so that the Thor's own joint target is not left behind | The human program takes 0.1 rad/s for the limit (`UNNAMED_JOINT_SPEED`) |
+| `human_max_joint_speed` | The joint speed limit of the human limit set, in rad/s (`limits.human.max_joint_speed`). The Thor follows a person's joint target at 0.98 of it, its speed clamp (`SPEED_MARGIN` in `robot_app/human.py`). A step the clamp cuts is cut by the same share on every joint, so it stays on the straight line in joint space to the joint target (section 21) | Moves the joint target it sends at 0.9 of that clamp (`JOINT_SPEED_SHARE` in `human/logic.py`), every joint by the same share of its way, so that the Thor's own joint target is not left behind | The human program takes 0.1 rad/s for the limit (`UNNAMED_JOINT_SPEED`) |
 | `human_tip_box` | The box the human checker holds a person's gripper tip in: its lowest and its highest corner, in metres, in the arm's base coordinate system. With APAI's checker it is the box the human limit set names (`limits.human.workspace_min`, `limits.human.workspace_max`), or the workspace box of the arm profile where the Thor configuration names none. A tip outside it may only come back | Keeps the gripper tip of the pose it solves for 0.01 m inside the box (`TIP_BOX_MARGIN_M`), on each axis by itself: the tip stops at a wall and slides along it | No wall is kept: a target outside the box is refused by the human checker, and the person's motion ends in a hold. The simulated arm's checker has no such box, and its robot app names none |
 | `human_tip_floor` | The human checker's table clearance as a height, in metres in the arm's base coordinate system: the table plane plus `limits.human.table_clearance_m`, or, where the Thor configuration does not name that key, plus the higher of `rest.table_clearance_m` and the table clearance of APAI's arm profile. Under it the human checker takes only a step that rises | Takes the stop 0.005 m above it (`TIP_FLOOR_MARGIN_M`) for the lowest wall: the tip stops there and slides along it, and a tip under the stop rises to it (section 21) | The bottom of the tip box stands in its place, and a tip lowered under the table clearance ends the person's motion in a hold. The simulated arm's checker knows no table, and its robot app names none |
 | `human_joint_box` | The joint box the human checker holds a person's joint target in: its lowest and its highest corner, one value per joint, in rad (`limits.human.joint_min`, `limits.human.joint_max`). A joint outside it may only come back | Stops its joint target 0.01 rad inside the box (`JOINT_BOX_MARGIN_RAD`), and the arm goes on following the hand | A joint target outside the box is refused by the human checker, and the person's motion ends in a hold |
@@ -780,16 +786,32 @@ a pressed right B stops nothing.
    reached the grip level, which is within 0.05 of the jaw travel of it (`human.jaw_match_tol`) or across it. From
    then on the jaws follow the trigger, with the grip squeezed or not. Until the jaws have been measured fully open
    once since the takeover, the trigger cannot command more closing than the grip level. A close by the person ends
-   in the light hold: when the jaws stall on an object, the stiffness drops to the light holding value. Opening
-   uses the driver's guarded opening in small steps (`gripper.open_step`, 0.05 of the jaw travel). A close needs a
+   in the light hold: when the jaws stall on an object, the stiffness drops to the light holding value. How the jaws
+   open is the Thor setting `human.jaw_release`, with two named values. With `open_fully`, the value of every shipped
+   file and of a file without the key, each opening is one guarded opening of the driver's, a ramp whose target runs
+   ahead of the jaws so that the motor's pull grows until they move. A trigger that is let go all the way gets the
+   driver's own opening to fully open, the routine of the typed `open`. A trigger that is eased part of the way gets
+   one opening to the opening it asks for, at `gripper.follow_open_effort` (0.8 in every shipped file; the effort is
+   the share of the jaw motor's stiffness, above 0 and at most 1). Pulling the trigger during an opening ends it:
+   an opening under way is cut when the trigger asks for an opening narrower than it by more than
+   `gripper.reach_tol` (0.03 of the jaw travel). It ends at the driver's next pass, the jaws get the light hold
+   where they are, and the next jaw command follows the trigger. A trigger that asks for a wider opening cuts
+   nothing. So what a slip of the trigger opens is bounded by how long the slip lasts: on stand-in motors with a
+   jaw that has friction, not on the arm, a slip of 0.1 s moved jaws that gripped an object not at all, one of
+   0.2 s by 0.011 of their travel and one of 0.4 s by 0.076, and each time the jaws closed on the object again.
+   With `steps` every opening goes in steps of
+   `gripper.open_step` (0.05 of the jaw travel), each aimed that far past where the jaws read and never cut; that key
+   is read only with `steps`, and `gripper.follow_open_effort` only with `open_fully`. On the arm on 2026-11-18, in a
+   session whose build opened in steps, a close by the trigger held an object and the openings in steps did not move
+   the jaws; the typed `open` opened them. `open_fully` has not yet been run on the arm. A close needs a
    fresh live view where `human.require_live_view` is on; an opening needs none. Whatever ends a person's jaw
    motion, a STOP and stale controller data among them, leaves the jaws held lightly where they are, never opened,
    and the trigger then has to reach the grip level again. Where the grip level is not known, because the jaws are
    not referenced or have neither a target nor a reading, the trigger moves nothing. This is built, behind the Thor
    setting `human.trigger_jaws`, which is on in every shipped file of the robot app and acts only where human
    driving is switched on; with it off the trigger does nothing and no jaw command is sent while a person owns the
-   arm. The rule still awaits the project owner's yes (section 16), and no real controller's trigger has moved real
-   jaws.
+   arm. The rule still awaits the project owner's yes (section 16). On real jaws a real controller's trigger has
+   closed and has not opened (the session of 2026-11-18 above).
 6. The person finishes the task or abandons it, puts down or releases any object, and asks for the return to rest
    (`rest` at the operator console). The console then asks "completed or abandoned?" and stores the answer in the task
    record (not in the first build, section 20). Until then the person stays the control owner; releasing the grip only
@@ -1431,12 +1453,21 @@ controller.
 | A later move to one connection (section 20) | The robot link messages move onto the teleop connection | The Teleop Session Server serves one client, and in the build that client is the human program, on the rig a process on the Thor beside the robot app. The robot link messages can move onto the teleop connection only once the robot app is that client, so the move into the robot app comes first |
 
 **A person driving the arm.** The robot app's checks of a human target are the authority. Before every setpoint it
-checks the numbers the target quotes, the sample age, the live view where `human.require_live_view` is on, and the
-step limit; it clamps the joint speed; and it runs the human checker and the contact monitor. A target it refuses ends
-the drive in a hold. What follows is what the human program does in front of those checks (`human/logic.py`), so that
-the arm stops at a limit and then follows the hand again without a release of the grip. It reads the limits from
-WELCOME (section 6). Under a robot app whose WELCOME names none of them it keeps none, and the Thor's refusals end the
-drive.
+checks the numbers the target quotes, the sample age, the live view where `human.require_live_view` is on, and the step
+limit; it clamps the joint speed; and it runs the human checker and the contact monitor. A target it refuses ends the
+drive in a hold. The speed clamp (`HumanDrive._clamped` in `robot_app/human.py`) cuts every joint by the same share: the
+joint with the farthest to go moves by the clamp's step, 0.98 of `limits.human.max_joint_speed` times
+`executor.period_s`, and every other joint by the same share of its way, so a cut step stays on the straight line in
+joint space from the last setpoint to the joint target. A clamp that cuts each joint by itself bends the step off that
+line and the gripper tip off its way: with the tip sliding on its stop 0.5 cm above the table, such steps take the tip
+down to the table plane, where the human checker refuses the setpoint. The clamp cuts only where the robot app's loop
+missed joint targets of the human program, which come on at 0.9 of the clamp. Measured on 2026-11-18 on the arm's
+kinematic model with stand-in motors, not on the arm, in 20 slides on that stop with up to two of three joint targets
+lost: with each joint cut by itself 16 drives ended refused; with the same share none did, and no setpoint had the tip
+more than 0.073 mm under the human program's lowest joint target. What follows is what the human program does in front
+of those checks (`human/logic.py`), so that the arm stops at a limit and then follows the hand again without a release
+of the grip. It reads the limits from WELCOME (section 6). Under a robot app whose WELCOME names none of them it keeps
+none, and the Thor's refusals end the drive.
 
 - The pace. The human program moves the joint target it sends at 0.9 of the Thor's speed clamp (`JOINT_SPEED_SHARE`)
   on the joint that has the farthest to go, and every other joint by the same share of its way. A hand that is ahead
@@ -1454,15 +1485,42 @@ drive.
   engagement goes on. Where the box takes a whole step, the arm goes on along it by the nearest pose of the next
   item.
 - Out of reach. A pose of the hand for which the inverse kinematics has no solution does not end the engagement:
-  the arm follows as far as it can, the tip's position first and the wrist's angle second. Each pass tries, in this
-  order: the position of the pose with the orientation of the last joint target; half and a quarter of the way to
-  that position (`REACH_SHARES`); and the solver's nearest pose (`Solver.nearest` in `human/ik.py`), one damped
-  least-squares step from the last joint target that brings the pose nearer and takes the tip no further from the
-  position asked for, inside the joint box and no longer than `ik.max_jump_rad`. A nearest pose is held to the hand
-  speed limits, the tip box and the stop above the table. The joint target stands where nothing brings the tip
-  nearer. The note says `out of reach` from the fifth pass in a row without a solution (`ik.max_failures`). Once the
-  hand's pose has a solution again the arm follows the hand, with no new squeeze, and the wrist turns back to the
-  hand's angle.
+  the arm follows as far as it can, the tip's position first and the wrist's angle second. The `ik.reach` block of
+  the human program's file holds the rules, each as a key with its unit; the values below are those of both shipped
+  files. Each pass tries, in this order: the position of the pose with the orientation of the last joint target; the
+  largest of `ik.reach.position_shares` (1.0, 0.5 and 0.25) of the way to that position that has a solution; and the
+  solver's nearest pose (`Solver.nearest` in `human/ik.py`), one damped least-squares step from the last joint target
+  on the arm's kinematic model, inside the joint box, no longer than `ik.max_jump_rad` and no further on any joint
+  than a pass of the joint speed. A nearest pose is held to the hand speed limits, the tip box and the stop above the
+  table. The joint target stands where nothing brings the tip nearer.
+  - Position first. With `ik.reach.wrist: second` the nearest pose is solved for the tip's way first. The gripper's
+    angle gives way for it, by at most `ik.reach.max_wrist_give_rad` (1.5 rad) from the hand's angle, and the wrist
+    turns toward the hand's angle only where that leaves the tip in place. The other value, `keep`, weighs the
+    wrist's turn against the tip's way (`ik.reach.turn_weight_m_per_rad`): the gripper keeps the hand's angle within
+    a few degrees and the tip stops short of where the arm could reach.
+  - The wrist joints. The last `ik.reach.wrist_joints` (3) joints of the arm are its wrist. For the gripper's angle
+    the others go no further than the farthest of them goes for the tip's way, so while the tip stands the arm does
+    not swing about it to turn the gripper.
+  - The rest rule. A pass is short when its pose has no solution, or the joint box cuts its step short. From a short
+    pass until a pass solves for the hand's own pose, a hand that is still (the pose it asks for moves slower than
+    `ik.reach.still_hand_m_s`, 0.05 m/s, and turns slower than `ik.reach.still_hand_rad_s`, 0.05 rad/s) and a tip
+    that comes no nearer (slower than `ik.reach.still_tip_m_s`, 0.001 m/s) bring the joints to rest: those passes
+    take no joint further than `ik.reach.rest_joint_way_rad` (0.05 rad) in all, and none moves a joint later than
+    `ik.reach.rest_within_s` (0.3 s) after the tip last came nearer. The arm goes on when the hand moves.
+  - The note and the way back. The note says `out of reach` from `ik.max_failures` (5) short passes in a row on. From
+    a short pass until a pass solves for the hand's own pose the arm is on its way back: a solution that is a jump
+    then does not end the engagement. It is not taken, the pass counts as short, and the arm comes on by one step of
+    the nearest pose, asked with `solved` set so that every joint may turn the gripper, because that pose has a
+    solution. Once the arm is at the hand's pose again it follows the hand, with no new squeeze and at the hand's
+    angle, and a jump ends the engagement as anywhere else.
+  - What it leaves open, measured on 2026-11-18 on the kinematic model with the rig's files, not on the arm. The
+    gripper's angle stood up to 1.06 rad off the hand's in 192 hands held still out of reach. A still hand that is
+    back in reach can leave the gripper turned off its angle until the hand moves, in 7 of 192 hands by 0.13 to
+    0.84 rad, and no note says so. A nearest pose is one step from the last joint target, so the arm can stand where
+    another posture would reach further; with `ik.reach.wrist: keep` 8 of 192 hands stood 11 to 26 cm from a hand
+    that was back in reach, which costs a release and a new squeeze. A tip pulled straight toward the base still
+    ends the engagement with a jump: no pass was short before it. The thresholds of a still hand, 1 mm and 1 mrad a
+    pass, are not checked against the jitter of a real controller's pose.
 - The hold-back. The joint target stays within two of the robot app's steps (`HOLD_BACK_STEPS`) of where the robot
   app's joint target can be: its last one in the newest ROBOT_STATE, moved on by what the robot app's loop can have
   done since, at the pace its last two ROBOT_STATEs show. The ROBOT_STATE behind every setpoint (section 6) is what
@@ -1497,7 +1555,8 @@ drive.
   2.0 rad ahead of it (`MAX_AHEAD_TURN_RAD`); a hand faster than `retarget.reject_linear_velocity` or
   `retarget.reject_angular_velocity` (2.0 m/s and 10 rad/s); a jump of the inverse kinematics above
   `ik.max_jump_rad` (0.10 rad in the rig's file, 0.05 rad in the file for one machine) that halving the tip's step
-  three times (`STEP_HALVINGS`) does not remove, though not a jump among the poses tried for a hand out of reach; a
+  three times (`STEP_HALVINGS`) does not remove, though not a jump among the poses tried for a hand out of reach,
+  nor one on the way back from out of reach; a
   squeeze that no ROBOT_STATE shows the robot app's drive following within 1 s (`FOLLOW_WAIT_S`); a joint target
   that is held back for 1 s (`NO_FOLLOW_S`); a joint solution more than `ik.max_ahead_rad` ahead of where the arm can
   be, as when the Thor's hold at a contact puts the robot app's joint target back to the measured pose; controller
@@ -1509,6 +1568,19 @@ drive.
 - Releasing the grip, and right B. Each stops the arm at once: no joint target follows the pass that reads the
   released grip, and the arm holds at the last setpoint the Thor sent. Right B is a STOP. Stopping the hand does not
   stop the arm at once: the arm stops where the hand is.
+
+**The rules of a person's motion as settings.** The owner's requirement of 2026-11-18 is that a rule of a person's
+motion is changed by editing a configuration file, not the code: a rule's value is a key with its unit and a one-line
+comment, a choice between two behaviours is a named value of a key, and a value that follows from another is computed by
+the program. What was built that day follows it. How the jaws open under the trigger is `human.jaw_release`, with
+`gripper.follow_open_effort` and `gripper.open_step`, in the robot app's file (section 12 step 5). How the arm follows a
+hand that is out of reach is the `ik.reach` block of the human program's file, 14 keys, which the example's README lists
+with unit, bound and value. The speed clamp has no key of its own: its step follows from `limits.human.max_joint_speed`
+and `executor.period_s`. Values of a person's motion that are still constants of the code, each named above where it
+acts: `SPEED_MARGIN`, `JOINT_SPEED_SHARE`, `TIP_BOX_MARGIN_M`, `TIP_FLOOR_MARGIN_M`, `JOINT_BOX_MARGIN_RAD`,
+`HOLD_BACK_STEPS`, `STEP_HALVINGS`, `MAX_AHEAD_TURN_RAD`, `FOLLOW_WAIT_S`, `NO_FOLLOW_S`, `REST_TOL_RAD`, `REST_WAIT_S`,
+the two ends of the trigger's travel (0.05 and 0.95), and the effort 0.5 of a close by the trigger (`OPEN_EFFORT` in
+`robot_app/gripper.py`).
 
 **What waits for the project owner.** Each row gives the position the build ships in, what that costs, and the
 strongest alternative with its cost. Nothing here needs an answer for the build to run: each choice with a setting can
@@ -1522,7 +1594,7 @@ are not repeated here.
 |---|---|---|---|---|
 | 1 | The process in which the controller is read and hand motion becomes joint targets | In the human program, a process of its own: on the rig on the Thor beside the robot app, in the one-machine recipes on that machine (the placement above). No setting switches between the two: the human program runs on the machine it is started on, and `socket_path` in its file names the socket it attaches to | The six costs listed above | This design's thread inside the robot app, with the costs listed above |
 | 2 | Human driving on the rig | The Thor setting `human.enabled` is off in the rig's file (`configs/robot_app_rebot.yaml`) and in the file for the simulated arm (`configs/robot_app.yaml`). It is on in the three other shipped files of the robot app: the file for APAI's mock arm (`configs/robot_app_mock.yaml`), the file for demo 2 on the simulated arm on one machine (`configs/robot_app_demo2.yaml`) and the file for the headset checks on a simulated arm (`configs/robot_app_human_check.yaml`). While it is off a takeover is refused with `human driving is switched off in this robot app's file (human.enabled)`, and no joint target from a person moves the arm. The owner switches it on for the session, after the headset checks of section 19 have passed on a simulated arm | No demo 2 on the rig until then | Ship it on: code that has never seen a headset is then reachable on the real arm in the first run of demo 1 |
-| 3 | The trigger and the jaws under a person (section 12 step 5) | Built, and switched on: the Thor setting `human.trigger_jaws` is on in every shipped file of the robot app, with `human.jaw_match_tol` at 0.05. It acts only where `human.enabled` is on. The trigger limit still awaits the owner's yes (section 16) | A jaw rule that no real controller's trigger has run on real jaws can be reached in the first session with the headset on the arm | Ship it off (`human.trigger_jaws: false`): a person can then neither grasp nor let go with the trigger, and letting go is `stop`, `open`, `yes` at the operator console |
+| 3 | The trigger and the jaws under a person (section 12 step 5) | Built, and switched on: the Thor setting `human.trigger_jaws` is on in every shipped file of the robot app, with `human.jaw_match_tol` at 0.05. It acts only where `human.enabled` is on. The jaws open as `human.jaw_release` says: `open_fully` in every shipped file, one opening per ease of the trigger, with `steps` as the other value (section 12 step 5). The trigger limit still awaits the owner's yes (section 16) | On the arm on 2026-11-18 a close by the trigger held an object and openings in steps did not move the jaws; `open_fully` has not yet been run on the arm, and with it what a slip of the trigger opens is bounded by how long the slip lasts, not by a step | Ship it off (`human.trigger_jaws: false`): a person can then neither grasp nor let go with the trigger, and letting go is `stop`, `open`, `yes` at the operator console |
 | 4 | A silent agent after a hold (section 16) | Not built: the arm holds until someone acts | No prompt when an agent program goes silent with its connection open | Ten seconds of silence count as failed and start the assistance wait: the arm can then move to rest by itself after an agent that is only slow |
 | 5 | Typed takeover and hand-back | The operator console has the commands `takeover` and `handback`, each sent after a typed `yes`, as a fallback for right B and right A. The robot link service forwards them only with its setting `operator.typed_takeover` on, which is off in both shipped files and is read when the service starts. The Thor makes the same checks as for the buttons | If right A or right B does not arrive, or the controller fails during a takeover, the takeover ends only after the setting is switched on and the robot link service is started again, or by a shutdown | Ship it on: a takeover then needs no 1 s button hold, and a hand-back can be typed, where the owner decided that the arm is given back with right A (section 3). A middle way allows the typed `handback` always, which moves nothing, and keeps only the typed `takeover` behind the setting |
 | 6 | The speed of a person's motion on the rig | Decided by the owner on 2026-11-18 (row 26). The rig's file has 1.6 rad/s for the joint speed limit of the human limit set (`limits.human.max_joint_speed` in `configs/robot_app_rebot.yaml`). On the rig's arm profile a human limit set is refused only above 2.0 rad/s, the robot app's own bound for a person (`HUMAN_SPEED_CAP` in `robot_app/apai_backend.py`); the agent's and the recovery limit set stay bound by the launcher's speed. The Thor clamps a person's motion at 0.98 of the limit, and the human program moves its joint target at 0.9 of that clamp. The hand speed limit in the human program's file for the rig, `configs/human_rebot.yaml`, is 0.5 m/s and 2.0 rad/s (`retarget.max_linear_velocity`, `retarget.max_angular_velocity`); the speeds above which a hand is not followed at all stay 2.0 m/s and 10 rad/s. The first values of section 8 are 1.5 rad/s, 0.10 m/s and 0.4 rad/s. The files mark the rig's values as the owner's | The arm follows a hand at up to 1.6 rad/s on each joint and 0.5 m/s at the gripper tip, speeds at which no person's motion has run on the arm. APAI's contact monitor runs with the thresholds of the rig's arm profile, whose own speed cap is 0.8 rad/s: no move at 1.6 rad/s has run with them, so it may trip where nothing blocks the arm, or hold later at a contact. The first session with the headset has to show both | A lower `limits.human.max_joint_speed` for the first session with the headset: the human program follows the limit that WELCOME names, so this one key on the Thor slows the arm. It costs a slower arm under a person |
@@ -1545,7 +1617,7 @@ are not repeated here.
 | 23 | The model client on the workstation | The full stack reaches its cloud language model through a command-line program, the model client, and that program needs a login. The script that builds the workstation's Python environment (`setup_workstation_env.sh`) installs it only with its option `--with-model-client`, and no script of the example reads or writes the login. The agent program's setting `experiment.codex_bin` names the program; the rig's agent file (`configs/agent_rebot.yaml`) names the one that option installs. Installing it and using a login wait for the owner | Without the model client no task runs on the full stack: demo 1 on the rig needs it, the runs on one machine use the minimal stack, and demo 2 on the rig then runs without the agent failing first. The example's README names one run on the rig with the full stack, of 2026-11-17 (the status paragraph at the top of this file) | Install it and use the login that is on the workstation: the model calls then run on that login |
 | 24 | The obstacle grid stand-in for one machine | The agent program's setting `experiment.grid` is `bridge` (the obstacle grid that the experiment's code builds from camera frames) in its two main files and `clear` only in its file for APAI's mock arm. With `clear` the obstacle grid is a stand-in with nothing near: every setpoint still goes out under a permit, and no move is checked against obstacles. The agent program accepts it only with the minimal stack and against a robot app whose declared driver is a test arm | The demo by hand on one machine checks nothing against obstacles, and says so in a warning | No such setting: no pick and place by hand on one machine without a GPU |
 | 25 | The order of the bench tests (section 19) | The checklist of the first session moves the arm, slowly and supported, before five tests that section 19 puts before any motion | First moves on motors whose behaviour after a program death is not measured, on first values that nobody has measured | Section 19's order: one more session before any motion |
-| 26 | A person's limits on the rig | Decided by the owner on 2026-11-18: the rules that hold for the agent were unreasonably strict for a person who sees the arm, so a person's limits are relaxed, and only a person's. (1) The table is a floor: a person's gripper tip stops 0.5 cm above the table plane and moves freely above it. The human checker has a table clearance of its own (`limits.human.table_clearance_m`, 0.0 in the rig's file), and the human program stops the tip 0.005 m above the height WELCOME names for it. The build has no rule of the highest tip so far, no lift-only rule inside the agent's last grasp region, no drive that waits for a lift and no one-step start of the human program. (2) The joint speed limit is 1.6 rad/s (row 6), with a step limit of 0.10 rad (row 8). (3) The hand speed limit is 0.5 m/s and 2.0 rad/s. (4) The tip box is 0.10 to 0.55 m forward, 0.50 m to each side and -0.01 to 0.70 m in height (`limits.human.workspace_min`, `limits.human.workspace_max`). (5) Where the hand asks for a pose out of reach the arm follows as far as it can, the tip's position first and the wrist's angle second, and the engagement goes on. The agent's limits, the typed `rest` with its 0.02 m, the hand-back and the recovery checker are not touched: the three keys of the table and the tip box are refused under `limits.agent` and `limits.recovery` | With 0.5 cm of room the fingers, or an object held in the jaws, can touch the table where the kinematic model's table plane is off or the arm droops under its joint target. Nothing guards an arm that sinks by its droop with each squeeze, down to the stop. The contact monitor has not run at 1.6 rad/s (row 6). Out of reach the wrist is left turned off the hand's and turns back once the hand is in reach again. A person can release the grip with the tip under 2 cm, where a typed `rest` is refused until the gripper is lifted | The agent's rules for a person as well: 2 cm above the table with a tip that may only rise below it, 0.8 rad/s, 0.25 m/s and 1.0 rad/s at the hand, the workspace box of the arm profile and an arm that stands out of reach. It costs a person who cannot work close to the table or at the edge of the reach |
+| 26 | A person's limits on the rig | Decided by the owner on 2026-11-18: the rules that hold for the agent were unreasonably strict for a person who sees the arm, so a person's limits are relaxed, and only a person's. (1) The table is a floor: a person's gripper tip stops 0.5 cm above the table plane and moves freely above it. The human checker has a table clearance of its own (`limits.human.table_clearance_m`, 0.0 in the rig's file), and the human program stops the tip 0.005 m above the height WELCOME names for it. The build has no rule of the highest tip so far, no lift-only rule inside the agent's last grasp region, no drive that waits for a lift and no one-step start of the human program. (2) The joint speed limit is 1.6 rad/s (row 6), with a step limit of 0.10 rad (row 8). (3) The hand speed limit is 0.5 m/s and 2.0 rad/s. (4) The tip box is 0.10 to 0.55 m forward, 0.50 m to each side and -0.01 to 0.70 m in height (`limits.human.workspace_min`, `limits.human.workspace_max`). (5) Where the hand asks for a pose out of reach the arm follows as far as it can, the tip's position first and the wrist's angle second, and the engagement goes on; the `ik.reach` block of the human program's file holds the rules (the paragraph "A person driving the arm" above). The agent's limits, the typed `rest` with its 0.02 m, the hand-back and the recovery checker are not touched: the three keys of the table and the tip box are refused under `limits.agent` and `limits.recovery` | With 0.5 cm of room the fingers, or an object held in the jaws, can touch the table where the kinematic model's table plane is off or the arm droops under its joint target. Nothing guards an arm that sinks by its droop with each squeeze, down to the stop. The contact monitor has not run at 1.6 rad/s (row 6). Out of reach the gripper's angle is left off the hand's, by up to `ik.reach.max_wrist_give_rad` (1.5 rad), and turns back once the hand is in reach again and moves. A person can release the grip with the tip under 2 cm, where a typed `rest` is refused until the gripper is lifted | The agent's rules for a person as well: 2 cm above the table with a tip that may only rise below it, 0.8 rad/s, 0.25 m/s and 1.0 rad/s at the hand, the workspace box of the arm profile and an arm that stands out of reach. It costs a person who cannot work close to the table or at the edge of the reach |
 
 **What is not tested without a headset.** The tests of the human path cover the build's placement only, on one
 machine: the human program attached to the robot link service, and attached at the robot app's own socket
@@ -1553,12 +1625,16 @@ machine: the human program attached to the robot link service, and attached at t
 inside the human program or from HUMAN_SETPOINT link messages that a test makes. No controller sample has passed
 through a Teleop Session Server into this code, because Isaac Capture has no way to send controller SAMPLES without
 a headset; the human program's entry into the remote session, READY, staleness and re-entry are tested against a
-stand-in for the server that carries no controller data. The first real controller data reach this code in the
-session with the headset. Also never run: right A and right B over a remote session; a recentre of the headset
+stand-in for the server that carries no controller data. The first real controller data reach this code in a
+session with the headset. A person drove the real arm in such a session on 2026-11-18 (the status paragraph at the
+top); the repository holds no record of it, and of the list that follows it is known only that a close of the jaws by
+the trigger held an object and that the trigger's openings, then in steps, did not move the jaws. Never run by a
+test, and not recorded for that session: right A and right B over a remote session; a recentre of the headset
 view; the typed `takeover` and `handback` at a real terminal; the viewer's page in a browser window with a person
 in front of it; demo 2 on one machine by hand; the human program on a Thor, and its remote session between two
-machines; the trigger of a real controller on real jaws; and human driving on the rig. Not measured: the round trip
-through the robot app's own socket on a Thor, and the delay the human program adds.
+machines; an opening of real jaws by the trigger with `human.jaw_release: open_fully`; and human driving on the rig
+by the checklist of the first session. Not measured: the round trip through the robot app's own socket on a Thor, and
+the delay the human program adds.
 
 ## 22. Evidence
 
@@ -1576,16 +1652,20 @@ Run on the rig, by the README's account: the programs on both machines, in sessi
 a pick, a lift, a hold and a place of an object by the agent on the real arm at 0.1 rad/s, with the agent program
 on the workstation and the robot app on the Thor, which the rig owner reported on 2026-11-16 and of which the
 repository holds no record; and a run of 2026-11-17 with the full stack, the camera connection and the robot
-connection between the two machines, whose run folder holds the measurements of 14 moves and 4 jaw commands. The
+connection between the two machines, whose run folder holds the measurements of 14 moves and 4 jaw commands; and a
+session of 2026-11-18 in which a person took the real arm over and drove it, a close of the jaws by the trigger held
+an object and the trigger's openings in steps did not move the jaws, of which the repository holds no record. The
 README marks no step of its checklist for the rig as run: no record of the session of 2026-11-16 says which steps
 passed.
 
 Never run by a test: any motion of the real arm, any model call and any task on the full stack; anything between
 two machines; a camera frame from a Thor; the robot app's start for the real arm other than against a stand-in for
 the motor library; an Isaac Capture build on a Thor; the viewer's page in a browser window with a person in front
-of it; a line typed by a person at a real terminal. The README reports no run, by a test or on the rig, of: a
-headset, CloudXR or the Teleop Session Server with any of it; the human program on a Thor; a person's takeover or
-drive on the arm; the live view on the rig's camera and robot connection. The README names what else has not run
+of it; a line typed by a person at a real terminal; a headset, CloudXR or the Teleop Session Server with any of it;
+the human program on a Thor; the live view on the rig's camera and robot connection. The README reports no run, by a
+test or on the rig, of what was built on 2026-11-18 after that day's session: the jaws opening in one opening under
+the trigger, the speed clamp that cuts every joint by the same share, and the rules for a hand out of reach, which
+ran on the kinematic model and on stand-in motors only. The README names what else has not run
 on the real arm, the typed `rest` that ends with the motors off and the typed `on` among it. Also never run: the
 repository's pre-commit hooks and the CTest entries of the example and of the `core::Link` wrapper; the tests under
 Python 3.11 and 3.13. Every limit, speed and time in the shipped files is a first value, except the joint speeds
