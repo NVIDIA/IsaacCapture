@@ -425,19 +425,27 @@ def test_the_rate_holds_however_long_a_drawing_takes_and_however_late_it_wakes(
     monkeypatch.setattr(_Drawer, "draw", takes_a_while)
     source = scene.SyntheticSceneSource("room", 64, 36, fps=60.0)
 
+    read = threading.Semaphore(0)  # one permit for each drawing that was read
+
     def woken_late(timeout=None):
+        # Only once the reader has this drawing, so that none goes unread.
+        while not read.acquire(timeout=0.01) and not source._stop.is_set():
+            pass
         clock.now += timeout + 0.0007
         return source._stop.is_set()
 
     source._stop.wait = woken_late
     source.start()
+    stamps = []
     try:
-        stamps = [_read_any(source).timestamp_ns]
-        while stamps[-1] < 5e9:
+        for _ in range(120):
             stamps.append(_read_any(source).timestamp_ns)
+            read.release()
     finally:
         source.stop()
-    # Every drawing is one late wake-up after a whole number of periods.
+    # Each is one period after the last: a whole number of periods from
+    # the start, and one late wake-up.
+    np.testing.assert_allclose(np.diff(stamps[1:]) * 1e-9, 1.0 / 60.0, atol=1e-6)
     late = np.array(stamps[1:]) * 1e-9 * 60.0 % 1.0 / 60.0
     np.testing.assert_allclose(late, 0.0007, atol=1e-6)
 
