@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+#include "test_executable.hpp"
+
 #include <camera/camera_host.hpp>
 #include <camera/camera_reader.hpp>
 #include <camera/cuda_pool.hpp>
@@ -258,7 +260,7 @@ class PluginProcess
 public:
     explicit PluginProcess(const std::vector<std::string>& arguments)
     {
-        std::vector<std::string> owned = { CAMERA_SYNTHETIC_EXECUTABLE };
+        std::vector<std::string> owned = { test_executable(CAMERA_SYNTHETIC_EXECUTABLE) };
         owned.insert(owned.end(), arguments.begin(), arguments.end());
         std::vector<char*> argv;
         for (std::string& argument : owned)

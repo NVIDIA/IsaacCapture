@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+#include "test_executable.hpp"
+
 #include <camera/camera_host.hpp>
 #include <camera/cuda_pool.hpp>
 #include <camera/endpoint_path.hpp>
@@ -93,7 +95,7 @@ struct BenchRun
 BenchRun run_bench(const TemporaryDirectory& directory, const std::vector<std::string>& arguments)
 {
     const std::string capture = directory.file("bench_output.txt");
-    std::vector<std::string> owned = { CAMERA_BENCH_EXECUTABLE };
+    std::vector<std::string> owned = { test_executable(CAMERA_BENCH_EXECUTABLE) };
     owned.insert(owned.end(), arguments.begin(), arguments.end());
     std::vector<char*> argv;
     for (std::string& argument : owned)

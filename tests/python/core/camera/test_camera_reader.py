@@ -246,9 +246,12 @@ def test_an_image_in_cuda_memory_is_read_on_the_device(cuda_plugin):
                 frame = int.from_bytes(on_host[:8].tobytes(), "little")
                 assert image.device_frame_id == frame
                 assert np.all(on_host[8:] == (frame + 17 * stream) & 0xFF)
-                # A kernel on the device reads it where it is.
-                assert int(pixels[5:, :, :].max()) == (frame + 17 * stream) & 0xFF
-                del pixels, plane
+                # The device reads it where it is: a copy on the device, with no CuPy kernel,
+                # since the GPU runner of CI has the driver and nothing to compile one with.
+                copy = cupy.empty_like(pixels)
+                copy.data.copy_from_device(pixels.data, pixels.nbytes)
+                assert np.array_equal(cupy.asnumpy(copy).reshape(-1), on_host)
+                del copy, pixels, plane
 
             image = frames.image(0)
             for on_the_host in (
