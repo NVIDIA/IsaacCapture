@@ -278,8 +278,9 @@ void StubPoseEngine::start()
     {
         throw std::logic_error("StubPoseEngine::start() needs an initialized engine");
     }
-    state_ = State::Running;
+    // A thread that fails to start leaves the engine Initialized, so it never admits input.
     worker_ = std::thread(&StubPoseEngine::run_worker, this);
+    state_ = State::Running;
 }
 
 bool StubPoseEngine::admitting() const
