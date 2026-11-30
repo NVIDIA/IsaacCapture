@@ -124,9 +124,10 @@ struct ImageInfo
     std::uint32_t slot = 0;
     std::uint32_t flags = 0; // ImageFlag bits
 
-    // The capture's number: the SDK's, or where it has none the backend's count of the captures
-    // the SDK handed over. A capture that is not published keeps its number, so a gap between
-    // consecutive frame sets is what was dropped before publication.
+    // The capture's number, one more for each capture: the SDK's where it counts that way,
+    // otherwise the backend's count of the captures the SDK handed over. A capture that is not
+    // published keeps its number, so a gap between consecutive frame sets is what was dropped
+    // before publication.
     std::uint64_t device_frame_id = 0;
 
     // The SDK's own time for this image, as it gave it, in a clock the plugin's README names.
