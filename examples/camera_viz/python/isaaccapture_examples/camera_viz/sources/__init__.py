@@ -20,7 +20,7 @@ from .argus import ArgusSource
 from .oakd import OakdSource
 from .rtp_h264 import RtpH264Source
 from .synthetic import SyntheticSource, SyntheticStereoSource
-from .synthetic_scene import SyntheticSceneSource
+from .synthetic_scene import SyntheticSceneSource, is_scene_file, scene_file
 from .v4l2 import V4l2Source
 from .video_file import VideoFileSource
 from .zed import ZedSource, ZedStereoSource
@@ -44,6 +44,7 @@ __all__ = [
     "StereoCameraTraits",
     "check_stereo_camera",
     "describe_stereo_camera",
+    "resolve_scene_paths",
     "resolve_video_paths",
     "set_notify_sink",
     "set_verbose",
@@ -60,6 +61,18 @@ def resolve_video_paths(cfg: dict, base_dir) -> None:
             if not p.is_absolute():
                 p = Path(base_dir) / p
             cam["path"] = str(p)
+
+
+def resolve_scene_paths(cfg: dict, base_dir) -> None:
+    """Anchor the relative scene file of a ``type: synthetic`` camera to the
+    YAML file's directory (in place), as ``resolve_video_paths`` does a
+    recording. A scene given by its name is left as it is."""
+    for cam in cfg.get("cameras", []):
+        if cam.get("type") == "synthetic" and is_scene_file(cam.get("scene")):
+            p = Path(str(cam["scene"])).expanduser()
+            if not p.is_absolute():
+                p = Path(base_dir) / p
+            cam["scene"] = str(p)
 
 
 def build_local_camera(spec: dict) -> List[FrameSource]:
@@ -254,20 +267,17 @@ def _video_stereo_arguments(spec: dict, name: str) -> dict:
         ) from exc
 
 
-#: The scenes ``type: synthetic`` can draw for a stereo camera.
-_SCENES = ("room",)
-
-
 def _synthetic_scene_arguments(spec: dict, name: str) -> dict:
     """What a ``type: synthetic`` entry with a ``scene`` passes to its
     source, checked."""
     scene = spec.get("scene")
-    if scene not in _SCENES:
-        raise ValueError(
-            f"camera {name!r}: unknown scene {scene!r} (scenes: {', '.join(_SCENES)})"
-        )
+    try:
+        scene_file(scene)
+    except ValueError as exc:
+        raise ValueError(f"camera {name!r}: {exc}") from exc
     try:
         arguments = {
+            "scene": scene,
             "width": int(spec["width"]),
             "height": int(spec["height"]),
             "fps": float(spec.get("fps", 30.0)),
