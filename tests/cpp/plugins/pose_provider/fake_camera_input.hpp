@@ -67,7 +67,7 @@ public:
 
     void push(FakeFrame frame)
     {
-        enqueue(std::move(frame));
+        enqueue(queued(std::move(frame)));
     }
 
     void push(FrameLoss loss)
@@ -109,25 +109,46 @@ public:
 private:
     friend class FakeCameraInput;
 
-    using Step = std::variant<SourceDescription, FakeFrame, FrameLoss, InputEnded, InputFailed>;
-
-    // Owns both eyes' bytes and keeps the source alive; destroying it counts the release.
+    // Owns both eyes' bytes; once delivered, it keeps the source alive and destroying it counts the release.
     struct Lease
     {
-        Lease(std::shared_ptr<FakeCameraSource> owner, FakeFrame& frame)
-            : source(std::move(owner)), left(std::move(frame.left_bytes)), right(std::move(frame.right_bytes))
+        explicit Lease(FakeFrame& frame) : left(std::move(frame.left_bytes)), right(std::move(frame.right_bytes))
         {
         }
 
         ~Lease()
         {
-            ++source->released_;
+            if (source)
+            {
+                ++source->released_;
+            }
         }
 
         std::shared_ptr<FakeCameraSource> source;
         std::vector<std::byte> left;
         std::vector<std::byte> right;
     };
+
+    // A frame with its lease allocated by push(), so that poll() allocates nothing.
+    struct QueuedFrame
+    {
+        uint64_t sequence = 0;
+        StreamImage left;
+        StreamImage right;
+        std::shared_ptr<Lease> lease;
+    };
+
+    using Step = std::variant<SourceDescription, QueuedFrame, FrameLoss, InputEnded, InputFailed>;
+
+    static QueuedFrame queued(FakeFrame frame)
+    {
+        QueuedFrame out{ frame.sequence, frame.left, frame.right, std::make_shared<Lease>(frame) };
+        out.left.data = out.lease->left.data();
+        out.left.size_bytes = out.lease->left.size();
+        out.right.data = out.lease->right.data();
+        out.right.size_bytes = out.lease->right.size();
+        return out;
+    }
 
     void enqueue(Step step)
     {
@@ -192,7 +213,7 @@ private:
             std::visit(
                 [&](auto& event)
                 {
-                    if constexpr (std::is_same_v<std::decay_t<decltype(event)>, FakeFrame>)
+                    if constexpr (std::is_same_v<std::decay_t<decltype(event)>, QueuedFrame>)
                     {
                         out = deliver(std::move(event), self);
                     }
@@ -209,14 +230,10 @@ private:
         return true;
     }
 
-    static StereoFrame deliver(FakeFrame frame, std::shared_ptr<FakeCameraSource> self)
+    static StereoFrame deliver(QueuedFrame frame, const std::shared_ptr<FakeCameraSource>& self) noexcept
     {
-        auto lease = std::make_shared<Lease>(std::move(self), frame);
-        frame.left.data = lease->left.data();
-        frame.left.size_bytes = lease->left.size();
-        frame.right.data = lease->right.data();
-        frame.right.size_bytes = lease->right.size();
-        return StereoFrame(frame.sequence, frame.left, frame.right, std::move(lease));
+        frame.lease->source = self;
+        return StereoFrame(frame.sequence, frame.left, frame.right, std::move(frame.lease));
     }
 
     void detach()
