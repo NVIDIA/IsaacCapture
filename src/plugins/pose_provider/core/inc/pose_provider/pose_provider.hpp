@@ -98,7 +98,7 @@ public:
     /**
      * @brief Without @p camera_input no source description arrives, and the startup timeout fails the run. With an
      * output collection, the first update() opens the plugin session through @p session_factory, which tests pass, or
-     * else an OpenXR session that does not wait for a headset system.
+     * else an OpenXR session that does not wait for a system.
      * @throws std::invalid_argument for a null engine, a timeout outside (0, kMaxProviderTimeout] or an output
      * collection longer than kMaxOutputCollectionBytes.
      */

@@ -81,7 +81,7 @@ exposure; a stated timed event is kept.
 
 ## Output
 
-The plugin opens an OpenXR session at launch, so the runtime must already have a headset
+The plugin opens an OpenXR session at launch, so the runtime must already have an OpenXR
 system (see below). Once the engine is initialized, it publishes each estimate as an
 `se3_tracker` sample on the `--output-collection` collection; read it with an `Se3Tracker`
 on the same collection ID. A sample is valid only while the engine is tracking; any other
@@ -98,10 +98,12 @@ receives only the poses and this device status. The process exits right after it
 report, so a reader may see the exit first; the log and the exit status keep the outcome.
 
 Configure the OpenXR runtime as for the other OpenXR plugins, and start the plugin once the
-runtime has a headset system, as `TeleopSession` does by creating its own session first. If
-the session or a collection cannot open, which includes a missing runtime or one without a
-system, or if a pose cannot be published, the run fails with `Output`. A device status that
-cannot be published is logged once and no longer sent, without failing the run.
+runtime has a system, as `TeleopSession` does by creating its own session first. A system
+needs no connected headset: with CloudXR, a fixed device profile such as the default
+`Quest3` has one before any headset connects, while an `auto-*` profile has none until one
+does. If the session or a collection cannot open, which includes a missing runtime or one
+without a system, or if a pose cannot be published, the run fails with `Output`. A device
+status that cannot be published is logged once and no longer sent, without failing the run.
 
 ## Write an adapter
 
