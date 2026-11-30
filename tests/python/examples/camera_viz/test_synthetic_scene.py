@@ -20,10 +20,13 @@ from typing import ClassVar
 
 import numpy as np
 import pytest
+import yaml
+from repo_paths import repo_root
 
 from isaaccapture_examples.camera_viz.sources import (
     build_local_camera,
     build_stereo_camera,
+    describe_stereo_camera,
     resolve_scene_paths,
 )
 from isaaccapture_examples.camera_viz.sources import _egl as egl
@@ -112,6 +115,17 @@ def test_a_scene_is_a_shipped_one_by_name_or_the_path_of_a_file():
     for unknown in ("forest", "room.usd", 5, None):
         with pytest.raises(ValueError, match=r"unknown scene .* \(scenes: room, or"):
             scene.scene_file(unknown)
+
+
+def test_the_shipped_room_config_names_the_room_as_a_stereo_camera():
+    shipped = (
+        repo_root() / "examples" / "camera_viz" / "configs" / "synthetic_room.yaml"
+    )
+    config = yaml.safe_load(shipped.read_text())
+    (entry,) = config["cameras"]
+    traits = describe_stereo_camera(entry)  # opens nothing
+    assert entry["scene"] == "room" and traits.calibrated and traits.rectified
+    assert entry["name"] in config["display"]["placements"]
 
 
 def test_a_relative_scene_file_is_anchored_to_the_config(tmp_path):

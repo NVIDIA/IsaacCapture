@@ -431,7 +431,8 @@ stereo submits, and ``swap_uv: true`` for the observed SHW5G color layout. Some 
 stacks also require running ``nvargus-daemon`` with ``enableCamInfiniteTimeout=1``.
 
 Other ready-to-edit configs include ``realsense.yaml``, ``synthetic.yaml``,
-``synthetic_stereo.yaml``, ``synthetic_xr_3up.yaml``, and ``multi_camera.yaml`` in
+``synthetic_stereo.yaml``, ``synthetic_room.yaml``, ``synthetic_xr_3up.yaml``, and
+``multi_camera.yaml`` in
 :code-dir:`configs/ <examples/camera_viz/configs>`.
 
 Display modes
