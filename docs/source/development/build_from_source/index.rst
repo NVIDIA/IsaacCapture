@@ -54,8 +54,8 @@ Prerequisites
 One time setup
 --------------
 
-Install build tools and dependencies, such as CMake, clang-format. See :code-file:`build-ubuntu.yml <.github/workflows/build-ubuntu.yml>` in the GitHub repository for
-the list of dependencies. On **Ubuntu**, install build tools and clang-format:
+Install build tools and dependencies, such as CMake and clang-format. On **Ubuntu**, install
+the packages a default build uses:
 
 .. code-block:: bash
 
@@ -63,6 +63,13 @@ the list of dependencies. On **Ubuntu**, install build tools and clang-format:
    sudo apt-get install -y build-essential cmake clang-format-14 ccache patchelf pkg-config glslang-tools \
        libegl-dev libwayland-dev libx11-dev libxcursor-dev libxext-dev libxi-dev \
        libxinerama-dev libxkbcommon-dev libxrandr-dev
+
+CI (:code-file:`build-ubuntu.yml <.github/workflows/build-ubuntu.yml>`) installs these
+packages too, plus packages for jobs a default build does not run: Televiz
+(``libvulkan-dev``, see the note above), the wheel SBOM collector, the OAK camera plugin,
+and coverage. A default build does not need those. Configure checks for most of the
+packages above before it fetches anything; when one is missing, it stops and prints the
+``apt-get install`` line for it.
 
 On Ubuntu aarch64, SOMA examples also need BLAS and LAPACK development libraries to build
 ``cholespy`` from source:
