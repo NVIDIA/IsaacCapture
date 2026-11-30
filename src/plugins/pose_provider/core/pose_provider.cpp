@@ -367,7 +367,7 @@ plugin_utils::PluginDeviceStatusEntry device_status(const ProviderStatus& status
     return entry;
 }
 
-// The plugin's own session: schema push only, on an OpenXR session that does not wait for a headset system.
+// The plugin's own session: schema push only, on an OpenXR session that does not wait for a system.
 class OpenXRPoseSession final : public core::IPluginSession
 {
 public:
