@@ -49,14 +49,38 @@ under the table clearance only rise.
 The joint box and the reach. The robot app names in WELCOME the joint box its
 checker holds a person's joint target in; the joint target stops
 JOINT_BOX_MARGIN_RAD inside it. A pose that has no solution lies out of reach.
-It does not end the engagement: the arm follows as far as it can, the tip's
-position first and the wrist's angle second. Tried in this order: the
-position of the pose with the orientation of the last joint target; the
-largest of REACH_SHARES of the way to that position; the solver's nearest
-pose, one step along the edge of reach. A joint target at the joint box goes
-on along it by that nearest pose as well. The joint target stands when
-nothing brings the tip nearer. The hand is followed again, and the wrist
-turned back to it, once its pose has a solution inside the box.
+It does not end the engagement: the arm follows as far as it can, as the
+`ik.reach` block of human.yaml rules. Tried in this order: the position of
+the pose with the orientation of the last joint target; the largest of
+ik.reach.position_shares of the way to that position; the solver's nearest
+pose, one step along the edge of reach. With ik.reach.wrist "second" that
+step is for the tip's position first: the wrist gives way for it, by
+ik.reach.max_wrist_give_rad from the hand's orientation at most, and turns
+toward the hand where that leaves the tip in place. For that turn the
+joints that are not of the wrist, the last ik.reach.wrist_joints, go no
+further than for the tip's way. With "keep" the
+wrist's turn is weighed against the tip's way. A joint target at the joint
+box goes on along it by that nearest pose as well. The joint target stands
+when nothing brings the tip nearer. The hand is followed again, and the
+wrist turned back to it, once its pose has a solution inside the box. A pass
+is short when its pose has no solution or the joint box takes of its step:
+the note names the joint at the box, and says NOTE_OUT_OF_REACH on every
+other short pass from ik.max_failures short passes in a row on. From a short
+pass until a whole pass solves for the hand's own pose the arm is on its way
+back to the hand: a solution that is a jump then does not end the engagement.
+It is not taken, the pass is short, and the arm comes on by one step of the
+nearest pose, in which every joint may turn the gripper: the pose has a
+solution.
+
+At rest under a still hand. On those passes, from a short pass until a whole
+pass solves for the hand's own pose, the `ik.reach` block rules when the
+joints come to rest. The hand is still while the pose asked for moves slower
+than still_hand_m_s and turns slower than still_hand_rad_s. A pass brings
+the tip nearer when its joint target has the tip a pass of still_tip_m_s
+nearer the hand's point. Under a still hand the passes that bring the tip no
+nearer take no joint further than rest_joint_way_rad in all, and none of
+them moves a joint later than rest_within_s after the tip last came nearer.
+The arm goes on when the hand moves.
 
 The hold-back. The joint target goes no further than HOLD_BACK_STEPS of the
 robot app's steps ahead of where its own joint target can be: its last one in
@@ -118,6 +142,7 @@ from ..protocol.messages import (
 from .types import (
     AHEAD_NOTE_CM,
     LIMITER_PASS_S,
+    MAX_AHEAD_TURN_RAD,
     NOTE_AT_JOINT_LIMIT,
     NOTE_AT_LIMIT,
     NOTE_CATCHING_UP,
@@ -126,6 +151,7 @@ from .types import (
     TIP_FLOOR_MARGIN_M,
     WALL_NAMES,
     WALL_TABLE,
+    WRIST_KEEP,
     FeedStep,
     GraphPort,
     GraphStep,
@@ -160,12 +186,6 @@ REST_WAIT_S = 0.5
 DRIVE_ON_NOTE_S = 1.0
 # A pose step whose solution is a jump is halved up to this often.
 STEP_HALVINGS = 3
-# For a pose with no solution: the shares of the way to its position that are
-# tried with the orientation of the last joint target, the largest first.
-REACH_SHARES = (1.0, 0.5, 0.25)
-# The farthest the hand may be turned ahead of the last joint target's tip,
-# rad. Near a half turn the shorter way round is not the hand's way for sure.
-MAX_AHEAD_TURN_RAD = 2.0
 # The note NOTE_CATCHING_UP gives the distance as AHEAD_NOTE_CM, then in steps
 # of AHEAD_NOTE_STEP_CM, and stands until the hand is AHEAD_NOTE_SLACK_CM
 # outside its step: a note that changed on every pass would make a new line
@@ -367,6 +387,19 @@ class _Pass:
         return bool(self.human.get("takeover_open"))
 
 
+@dataclass
+class _Still:
+    """The leftover motion under a still hand, out of reach."""
+
+    goal: np.ndarray  # the 4x4 pose asked for on the last pass
+    # How far each joint has gone on passes that brought the tip no nearer,
+    # since the hand moved, rad.
+    ways: np.ndarray
+    # When the first such pass was since the hand moved or the tip came
+    # nearer; None: there was none.
+    since: float | None = None
+
+
 class _Button:
     """One button of the right controller, with the hold of its newest press.
 
@@ -487,7 +520,11 @@ class HumanLogic:
         self._held_since: float | None = None
         self._behind = 0  # rises on a pass that was held back, falls on another
         self._behind_shown = False  # the note says NOTE_THOR_BEHIND
-        self._failures = 0  # passes in a row whose pose had no solution
+        self._failures = 0  # short passes in a row
+        # A pass was short and no whole pass has solved for the hand's own
+        # pose since: the arm is on its way back to the hand.
+        self._returning = False
+        self._still: _Still | None = None  # None: no pass of this engagement yet
         self._ended = ""  # why the workstation ended the last engagement
         self._moved = False  # an engagement ran while this takeover was open
         self._a = _Button()
@@ -1002,6 +1039,8 @@ class HumanLogic:
             self._behind = 0
             self._behind_shown = False
             self._failures = 0
+            self._returning = False
+            self._still = None
             self._moved = True
             self._refusal = None
             self._counts["engagements"] += 1
@@ -1203,45 +1242,119 @@ class HumanLogic:
     ) -> tuple[float, ...] | None:
         """This pass's joint target toward goal; None when the engagement ends here.
 
-        A solution that is a jump ends the engagement. A pose with no
-        solution is out of reach: its position is tried with the
-        orientation of seed, the last joint target, and then the solver's
-        nearest pose. A solution outside the robot app's joint box is gone
-        toward as far as the box allows, and from there the nearest pose
-        inside it. The joint target stands at seed when nothing brings the
-        tip nearer; the engagement goes on.
+        A solution that is a jump ends the engagement, unless the arm is
+        on its way back to the hand: there the solver's nearest pose is
+        taken. A pose with no solution is out of reach: its position is
+        tried with the orientation of seed, the last joint target, and then
+        the solver's nearest pose. A solution outside the robot app's joint
+        box is gone toward as far as the box allows, and from there the
+        nearest pose inside it. The joint target stands at seed when nothing
+        brings the tip nearer; the engagement goes on. A pass is short when
+        its pose had no solution, or one that is a jump, or the joint box
+        took of its step.
         """
         solved, pose = self._solve(goal, at, seed, since)
         q = None if solved.problem else _joints(solved.q, len(seed))
         self._joint_room = _room(p.joint_box, np.array(seed), self._joint_room)
         near = False  # the joint values are those of the solver's nearest pose
+        jumped = False  # the pose has a solution, one that is a jump
+        short = q is None
+        stand = ""
         if q is None:
             problem = solved.problem or "no IK solution (no usable joint values)"
-            if problem.startswith(_JUMP):
+            if not problem.startswith(_JUMP):
+                q = self._held(pose, at, seed)
+            elif self._returning:
+                # The nearest pose toward the whole step of the pass, not the
+                # last halved one.
+                metres, rad = self._pass_limits(since)
+                pose = _toward(at, goal, metres, rad, self._settings.ik.tol)
+                jumped = True
+            else:
                 self._end("jump", problem)
                 return None
-            self._failures += 1
-            q = self._held(pose, at, seed)
             if q is None:
-                q, near = self._edge(pose, goal, seed), True
-        else:
-            self._failures = 0
-        reached = self._failures < self._settings.ik.max_failures
-        self._stand = "" if reached else NOTE_OUT_OF_REACH
-        if q == seed:
-            return seed
-        q = self._limited(seed, q, since, p)
-        share, joint = _share_inside(seed, q, *self._joint_room)
-        if joint is not None:
-            self._stand = NOTE_AT_JOINT_LIMIT.format(joint=joint + 1)
-            q = tuple(a + share * (b - a) for a, b in zip(seed, q))
-            if share <= _EPS and not near:
-                # The box takes the whole step: along it, as at the edge of reach.
+                q = self._edge(pose, goal, at, seed, since, p, jumped)
                 near = True
-                q = self._limited(seed, self._edge(pose, goal, seed), since, p)
-        if near and q != seed:
-            q = self._kept(seed, q, at, since)
-        return q
+        if q != seed:
+            q = self._limited(seed, q, since, p)
+            share, joint = _share_inside(seed, q, *self._joint_room)
+            if joint is not None:
+                short = True
+                stand = NOTE_AT_JOINT_LIMIT.format(joint=joint + 1)
+                q = tuple(a + share * (b - a) for a, b in zip(seed, q))
+                if share <= _EPS and not near:
+                    # The box takes the whole step: along it, as at the edge
+                    # of reach.
+                    near = True
+                    q = self._edge(pose, goal, at, seed, since, p)
+                    q = self._limited(seed, q, since, p)
+            if near and q != seed:
+                q = self._kept(seed, q, at, since)
+        self._failures = self._failures + 1 if short else 0
+        if short:
+            self._returning = True
+        elif np.array_equal(pose, goal):
+            self._returning = False
+        if not stand and self._failures >= self._settings.ik.max_failures:
+            stand = NOTE_OUT_OF_REACH
+        self._stand = stand
+        if not (short or self._returning):
+            self._still = None
+            return q
+        return self._rested(goal, at, seed, q, since, p)
+
+    def _rested(
+        self,
+        goal: np.ndarray,
+        at: np.ndarray,
+        seed: tuple[float, ...],
+        q: tuple[float, ...],
+        since: float,
+        p: _Pass,
+    ) -> tuple[float, ...]:
+        """q, or the joint values on the way to it from seed that the rest rule allows.
+
+        For a pass out of reach or on the way back, as the `ik.reach` block
+        rules. The hand is still while goal moves slower than
+        still_hand_m_s and turns slower than still_hand_rad_s. The tip comes
+        nearer when the tip of q is nearer goal than that of seed by a pass
+        of still_tip_m_s. Under a still hand the passes that bring the tip
+        no nearer take each joint no further than rest_joint_way_rad in all,
+        every joint by the same share of its way, and the last of them that
+        moves a joint comes rest_within_s after the tip last came nearer.
+        """
+        reach = self._settings.ik.reach
+        span = max(since, self._period)
+        last = self._still
+        if (
+            last is None
+            or float(np.linalg.norm(goal[:3, 3] - last.goal[:3, 3]))
+            >= reach.still_hand_m_s * span
+            or _axis_angle(last.goal[:3, :3].T @ goal[:3, :3])[1]
+            >= reach.still_hand_rad_s * span
+        ):
+            self._still = _Still(goal, np.zeros(len(seed)))
+            return q
+        last.goal = goal
+        if q == seed:
+            return q
+        off_m = float(np.linalg.norm(goal[:3, 3] - at[:3, 3]))
+        left_m = float(np.linalg.norm(goal[:3, 3] - self._solver.fk(q)[:3, 3]))
+        if off_m - left_m >= reach.still_tip_m_s * self._period:
+            last.since = None
+            return q
+        if last.since is None:
+            last.since = p.now_mono
+        if p.now_mono - last.since > reach.rest_within_s - self._period + _EPS:
+            return seed
+        ways = np.abs(np.array(q) - np.array(seed))
+        room = reach.rest_joint_way_rad - last.ways
+        share = min(1.0, float(np.min(room[ways > 0.0] / ways[ways > 0.0])))
+        if share <= _EPS:
+            return seed
+        last.ways += share * ways
+        return tuple(a + share * (b - a) for a, b in zip(seed, q))
 
     def _held(
         self, pose: np.ndarray, at: np.ndarray, seed: tuple[float, ...]
@@ -1249,12 +1362,12 @@ class HumanLogic:
         """Joint values for the position of a pose with no solution; None: none.
 
         The orientation is that of `at`, the pose of seed. The largest of
-        REACH_SHARES of the way from `at` to the position that solves; a
-        jump among them is not taken.
+        ik.reach.position_shares of the way from `at` to the position that
+        solves; a jump among them is not taken.
         """
         held = np.array(at, dtype=np.float64)
         way = pose[:3, 3] - at[:3, 3]
-        for share in REACH_SHARES:
+        for share in self._settings.ik.reach.position_shares:
             held[:3, 3] = at[:3, 3] + share * way
             solved = self._solver.solve(held, seed)
             q = None if solved.problem else _joints(solved.q, len(seed))
@@ -1263,17 +1376,38 @@ class HumanLogic:
         return None
 
     def _edge(
-        self, pose: np.ndarray, goal: np.ndarray, seed: tuple[float, ...]
+        self,
+        pose: np.ndarray,
+        goal: np.ndarray,
+        at: np.ndarray,
+        seed: tuple[float, ...],
+        since: float,
+        p: _Pass,
+        solved: bool = False,
     ) -> tuple[float, ...]:
         """The joint values of the solver's nearest pose; seed when it has none.
 
-        Nearest to the position of pose, this pass's step toward goal, with
-        the orientation of goal, inside this engagement's joint room.
+        Inside this engagement's joint room. With ik.reach.wrist "keep":
+        nearest to the position of pose, this pass's step toward goal, with
+        the orientation of goal. Else nearest to the pose one pass of
+        the hand speed limits from `at` toward goal, no joint further from
+        seed than a pass of the joint speed limit, and the wrist's give
+        measured from the orientation of goal. solved: the pose of this
+        pass has a solution, one that is a jump.
         """
-        asked = np.array(goal, dtype=np.float64)
-        asked[:3, 3] = pose[:3, 3]
-        solved = self._solver.nearest(asked, seed, *self._joint_room)
-        q = None if solved.problem else _joints(solved.q, len(seed))
+        low, high = self._joint_room
+        if self._settings.ik.reach.wrist == WRIST_KEEP:
+            asked = np.array(goal, dtype=np.float64)
+            asked[:3, 3] = pose[:3, 3]
+            step = self._solver.nearest(asked, seed, low, high)
+        else:
+            metres, rad = self._pass_limits(since)
+            asked = _toward(at, goal, metres, rad, self._settings.ik.tol)
+            start, most = np.array(seed), self._joint_step(since, p)
+            low, high = np.maximum(low, start - most), np.minimum(high, start + most)
+            hand = goal[:3, :3]
+            step = self._solver.nearest(asked, seed, low, high, hand, solved)
+        q = None if step.problem else _joints(step.q, len(seed))
         return seed if q is None else q
 
     def _kept(
@@ -1287,7 +1421,8 @@ class HumanLogic:
 
         The share of the way from seed to q on which the tip is no faster
         than the hand speed limits. seed when the tip would leave this
-        engagement's room; it may stay as far outside as it is.
+        engagement's room by more than a solve leaves of its pose; a tip
+        outside it may stay as far outside as it is.
         """
         metres, rad = self._pass_limits(since)
         to = self._solver.fk(q)
@@ -1300,8 +1435,8 @@ class HumanLogic:
         low, high = self._room
         slack = self._settings.ik.tol
         tip, was = to[:3, 3], at[:3, 3]
-        inside = np.all(tip >= np.minimum(low, was) - slack) and np.all(
-            tip <= np.maximum(high, was) + slack
+        inside = np.all(tip >= np.minimum(low - slack, was)) and np.all(
+            tip <= np.maximum(high + slack, was)
         )
         return q if inside else seed
 
@@ -1350,14 +1485,18 @@ class HumanLogic:
         periods. Every joint moves by the same share of its way, so the
         direction in joint space is kept.
         """
-        span = min(since, self._period, p.thor_period_s)
-        most = JOINT_SPEED_SHARE * p.thor_speed * span
+        most = self._joint_step(since, p)
         ways = [to - start for start, to in zip(seed, q)]
         far = max(abs(way) for way in ways)
         if far <= most:
             return q
         share = most / far
         return tuple(start + share * way for start, way in zip(seed, ways))
+
+    def _joint_step(self, since: float, p: _Pass) -> float:
+        """The farthest a joint of the joint target moves on this pass, rad."""
+        span = min(since, self._period, p.thor_period_s)
+        return JOINT_SPEED_SHARE * p.thor_speed * span
 
     def _end(self, key: str, why: str) -> None:
         """End the engagement on the workstation; only a new squeeze starts one."""
@@ -1366,6 +1505,8 @@ class HumanLogic:
         self._ended = why
         self._q_sent = None
         self._failures = 0
+        self._returning = False
+        self._still = None
         self._counts[key] += 1
         self._later(logging.INFO, "engagement ended: %s", why)
 

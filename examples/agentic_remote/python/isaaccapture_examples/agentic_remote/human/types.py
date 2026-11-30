@@ -46,6 +46,15 @@ TIP_FLOOR_MARGIN_M = 0.005
 # checker does.
 NOTE_OUT_OF_REACH = "out of reach"
 NOTE_AT_JOINT_LIMIT = "at a joint limit: joint {joint}"
+# The farthest the hand may be turned ahead of the last joint target's tip,
+# rad. Near a half turn the shorter way round is not the hand's way for sure.
+MAX_AHEAD_TURN_RAD = 2.0
+# ik.reach.wrist, what the wrist does for a hand out of reach. WRIST_SECOND:
+# it gives way for the tip's position. WRIST_KEEP: its turn is weighed
+# against the tip's way.
+WRIST_SECOND = "second"
+WRIST_KEEP = "keep"
+WRIST_RULES = (WRIST_SECOND, WRIST_KEEP)
 # What they say while the joint target is held back for a robot app whose own
 # joint target comes on slower than its speed clamp allows.
 NOTE_THOR_BEHIND = "the robot app is behind: the arm follows slower"
@@ -74,6 +83,41 @@ class RetargetSettings:
 
 
 @dataclass(frozen=True)
+class ReachSettings:
+    """The `ik.reach` block of human.yaml: a hand out of the arm's reach."""
+
+    wrist: str = WRIST_SECOND  # one of WRIST_RULES
+    # WRIST_SECOND: the farthest the wrist gives way from the hand's
+    # orientation, rad; below MAX_AHEAD_TURN_RAD.
+    max_wrist_give_rad: float = 1.5
+    # WRIST_SECOND: what 1 rad of the wrist's turn is worth of the tip's way, m.
+    wrist_cost_m_per_rad: float = 0.001
+    # WRIST_SECOND: the last so many joints of the arm are the wrist. For the
+    # gripper's angle the others go no further than for the tip's way.
+    wrist_joints: int = 3
+    # What 1 rad of the wrist's turn weighs in the least-squares step, m.
+    turn_weight_m_per_rad: float = 0.1
+    damping_m_per_rad: float = 0.02  # of the least-squares step
+    min_gain_m: float = 2e-6  # the least a step brings the pose nearer
+    # The shares of the step that are tried, the largest first.
+    step_shares: tuple[float, ...] = (1.0, 0.5, 0.25, 0.125)
+    # The shares of the way to the pose's position that are tried with the
+    # orientation of the last joint target, the largest first.
+    position_shares: tuple[float, ...] = (1.0, 0.5, 0.25)
+    # The hand is still while it moves slower than this, m/s, and turns
+    # slower than this, rad/s.
+    still_hand_m_s: float = 0.05
+    still_hand_rad_s: float = 0.05
+    # The tip comes no nearer while it nears the hand slower than this, m/s.
+    still_tip_m_s: float = 0.001
+    # Under a still hand, from when the tip comes no nearer: every joint of
+    # the joint target is at rest within rest_within_s, s, and none goes
+    # further than rest_joint_way_rad, rad.
+    rest_within_s: float = 0.3
+    rest_joint_way_rad: float = 0.05
+
+
+@dataclass(frozen=True)
 class IkSettings:
     """The `ik` block of human.yaml."""
 
@@ -84,6 +128,7 @@ class IkSettings:
     max_ahead_rad: float = 0.08
     max_ahead_m: float = 0.5
     max_failures: int = 5
+    reach: ReachSettings = ReachSettings()
 
 
 @dataclass(frozen=True)
@@ -208,8 +253,13 @@ class SolverPort(Protocol):
         q_seed: Sequence[float],
         low: Sequence[float] | None = None,
         high: Sequence[float] | None = None,
+        hand: np.ndarray | None = None,
+        solved: bool = False,
     ) -> IkStep:
         """Joint values one step from q_seed toward a pose with no solution.
 
         The tip's position first; each joint inside low..high when given.
+        hand is the 3x3 orientation the wrist's give is measured from; None:
+        that of base_T_ee. solved: the pose has a solution, one that is a
+        jump, and every joint may turn the gripper toward it.
         """
