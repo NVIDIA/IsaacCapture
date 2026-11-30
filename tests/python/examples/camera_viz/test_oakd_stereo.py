@@ -1,11 +1,12 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 """The OAK-D as a stereo camera: the pair of one capture and, on a model
-that can, its colour camera's picture of the same instant.
+that can, its colour camera's picture of the same instant. And as the
+streams a viewer or sender reads, from the same device.
 
 What the source reads from a device and how it matches frames is tested
-everywhere. The source itself runs against a stand-in for depthai; that
-needs cupy + a CUDA device and skips cleanly without one.
+everywhere. The sources themselves run against a stand-in for depthai;
+that needs cupy + a CUDA device and skips cleanly without one.
 """
 
 from __future__ import annotations
@@ -22,11 +23,14 @@ import numpy as np
 import pytest
 
 from isaaccapture_examples.camera_viz.sources import (
+    OakdSource,
+    PairedFrameSource,
+    build_local_camera,
     build_stereo_camera,
     check_stereo_camera,
     describe_stereo_camera,
 )
-from isaaccapture_examples.camera_viz.sources import oakd
+from isaaccapture_examples.camera_viz.sources import _helpers, oakd
 
 PAIR = {"name": "oak", "type": "oakd", "stereo": True, "width": 64, "height": 40}
 WITH_PICTURE = {
@@ -309,6 +313,17 @@ def test_frames_that_never_match_do_not_pile_up():
     assert len(matcher._frames["left"]) == 4
 
 
+def test_matching_goes_on_after_the_device_s_clock_starts_again():
+    matcher = oakd.FrameMatcher(("left", "right"))
+    for n in range(8):  # left frames of the last clock, never matched
+        matcher.add("left", (100_000 + n) * 22 * MS, f"old{n}")
+    for n in (1, 2, 3):
+        matcher.add("left", n * 22 * MS, f"L{n}")
+        matcher.add("right", n * 22 * MS, f"R{n}")
+        assert matcher.take_next()[1] == {"left": f"L{n}", "right": f"R{n}"}
+    assert matcher.take_next() is None
+
+
 def test_a_device_timestamp_becomes_whole_nanoseconds():
     assert oakd._device_ns(timedelta(seconds=3, microseconds=7)) == 3_000_007_000
 
@@ -354,6 +369,7 @@ class _Output:
         self._queue = queue
 
     def createOutputQueue(self, maxSize, blocking):
+        self._queue.max_size = maxSize
         return self._queue
 
 
@@ -407,12 +423,13 @@ class _Pipeline:
     def __init__(self, device):
         self.device = device
         self.cameras, self.imu = [], None
-        self.capture = 0
+        self.capture = self.calls = 0
+        self.chunk_size = None
         self._last = 0.0
         device.pipeline = self
 
-    def setXLinkChunkSize(self, _size):
-        pass
+    def setXLinkChunkSize(self, size):
+        self.chunk_size = size
 
     def create(self, node_type):
         node = node_type()
@@ -429,7 +446,11 @@ class _Pipeline:
         pass
 
     def processTasks(self):
+        self.calls += 1
         if time.monotonic() - self._last < 0.004:
+            return
+        permits = self.device.permits
+        if permits is not None and not permits.acquire(blocking=False):
             return
         self._last = time.monotonic()
         self.capture += 1
@@ -442,6 +463,8 @@ class _Pipeline:
             sensor = {"CAM_B": "left", "CAM_C": "right", "CAM_A": "picture"}[
                 camera.socket.name
             ]
+            if self.capture in self.device.lost_frames.get(sensor, ()):
+                continue
             offset_us = self.device.offsets_us[sensor]
             camera.queue.items.append(
                 _ImgFrame(self.capture, sensor, camera.size, offset_us)
@@ -467,6 +490,10 @@ class _Device:
     refused_sizes: ClassVar[tuple] = ()
     #: Per opened device, in order: after how many captures its link fails.
     link_fails_after: ClassVar[dict] = {}
+    #: Per sensor, the captures whose frame never arrives.
+    lost_frames: ClassVar[dict] = {}
+    #: A semaphore: the device then sends a capture only for a permit.
+    permits: ClassVar[object] = None
 
     @staticmethod
     def getAllAvailableDevices():
@@ -512,7 +539,7 @@ def depthai(monkeypatch):
     dai.CameraBoardSocket = types.SimpleNamespace(CAM_A=COLOR, CAM_B=LEFT, CAM_C=RIGHT)
     dai.node = types.SimpleNamespace(Camera=_CameraNode, IMU=_ImuNode)
     dai.ImgFrame = types.SimpleNamespace(
-        Type=types.SimpleNamespace(GRAY8="GRAY8", NV12="NV12")
+        Type=types.SimpleNamespace(GRAY8="GRAY8", NV12="NV12", BGR888p="BGR888p")
     )
     dai.ImgResizeMode = types.SimpleNamespace(CROP="CROP")
     dai.CameraControl = types.SimpleNamespace(
@@ -859,6 +886,35 @@ def test_an_error_after_the_first_capture_is_final(depthai, monkeypatch):
 
 
 @requires_gpu
+def test_a_source_started_again_after_its_error_opens_the_device_anew(
+    depthai, monkeypatch
+):
+    source = build_stereo_camera(PAIR)
+    source.start()
+    try:
+        _wait(source)
+        monkeypatch.setattr(_Device, "link_fails_after", {0: 0})  # from now on
+        assert "the device stopped" in _error(source)
+        source.start()  # a new session, on the reopened device's clock
+        _wait(source)
+    finally:
+        source.stop()
+    assert len(depthai) == 2 and depthai[0].closed and depthai[1].closed
+
+
+@requires_gpu
+def test_a_source_started_twice_is_stopped_by_one_stop(depthai):
+    source = build_stereo_camera(PAIR)
+    source.start()
+    source.start()
+    try:
+        _wait(source)
+    finally:
+        source.stop()
+    assert len(depthai) == 1 and depthai[0].closed
+
+
+@requires_gpu
 def test_an_error_after_imu_samples_were_read_is_final_too(depthai, monkeypatch):
     """They carry the device's clock as well, capture or no capture."""
     # The right sensor trails the left by 5 ms: no pair ever matches.
@@ -928,3 +984,230 @@ def test_frames_of_another_size_than_asked_for_end_the_source(depthai, monkeypat
         assert "sent left frames of 10x10, not the 64x40" in _error(source)
     finally:
         source.stop()
+
+
+# ── the streams a viewer or sender reads (GPU) ──────────────────────
+
+VIEWED = [PAIR, {**PAIR, "mode": "stereo_rgb"}]
+
+
+def _captures(frame):
+    """Which capture each eye of a viewer's frame shows."""
+    left, right = frame.image.get(), frame.image_right.get()
+    return int(left[0, 0, 0]), int(right[0, 0, 0]) - 100
+
+
+def _send_one(devices, permits):
+    """Let the device send one capture, and wait until the source has
+    dealt with it."""
+    deadline = time.monotonic() + 10.0
+
+    def wait_until(reached):
+        while not reached():
+            assert time.monotonic() < deadline, "the device did not get there"
+            time.sleep(0.001)
+
+    wait_until(lambda: devices and devices[-1].pipeline is not None)
+    pipeline = devices[-1].pipeline
+    sent = pipeline.capture
+    permits.release()
+    wait_until(lambda: pipeline.capture > sent)
+    # Once the producer calls again, it has published what that call brought.
+    calls = pipeline.calls
+    wait_until(lambda: pipeline.calls > calls)
+
+
+@requires_gpu
+@pytest.mark.parametrize("entry", VIEWED, ids=["stereo", "stereo_rgb"])
+def test_a_viewer_s_two_eyes_go_out_together_as_one_capture(
+    depthai, monkeypatch, entry
+):
+    permits = threading.Semaphore(0)
+    monkeypatch.setattr(_Device, "permits", permits)
+    # The second capture's right frame never arrives.
+    monkeypatch.setattr(_Device, "lost_frames", {"right": (2,)})
+    [pair] = build_local_camera(entry)
+    # The sender takes the two eyes apart again.
+    assert isinstance(pair, PairedFrameSource)
+    assert isinstance(pair.left, OakdSource) and isinstance(pair.right, OakdSource)
+    pair.start()
+    try:
+        _send_one(depthai, permits)
+        assert _captures(pair.latest()) == (1, 1)
+        _send_one(depthai, permits)
+        assert pair.latest() is None, "a left frame went out without its right"
+        _send_one(depthai, permits)
+        assert _captures(pair.latest()) == (3, 3)
+    finally:
+        pair.stop()
+    assert len(depthai) == 1 and depthai[0].closed
+    # The device is asked for nothing a viewer did not ask for before.
+    pipeline = depthai[0].pipeline
+    assert pipeline.chunk_size is None
+    assert not hasattr(depthai[0], "reconnection_attempts")
+    assert {camera.queue.max_size for camera in pipeline.cameras} == {4}
+    assert {camera.initialControl.sync for camera in pipeline.cameras} == {None}
+
+
+@requires_gpu
+def test_a_viewer_still_sees_a_pair_that_is_not_frame_synced(depthai, monkeypatch):
+    """Each left frame goes out with the right frame nearest in time,
+    where a stereo camera refuses such a pair."""
+    permits = threading.Semaphore(0)
+    monkeypatch.setattr(_Device, "permits", permits)
+    # The right sensor trails the left by 5 ms.
+    monkeypatch.setattr(_Device, "offsets_us", {"left": 0, "right": 5000})
+    [pair] = build_local_camera(PAIR)
+    pair.start()
+    try:
+        for capture in (1, 2):
+            _send_one(depthai, permits)
+            assert _captures(pair.latest()) == (capture, capture)
+    finally:
+        pair.stop()
+
+
+@requires_gpu
+def test_a_viewer_waits_for_an_eye_that_sends_nothing_and_says_so_once(
+    depthai, monkeypatch
+):
+    """Where a stereo camera gives up on a device without matching frames."""
+    notices = []
+    monkeypatch.setattr(_helpers, "_SINK", notices.append)
+    monkeypatch.setattr(oakd, "NO_MATCH_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(_Device, "lost_frames", {"right": range(1, 10**9)})
+
+    def said():
+        return [notice for notice in notices if "no matching pair" in notice]
+
+    [pair] = build_local_camera(PAIR)
+    pair.start()
+    try:
+        # Until the notice, and for several timeouts after it.
+        deadline, until = time.monotonic() + 10.0, None
+        while until is None or time.monotonic() < until:
+            assert time.monotonic() < deadline, "the viewer did not say so"
+            assert pair.latest() is None
+            if until is None and said():
+                until = time.monotonic() + 0.2
+            time.sleep(0.002)
+        assert len(said()) == 1
+        monkeypatch.setattr(_Device, "lost_frames", {})  # the eye sends again
+        _wait(pair)
+    finally:
+        pair.stop()
+    assert len(depthai) == 1, "the device was opened again"
+
+
+@requires_gpu
+def test_a_viewer_is_not_refused_a_colour_camera_that_is_not_synced(
+    depthai, monkeypatch
+):
+    """Nothing reads its colour stream with the pair, so that stream runs
+    by itself; and a viewer needs no calibration."""
+    monkeypatch.setattr(_Device, "sensors", {**SENSORS, "CAM_A": "IMX378"})
+    # The colour camera is 5 ms behind every capture.
+    monkeypatch.setattr(_Device, "offsets_us", {"left": 0, "right": 3, "picture": 5000})
+
+    def unreadable(_device):
+        raise RuntimeError("no calibration on this device")
+
+    monkeypatch.setattr(_Device, "readCalibration", unreadable)
+    sources = OakdSource.build(
+        "oak",
+        mode="stereo_rgb",
+        width=64,
+        height=40,
+        rgb_width=128,
+        rgb_height=80,
+        rgb_fps=15,
+    )
+    assert [s.spec.name for s in sources] == ["oak_left", "oak_right", "oak_rgb"]
+    left, right, rgb = running = list(sources)
+    for source in sources:
+        source.start()
+    try:
+        assert _wait(left).image.shape == _wait(right).image.shape == (40, 64, 4)
+        colour = _wait(rgb).image.get()
+        assert colour.shape == (80, 128, 4)
+        assert (colour[..., [0, 1, 3]] == [200, 7, 255]).all()  # BGR as RGBA
+        for source in (left, right):
+            source.stop()
+            running.remove(source)
+        # One device for all three: it runs until its last stream stops.
+        assert not depthai[0].closed
+        _wait(rgb)
+    finally:
+        for source in running:
+            source.stop()
+    assert len(depthai) == 1 and depthai[0].closed
+    cameras = {camera.socket.name: camera for camera in depthai[0].pipeline.cameras}
+    # The sync line is left to the device, and the colour stream keeps a
+    # format and a rate of its own.
+    assert {camera.initialControl.sync for camera in cameras.values()} == {None}
+    colour_camera = cameras["CAM_A"]
+    assert (colour_camera.size, colour_camera.type) == ((128, 80), "BGR888p")
+    assert (colour_camera.fps, cameras["CAM_B"].fps) == (15, 30)
+
+
+@requires_gpu
+def test_one_camera_alone_is_one_stream_of_its_colour_frames(depthai):
+    [source] = build_local_camera(
+        {"name": "oak", "type": "oakd", "width": 128, "height": 80}
+    )
+    assert source.spec.name == "oak_mono"
+    source.start()
+    try:
+        frame = _wait(source, 3)
+        image = frame.image.get()
+        assert image.shape == (80, 128, 4) and frame.image_right is None
+        assert (image[..., [0, 1, 3]] == [200, 7, 255]).all()  # BGR as RGBA
+    finally:
+        source.stop()
+    assert len(depthai) == 1 and depthai[0].closed
+    [camera] = depthai[0].pipeline.cameras
+    assert (camera.socket.name, camera.size) == ("CAM_A", (128, 80))
+    assert (camera.type, camera.fps, camera.resize) == ("BGR888p", 30, "CROP")
+    assert camera.initialControl.sync is None and camera.queue.max_size == 4
+    # The link's chunks and depthai's own reconnecting are left as they are.
+    assert depthai[0].pipeline.chunk_size is None
+    assert not hasattr(depthai[0], "reconnection_attempts")
+
+
+@requires_gpu
+def test_a_viewer_s_device_is_opened_again_after_an_error(depthai, monkeypatch):
+    """Its frames carry no device clock, so it shows whatever the reopened
+    device sends. A stereo camera's error at this point is final."""
+    monkeypatch.setattr(_Device, "link_fails_after", {0: 3})
+    [pair] = build_local_camera(PAIR)
+    pair.start()
+    try:
+        _wait(pair)
+        deadline = time.monotonic() + 10.0
+        while len(depthai) < 2:
+            assert time.monotonic() < deadline, "the device was not opened again"
+            pair.latest()
+            time.sleep(0.002)
+        # At most one frame of the first device is still unread.
+        _wait(pair, 2)
+    finally:
+        pair.stop()
+    assert depthai[0].closed and depthai[1].closed
+
+
+@requires_gpu
+def test_a_viewer_stopped_twice_starts_again_on_one_device(depthai):
+    [pair] = build_local_camera(PAIR)
+    pair.start()
+    try:
+        _wait(pair)
+    finally:
+        pair.stop()
+        pair.stop()  # a runner stops its sources again as it ends
+    assert depthai[0].closed
+    pair.start()
+    try:
+        _wait(pair)
+    finally:
+        pair.stop()
+    assert len(depthai) == 2 and depthai[1].closed
