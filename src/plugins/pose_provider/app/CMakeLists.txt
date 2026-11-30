@@ -9,5 +9,6 @@ target_link_libraries(pose_provider_plugin PRIVATE
     log_bridge::log_bridge_core
 )
 
-# Beside the copied plugin.yaml, so the build tree is a plugin directory.
-set_target_properties(pose_provider_plugin PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${POSE_PROVIDER_PLUGIN_DIR}")
+# Beside the copied plugin.yaml, so the build tree is a plugin directory. The generator expression stops
+# multi-configuration generators from appending a per-configuration subdirectory.
+set_target_properties(pose_provider_plugin PROPERTIES RUNTIME_OUTPUT_DIRECTORY "$<1:${POSE_PROVIDER_PLUGIN_DIR}>")
