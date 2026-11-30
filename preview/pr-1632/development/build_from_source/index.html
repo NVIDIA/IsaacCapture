@@ -520,8 +520,8 @@ sudo<span class="w"> </span>apt-get<span class="w"> </span>install<span class="w
 packages too, plus packages for jobs a default build does not run: Televiz
 (<code class="docutils literal notranslate"><span class="pre">libvulkan-dev</span></code>, see the note above), the wheel SBOM collector, the OAK camera plugin,
 and coverage. A default build does not need those. Configure checks for most of the
-packages above before it fetches anything; when one is missing, it stops and prints the
-<code class="docutils literal notranslate"><span class="pre">apt-get</span> <span class="pre">install</span></code> line for it.</p>
+packages above before it fetches the C++ dependencies; when one is missing, it stops and
+prints the <code class="docutils literal notranslate"><span class="pre">apt-get</span> <span class="pre">install</span></code> line for it.</p>
 <p>On Ubuntu aarch64, SOMA examples also need BLAS and LAPACK development libraries to build
 <code class="docutils literal notranslate"><span class="pre">cholespy</span></code> from source:</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>sudo<span class="w"> </span>apt-get<span class="w"> </span>install<span class="w"> </span>-y<span class="w"> </span>libopenblas-dev
