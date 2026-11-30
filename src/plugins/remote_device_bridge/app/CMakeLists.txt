@@ -15,4 +15,5 @@ target_link_libraries(remote_device_bridge
 
 install(TARGETS remote_device_bridge
     RUNTIME DESTINATION plugins/remote_device_bridge
+    COMPONENT remote_device_bridge
 )
