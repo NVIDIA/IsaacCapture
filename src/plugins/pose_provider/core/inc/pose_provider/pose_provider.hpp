@@ -19,7 +19,8 @@ inline constexpr std::chrono::milliseconds kMaxProviderTimeout{ 3'600'000 };
 
 struct ProviderConfig
 {
-    //! From construction until the setup has arrived and the run is started; initialize() is not interrupted.
+    //! From construction until the setup has arrived and the run is started; initialize() is not interrupted, but a
+    //! setup or initialize() that completes after it fails the run.
     std::chrono::milliseconds startup_timeout{ 30'000 };
     //! From entering Draining until the engine has drained.
     std::chrono::milliseconds drain_timeout{ 5'000 };
@@ -38,7 +39,8 @@ enum class ProviderState
 enum class ProviderComponent
 {
     Provider, //!< abort(), no start within the startup timeout, or an internal error.
-    Setup, //!< No setup within the startup timeout, the setup supplier failed, or the engine rejected the setup.
+    Setup, //!< No setup within the startup timeout or one that completes after it, the setup supplier failed, or the
+           //!< engine rejected the setup.
     Engine, //!< An engine call threw, a fatal error, an out-of-contract estimate, or no drain within the drain timeout.
 };
 
