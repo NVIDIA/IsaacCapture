@@ -10,14 +10,17 @@
 
 #include <log_bridge/logger.hpp>
 
+#include <algorithm>
 #include <cerrno>
 #include <charconv>
+#include <chrono>
 #include <csignal>
 #include <cstdint>
 #include <ctime>
 #include <exception>
 #include <filesystem>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -33,7 +36,10 @@ namespace
 {
 
 // How often the plugin logs what each camera did.
-constexpr time_t ACTIVITY_LOG_SECONDS = 10;
+constexpr std::chrono::seconds ACTIVITY_LOG_INTERVAL(10);
+
+// How often the plugin looks for the cameras it is to serve and that are not running.
+constexpr time_t LOOK_SECONDS = 2;
 
 // The running executable's own name, for the usage and the messages.
 std::string program_name(int argc, char** argv, const Backend& backend)
@@ -156,8 +162,9 @@ Arguments parse(int argc, char** argv, const Backend& backend)
     return arguments;
 }
 
-// The cameras to serve: from the command line, a file, or what is plugged in.
-PluginConfig cameras_to_serve(const Arguments& arguments, const Backend& backend, spdlog::logger& logger)
+// The cameras to serve: from the command line, a file, or what is plugged in. `finds` says
+// that they are the ones the backend finds, which the plugin then keeps looking for.
+PluginConfig cameras_to_serve(const Arguments& arguments, const Backend& backend, spdlog::logger& logger, bool& finds)
 {
     PluginConfig config;
     std::string source = "the command line";
@@ -182,11 +189,17 @@ PluginConfig cameras_to_serve(const Arguments& arguments, const Backend& backend
         if (backend.discover)
         {
             config.cameras = backend.discover();
+            finds = true;
         }
     }
     if (arguments.slots)
     {
         config.slot_count = *arguments.slots;
+    }
+    if (config.cameras.empty() && finds)
+    {
+        logger.warn("no camera of the '{}' backend is plugged in; the plugin keeps looking for one", backend.name);
+        return config;
     }
     if (config.cameras.empty())
     {
@@ -201,6 +214,103 @@ PluginConfig cameras_to_serve(const Arguments& arguments, const Backend& backend
     logger.info("serving {} camera(s) from {}", config.cameras.size(), source);
     return config;
 }
+
+// The cameras a plugin is to serve and that are not running: the ones that were never there
+// and the ones that were lost. A look asks the backend for all of them in one call and hands
+// the ones it opens to the host. Why a camera stays away is logged when that changes, not at
+// every look.
+class MissingCameras
+{
+public:
+    MissingCameras(const Backend& backend, CameraHost& host, std::uint32_t slot_count, spdlog::logger& logger)
+        : m_backend(backend), m_host(host), m_slot_count(slot_count), m_logger(logger)
+    {
+    }
+
+    void add(const CameraConfig& camera)
+    {
+        m_cameras.push_back(camera);
+    }
+
+    // `first` is the look before the plugin serves: what the backend or the host refuses then
+    // stops the plugin, since it is the configuration that is wrong. Later it is logged, and
+    // the plugin goes on with the cameras it has.
+    void look(bool first)
+    {
+        if (m_cameras.empty())
+        {
+            return;
+        }
+        std::vector<OpenedCamera> opened;
+        try
+        {
+            // One call for all of them, so that what the SDK has open can be shared among them.
+            opened = m_backend.open(m_cameras);
+            if (opened.size() != m_cameras.size())
+            {
+                throw std::logic_error("the '" + m_backend.name + "' backend was given " +
+                                       std::to_string(m_cameras.size()) + " camera(s) and opened " +
+                                       std::to_string(opened.size()));
+            }
+        }
+        catch (const std::exception& error)
+        {
+            if (first)
+            {
+                throw;
+            }
+            for (const CameraConfig& camera : m_cameras)
+            {
+                stays_away(camera.id, error.what());
+            }
+            return;
+        }
+        std::vector<CameraConfig> missing;
+        for (std::size_t i = 0; i < opened.size(); ++i)
+        {
+            const CameraConfig& camera = m_cameras[i];
+            if (!opened[i].source)
+            {
+                stays_away(camera.id, opened[i].absent.empty() ? "it is not there to be opened" : opened[i].absent);
+                missing.push_back(camera);
+                continue;
+            }
+            try
+            {
+                m_host.add_camera(std::move(opened[i].source), m_slot_count);
+                m_reasons.erase(camera.id);
+            }
+            catch (const std::exception& error)
+            {
+                if (first)
+                {
+                    throw;
+                }
+                stays_away(camera.id, error.what());
+                missing.push_back(camera);
+            }
+        }
+        m_cameras = std::move(missing);
+    }
+
+private:
+    void stays_away(const std::string& id, const std::string& reason)
+    {
+        std::string& logged = m_reasons[id];
+        if (logged != reason)
+        {
+            logged = reason;
+            m_logger.warn("camera '{}' is not served: {}. The plugin keeps looking for it", id, reason);
+        }
+    }
+
+    const Backend& m_backend;
+    CameraHost& m_host;
+    std::uint32_t m_slot_count;
+    spdlog::logger& m_logger;
+    std::vector<CameraConfig> m_cameras;
+    std::map<std::string, std::string> m_reasons; // what kept a camera away at the last look
+};
 
 } // namespace
 
@@ -234,7 +344,8 @@ int run_camera_plugin(int argc, char** argv, const Backend& backend)
         sigaddset(&stop_signals, SIGTERM);
         pthread_sigmask(SIG_BLOCK, &stop_signals, nullptr);
 
-        const PluginConfig config = cameras_to_serve(arguments, backend, *logger);
+        bool finds = false;
+        const PluginConfig config = cameras_to_serve(arguments, backend, *logger, finds);
         std::string endpoint = arguments.endpoint;
         if (endpoint.empty())
         {
@@ -244,28 +355,75 @@ int run_camera_plugin(int argc, char** argv, const Backend& backend)
         }
 
         CameraHost host(endpoint);
-        // One call for all the cameras, so that what the SDK has open can be shared among them.
-        std::vector<std::unique_ptr<CameraSource>> sources = backend.open(config.cameras);
-        if (sources.size() != config.cameras.size())
+        // A camera that is not there does not stop the plugin, also when none is: the plugin
+        // serves what it has and keeps looking for the rest.
+        std::vector<CameraConfig> cameras = config.cameras;
+        MissingCameras missing(backend, host, config.slot_count, *logger);
+        for (const CameraConfig& camera : cameras)
         {
-            throw std::logic_error("the '" + backend.name + "' backend was given " +
-                                   std::to_string(config.cameras.size()) + " camera(s) and opened " +
-                                   std::to_string(sources.size()));
+            missing.add(camera);
         }
-        for (std::unique_ptr<CameraSource>& source : sources)
-        {
-            host.add_camera(std::move(source), config.slot_count);
-        }
+        missing.look(true);
         host.start();
-        logger->info("{} serves {} camera(s) on '{}'", program, host.camera_count(), endpoint);
+        logger->info("{} serves {} of {} camera(s) on '{}'", program, host.camera_count(), cameras.size(), endpoint);
 
-        // Sleeps until a signal says stop, waking now and then to log what the cameras did.
-        const timespec activity_interval = { ACTIVITY_LOG_SECONDS, 0 };
+        // Sleeps until a signal says stop, waking to look for the cameras that are not running
+        // and, now and then, to log what the cameras did.
+        const timespec look_interval = { LOOK_SECONDS, 0 };
+        auto activity_logged = std::chrono::steady_clock::now();
+        std::string not_found; // why the last look for cameras that are plugged in failed, if it did
         int received = 0;
-        while ((received = sigtimedwait(&stop_signals, nullptr, &activity_interval)) <= 0)
+        while ((received = sigtimedwait(&stop_signals, nullptr, &look_interval)) <= 0)
         {
-            if (errno == EAGAIN)
+            if (errno != EAGAIN)
             {
+                continue;
+            }
+            for (const std::string& id : host.release_lost())
+            {
+                logger->warn("camera '{}' is gone; the plugin keeps looking for it", id);
+                for (const CameraConfig& camera : cameras)
+                {
+                    if (camera.id == id)
+                    {
+                        missing.add(camera);
+                    }
+                }
+            }
+            if (finds)
+            {
+                // A plugin that serves what it finds also finds what is plugged in later. A
+                // look that fails is one look lost, not the plugin.
+                std::vector<CameraConfig> found_now;
+                try
+                {
+                    found_now = backend.discover();
+                    not_found.clear();
+                }
+                catch (const std::exception& error)
+                {
+                    if (not_found != error.what())
+                    {
+                        not_found = error.what();
+                        logger->warn("looking for cameras failed: {}. The plugin keeps looking", not_found);
+                    }
+                }
+                for (const CameraConfig& found : found_now)
+                {
+                    const bool known =
+                        std::any_of(cameras.begin(), cameras.end(),
+                                    [&found](const CameraConfig& camera) { return camera.id == found.id; });
+                    if (!known)
+                    {
+                        cameras.push_back(found);
+                        missing.add(found);
+                    }
+                }
+            }
+            missing.look(false);
+            if (std::chrono::steady_clock::now() - activity_logged >= ACTIVITY_LOG_INTERVAL)
+            {
+                activity_logged = std::chrono::steady_clock::now();
                 host.log_activity();
             }
         }

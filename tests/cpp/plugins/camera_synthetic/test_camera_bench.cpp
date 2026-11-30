@@ -138,7 +138,7 @@ TEST_CASE("the bench finds a camera in another process and reports each step", "
     prepare_endpoint_directory(endpoint);
     const CameraConfig config = parse_camera_argument("head:width=320,height=240,fps=200", backend.name);
     CameraHost host(endpoint);
-    host.add_camera(std::move(backend.open({ &config, 1 }).front()));
+    host.add_camera(std::move(backend.open({ &config, 1 }).front().source));
     host.start();
 
     const BenchRun listing = run_bench(directory, {});
@@ -200,7 +200,7 @@ TEST_CASE("the bench reads a camera in CUDA memory and checks it on the device's
     prepare_endpoint_directory(endpoint);
     const CameraConfig config = parse_camera_argument("head:memory=gpu,width=320,height=240,fps=200", backend.name);
     CameraHost host(endpoint);
-    host.add_camera(std::move(backend.open({ &config, 1 }).front()));
+    host.add_camera(std::move(backend.open({ &config, 1 }).front().source));
     host.start();
 
     const BenchRun listing = run_bench(directory, {});

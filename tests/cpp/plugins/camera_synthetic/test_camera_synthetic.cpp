@@ -155,7 +155,7 @@ std::unique_ptr<CameraSource> open_synthetic(const std::string& argument)
 {
     const Backend backend = synthetic_backend();
     const CameraConfig config = parse_camera_argument(argument, backend.name);
-    return std::move(backend.open({ &config, 1 }).front());
+    return std::move(backend.open({ &config, 1 }).front().source);
 }
 
 // An output of one slot that is not free for the captures a test names, which is what a camera
@@ -393,7 +393,6 @@ TEST_CASE("synthetic cameras reach readers whole and in step", "[unit][camera_sy
     REQUIRE_THROWS_AS(host.add_camera(open_synthetic("head")), std::invalid_argument); // id taken
     REQUIRE(host.camera_count() == 2);
     host.start();
-    REQUIRE_THROWS_AS(host.add_camera(open_synthetic("late")), std::logic_error);
 
     const auto groups = CameraReader::list({ .endpoint = directory.socket_path() });
     REQUIRE(groups.size() == 2);
