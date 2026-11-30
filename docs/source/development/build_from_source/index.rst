@@ -68,8 +68,8 @@ CI (:code-file:`build-ubuntu.yml <.github/workflows/build-ubuntu.yml>`) installs
 packages too, plus packages for jobs a default build does not run: Televiz
 (``libvulkan-dev``, see the note above), the wheel SBOM collector, the OAK camera plugin,
 and coverage. A default build does not need those. Configure checks for most of the
-packages above before it fetches anything; when one is missing, it stops and prints the
-``apt-get install`` line for it.
+packages above before it fetches the C++ dependencies; when one is missing, it stops and
+prints the ``apt-get install`` line for it.
 
 On Ubuntu aarch64, SOMA examples also need BLAS and LAPACK development libraries to build
 ``cholespy`` from source:
