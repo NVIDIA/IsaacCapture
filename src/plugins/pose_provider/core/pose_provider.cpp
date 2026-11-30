@@ -182,13 +182,15 @@ void PoseProvider::prepare()
         }
     }
 
+    // Checked before a setup that has arrived is used, so a late one fails the run too.
+    if (Clock::now() >= startup_deadline_)
+    {
+        const char* what = setup ? "the setup arrived after the startup timeout" : "no setup within the startup timeout";
+        fail(ProviderComponent::Setup, std::string(what) + " (" + ms_text(config_.startup_timeout) + ")");
+        return;
+    }
     if (!setup)
     {
-        if (Clock::now() >= startup_deadline_)
-        {
-            fail(ProviderComponent::Setup,
-                 "no setup within the startup timeout (" + ms_text(config_.startup_timeout) + ")");
-        }
         return;
     }
 
@@ -222,18 +224,19 @@ void PoseProvider::await_start()
         finish_run();
         return;
     }
+    // Checked before a start request, so an initialize() that returns late fails the run instead of starting it.
+    if (Clock::now() >= startup_deadline_)
+    {
+        fail(ProviderComponent::Provider,
+             "not started within the startup timeout (" + ms_text(config_.startup_timeout) + ")");
+        return;
+    }
     if (start_requested_)
     {
         if (call_engine("start", [&] { engine_->start(); }))
         {
             enter(ProviderState::Running);
         }
-        return;
-    }
-    if (Clock::now() >= startup_deadline_)
-    {
-        fail(ProviderComponent::Provider,
-             "not started within the startup timeout (" + ms_text(config_.startup_timeout) + ")");
     }
 }
 

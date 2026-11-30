@@ -76,8 +76,8 @@ std::string usage()
            "  -h, --help                   Print this help\n"
            "Timeouts are between 0.001 and " +
            seconds_text(kMaxProviderTimeout) +
-           " seconds; the startup timeout does not interrupt engine initialization. SIGINT or SIGTERM finishes the "
-           "run.\n"
+           " seconds; the startup timeout does not interrupt engine initialization, but a setup or initialization "
+           "that completes after it fails the run. SIGINT or SIGTERM finishes the run.\n"
            "Exit status: 0 finished, 1 failed, 2 usage error.\n";
 }
 

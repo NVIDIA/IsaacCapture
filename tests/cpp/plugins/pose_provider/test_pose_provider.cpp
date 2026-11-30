@@ -27,6 +27,8 @@ namespace
 constexpr StreamId kLeft{ 10 };
 constexpr StreamId kRight{ 11 };
 constexpr auto kShortTimeout = 50ms;
+// Leaves a slow runner time for the first update before the deadline; the tests sleep twice as long to pass it.
+constexpr auto kStartupTimeout = 200ms;
 
 // A Stereo setup the stub accepts.
 ResolvedPoseSetup stub_setup(const IPoseEngine& engine)
@@ -62,6 +64,7 @@ struct Script
     std::set<std::string> throwing;
     std::string fatal_reason;
     bool drains = true;
+    std::chrono::milliseconds initialize_time{ 0 };
     int estimates = 0;
     bool estimate_when_drained = false;
     int estimates_taken = 0;
@@ -93,6 +96,7 @@ public:
 
     void initialize(const ResolvedPoseSetup&) override
     {
+        std::this_thread::sleep_for(script_->initialize_time);
         record("initialize");
     }
 
@@ -320,6 +324,20 @@ TEST_CASE("Every path calls the engine in contract order and stops it exactly on
         CHECK_FALSE(provider.status().failed);
         CHECK(script->calls == Calls{ "validate_configuration", "initialize", "stop" });
     }
+    SECTION("finish while Ready, requested after the startup timeout")
+    {
+        ProviderConfig config;
+        config.startup_timeout = kStartupTimeout;
+        PoseProvider provider(config, fake_engine(script), fake_setup());
+        provider.update();
+        CHECK(provider.status().state == ProviderState::Ready);
+        std::this_thread::sleep_for(2 * kStartupTimeout);
+        provider.request_finish();
+        provider.update();
+        CHECK(provider.finished());
+        CHECK_FALSE(provider.status().failed);
+        CHECK(script->calls == Calls{ "validate_configuration", "initialize", "stop" });
+    }
     SECTION("abort() while Running")
     {
         PoseProvider provider(ProviderConfig{}, fake_engine(script), fake_setup());
@@ -386,6 +404,8 @@ TEST_CASE("Startup failures end the run with the failing component", "[unit][pos
     auto script = std::make_shared<Script>();
     ProviderConfig short_startup;
     short_startup.startup_timeout = kShortTimeout;
+    ProviderConfig timed_startup;
+    timed_startup.startup_timeout = kStartupTimeout;
     std::optional<PoseProvider> provider;
     std::optional<ProviderComponent> component;
     std::string reason;
@@ -452,6 +472,37 @@ TEST_CASE("Startup failures end the run with the failing component", "[unit][pos
         CHECK(update_until_finished(*provider));
         component = ProviderComponent::Provider;
         reason = "startup timeout";
+        calls = Calls{ "validate_configuration", "initialize", "stop" };
+    }
+    SECTION("initialize() returns after the startup timeout, with a start requested")
+    {
+        script->initialize_time = 2 * kStartupTimeout;
+        provider.emplace(timed_startup, fake_engine(script), fake_setup());
+        provider->request_start();
+        provider->update();
+        component = ProviderComponent::Provider;
+        reason = "not started within the startup timeout";
+        calls = Calls{ "validate_configuration", "initialize", "stop" };
+    }
+    SECTION("the setup arrives after the startup timeout")
+    {
+        provider.emplace(timed_startup, fake_engine(script), fake_setup());
+        std::this_thread::sleep_for(2 * kStartupTimeout);
+        provider->update();
+        component = ProviderComponent::Setup;
+        reason = "the setup arrived after the startup timeout";
+        calls = Calls{ "stop" };
+    }
+    SECTION("start requested after the startup timeout")
+    {
+        provider.emplace(timed_startup, fake_engine(script), fake_setup());
+        provider->update();
+        CHECK(provider->status().state == ProviderState::Ready);
+        std::this_thread::sleep_for(2 * kStartupTimeout);
+        provider->request_start();
+        provider->update();
+        component = ProviderComponent::Provider;
+        reason = "not started within the startup timeout";
         calls = Calls{ "validate_configuration", "initialize", "stop" };
     }
 
