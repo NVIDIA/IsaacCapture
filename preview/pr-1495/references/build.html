@@ -499,7 +499,7 @@
 </section>
 <section id="cmake-integration">
 <h2>CMake integration<a class="headerlink" href="#cmake-integration" title="Link to this heading">#</a></h2>
-<p>The project uses a modern CMake target-based approach. Libraries export namespaced alias targets (e.g. <code class="docutils literal notranslate"><span class="pre">oxr::oxr_core</span></code>, <code class="docutils literal notranslate"><span class="pre">deviceio::deviceio_session</span></code>, <code class="docutils literal notranslate"><span class="pre">isaacteleop_schema</span></code>); include directories are propagated. Package config files are generated for use after install. See the respective <code class="docutils literal notranslate"><span class="pre">CMakeLists.txt</span></code> in <code class="docutils literal notranslate"><span class="pre">src/core</span></code> and under <code class="docutils literal notranslate"><span class="pre">examples/</span></code> for target names and usage.</p>
+<p>The project uses a modern CMake target-based approach. Libraries export namespaced alias targets (e.g. <code class="docutils literal notranslate"><span class="pre">oxr::oxr_core</span></code>, <code class="docutils literal notranslate"><span class="pre">deviceio::deviceio_session</span></code>, <code class="docutils literal notranslate"><span class="pre">isaacteleop_schema</span></code>); include directories are propagated. These targets exist only in the build tree: <code class="docutils literal notranslate"><span class="pre">cmake</span> <span class="pre">--install</span></code> installs no Isaac Capture headers or CMake package config files. See the respective <code class="docutils literal notranslate"><span class="pre">CMakeLists.txt</span></code> in <code class="docutils literal notranslate"><span class="pre">src/core</span></code> and under <code class="docutils literal notranslate"><span class="pre">examples/</span></code> for target names and usage.</p>
 </section>
 <section id="using-the-python-wheel">
 <h2>Using the Python wheel<a class="headerlink" href="#using-the-python-wheel" title="Link to this heading">#</a></h2>
@@ -531,7 +531,8 @@ activated virtual environment as well:</p>
 pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span>.<span class="w">         </span><span class="c1"># editable / developer install</span>
 </pre></div>
 </div>
-<p>For the walkthrough — how this scoped build differs from the classic flow (ABI,
+<p>This path installs no CloudXR runtime, so nothing that starts CloudXR runs under it.
+For the walkthrough — how this scoped build differs from the classic flow (ABI,
 omitted type stubs, versioning) and the caveat on iterating on pure-Python
 subpackages under an editable install — see
 <a class="reference internal" href="../development/build_from_source/index.html"><span class="doc">Build from Source</span></a>.</p>
@@ -569,11 +570,18 @@ incremental wheel tree intact.</p></li>
 <ul class="simple">
 <li><p><strong>C++ libraries:</strong> <code class="docutils literal notranslate"><span class="pre">src/core/</span></code> (and under each module)</p></li>
 <li><p><strong>Examples (binaries):</strong> under <code class="docutils literal notranslate"><span class="pre">examples/</span></code> (e.g. <code class="docutils literal notranslate"><span class="pre">examples/oxr/cpp/</span></code>)</p></li>
-<li><p><strong>Installed files:</strong> <code class="docutils literal notranslate"><span class="pre">install/</span></code> (or your <code class="docutils literal notranslate"><span class="pre">CMAKE_INSTALL_PREFIX</span></code>)
-- Libraries: <code class="docutils literal notranslate"><span class="pre">install/lib/</span></code>
-- Headers: <code class="docutils literal notranslate"><span class="pre">install/include/</span></code>
-- Wheels: <code class="docutils literal notranslate"><span class="pre">install/wheels/</span></code>
-- Examples: <code class="docutils literal notranslate"><span class="pre">install/examples/</span></code></p></li>
+<li><p><strong>Installed files:</strong> <code class="docutils literal notranslate"><span class="pre">install/</span></code> (or your <code class="docutils literal notranslate"><span class="pre">CMAKE_INSTALL_PREFIX</span></code>)</p>
+<ul>
+<li><p>Wheels: <code class="docutils literal notranslate"><span class="pre">install/wheels/</span></code></p></li>
+<li><p>Plugins: <code class="docutils literal notranslate"><span class="pre">install/plugins/</span></code></p></li>
+<li><p>Examples: <code class="docutils literal notranslate"><span class="pre">install/examples/</span></code></p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">install/lib/</span></code>, <code class="docutils literal notranslate"><span class="pre">install/include/</span></code>, and <code class="docutils literal notranslate"><span class="pre">install/share/</span></code> hold fetched third-party
+dependencies, such as the OpenXR loader and MuJoCo (<code class="docutils literal notranslate"><span class="pre">libisaacteleop_</span><wbr><span class="pre">mujoco.</span><wbr><span class="pre">so</span></code>). When the
+MANUS or Haptikos plugin is built, <code class="docutils literal notranslate"><span class="pre">install/lib/</span></code> also holds its vendor SDK libraries and
+the MANUS plugin’s <code class="docutils literal notranslate"><span class="pre">libIsaacTeleopPluginsManus.</span><wbr><span class="pre">so</span></code>, and <code class="docutils literal notranslate"><span class="pre">install/bin/</span></code> holds
+<code class="docutils literal notranslate"><span class="pre">manus_</span><wbr><span class="pre">hand_</span><wbr><span class="pre">tracker_</span><wbr><span class="pre">printer</span></code>.</p></li>
+</ul>
+</li>
 </ul>
 </section>
 <section id="troubleshooting">
@@ -768,7 +776,7 @@ in <a class="reference internal" href="../development/build_from_source/index.ht
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on November 11, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on November 30, 2026.
       <br/>
     
   </p>

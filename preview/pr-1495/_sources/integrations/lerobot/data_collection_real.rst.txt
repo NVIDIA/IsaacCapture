@@ -37,8 +37,10 @@ Follow the necessary one-time steps to set up your environment and hardware:
 #. The example dependencies, installed into an environment created at that checkout root. The
    LeRobot extras cover the SO-101 motor bus (``feetech``), the IK solver for the XR path
    (``kinematics``), and dataset recording (``dataset``). For Isaac Teleop, ``cloudxr`` brings the
-   CloudXR runtime bindings and ``retargeters-lite`` is the default retargeter path on both
-   x86_64 and aarch64; the full ``retargeters`` extra is optional. The ``isaaccapture`` pin follows
+   CloudXR runtime bindings and ``retargeters-lite`` covers both teleop devices on x86_64 and
+   aarch64. Do not add the full ``retargeters`` extra here: its Pinocchio dependencies need
+   ``cmeel-urdfdom`` 6.x, and LeRobot's ``kinematics`` extra needs 4.x, so the two cannot be
+   installed together. The ``isaaccapture`` pin follows
    the release series this page documents — see :ref:`install-isaaccapture-pip-package` for the
    other install options:
 
@@ -63,8 +65,9 @@ Follow the necessary one-time steps to set up your environment and hardware:
 
 #. Accept the CloudXR EULA once and start the runtime. The EULA prompts on stdin, which would hang
    a headless run, so do both ahead of time; the service outlives each script you run below.
-   ``--host-client`` serves the web client at ``https://<host>:48322/client/``, which the scripts
-   expect when they attach:
+   ``--host-client`` serves the web client at ``https://<host>:48322/client/``. The scripts ask for
+   that hosted client by default, so a service started without it makes them print a
+   stop-and-rerun notice when they attach:
 
    .. code-block:: bash
 
