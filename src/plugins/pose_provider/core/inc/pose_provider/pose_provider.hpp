@@ -149,6 +149,7 @@ private:
     bool finish_requested_ = false;
     bool input_finished_ = false;
     bool engine_stopped_ = false;
+    int camera_events_left_ = 0; // Camera events this update() may still take.
     ProviderStatus status_;
 };
 
