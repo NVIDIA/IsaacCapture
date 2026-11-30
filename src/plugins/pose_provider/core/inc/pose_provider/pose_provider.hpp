@@ -32,7 +32,7 @@ enum class ProviderState
     Ready, //!< Initialized; waits for request_start().
     Running, //!< Admission open; estimates and health are polled.
     Draining, //!< Ending input, then waiting for the engine to drain.
-    Finished, //!< The engine is stopped and the status is final.
+    Finished, //!< The engine is stopped, or its stop() threw, which fails the run; the status is final.
 };
 
 /** @brief Where the first failure arose. */
