@@ -207,6 +207,15 @@ runs the plugin; they differ in where the OpenXR runtime is.
   runtime on the plugin's behalf. Use it when the gloves are on another
   machine.
 
+``install_manus.sh`` does not install the bridge. Build and install it from the
+repository root on the runtime machine:
+
+.. code-block:: bash
+
+   cmake -S . -B build
+   cmake --build build --target remote_device_bridge -j
+   cmake --install build --component remote_device_bridge
+
 In remote mode:
 
 - Start the runtime, then the bridge, then the plugin. The plugin connects
