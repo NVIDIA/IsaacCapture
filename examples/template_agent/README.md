@@ -44,7 +44,7 @@ whole loop with one joints series. Test: `ctest --test-dir build -R template_age
 ## Run it on one machine
 
 ```bash
-uv pip install -e ./examples/template_agent
+uv pip install -e ./examples/template_agent --no-sources
 python -m isaaccapture_examples.template_agent                      # until Ctrl+C
 python -m isaaccapture_examples.template_agent --cameras stand-in   # three made-up cameras, still no GPU
 python -m isaaccapture_examples.template_agent --duration-s 10 --ages-file ages.jsonl
