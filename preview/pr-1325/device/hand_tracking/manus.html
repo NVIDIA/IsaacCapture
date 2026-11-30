@@ -654,11 +654,31 @@ haptic read. Restrict datasets with <code class="docutils literal notranslate"><
 ./install/plugins/manus/manus_hand_plugin<span class="w"> </span>--datasets<span class="o">=</span>sensors<span class="w">        </span><span class="c1"># flex sensors only</span>
 </pre></div>
 </div>
-<p>To run the plugin on a machine without an OpenXR runtime, point it at a
-<code class="docutils literal notranslate"><span class="pre">remote_device_bridge</span></code> running next to the runtime with <code class="docutils literal notranslate"><span class="pre">--remote=</span></code>
-(<code class="docutils literal notranslate"><span class="pre">haptic</span></code> is not available over the remote session):</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>./install/plugins/manus/manus_hand_plugin<span class="w"> </span>--remote<span class="o">=</span>&lt;host:port&gt;<span class="w">  </span><span class="c1"># human,sensors only</span>
-./install/plugins/manus/manus_hand_plugin<span class="w"> </span>--remote<span class="o">=</span>ws://&lt;host:port&gt;<span class="w">  </span><span class="c1"># bridge started with --ws-listen</span>
+<p>The plugin runs in one of two modes. Both need the gloves on the machine that
+runs the plugin; they differ in where the OpenXR runtime is.</p>
+<ul class="simple">
+<li><p><strong>Local</strong> (default): the plugin runs on the machine with the OpenXR runtime
+and pushes to the runtime itself. Use it when the gloves and the runtime
+are on the same machine.</p></li>
+<li><p><strong>Remote</strong> (<code class="docutils literal notranslate"><span class="pre">--remote=&lt;host&gt;[:&lt;port&gt;]</span></code>): the plugin runs on a machine without
+an OpenXR runtime and sends the same data over TCP to
+<code class="docutils literal notranslate"><span class="pre">remote_device_bridge</span></code> on the runtime machine, which pushes it to the
+runtime on the plugin’s behalf. Use it when the gloves are on another
+machine.</p></li>
+</ul>
+<p>In remote mode:</p>
+<ul class="simple">
+<li><p>Start the runtime, then the bridge, then the plugin. The plugin connects
+once at startup; if the bridge is not reachable then, it pushes nothing
+until it is restarted.</p></li>
+<li><p>Only <code class="docutils literal notranslate"><span class="pre">human</span></code> and <code class="docutils literal notranslate"><span class="pre">sensors</span></code> are available, and they are the default;
+<code class="docutils literal notranslate"><span class="pre">haptic</span></code> is not, and <code class="docutils literal notranslate"><span class="pre">--datasets=</span></code> naming it is rejected.</p></li>
+<li><p>Without <code class="docutils literal notranslate"><span class="pre">:port</span></code> the plugin dials 47500, the bridge’s default port.</p></li>
+</ul>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="c1"># On the runtime machine, in a shell that sourced cloudxr.env:</span>
+./install/plugins/remote_device_bridge/remote_device_bridge
+<span class="c1"># On the glove machine:</span>
+./install/plugins/manus/manus_hand_plugin<span class="w"> </span>--remote<span class="o">=</span>&lt;runtime-host&gt;:47500
 </pre></div>
 </div>
 </section>
@@ -1003,7 +1023,7 @@ by this project.</p>
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on November 20, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on November 30, 2026.
       <br/>
     
   </p>
