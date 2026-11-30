@@ -28,6 +28,9 @@ constexpr const char* kLoggerName = "isaaccapture.plugins.pose_provider.PoseProv
 // The engine has no wake handle, so an initialized engine is polled at this period.
 constexpr std::chrono::milliseconds kEnginePollPeriod{ 5 };
 
+// Far above the frame and loss that one frame period brings, yet few enough that each update reaches its checks.
+constexpr int kMaxCameraEventsPerUpdate = 16;
+
 // The one built-in camera profile, for any device of this backend; resolve_pose_setup() applies its rules.
 constexpr const char* kProfileBackend = "oak";
 constexpr const char* kBodyFrame = "left_optical";
@@ -223,6 +226,7 @@ void PoseProvider::update()
 {
     try
     {
+        camera_events_left_ = kMaxCameraEventsPerUpdate;
         ProviderState before = status_.state;
         while (status_.state != ProviderState::Finished)
         {
@@ -548,8 +552,9 @@ void PoseProvider::enter(ProviderState state)
 
 bool PoseProvider::take_camera_events()
 {
-    // Polling until poll() returns false leaves wait_fd() unreadable until the next event arrives.
-    for (;;)
+    // Until poll() returns false, which leaves wait_fd() unreadable until the next event arrives, or until this
+    // update's share is taken, which leaves the rest to the next update().
+    for (; camera_events_left_ > 0; --camera_events_left_)
     {
         CameraEvent event;
         if (!camera_ || !camera_->poll(event))
@@ -574,6 +579,7 @@ bool PoseProvider::take_camera_events()
         }
         // Nothing admits frames: a StereoFrame is released unread as `event` goes out of scope.
     }
+    return true;
 }
 
 bool PoseProvider::take_estimates()
