@@ -13,6 +13,7 @@ The tests need an APAI checkout (AGENTIC_REMOTE_APAI_SRC).
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import inspect
 import itertools
@@ -27,19 +28,30 @@ from typing import Any
 
 import numpy as np
 import pytest
+import yaml
+from isaaccapture_examples.agentic_remote.human import ik as ik_module
+from isaaccapture_examples.agentic_remote.human.__main__ import load_human_settings
 from isaaccapture_examples.agentic_remote.human.ik import (
     APAI_SRC_ENV,
     IK_MARGIN_RAD,
-    NEAR_GAIN_M,
-    NEAR_TURN_WEIGHT_M,
     NO_NEARER,
     Solver,
 )
+from isaaccapture_examples.agentic_remote.human.logic import (
+    JOINT_BOX_MARGIN_RAD,
+    JOINT_SPEED_SHARE,
+    THOR_SPEED_MARGIN,
+)
 from isaaccapture_examples.agentic_remote.human.types import (
+    MAX_AHEAD_TURN_RAD,
+    WRIST_KEEP,
+    WRIST_SECOND,
     IkSettings,
     IkStep,
+    ReachSettings,
     RetargetSettings,
 )
+from repo_paths import repo_root
 
 pytestmark = pytest.mark.apai
 
@@ -455,35 +467,80 @@ def test_the_solve_time_and_the_joint_speed_per_hand_speed_are_printed(solver):
 
 
 # The nearest pose. A pose with no solution lies out of reach: Solver.nearest
-# goes one step from the seed toward it on the arm model's FK, the tip's
-# position first and the wrist's turn second. The numbers below are those of
-# configs/human_rebot.yaml: one pass of the hand speed limit is 1 cm of the
-# tip, one pass of the joint target at its speed limit 0.028 rad of a joint,
-# and a solution is a jump from 0.10 rad.
+# goes one step from the seed toward it on the arm model's FK, as the
+# ik.reach block rules. The rig's values are read from its two files: one
+# pass of the hand speed limit of the tip, one pass of the joint target at
+# its speed limit, the jump limit, and the joint box of a person.
 
 STRETCHED = (0.0, 1.5, 0.6, 0.0, 0.3, 0.0)  # the arm reaching forward, low
 FOLDED = (0.0, 0.3, 0.3, 0.0, 0.0, 0.0)  # the tip near the arm's base
-RIG_HAND_STEP_M = 0.01
-RIG_JOINT_STEP_RAD = 0.9 * 0.98 * 1.6 * PASS_S
-RIG_JUMP_RAD = 0.10
+CONFIGS = repo_root() / "examples" / "agentic_remote" / "configs"
+RIG = load_human_settings(CONFIGS / "human_rebot.yaml")
+RIG_PERSON = yaml.safe_load(
+    (CONFIGS / "robot_app_rebot.yaml").read_text(encoding="utf-8")
+)["limits"]["human"]
+RIG_HAND_STEP_M = RIG.retarget.max_linear_velocity * PASS_S
+RIG_JOINT_STEP_RAD = (
+    JOINT_SPEED_SHARE * THOR_SPEED_MARGIN * RIG_PERSON["max_joint_speed"] * PASS_S
+)
+RIG_JUMP_RAD = RIG.ik.max_jump_rad
+REACH = RIG.ik.reach
+# Where the joint target of a person stops on the rig, rad.
+PERSON_LOW = np.array(RIG_PERSON["joint_min"]) + JOINT_BOX_MARGIN_RAD
+PERSON_HIGH = np.array(RIG_PERSON["joint_max"]) - JOINT_BOX_MARGIN_RAD
+# The gap to the nearest point the arm reaches by position alone that counts
+# as having come as far as the arm can, m.
+AS_FAR_M = 0.02
+
+
+def rig_solver_with(**reach: Any) -> Solver:
+    """The rig's solver; reach replaces keys of the rig's ik.reach block."""
+    rules = dataclasses.replace(REACH, **reach)
+    kinematics = kinematics_of(RIG.ik.apai_arm)
+    return Solver(kinematics, max_jump_rad=RIG_JUMP_RAD, reach=rules)
 
 
 @pytest.fixture
 def rig_solver() -> Solver:
-    return Solver(kinematics_of("rebot_rs"), max_jump_rad=RIG_JUMP_RAD)
+    return rig_solver_with()
+
+
+def test_the_rigs_file_puts_the_tips_position_first_and_names_what_it_tunes():
+    assert RIG.ik.apai_arm == "rebot_rs" and REACH.wrist == WRIST_SECOND
+    assert rig_solver_with().reach is not REACH and rig_solver_with().reach == REACH
+    # A wrist that gave way as far as a hand may be turned ahead of the arm
+    # would end the engagement; its turn counts for less than the tip's way.
+    assert 0.0 < REACH.max_wrist_give_rad < MAX_AHEAD_TURN_RAD
+    assert 0.0 < REACH.wrist_cost_m_per_rad < REACH.turn_weight_m_per_rad
+    # One pass of the joint target is no jump.
+    assert RIG_JOINT_STEP_RAD < RIG_JUMP_RAD
+    # The wrist is a part of the arm, and the rest rule has its two bounds.
+    assert 1 <= REACH.wrist_joints < rig_solver_with().n_joints
+    assert REACH.rest_within_s > 0.0 and REACH.rest_joint_way_rad > 0.0
 
 
 def follow(
-    solver: Solver, q: Sequence[float], goal: np.ndarray, passes: int
+    solver: Solver,
+    q: Sequence[float],
+    goal: np.ndarray,
+    passes: int,
+    low: np.ndarray | None = None,
+    high: np.ndarray | None = None,
 ) -> list[tuple[str, np.ndarray]]:
     """Go toward goal from q pass by pass; how each pass went, and the joints after it.
 
     Each pass asks for the pose at most one pass of the hand speed limit
     from the tip toward goal: "solved" when it has a solution, else
     "nearest" when the solver's nearest pose is taken, else "stands". The
-    joints move by one pass of the joint speed limit at most.
+    joints move by one pass of the joint speed limit at most: with the
+    wrist "keep" the step is cut to it, else the nearest pose is asked for
+    inside it, as the human program asks, and as one that has a solution
+    when the solve was a jump. low and high bound the joints.
     """
     q = np.array(q, dtype=float)
+    floor = np.full(len(q), -math.inf) if low is None else np.asarray(low)
+    ceiling = np.full(len(q), math.inf) if high is None else np.asarray(high)
+    keep = solver.reach.wrist == WRIST_KEEP
     out = []
     for _ in range(passes):
         at = solver.fk(q)
@@ -493,8 +550,18 @@ def follow(
         if far > RIG_HAND_STEP_M:
             pose[:3, 3] = at[:3, 3] + way * (RIG_HAND_STEP_M / far)
         solved, how = solver.solve(pose, q), "solved"
-        if solved.q is None:
-            solved, how = solver.nearest(pose, q), "nearest"
+        inside = solved.q is not None and bool(
+            np.all(solved.q >= floor) and np.all(solved.q <= ceiling)
+        )
+        if not inside and keep:
+            solved, how = solver.nearest(pose, q, floor, ceiling), "nearest"
+        elif not inside:
+            bounds = (
+                np.maximum(floor, q - RIG_JOINT_STEP_RAD),
+                np.minimum(ceiling, q + RIG_JOINT_STEP_RAD),
+            )
+            jump = solved.problem.startswith("IK jump")
+            solved, how = solver.nearest(pose, q, *bounds, solved=jump), "nearest"
         if solved.q is None:
             how = "stands"
         else:
@@ -505,18 +572,134 @@ def follow(
     return out
 
 
-@pytest.mark.parametrize(
-    "beyond",
-    [(0.5, 0.3, 0.0), (0.5, 0.0, 0.3), (0.5, 0.0, 0.0), (0.0, 0.0, 0.9)],
-    ids=["forward and left", "forward and up", "forward", "up"],
-)
-def test_beyond_the_reach_the_nearest_pose_takes_the_tip_on_and_then_the_arm_stands(
-    rig_solver, kinematics, beyond
+def by_position_alone(
+    solver: Solver,
+    point: Sequence[float],
+    seed: Sequence[float],
+    low: np.ndarray,
+    high: np.ndarray,
+) -> float:
+    """How near the tip comes to point by its position alone, from seed, m.
+
+    The yardstick of "as far as the arm can": damped least squares on the
+    three position rows only, the joints inside low..high, the best of 400
+    steps. It knows nothing of the wrist's orientation.
+    """
+    q = np.clip(np.array(seed, dtype=float), low, high)
+    target = np.array(point, dtype=float)
+    best = float(np.linalg.norm(solver.fk(q)[:3, 3] - target))
+    for _ in range(400):
+        at = solver.fk(q)[:3, 3]
+        gap = target - at
+        jacobian = np.zeros((3, len(q)))
+        for joint in range(len(q)):
+            probe = q.copy()
+            probe[joint] += 1e-5
+            jacobian[:, joint] = (solver.fk(probe)[:3, 3] - at) / 1e-5
+        # A joint on a bound that the step pushes outward takes no part.
+        pull = jacobian.T @ gap
+        free = ~(((q <= low + 1e-9) & (pull < 0)) | ((q >= high - 1e-9) & (pull > 0)))
+        part = jacobian[:, free]
+        step = np.zeros(len(q))
+        step[free] = part.T @ np.linalg.solve(part @ part.T + 1e-4 * np.eye(3), gap)
+        scale = min(1.0, 0.05 / max(1e-12, float(np.abs(step).max())))
+        q = np.clip(q + scale * step, low, high)
+        best = min(best, float(np.linalg.norm(solver.fk(q)[:3, 3] - target)))
+    return best
+
+
+def tip_off(solver: Solver, q: Sequence[float], goal: np.ndarray) -> float:
+    """How far the tip at q is from the position of goal, m."""
+    return float(np.linalg.norm(goal[:3, 3] - solver.fk(q)[:3, 3]))
+
+
+POSES = {"stretched": STRETCHED, "ready": RAISED, "folded": FOLDED}
+# Where the hand goes beyond the reach, and where it then goes sideways, in
+# the robot's base axes.
+BEYOND = {
+    "forward": (FORWARD, LEFT),
+    "up": (UP, LEFT),
+    "left": (LEFT, UP),
+    "forward and left": ((0.7071, 0.7071, 0.0), UP),
+    "forward and up": ((0.7071, 0.0, 0.7071), LEFT),
+    "right and up": ((0.0, -0.7071, 0.7071), FORWARD),
+}
+
+
+@pytest.mark.parametrize("metres", [0.30, 0.45])
+@pytest.mark.parametrize("way", list(BEYOND))
+@pytest.mark.parametrize("pose", list(POSES))
+def test_beyond_the_reach_the_tip_comes_as_far_as_the_arm_reaches_by_position_alone(
+    rig_solver, kinematics, pose, way, metres
 ):
-    assert NEAR_TURN_WEIGHT_M == 0.1 and NEAR_GAIN_M == 2e-6
-    start = rig_solver.inside(STRETCHED)
-    goal = moved(rig_solver.fk(start), beyond, 1.0)
-    passes = follow(rig_solver, start, goal, 400)
+    out, side = BEYOND[way]
+    start = rig_solver.inside(POSES[pose])
+    home = rig_solver.fk(start)
+    cost, cap = REACH.wrist_cost_m_per_rad, REACH.max_wrist_give_rad
+    box = (PERSON_LOW, PERSON_HIGH)
+
+    # The hand goes out, with the orientation it has.
+    goal = moved(home, out, metres)
+    passes = follow(rig_solver, start, goal, 250, *box)
+    assert passes[-1][0] in ("stands", "solved")
+    np.testing.assert_array_equal(passes[-1][1], passes[-20][1])  # it stands
+    at = passes[-1][1]
+    reached = by_position_alone(rig_solver, goal[:3, 3], at, *box)
+    assert tip_off(rig_solver, at, goal) <= reached + AS_FAR_M
+    # The hand goes 15 cm sideways, still out there: the tip goes along.
+    aside = moved(goal, side, 0.15)
+    more = follow(rig_solver, at, aside, 250, *box)
+    np.testing.assert_array_equal(more[-1][1], more[-20][1])
+    along = more[-1][1]
+    reached_aside = by_position_alone(rig_solver, aside[:3, 3], along, *box)
+    assert tip_off(rig_solver, along, aside) <= reached_aside + AS_FAR_M
+
+    # On every pass: no joint faster than its limit, none outside the joint
+    # box of a person or the margin the IK keeps, and the tip no further
+    # from the hand's point than before but for what the wrist's turn toward
+    # the hand is worth.
+    limits = kinematics.joint_limits
+    for run, to in ((passes, goal), (more, aside)):
+        qs = np.array([start if run is passes else at] + [q for _, q in run])
+        assert np.abs(np.diff(qs, axis=0)).max() <= RIG_JOINT_STEP_RAD + 1e-12
+        assert np.all(qs >= np.maximum(PERSON_LOW, limits[0] + IK_MARGIN_RAD) - 1e-12)
+        assert np.all(qs <= np.minimum(PERSON_HIGH, limits[1] - IK_MARGIN_RAD) + 1e-12)
+        off = np.array([tip_off(rig_solver, q, to) for q in qs])
+        turned = np.array([pose_error(rig_solver.fk(q), to)[1] for q in qs])
+        gained = np.maximum(0.0, -np.diff(turned))
+        near = np.array([how == "nearest" for how, _ in run])
+        assert np.all(np.diff(off)[near] <= cost * gained[near] + 1e-9)
+        # The wrist gave way by no more than the rule allows.
+        assert turned.max() <= cap + 1e-6
+
+    # The hand comes back into reach, 5 cm to the side of where it began:
+    # the arm is at its pose again, with its orientation.
+    back = follow(rig_solver, along, moved(home, side, 0.05), 300, *box)
+    assert back[-1][0] == "solved"
+    metres_off, rad_off = pose_error(
+        rig_solver.fk(back[-1][1]), moved(home, side, 0.05)
+    )
+    assert metres_off < 2e-3 and rad_off < 2e-3
+    print(
+        f"\n{pose}, {way}, {100 * metres:.0f} cm: {1000 * tip_off(rig_solver, at, goal):.1f}"
+        f" mm from the hand's point ({1000 * reached:.1f} by position alone), aside "
+        f"{1000 * tip_off(rig_solver, along, aside):.1f} ({1000 * reached_aside:.1f}); "
+        f"the wrist gave way by {pose_error(rig_solver.fk(at), goal)[1]:.2f} rad"
+    )
+
+
+FAR_BEYOND = [(0.5, 0.3, 0.0), (0.5, 0.0, 0.3), (0.5, 0.0, 0.0), (0.0, 0.0, 0.9)]
+FAR_IDS = ["forward and left", "forward and up", "forward", "up"]
+
+
+@pytest.mark.parametrize("beyond", FAR_BEYOND, ids=FAR_IDS)
+def test_with_the_wrist_kept_the_nearest_pose_takes_the_tip_on_and_the_arm_stands_short(
+    kinematics, beyond
+):
+    keep = rig_solver_with(wrist=WRIST_KEEP)
+    start = keep.inside(STRETCHED)
+    goal = moved(keep.fk(start), beyond, 1.0)
+    passes = follow(keep, start, goal, 400)
     hows = [how for how, _ in passes]
     # First the poses on the way have solutions; from the edge of reach on
     # the nearest pose is taken; then nothing is nearer and the arm stands.
@@ -528,23 +711,47 @@ def test_beyond_the_reach_the_nearest_pose_takes_the_tip_on_and_then_the_arm_sta
     # The tip never went back from the hand: every pass that moved brought
     # it nearer, and the nearest poses took it at least 3 cm further than
     # the solves had.
-    off = [
-        float(np.linalg.norm(goal[:3, 3] - rig_solver.fk(q)[:3, 3])) for _, q in passes
-    ]
+    off = [tip_off(keep, q, goal) for _, q in passes]
     assert np.all(np.diff(off[:first_stand]) < 0.0)
     assert off[first_near - 1] - off[-1] > 0.03
-    # The wrist gave way by less than 0.3 rad from the hand's orientation.
-    assert pose_error(rig_solver.fk(passes[-1][1]), goal)[1] < 0.3
+    # The wrist stayed within 0.3 rad of the hand's orientation.
+    assert pose_error(keep.fk(passes[-1][1]), goal)[1] < 0.3
     # No joint left the margin the IK keeps from the joint limits.
     low, high = kinematics.joint_limits
     for _, q in passes:
         assert np.all(q >= low + IK_MARGIN_RAD - 1e-12)
         assert np.all(q <= high - IK_MARGIN_RAD + 1e-12)
+    # With the tip's position first the arm comes nearer the hand's point,
+    # and the wrist gives way further for it.
+    second = follow(rig_solver_with(), start, goal, 400)
+    assert tip_off(keep, second[-1][1], goal) < off[-1] - 0.02
+    gave = pose_error(keep.fk(second[-1][1]), goal)[1]
+    assert 0.3 < gave <= REACH.max_wrist_give_rad + 1e-6
     print(
-        f"\n{beyond}: {first_near} passes solved, {first_stand - first_near} by the "
-        f"nearest pose, {100 * (off[first_near - 1] - off[-1]):.1f} cm further; the "
-        f"wrist {pose_error(rig_solver.fk(passes[-1][1]), goal)[1]:.2f} rad off"
+        f"\n{beyond}: kept, {100 * (off[first_near - 1] - off[-1]):.1f} cm by the "
+        f"nearest pose, the wrist {pose_error(keep.fk(passes[-1][1]), goal)[1]:.2f} rad "
+        f"off; position first, {100 * (off[-1] - tip_off(keep, second[-1][1], goal)):.1f}"
+        f" cm nearer, the wrist {gave:.2f} rad off"
     )
+
+
+def test_the_wrist_gives_way_no_further_than_the_rule_allows():
+    start = rig_solver_with().inside(RAISED)
+    goal = moved(rig_solver_with().fk(start), UP, 0.45)
+    offs = {}
+    for cap in (0.5 * REACH.max_wrist_give_rad, 0.2 * REACH.max_wrist_give_rad):
+        solver = rig_solver_with(max_wrist_give_rad=cap)
+        passes = follow(solver, start, goal, 300, PERSON_LOW, PERSON_HIGH)
+        np.testing.assert_array_equal(passes[-1][1], passes[-20][1])
+        gave = [pose_error(solver.fk(q), goal)[1] for _, q in passes]
+        # It came to the bound and stayed there: the tip goes no further.
+        assert max(gave) == pytest.approx(cap, abs=2e-3) and max(gave) <= cap + 1e-6
+        offs[cap] = tip_off(solver, passes[-1][1], goal)
+    # The less the wrist may give way, the shorter the tip stops.
+    free = follow(rig_solver_with(), start, goal, 300, PERSON_LOW, PERSON_HIGH)
+    reached = tip_off(rig_solver_with(), free[-1][1], goal)
+    small, smaller = sorted(offs, reverse=True)
+    assert reached + 0.01 < offs[small] + 0.01 < offs[smaller]
 
 
 def test_a_hand_that_comes_back_into_reach_is_solved_for_again(rig_solver):
@@ -559,36 +766,146 @@ def test_a_hand_that_comes_back_into_reach_is_solved_for_again(rig_solver):
     assert metres < 1e-3 and rad < 1e-3
 
 
-def test_the_nearest_pose_of_a_pose_in_reach_is_nearly_that_pose(rig_solver):
+@pytest.mark.parametrize("wrist", [WRIST_SECOND, WRIST_KEEP])
+def test_the_nearest_pose_of_a_pose_in_reach_is_nearly_that_pose(wrist):
+    solver = rig_solver_with(wrist=wrist)
     for q in (RAISED, MID):
         for direction in DIRECTIONS:
-            pose = moved(rig_solver.fk(q), direction, 0.005)
-            near = rig_solver.nearest(pose, q)
+            pose = moved(solver.fk(q), direction, 0.005)
+            # Asked for as a pose that has a solution: every joint may turn
+            # the gripper.
+            near = solver.nearest(pose, q, solved=True)
             assert near.problem == ""
-            metres, rad = pose_error(rig_solver.fk(near.q), pose)
+            metres, rad = pose_error(solver.fk(near.q), pose)
             assert metres < 0.0005 and rad < 0.005
             assert step_of(near.q, q) <= RIG_JUMP_RAD
+            # As one that has none: the tip is there all the same, and the
+            # gripper's angle nearly.
+            edge = solver.nearest(pose, q)
+            metres, rad = pose_error(solver.fk(edge.q), pose)
+            assert metres < 0.0005 and rad < 0.01
+            assert step_of(edge.q, q) <= RIG_JUMP_RAD
 
 
-def test_no_nearest_pose_where_nothing_is_nearer(rig_solver):
-    none = rig_solver.nearest(rig_solver.fk(RAISED), RAISED)
+@pytest.mark.parametrize("wrist", [WRIST_SECOND, WRIST_KEEP])
+def test_no_nearest_pose_where_nothing_is_nearer(wrist):
+    solver = rig_solver_with(wrist=wrist)
+    none = solver.nearest(solver.fk(RAISED), RAISED)
     assert none.q is None and none.problem.startswith(NO_NEARER)
     assert none.problem == "no nearer pose than the one of the last joint target"
 
 
-def test_the_nearest_pose_takes_the_tip_no_further_from_the_position_asked_for(
-    rig_solver,
-):
+def test_with_the_wrist_kept_its_turn_costs_the_tip_nothing():
     # A pose at the tip's own position, turned by 0.2 rad: a turn of the
     # wrist alone would move the tip off it, so no joints come back.
+    keep = rig_solver_with(wrist=WRIST_KEEP)
     for q in (RAISED, MID):
-        turned = moved(rig_solver.fk(q), UP, 0.0, axis=UP, angle=0.2)
-        none = rig_solver.nearest(turned, q)
+        turned = moved(keep.fk(q), UP, 0.0, axis=UP, angle=0.2)
+        none = keep.nearest(turned, q)
         assert none.q is None and none.problem.startswith(NO_NEARER)
 
 
-def test_a_step_to_the_nearest_pose_is_no_longer_than_the_jump_limit(kinematics):
-    solver = Solver(kinematics, max_jump_rad=0.01)
+def turned_toward(
+    solver: Solver, turned: np.ndarray, solved: bool = False
+) -> tuple[np.ndarray, int]:
+    """The joints after up to 40 nearest poses toward `turned` from MID, and how many.
+
+    Each inside one pass of the joint speed limit. Every one brought the
+    gripper's angle nearer and cost the tip no more than that is worth.
+    """
+    cost = solver.reach.wrist_cost_m_per_rad
+    q, steps = np.array(MID), 0
+    for _ in range(40):
+        bounds = (q - RIG_JOINT_STEP_RAD, q + RIG_JOINT_STEP_RAD)
+        near = solver.nearest(turned, q, *bounds, solved=solved)
+        if near.q is None:
+            break
+        before, after = solver.fk(q), solver.fk(near.q)
+        gained = pose_error(before, turned)[1] - pose_error(after, turned)[1]
+        lost = pose_error(after, turned)[0] - pose_error(before, turned)[0]
+        assert gained > 0.0 and lost <= cost * gained
+        q, steps = np.array(near.q), steps + 1
+    return q, steps
+
+
+def test_the_wrists_turn_toward_the_hand_costs_the_tip_no_more_than_it_is_worth(
+    rig_solver,
+):
+    # The same pose with the tip's position first, asked for as one that
+    # has a solution: every joint turns the gripper toward it where the tip
+    # keeps its place, within what the turn is worth.
+    cost = REACH.wrist_cost_m_per_rad
+    turned = moved(rig_solver.fk(MID), UP, 0.0, axis=UP, angle=0.2)
+    start = pose_error(rig_solver.fk(MID), turned)[1]
+    q, _ = turned_toward(rig_solver, turned, solved=True)
+    metres, rad = pose_error(rig_solver.fk(q), turned)
+    assert rad < 0.5 * start and metres <= cost * start
+
+
+def test_while_the_tip_stands_only_the_wrist_joints_turn_the_gripper(rig_solver):
+    # The tip is at the pose's position and the pose is turned by 0.2 rad:
+    # nothing is left of the tip's way.
+    large = rig_solver.n_joints - REACH.wrist_joints
+    cost = REACH.wrist_cost_m_per_rad
+    for axis in (UP, FORWARD, LEFT):
+        turned = moved(rig_solver.fk(MID), UP, 0.0, axis=axis, angle=0.2)
+        start = pose_error(rig_solver.fk(MID), turned)[1]
+        # Out of reach: the base, the shoulder and the elbow stand, but for
+        # the 0.1 mrad that keeps the tip in its place, and the wrist joints
+        # turn the gripper only as far as the tip keeps that place.
+        q, steps = turned_toward(rig_solver, turned)
+        assert np.abs(q[:large] - MID[:large]).max() < 1e-4
+        metres, rad = pose_error(rig_solver.fk(q), turned)
+        assert rad <= start and metres <= cost * start
+        # With every joint of the arm named as its wrist they all turn it,
+        # and further.
+        whole = rig_solver_with(wrist_joints=rig_solver.n_joints)
+        swung, more = turned_toward(whole, turned)
+        assert np.abs(swung[:large] - MID[:large]).max() > 0.05 and more > steps
+        assert pose_error(whole.fk(swung), turned)[1] < rad - 0.05
+
+
+def test_for_the_grippers_angle_no_joint_goes_further_than_for_the_tips_way(
+    rig_solver,
+):
+    # Poses 2 mm from the tip and turned by 0.3 rad, from four arm poses:
+    # the step of the joints that are not of the wrist, against their step
+    # for the tip's way alone.
+    large = rig_solver.n_joints - REACH.wrist_joints
+    damping = REACH.damping_m_per_rad
+    bound = np.full(rig_solver.n_joints, RIG_JOINT_STEP_RAD)
+    for start in (RAISED, MID, STRETCHED, FOLDED):
+        q = np.array(rig_solver.inside(start))
+        at = rig_solver.fk(q)
+        jacobian = ik_module._jacobian(rig_solver.fk, at, q)[:3]
+        for direction in DIRECTIONS:
+            for axis in (UP, FORWARD, LEFT):
+                pose = moved(at, direction, 0.002, axis=axis, angle=0.3)
+                way = ik_module._boxed_step(
+                    jacobian, pose[:3, 3] - at[:3, 3], -bound, bound, damping
+                )
+                near = rig_solver.nearest(pose, q, q - bound, q + bound)
+                if near.q is None:
+                    continue
+                step = np.abs(np.array(near.q) - q)[:large]
+                # Once for the tip's way and at most once more for the turn.
+                assert step.max() <= 2.0 * np.abs(way[:large]).max() + 1e-9
+
+
+def test_more_wrist_joints_than_the_arm_has_are_refused(kinematics):
+    with pytest.raises(ValueError) as refused:
+        Solver(kinematics, reach=ReachSettings(wrist_joints=kinematics.n + 1))
+    assert str(refused.value) == (
+        f"ik.reach.wrist_joints must be at most the arm model's {kinematics.n} "
+        f"joints, got {kinematics.n + 1}"
+    )
+    assert Solver(kinematics, reach=ReachSettings(wrist_joints=kinematics.n))
+
+
+@pytest.mark.parametrize("wrist", [WRIST_SECOND, WRIST_KEEP])
+def test_a_step_to_the_nearest_pose_is_no_longer_than_the_jump_limit(kinematics, wrist):
+    reach = dataclasses.replace(REACH, wrist=wrist)
+    solver = Solver(kinematics, max_jump_rad=0.01, reach=reach)
     pose = moved(solver.fk(RAISED), UP, 0.01)  # asks the third joint for 0.05 rad
     near = solver.nearest(pose, RAISED)
     assert near.problem == "" and step_of(near.q, RAISED) == pytest.approx(0.01)
@@ -596,21 +913,91 @@ def test_a_step_to_the_nearest_pose_is_no_longer_than_the_jump_limit(kinematics)
     assert solver.fk(near.q)[2, 3] > solver.fk(RAISED)[2, 3] + 0.001
 
 
-def test_the_nearest_pose_keeps_each_joint_inside_the_bounds_it_is_given(rig_solver):
+@pytest.mark.parametrize("wrist", [WRIST_SECOND, WRIST_KEEP])
+def test_the_nearest_pose_keeps_each_joint_inside_the_bounds_it_is_given(wrist):
+    solver = rig_solver_with(wrist=wrist)
     low, high = [-10.0] * 6, [10.0] * 6
-    pose = moved(rig_solver.fk(RAISED), UP, 0.01)
-    free = rig_solver.nearest(pose, RAISED, low, high)
+    pose = moved(solver.fk(RAISED), UP, 0.01)
+    free = solver.nearest(pose, RAISED, low, high)
     assert free.q[2] > RAISED[2] + 0.03  # the third joint makes most of the way
     # The third joint may not go on: the others take the tip up without it.
     high[2] = RAISED[2]
-    held = rig_solver.nearest(pose, RAISED, low, high)
+    held = solver.nearest(pose, RAISED, low, high)
     assert held.problem == "" and held.q[2] == RAISED[2]
-    assert rig_solver.fk(held.q)[2, 3] > rig_solver.fk(RAISED)[2, 3] + 0.002
+    assert solver.fk(held.q)[2, 3] > solver.fk(RAISED)[2, 3] + 0.002
     # A joint outside its bounds at the seed may come back and goes no
     # further out.
     high[2] = RAISED[2] - 0.2
-    outside = rig_solver.nearest(pose, RAISED, low, high)
+    outside = solver.nearest(pose, RAISED, low, high)
     assert outside.problem == "" and outside.q[2] <= RAISED[2]
+
+
+def least_in_the_box(
+    jacobian: np.ndarray,
+    gap: np.ndarray,
+    low: np.ndarray,
+    high: np.ndarray,
+    damping: float,
+) -> float:
+    """The least |jacobian @ s - gap|^2 + damping^2 |s|^2 of all s in low..high.
+
+    By trying every way of holding each joint at its lower bound, at its
+    upper bound or at neither.
+    """
+    count = jacobian.shape[1]
+    curve = jacobian.T @ jacobian + damping**2 * np.eye(count)
+    pull = jacobian.T @ gap
+    least = math.inf
+    for held in itertools.product((-1, 0, 1), repeat=count):
+        at = np.array(held)
+        step = np.where(at < 0, low, np.where(at > 0, high, 0.0))
+        free = at == 0
+        if free.any():
+            rest = pull[free] - curve[np.ix_(free, ~free)] @ step[~free]
+            step[free] = np.linalg.solve(curve[np.ix_(free, free)], rest)
+        if np.all(step >= low - 1e-12) and np.all(step <= high + 1e-12):
+            cost = float(np.sum((jacobian @ step - gap) ** 2))
+            least = min(least, cost + damping**2 * float(step @ step))
+    return least
+
+
+def test_the_boxed_step_is_the_least_squares_step_inside_the_bounds(rig_solver):
+    random = np.random.default_rng(7)
+    damping = REACH.damping_m_per_rad
+    cases = []
+    for rows in (3, 6, 9):
+        for _ in range(6):
+            width = random.uniform(0.01, 0.5, size=6)
+            share = random.uniform(0.0, 1.0, size=6)
+            low, high = -share * width, (1.0 - share) * width
+            low[random.integers(6)] = 0.0  # a joint on its bound
+            cases.append(
+                (random.normal(size=(rows, 6)), random.normal(size=rows), low, high)
+            )
+    # The reBot arm with its third joint at the bound of a person and a hand
+    # 3 cm up and forward of the tip: holding every joint that passes its
+    # bound at the bound takes the tip away from the hand there.
+    q = np.array([0.001, 1.847, PERSON_HIGH[2], 0.399, 0.002, -0.001])
+    at = rig_solver.fk(q)
+    jacobian = np.zeros((3, 6))
+    for joint in range(6):
+        probe = q.copy()
+        probe[joint] += 1e-6
+        jacobian[:, joint] = (rig_solver.fk(probe)[:3, 3] - at[:3, 3]) / 1e-6
+    step = RIG_JOINT_STEP_RAD
+    high = np.minimum(PERSON_HIGH - q, step)
+    cases.append((jacobian, np.array([0.004, 0.0, 0.009]), np.full(6, -step), high))
+    for matrix, gap, low, high in cases:
+        boxed = ik_module._boxed_step(matrix, gap, low, high, damping)
+        assert np.all(boxed >= low) and np.all(boxed <= high)
+        cost = float(np.sum((matrix @ boxed - gap) ** 2))
+        cost += damping**2 * float(boxed @ boxed)
+        assert cost <= least_in_the_box(matrix, gap, low, high, damping) + 1e-12
+        # No step is worse than none.
+        assert cost <= float(gap @ gap) + 1e-15
+    matrix, gap, low, high = cases[-1]
+    boxed = ik_module._boxed_step(matrix, gap, low, high, damping)
+    assert np.linalg.norm(matrix @ boxed - gap) < np.linalg.norm(gap) - 0.002
 
 
 @pytest.mark.parametrize(

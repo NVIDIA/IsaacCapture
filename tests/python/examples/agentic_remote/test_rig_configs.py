@@ -6,7 +6,14 @@ agent_rebot.yaml and link_service_rebot.yaml.
 
 A rig file holds the rig's own values, as opposed to the shipped demo values.
 The tests marked "apai" hold robot_app_rebot.yaml against APAI's rebot_rs arm
-profile and run the robot app with it on a stand-in motor SDK.
+profile as the experiment's launcher runs it on the Thor, and run the robot
+app with it on a stand-in motor SDK.
+
+A person on the rig files. The gripper tip stops 0.5 cm over the table plane
+and moves freely above it; the joints follow at up to 1.6 rad/s and the tip
+at up to 50 cm a second; the tip box is 10 to 55 cm forward, 50 cm to each
+side and up to 70 cm; a hand out of reach is followed as far as the arm can
+go. The agent and a return to rest keep the profile's limits.
 """
 
 from __future__ import annotations
@@ -47,7 +54,7 @@ from isaaccapture_examples.agentic_remote.robot_app.config import (
     RobotAppConfig,
     load_config,
 )
-from isaaccapture_examples.agentic_remote.robot_app.human import LIFT, SPEED_MARGIN
+from isaaccapture_examples.agentic_remote.robot_app.human import SPEED_MARGIN
 from isaaccapture_examples.agentic_remote.robot_app.interfaces import (
     MotionState,
     Owner,
@@ -81,18 +88,18 @@ ROBOT_RIG = CONFIGS / "robot_app_rebot.yaml"
 AGENT_RIG = CONFIGS / "agent_rebot.yaml"
 SERVICE_RIG = CONFIGS / "link_service_rebot.yaml"
 RIG_FILES = (ROBOT_RIG, AGENT_RIG, SERVICE_RIG)
-CALIBRATION_ID = "stereo-c50bf5b2b899+mount-6ba1cda8fdc3"
+CALIBRATION_ID = "stereo-c50bf5b2b899+mount-30af31b3a8f2"
 PROFILE_ID = "rebot-b601-rs-thor"
-# The owner's values of 2026-11-16, rad/s: the agent's moves and the return to
-# rest, and the bound on a person's motion.
+# The owner's values, rad/s: of 2026-11-16 for the agent's moves and the return
+# to rest, of 2026-11-18 for the bound on a person's motion.
 OWNER_SPEED = 0.2
-HUMAN_SPEED = 0.8
+HUMAN_SPEED = 1.6
 # The farthest a human target may lie from the arm at a squeeze, and from the
 # last joint target sent after it, rad: limits.human.max_step_rad of the rig's
 # robot file. Below it, the farthest the human program lets its own joint
 # target run ahead: ik.max_ahead_rad of configs/human_rebot.yaml.
-HUMAN_STEP = 0.05
-HUMAN_AHEAD = 0.045
+HUMAN_STEP = 0.10
+HUMAN_AHEAD = 0.09
 # The joint limits of APAI's arm model of the rebot_rs profile, rad.
 MODEL_LOW = (-2.8, 0.0, 0.0, -1.69, -1.57, -3.14)
 MODEL_HIGH = (2.8, 3.14, 3.14, 1.79, 1.57, 3.14)
@@ -110,6 +117,18 @@ HUMAN_BOX_MARGIN_RAD = 0.02
 ON_STOPS = ((1, "min"), (2, "min"))
 HUMAN_LOW = (-2.0744, -0.05, -0.05, -1.67, -1.55, -2.0744)
 HUMAN_HIGH = (2.0744, 2.0744, 2.0744, 1.77, 1.55, 2.0744)
+# The box the rig file holds a person's gripper tip in, m along the arm's base
+# axes, and the profile's own, which the agent and a return to rest keep.
+RIG_TIP_BOX = ([0.1, -0.5, -0.01], [0.55, 0.5, 0.7])
+PROFILE_TIP_BOX = ([0.1, -0.3, -0.01], [0.5, 0.3, 0.55])
+# The table clearance of a person in the rig file, m over the table plane at
+# 0: the height WELCOME names as human_tip_floor. The human program stops the
+# tip TIP_STOP_M over the table plane.
+RIG_TIP_FLOOR = 0.0
+TIP_STOP_M = 0.005
+# The table clearance of the agent and of a return to rest: APAI's
+# safety.table_clearance and rest.table_clearance_m of the rig file.
+REST_CLEARANCE_M = 0.02
 
 apai = pytest.mark.apai
 
@@ -167,6 +186,18 @@ def test_the_rig_robot_file_holds_the_rigs_values(robot_rig):
         HUMAN_HIGH,
     )
     assert limits.human.max_step_rad == HUMAN_STEP
+    # A person's own table clearance and tip box, the owner's values of
+    # 2026-11-18. The agent and a return to rest name neither: they keep the
+    # arm profile's, and rest.table_clearance_m.
+    assert limits.human.table_clearance_m == RIG_TIP_FLOOR == 0.0
+    assert (limits.human.workspace_min, limits.human.workspace_max) == (
+        tuple(RIG_TIP_BOX[0]),
+        tuple(RIG_TIP_BOX[1]),
+    )
+    for limit_set in (limits.agent, limits.recovery):
+        assert limit_set.table_clearance_m is None
+        assert limit_set.workspace_min is None and limit_set.workspace_max is None
+    assert robot_rig.rest.table_clearance_m == REST_CLEARANCE_M
     assert (limits.agent.envelope_min, limits.agent.envelope_max) == (
         ENVELOPE_LOW,
         ENVELOPE_HIGH,
@@ -214,14 +245,23 @@ def test_the_rig_robot_file_keeps_the_shipped_values_elsewhere(robot_rig):
 
 
 def test_the_owners_speeds_are_marked_as_the_owners_in_the_rig_file():
-    lines = ROBOT_RIG.read_text(encoding="utf-8").splitlines()
-    marked = [line.strip() for line in lines if "the owner's value of" in line]
+    text = ROBOT_RIG.read_text(encoding="utf-8")
+    lines = [line.strip() for line in text.splitlines()]
+    marked = [
+        line
+        for line in lines
+        if "the owner's value of" in line and not line.startswith("#")
+    ]
     assert marked == [
         f"max_joint_speed: {OWNER_SPEED}  # the owner's value of 2026-11-16",
-        f"max_joint_speed: {HUMAN_SPEED}  # the owner's value of 2026-11-16",
+        f"max_joint_speed: {HUMAN_SPEED}  # the owner's value of 2026-11-18",
         f"max_joint_speed: {OWNER_SPEED}  # the owner's value of 2026-11-16",
         f"recovery_speed: {OWNER_SPEED}  # the owner's value of 2026-11-16",
     ]
+    # A person's table clearance and tip box are marked in the comment above.
+    comment = " ".join(text.replace("#", " ").split())
+    assert "The table for a person, the owner's value of 2026-11-18: " in comment
+    assert "a person's gripper tip in, the owner's value of 2026-11-18: " in comment
 
 
 @pytest.mark.experiment
@@ -254,7 +294,7 @@ def test_what_scales_with_the_speeds_still_holds_at_the_owners(robot_rig):
     # that is taken is reached with the fourth setpoint, after 0.08 s.
     human = robot_rig.limits.human
     step = SPEED_MARGIN * human.max_joint_speed * executor.period_s
-    assert step == pytest.approx(0.01568)
+    assert step == pytest.approx(0.03136)
     assert 3 * step < human.max_step_rad < 4 * step
     # The human program moves the joint target it sends at 0.9 of that step,
     # whatever the hand does, so the Thor's own joint target is never left
@@ -262,18 +302,26 @@ def test_what_scales_with_the_speeds_still_holds_at_the_owners(robot_rig):
     # lies one such step from the Thor's last one, and three of them fit
     # inside the limit, which is what a pause of the Thor's loop may cost.
     own = JOINT_SHARE * step
-    assert own == pytest.approx(0.014112) and 3 * own < human.max_step_rad
-    # The bounds of the tip's target in the rig's human file ask the joints
-    # for more than that: on the arm model 1 m/s at the gripper tip asks a
-    # joint for 10 rad/s in the middle of the poses, 1 rad/s of the tip's
-    # turning for 3. The joints, not those bounds, set the arm's pace.
+    assert own == pytest.approx(0.028224) and 3 * own < human.max_step_rad
+    # That is the 1.41 rad/s both rig files name for the joint target.
+    assert own / executor.period_s == pytest.approx(1.41, abs=0.005)
+    for name in ("robot_app_rebot.yaml", "human_rebot.yaml"):
+        said = " ".join((CONFIGS / name).read_text().replace("#", " ").split())
+        assert "1.41 rad/s" in said, name
+    # The bounds of the tip's target in the rig's human file, the owner's
+    # values of 2026-11-18: 1 cm and 0.04 rad a pass. test_human_ik.py holds
+    # on the arm model that 1 cm of the tip asks a joint for more than one
+    # step of the joint target, so the joints set the arm's pace there.
     retarget = shipped("human_rebot.yaml")["retarget"]
     assert (retarget["max_linear_velocity"], retarget["max_angular_velocity"]) == (
         TIP_SPEED,
         TIP_TURN,
     )
-    asked = min(10.0 * TIP_SPEED, 3.0 * TIP_TURN)
-    assert asked == pytest.approx(2.5) and asked > human.max_joint_speed
+    assert TIP_SPEED * executor.period_s == pytest.approx(0.01)
+    assert TIP_TURN * executor.period_s == pytest.approx(0.04)
+    # The speeds at which a hand is not followed at all stay what they were.
+    assert retarget["reject_linear_velocity"] == 2.0
+    assert retarget["reject_angular_velocity"] == 10.0
 
 
 def test_the_human_settings_ship_in_the_safe_position(robot_rig):
@@ -379,32 +427,50 @@ def test_the_rig_file_loads_and_fits_the_rebot_profile(
     backend = rs.apai_backend
     monkeypatch.setattr(rs.sys, "path", list(rs.sys.path))  # the driver's SDK path
     clock = FakeClock()
-    # APAI's own profile (cap 0.8 rad/s), and the rig's profile as the robot
-    # app loads it on the Thor: capped at the experiment launcher's speed.
-    for profile in (backend.load_apai_profile("rebot_rs"), rig_profile(tmp_path)):
-        config = backend.config_for_profile(robot_rig, profile)
-        # At rest at start: the profile's rest check tolerance; a release keeps 0.05.
-        assert (config.rest.start_rest_tol_rad, config.rest.rest_tol_rad) == (
-            0.12,
-            0.05,
-        )
-        assert config.gripper.target_tol == pytest.approx(0.1 / 6.2)
-        checkers = backend.build_apai_checkers(config, profile, clock)
-        assert [checker.name for checker in checkers.all()] == [
-            "agent",
-            "human",
-            "recovery",
-        ]
-        arm = backend.build_apai_arm(config, profile, clock)
-        assert type(arm.backend).__name__ == "RebotRSArm"
-        assert not arm.torque_on()
-        # Each owner's checker has its own speed of the file, whatever the cap.
-        speeds = [checker.harness.limits.max_joint_vel for checker in checkers.all()]
-        assert speeds == [OWNER_SPEED, HUMAN_SPEED, OWNER_SPEED]
+    # The rig's profile as the robot app loads it on the Thor: capped at the
+    # experiment launcher's speed.
+    profile = rig_profile(tmp_path)
+    config = backend.config_for_profile(robot_rig, profile)
+    # At rest at start: the profile's rest check tolerance; a release keeps 0.05.
+    assert (config.rest.start_rest_tol_rad, config.rest.rest_tol_rad) == (0.12, 0.05)
+    assert config.gripper.target_tol == pytest.approx(0.1 / 6.2)
+    checkers = backend.build_apai_checkers(config, profile, clock)
+    assert [checker.name for checker in checkers.all()] == [
+        "agent",
+        "human",
+        "recovery",
+    ]
+    arm = backend.build_apai_arm(config, profile, clock)
+    assert type(arm.backend).__name__ == "RebotRSArm"
+    assert not arm.torque_on()
+    # Each owner's checker has its own speed of the file, whatever the cap.
+    speeds = [checker.harness.limits.max_joint_vel for checker in checkers.all()]
+    assert speeds == [OWNER_SPEED, HUMAN_SPEED, OWNER_SPEED]
     # On the Thor the launcher's speed bounds the agent and the return to
-    # rest, and the cap of APAI's rebot_rs profile bounds a person.
+    # rest, and the robot app's own cap for a person bounds a person.
     assert backend.speed_cap(profile) == rs.LAUNCHER_SPEED >= OWNER_SPEED
-    assert backend.human_speed_cap(profile) == HUMAN_SPEED
+    assert backend.human_speed_cap(profile) == backend.HUMAN_SPEED_CAP == 2.0
+    assert HUMAN_SPEED <= backend.HUMAN_SPEED_CAP
+    # A person faster than that cap is refused at the start.
+    fast = dataclasses.replace(robot_rig.limits.human, max_joint_speed=2.1)
+    faster = dataclasses.replace(
+        robot_rig, limits=dataclasses.replace(robot_rig.limits, human=fast)
+    )
+    with pytest.raises(
+        ValueError,
+        match=r"limits\.human\.max_joint_speed 2\.1 rad/s is above the robot app's "
+        r"speed cap for a person of 2 rad/s \(apai_backend\.HUMAN_SPEED_CAP\)",
+    ):
+        backend.build_apai_checkers(faster, profile, clock)
+    # APAI's own rebot_rs profile, which no launcher runs, binds a person by
+    # its own cap, 0.8 rad/s: the rig file is refused on it.
+    stock = backend.load_apai_profile("rebot_rs")
+    with pytest.raises(
+        ValueError,
+        match=r"limits\.human\.max_joint_speed 1\.6 rad/s is above the APAI "
+        r"profile's speed cap of 0\.8 rad/s \(safety\.max_joint_vel\)",
+    ):
+        backend.build_apai_checkers(robot_rig, stock, clock)
     # A launcher at the owner's speed takes the file, a slower one refuses it:
     # the Thor's copy of the launcher's file cannot be below the file's speeds.
     same = backend.load_apai_profile(rs.thor_arm_profile(tmp_path / "a", OWNER_SPEED))
@@ -419,11 +485,11 @@ def test_the_rig_file_loads_and_fits_the_rebot_profile(
     # A profile no launcher runs binds a person by its own cap: the rig's own
     # fallback cap, 0.2, is below the file's human speed.
     capped = backend.load_apai_profile("rebot_rs", {"safety": {"max_joint_vel": 0.2}})
-    with pytest.raises(ValueError, match=r"limits\.human\.max_joint_speed 0\.8"):
+    with pytest.raises(ValueError, match=r"limits\.human\.max_joint_speed 1\.6"):
         backend.build_apai_checkers(robot_rig, capped, clock)
-    # The shipped demo file does not fit: its human limit set is too fast.
+    # The shipped demo file does not fit that profile either: its human limit
+    # set is too fast for it.
     demo = load_config(CONFIGS / "robot_app.yaml")
-    stock = backend.load_apai_profile("rebot_rs")
     with pytest.raises(ValueError, match=r"limits\.human\.max_joint_speed 1\.5 rad/s"):
         backend.build_apai_checkers(demo, stock, clock)
     assert list(profile.arm_cfg.park_q) == list(robot_rig.rest.rest_q)
@@ -577,12 +643,12 @@ def test_a_new_task_starts_from_each_rig_reading_with_the_rig_file(
 # robot app would send at that moment. The tests are skipped without Isaac
 # Capture, whose nodes the graph is made of.
 
-# m/s: a hand faster than the joints let the arm follow it.
-HAND_SPEED = 0.2
-LIFT_M = 0.10  # straight up
+# m/s: a hand faster than the joints let the arm follow it from rest.
+HAND_SPEED = 0.4
+LIFT_M = 0.20  # straight up
 # The bounds of the tip's target and the farthest the hand may be ahead in
 # configs/human_rebot.yaml; a test below holds them to the file.
-TIP_SPEED, TIP_TURN, HAND_AHEAD_M = 0.25, 1.0, 0.5
+TIP_SPEED, TIP_TURN, HAND_AHEAD_M = 0.5, 2.0, 0.5
 # The share of the Thor's speed clamp at which the human program moves the
 # joint target it sends (human/logic.py, JOINT_SPEED_SHARE).
 JOINT_SHARE = 0.9
@@ -634,7 +700,11 @@ class ProgramHand:
         self.settings = program.load_human_settings(CONFIGS / "human_rebot.yaml")
         ik = self.settings.ik
         self.solver = Solver.from_apai(
-            ik.apai_arm, max_iter=ik.max_iter, tol=ik.tol, max_jump_rad=ik.max_jump_rad
+            ik.apai_arm,
+            max_iter=ik.max_iter,
+            tol=ik.tol,
+            max_jump_rad=ik.max_jump_rad,
+            reach=ik.reach,
         )
         self.graph = HumanGraph(self.settings.retarget)
         self.feed = ScriptFeed(self.graph, rows)
@@ -769,7 +839,7 @@ def test_a_takeover_and_a_lift_run_from_each_rig_reading_with_the_rig_file(
         assert h.app.snapshot().owner is Owner.HUMAN
         assert sdk.arm.sent == []
 
-        # A squeeze with the hand rising 10 cm at 20 cm a second from the
+        # A squeeze with the hand rising 20 cm at 40 cm a second from the
         # squeeze on, ended by the released grip: the human program's own
         # joint targets, as it makes them on the rig's human file.
         ended = drives(h)
@@ -789,20 +859,22 @@ def test_a_takeover_and_a_lift_run_from_each_rig_reading_with_the_rig_file(
         steps = np.abs(np.diff(np.array([reading, *sent]), axis=0)).max(axis=1)
         assert steps.max() <= clamp + 1e-12
         # The squeeze begins inside the IK's joint margin, off the two joint
-        # stops the arm rests on: the arm takes that distance at the clamp,
-        # in a few setpoints, while the human program's target stands. From
-        # there the fastest joint runs at 0.9 of the clamp, the human
-        # program's own bound, until the arm is where the hand stopped.
+        # stops the arm rests on: the arm takes that distance in two
+        # setpoints, the first at the clamp, while the human program's
+        # target stands. From there the fastest joint runs at 0.9 of the
+        # clamp, the human program's own bound: 1.41 rad/s, for more than
+        # half a second, until the arm is where the hand stopped.
         first = np.array(solver.inside(reading))
         off_the_stops = np.abs(first - np.array(reading)).max()
         catch_up = math.ceil(off_the_stops / clamp)
-        assert 1 <= catch_up <= 3
+        assert catch_up == 2
         assert steps[: catch_up - 1] == pytest.approx(clamp, abs=1e-12)
         own = JOINT_SHARE * clamp
+        assert own / period == pytest.approx(0.9 * 0.98 * HUMAN_SPEED)
         at_the_clamp = int(np.sum(steps > own + 1e-9))
-        assert catch_up - 1 <= at_the_clamp <= catch_up + 12
-        assert 0 < state_now(h).health["clamped"] <= at_the_clamp
-        assert int(np.sum(np.abs(steps - own) < 1e-9)) > 20
+        assert at_the_clamp == catch_up - 1
+        assert state_now(h).health["clamped"] == at_the_clamp
+        assert int(np.sum(np.abs(steps - own) < 1e-9)) > 25
         # The squeeze's first target is the farthest of all from what the arm
         # was sent: about 0.03 rad, on the second joint. It lies inside what
         # the human program lets a joint target lie from the arm
@@ -812,7 +884,7 @@ def test_a_takeover_and_a_lift_run_from_each_rig_reading_with_the_rig_file(
         targets = hand.targets()
         np.testing.assert_allclose(targets[0], first, atol=1e-12)
         assert np.abs(np.diff(targets, axis=0)).max() <= own + 1e-9
-        # The arm stands where the hand stopped: 10 cm up, less what the hand
+        # The arm stands where the hand stopped: 20 cm up, less what the hand
         # had risen when the squeeze was read.
         start_tip = solver.fk(solver.inside(reading))[:3, 3]
         rise = solver.fk(sent[-1])[:3, 3] - start_tip
@@ -879,6 +951,7 @@ def test_the_rig_human_file_names_the_bounds_the_tests_of_a_person_drive_with():
     rig = shipped("human_rebot.yaml")
     assert rig["retarget"]["max_linear_velocity"] == TIP_SPEED > HAND_SPEED
     assert rig["retarget"]["max_angular_velocity"] == TIP_TURN
+    assert rig["ik"]["max_jump_rad"] == 0.10  # a solution farther off is a jump
     assert rig["ik"]["max_ahead_m"] == HAND_AHEAD_M
     assert rig["ik"]["max_ahead_rad"] == HUMAN_AHEAD
     # The share of the Thor's clamp is the human program's own.
@@ -1104,21 +1177,30 @@ def test_below_the_two_bounds_without_the_margin_a_typed_rest_is_refused(
     assert sent() == [] and h.arm.torque_on()
 
 
-# A low gripper tip on the rig file. The table clearance is the height over the
-# table the gripper tip keeps outside a grasp: rest.table_clearance_m of the
-# file and safety.table_clearance of APAI's profile. A tip under it is low: a
-# typed rest is refused there, a takeover is granted, and until the measured
-# tip is clear a human target is followed only when it does not lower the tip.
+# The table on the rig file. A checker's table clearance is the height over
+# the table plane under which it takes only a step that rises. A person's
+# checker has its own, limits.human.table_clearance_m: 0.0, the table plane.
+# The agent's checker keeps APAI's safety.table_clearance, and a return to
+# rest starts only above rest.table_clearance_m: 2 cm each. A tip under a
+# checker's clearance is low for it.
 
 # Poses of the rebot_rs arm model inside the rig's human joint box: the gripper
-# tip 1 cm over the table, the same with the tip 4 mm lower, and the tip 3 cm
-# over the table.
+# tip 1.1 cm over the table, 0.7 cm over it, 0.4 cm under the table plane, and
+# 3.3 cm over the table.
 TIP_LOW = [0.0, 1.68, 0.7, 0.0, 0.5, 0.0]
 TIP_LOWER = [0.0, 1.69, 0.7, 0.0, 0.5, 0.0]
+TIP_UNDER = [0.0, 1.72, 0.7, 0.0, 0.5, 0.0]
 TIP_CLEAR = [0.0, 1.62, 0.7, 0.0, 0.5, 0.0]
 # rad a hand's target runs ahead of the last joint target sent: inside the
 # Thor's step limit.
-STRIDE = 0.04
+STRIDE = 0.08
+# What a typed rest is refused with while the tip is under 2 cm.
+REST_UNDER_2_CM = "the gripper tip is at z={z:.3f} m, below the table clearance 0.020 m"
+
+
+def swung(pose: Sequence[float], by: float) -> list[float]:
+    """pose with the first joint turned on by `by` rad: the tip at the same height."""
+    return [pose[0] + by, *pose[1:]]
 
 
 class JointHand:
@@ -1163,50 +1245,119 @@ class JointHand:
 @pytest.mark.parametrize(
     "person_rig", [pytest.param("apai", marks=apai)], indirect=True
 )
-def test_a_person_lifts_a_low_gripper_tip_out_with_the_rig_file(person_rig):
+def test_a_person_moves_the_gripper_tip_freely_over_the_table_with_the_rig_file(
+    person_rig,
+):
     # Only APAI's checkers know a table: the simulated arm's have no such rule.
     h, place, sent = person_rig
-    human = h.checkers.human
-    clearance = h.config.rest.table_clearance_m
+    human, recovery = h.checkers.human, h.checkers.recovery
+    assert h.config.limits.human.table_clearance_m == RIG_TIP_FLOOR
+    assert h.config.rest.table_clearance_m == REST_CLEARANCE_M
     place(TIP_LOW)
-    low = human.tip_state(TIP_LOW, None)
-    assert 0.0 < low.z < clearance and low.low is not None
-    # The human checker refuses the pose, and for the low tip alone.
-    with pytest.raises(Refusal, match=r"^TCP z=0\.011 below table clearance 0\.020$"):
-        human.check_pose(TIP_LOW)
-    human.check_low_pose(TIP_LOW)
-    # No typed command moves the arm from there.
-    assert typed_rest(h) == f"rest: refused: {low.low}"
-    # A takeover is granted, and it says what a person can do there.
+    at = human.tip_state(TIP_LOW, None)
+    # 1.1 cm over the table: the human checker takes the pose and the tip is
+    # not low for a person. It is low for a return to rest.
+    assert RIG_TIP_FLOOR < at.z < REST_CLEARANCE_M and at.low is None
+    human.check_pose(TIP_LOW)
+    under_2_cm = REST_UNDER_2_CM.format(z=at.z)
+    assert recovery.tip_blocked(TIP_LOW, None) == under_2_cm
+    assert typed_rest(h) == f"rest: refused: {under_2_cm}"
+    # A takeover is granted, with no word about a low tip.
     number = take_over(h).detail["owner_number"]
-    assert h.heard("owner")[-1][1] == TAKEN_OVER.format(number=number) + LOW_TIP
+    assert h.heard("owner")[-1][1] == TAKEN_OVER.format(number=number)
     assert h.app.snapshot().owner is Owner.HUMAN and sent() == []
     ended = drives(h)
     hand = JointHand(person_rig)
-    # A target that lowers the tip moves nothing: the arm holds.
+
+    def heights(count: int) -> list[float]:
+        """The tip's height at each of the last `count` joint targets sent."""
+        return [human.tip_state(q, None).z for q in sent()[-count:]]
+
+    # Down: every setpoint lowers the tip, to 0.7 cm over the table.
     hand.squeeze(TIP_LOW, TIP_LOWER)
-    assert [(end.status, end.sent) for end in ended] == [("refused", 0)]
-    assert ended[0].reason.startswith(f"{LIFT}{low.low}, and the target would lower")
-    assert sent() == [] and h.arm.torque_on()
-    # The lift: every setpoint raises the tip, up to above the table clearance.
-    hand.squeeze(TIP_LOW, TIP_CLEAR)
-    lift = sent()
-    assert [(end.status, end.sent) for end in ended[1:]] == [("released", len(lift))]
-    assert lift[-1] == pytest.approx(TIP_CLEAR, abs=1e-9)
-    # This hand runs ahead of the arm: the Thor clamps each step at 0.98 of
-    # the owner's 0.8 rad/s for a person.
-    steps = np.abs(np.diff(np.array([TIP_LOW, *lift]), axis=0))
+    assert [(end.status, end.sent) for end in ended] == [("released", 1)]
+    assert sent()[-1] == pytest.approx(TIP_LOWER, abs=1e-9)
+    assert heights(1)[0] == pytest.approx(0.0072, abs=1e-4)
+    # Sideways at that height: the first joint turns 0.4 rad at the Thor's
+    # clamp, 0.98 of the owner's 1.6 rad/s, and the tip neither rises nor falls.
+    side = swung(TIP_LOWER, 0.4)
+    hand.squeeze(TIP_LOWER, side)
+    slide = sent()[1:]
+    assert [(end.status, end.sent) for end in ended[1:]] == [("released", len(slide))]
+    assert slide[-1] == pytest.approx(side, abs=1e-9) and len(slide) == 13
+    steps = np.abs(np.diff(np.array([TIP_LOWER, *slide]), axis=0)).max(axis=1)
     clamp = SPEED_MARGIN * HUMAN_SPEED * h.config.executor.period_s
-    assert steps.max() == pytest.approx(clamp, abs=1e-12)
-    heights = [human.tip_state(q, None).z for q in lift]
-    assert all(b > a for a, b in zip([low.z, *heights], heights))
-    assert heights[-1] > clearance and human.tip_state(lift[-1], None).low is None
+    assert steps[:-1] == pytest.approx(clamp, abs=1e-12)
+    assert heights(len(slide)) == pytest.approx([0.0072] * len(slide), abs=1e-4)
+    tips = [human.harness.kin.fk(np.array(q))[:3, 3] for q in (TIP_LOWER, side)]
+    assert np.linalg.norm(tips[1] - tips[0]) > 0.14
+    # A target whose tip is under the table plane: APAI's human checker
+    # refuses the step, nothing is sent and the arm holds.
+    before = len(sent())
+    hand.squeeze(side, swung(TIP_UNDER, 0.4))
+    assert [(end.status, end.sent) for end in ended[2:]] == [("refused", 0)]
+    under = "TCP z=-0.004 below table clearance 0.000 outside the grasp exemption zone"
+    assert under in ended[2].reason and human.harness.violations == [under]
+    assert len(sent()) == before and h.arm.torque_on()
+    assert h.app.snapshot().owner is Owner.HUMAN
+    # Up to 3.3 cm over the table, above the clearance of a return to rest.
+    clear = swung(TIP_CLEAR, 0.4)
+    hand.squeeze(side, clear)
+    assert [(end.status, end.sent) for end in ended[3:]] == [("released", 3)]
+    assert sent()[-1] == pytest.approx(clear, abs=1e-9)
+    assert heights(1)[0] > REST_CLEARANCE_M
+    assert recovery.tip_blocked(clear, None) is None
     assert len(h.heard("human")) == 1  # the refused squeeze's, none since
-    # With the tip clear the typed rest is taken; the takeover stays open.
+    assert human.harness.violations == [under]
+    # With the tip above 2 cm the typed rest is taken; the takeover stays open.
     assert typed_rest(h) == "rest: completed"
     assert h.app.motion_state is MotionState.REST_HOLD
     assert sent()[-1] == list(h.config.rest.rest_q)
     assert h.arm.torque_on() and h.app.takeover_open
+
+
+@pytest.mark.parametrize(
+    "person_rig", [pytest.param("apai", marks=apai)], indirect=True
+)
+def test_a_gripper_tip_under_the_table_plane_is_taken_over_and_lifted_out(person_rig):
+    # The arm holds with the gripper tip 4 mm under the table plane, as the
+    # arm model has it: under a person's own clearance. There the human
+    # checker takes only a step that rises.
+    h, place, sent = person_rig
+    human = h.checkers.human
+    place(TIP_UNDER)
+    low = human.tip_state(TIP_UNDER, None)
+    assert low.z == pytest.approx(-0.004, abs=5e-4) and low.low is not None
+    # The human checker refuses the pose, and for the low tip alone.
+    with pytest.raises(Refusal, match=r"^TCP z=-0\.004 below table clearance 0\.000"):
+        human.check_pose(TIP_UNDER)
+    human.check_low_pose(TIP_UNDER)
+    # A takeover is granted all the same, and it says what a person can do.
+    number = take_over(h).detail["owner_number"]
+    assert h.heard("owner")[-1][1] == TAKEN_OVER.format(number=number) + LOW_TIP
+    assert h.app.snapshot().owner is Owner.HUMAN and sent() == []
+    ended = drives(h)
+    # A level hand, 5 cm to the left in a second. The human program first
+    # takes the tip straight up, out from under the height the Thor names;
+    # then on to its stop 0.5 cm over the table plane and to the left.
+    rows = hand_rows(HAND_LEFT, 0.05, 0.05, hold_s=3.0)
+    hand = ProgramHand(h, rows)
+    hand.run()
+    targets = np.array(sent())
+    assert [(end.status, end.sent) for end in ended] == [("released", len(targets))]
+    assert hand.ended() == {} and h.heard("human") == []
+    assert human.harness.violations == []
+    first = tip_of(hand.solver.inside(TIP_UNDER))
+    tips = np.array([tip_of(q) for q in targets])
+    slack = hand.settings.ik.tol
+    under = tips[:, 2] < RIG_TIP_FLOOR
+    assert under.any() and not under[-1]
+    assert np.abs(tips[under][:, :2] - first[:2]).max() <= slack
+    assert np.diff(tips[:, 2]).min() > -slack
+    went = tips[-1] - first
+    np.testing.assert_allclose(went, [0.0, 0.05, TIP_STOP_M - first[2]], atol=2e-3)
+    assert tips[-1][2] == pytest.approx(TIP_STOP_M, abs=2e-4)
+    assert not any("raise" in note for note in hand.notes())
 
 
 # The step limit of the rig file: limits.human.max_step_rad. A squeeze starts a
@@ -1250,12 +1401,12 @@ def squeezing_at_ready(
 def test_the_first_target_of_a_squeeze_is_taken_just_inside_the_step_limit(
     person_rig, joints
 ):
-    # The largest jump a person can ask of the arm at a squeeze: 0.05 rad, 2.9
+    # The largest jump a person can ask of the arm at a squeeze: 0.10 rad, 5.7
     # degrees, on every joint at once. On APAI's rebot_rs model that moves the
-    # gripper tip up to 7.3 cm from READY, 6.6 cm with the arm stretched
-    # forward and 6.1 cm near rest: the test of the tip's travel below.
+    # gripper tip up to 14.6 cm from READY, 13.2 cm with the arm stretched
+    # forward and 12.2 cm near rest: the test of the tip's travel below.
     h, _, sent = person_rig
-    goal = away(joints, 0.049)
+    goal = away(joints, 0.099)
     _, ended = squeezing_at_ready(person_rig, goal, stride=1.0)
     targets = sent()
     # Taken in four setpoints, 0.08 s: three at the speed clamp and the rest.
@@ -1273,11 +1424,11 @@ def test_a_first_target_beyond_the_step_limit_is_refused_and_the_arm_holds(
     person_rig, joints
 ):
     h, _, sent = person_rig
-    hand, ended = squeezing_at_ready(person_rig, away(joints, 0.051), stride=1.0)
+    hand, ended = squeezing_at_ready(person_rig, away(joints, 0.101), stride=1.0)
     assert [(end.status, end.sent) for end in ended] == [("refused", 0)]
     assert re.fullmatch(
-        r"the target is 0\.051 rad from the arm on joint index \d, "
-        r"the limit is 0\.05 rad",
+        r"the target is 0\.101 rad from the arm on joint index \d, "
+        r"the limit is 0\.1 rad",
         ended[0].reason,
     )
     # Refused, not clipped: nothing was sent, and the arm holds with its
@@ -1287,7 +1438,7 @@ def test_a_first_target_beyond_the_step_limit_is_refused_and_the_arm_holds(
     assert h.app.motion_state is MotionState.HOLD
     assert len(h.heard("human")) == 1
     # A new squeeze with a nearer target is taken.
-    near = away(joints, 0.03)
+    near = away(joints, 0.06)
     hand.squeeze(READY, near)
     assert [(end.status, end.sent) for end in ended[1:]] == [("released", 2)]
     assert sent()[-1] == pytest.approx(near, abs=1e-12)
@@ -1297,15 +1448,15 @@ def test_a_target_that_stays_inside_the_step_limit_is_followed_at_the_speed_clam
     person_rig,
 ):
     # The step limit bounds the jump, not the travel. A target that keeps
-    # 0.049 rad ahead of the last joint target sent is followed at the Thor's
-    # clamp, 0.98 of the owner's 0.8 rad/s: 0.7 rad in 0.9 s. The human
+    # 0.099 rad ahead of the last joint target sent is followed at the Thor's
+    # clamp, 0.98 of the owner's 1.6 rad/s: 0.7 rad in 0.46 s. The human
     # program asks for a little less: its joint target moves at 0.9 of that
     # clamp and stays one such step ahead, as the tests below hold.
     h, _, sent = person_rig
     goal = away(ONE_JOINT, 0.7)
-    _, ended = squeezing_at_ready(person_rig, goal, stride=0.049)
+    _, ended = squeezing_at_ready(person_rig, goal, stride=0.099)
     targets = sent()
-    assert [(end.status, end.sent) for end in ended] == [("released", 45)]
+    assert [(end.status, end.sent) for end in ended] == [("released", 23)]
     assert targets[-1] == pytest.approx(goal, abs=1e-9)
     clamp = SPEED_MARGIN * HUMAN_SPEED * h.config.executor.period_s
     steps = np.abs(np.diff(np.array([READY, *targets]), axis=0))[:, 0]
@@ -1315,12 +1466,12 @@ def test_a_target_that_stays_inside_the_step_limit_is_followed_at_the_speed_clam
 
 # The human program on the rig's robot app: the human program's own graph,
 # solver and logic on configs/human_rebot.yaml make the joint targets, from
-# READY, on the fake clock. The hand stays inside the workspace box of APAI's
-# rebot_rs profile, which APAI's human checker holds the gripper tip to: from
-# READY that is 4 cm forward, 11 cm up and 30 cm to each side. The Thor reads
-# the arm for 0.06 s before a drive's first setpoint, and this hand makes no
-# pass meanwhile, so it is no faster than 50 cm a second: the rate limiter
-# would take a longer step in one pass for a hand it rejects.
+# READY, on the fake clock. The hand stays inside the tip box of the rig file,
+# which APAI's human checker holds a person's gripper tip to: from READY that
+# is 10 cm forward, 26 cm up and 50 cm to each side. The Thor reads the arm
+# for 0.06 s before a drive's first setpoint, and this hand makes no pass
+# meanwhile, so it is no faster than 50 cm a second: the rate limiter would
+# take a longer step in one pass for a hand it rejects.
 
 by_way = pytest.mark.parametrize(
     "way", [HAND_UP, HAND_BACK, HAND_LEFT], ids=["up", "back", "left"]
@@ -1377,13 +1528,21 @@ def test_the_human_program_drives_the_rig_robot_app_at_any_hand_speed(
     steps = np.abs(np.diff(np.array([READY, *targets]), axis=0)).max(axis=1)
     assert steps.max() <= JOINT_SHARE * clamp + 1e-9
     assert state_now(h).health["clamped"] == 0
-    if speed >= 0.2:
-        # A hand faster than the joints allow: the fastest joint ran at it.
+    # Nor was the gripper tip faster than the hand speed limit, 1 cm a pass.
+    solver = hand.solver
+    tips = np.array([solver.fk(q)[:3, 3] for q in (READY, *targets)])
+    tip_steps = np.linalg.norm(np.diff(tips, axis=0), axis=1)
+    assert tip_steps.max() <= TIP_SPEED * period + 2e-4
+    if speed >= 0.5:
+        # A hand at the hand speed limit is faster than the joints allow
+        # from READY: the fastest joint ran at its bound, 1.41 rad/s, and
+        # the tip at 19 to 40 cm a second, by its way.
         assert steps.max() == pytest.approx(JOINT_SHARE * clamp, abs=1e-9)
-        assert int(np.sum(steps > JOINT_SHARE * clamp - 1e-9)) > 15
+        at_the_bound = steps > JOINT_SHARE * clamp - 1e-9
+        assert int(np.sum(at_the_bound)) > 10
+        assert 0.0035 < tip_steps[at_the_bound].min() < tip_steps.max() < 0.0082
     # The arm stands where the hand stopped: its way, less what the hand had
     # gone when the squeeze was read.
-    solver = hand.solver
     moved = solver.fk(targets[-1])[:3, 3] - solver.fk(solver.inside(READY))[:3, 3]
     along = float(moved @ tip_way(way))
     assert metres - 2 * speed * period - 1e-3 <= along <= metres + 1e-3
@@ -1411,12 +1570,12 @@ def test_the_arm_gets_no_setpoint_after_a_release_or_right_b_at_full_speed(
     assert steps[-1] == pytest.approx(JOINT_SHARE * clamp, abs=1e-9)
     # The pass that read it made the last HUMAN_SETPOINT with a joint target
     # before it; the arm was sent that target, or the one before, and none
-    # after: it stands within one step of the Thor, 0.9 degrees a joint.
+    # after: it stands within one step of the Thor, 1.7 degrees a joint.
     last = max(index for index, made in enumerate(hand.sent) if made.engaged)
     assert not hand.sent[last + 1].engaged
     asked = hand.targets()
     behind = np.abs(np.array(targets[-1]) - asked[-1]).max()
-    assert behind <= JOINT_SHARE * clamp + 1e-9 < math.radians(0.9)
+    assert behind <= JOINT_SHARE * clamp + 1e-9 < math.radians(1.7)
     assert h.arm.torque_on() and h.app.motion_state is MotionState.HOLD
     # It stands short of the hand's 20 cm: it did not go on.
     solver = hand.solver
@@ -1473,31 +1632,32 @@ def test_a_joint_that_is_blocked_ends_the_drive_as_a_contact_within_a_fifth_of_a
     assert hand.ended() == {"solution_ahead": 1}
     assert hand.logic.counts()["needs_release"] == 0
     ahead = float(abs(hand.targets()[-1, 0] - held))
-    assert 0.07 < ahead < 0.11  # 7 passes at 0.71 rad/s
+    assert 0.16 < ahead < 0.21  # 7 passes at 1.41 rad/s
     last = max(index for index, made in enumerate(hand.sent) if made.engaged)
-    said = hand.sent[last + 1].note
-    assert said.startswith("release the grip and squeeze again: the solution is 0.0")
-    assert said.endswith(" rad ahead of the arm")
+    said = re.fullmatch(
+        r"release the grip and squeeze again: the solution is (0\.\d{3}) rad "
+        r"ahead of the arm",
+        hand.sent[last + 1].note,
+    )
+    assert said and float(said[1]) > HUMAN_AHEAD
     assert not any(made.engaged for made in hand.sent[last + 1 :])
     assert len(h.heard("human")) == 1 and h.arm.torque_on()
     assert h.app.snapshot().owner is Owner.HUMAN
     print(f"\nblocked: {after} setpoints to the hold; target {ahead:.3f} rad ahead")
 
 
-# The tip box. APAI's human checker holds a person's gripper tip in the
-# workspace box of the rebot_rs profile, in the arm's base frame: 10 to 50 cm
-# in front of the base, 30 cm to each side, from 1 cm under the table plane to
-# 55 cm above it. The robot app names that box in WELCOME; the human program
-# keeps the tip of the pose it solves for 1 cm inside its walls, so the tip
-# stops at a wall and slides along it, where the checker's refusal used to
-# end the drive. It names two more of that checker's bounds there: the height
-# under which a person's gripper tip is low, 2 cm above the table plane, which
-# the human program takes for the lowest wall, and the human joint box, which
-# its joint target stops 0.01 rad inside.
+# The tip box. APAI's human checker holds a person's gripper tip in the box
+# the rig file names for a person, along the arm's base axes: 10 to 55 cm in
+# front of the base, 50 cm to each side, from 1 cm under the table plane to
+# 70 cm above it. The agent and a return to rest keep the workspace box of
+# the rebot_rs profile. The robot app names a person's box in WELCOME; the
+# human program keeps the tip of the pose it solves for 1 cm inside its
+# walls, so the tip stops at a wall and slides along it. It names two more
+# of that checker's bounds there: the table clearance of a person, the table
+# plane on the rig, which the human program stops the tip 0.5 cm above, and
+# the human joint box, which its joint target stops 0.01 rad inside.
 
-RIG_TIP_BOX = ([0.1, -0.3, -0.01], [0.5, 0.3, 0.55])
 TIP_MARGIN_M = 0.01  # human/logic.py, TIP_BOX_MARGIN_M
-RIG_TIP_FLOOR = 0.02  # the table plane at 0 and the two table clearances, m
 JOINT_MARGIN_RAD = 0.01  # human/logic.py, JOINT_BOX_MARGIN_RAD
 # Hand moves in the stage space that push the gripper tip through each wall,
 # with the base axis the tip moves along and the side of the box it meets.
@@ -1512,27 +1672,41 @@ WALLS = {
 # A third pose: the arm turned to the right, half raised.
 TURNED = [0.5, 1.3, 1.0, 0.0, 0.2, 0.0]
 WALL_POSES = {"ready": READY, "stretched": STRETCHED, "turned": TURNED}
-# What a hand pushed 30 cm toward each wall from each pose meets first, at 20
-# and at 50 cm a second alike. "wall": the tip stops at the wall. "": the
-# hand's 30 cm end before the wall. In the others the arm stands and the
-# engagement goes on, where the drive used to end: "reach" at the end of the
-# arm's reach, "joint N" with joint N at the human joint box, and "table" at
-# the height above the table, which the STRETCHED pose's tip is under.
+PUSH_M = 0.45  # how far the hand is pushed toward a wall
+# What a hand pushed 45 cm toward each wall from each pose meets, at 20 and
+# at 50 cm a second alike: where the tip comes to stand, and what holds the
+# arm there. The tip stands at a "wall", 1 cm inside it; at the "table",
+# 0.5 cm over the table plane; at the "hand", the end of the hand's 45 cm;
+# or "short" of the hand's point, on the edge of what the arm reaches. What
+# holds the arm: "joint N", joint N at the human joint box; "reach", the
+# hand's pose has no solution; "", nothing. Held so, the arm takes the tip
+# to the hand's point all the same where it reaches that by position alone:
+# the wrist gives way for it (`ik.reach.wrist: second`), and the note says
+# what holds the arm. No push ends the engagement.
 MET = {
-    "ready": {"front": "wall", "left": "wall", "right": "wall", "top": "wall"},
+    "ready": {
+        "front": ("wall", ""),
+        "back": ("wall", ""),
+        "left": ("hand", "joint 2"),
+        "right": ("hand", "joint 2"),
+        "top": ("wall", "joint 3"),
+        "bottom": ("table", "joint 2"),
+    },
     "stretched": {
-        "front": "wall",
-        "left": "wall",
-        "back": "reach",
-        "right": "joint 2",
-        "bottom": "table",
+        "front": ("wall", "joint 2"),
+        "back": ("wall", "reach"),
+        "left": ("short", "joint 2"),
+        "right": ("hand", "joint 2"),
+        "top": ("hand", "joint 3"),
+        "bottom": ("table", ""),
     },
     "turned": {
-        "front": "wall",
-        "right": "wall",
-        "back": "reach",
-        "top": "joint 3",
-        "bottom": "joint 2",
+        "front": ("wall", ""),
+        "back": ("wall", "reach"),
+        "left": ("hand", ""),
+        "right": ("wall", "joint 2"),
+        "top": ("wall", "joint 3"),
+        "bottom": ("table", "joint 2"),
     },
 }
 
@@ -1545,7 +1719,8 @@ def test_the_solvers_gripper_tip_is_the_tcp_of_the_rig_checker(
     # the rig's human checker holds to its box, over the human joint box.
     profile = rig_profile(tmp_path)
     config = rs.apai_backend.config_for_profile(robot_rig, profile)
-    human = rs.apai_backend.build_apai_checkers(config, profile, clock).human
+    checkers = rs.apai_backend.build_apai_checkers(config, profile, clock)
+    human = checkers.human
     harness = human.harness
     settings = yaml.safe_load((CONFIGS / "human_rebot.yaml").read_text())
     solver = Solver.from_apai(settings["ik"]["apai_arm"])
@@ -1562,9 +1737,12 @@ def test_the_solvers_gripper_tip_is_the_tcp_of_the_rig_checker(
     assert apart == 0.0
     assert human_logic.TIP_BOX_MARGIN_M == TIP_MARGIN_M
     assert settings["ik"]["tol"] <= TIP_MARGIN_M / 50
-    # The rig sets no base_pose, and the box is the profile's workspace.
+    # The rig sets no base_pose. A person's box is the rig file's; the agent
+    # and a return to rest keep the profile's workspace.
     assert harness.base_pose is None
     assert human.tip_box() == RIG_TIP_BOX
+    for other in (checkers.agent, checkers.recovery):
+        assert other.tip_box() == PROFILE_TIP_BOX
     print(f"\nthe solver's tip and the checker's TCP: at most {apart:g} m apart")
 
 
@@ -1580,12 +1758,19 @@ def test_the_rig_robot_app_names_the_bounds_of_its_human_checker(person_rig):
     else:
         assert named == [list(RIG_TIP_BOX[0]), list(RIG_TIP_BOX[1])]
         assert named == [list(box[0]), list(box[1])]
-        # The height under which tip_state() gives the tip as low: the table
-        # plane and the higher of the file's and the harness's clearance.
+        # The height under which tip_state() gives a person's tip as low: the
+        # table plane and the table clearance the file names for a person,
+        # which is that of the human checker's harness as well.
         limits = human.harness.limits
-        clearance = max(h.config.rest.table_clearance_m, limits.table_clearance)
+        clearance = h.config.limits.human.table_clearance_m
+        assert clearance == limits.table_clearance == 0.0
         assert human.tip_floor() == limits.table_z + clearance == RIG_TIP_FLOOR
         assert welcome.human_tip_floor == RIG_TIP_FLOOR
+        # The agent and a return to rest keep 2 cm.
+        for other in (h.checkers.agent, h.checkers.recovery):
+            assert other.harness.limits.table_clearance == REST_CLEARANCE_M
+            assert other.tip_floor() == limits.table_z + REST_CLEARANCE_M
+        assert h.config.rest.table_clearance_m == REST_CLEARANCE_M
     # Both checkers hold a person's joint target in the file's human joint box.
     assert welcome.human_joint_box == [list(HUMAN_LOW), list(HUMAN_HIGH)]
     assert human.joint_box() == (list(HUMAN_LOW), list(HUMAN_HIGH))
@@ -1607,85 +1792,133 @@ def test_a_hand_pushed_through_a_wall_of_the_tip_box_ends_no_drive(
     person_rig.place(start)
     take_over(h)
     ended = drives(h)
-    # 30 cm toward the wall, then the hand stays there for 3 s.
-    hand = ProgramHand(h, hand_rows(way, 0.30, speed, hold_s=3.0))
+    # 45 cm toward the wall, then the hand stays there for 3 s.
+    hand = ProgramHand(h, hand_rows(way, PUSH_M, speed, hold_s=3.0))
     hand.run()
     targets = np.array(sent())
     solver = hand.solver
     tips = np.array([solver.fk(q)[:3, 3] for q in targets])
     low, high = (np.array(corner) for corner in RIG_TIP_BOX)
-    # No setpoint's tip left the box, and no joint the human joint box.
+    # No setpoint's tip left the box or came nearer the table plane than
+    # 0.5 cm, and no joint left the human joint box.
     assert np.all(tips >= low) and np.all(tips <= high)
+    assert tips[:, 2].min() > TIP_STOP_M - 2e-4
     assert np.all(targets >= np.array(HUMAN_LOW))
     assert np.all(targets <= np.array(HUMAN_HIGH))
     # Every drive went on until the grip was released: the Thor refused
     # nothing and the human program ended nothing.
     assert [(end.status, end.sent) for end in ended] == [("released", len(targets))]
     assert hand.ended() == {} and h.heard("human") == []
-    met = MET[pose].get(wall, "")
-    first = solver.fk(solver.inside(start))[:3, 3]
+    assert h.checkers.human.harness.violations == []
+    stop, held = MET[pose][wall]
+    reach = hand.settings.ik.reach
+    assert reach.wrist == "second"
+    home = solver.fk(solver.inside(start))
+    first = home[:3, 3]
     bound = RIG_TIP_BOX[side][axis] + (TIP_MARGIN_M if side == 0 else -TIP_MARGIN_M)
-    notes = {made.note for made in hand.sent}
+    notes = [made.note for made in hand.sent if made.engaged]
     at_wall = f"at the workspace limit: {wall}"
     moved = tips[-1] - first
     off_axis = np.delete(moved, axis)
-    assert np.abs(off_axis).max() < 3e-3  # straight toward the wall
-    if met == "wall":
-        # The tip stands 1 cm inside the wall, within what a solve leaves.
+    # The arm stands at the end, and its tip never went back from the point
+    # the hand asked it to: the hand's, held inside the walls and above the
+    # table.
+    assert np.abs(np.diff(targets[-20:], axis=0)).max() == 0.0
+    inside_low = low + TIP_MARGIN_M
+    inside_low[2] = RIG_TIP_FLOOR + TIP_STOP_M
+    asked = np.clip(first + PUSH_M * tip_way(way), inside_low, high - TIP_MARGIN_M)
+    off = np.linalg.norm(asked - tips, axis=1)
+    assert np.diff(off).max() <= 1e-4
+    # No setpoint took the tip, or a joint, further than a pass of a hand in
+    # reach does: the hand speed limit and 0.9 of the Thor's clamp.
+    period = h.config.executor.period_s
+    tip_steps = np.linalg.norm(np.diff(tips, axis=0), axis=1)
+    assert tip_steps.max() <= hand.settings.retarget.max_linear_velocity * period + 2e-4
+    joint_steps = np.abs(np.diff(targets, axis=0)).max(axis=1)
+    assert joint_steps.max() <= JOINT_SHARE * clamp_of(h) + 1e-9
+    if stop == "wall":
+        # The tip stands 1 cm inside the wall, within what a solve leaves,
+        # straight ahead of where it began, and the note names the wall.
         assert tips[-1][axis] == pytest.approx(bound, abs=2e-4)
         assert abs(tips[:, axis] - RIG_TIP_BOX[side][axis]).min() > TIP_MARGIN_M - 2e-4
-        # The note names the wall once the hand is a centimetre beyond it. From
-        # READY the side walls are 29 cm away: the hand ends just there.
-        beyond = 0.30 - abs(bound - first[axis])
-        if abs(beyond - human_logic.WALL_NOTE_M) > 1e-3:
-            named = any(at_wall in note for note in notes)
-            assert named == (beyond > human_logic.WALL_NOTE_M)
-    elif met == "":
-        assert abs(moved[axis]) == pytest.approx(0.30, abs=0.011)
+        assert np.abs(off_axis).max() < 3e-3
+        assert at_wall in notes[-1]
+    elif stop == "hand":
+        # The hand's 45 cm end before the tip meets a wall: the tip stands at
+        # the hand's point, straight ahead of where it began.
+        assert abs(moved[axis]) == pytest.approx(PUSH_M, abs=0.011)
+        assert np.abs(off_axis).max() < 3e-3
         assert not any("workspace" in note for note in notes)
-    elif met == "reach":
-        # The arm stands at its last joint target that solved, short of the
-        # hand, and the note says why.
-        assert 0.15 < abs(moved[axis]) < 0.29
-        assert np.abs(np.diff(targets[-20:], axis=0)).max() == 0.0
-        assert any(human_logic.NOTE_OUT_OF_REACH in note for note in notes)
-    elif met == "table":
-        # STRETCHED has the tip 2.7 cm above the table plane, under the 3 cm
-        # it is held above: it may rise and goes no lower.
-        assert first[2] < RIG_TIP_FLOOR + TIP_MARGIN_M
-        assert tips[:, 2].min() > first[2] - 2e-4
-        assert "at the workspace limit: table" in notes
+    elif stop == "table":
+        # The tip comes straight down to 0.5 cm above the table plane and
+        # stands there; STRETCHED has it 2.7 cm above the plane. The note
+        # names the table once the hand is 1 cm under that stop.
+        if pose == "stretched":
+            assert first[2] == pytest.approx(0.027, abs=1e-3)
+        assert tips[-1][2] == pytest.approx(TIP_STOP_M, abs=2e-4)
+        assert np.abs(off_axis).max() < 3e-3
+        under = PUSH_M - 0.011 - (first[2] - RIG_TIP_FLOOR - TIP_STOP_M)
+        if under > human_logic.WALL_NOTE_M:
+            assert "at the workspace limit: table" in notes[-1]
     else:
-        # The joint stands 0.01 rad inside the human joint box.
-        joint = int(met.removeprefix("joint ")) - 1
-        stop = HUMAN_HIGH[joint] - JOINT_MARGIN_RAD
-        assert targets[-1][joint] == pytest.approx(stop, abs=1e-9)
-        assert targets[:, joint].max() <= stop + 1e-9
-        assert abs(moved[axis]) < 0.29
-        assert any(f"at a joint limit: {met}" in note for note in notes)
+        # The tip stands more than 4 cm short of the hand's point: it went
+        # more than 30 cm of the hand's way, and aside along the edge of
+        # what the arm reaches.
+        assert stop == "short" and off[-1] > 0.04
+        assert 0.30 < abs(moved[axis]) < PUSH_M - 0.04
+    if stop != "short":
+        # The tip stands at the point the hand asked it to, within what the
+        # hand's script leaves of its 45 cm.
+        assert off[-1] <= 0.011
+    gave = turn_between(solver.fk(targets[-1]), home)
+    if held == "":
+        # Nothing holds the arm: the gripper has the hand's angle, and no
+        # note says that the arm is short of the hand.
+        assert gave < 2e-3
+        assert not any(
+            "joint" in note or human_logic.NOTE_OUT_OF_REACH in note for note in notes
+        )
+    else:
+        # The wrist gave way for the tip's position, by less than the rig's
+        # human file allows, and the note says what holds the arm.
+        assert 0.1 < gave < reach.max_wrist_give_rad
+        if held == "reach":
+            assert human_logic.NOTE_OUT_OF_REACH in notes[-1]
+        else:
+            # The joint stands 0.01 rad inside the human joint box.
+            joint = int(held.removeprefix("joint ")) - 1
+            edge = HUMAN_HIGH[joint] - JOINT_MARGIN_RAD
+            assert targets[-1][joint] == pytest.approx(edge, abs=1e-9)
+            assert targets[:, joint].max() <= edge + 1e-9
+            assert f"at a joint limit: {held}" in notes[-1]
     assert h.arm.torque_on() and h.app.snapshot().owner is Owner.HUMAN
-    print(f"\n{pose}, {wall}, {speed} m/s: {met or 'the hand stopped first'}")
+    print(
+        f"\n{pose}, {wall}, {speed} m/s: the tip at {stop}, held by "
+        f"{held or 'nothing'}, the wrist {gave:.2f} rad off the hand's angle"
+    )
 
 
 def test_what_a_person_meets_at_the_walls_of_the_tip_box_is_counted():
-    # Of the 36 pushes above, 3 poses by 6 walls by 2 speeds: 16 stop at a
-    # wall, 8 end before one, and in 12 the arm stands for something that is
-    # not the tip box: at the end of the reach 4 times, at the human joint box
-    # 6 times and at the height above the table twice. None ends a drive.
-    met = [MET[pose].get(wall, "") for pose in WALL_POSES for wall in WALLS]
-    kinds = ("wall", "", "reach", "joint 2", "joint 3", "table")
-    counts = {kind: 2 * met.count(kind) for kind in kinds}
-    assert counts == {
-        "wall": 16,
-        "": 8,
-        "reach": 4,
-        "joint 2": 4,
-        "joint 3": 2,
-        "table": 2,
+    # Of the 36 pushes above, 3 poses by 6 walls by 2 speeds: the tip stands
+    # at a wall in 18, above the table in 6 and at the end of the hand's
+    # 45 cm in 10. In 2 it stands short of the hand's point. In 26 of the 36
+    # something holds the arm, and the wrist gives way for the tip: the
+    # human joint box 22 times, the end of the reach 4 times. None ends a
+    # drive.
+    met = [MET[pose][wall] for pose in WALL_POSES for wall in WALLS]
+    stops = [stop for stop, _ in met]
+    counts = {
+        stop: 2 * stops.count(stop) for stop in ("wall", "table", "hand", "short")
     }
-    assert sum(counts.values()) == 36
-    # The lowest wall is the height above the table, not the box's bottom.
-    assert RIG_TIP_BOX[0][2] < RIG_TIP_FLOOR
+    assert counts == {"wall": 18, "table": 6, "hand": 10, "short": 2}
+    helds = [held for _, held in met]
+    counts = {
+        held: 2 * helds.count(held) for held in ("", "joint 2", "joint 3", "reach")
+    }
+    assert counts == {"": 10, "joint 2": 16, "joint 3": 6, "reach": 4}
+    assert 2 * len(met) == 36
+    # The lowest wall is the stop above the table, not the box's bottom.
+    assert RIG_TIP_BOX[0][2] < RIG_TIP_FLOOR + TIP_STOP_M
 
 
 @pytest.mark.parametrize(
@@ -1696,8 +1929,8 @@ def test_the_tip_slides_along_a_wall_of_the_tip_box_while_the_hand_goes_on(perso
     person_rig.place(READY)
     take_over(h)
     ended = drives(h)
-    # 20 cm forward and 20 cm to the left at once, in a second: the front
-    # wall is 4 cm away.
+    # 20 cm forward and 20 cm to the left at once, in a second: the tip's
+    # stop before the front wall is 9 cm away.
     goal = [HAND_AT[0] - 0.20, HAND_AT[1], HAND_AT[2] - 0.20]
     rows = [
         {"t": 0.0, "pos": list(HAND_AT), "quat": [0, 0, 0, 1]},
@@ -1716,12 +1949,13 @@ def test_the_tip_slides_along_a_wall_of_the_tip_box_while_the_hand_goes_on(perso
     moved = tips[-1] - solver.fk(solver.inside(READY))[:3, 3]
     # It went forward to the wall and all of the hand's way to the left, less
     # the 4 mm the hand had gone when the squeeze was read.
+    assert front == pytest.approx(0.54)
     assert tips[-1][0] == pytest.approx(front, abs=2e-4)
     assert moved[1] == pytest.approx(0.196, abs=1e-3) and abs(moved[2]) < 1e-3
     assert tips[:, 0].max() <= front + 2e-4
-    # Most of the way to the left was made at the wall.
+    # More than half of the way to the left was made at the wall.
     at_wall = tips[np.abs(tips[:, 0] - front) < 1e-3]
-    assert at_wall[-1][1] - at_wall[0][1] > 0.12
+    assert at_wall[-1][1] - at_wall[0][1] > 0.10
     notes = [made.note for made in hand.sent if made.engaged]
     assert "at the workspace limit: front" in notes
     assert notes[-1] == "at the workspace limit: front"
@@ -1860,6 +2094,9 @@ ABOVE_TABLE = {
     "middle": [0.4824, 1.2995, 0.9759, -0.7678, 0.5672, 0.4455],
     "near": [0.2548, 1.2735, 0.853, -0.5611, 0.4508, 0.2212],
 }
+# Heights over the table plane, m, between the tip's stop and the 2 cm under
+# which the agent's checker takes only a step that rises.
+OVER_TABLE_M, NEARER_TABLE_M = 0.015, 0.008
 
 
 @pytest.mark.parametrize(
@@ -1870,15 +2107,19 @@ ABOVE_TABLE = {
 def test_a_hand_pushed_down_through_the_table_stops_the_tip_above_it(
     person_rig, pose, speed
 ):
-    # The Thor counts a person's gripper tip as low under 2 cm above the
-    # table plane: there it may only rise, and its checker refuses a target
-    # under that height. The human program holds the tip 1 cm above it.
+    # The table for a person is a floor: the human program holds the gripper
+    # tip 0.5 cm above the table plane, the height the Thor names for a
+    # person, and the tip moves freely above that.
     h, _, sent = person_rig
     start = ABOVE_TABLE[pose]
     person_rig.place(start)
     take_over(h)
     ended = drives(h)
+    first = tip_of(Solver.from_apai("rebot_rs").inside(start))
+    over, nearer = OVER_TABLE_M - first[2], NEARER_TABLE_M - first[2]
     # 20 cm down, 2 s there, then 10 cm to the left with the hand still down.
+    # Then up to 1.5 cm over the table, 10 cm to the right and 5 cm forward
+    # at that height, and down to 0.8 cm.
     down = 0.10 + 0.20 / speed
     rows = [
         {"t": 0.0, "pos": list(HAND_AT), "quat": [0, 0, 0, 1]},
@@ -1887,56 +2128,110 @@ def test_a_hand_pushed_down_through_the_table_stops_the_tip_above_it(
         {"t": down, "pos": hand_for((0.0, 0.0, -0.20))},
         {"t": down + 2.0},
         {"t": down + 3.0, "pos": hand_for((0.0, 0.10, -0.20))},
-        {"t": down + 5.0, "squeeze": 0.0},
+        {"t": down + 4.0},
+        {"t": down + 4.5, "pos": hand_for((0.0, 0.10, over))},
+        {"t": down + 5.5, "pos": hand_for((0.0, 0.0, over))},
+        {"t": down + 6.0, "pos": hand_for((0.05, 0.0, over))},
+        {"t": down + 6.5, "pos": hand_for((0.05, 0.0, nearer))},
+        {"t": down + 8.0, "squeeze": 0.0},
     ]
     hand = ProgramHand(h, rows)
     hand.run()
     targets = np.array(sent())
     assert [(end.status, end.sent) for end in ended] == [("released", len(targets))]
     assert hand.ended() == {} and h.heard("human") == []
+    assert h.checkers.human.harness.violations == []
     tips = np.array([hand.solver.fk(q)[:3, 3] for q in targets])
-    first = hand.solver.fk(hand.solver.inside(start))[:3, 3]
-    stop = RIG_TIP_FLOOR + TIP_MARGIN_M
-    assert first[2] - 0.20 < 0.0 < RIG_TIP_FLOOR  # the hand went under the table
-    # The tip went down to 3 cm above the table plane and no lower.
-    assert tips[:, 2].min() == pytest.approx(stop, abs=PAST_THE_LINE_M)
-    assert tips[:, 2].min() > RIG_TIP_FLOOR + 0.005
+    stop = RIG_TIP_FLOOR + TIP_STOP_M
+    assert human_logic.TIP_FLOOR_MARGIN_M == TIP_STOP_M
+    assert first[2] - 0.20 < RIG_TIP_FLOOR < stop  # the hand went under the table
+    # The tip went down to 0.5 cm above the table plane and no lower, within
+    # what a solve leaves of its pose.
+    slack = 2e-4
+    assert tips[:, 2].min() == pytest.approx(stop, abs=slack)
     # Then it slid along that height with the hand: 10 cm to the left.
-    at_table = np.abs(tips[:, 2] - stop) < PAST_THE_LINE_M
-    slid = tips[at_table]
+    at_stop = np.nonzero(np.abs(tips[:, 2] - stop) < slack)[0]
+    slid = tips[at_stop]
     assert slid[-1][1] - slid[0][1] == pytest.approx(0.10, abs=5e-3)
-    assert tips[-1][2] == pytest.approx(stop, abs=PAST_THE_LINE_M)
     notes = [made.note for made in hand.sent if made.engaged]
-    assert notes[-1] == "at the workspace limit: table"
-    assert not any("bottom" in note for note in notes)
+    assert "at the workspace limit: table" in notes
+    assert not any("bottom" in note or "raise" in note for note in notes)
+    # Above the stop the tip went with the hand in every direction: up, 10 cm
+    # back to the right, 5 cm forward and down again, all under 2 cm.
+    after = tips[at_stop[-1] + 1 :]
+    assert after[:, 2].max() == pytest.approx(OVER_TABLE_M, abs=1e-3)
+    assert stop < after[:, 2].min() and after[:, 2].max() < REST_CLEARANCE_M
+    level = after[np.abs(after[:, 2] - OVER_TABLE_M) < 1e-3]
+    assert level[0][1] - level[-1][1] == pytest.approx(0.10, abs=5e-3)
+    assert level[-1][0] - level[0][0] == pytest.approx(0.05, abs=5e-3)
+    went = tips[-1] - first
+    np.testing.assert_allclose(went, [0.05, 0.0, nearer], atol=1e-3)
+    assert notes[-1] == human_logic.NOTE_TRIGGER_PULL
     print(
         f"\n{pose}, {speed} m/s: the tip stopped at z {tips[:, 2].min():.4f} m and "
         f"slid {slid[-1][1] - slid[0][1]:.3f} m along it"
     )
 
 
-# Pushes of the hand to where the arm cannot follow, and back to the squeeze's
-# place: the pose, the tip's way out in the base axes, m, and what the arm
-# stands for meanwhile.
+def turn_between(a: np.ndarray, b: np.ndarray) -> float:
+    """The angle between the orientations of two 4x4 poses, rad."""
+    cosine = 0.5 * (np.trace(a[:3, :3].T @ b[:3, :3]) - 1.0)
+    return math.acos(min(1.0, max(-1.0, cosine)))
+
+
+# Pushes of the hand to where the arm cannot follow with the hand's pose, and
+# back to the squeeze's place: the pose, the tip's way out in the base axes,
+# m, what the note says meanwhile, how far short of the hand's point the tip
+# comes to stand, cm, and how far the wrist stands off the hand's angle
+# there, rad, with the hand at 0.2 and at 0.5 m/s. Once the tip stands, the
+# base, the shoulder and the elbow do not move for the gripper's angle: at
+# full stretch a faster hand leaves the wrist further off.
+BEYOND_SPEEDS = [0.2, 0.5]
 BEYOND = {
-    "toward the base from STRETCHED": (STRETCHED, (-0.30, 0.0, 0.0), "out of reach"),
-    "toward the base from TURNED": (TURNED, (-0.30, 0.0, 0.0), "out of reach"),
-    "toward the base and down from READY": (READY, (-0.30, 0.0, -0.20), "out of reach"),
+    # The tip goes on to its stop before the back wall of the tip box, 3.4 cm
+    # short of the hand's point.
+    "toward the base from STRETCHED": (
+        STRETCHED,
+        (-0.30, 0.0, 0.0),
+        "out of reach",
+        3.4,
+        (0.23, 0.23),
+    ),
+    "toward the base from TURNED": (
+        TURNED,
+        (-0.30, 0.0, 0.0),
+        "out of reach",
+        0.0,
+        (0.09, 0.09),
+    ),
+    "toward the base and down from READY": (
+        READY,
+        (-0.30, 0.0, -0.20),
+        "out of reach",
+        0.0,
+        (0.45, 0.45),
+    ),
     # The arm stretches until its third joint is at the human joint box.
     "to full stretch from READY": (
         READY,
         (0.03, 0.28, 0.10),
         "at a joint limit: joint 3",
+        0.0,
+        (0.19, 0.26),
     ),
     "to full stretch from TURNED": (
         TURNED,
         (0.05, -0.10, 0.25),
         "at a joint limit: joint 3",
+        0.0,
+        (0.43, 0.47),
     ),
     "to the right from STRETCHED": (
         STRETCHED,
         (0.0, -0.30, 0.0),
         "at a joint limit: joint 2",
+        0.0,
+        (0.07, 0.07),
     ),
 }
 
@@ -1944,16 +2239,18 @@ BEYOND = {
 @pytest.mark.parametrize(
     "person_rig", [pytest.param("apai", marks=apai)], indirect=True
 )
-@pytest.mark.parametrize("speed", [0.2, 0.5])
+@pytest.mark.parametrize("speed", BEYOND_SPEEDS)
 @pytest.mark.parametrize("push", list(BEYOND))
-def test_the_arm_stands_out_of_reach_and_at_a_joint_limit_and_follows_again(
+def test_a_hand_out_of_reach_is_followed_as_far_as_the_arm_can_go_and_back(
     person_rig, push, speed
 ):
     h, _, sent = person_rig
-    start, out, why = BEYOND[push]
+    start, out, why, short_cm, gaves = BEYOND[push]
+    gave = gaves[BEYOND_SPEEDS.index(speed)]
     person_rig.place(start)
     take_over(h)
     ended = drives(h)
+    period = h.config.executor.period_s
     way_s = float(np.linalg.norm(out)) / speed
     there = 0.10 + way_s
     rows = [
@@ -1973,35 +2270,89 @@ def test_the_arm_stands_out_of_reach_and_at_a_joint_limit_and_follows_again(
     assert [(end.status, end.sent) for end in ended] == [("released", len(targets))]
     assert hand.ended() == {} and h.heard("human") == []
     assert hand.logic.counts()["engagements"] == 1
+    assert h.checkers.human.harness.violations == []
     assert np.all(targets >= np.array(HUMAN_LOW))
     assert np.all(targets <= np.array(HUMAN_HIGH))
+    solver = hand.solver
     made = [sent_ for sent_ in hand.sent if sent_.engaged]
-    stood = [index for index, sent_ in enumerate(made) if why in sent_.note]
-    assert stood, {sent_.note for sent_ in made}
-    # While the note said so the joint target stood, short of the hand.
-    held = np.array([made[index].q for index in stood[5:]])
-    assert np.abs(held - held[0]).max() < 1e-9
-    tips = np.array([hand.solver.fk(q)[:3, 3] for q in targets])
-    first = hand.solver.fk(hand.solver.inside(start))[:3, 3]
+    asked_q = np.array([sent_.q for sent_ in made])
+    tips = np.array([solver.fk(q)[:3, 3] for q in asked_q])
+    home = solver.fk(solver.inside(start))
+    first = home[:3, 3]
     asked = first + np.array(out)
-    short = float(np.linalg.norm(asked - hand.solver.fk(held[0])[:3, 3]))
-    assert short > 0.01
+    # The arm followed the hand out as far as it could: the tip never went
+    # back from the hand's point on the way, and after 2 s with the hand out
+    # there the joint target stands, the note saying why.
+    late = slice(round((there + 2.0) / period), round((there + 2.9) / period))
+    off = np.linalg.norm(asked - tips[: late.stop], axis=1)
+    assert np.diff(off).max() <= 1e-4
+    held = asked_q[late]
+    assert len(held) > 40 and np.abs(held - held[0]).max() < 1e-9
+    assert all(why in sent_.note for sent_ in made[late])
+    # The tip stands at the hand's point where the arm reaches it by
+    # position alone, and short of it by what a wall of the tip box takes:
+    # the tip's position first. The wrist gave way for that, by less than
+    # the rig's human file allows: the wrist's angle second.
+    reach = hand.settings.ik.reach
+    assert reach.wrist == "second"
+    stood = solver.fk(held[0])
+    short = float(np.linalg.norm(asked - stood[:3, 3]))
+    assert 100.0 * short == pytest.approx(short_cm, abs=0.2)
+    assert np.linalg.norm(stood[:3, 3] - first) > 0.6 * np.linalg.norm(out)
+    assert turn_between(stood, home) == pytest.approx(gave, abs=0.03)
+    assert max(turn_between(solver.fk(q), home) for q in asked_q) < (
+        reach.max_wrist_give_rad
+    )
     # The hand came back: the arm followed again, with no new squeeze, and
-    # stands where the squeeze began. A tip that began under the 3 cm above
-    # the table has risen to them.
+    # stands where the squeeze began, the wrist turned back to the hand's
+    # angle. The note is gone.
     assert why not in made[-1].note
-    back = tips[-1] - first
-    assert np.linalg.norm(back[:2]) < 2e-3 and -2e-3 < back[2] < 4e-3
-    print(f"\n{push}, {speed} m/s: stood {100 * short:.1f} cm short ({why}), came back")
+    assert np.linalg.norm(tips[-1] - first) < 2e-3
+    assert turn_between(solver.fk(asked_q[-1]), home) < 2e-3
+    np.testing.assert_allclose(targets[-1], asked_q[-1], atol=1e-12)
+    # On the way out, out there and on the way back: no setpoint took the
+    # tip, or a joint, further than a pass of a hand in reach does, and none
+    # had the tip outside the tip box or nearer the table plane than 0.5 cm.
+    sent_tips = np.array([solver.fk(q)[:3, 3] for q in targets])
+    tip_steps = np.linalg.norm(np.diff(sent_tips, axis=0), axis=1)
+    assert tip_steps.max() <= hand.settings.retarget.max_linear_velocity * period + 2e-4
+    joint_steps = np.abs(np.diff(targets, axis=0)).max(axis=1)
+    assert joint_steps.max() <= JOINT_SHARE * clamp_of(h) + 1e-9
+    low, high = (np.array(corner) for corner in RIG_TIP_BOX)
+    assert np.all(sent_tips >= low) and np.all(sent_tips <= high)
+    assert sent_tips[:, 2].min() > TIP_STOP_M - 2e-4
+    print(
+        f"\n{push}, {speed} m/s: stood {100 * short:.1f} cm short ({why}), the wrist "
+        f"{turn_between(stood, home):.2f} rad off, came back"
+    )
 
 
 OUTSIDE = {
-    # A pose of the human joint box with the tip outside the tip box, the
-    # wall it is beyond, and the hand's way further out.
-    "top": ([0.0, 1.0, 1.5, 0.0, 0.0, 0.0], HAND_UP),
-    "front": ([0.0, 1.7, 1.2, 0.0, -0.3, 0.0], (0.0, 0.0, -1.0)),
-    "right": ([1.0, 1.4, 1.1, 0.0, 0.2, 0.0], (1.0, 0.0, 0.0)),
+    # A pose of the human joint box with the tip 5 to 6 cm outside the tip
+    # box, the wall it is beyond, and the hand's way further out. The box
+    # reaches about as far as the arm does: these poses lie near the end of
+    # its reach.
+    "top": ([0.0, 1.1, 1.8, 0.0, 0.0, 0.0], HAND_UP),
+    "front": ([0.0, 1.85, 1.5, 0.0, 0.0, 0.0], (0.0, 0.0, -1.0)),
+    "right": ([1.2, 1.85, 1.5, 0.0, 0.0, 0.0], (1.0, 0.0, 0.0)),
 }
+
+
+def named_as_the_rig(rig: Any, human: Any) -> Any:
+    """A Rig of test_human_program.py whose WELCOME names this human checker's bounds.
+
+    The tip box, the table clearance and the joint box, as the rig's robot
+    app names them.
+    """
+    low, high = human.tip_box()
+    joints_low, joints_high = human.joint_box()
+    rig.welcome = dataclasses.replace(
+        rig.welcome,
+        human_tip_box=[list(low), list(high)],
+        human_tip_floor=human.tip_floor(),
+        human_joint_box=[list(joints_low), list(joints_high)],
+    )
+    return rig
 
 
 @apai
@@ -2038,8 +2389,7 @@ def test_a_tip_outside_the_tip_box_at_a_squeeze_only_comes_toward_it(
         {"t": 6.0, "pos": list(further)},
     ]
     thor = hp.RigThor(pose, owner="human", start_passes=hp.START_READ)
-    thor.box = [list(low), list(high)]
-    rig = hp.Rig(rows, thor, hp.rig_settings())
+    rig = named_as_the_rig(hp.Rig(rows, thor, hp.rig_settings()), human)
     made = [m for m in rig.run(8.0) if isinstance(m, HumanSetpoint)]
     targets = [m.q for m in made if m.engaged]
     assert not any(rig.ended().values()) and thor.refused == []
@@ -2077,15 +2427,18 @@ def grown(outside: np.ndarray) -> float:
 
 
 @apai
-@pytest.mark.parametrize("wall", list(OUTSIDE))
+@pytest.mark.parametrize("wall", ["front", "right"])
 def test_a_tip_outside_the_tip_box_goes_no_further_out_under_a_turning_hand(
     robot_rig, clock, tmp_path, wall
 ):
     # The hand goes 10 cm further out and 15 cm along the wall to and fro
     # every 3 s while it turns 17 degrees to and fro every 2.2 s, for 14 s;
     # then it comes 30 cm inward. The distance of the tip to the box grows by
-    # no more than 1.5 mm in all: the room is not opened again to what a
-    # solve left outward.
+    # no more than 3 mm in all: the room is not opened again to what a solve
+    # left outward, and what is left is how far a joint target on its way to
+    # the solution lies off the straight way of the tip, PAST_THE_LINE_M.
+    # Above the top wall the arm has no room for this hand: joint 3 is at
+    # its bound there, and the slide asks a joint for a jump.
     hp = pytest.importorskip("test_human_program")
     pose, _ = OUTSIDE[wall]
     _, axis, side = WALLS[wall]
@@ -2110,8 +2463,7 @@ def test_a_tip_outside_the_tip_box_goes_no_further_out_under_a_turning_hand(
         row = {"t": 0.4 + index * hp.PASS_S, "pos": list(at)}
         rows.append({**row, "quat": turned(turn_axis, angle)})
     thor = hp.RigThor(pose, owner="human", start_passes=hp.START_READ)
-    thor.box = [list(low), list(high)]
-    rig = hp.Rig(rows, thor, hp.rig_settings())
+    rig = named_as_the_rig(hp.Rig(rows, thor, hp.rig_settings()), human)
     made = [m for m in rig.run(21.0) if isinstance(m, HumanSetpoint)]
     targets = [m.q for m in made if m.engaged]
     assert not any(rig.ended().values()) and thor.refused == []
@@ -2123,7 +2475,7 @@ def test_a_tip_outside_the_tip_box_goes_no_further_out_under_a_turning_hand(
     tips = np.array([rig.tip(q) for q in targets])
     outside = np.maximum(np.maximum(low - tips, 0.0), tips - high)
     assert outside[0].max() > 0.03 and outside[-1].max() == 0.0
-    assert grown(outside) <= 0.0015
+    assert grown(outside) <= PAST_THE_LINE_M
     print(f"\n{wall}: the distance to the box grew by {1000 * grown(outside):.2f} mm")
 
 
@@ -2143,32 +2495,28 @@ def test_the_largest_jump_at_a_squeeze_moves_the_gripper_tip_by_centimetres(
         )
 
     reached = [travel(pose) for pose in (READY, STRETCHED, NEAR_REST)]
-    assert reached == pytest.approx([0.0728, 0.0656, 0.0608], abs=5e-4)
+    assert reached == pytest.approx([0.1459, 0.1323, 0.1215], abs=5e-4)
     # The rig file's comment names the largest jump.
-    assert math.degrees(step) == pytest.approx(2.9, abs=0.05)
+    assert math.degrees(step) == pytest.approx(5.7, abs=0.05)
     comment = " ".join(ROBOT_RIG.read_text(encoding="utf-8").replace("#", " ").split())
     assert (
-        "the largest jump at a squeeze is 2.9 degrees a joint: 7.3 cm at the "
-        "gripper tip in the ready pose, up to 9 cm with the arm reaching out, "
+        "the largest jump at a squeeze is 5.7 degrees a joint: 14.6 cm at the "
+        "gripper tip in the ready pose, up to 18 cm with the arm reaching out, "
         "taken in 0.08 s"
     ) in comment
 
 
-# A settled arm under the human program, on the rig files. The agent's last
-# grasp region is the column its last grasp was allowed to go down in; a
-# gripper tip inside it, or under the table clearance, is low. The Thor keeps
-# the highest tip it measured in a human drive of this owner. An arm that has
-# come to rest more than 1 mm under that has settled: the Thor's drive then
-# waits, sending nothing, until the joint target's tip is back within 1 mm of
-# the highest. The human program takes a drive to wait once a ROBOT_STATE has
-# shown it for 0.15 s with the engagement's joint target and no setpoint. Its
-# joint target then goes toward the hand's pose, no further than the Thor
-# reaches from the measured arm in one step: the Thor's first setpoint is that
-# joint target.
+# A squeeze on the rig files, wherever the arm stands. An arm settles when it
+# comes to rest under its last joint target, as one that holds a load does:
+# its droop. The agent's last grasp region is the column its last grasp was
+# allowed to go down in. Neither counts for a person: the Thor's drive sends
+# a setpoint on every pass, the engagement's first joint target is the arm's
+# own pose, and from there the arm follows the hand in every direction, down
+# to the tip's stop 0.5 cm over the table plane.
 
-# Poses of the rebot_rs arm model with a low gripper tip: the rig's, the arm
-# stretched forward, and the arm folded with the tip near the base. tip_at()
-# moves joint index 1 for the height a test names.
+# Poses of the rebot_rs arm model with the gripper tip 1 cm over the table:
+# the rig's, the arm stretched forward, and the arm folded with the tip near
+# the base. tip_at() moves joint index 1 for the height a test names.
 LOW_POSES = {
     "rig": TIP_LOW,
     "reaching": [0.0, 1.895, 1.0, 0.0, 0.0, 0.0],
@@ -2226,10 +2574,10 @@ def squeeze_settled(
 ) -> Squeezed:
     """A still squeeze at top, the arm then at rest at `arm`, and a second squeeze.
 
-    The first makes the Thor measure the tip at top, the highest of this
-    owner. From 0.3 s after the second the hand goes `move`, m in the stage
-    space, in `seconds`; the grip is released after 4 s. region: the last
-    grasp region, put on file in memory, is a column around the tip.
+    The first leaves top as the last joint target of this owner. From 0.3 s
+    after the second the hand goes `move`, m in the stage space, in
+    `seconds`; the grip is released 4 s after the second squeeze. region:
+    the last grasp region, put on file in memory, is a column around the tip.
     """
     h, place, sent = rig
     place(top)
@@ -2258,111 +2606,122 @@ def squeeze_settled(
     return Squeezed(hand, list(arm), got, ended[1:])
 
 
-def started_with_one_step(
-    rig: PersonRig, squeezed: Squeezed, way: Sequence[float]
-) -> bool:
-    """Whether the arm started; what such a squeeze shows either way.
+def followed_at_once(rig: PersonRig, squeezed: Squeezed) -> np.ndarray:
+    """What every squeeze shows, wherever the arm stands; the tip at each setpoint.
 
-    No drive ends refused and APAI's human checker has no violation. An arm
-    that starts does so with one step of the joint target: no joint more
-    than 0.9 of the Thor's clamp from the arm, the tip within TIP_STEP_M
-    and along `way`, the hand's in the stage space. One that does not gets
-    no setpoint, and the engagement ends as one the arm did not follow.
+    One human drive, ended by the released grip, with a setpoint on every
+    pass of its 4 s: the Thor's drive waits for nothing. Its first setpoint
+    holds the arm where it is. APAI's human checker has no violation, the
+    human program ended nothing and asked nobody to raise the hand. No joint
+    was faster than 0.9 of the Thor's clamp and the tip no faster than the
+    hand speed limit.
     """
     h = rig.h
     hand, arm, got, ended = squeezed
     assert h.checkers.human.harness.violations == []
-    if not len(got):
-        assert [(end.status, end.sent) for end in ended] == [("disengaged", 0)]
-        assert hand.ended() == {"solution_ahead": 1}
-        assert ended[0].reason.endswith("the arm did not follow the squeeze within 1 s")
-        return False
     assert [(end.status, end.sent) for end in ended] == [("released", len(got))]
-    assert hand.ended() == {}
-    speed, period = h.config.limits.human.max_joint_speed, h.config.executor.period_s
-    own = JOINT_SHARE * SPEED_MARGIN * speed * period
+    assert hand.ended() == {} and h.heard("human") == []
+    assert not any("raise" in note for note in hand.notes())
+    period = h.config.executor.period_s
+    assert len(got) > 4.0 / period - 10
+    assert np.abs(got[0] - np.array(arm)).max() < 1e-9
+    own = JOINT_SHARE * SPEED_MARGIN * h.config.limits.human.max_joint_speed * period
     joints = np.abs(np.diff(np.array([arm, *got]), axis=0)).max(axis=1)
     assert joints.max() <= own + 1e-9 and state_now(h).health["clamped"] == 0
-    tips = np.diff(np.array([tip_of(q) for q in (arm, *got)]), axis=0)
-    first = tips[0]
-    assert 2e-4 < np.linalg.norm(first) <= TIP_STEP_M + 1e-9
-    along = tip_way(way) / np.linalg.norm(way)
-    assert first @ along > 0.99 * np.linalg.norm(first)  # within 8 degrees
-    assert np.linalg.norm(tips, axis=1).max() <= TIP_STEP_M + 2e-4
-    return True
+    tips = np.array([tip_of(q) for q in (arm, *got)])
+    assert np.linalg.norm(np.diff(tips, axis=0), axis=1).max() <= TIP_STEP_M + 2e-4
+    assert h.arm.torque_on() and h.app.snapshot().owner is Owner.HUMAN
+    return tips
 
 
 @pytest.mark.parametrize(
     "person_rig", [pytest.param("apai", marks=apai)], indirect=True
 )
 @pytest.mark.parametrize("seconds", [3.0, 0.3], ids=["in 3 s", "in 0.3 s"])
-@pytest.mark.parametrize("under_mm", [2.8, 5.0, 7.2, 8.6])
+@pytest.mark.parametrize("under_mm", [2.8, 5.0, 8.6])
 @pytest.mark.parametrize("pose", ["rig", "reaching"])
-def test_a_settled_arm_inside_the_last_grasp_region_starts_with_one_step_or_not_at_all(
+def test_a_settled_arm_inside_the_last_grasp_region_is_lifted_like_any_other(
     person_rig, pose, under_mm, seconds
 ):
-    # The tip 4.5 cm over the table, above the clearance: it is low for the
-    # agent's last grasp region alone, and the Thor names no such region.
-    # The joint target of the human program used to run up to 0.04 rad
-    # ahead of the arm there, and the Thor's first setpoint, cut by its
-    # clamp, moved the tip up to 12 mm and ended above the joint target,
-    # which then ended the drive.
+    # The tip 4.5 cm over the table inside the agent's last grasp region,
+    # and the arm at rest 2.8 to 8.6 mm under its last joint target. The
+    # hand is raised 3 cm: the arm rises 3 cm from where it stands, however
+    # far it had settled.
     top = tip_at(LOW_POSES[pose], 0.045)
     arm = tip_at(LOW_POSES[pose], 0.045 - under_mm / 1000.0)
     up = (0.0, RAISED_M, 0.0)
     squeezed = squeeze_settled(person_rig, top, arm, up, seconds, region=True)
-    lifted = started_with_one_step(person_rig, squeezed, HAND_UP)
-    # One step of the joint target lifts the tip about 3 mm in these poses,
-    # and the Thor starts within 1 mm of the highest tip: an arm 2.8 mm
-    # under it is lifted out, one 5.0, 7.2 or 8.6 mm under it gets no
-    # setpoint.
-    assert lifted == (under_mm < 4.0)
-    assert any(human_logic.NOTE_RAISE in note for note in squeezed.hand.notes())
-    did = "nothing was sent"
-    if lifted:
-        rise = tip_of(squeezed.got[-1])[2] - tip_of(arm)[2]
-        assert rise == pytest.approx(RAISED_M, abs=1e-3)
-        first = np.linalg.norm(tip_of(squeezed.got[0]) - tip_of(arm))
-        did = f"lifted, the first setpoint moved the tip {1000 * first:.2f} mm"
-    assert person_rig.h.arm.torque_on()
-    assert person_rig.h.app.snapshot().owner is Owner.HUMAN
-    print(f"\n{pose}, {under_mm} mm under, hand up in {seconds:g} s: {did}")
+    tips = followed_at_once(person_rig, squeezed)
+    assert tips[0][2] == pytest.approx(0.045 - under_mm / 1000.0, abs=1e-6)
+    rise = tips[-1] - tips[0]
+    np.testing.assert_allclose(rise, [0.0, 0.0, RAISED_M], atol=1e-3)
+    assert np.diff(tips[:, 2]).min() > -1e-5  # it went up and nowhere else
+    # A person lowers the tip there as well: the next squeeze goes 3 cm down.
+    h, _, sent = person_rig
+    before, ended = len(sent()), drives(h)
+    rows = [
+        {"t": 0.0, "pos": list(HAND_AT), "quat": [0, 0, 0, 1]},
+        {"t": 0.1, "squeeze": 1.0},
+        {"t": 0.4},
+        {"t": 1.0, "pos": [HAND_AT[0], HAND_AT[1] - RAISED_M, HAND_AT[2]]},
+        {"t": 2.5, "squeeze": 0.0},
+    ]
+    ProgramHand(h, rows, paced=True).passes(3.0)
+    assert [end.status for end in ended] == ["released"] and h.heard("human") == []
+    lowered = tip_of(sent()[-1]) - tips[-1]
+    np.testing.assert_allclose(lowered, [0.0, 0.0, -RAISED_M], atol=1e-3)
+    assert len(sent()) - before > 100
+    print(
+        f"\n{pose}, {under_mm} mm under, hand up in {seconds:g} s: lifted and lowered"
+    )
+
+
+# Hand moves of 5 cm in a second, in the stage space: up, level toward the
+# person and level to the left.
+CLOSE_MOVES = {"up": HAND_UP, "toward the person": HAND_BACK, "left": HAND_LEFT}
+# How far the arm has settled under a last joint target whose tip is 1.1 cm
+# over the table, mm: not at all, to 0.7 cm, and to 0.3 cm, under the stop.
+CLOSE_UNDER_MM = [0.0, 4.0, 8.0]
 
 
 @pytest.mark.parametrize(
     "person_rig", [pytest.param("apai", marks=apai)], indirect=True
 )
-@pytest.mark.parametrize("seconds", [3.0, 0.3], ids=["in 3 s", "in 0.3 s"])
-@pytest.mark.parametrize(
-    ("pose", "top_mm", "lifted"),
-    [("rig", 25, False), ("reaching", 25, False), ("reaching", 21, True)],
-)
-def test_a_highest_tip_above_the_clearance_and_the_arm_under_it_start_the_same_way(
-    person_rig, pose, top_mm, lifted, seconds
+@pytest.mark.parametrize("move", list(CLOSE_MOVES))
+@pytest.mark.parametrize("under_mm", CLOSE_UNDER_MM)
+@pytest.mark.parametrize("pose", list(LOW_POSES))
+def test_a_squeeze_with_the_gripper_close_to_the_table_starts_like_any_other(
+    person_rig, pose, under_mm, move
 ):
-    # The highest tip above the table clearance, inside the last grasp
-    # region, and the arm at rest at 17 mm, under the clearance. The joint
-    # target's tip crosses the height the Thor names on its way up: the
-    # one-step bound holds on both sides of it.
-    top = tip_at(LOW_POSES[pose], top_mm / 1000.0)
-    arm = tip_at(LOW_POSES[pose], 0.017)
-    up = (0.0, RAISED_M, 0.0)
-    squeezed = squeeze_settled(person_rig, top, arm, up, seconds, region=True)
-    assert started_with_one_step(person_rig, squeezed, HAND_UP) == lifted
-    said = squeezed.hand.notes()
-    assert any(human_logic.NOTE_RAISE_TABLE in note for note in said)
-    did = "nothing was sent"
-    if lifted:
-        # Under the clearance APAI's human checker took every step: each rose.
-        heights = [tip_of(q)[2] for q in (arm, *squeezed.got)]
-        low = [b - a for a, b in zip(heights, heights[1:]) if a < RIG_TIP_FLOOR]
-        assert low and min(low) > 0.0
-        did = f"lifted, the first setpoint raised the tip {1000 * low[0]:.2f} mm"
-    print(f"\n{pose}, highest {top_mm} mm, arm at 17 mm, {seconds:g} s: {did}")
+    # Under 2 cm the agent's checker takes only a step that rises. A person's
+    # tip goes where the hand goes there: up, or level along the table. A
+    # tip under its stop, 0.5 cm over the table plane, rises to the stop
+    # while it goes.
+    top = tip_at(LOW_POSES[pose], 0.011)
+    arm = tip_at(LOW_POSES[pose], 0.011 - under_mm / 1000.0)
+    way = CLOSE_MOVES[move]
+    squeezed = squeeze_settled(person_rig, top, arm, [0.05 * v for v in way], 1.0)
+    tips = followed_at_once(person_rig, squeezed)
+    start_z = 0.011 - under_mm / 1000.0
+    assert tips[0][2] == pytest.approx(start_z, abs=1e-6)
+    assert RIG_TIP_FLOOR < start_z < REST_CLEARANCE_M
+    to_the_stop = max(0.0, TIP_STOP_M - start_z)
+    expected = 0.05 * tip_way(way)
+    if move != "up":
+        expected[2] = to_the_stop
+    np.testing.assert_allclose(tips[-1] - tips[0], expected, atol=1e-3)
+    # No setpoint lowered the tip by more than what a solve leaves of its
+    # pose, and none had it under the table plane.
+    slack = squeezed.hand.settings.ik.tol
+    assert np.diff(tips[:, 2]).min() > -slack and tips[:, 2].min() > RIG_TIP_FLOOR
+    if move != "up":
+        # A level hand: the tip stays under 2 cm all the way.
+        assert tips[:, 2].max() < max(start_z, TIP_STOP_M) + 1e-3 < REST_CLEARANCE_M
+    print(f"\n{pose}, tip at {1000 * start_z:.0f} mm, hand {move}: followed at once")
 
 
 @pytest.fixture
-def slower_rig(request, robot_rig, clock, monkeypatch, tmp_path) -> Iterator[PersonRig]:
+def speed_rig(request, robot_rig, clock, monkeypatch, tmp_path) -> Iterator[PersonRig]:
     """person_rig on APAI's driver, limits.human.max_joint_speed replaced in memory."""
     on = dataclasses.replace(robot_rig.human, enabled=True)
     human = dataclasses.replace(robot_rig.limits.human, max_joint_speed=request.param)
@@ -2372,38 +2731,37 @@ def slower_rig(request, robot_rig, clock, monkeypatch, tmp_path) -> Iterator[Per
 
 
 @apai
-@pytest.mark.parametrize(
-    ("slower_rig", "under_mm", "lifted"),
-    [
-        (0.8, 3.6, True),
-        (0.8, 4.0, False),
-        (0.4, 2.4, True),
-        (0.4, 2.8, False),
-        (0.2, 1.6, True),
-        (0.2, 2.0, False),
-    ],
-    indirect=["slower_rig"],
-)
-def test_the_depth_a_squeeze_lifts_shrinks_with_the_human_joint_speed_limit(
-    slower_rig, under_mm, lifted
-):
-    # The rig's low pose, the tip 11 mm over the table, the hand raised 3 cm
-    # in 3 s. A squeeze lifts an arm that has settled no deeper than 1 mm
-    # plus what one step of the joint target raises the tip, and that step
-    # is 0.9 of the Thor's clamp of limits.human.max_joint_speed: 0.8 rad/s
-    # in the rig file, less for a careful session.
-    h = slower_rig.h
-    named = h.client.welcome.human_max_joint_speed
-    assert named == h.config.limits.human.max_joint_speed
-    top = tip_at(TIP_LOW, 0.011)
-    arm = tip_at(TIP_LOW, 0.011 - under_mm / 1000.0)
-    squeezed = squeeze_settled(slower_rig, top, arm, (0.0, RAISED_M, 0.0), 3.0)
-    assert started_with_one_step(slower_rig, squeezed, HAND_UP) == lifted
-    if lifted:
-        # Under the clearance every setpoint raised the tip, up to 3 cm.
-        heights = [tip_of(q)[2] for q in (arm, *squeezed.got)]
-        assert all(b > a for a, b in zip(heights, heights[1:]) if a < RIG_TIP_FLOOR)
-        assert heights[-1] - heights[0] == pytest.approx(RAISED_M, abs=1e-3)
+@pytest.mark.parametrize("speed_rig", [2.0, 1.6, 0.8, 0.4], indirect=True)
+def test_the_joints_follow_a_person_at_the_speed_limit_the_rig_file_names(speed_rig):
+    # The rig file's 1.6 rad/s, the robot app's cap for a person, 2.0, and
+    # two slower limits for a careful session. From the rig's low pose, the
+    # tip 1.1 cm over the table, the hand is raised 20 cm in 0.4 s: faster
+    # than the joints follow at any of them.
+    h, _, sent = speed_rig
+    speed = h.config.limits.human.max_joint_speed
+    assert h.client.welcome.human_max_joint_speed == speed
+    speed_rig.place(TIP_LOW)
+    take_over(h)
+    ended = drives(h)
+    hand = ProgramHand(h, hand_rows(HAND_UP, 0.20, 0.5, hold_s=4.0))
+    hand.run()
+    targets = sent()
+    assert [(end.status, end.sent) for end in ended] == [("released", len(targets))]
+    assert hand.ended() == {} and h.heard("human") == []
+    assert h.checkers.human.harness.violations == []
+    # The fastest joint ran at 0.9 of the Thor's clamp of that limit, for
+    # longer the slower the limit, and no step was above it.
+    period = h.config.executor.period_s
+    own = JOINT_SHARE * SPEED_MARGIN * speed * period
+    steps = np.abs(np.diff(np.array([TIP_LOW, *targets]), axis=0)).max(axis=1)
+    assert steps.max() == pytest.approx(own, abs=1e-9)
+    at_the_bound = int(np.sum(steps > own - 1e-9))
+    assert at_the_bound > 16 * 1.6 / speed
+    assert state_now(h).health["clamped"] == 0
+    # The arm stands where the hand stopped.
+    rise = tip_of(targets[-1]) - tip_of(hand.solver.inside(TIP_LOW))
+    np.testing.assert_allclose(rise, [0.0, 0.0, 0.20], atol=0.021)
+    print(f"\n{speed} rad/s: {at_the_bound} setpoints at {own / period:.2f} rad/s")
 
 
 def slow_start(h: AppHarness, extra_s: float) -> None:
@@ -2435,16 +2793,13 @@ def slow_start(h: AppHarness, extra_s: float) -> None:
     [HAND_UP, (0.0, -1.0, 0.0), HAND_BACK, HAND_LEFT],
     ids=["up", "down", "back", "left"],
 )
-def test_a_slow_start_of_the_thors_drive_costs_one_ordinary_step(
-    person_rig, way, extra_s
-):
-    # A squeeze at the raised pose: the gripper is not low and the Thor's
-    # drive waits for no lift. Its start read is made to last 0.2 or 0.3 s
-    # longer, while the hand goes 10 cm at 20 cm a second. The human
-    # program cannot tell that from a wait and says so in its note. What it
-    # costs is one step of the joint target, on the hand's way: the first
-    # setpoint used to be a full step of the clamp on every joint that was
-    # behind, up to 12 mm at the tip, and down under a hand that went level.
+def test_a_slow_start_of_the_thors_drive_ends_no_engagement(person_rig, way, extra_s):
+    # A squeeze at the raised pose. The Thor's start read is made to last
+    # 0.2 or 0.3 s longer, while the hand goes 10 cm at 40 cm a second. The
+    # engagement's first joint target is the arm's pose and stands until a
+    # ROBOT_STATE shows the Thor's drive following it: the Thor's first
+    # setpoint holds the arm where it is, and the arm then catches up with
+    # the hand at the joints' pace.
     h, _, sent = person_rig
     person_rig.place(READY)
     take_over(h)
@@ -2456,54 +2811,23 @@ def test_a_slow_start_of_the_thors_drive_costs_one_ordinary_step(
     got = np.array(sent())
     assert [(end.status, end.sent) for end in ended] == [("released", len(got))]
     assert hand.ended() == {} and h.heard("human") == []
-    assert any(human_logic.NOTE_RAISE in note for note in hand.notes())
-    squeezed = Squeezed(hand, list(READY), got, ended)
-    assert started_with_one_step(person_rig, squeezed, way)
-    # The first setpoint is the joint target, one step from the arm.
+    assert h.checkers.human.harness.violations == []
+    assert not any("raise" in note for note in hand.notes())
+    assert np.abs(got[0] - np.array(READY)).max() < 1e-9
     own = JOINT_SHARE * clamp_of(h)
-    assert np.abs(got[0] - np.array(READY)).max() == pytest.approx(own, abs=1e-9)
+    joints = np.abs(np.diff(np.array([READY, *got]), axis=0)).max(axis=1)
+    assert joints.max() <= own + 1e-9 and state_now(h).health["clamped"] == 0
+    tips = np.array([tip_of(q) for q in (READY, *got)])
+    assert np.linalg.norm(np.diff(tips, axis=0), axis=1).max() <= TIP_STEP_M + 2e-4
     # Nothing went down that the hand did not ask for, and the arm stands
     # where the hand stopped.
-    heights = np.array([tip_of(q)[2] for q in got]) - tip_of(READY)[2]
+    heights = tips[:, 2] - tips[0][2]
     asked = min(0.0, metres * way[1])
     assert heights.min() >= asked - 5e-4
-    moved = tip_of(got[-1]) - tip_of(READY)
+    moved = tips[-1] - tips[0]
     np.testing.assert_allclose(moved, metres * tip_way(way), atol=0.009)
-    first = np.linalg.norm(tip_of(got[0]) - tip_of(READY))
-    step = 1000 * first
-    print(f"\nhand {way}, start read {extra_s} s longer: first setpoint {step:.2f} mm")
-
-
-@pytest.mark.parametrize(
-    "person_rig", [pytest.param("apai", marks=apai)], indirect=True
-)
-@pytest.mark.parametrize("under_mm", [0.0, 1.01], ids=["not settled", "settled"])
-def test_a_level_hand_moves_nothing_under_the_clearance_in_a_folded_pose(
-    person_rig, under_mm
-):
-    # The arm folded, its tip 11 mm over the table and near the base. A
-    # solve leaves up to ik.tol of its pose, 0.1 mm, and in this pose it
-    # leaves it upward: a hand that went 5 cm toward the person at one
-    # height used to slide the tip 4 cm along the table, each step rising
-    # 0.02 mm. Under the height the Thor names the joint target now moves
-    # only where the hand's pose is above its tip by more than 2 of ik.tol.
-    # Not settled, the Thor's drive goes at once and holds the arm where it
-    # is; settled 1.01 mm, it waits for 0.01 mm of rise, which a level hand
-    # does not give: it sends nothing.
-    top = tip_at(LOW_POSES["folded"], 0.011)
-    arm = tip_at(LOW_POSES["folded"], 0.011 - under_mm / 1000.0)
-    toward = tuple(0.05 * step for step in HAND_BACK)
-    squeezed = squeeze_settled(person_rig, top, arm, toward, 1.0)
-    hand, _, got, ended = squeezed
-    assert person_rig.h.checkers.human.harness.violations == []
-    assert human_logic.LIFT_ASKED_TOLS * hand.settings.ik.tol == 2e-4
-    if under_mm:
-        assert len(got) == 0 and hand.ended() == {"solution_ahead": 1}
-        assert human_logic.NOTE_RAISE_TABLE in hand.notes()
-    else:
-        assert [(end.status, end.sent) for end in ended] == [("released", len(got))]
-        assert len(got) > 100 and hand.ended() == {}
-        assert np.abs(got - np.array(arm)).max() < 1e-9
+    late = int(np.argmax(joints > 1e-9))
+    print(f"\nhand {way}, start read {extra_s} s longer: moved from setpoint {late}")
 
 
 # agent_rebot.yaml
@@ -2556,7 +2880,7 @@ def test_the_rig_agent_file_is_the_real_run(path_variables):
     assert camera.calibration_dir == f"{folder}/.state/thor/calibration"
     # The fit of 2026-11-17.
     assert camera.hand_eye_json == (
-        f"{folder}/.state/thor/mounting/20261118T015157Z-live-1rrfshus/handeye.json"
+        f"{folder}/.state/thor/mounting/20261119T194659Z-live-0bc1o7xi/handeye.json"
     )
     camera_pr = path_variables["AGENTIC_REMOTE_CAMERA_PR"]
     assert camera.bridge_python == f"{camera_pr}/cuda_ipc_consumer/.venv/bin/python"

@@ -53,16 +53,19 @@ from ..protocol.messages import (
 )
 from .types import (
     AHEAD_NOTE_CM,
+    MAX_AHEAD_TURN_RAD,
     NOTE_AT_LIMIT,
     NOTE_CATCHING_UP,
     NOTE_THOR_BEHIND,
     TIP_FLOOR_MARGIN_M,
+    WRIST_RULES,
     ControllerFeed,
     FeedStep,
     GraphStep,
     HumanSettings,
     IkSettings,
     IkStep,
+    ReachSettings,
     RetargetSettings,
     SolverPort,
     TeleopSettings,
@@ -132,12 +135,16 @@ _BLOCK_KEYS: dict[str, dict[str, str]] = {
 _TOP_KEYS = {"socket_path": "socket_path", "log_level": "log_level"}
 # How a key's value is checked; a key in none of these is a number above 0.
 _TEXT = ("socket_path", "endpoint", "apai_arm")
-_WHOLE = ("attempts", "max_iter", "max_failures")  # 1 or more
+_WHOLE = ("attempts", "max_iter", "max_failures", "wrist_joints")  # 1 or more
 _MAY_BE_NONE = ("reject_linear_velocity", "reject_angular_velocity")
 _ANY_NUMBER = ("stage_yaw_deg",)
 _AT_LEAST = {"retry_s": 2.0}
-_BELOW = {"squeeze_threshold": 1.0}  # and above 0
+# And above 0. A wrist that gave way by MAX_AHEAD_TURN_RAD would end the
+# engagement as a hand turned too far ahead of the arm.
+_BELOW = {"squeeze_threshold": 1.0, "max_wrist_give_rad": MAX_AHEAD_TURN_RAD}
 _CONTROLLER_POSES = ("grip", "aim")
+# The keys of ik.reach whose value is shares of a step, the largest first.
+_SHARES = ("step_shares", "position_shares")
 # The most rates.loop_hz may be. The rate limiter counts a pass as at least
 # half of LIMITER_PASS_S of human/retarget.py, 10 ms: with more passes per
 # second the target would move faster than both hand speed limits allow.
@@ -204,6 +211,12 @@ def _checked(where: str, key: str, value: Any) -> Any:
         return _one_of(where, value, LOG_LEVELS)
     if key == "controller_pose":
         return _one_of(where, value, _CONTROLLER_POSES)
+    if key == "reach":
+        return _reach(where, value)
+    if key == "wrist":
+        return _one_of(where, value, WRIST_RULES)
+    if key in _SHARES:
+        return _shares(where, value)
     if key == "controller_to_base":
         rows = value if isinstance(value, (list, tuple)) else ()
         if len(rows) != 3 or not all(
@@ -250,6 +263,34 @@ def _checked(where: str, key: str, value: Any) -> Any:
             "their settings"
         )
     return number
+
+
+def _reach(where: str, value: Any) -> ReachSettings:
+    """The ik.reach block; a wrist that is worth more than it weighs is refused."""
+    names = [field.name for field in dataclasses.fields(ReachSettings)]
+    block = _taken(f"{where}.", _block(where, value), dict(zip(names, names)))
+    reach = ReachSettings(**block)
+    if not reach.wrist_cost_m_per_rad < reach.turn_weight_m_per_rad:
+        raise HumanConfigError(
+            f"{where}.wrist_cost_m_per_rad must be below {where}."
+            f"turn_weight_m_per_rad ({reach.turn_weight_m_per_rad:g}), got "
+            f"{reach.wrist_cost_m_per_rad:g}: the wrist's turn would count for "
+            "more than the tip's position"
+        )
+    return reach
+
+
+def _shares(where: str, value: Any) -> tuple[float, ...]:
+    """Shares of a step: numbers above 0 and at most 1, the largest first."""
+    items = value if isinstance(value, (list, tuple)) else ()
+    shares = tuple(_number(f"{where}[{i}]", item) for i, item in enumerate(items))
+    falling = all(a > b for a, b in zip(shares, shares[1:]))
+    if not shares or not falling or shares[0] > 1.0 or shares[-1] <= 0.0:
+        raise HumanConfigError(
+            f"{where} must be numbers above 0 and at most 1, the largest first, "
+            f"got {_got(value)}"
+        )
+    return shares
 
 
 def _one_of(where: str, value: Any, words: Sequence[str]) -> str:
@@ -430,10 +471,12 @@ class _TimedSolver:
         q_seed: Sequence[float],
         low: Sequence[float] | None = None,
         high: Sequence[float] | None = None,
+        hand: Any = None,
+        solved: bool = False,
     ) -> IkStep:
         started = time.perf_counter()
         try:
-            return self._solver.nearest(base_T_ee, q_seed, low, high)
+            return self._solver.nearest(base_T_ee, q_seed, low, high, hand, solved)
         finally:
             self.times_s.append(time.perf_counter() - started)
 
@@ -1115,7 +1158,11 @@ def main(
     ik = settings.ik
     try:
         solver = Solver.from_apai(
-            ik.apai_arm, max_iter=ik.max_iter, tol=ik.tol, max_jump_rad=ik.max_jump_rad
+            ik.apai_arm,
+            max_iter=ik.max_iter,
+            tol=ik.tol,
+            max_jump_rad=ik.max_jump_rad,
+            reach=ik.reach,
         )
     except ImportError as error:
         _complain(

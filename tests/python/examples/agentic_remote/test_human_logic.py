@@ -53,7 +53,6 @@ from isaaccapture_examples.agentic_remote.human.logic import (
     NOTE_THOR_BEHIND,
     NOTE_TRIGGER_EASE,
     NOTE_TRIGGER_PULL,
-    REACH_SHARES,
     STANDING_PERIODS,
     STEP_HALVINGS,
     TIP_BOX_MARGIN_M,
@@ -69,8 +68,11 @@ from isaaccapture_examples.agentic_remote.human.types import (
     FeedStep,
     GraphStep,
     HumanSettings,
+    WRIST_KEEP,
+    WRIST_RULES,
     IkSettings,
     IkStep,
+    ReachSettings,
     RetargetSettings,
 )
 from isaaccapture_examples.agentic_remote.protocol.messages import (
@@ -241,6 +243,11 @@ class FakeSolver:
         self.nearests: list[tuple[np.ndarray, tuple[float, ...]]] = []
         # Set by a test: what nearest() answers in place of the arm's own.
         self.near: Callable[[np.ndarray, tuple[float, ...]], IkStep] | None = None
+        # The `ik.reach` block the nearest pose is made under; a Bench sets
+        # the one of its settings.
+        self.reach = ReachSettings()
+        # The bounds and the hand's orientation each nearest() was given.
+        self.near_bounds: list[tuple[Any, Any, Any]] = []
 
     def inside(self, q: Sequence[float]) -> tuple[float, ...]:
         return tuple(
@@ -271,10 +278,13 @@ class FakeSolver:
         q_seed: Sequence[float],
         low: Sequence[float] | None = None,
         high: Sequence[float] | None = None,
+        hand: np.ndarray | None = None,
+        solved: bool = False,
     ) -> IkStep:
         """One step of human/ik.py's nearest pose on this arm's own FK."""
         seed = tuple(q_seed)
         self.nearests.append((np.array(base_T_ee), seed))
+        self.near_bounds.append((low, high, hand))
         if self.near is not None:
             return self.near(base_T_ee, seed)
         floor = np.array(self.LOW) + self.MARGIN
@@ -286,7 +296,14 @@ class FakeSolver:
         if high is not None:
             ceiling = np.minimum(ceiling, high)
         step = nearest_step(
-            self.fk, np.array(base_T_ee), np.array(seed), floor, ceiling, self.JUMP_RAD
+            self.fk,
+            np.array(base_T_ee),
+            np.array(seed),
+            floor,
+            ceiling,
+            self.JUMP_RAD,
+            self.reach,
+            hand,
         )
         if step is None:
             return IkStep(None, NO_NEARER)
@@ -450,6 +467,7 @@ class Bench:
         self.settings = dataclasses.replace(HumanSettings(), **settings)
         self.graph = FakeGraph()
         self.solver = FakeSolver()
+        self.solver.reach = self.settings.ik.reach
         self.logic = HumanLogic(self.graph, self.solver, self.settings, source)
         self.welcome: Welcome | None = welcome()
         self.state: RobotState | None = robot_state()
@@ -1569,9 +1587,21 @@ def test_where_nothing_is_nearer_the_last_joint_target_stands_and_the_engagement
     assert ended.note.startswith(AGAIN + "the hand is 51 cm from the gripper tip")
 
 
-def test_a_pose_with_no_solution_is_tried_by_position_and_then_by_the_nearest_pose():
-    assert REACH_SHARES == (1.0, 0.5, 0.25)
-    bench = Bench()
+def wrist_rule(wrist: str) -> IkSettings:
+    """The first values of the `ik` block with this ik.reach.wrist."""
+    return IkSettings(reach=ReachSettings(wrist=wrist))
+
+
+WRISTS = pytest.mark.parametrize("wrist", list(WRIST_RULES))
+
+
+@WRISTS
+def test_a_pose_with_no_solution_is_tried_by_position_and_then_by_the_nearest_pose(
+    wrist,
+):
+    bench = Bench(ik=wrist_rule(wrist))
+    shares = bench.settings.ik.reach.position_shares
+    assert shares == (1.0, 0.5, 0.25) and bench.solver.reach.wrist == wrist
     first = bench.engage()
     bench.hand = bench.hand + np.array([0.0, 0.0, 0.1])
     bench.graph._base[:3, :3] = turned_about_z(0.3)  # the hand turned as well
@@ -1587,18 +1617,44 @@ def test_a_pose_with_no_solution_is_tried_by_position_and_then_by_the_nearest_po
     # The pass's pose: one pass of both hand speed limits from the arm's.
     assert np.allclose(asked[0][0][:3, :3], turned_about_z(turn), atol=1e-12)
     assert asked[0][0][2, 3] - at[2, 3] == pytest.approx(whole)
-    # Then its position, the whole way, half and a quarter of it, with the
-    # orientation of the last joint target.
+    # Then its position, by the shares of the way that the file names, with
+    # the orientation of the last joint target.
     assert [pose[2, 3] - at[2, 3] for pose, _ in asked[1:]] == pytest.approx(
-        [whole, whole / 2, whole / 4]
+        [share * whole for share in shares]
     )
     assert all(np.array_equal(pose[:3, :3], at[:3, :3]) for pose, _ in asked[1:])
-    # Then the nearest pose to that position with the hand's own orientation,
-    # from the same joint values.
+    # Then the nearest pose, from the same joint values.
     [(pose, seed)] = bench.solver.nearests
+    [(low, high, hand)] = bench.solver.near_bounds
     assert seed == tuple(first.q)
     assert pose[2, 3] - at[2, 3] == pytest.approx(whole)
-    assert np.allclose(pose[:3, :3], turned_about_z(0.3), atol=1e-12)
+    if wrist == WRIST_KEEP:
+        # To that position with the hand's own orientation; no joint box is
+        # named, so no joint is bounded.
+        assert np.allclose(pose[:3, :3], turned_about_z(0.3), atol=1e-12)
+        assert hand is None and np.all(np.isinf(low)) and np.all(np.isinf(high))
+    else:
+        # To the pass's own pose, no joint further than one pass of the joint
+        # speed limit; the wrist's give is measured from the hand's
+        # orientation.
+        assert np.allclose(pose[:3, :3], turned_about_z(turn), atol=1e-12)
+        assert np.allclose(hand, turned_about_z(0.3), atol=1e-12)
+        np.testing.assert_allclose(low, np.array(first.q) - JOINT_STEP)
+        np.testing.assert_allclose(high, np.array(first.q) + JOINT_STEP)
+
+
+def test_other_shares_of_the_way_to_the_position_are_tried_as_the_file_names_them():
+    reach = ReachSettings(position_shares=(0.8, 0.1))
+    bench = Bench(ik=IkSettings(reach=reach))
+    first = bench.engage()
+    bench.hand = bench.hand + np.array([0.0, 0.0, 0.1])
+    bench.solver.answer, bench.solver.near = no_solution, no_nearer
+    solves = len(bench.solver.solves)
+    bench.step(squeeze=1.0)
+    at = bench.solver.fk(first.q)
+    whole = bench.settings.retarget.max_linear_velocity * PASS_S
+    ways = [pose[2, 3] - at[2, 3] for pose, _ in bench.solver.solves[solves + 1 :]]
+    assert ways == pytest.approx([0.8 * whole, 0.1 * whole])
 
 
 def test_a_hand_turned_out_of_reach_is_followed_by_its_position_alone():
@@ -1633,8 +1689,9 @@ def test_a_hand_turned_out_of_reach_is_followed_by_its_position_alone():
     assert not any(bench.logic.counts()[key] for key in ended)
 
 
-def test_a_hand_beyond_the_reach_is_followed_to_its_edge_and_along_it():
-    bench = Bench()
+@WRISTS
+def test_a_hand_beyond_the_reach_is_followed_to_its_edge_and_along_it(wrist):
+    bench = Bench(ik=wrist_rule(wrist))
     first = bench.engage()
     # The third joint, which alone raises the stand-in arm's tip, stops at
     # 0.2 rad: the tip reaches 3.5 cm above where it is.
@@ -1699,6 +1756,19 @@ def test_a_nearest_pose_keeps_the_hand_speed_limits_and_the_tip_box():
     assert all(m.engaged and m.q == at_the_top.q for m in stood)
     assert len(bench.solver.nearests) == 11
 
+    # Nearest poses that each take the tip 0.04 mm further up, less than a
+    # solve leaves of its pose: the tip does not creep out of the box by
+    # them, pass after pass.
+    def up(target: np.ndarray, seed: tuple[float, ...]) -> IkStep:
+        return IkStep((*seed[:2], seed[2] + 0.0002, *seed[3:]), "")
+
+    slack = bench.settings.ik.tol
+    assert 0.0002 * FakeSolver.M_PER_RAD < slack
+    bench.solver.near = up
+    crept = bench.drive(50)
+    assert all(m.engaged for m in crept) and crept[-1].q == crept[-20].q
+    assert tip(bench, crept[-1])[2] <= top + slack + 1e-12
+
 
 def test_a_jump_among_the_poses_tried_out_of_reach_does_not_end_the_engagement():
     jump = "IK jump of 0.300 rad on joint index 1, the limit is 0.05"
@@ -1719,6 +1789,296 @@ def test_a_jump_among_the_poses_tried_out_of_reach_does_not_end_the_engagement()
     assert tip(bench, sent[-1])[2] - tip(bench, first)[2] == pytest.approx(
         0.01, abs=2e-4
     )
+
+
+@WRISTS
+def test_a_jump_on_the_way_back_from_out_of_reach_does_not_end_the_engagement(wrist):
+    jump = "IK jump of 0.300 rad on joint index 2, the limit is 0.05"
+
+    def jumps(target: np.ndarray, seed: tuple[float, ...]) -> IkStep:
+        return IkStep(None, jump)
+
+    bench = Bench(ik=wrist_rule(wrist))
+    first = bench.engage()
+    # The third joint stops at 0.2 rad: the tip reaches 3.5 cm above where it
+    # is. The hand goes 6 cm up, and the arm stands at the edge of reach.
+    bench.solver.top = 0.2
+    start = bench.hand.copy()
+    bench.hand = start + np.array([0.0, 0.0, 0.06])
+    out = bench.drive(60)
+    assert all(m.engaged for m in out) and out[-1].q == out[-20].q
+    assert bench.logic.stand == NOTE_OUT_OF_REACH
+    # The hand comes back to 1 cm up, in reach, and every solve from here is
+    # a jump that no halving removes: the first solves after a hand out of
+    # reach. They count as poses with no solution. The arm comes down to the
+    # hand by nearest poses, no pass further than one of the hand speed
+    # limit, and the note says that it is short of the hand.
+    bench.hand = start + np.array([0.0, 0.0, 0.01])
+    bench.solver.answer = jumps
+    nearests = len(bench.solver.nearests)
+    back = bench.drive(40)
+    assert all(m.engaged for m in back) and bench.logic.armed
+    assert bench.logic.counts()["jump"] == 0
+    assert len(bench.solver.nearests) == nearests + 40
+    tips = np.array([tip(bench, m) for m in [out[-1], *back]])
+    assert np.linalg.norm(np.diff(tips, axis=0), axis=1).max() <= 0.002 + 1e-4
+    assert np.all(np.diff(tips[:, 2]) <= 1e-12)
+    np.testing.assert_allclose(tips[-1], HOME_TIP + [0.0, 0.0, 0.01], atol=1e-3)
+    assert all(NOTE_OUT_OF_REACH in m.note for m in back[5:])
+    # The pose solves again, and it is the hand's own: the arm is back at
+    # the hand, and the note is gone.
+    bench.solver.answer = None
+    [whole] = bench.drive(1)
+    assert whole.engaged and bench.logic.stand == ""
+    np.testing.assert_allclose(
+        tip(bench, whole), HOME_TIP + [0.0, 0.0, 0.01], atol=1e-9
+    )
+    # From there a jump ends the engagement as it does for an arm that
+    # follows the hand.
+    bench.solver.answer = jumps
+    ended = setpoint(bench.step(squeeze=1.0))
+    assert (ended.engaged, ended.q) == (False, None)
+    assert ended.note == AGAIN + jump and not bench.logic.armed
+    assert bench.logic.counts()["jump"] == 1
+    assert tip(bench, first)[2] == pytest.approx(HOME_TIP[2])
+
+
+def test_a_jump_ends_the_engagement_until_a_pass_is_short_and_again_once_back():
+    jump = "IK jump of 0.300 rad on joint index 2, the limit is 0.05"
+
+    def jumps(target: np.ndarray, seed: tuple[float, ...]) -> IkStep:
+        return IkStep(None, jump)
+
+    # A hand ahead of an arm that follows it, no pass short so far: a jump
+    # ends the engagement, also while the arm is catching up.
+    bench = Bench()
+    bench.engage()
+    bench.hand = bench.hand + np.array([0.0, 0.0, 0.03])
+    assert all(m.engaged for m in bench.drive(5))
+    bench.solver.answer = jumps
+    ended = setpoint(bench.step(squeeze=1.0))
+    assert (ended.engaged, ended.q) == (False, None)
+    assert bench.logic.counts()["jump"] == 1
+
+    # One short pass, and the arm catches up with a hand that moved on: a
+    # jump on the way does not end the engagement. The first whole pass for
+    # the hand's own pose ends that.
+    bench = Bench()
+    bench.engage()
+    bench.solver.answer, bench.solver.near = no_solution, no_nearer
+    [short] = bench.drive(1)
+    bench.solver.answer = bench.solver.near = None
+    bench.hand = bench.hand + np.array([0.0, 0.0, 0.03])
+    whole = bench.drive(5)  # whole passes, the arm 2 cm behind the hand
+    assert whole[-1].q != short.q and bench.logic.stand == ""
+    bench.solver.answer = jumps
+    assert all(m.engaged for m in bench.drive(3))
+    bench.solver.answer = None
+    caught_up = bench.drive(20)
+    assert caught_up[-1].q == caught_up[-5].q and bench.logic.counts()["jump"] == 0
+    bench.solver.answer = jumps
+    ended = setpoint(bench.step(squeeze=1.0))
+    assert (ended.engaged, ended.q) == (False, None)
+    assert bench.logic.counts()["jump"] == 1
+
+
+def test_from_the_fifth_short_pass_in_a_row_every_pass_says_what_holds_the_arm():
+    bench = Bench()
+    assert bench.settings.ik.max_failures == 5
+    bench.welcome = dataclasses.replace(bench.welcome, human_joint_box=JOINT_BOX)
+    first = bench.engage()
+    stop = JOINT_BOX[1][2] - logic_module.JOINT_BOX_MARGIN_RAD
+    limit = NOTE_AT_JOINT_LIMIT.format(joint=3)
+    # The hand goes 10 cm up, past what the third joint's bound allows; a
+    # whole pass shows no note of the two.
+    bench.hand = bench.hand + np.array([0.0, 0.0, 0.10])
+    [whole] = bench.drive(1)
+    assert whole.q[2] > first.q[2] and bench.logic.stand == ""
+    rising = bench.drive(40)
+    assert rising[-1].q[2] == pytest.approx(stop) and bench.logic.stand == limit
+    # From here every second pass has a pose with no solution, and the joint
+    # box takes the step of each pass between: all of them are short. A pass
+    # at the joint box names the joint at once; one with no solution says
+    # "out of reach" once five passes in a row were short.
+    stands = []
+    for index in range(30):
+        bench.solver.answer = no_solution if index % 2 else None
+        [sent] = bench.drive(1)
+        assert sent.engaged and bench.logic.stand in sent.note
+        stands.append(bench.logic.stand)
+    assert stands[0::2] == [limit] * 15
+    assert stands[1::2] == [NOTE_OUT_OF_REACH] * 15
+    # The hand comes back down: the first whole pass ends the count, and four
+    # passes with no solution after it show neither note.
+    bench.solver.answer = None
+    bench.hand = bench.hand + np.array([0.0, 0.0, -0.10])
+    stands = [bench.drive(1) and bench.logic.stand for _ in range(3)]
+    assert stands == [""] * 3
+    bench.solver.answer, bench.solver.near = no_solution, no_nearer
+    stands = [bench.drive(1) and bench.logic.stand for _ in range(5)]
+    assert stands == [""] * 4 + [NOTE_OUT_OF_REACH]
+
+
+# At rest under a still hand. The stand-in arm's tip moves with its first
+# three joints only: a step of the fourth leaves the tip where it is.
+
+
+def swinging(rad: float) -> Callable[[np.ndarray, tuple[float, ...]], IkStep]:
+    """Joint values that turn the fourth joint by rad and leave the tip in place."""
+
+    def swung(target: np.ndarray, seed: tuple[float, ...]) -> IkStep:
+        return IkStep((*seed[:3], seed[3] + rad, *seed[4:]), "")
+
+    return swung
+
+
+def rising(rad: float) -> Callable[[np.ndarray, tuple[float, ...]], IkStep]:
+    """Joint values that raise the third joint, and with it the tip, by rad."""
+
+    def rose(target: np.ndarray, seed: tuple[float, ...]) -> IkStep:
+        return IkStep((*seed[:2], seed[2] + rad, *seed[3:]), "")
+
+    return rose
+
+
+def fourth(sent: Sequence[HumanSetpoint]) -> np.ndarray:
+    return np.array([m.q[3] for m in sent])
+
+
+REST_RULES = [ReachSettings(), ReachSettings(rest_within_s=0.2, rest_joint_way_rad=0.1)]
+
+
+@pytest.mark.parametrize("reach", REST_RULES, ids=["first values", "other values"])
+def test_under_a_still_hand_out_of_reach_the_joints_come_to_rest(reach):
+    within, most = reach.rest_within_s, reach.rest_joint_way_rad
+    passes = round(within / PASS_S)
+    # A nearest pose that takes the fourth joint twice as far in the rest
+    # time as the bound allows, and one that takes it a fifth as far.
+    for step, way in ((2.0 * most / passes, most), (0.2 * most / passes, 0.2 * most)):
+        bench = Bench(ik=IkSettings(reach=reach))
+        first = bench.engage()
+        # The hand goes 3 cm up at once and holds still. Its pose has no
+        # solution.
+        bench.hand = bench.hand + np.array([0.0, 0.0, 0.03])
+        bench.solver.answer, bench.solver.near = no_solution, swinging(step)
+        sent = bench.drive(3 * passes)
+        assert all(m.engaged for m in sent) and bench.logic.armed
+        turned = fourth([first, *sent])
+        # The pass on which the hand moved is taken whole. From the next one
+        # the hand is still and the tip comes no nearer: the joint goes no
+        # further than the bound, and no later than the rest time.
+        assert turned[1] - turned[0] == pytest.approx(step)
+        assert turned[-1] - turned[1] == pytest.approx(way)
+        moving = np.nonzero(np.diff(turned[1:]) > 0.0)[0]
+        assert moving.max() < passes
+        np.testing.assert_array_equal(turned[1 + passes :], turned[-1])
+        assert np.diff(turned).max() <= step + 1e-12
+        # Nothing ended the engagement, and the note says what holds the arm.
+        assert bench.logic.counts()["engagements"] == 1
+        assert NOTE_OUT_OF_REACH in sent[-1].note
+
+
+def test_the_arm_goes_on_when_the_hand_moves_and_not_for_less_than_the_file_names():
+    bench = Bench()
+    reach = bench.settings.ik.reach
+    most = reach.rest_joint_way_rad
+    passes = round(reach.rest_within_s / PASS_S)
+    step = 2.0 * most / passes
+    still_m = reach.still_hand_m_s * PASS_S
+    still_rad = reach.still_hand_rad_s * PASS_S
+    bench.engage()
+    bench.hand = bench.hand + np.array([0.0, 0.0, 0.03])
+    bench.solver.answer, bench.solver.near = no_solution, swinging(step)
+    at_rest = bench.drive(3 * passes)[-1].q[3]
+
+    def gone(sent: Sequence[HumanSetpoint], since: float) -> float:
+        return sent[-1].q[3] - since
+
+    # The hand moves half of what counts in a pass, and turns by half of it:
+    # it is still, and the joint stands.
+    bench.hand = bench.hand + np.array([0.0, 0.5 * still_m, 0.0])
+    bench.graph._base[:3, :3] = turned_about_z(0.5 * still_rad)
+    assert gone(bench.drive(passes), at_rest) == 0.0
+    # It moves twice what counts: its pass is taken whole, and the passes
+    # after it go as far as the bound again.
+    bench.hand = bench.hand + np.array([0.0, 2.0 * still_m, 0.0])
+    assert gone(bench.drive(3 * passes), at_rest) == pytest.approx(step + most)
+    # The same when it turns by twice what counts.
+    bench.graph._base[:3, :3] = turned_about_z(2.5 * still_rad)
+    assert gone(bench.drive(3 * passes), at_rest) == pytest.approx(2 * (step + most))
+    # A hand that moves on every pass is followed on every pass, and to the
+    # bound once it holds still.
+    before = bench.drive(1)[-1].q[3]
+    for _ in range(3 * passes):
+        bench.hand = bench.hand + np.array([0.0, 2.0 * still_m, 0.0])
+        bench.drive(1)
+    after = bench.drive(3 * passes)
+    assert gone(after, before) == pytest.approx(3 * passes * step + most)
+
+
+def test_a_tip_that_nears_the_hand_slower_than_the_file_names_counts_as_standing():
+    bench = Bench()
+    reach = bench.settings.ik.reach
+    passes = round(reach.rest_within_s / PASS_S)
+    # What the third joint of the stand-in arm moves in a pass at that speed.
+    least = reach.still_tip_m_s * PASS_S / FakeSolver.M_PER_RAD
+    first = bench.engage()
+    bench.hand = bench.hand + np.array([0.0, 0.0, 0.03])
+    # Nearest poses that bring the tip nearer at twice that speed: the arm
+    # goes on under the still hand for as long as they come.
+    bench.solver.answer, bench.solver.near = no_solution, rising(2.0 * least)
+    nearing = bench.drive(4 * passes)
+    assert nearing[-1].q[2] - first.q[2] == pytest.approx(4 * passes * 2.0 * least)
+    # At half that speed the tip counts as standing: the joints are at rest
+    # within the rest time of the last pass that brought it nearer.
+    bench.solver.near = rising(0.5 * least)
+    slow = bench.drive(3 * passes)
+    third = np.array([nearing[-1].q[2], *(m.q[2] for m in slow)])
+    assert third[-1] - third[0] == pytest.approx(passes * 0.5 * least)
+    np.testing.assert_array_equal(third[passes:], third[-1])
+    # A pass that brings the tip nearer again is taken, and the rest time
+    # counts from it.
+    bench.solver.near = rising(2.0 * least)
+    [nearer] = bench.drive(1)
+    assert nearer.q[2] - slow[-1].q[2] == pytest.approx(2.0 * least)
+    bench.solver.near = rising(0.5 * least)
+    again = bench.drive(3 * passes)
+    assert again[-1].q[2] - nearer.q[2] == pytest.approx(passes * 0.5 * least)
+
+
+def test_the_rest_rule_holds_from_a_short_pass_until_the_arm_is_back_at_the_hand():
+    bench = Bench()
+    reach = bench.settings.ik.reach
+    most = reach.rest_joint_way_rad
+    passes = round(reach.rest_within_s / PASS_S)
+    step = 2.0 * most / passes
+    first = bench.engage()
+    # A hand in reach, 3 cm ahead of an arm that no pass has held up, and
+    # solutions that turn the fourth joint and leave the tip in place: the
+    # rule does not hold, and the joint goes on for as long as they come.
+    bench.hand = bench.hand + np.array([0.0, 0.0, 0.03])
+    bench.solver.answer = swinging(step)
+    free = bench.drive(3 * passes)
+    assert free[-1].q[3] - first.q[3] == pytest.approx(3 * passes * step)
+    # One pass whose pose has no solution: from here the arm is on its way
+    # back, and the same solutions take the joint no further than the bound.
+    bench.solver.answer, bench.solver.near = no_solution, no_nearer
+    [short] = bench.drive(1)
+    assert short.q == free[-1].q
+    bench.solver.answer = swinging(step)
+    held = bench.drive(3 * passes)
+    assert held[-1].q[3] - short.q[3] == pytest.approx(most)
+    assert held[-1].q == held[-passes].q
+    # The poses solve as the arm's own: the tip comes to the hand, each pass
+    # nearer, and a whole pass solves for the hand's own pose.
+    bench.solver.answer = None
+    back = bench.drive(20)
+    np.testing.assert_allclose(tip(bench, back[-1]), HOME_TIP + [0.0, 0.0, 0.03])
+    # The arm is back at the hand: the rule holds no more.
+    bench.solver.answer = swinging(step)
+    on = bench.drive(3 * passes)
+    assert on[-1].q[3] - back[-1].q[3] == pytest.approx(3 * passes * step)
+    assert bench.logic.counts()["engagements"] == 1
 
 
 @pytest.mark.parametrize(
@@ -3133,9 +3493,10 @@ def test_the_lowest_wall_is_the_higher_of_the_boxs_bottom_and_the_stop_above_the
 JOINT_BOX = [[-1.0, -0.05, -0.05, -1.0, -1.0, -1.0], [1.0, 1.0, 0.3, 1.0, 1.0, 1.0]]
 
 
-def test_the_joint_target_stops_inside_the_joint_box_and_follows_again():
+@WRISTS
+def test_the_joint_target_stops_inside_the_joint_box_and_follows_again(wrist):
     assert logic_module.JOINT_BOX_MARGIN_RAD == 0.01
-    bench = Bench()
+    bench = Bench(ik=wrist_rule(wrist))
     bench.welcome = dataclasses.replace(bench.welcome, human_joint_box=JOINT_BOX)
     first = bench.engage()
     stop = JOINT_BOX[1][2] - logic_module.JOINT_BOX_MARGIN_RAD  # 0.29 rad

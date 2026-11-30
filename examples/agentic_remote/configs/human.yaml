@@ -96,6 +96,60 @@ ik:
   # as it can, the tip's position first and the wrist's angle second, and
   # follows the hand again once its pose has a solution. A whole number.
   max_failures: 5
+  # A hand out of the arm's reach: how the arm follows as far as it can. Such
+  # a pass first tries the pose's position with the wrist as it is, then the
+  # nearest pose: one least-squares step on the arm model.
+  reach:
+    # What the wrist does in the nearest pose. second: the tip's position
+    # comes first, the wrist gives way for it and turns toward the hand's
+    # orientation only where that leaves the tip in place. keep: the wrist's
+    # turn is weighed against the tip's way (turn_weight_m_per_rad), so the
+    # gripper keeps the hand's angle within a few degrees and the tip stops
+    # short of where the arm could reach.
+    wrist: second
+    # With second: the farthest the wrist gives way from the hand's
+    # orientation, rad; the tip goes no further where more would be needed.
+    # Below 2: a hand turned 2 rad ahead of the arm ends the engagement.
+    max_wrist_give_rad: 1.5
+    # With second: what 1 rad of the wrist's turn is worth of the tip's way, m.
+    # The wrist gives way while that brings the tip nearer by more than this
+    # per rad. Below turn_weight_m_per_rad.
+    wrist_cost_m_per_rad: 0.001
+    # With second: the last so many joints of the arm are its wrist. The
+    # others, the base, the shoulder and the elbow, go no further for the
+    # gripper's angle than for the tip's way: they never move for the angle
+    # alone. A whole number, at most the arm's joints; with all of them every
+    # joint turns the gripper while the tip stands.
+    wrist_joints: 3
+    # What 1 rad of the wrist's turn weighs in the least-squares step, m. With
+    # keep it is the trade between the wrist's turn and the tip's way.
+    turn_weight_m_per_rad: 0.1
+    # The damping of the least-squares step, m per rad: a way of the tip that
+    # no joint makes moves no joint far.
+    damping_m_per_rad: 0.02
+    # The least a step must bring the pose nearer, m; with less the arm stands.
+    min_gain_m: 0.000002
+    # The shares of the step that are tried, the largest first; each above 0
+    # and at most 1.
+    step_shares: [1.0, 0.5, 0.25, 0.125]
+    # The shares of the way to the pose's position that are tried with the
+    # wrist as it is, the largest first; each above 0 and at most 1.
+    position_shares: [1.0, 0.5, 0.25]
+    # The rest rule, from a pass out of reach until the arm is at the hand's
+    # pose again: while the hand is still and the tip comes no nearer it, the
+    # joints come to rest. The hand counts as still while it moves slower than
+    # this, m/s: 1 mm a pass.
+    still_hand_m_s: 0.05
+    # And while it turns slower than this, rad/s: 1 mrad a pass.
+    still_hand_rad_s: 0.05
+    # The tip comes no nearer while it nears the hand slower than this, m/s.
+    still_tip_m_s: 0.001
+    # Under a still hand every joint is at rest within this of when the tip
+    # last came nearer, s.
+    rest_within_s: 0.3
+    # The farthest a joint goes, in all, on the passes under a still hand
+    # that bring the tip no nearer, rad. The arm goes on when the hand moves.
+    rest_joint_way_rad: 0.05
 
 buttons:
   # How long right B is held for the takeover and right A for the hand-back.

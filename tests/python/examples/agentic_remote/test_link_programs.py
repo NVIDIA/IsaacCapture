@@ -1070,7 +1070,8 @@ def test_the_readme_names_every_test_file_of_the_human_path():
     tests = readme_section("## Run the tests")
     names = sorted(path.name for path in TESTS.glob("test_human_*.py"))
     assert len(names) >= 6
-    for name in [*names, "test_takeover.py", "test_demo2_programs.py"]:
+    others = ("test_takeover.py", "test_jaw_release.py", "test_demo2_programs.py")
+    for name in [*names, *others]:
         assert (TESTS / name).is_file(), name
         assert f"`{name}`" in tests, name
 
@@ -1508,17 +1509,30 @@ def test_the_readme_says_how_fast_the_arm_follows_the_hand_as_the_programs_have_
     assert "[; out of reach | ; at a joint limit: joint <N>]" in text
     joint_cm = f"{logic.JOINT_BOX_MARGIN_RAD:g} rad inside"
     assert joint_cm == "0.01 rad inside" and f"stops {joint_cm} it" in section
-    # Out of reach the arm follows as far as it can; the note counts passes.
-    assert "the fifth pass in a row without a solution (`ik.max_failures`)" in section
-    assert rig["ik"]["max_failures"] == 5
+    # Out of reach the arm follows as far as it can; the note counts short
+    # passes, as many as the rig's file says.
+    passes = rig["ik"]["max_failures"]
+    assert f"From `ik.max_failures` ({passes}) short passes in a row on" in section
     assert "It does not end the engagement" in section
     assert (
         "the arm follows as far as it can, the tip's position first and the wrist's "
         "angle second"
     ) in section
-    assert logic.REACH_SHARES == (1.0, 0.5, 0.25)
-    assert "half and a quarter of the way to that position" in section
+    shares = [str(share) for share in rig["ik"]["reach"]["position_shares"]]
+    tried = f"{', '.join(shares[:-1])} and {shares[-1]}"
+    assert f"the largest of `ik.reach.position_shares` ({tried}) of the way" in section
     assert "the arm stands at the end of its reach" not in text
+    # The Thor's speed clamp: its step, and the share every joint is cut by.
+    assert "**The Thor's speed clamp cuts every joint by the same share.**" in section
+    assert (
+        f"{SPEED_MARGIN:g} of `limits.human.max_joint_speed` times "
+        f"`executor.period_s`, {clamp * period:.3f} rad on the rig"
+    ) in section
+    one_pass = one_line(readme_section("### The human path, end to end"))
+    assert (
+        f"the joint with the farthest to go at most {SPEED_MARGIN:g} of "
+        "`limits.human.max_joint_speed`, every other joint by the same share of its way"
+    ) in one_pass
     # The wait for the arm to be at rest, and a robot app that keeps its drive.
     assert f"agree within {logic.REST_TOL_RAD:g} rad" in section
     assert f"{logic.REST_WAIT_S:g} s after the engagement ended" in section
@@ -1606,6 +1620,162 @@ def test_the_readme_gives_the_two_jaw_settings_of_every_robot_app_file():
     off = f"`human.trigger_jaws: {str(not on).lower()}`"
     assert f"With {off} the trigger does nothing" in text
     assert f"{off} in every robot app file" not in text
+
+
+def test_the_readme_says_how_the_jaws_open_under_the_trigger_as_the_files_have_it():
+    # human.jaw_release names how the jaws open when a person eases the
+    # trigger: in one opening of the driver's, or in steps. The effort of a
+    # jaw command is the share of the jaw motor's stiffness it runs at.
+    from isaaccapture_examples.agentic_remote.human import logic
+    from isaaccapture_examples.agentic_remote.robot_app import config, gripper
+
+    shipped = set()
+    for file in sorted(CONFIGS.glob("robot_app*.yaml")):
+        data = yaml.safe_load(file.read_text(encoding="utf-8"))
+        jaws = data["gripper"]
+        shipped.add(
+            (
+                data["human"]["jaw_release"],
+                jaws["follow_open_effort"],
+                jaws["open_step"],
+                jaws["reach_tol"],
+            )
+        )
+    [(release, effort, step, reach)] = shipped  # one set of values in every file
+    default = RobotAppConfig.default()
+    assert default.human.jaw_release == release == config.JAW_RELEASE_OPEN_FULLY
+    assert (default.gripper.follow_open_effort, default.gripper.open_step) == (
+        effort,
+        step,
+    )
+    [other] = [name for name in config.JAW_RELEASES if name != release]
+    # The two rows of "The settings that ship off".
+    how = readme_row("| `human.jaw_release: ")
+    assert how.startswith(f"| `human.jaw_release: {release}` in every robot app file |")
+    assert f"a file without the key gets `{release}`" in how
+    assert f"`{other}`: every opening goes in steps of `gripper.open_step`" in how
+    keys = readme_row("| `gripper.follow_open_effort: ")
+    both = f"`gripper.follow_open_effort: {effort:g}` and `gripper.open_step: {step:g}`"
+    assert keys.startswith(f"| {both} in every robot app file |")
+    assert f"is read only with `human.jaw_release: {release}`" in keys
+    assert f"`gripper.open_step` is read only with `{other}`" in keys
+    # What the loader says to a value it cannot use, as both places quote it.
+    with pytest.raises(config.ConfigError) as wrong:
+        config.HumanConfig(jaw_release="both")
+    said = str(wrong.value)
+    quoted = f"human.jaw_release must be one of {release}, {other}, got ..."
+    assert said.startswith(quoted[: -len("...")])
+    with pytest.raises(config.ConfigError) as weak:
+        config.GripperConfig(follow_open_effort=0.0)
+    range_ = "gripper.follow_open_effort must be above 0 and at most 1, got ..."
+    assert str(weak.value).startswith(range_[: -len("...")])
+    assert f"(`{range_}`)" in keys
+    # The rule on the jaws, with the values of the files and of the programs.
+    steps = one_line(readme_section("### A takeover, step by step"))
+    assert f"(`{quoted}`)" in steps
+    assert (
+        f"`{release}`, the value of every shipped file and of a file without the key, "
+        f"and `{other}`"
+    ) in steps
+    assert f"**With `{release}` every opening is one motion**" in steps
+    assert f"(a trigger at or below {logic.TRIGGER_OPEN_MAX:g}, which asks for" in steps
+    assert (
+        f"at `gripper.follow_open_effort` ({effort:g} in every shipped file)" in steps
+    )
+    assert f"by more than `gripper.reach_tol` ({reach:g} of the jaw travel)" in steps
+    in_steps = f"**With `{other}` every opening goes in steps of `gripper.open_step`**"
+    assert f"{in_steps} ({step:g} of the travel)" in steps
+    close = f"at effort {gripper.OPEN_EFFORT:g}"
+    assert f"one per jaw command, {close}" in steps
+    assert f"A close by the trigger runs {close} with either value" in steps
+    # What ran on the arm and what did not is said where the rule is, with the
+    # rig's files and among the known gaps.
+    assert f"`{release}` has not yet been run on the arm" in steps
+    rig = one_line(readme_section("## The rig files"))
+    assert f"(`human.jaw_release: {release}`, with {both.split(' and ')[0]})" in rig
+    gaps = one_line(readme_section("## Known gaps"))
+    for gap in (
+        f"With `human.jaw_release: {release}` a slip of the trigger opens the jaws "
+        "for as long as it lasts.",
+        "On the arm the trigger has closed the jaws and has not opened them.",
+        f"`human.jaw_release: {release}` has not yet been run on the arm.",
+    ):
+        assert f"**{gap}**" in gaps, gap
+    text = one_line(README.read_text(encoding="utf-8"))
+    for gone in (
+        "have not moved a real gripper",
+        "An opening step under way, 0.05 of the travel, runs to its end",
+    ):
+        assert gone not in text, gone
+
+
+def test_the_readme_gives_every_key_of_the_reach_block_as_the_files_hold_it(tmp_path):
+    # ik.reach of the human program's file rules how the arm follows a hand
+    # that is out of reach: one whose pose has no IK solution.
+    import dataclasses
+    import math
+
+    from isaaccapture_examples.agentic_remote.human import __main__ as human_main
+    from isaaccapture_examples.agentic_remote.human import types as human_types
+
+    demo = yaml.safe_load(HUMAN_YAML.read_text(encoding="utf-8"))
+    rig = yaml.safe_load(RIG_HUMAN_YAML.read_text(encoding="utf-8"))
+    reach = rig["ik"]["reach"]
+    names = [field.name for field in dataclasses.fields(human_types.ReachSettings)]
+    # Both files name every key, with one value, which is also the first value.
+    assert sorted(reach) == sorted(names) and demo["ik"]["reach"] == reach
+    first = human_types.ReachSettings()
+    for name in names:
+        held = getattr(first, name)
+        assert (list(held) if isinstance(held, tuple) else held) == reach[name], name
+        # The row of the key: its value as the files hold it.
+        cells = [cell.strip() for cell in readme_row(f"| `{name}` |").split("|")]
+        assert yaml.safe_load(cells[3].strip("`")) == reach[name], name
+    text = one_line(README.read_text(encoding="utf-8"))
+    assert "Both files have `ik.max_ahead_m: 0.5` and the same `ik.reach` block" in text
+    # The bounds the table names are the loader's.
+    turn = f"{human_types.MAX_AHEAD_TURN_RAD:.1f}"
+    give_row = readme_row("| `max_wrist_give_rad` |")
+    assert f"| rad; above 0 and below {turn} |" in give_row
+    assert reach["max_wrist_give_rad"] < human_types.MAX_AHEAD_TURN_RAD
+    assert reach["wrist_cost_m_per_rad"] < reach["turn_weight_m_per_rad"]
+    assert sorted(human_types.WRIST_RULES) == ["keep", "second"]
+    broken = yaml.safe_load(HUMAN_YAML.read_text(encoding="utf-8"))
+    broken["ik"]["reach"]["wrist"] = "third"
+    file = tmp_path / "human.yaml"
+    file.write_text(yaml.safe_dump(broken), encoding="utf-8")
+    with pytest.raises(human_main.HumanConfigError) as refused:
+        human_main.load_human_settings(file)
+    assert f"`human program: the settings cannot be used: {refused.value}`" in text
+    # How fast the arm follows the hand names each rule with the files' value.
+    section = one_line(readme_section("### How fast the arm follows the hand"))
+    give = reach["max_wrist_give_rad"]
+    assert (
+        f"`ik.reach.max_wrist_give_rad` ({give:g} rad, {math.degrees(give):.0f} degrees)"
+    ) in section
+    assert f"With `ik.reach.wrist: {reach['wrist']}` the nearest pose" in section
+    assert f"`ik.reach.wrist_joints` ({reach['wrist_joints']}) joints" in section
+    a_pass_mm = 1000 * reach["still_hand_m_s"] / rig["rates"]["loop_hz"]
+    still = f"({reach['still_hand_m_s']:g} m/s, {a_pass_mm:g} mm a pass)"
+    assert f"`ik.reach.still_hand_m_s` {still}" in section
+    for key, unit in (
+        ("still_hand_rad_s", "rad/s"),
+        ("still_tip_m_s", "m/s"),
+        ("rest_joint_way_rad", "rad"),
+        ("rest_within_s", "s"),
+    ):
+        assert f"`ik.reach.{key}` ({reach[key]:g} {unit})" in section, key
+    assert "A solution that is a jump does not end the engagement then" in section
+    # What the rules leave open is among the known gaps.
+    gaps = one_line(readme_section("## Known gaps"))
+    for gap in (
+        "A still hand back in reach can leave the gripper turned off its angle.",
+        "The nearest pose is one step from the last joint target.",
+        "How still a real controller reads is not measured.",
+        "A tip pulled straight toward the base still ends the engagement with a jump",
+    ):
+        assert f"**{gap}**" in gaps, gap
+    assert f"by up to `ik.reach.max_wrist_give_rad`, {give:g} rad in both files" in gaps
 
 
 def test_the_readme_gives_the_floor_under_a_person_as_the_programs_have_it():
