@@ -19,7 +19,8 @@ adds a schema channel of fixed-size payloads at `--schema-rate-hz` for bandwidth
 drop the hand channels / wrist pull. It exits after `--duration-s` (default: on Ctrl+C), or with status 1 when the
 bridge disconnects.
 
-Built to `build/bin/`, installed to `install/bin/`.
+Built to `build/bin/`; a plain `cmake --install build` installs it to `install/bin/`, but the `remote_device_bridge`
+component does not include it.
 
 ```bash
 ./build/bin/remote_hand_sender_synthetic --remote=<bridge-host>:47500 --duration-s=30
