@@ -95,10 +95,18 @@ def sample_stream(reader: EpisodeReader, name: str, stop: int) -> Iterator:
     """Lazily yield service samples for rows/frames ``[0, stop)`` of one source (one decoded frame at a time)."""
     if reader.is_video(name):
         for f in reader.video_frames(name, 0, stop):
-            yield VideoSample(name, f.image_rgb, PixelFormat.RGB8, f.capture_time, f.receive_time, f.intrinsics)
+            yield VideoSample(
+                name,
+                f.image_rgb,
+                PixelFormat.RGB8,
+                f.capture_time,
+                f.receive_time,
+                f.intrinsics,
+                source_sequence=f.source_sequence,
+            )
     else:
         for r in reader.numeric_rows(name, 0, stop):
-            yield NumericSample(name, r.capture_time, r.receive_time, r.fields)
+            yield NumericSample(name, r.capture_time, r.receive_time, r.fields, source_sequence=r.source_sequence)
 
 
 async def submit_round_robin(service: RecordingService, episode_id: str, streams: dict[str, Iterator]) -> int:
