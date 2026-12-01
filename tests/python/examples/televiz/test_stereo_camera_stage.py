@@ -394,6 +394,55 @@ def test_a_rectified_pair_is_converted_without_a_remap(monkeypatch):
     stage.teardown()
 
 
+def _shades(stage_of, shades):
+    """A stage that is prepared, over one gray capture per shade."""
+    captures = [_pair((9, 9, 9), (9, 9, 9))]
+    captures += [
+        _pair((shade,) * 3, (shade + 1,) * 3, timestamp_ns=shade) for shade in shades
+    ]
+    stage, frames, _ = stage_of(Camera(captures, calibration=RECTIFIED))
+    assert stage.step() is False  # the capture the stage prepares itself on
+    return stage, frames
+
+
+@needs_gpu
+def test_a_frame_a_reader_holds_keeps_its_pixels(monkeypatch):
+    """Its arrays are its alone, however many frames follow it."""
+    import cupy as cp
+
+    shades = range(10, 110, 10)
+    stage, frames = _shades(lambda camera: _stage(monkeypatch, camera), shades)
+    held = []
+    for _ in shades:
+        assert stage.step() is True
+        held.append(frames.latest()[0])
+    for shade, frame in zip(shades, held):
+        assert frame.timestamp_ns == shade
+        for corner in ((0, 0), (719, 1279)):
+            assert tuple(cp.asnumpy(frame.color[corner])) == (shade,) * 3 + (255,)
+            assert int(frame.color_right[corner][0]) == shade + 1
+            assert abs(int(frame.left[corner]) - shade) <= 1
+            assert abs(int(frame.right[corner]) - shade - 1) <= 1
+    stage.teardown()
+
+
+@needs_gpu
+def test_frames_no_reader_holds_give_their_memory_back(monkeypatch):
+    import cupy as cp
+
+    shades = range(10, 130, 10)
+    stage, _ = _shades(lambda camera: _stage(monkeypatch, camera), shades)
+    pool = cp.get_default_memory_pool()
+    for _ in shades[:4]:
+        assert stage.step() is True
+    in_use = pool.total_bytes()
+    for _ in shades[4:]:
+        assert stage.step() is True
+    # The mailbox holds the newest frame alone: nothing more was allocated.
+    assert pool.total_bytes() == in_use
+    stage.teardown()
+
+
 def _calibration_from_file(**changes):
     calib = _rectify.load_calib(str(CALIBRATION))
     fields = dict(
