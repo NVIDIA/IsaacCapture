@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """LiveKit binding for the transport contracts and legacy configuration."""
 
+import asyncio
+
 from livekit import rtc
 
 from .connection import connect, disconnect
@@ -58,6 +60,9 @@ class LiveKitProvisioner:
 class LiveKitVideoSession:
     def __init__(self, settings, stop):
         self.settings = settings
+        self.publications = set()
+        self._operations = asyncio.Lock()
+        self.closed = False
         self.room = rtc.Room()
         self.room.on("disconnected", lambda *_: stop.set())
 
@@ -67,6 +72,12 @@ class LiveKitVideoSession:
         )
 
     async def publish(self, spec, *, encoded):
+        async with self._operations:
+            if self.closed:
+                raise RuntimeError("Video session is closed")
+            return await self._publish(spec, encoded=encoded)
+
+    async def _publish(self, spec, *, encoded):
         from .encoded_source import EncodedSource
 
         width, height = int(spec["width"]), int(spec["height"])
@@ -106,15 +117,24 @@ class LiveKitVideoSession:
             else rtc.VideoSource(width, height)
         )
         published = False
+        publishing = None
         try:
             track = rtc.LocalVideoTrack.create_video_track(spec["name"], source)
-            await self.room.local_participant.publish_track(track, options)
+            publishing = asyncio.create_task(
+                self.room.local_participant.publish_track(track, options)
+            )
+            await asyncio.shield(publishing)
             published = True
-            return LiveKitVideoPublication(
+            publication = LiveKitVideoPublication(
                 self.room, track, source, settings=self.settings
             )
+            self.publications.add(publication)
+            return publication
         except BaseException:
             try:
+                if publishing is not None and not published:
+                    result = await asyncio.gather(publishing, return_exceptions=True)
+                    published = not isinstance(result[0], BaseException)
                 if published:
                     await self.room.local_participant.unpublish_track(track.sid)
             finally:
@@ -122,13 +142,26 @@ class LiveKitVideoSession:
             raise
 
     async def close(self):
-        await disconnect(self.room)
+        async with self._operations:
+            self.closed = True
+            try:
+                results = await asyncio.gather(
+                    *(publication.close() for publication in self.publications),
+                    return_exceptions=True,
+                )
+                self.publications.clear()
+                for result in results:
+                    if isinstance(result, BaseException):
+                        raise result
+            finally:
+                await disconnect(self.room)
 
 
 class LiveKitVideoPublication:
     def __init__(self, room, track, source, *, settings=None):
         self.room, self.track, self.source = room, track, source
         self.stats_task = None
+        self.closed = False
         if ((settings or {}).get("latency") or {}).get("sdk_stats", False):
             import asyncio
             from isaac_media_transport.latency import get_recorder
@@ -167,6 +200,9 @@ class LiveKitVideoPublication:
         )
 
     async def close(self):
+        if self.closed:
+            return
+        self.closed = True
         if self.stats_task:
             import asyncio
 

@@ -107,6 +107,8 @@ class CudaStream:
         self.packets = asyncio.Queue(maxsize=64)
         self.handle = None
         self.closed = False
+        self._native_closed = False
+        self._eos = False
         self.decode_task = None
         self._callback_times = OrderedDict()
         self._pending_encoded = 0
@@ -124,6 +126,7 @@ class CudaStream:
             self.handle = FfiHandle(
                 self.ffi.request(req).new_video_stream.stream.handle.id
             )
+            self._stream_id = self.handle.handle
         except BaseException:
             self.ffi.queue.unsubscribe(self.events)
             raise
@@ -139,7 +142,7 @@ class CudaStream:
         matches = (
             event.HasField("video_stream_event")
             and self.handle is not None
-            and event.video_stream_event.stream_handle == self.handle.handle
+            and event.video_stream_event.stream_handle == self._stream_id
         )
         if matches:
             event_type = event.video_stream_event.WhichOneof("message")
@@ -170,6 +173,9 @@ class CudaStream:
                     callback_ns = saved[1]
                 event = ffi_event.video_stream_event
                 if event.HasField("eos"):
+                    self._eos = True
+                    if self.closed:
+                        return
                     raise RuntimeError(f"{self.name}: encoded stream ended")
                 if event.HasField("frame_received"):
                     FfiHandle(event.frame_received.buffer.handle.id).dispose()
@@ -220,6 +226,22 @@ class CudaStream:
             while not self.packets.empty():
                 self.packets.get_nowait()
             self.packets.put_nowait(exc)
+        finally:
+            self._close_native()
+            # Disposal terminates the native producer; EOS follows all owned buffers.
+            try:
+                while not self._eos:
+                    event = (await self.events.get()).video_stream_event
+                    if event.HasField("frame_received"):
+                        FfiHandle(event.frame_received.buffer.handle.id).dispose()
+                    self._eos = event.HasField("eos")
+            finally:
+                self.ffi.queue.unsubscribe(self.events)
+
+    def _close_native(self):
+        if not self._native_closed:
+            self._native_closed = True
+            self.handle.dispose()
 
     def __aiter__(self):
         return self
@@ -275,12 +297,10 @@ class CudaStream:
         if self.stats_task:
             self.stats_task.cancel()
             await asyncio.gather(self.stats_task, return_exceptions=True)
-        self.ffi.queue.unsubscribe(self.events)
+        self._close_native()
+        await asyncio.gather(self.pump, return_exceptions=True)
         with self._callback_lock:
             self._callback_times.clear()
-        self.handle.dispose()
-        self.pump.cancel()
-        await asyncio.gather(self.pump, return_exceptions=True)
         if self.decode_task:
             await asyncio.gather(self.decode_task, return_exceptions=True)
         self.decoder.reset()
@@ -296,8 +316,8 @@ class CudaVideoReceiver(VideoReceiver):
             raise ValueError(
                 "Disable capture_socket for the LiveKit GPU-only measurement"
             )
-        configure_native(settings)
         super().__init__({**settings, "video_decoder": "auto"}, **selection)
+        configure_native(settings)
 
     def _make_stream(self, track, name):
         return CudaStream(track, name, self.settings)

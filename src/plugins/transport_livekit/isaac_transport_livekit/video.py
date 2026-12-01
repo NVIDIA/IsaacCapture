@@ -38,10 +38,6 @@ class VideoReceiver:
                 "LK_DISABLE_NVDEC unset"
             )
         self.require_nvdec = decoder == "hardware"
-        if decoder == "software":
-            # SDK-wide option; set before creating media peer connections. Keep CUDA
-            # available to Televiz: CUDA_VISIBLE_DEVICES would disable rendering too.
-            os.environ["LK_DISABLE_NVDEC"] = "1"
         self.settings = settings
         self.timing = get_recorder(settings)
         self.identity = identity
@@ -62,6 +58,10 @@ class VideoReceiver:
         self._stop = None
         self._pairing_changed = None
         self._capture_endpoint = None
+        if decoder == "software":
+            # SDK-wide option; set before creating media peer connections. Keep CUDA
+            # available to Televiz: CUDA_VISIBLE_DEVICES would disable rendering too.
+            os.environ["LK_DISABLE_NVDEC"] = "1"
 
     def _verify_decoder(self, stats, name):
         active = [
@@ -244,7 +244,8 @@ class VideoReceiver:
             ):
                 publication.set_subscribed(True)
 
-        async def read(track, name):
+        async def read(track, name, sid):
+            reader = asyncio.current_task()
             stream = self._make_stream(track, name)
             verified = asyncio.Event()
             monitor = None
@@ -254,8 +255,9 @@ class VideoReceiver:
                 )
 
                 def monitor_finished(task):
-                    if not task.cancelled() and task.exception():
-                        self.error = task.exception()
+                    error = None if task.cancelled() else task.exception()
+                    if readers.get(sid) is reader and error is not None:
+                        self.error = error
                         logger.error(
                             "LiveKit hardware decoder verification failed: %s",
                             self.error,
@@ -299,7 +301,7 @@ class VideoReceiver:
             if track.kind != rtc.TrackKind.KIND_VIDEO:
                 return
             logger.info("Receiving %s / %s", participant.identity, publication.name)
-            task = asyncio.create_task(read(track, publication.name))
+            task = asyncio.create_task(read(track, publication.name, publication.sid))
             previous = readers.get(publication.sid)
             if previous:
                 previous.cancel()
@@ -353,8 +355,9 @@ class VideoReceiver:
                 coordinator = asyncio.create_task(self._coordinate())
 
                 def coordination_finished(task):
-                    if not task.cancelled() and task.exception():
-                        self.error = task.exception()
+                    error = None if task.cancelled() else task.exception()
+                    if readers.get(sid) is reader and error is not None:
+                        self.error = error
                         self._stop.set()
 
                 coordinator.add_done_callback(coordination_finished)
