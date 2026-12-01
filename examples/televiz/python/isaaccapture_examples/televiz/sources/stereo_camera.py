@@ -14,7 +14,9 @@ into the frame the tracker and the view take.
   rectified eye's orientation. The few centimetres between the lenses do
   not matter to a view that is stabilized in orientation only.
 - The images stay on the camera's GPU, and each published frame is this
-  stage's own copy: the camera reuses its buffers.
+  stage's own copy: the camera reuses its buffers. A frame's arrays are
+  its alone, so a reader may hold it while later ones are published. Their
+  memory goes back to CuPy's pool when the last reader lets go of it.
 - A camera that stops delivering ends the run. Some of camera_viz's
   sources reconnect on their own, which this stage does not wait for.
 - A recording plays on while the stages set up, so the stage begins it
@@ -73,8 +75,6 @@ _SIGNATURE_GRID = 16
 
 #: The lens model this example rectifies: OpenCV's standard one.
 _LENS_MODEL = "brown_conrady"
-
-_RING_SLOTS = 3  # consumers may still hold the previous frames
 
 _INSTALL = 'uv pip install -e "./examples/camera_viz[oakd]" --no-sources'
 
@@ -263,7 +263,7 @@ class StereoCameraStage(Stage):
         self._clock = time.monotonic  # times the wait for a capture
         self._waiting_since = 0.0
         self._delivered = False
-        self._ring = None  # set with the first capture
+        self._prepared = False  # with the first capture
         self._seq = 0
         self._last_timestamp_ns: Optional[int] = None
         self._repeats = 0
@@ -347,7 +347,7 @@ class StereoCameraStage(Stage):
                 )
             return False
         self._repeats = 0
-        if self._ring is None:
+        if not self._prepared:
             # Preparing takes longer than a camera keeps a frame intact, so
             # this capture only says what the camera delivers. The next one
             # is the first to be published.
@@ -362,18 +362,18 @@ class StereoCameraStage(Stage):
             _signature(frame.image), frame.timestamp_ns
         ):
             self._restarts += 1
-        slot = self._convert(frame)
+        images = self._convert(frame)
         samples = self._camera.imu() if self._imu else None
         self._last_timestamp_ns = frame.timestamp_ns
         self.last_timestamp_ns = frame.timestamp_ns
         self.last_host_recv_ns = host_recv_ns
-        picture = slot.get("picture")
+        picture = images.get("picture")
         self._frames_out.publish(
             StereoFrame(
-                left=slot["left"],
-                right=slot["right"],
-                color=slot["color"] if picture is None else picture,
-                color_right=slot["color_right"] if picture is None else None,
+                left=images["left"],
+                right=images["right"],
+                color=images["color"] if picture is None else picture,
+                color_right=images["color_right"] if picture is None else None,
                 color_model=None if picture is None else self._picture_model,
                 timestamp_ns=frame.timestamp_ns,
                 seq=self._seq,
@@ -415,8 +415,8 @@ class StereoCameraStage(Stage):
             )
 
     def _begin(self, frame) -> None:
-        """With the first capture: the calibration, then the buffers on the
-        camera's GPU."""
+        """With the first capture: the calibration, then the kernels and
+        the maps on the camera's GPU."""
         import cupy as cp
 
         self._cp = cp
@@ -487,23 +487,14 @@ class StereoCameraStage(Stage):
                 self._maps = tuple(
                     (cp.asarray(mx), cp.asarray(my)) for mx, my in self._maps
                 )
-            self._ring = [
-                {
-                    "left": cp.empty((h, w), dtype=cp.uint8),
-                    "right": cp.empty((h, w), dtype=cp.uint8),
-                    "color": cp.empty((h, w, 4), dtype=cp.uint8),
-                    "color_right": cp.empty((h, w, 4), dtype=cp.uint8),
-                }
-                for _ in range(_RING_SLOTS)
-            ]
             if self._picture_maps is not None:
                 pw, ph = self._picture_model.width, self._picture_model.height
                 self._picture_maps = tuple(cp.asarray(m) for m in self._picture_maps)
-                # The remap writes a gray image too, which nothing reads.
+                # A kernel writes a gray and a colour image. Nothing reads
+                # the picture's gray or, beside a picture, the eyes' colour.
                 self._picture_gray = cp.empty((ph, pw), dtype=cp.uint8)
-                for slot in self._ring:
-                    slot["picture"] = cp.empty((ph, pw, 4), dtype=cp.uint8)
-        self._ring_next = 0
+                self._eye_colour = cp.empty((h, w, 4), dtype=cp.uint8)
+        self._prepared = True
         log.info(
             "%s: %dx%d %s, %dx%d out, fx=%.1f baseline=%.4f m%s%s",
             self.name,
@@ -582,8 +573,8 @@ class StereoCameraStage(Stage):
 
     def _convert(self, frame) -> dict:
         """Gray images of both eyes for the tracker and what is shown, the
-        eyes' colour images or the camera's own picture, in a ring slot on
-        the camera's GPU."""
+        eyes' colour images or the camera's own picture, on the camera's
+        GPU, in arrays that are this frame's alone."""
         cp = self._cp
         (sw, sh), (w, h) = self._src_wh, self._out_wh
         device = int(frame.image.device.id)
@@ -591,18 +582,30 @@ class StereoCameraStage(Stage):
             raise RuntimeError(
                 f"{self.name}: the camera moved from GPU {self._device} to {device}"
             )
-        slot = self._ring[self._ring_next]
-        self._ring_next = (self._ring_next + 1) % _RING_SLOTS
         block = (16, 16, 1)
 
         def grid(width: int, height: int) -> tuple:
             return ((width + 15) // 16, (height + 15) // 16, 1)
 
         with cp.cuda.Device(device):
+            # From CuPy's pool, which hands out again only the memory of
+            # frames that no reader holds any more.
+            images = {
+                "left": cp.empty((h, w), dtype=cp.uint8),
+                "right": cp.empty((h, w), dtype=cp.uint8),
+            }
+            if self._picture_maps is None:
+                images["color"] = cp.empty((h, w, 4), dtype=cp.uint8)
+                images["color_right"] = cp.empty((h, w, 4), dtype=cp.uint8)
+                colours = (images["color"], images["color_right"])
+            else:
+                pw, ph = self._picture_model.width, self._picture_model.height
+                images["picture"] = cp.empty((ph, pw, 4), dtype=cp.uint8)
+                colours = (self._eye_colour, self._eye_colour)
             for index, (eye, gray, rgba) in enumerate(
                 (
-                    (frame.image, slot["left"], slot["color"]),
-                    (frame.image_right, slot["right"], slot["color_right"]),
+                    (frame.image, images["left"], colours[0]),
+                    (frame.image_right, images["right"], colours[1]),
                 )
             ):
                 # Some of camera_viz's sources hand out a bare view of device
@@ -630,7 +633,6 @@ class StereoCameraStage(Stage):
                     )
             if self._picture_maps is not None:
                 src = cp.asarray(frame.picture)
-                pw, ph = self._picture_model.width, self._picture_model.height
                 self._remap(
                     grid(pw, ph),
                     block,
@@ -640,14 +642,14 @@ class StereoCameraStage(Stage):
                         *self._picture_maps,
                         *_sizes(src.shape[1], src.shape[0], pw, ph),
                         self._picture_gray,
-                        slot["picture"],
+                        images["picture"],
                     ),
                 )
             # Consumers run on other streams.
             self.sync_stream()
             if self.cuda_stream is None:
                 cp.cuda.Stream.null.synchronize()
-        return slot
+        return images
 
 
 def _sizes(*values: int) -> tuple:
