@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 
 from egocap_web.calibration_frames import DecodedFrame, NewestFrames, NotingIngress, WatchedLiveKitSource
+from egocap_web.livekit_recording import LiveKitRecordingSource
 from recording_service import PixelFormat, VideoSample
 
 HEAD, WRIST = "head_camera", "left_wrist_camera"
@@ -48,6 +49,10 @@ class Source:
     def timing_evidence(self):
         self.calls.append("timing_evidence")
         return {"clock": "mapped"}
+
+    def loss(self):
+        self.calls.append("loss")
+        return {HEAD: {"received": 3, "missing_frames": 1}}
 
     async def stop(self) -> None:
         self.calls.append("stop")
@@ -188,3 +193,22 @@ def _then(order: list[str], word: str):
         order.append(word)
 
     return noted
+
+
+async def test_the_watched_source_passes_on_what_the_receiver_lost_which_the_recorder_asks_as_a_take_stops():
+    source, frames = Source(), NewestFrames()
+    watched = WatchedLiveKitSource(source, frames)
+    watched.start(Ingress(), lambda reason: None)
+    assert watched.loss() == {HEAD: {"received": 3, "missing_frames": 1}}
+    assert source.calls == ["start", "loss"]
+
+
+def test_the_watched_source_answers_every_call_the_recorder_makes_of_its_livekit_source():
+    # It stands where the source stood: a call the source gains and the watcher lacks fails the take that makes it.
+    public = {
+        name
+        for name, member in vars(LiveKitRecordingSource).items()
+        if callable(member) and not name.startswith("_")
+    }
+    assert public == {"prepare", "start", "loss", "timing_evidence", "stop"}
+    assert public <= {name for name in vars(WatchedLiveKitSource) if not name.startswith("_")}

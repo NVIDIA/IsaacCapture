@@ -37,6 +37,8 @@ Shared C++ fixtures (not executables) live under `tests/cpp/viz/support/`
 - **CTest name prefixes** stay stable: `schema_*`, `retargeting_*`,
   `viz_python_*`, etc.
 - **Catch2 tags** → CTest labels via `ADD_TAGS_AS_LABELS` (`unit`, `gpu`, `xr`).
+- **`camera_tests`, `camera_synthetic_tests`, `camera_synthetic_plugin` and `camera_bench`**
+  are copied by name, from their build directories, into the package the GPU job runs.
 
 ## Python conventions
 

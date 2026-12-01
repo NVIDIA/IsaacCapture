@@ -176,6 +176,8 @@ class NumericSample:
     #: transport session, which says nothing about the device. A change of identity within a take is a break.
     #: None means the producer gave no evidence, which is not a claim of continuity.
     continuity: tuple[str, str | int] | None = None
+    #: The producer's own sequence number for this sample, or None when it gives none (stored as -1).
+    source_sequence: int | None = None
 
 
 @dataclass(frozen=True)
@@ -190,6 +192,8 @@ class VideoSample:
     intrinsics: np.ndarray | None = None
     #: As on ``NumericSample``: (scope, identity) of the stretch this frame belongs to, or None for no evidence.
     continuity: tuple[str, str | int] | None = None
+    #: As on ``NumericSample``.
+    source_sequence: int | None = None
 
 
 @dataclass(frozen=True)
