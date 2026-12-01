@@ -11,7 +11,7 @@ add_subdirectory(reader)
 add_executable(dayanglove_plugin main.cpp)
 target_link_libraries(dayanglove_plugin PRIVATE pusherio::pusherio oxr::oxr_core dayanglove::format)
 
-set(plugin_files source.py receiver.py plugin.yaml README.md requirements.txt)
+set(plugin_files __init__.py source.py receiver.py plugin.yaml README.md USAGE.md requirements.txt)
 set(protocol_files
     protocol/glove_frame.proto
     protocol/glove_frame.proto.license
@@ -31,3 +31,11 @@ install(TARGETS dayanglove_plugin RUNTIME DESTINATION plugins/dayanglove COMPONE
 install(FILES ${plugin_files} DESTINATION plugins/dayanglove COMPONENT dayanglove)
 install(FILES ${protocol_files} "${CMAKE_CURRENT_BINARY_DIR}/protocol/LICENSE-Apache-2.0.txt"
     DESTINATION plugins/dayanglove/protocol COMPONENT dayanglove)
+
+install(DIRECTORY hand_interaction DESTINATION plugins/dayanglove COMPONENT dayanglove
+    FILES_MATCHING PATTERN "*.py" PATTERN "__pycache__" EXCLUDE)
+install(FILES
+    "${CMAKE_SOURCE_DIR}/examples/dayanglove_contact/run.py"
+    "${CMAKE_SOURCE_DIR}/examples/dayanglove_contact/replay_dglove.py"
+    "${CMAKE_SOURCE_DIR}/examples/dayanglove_contact/README.md"
+    DESTINATION examples/dayanglove_contact COMPONENT dayanglove)

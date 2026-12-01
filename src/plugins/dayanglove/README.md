@@ -55,5 +55,14 @@ See the [setup and usage guide](USAGE.md) for commands, UDP diagnostics, and
 synthetic tests.
 
 **Validation:** The plugin was built and tested locally on Linux. An end-to-end
-CloudXR test recovered all 240 synthetic frames. Live hardware validation is
-pending.
+CloudXR test recovered all 240 synthetic frames. Live hardware validation of
+that CloudXR publisher/reader path remains pending. The direct UDP-to-Isaac-Sim
+demonstration has a separate live check documented in its usage guide.
+
+## Isaac Sim contact demonstration
+
+The [right-hand bottle demonstration](../../../examples/dayanglove_contact/README.md)
+composes reusable pose retargeting, force-limited PhysX hand interaction,
+simulated kPa pressure, a fixed right-palm display and WASD movement. It accepts
+the same DGlove UDP stream directly; an inference replay adapter is provided
+for recorded right-hand sessions when hardware is unavailable.

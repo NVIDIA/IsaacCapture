@@ -5,6 +5,7 @@ add_subdirectory(core)
 
 if(TARGET dayanglove_plugin)
     add_subdirectory(plugins/dayanglove)
+    add_subdirectory(examples/dayanglove_contact)
 endif()
 
 if(BUILD_PYTHON_BINDINGS AND NOT SKBUILD)
