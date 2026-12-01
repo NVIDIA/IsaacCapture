@@ -59,12 +59,14 @@ def _zarr_metadata(path: Path) -> dict[str, Any] | None:
     """The group metadata of a Zarr directory (either on-disk generation), or None if it is not a group."""
     for name in ("zarr.json", ".zgroup"):
         marker = path / name
-        if marker.is_file():
-            try:
-                data = json.loads(marker.read_text())
-            except (OSError, ValueError):
-                return None
-            return data if isinstance(data, dict) else None
+        try:
+            if not marker.is_file():
+                continue
+            data = json.loads(marker.read_text())
+        except (OSError, ValueError):
+            # An unreadable directory must reach the walk's own error handling, not abort the scan here.
+            return None
+        return data if isinstance(data, dict) else None
     return None
 
 

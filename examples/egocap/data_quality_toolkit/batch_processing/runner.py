@@ -83,12 +83,13 @@ class Runner:
         """
         result = RunResult(states=dict(settled or {}))
         jobs = plan.all_jobs()
+        handles: dict[str, dict[str, ArtifactHandle]] = {}
+        # Before counting: a success whose product no longer verifies is dropped here and so runs again.
+        self._restore_handles(plan, result, handles)
         counts = Counts(len(plan.jobs), 0, len(jobs))
         for state in result.states.values():
             counts.outcomes[state.outcome] += 1
         remaining = {job.ident: job for job in jobs if job.ident not in result.states}
-        handles: dict[str, dict[str, ArtifactHandle]] = {}
-        self._restore_handles(plan, result, handles)
         counts.episodes_settled = self._settled_episodes(plan, result)
         running: dict[Future[Any], tuple[Job, int, float]] = {}
         pool = ThreadPoolExecutor(max_workers=self.workers, thread_name_prefix="batch")
@@ -121,12 +122,17 @@ class Runner:
     def _restore_handles(
         self, plan: Plan, result: RunResult, handles: dict[str, dict[str, ArtifactHandle]]
     ) -> None:
-        """Rebuild the products of jobs settled before this attempt, so dependents can consume them."""
+        """Rebuild the products of jobs settled before this attempt, so dependents can consume them.
+
+        A recorded success whose product no longer verifies is unsettled again rather than trusted.
+        """
         for job in plan.all_jobs():
             state = result.states.get(job.ident)
             if state is not None and state.outcome in ("produced", "reused"):
                 handle = self.store.lookup(job.episode.episode_id, job.process, job.key)
-                if handle is not None:
+                if handle is None:
+                    del result.states[job.ident]
+                else:
                     handles.setdefault(job.episode.episode_id, {})[job.process] = handle
 
     @staticmethod

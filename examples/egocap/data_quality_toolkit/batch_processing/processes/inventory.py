@@ -52,7 +52,11 @@ def _run(context: JobContext) -> ProcessResult:
     for name, _ in sorted(group.groups()):
         if "capture_time" in group[name]:
             sources[name] = _source_record(group, name, (path / f"{name}.mp4").is_file())
-    spans = [(s["first_capture_time"], s["last_capture_time"]) for s in sources.values() if s["rows"]]
+    spans = [
+        (s["first_capture_time"], s["last_capture_time"])
+        for s in sources.values()
+        if s["first_capture_time"] is not None
+    ]
     duration = (max(e for _, e in spans) - min(b for b, _ in spans)) if spans else 0.0
     inventory = {
         "episode_id": context.episode.episode_id,
