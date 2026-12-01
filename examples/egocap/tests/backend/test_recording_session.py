@@ -800,6 +800,9 @@ class _MediaSource:
     def timing_evidence(self):
         return self.evidence
 
+    def loss(self):
+        return None
+
 
 async def _kept_timing(tmp_path: Path, *, latency=None, livekit_source=None):
     coordinator = RecordingSessionCoordinator(
