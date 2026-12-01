@@ -548,25 +548,23 @@ class _OakdDevice:
 
     # ── Device open / close (producer thread) ─────────────────────────
 
-    def _visible(self, dai) -> bool:
-        """Whether the device is on USB. Opening one that is not blocks for
-        about ten seconds; this answers at once."""
+    def _find(self, dai):
+        """The device on USB, or None. Opening one that is not there blocks
+        for about ten seconds; the search takes half a second, so it is
+        made once for each try."""
         try:
             available = dai.Device.getAllAvailableDevices()
         except Exception:
-            return False
-        if not self._device_id:
-            return bool(available)
-        return any(self._device_id in str(device) for device in available)
+            return None
+        for device in available:
+            if not self._device_id or self._device_id in str(device):
+                return device
+        return None
 
-    def _open_device(self, dai) -> None:
-        """Open the device and start its streams. Raises Refused for a
-        device that is there but cannot be set up as asked."""
-        info = (
-            dai.DeviceInfo(self._device_id)
-            if self._device_id
-            else dai.Device.getAllAvailableDevices()[0]
-        )
+    def _open_device(self, dai, found) -> None:
+        """Open the device ``_find`` gave and start its streams. Raises
+        Refused for a device that is there but cannot be set up as asked."""
+        info = dai.DeviceInfo(self._device_id) if self._device_id else found
         device = dai.Device(info)
         self._device = device
         try:
@@ -793,7 +791,8 @@ class _OakdDevice:
             self._stop.wait(timeout=0.1)
             return
         self._last_attempt_s = now
-        if not self._visible(dai):
+        found = self._find(dai)
+        if found is None:
             if not self._waiting:
                 _notify("device not visible on USB; waiting")
                 self._waiting = True
@@ -802,7 +801,7 @@ class _OakdDevice:
             _notify("opening...")
             self._opening = True
         try:
-            self._open_device(dai)
+            self._open_device(dai, found)
         except Exception as e:
             # Not there yet, or busy: worth another try, unless it was
             # refused.

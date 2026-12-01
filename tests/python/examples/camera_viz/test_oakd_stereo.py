@@ -486,6 +486,8 @@ class _Device:
     offsets_us: ClassVar[dict] = {"left": 0, "right": 3, "picture": 20}
     #: How many times the device is looked for on USB before it is there.
     not_found: ClassVar[list] = [0]
+    #: How many times the USB was searched.
+    searches: ClassVar[list] = [0]
     #: Sizes its sensors will not stream.
     refused_sizes: ClassVar[tuple] = ()
     #: Per opened device, in order: after how many captures its link fails.
@@ -497,6 +499,7 @@ class _Device:
 
     @staticmethod
     def getAllAvailableDevices():
+        _Device.searches[0] += 1
         if _Device.not_found[0] > 0:
             _Device.not_found[0] -= 1
             return []
@@ -549,6 +552,7 @@ def depthai(monkeypatch):
     monkeypatch.setitem(sys.modules, "depthai", dai)
     monkeypatch.setattr(_Device, "opened", [])
     monkeypatch.setattr(_Device, "not_found", [0])
+    monkeypatch.setattr(_Device, "searches", [0])
     monkeypatch.setattr(oakd, "RECONNECT_DELAY_S", 0.01)
     return _Device.opened
 
@@ -828,6 +832,26 @@ def test_a_device_that_is_not_there_yet_is_waited_for(depthai, monkeypatch):
     finally:
         source.stop()
     assert len(depthai) == 1  # opened once, when it was there
+
+
+@requires_gpu
+@pytest.mark.parametrize("viewer", [False, True])
+def test_the_usb_is_searched_once_for_each_try(depthai, monkeypatch, viewer):
+    # depthai's search takes half a second.
+    monkeypatch.setattr(_Device, "not_found", [2])
+    if viewer:
+        [source] = build_local_camera(
+            {"name": "oak", "type": "oakd", "width": 128, "height": 80}
+        )
+    else:
+        source = build_stereo_camera(PAIR)
+    source.start()
+    try:
+        _wait(source)
+    finally:
+        source.stop()
+    assert _Device.searches[0] == 3  # two that found nothing, and the one that did
+    assert [device.info for device in depthai] == ["DeviceInfo(deviceId=14442C10)"]
 
 
 @requires_gpu
