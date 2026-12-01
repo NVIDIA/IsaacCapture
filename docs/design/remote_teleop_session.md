@@ -34,7 +34,8 @@ state is refused when it starts (section 5, "One robot per reader socket path").
 
 Non-goals: video or audio from the robot; changing how the robot is commanded; serving several robot apps at once.
 Robot state adds none of these to the library: an agent's commands and their answers, who controls the robot, stop, the
-handover between an agent and a person, and camera pictures stay in the application.
+handover between an agent and a person, and camera frames between machines stay in the application. On one machine,
+the library's `isaaccapture.camera` reads the camera frames of its camera plugins (`src/core/camera/README.md`).
 
 ## 2. Terms
 
@@ -220,9 +221,11 @@ that supplies the data).
 **Teleop Session Server.** It builds the trackers from HELLO, and `RemoteSessionHost` runs a `DeviceIOSession` over
 them on the server's OpenXR session, recording the requested topics into a `TrackerSampleStreamWriter`. It ticks at
 the robot app's tick rate; each tick sends setup for new topics before its SAMPLES, even an empty one, so the data does
-not turn stale. A plugin tracker, and a full-body tracker from the Noitom or Xsens vendor, records only new samples, so
-when the plugin's data leaves the OpenXR runtime, which a local reader sees as no data, the host adds a record without
-data to that tick. It watches every full-body tracker this way, whatever its vendor.
+not turn stale. A plugin tracker, and a full-body tracker from the j-mex, Noitom or Xsens vendor, records only new
+samples, and the head, hand and controller trackers and the PICO full-body tracker record nothing while the OpenXR
+session is stopped, as it can be while the headset sleeps. A local reader sees no data in both cases, so when such a
+tracker's output goes away the host adds a record without data to that tick, one for each side of the hands and
+controllers. It watches every full-body tracker this way, whatever its vendor.
 
 **Robot app, per `step()`.** The `TrackerSampleStreamReader` keeps each topic's newest record. `RemoteSession.update()`
 first raises the server's ERROR or a lost link, then takes a snapshot of those records, empty when they are stale; each
@@ -580,20 +583,21 @@ trackers do not run. That reason is the STATUS message the robot app gets and th
   followed by `. Start CloudXR with: python -m isaaccapture.cloudxr.service start` while the CloudXR check fails.
   The service's own install folder is `~/.cloudxr`, so a server that looks at another one names it in that command:
   `python -m isaaccapture.cloudxr.service start --cloudxr-install-dir <install folder>`, the folder as a full path
-  and quoted for a shell. A reason of the CloudXR check is logged whenever the check's result changes, so every
-  stop of CloudXR is logged; any other reason is logged once while the same failure repeats.
+  and quoted for a shell. The logged command has no `--accept-eula`; `start` needs that option until the CloudXR
+  EULA has been accepted once for the install folder. A reason of the CloudXR check is logged whenever the check's
+  result changes, so every stop of CloudXR is logged; any other reason is logged once while the same failure repeats.
   Trackers that cannot start are logged once as the error `Robot app at <peer>: <reason>. It stays connected without
   tracker data; the server starts the trackers again by itself`, and `The trackers of the robot app at <peer> run
   again` follows when they do.
-- **Tear-down, in this order.** `RemoteSessionHost.stop_session()` first: a plugin-fed tracker that had data gets a
-  record without data, sent as one last SAMPLES, so that its old sample does not read as fresh later; then the
-  `DeviceIOSession` and its trackers are destroyed while the OpenXR session still exists. Only then
-  `OpenXRSession.close()`. The trackers hold function pointers into the OpenXR runtime's library, and the OpenXR
-  loader unloads that library when the instance is destroyed, so a tracker destroyed afterwards would call into
-  unloaded code. The loader also allows one instance per process, so the lost session is closed before a new one is
-  opened. Trackers that cannot be stopped end that robot app's connection, which drops them, before the OpenXR
-  session is closed. A tick that fails is final for its `DeviceIOSession`, so it leads to the same tear-down; CloudXR
-  is checked at once, so that a stopped CloudXR is named instead of the tick's error.
+- **Tear-down, in this order.** `RemoteSessionHost.stop_session()` first: a head, hand, controller, full-body or
+  plugin-fed tracker that had data gets a record without data, sent as one last SAMPLES, so that its old sample does
+  not read as fresh later; then the `DeviceIOSession` and its trackers are destroyed while the OpenXR session still
+  exists. Only then `OpenXRSession.close()`. The trackers hold function pointers into the OpenXR runtime's library,
+  and the OpenXR loader unloads that library when the instance is destroyed, so a tracker destroyed afterwards would
+  call into unloaded code. The loader also allows one instance per process, so the lost session is closed before a
+  new one is opened. Trackers that cannot be stopped end that robot app's connection, which drops them, before the
+  OpenXR session is closed. A tick that fails is final for its `DeviceIOSession`, so it leads to the same tear-down;
+  CloudXR is checked at once, so that a stopped CloudXR is named instead of the tick's error.
 - **What the robot app sees.** SAMPLES stop; after 0.25 s (`remote_max_tick_age_s`) every tracker reports no data,
   `remote_tick_age_s` is None and the robot app logs `RemoteSession: samples stale (tick age over 250 ms); trackers
   report no data` once. `step()` does not raise. STATUS carries the reason as described under "Per robot app".
@@ -688,9 +692,11 @@ over hours with CloudXR up and no headset, where it tries to open its OpenXR ses
 ## 8. Status reporting
 
 `get_status()` reports the server machine's OpenXR session from the newest STATUS: `openxr/runtime` and
-`openxr/headset`. As in live mode, `openxr/headset` is CONNECTED while CloudXR reports a tracked head pose and
-DISCONNECTED about a second after it stops; a headset taken off but awake stays CONNECTED, so neither it nor READY
-shows that an operator is present. While no STATUS arrives, both keep the last one, until the link is lost after 3 s.
+`openxr/headset`. As in live mode, `openxr/headset` is CONNECTED while CloudXR reports a tracked head pose. It turns
+DISCONNECTED at once when the OpenXR runtime stops the server's OpenXR session, and about a second after the tracked
+head pose stops while the session runs; the server goes on with the same session when the runtime makes it ready
+again. A headset taken off but awake stays CONNECTED, so neither it nor READY shows that an operator is present.
+While no STATUS arrives, both keep the last one, until the link is lost after 3 s.
 With a controller input source, `openxr/controller/left` and `/right` come from the controller samples the robot app
 receives, as in live mode, so they turn DISCONNECTED about a second after the samples turn stale. Plugins do not
 appear in it, and a plugin that stops raises no `PluginCrashException`: the server does not run plugins (section 7).
@@ -765,6 +771,9 @@ the text, so it does not run unnoticed without readers.
 No automated test needs a headset or an OpenXR runtime. C++ `RemoteSession` tests write head and hand records into a
 sample stream; tests over a link stream `KeyboardTracker` data, which needs no OpenXR (`TeleopSession` itself refuses
 it), and pedal and Noitom full-body data from a fake tensor runtime (`tests/cpp/core/support/tensor_test_support`).
+Head, hand, controller and PICO full-body data come from a fake headset runtime in `test_remote_session_link.cpp`,
+whose OpenXR session the tests stop and start again, as an OpenXR runtime can for a headset that sleeps and wakes;
+the trackers run one in a session, all four in one session, and the head tracker beside a pedal.
 C++ tests use an in-memory transport, `socketpair()` or loopback. Teleop Session Server tests use its test-only
 `--placeholder-openxr` flag (no OpenXR session; READY at once), or run its loop in process with a scripted OpenXR
 session, CloudXR runtime and robot apps on a virtual clock.
@@ -798,8 +807,9 @@ real runtime, and a server and a robot app on one machine with nobody in the hea
 
 The server without CloudXR (section 7) is tested without CloudXR too. `RemoteSessionHost.stop_session()` has C++
 cases over a `socketpair()` and binding tests over loopback, with `KeyboardTracker` and, in the C++ cases, with
-pedal and Noitom data from the fake tensor runtime: the robot app turns stale, the link stays, a later
-`start_session()` streams again with a higher tick number, and a plugin tracker that had data reads no data
+pedal and Noitom data from the fake tensor runtime and head, hand, controller and PICO full-body data from the
+fake headset runtime: the robot app turns stale, the link stays, a later `start_session()` streams again with a
+higher tick number, and a tracker that had data from either runtime reads no data
 afterwards. The server's loop runs in process on a virtual clock with a scripted CloudXR check, OpenXR session and
 robot app: CloudXR down from the start, stopping and returning, stopping again soon after a return with a warning
 each time, an OpenXR session that fails or cannot be opened, ticks and tracker starts that fail, trackers that
@@ -1063,5 +1073,5 @@ Robot state:
 - A bridge program for a reader that cannot import the package (section 12).
 - Recording robot state to MCAP, alone or with the headset's data.
 - The example on a real robot.
-- An agent's commands and their answers, who controls the robot, stop, the handover and camera pictures are not
-  planned for the library (section 1).
+- An agent's commands and their answers, who controls the robot, stop, the handover and camera frames between
+  machines are not part of robot state (section 1).

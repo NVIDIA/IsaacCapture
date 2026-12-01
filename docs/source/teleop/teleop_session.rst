@@ -308,16 +308,25 @@ Then point the robot app at it:
   ``PluginCrashException``: as in live mode, a tracker reports no data once its
   plugin's data goes away, and keeps its last sample while the plugin runs but
   pushes nothing new.
+- **Headset asleep.** When the OpenXR runtime stops the server's OpenXR
+  session, as it can for a headset that sleeps, the server keeps ticking. From
+  the next tick on, the head, hand and controller trackers and the PICO
+  full-body tracker report no data, as in live mode, so a trigger that was
+  held does not stay held. Their data returns with the first tick after the
+  runtime makes the session ready again.
 - **Status.** ``get_status()`` shows the server's OpenXR session as the
   ``openxr/runtime`` provider and the headset as ``openxr/headset``, as in live
   mode. ``openxr/headset`` is ``CONNECTED`` while CloudXR reports a tracked
-  head pose and turns ``DISCONNECTED`` after about a second without one, for
-  example when the headset goes to sleep or disconnects from CloudXR. It is
-  also ``DISCONNECTED`` while the server has no CloudXR or no OpenXR session
-  after READY; the reason is then in the server's log, not in the status (see
-  `Teleop Session Server`_, **Failures**). A headset taken off but still
-  awake, for example on a desk or a charger, stays ``CONNECTED`` until it
-  sleeps. With a controller input source,
+  head pose. When the headset goes to sleep or disconnects from CloudXR, it
+  turns ``DISCONNECTED``: at once if the OpenXR runtime stops the server's
+  OpenXR session, otherwise after about a second without a tracked head pose.
+  When the runtime makes a stopped session ready again, for example for a
+  headset that wakes, the server goes on with the same OpenXR session.
+  ``openxr/headset`` is also ``DISCONNECTED`` while the server has no CloudXR
+  or no OpenXR session after READY; the reason is then in the server's log,
+  not in the status (see `Teleop Session Server`_, **Failures**). A headset
+  taken off but still awake, for example on a desk or a charger, stays
+  ``CONNECTED`` until it sleeps. With a controller input source,
   ``openxr/controller/left`` and ``openxr/controller/right`` follow the
   controller data, as in live mode. Plugins do not appear in it. With
   ``wait_for_headset=False``, before the server's OpenXR session exists
@@ -401,6 +410,9 @@ a time:
   Headset**). A robot app that waits for a headset raises ``TimeoutError``
   after ``remote_connect_timeout_s``, naming ``connecting_openxr (this Teleop
   Session Server runs without a headset (--no-headset))``.
+  :doc:`synthetic_xr` is another way to run without a headset: it feeds
+  generated controller input through CloudXR, in a person's place, so it
+  needs CloudXR.
 - ``--verbose``: debug logging.
 
 It prints ``Teleop Session Server listening on <address>`` for each address
@@ -486,6 +498,9 @@ start plugins: start them on the same machine, by hand or with a script.
     ``--cloudxr-install-dir`` for a folder other than ``~/.cloudxr`` names
     that folder, by its full path, in the command: ``python -m
     isaaccapture.cloudxr.service start --cloudxr-install-dir <folder>``.
+    The logged command has no ``--accept-eula``: ``start`` needs that option
+    until the CloudXR EULA has been accepted once for the install folder (see
+    :ref:`dedicated-cloudxr-runtime`).
     The warning is logged when CloudXR is missing at the server's start and
     again each time CloudXR stops; any other reason is logged once while the
     same failure repeats. Trackers that cannot be started are logged as one

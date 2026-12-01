@@ -1081,7 +1081,7 @@ and a stand-in harness prints what it reads.
 
 .. code-block:: bash
 
-   uv pip install -e ./examples/robot_state
+   uv pip install -e ./examples/robot_state --no-sources
    python -m isaaccapture_examples.robot_state
    python -m isaaccapture_examples.robot_state --description two_arm_robot
 
@@ -1098,16 +1098,19 @@ arm's readings; its harness reads them, calls a policy and sends the next
 action over a connection of the template's own, because the library carries no
 action. The robot app applies an action under joint limits, a speed limit and
 a watchdog, and writes down how old the reading was that the action was
-decided on. Camera pictures are optional and do not travel through the
-library. ``python -m isaaccapture_examples.template_agent`` runs it; its
-README is a guide for an agent of your own. It was never run on a real arm.
+decided on. Camera frames are optional and do not travel between the two
+machines through the library.
+``python -m isaaccapture_examples.template_agent`` runs it; its README is a
+guide for an agent of your own. It was never run on a real arm.
 
 Not Included
 ------------
 
 Robot state is what the robot reports. These stay in the application: an
 agent's commands and their answers, who controls the robot, stop, the handover
-between an agent and a person, and camera pictures.
+between an agent and a person, and camera frames between machines. On one
+machine, ``isaaccapture.camera`` reads the camera frames of the library's
+camera plugins (:code-file:`src/core/camera/README.md`).
 
 Not available yet: starting a ``LIVE`` session while no headset has reached
 the OpenXR runtime; a reader on the robot machine in a remote session; robot
