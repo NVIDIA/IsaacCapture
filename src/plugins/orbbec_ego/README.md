@@ -52,18 +52,20 @@ detection is unavailable. Run `install.sh --help` for other build options.
 
 ### Manual Prerequisites
 
-Use the EGO-specific
-[OrbbecSDK_v2-EGO v2.10.6-EGO-20261019 release](https://github.com/orbbec/OrbbecSDK_v2-EGO/releases/tag/v2.10.6-EGO-20261019).
-For Linux x86_64, download
-[`OrbbecSDK_v2.10.6_202610191449_d49af169_linux_x86_64.tar.gz`](https://github.com/orbbec/OrbbecSDK_v2-EGO/releases/download/v2.10.6-EGO-20261019/OrbbecSDK_v2.10.6_202610191449_d49af169_linux_x86_64.tar.gz).
-General OrbbecSDK v2 releases, including the ordinary v2.10.6 package, do not
-provide the required EGO APIs and cannot replace this EGO-specific build.
+Download the Linux x86_64 archive named `SDK_NAME.tar.gz` from the
+[`OrbbecSDK_v2-EGO` release](https://github.com/orbbec/OrbbecSDK_v2-EGO/releases)
+tagged `SDK_RELEASE` in [`sdk-release.env`](sdk-release.env). General OrbbecSDK
+v2 releases lack the required EGO APIs.
 
-From the directory containing the downloaded archive, extract it and set the SDK path:
+With the archive in your Downloads directory, run from the Isaac Capture
+repository root to verify and extract it:
 
 ```bash
-tar -xzf OrbbecSDK_v2.10.6_202610191449_d49af169_linux_x86_64.tar.gz
-export ORBBEC_SDK="$PWD/OrbbecSDK_v2.10.6_202610191449_d49af169_linux_x86_64"
+source ./src/plugins/orbbec_ego/sdk-release.env
+archive="$HOME/Downloads/$SDK_NAME.tar.gz"
+printf '%s  %s\n' "$SDK_SHA256" "$archive" | sha256sum --check &&
+    tar -xzf "$archive" &&
+    export ORBBEC_SDK="$PWD/$SDK_NAME"
 ```
 
 The extracted SDK root must contain:

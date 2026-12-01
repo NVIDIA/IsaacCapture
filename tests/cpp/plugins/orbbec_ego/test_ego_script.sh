@@ -124,7 +124,7 @@ EOF
             exit 1
         fi
         grep -F 'SDK lacks the required EGO APIs' "$TMPDIR_TEST/sdk_failure.log" >/dev/null
-        grep -F 'v2.10.6-EGO-20261019' "$TMPDIR_TEST/sdk_failure.log" >/dev/null
+        grep -F "See the SDK setup in $PACKAGE_DIR/README.md." "$TMPDIR_TEST/sdk_failure.log" >/dev/null
     else
         "$PACKAGE_DIR/orbbec_ego.sh" doctor --sdk-root "$SDK_FIXTURE" >/dev/null
     fi

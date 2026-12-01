@@ -6,12 +6,6 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SOURCE_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
-SDK_RELEASE="v2.10.6-EGO-20261019"
-SDK_NAME="OrbbecSDK_v2.10.6_202610191449_d49af169_linux_x86_64"
-SDK_ARCHIVE="$SDK_NAME.tar.gz"
-SDK_URL="https://github.com/orbbec/OrbbecSDK_v2-EGO/releases/download/$SDK_RELEASE/$SDK_ARCHIVE"
-SDK_SHA256="378761b4331b7c6ce75d3c7dc61817ed27a5cacb3265a77477587c4d9e3bf11a"
-SDK_CACHE="$SOURCE_ROOT/build/ego-sdk/$SDK_RELEASE"
 
 die() {
     echo "install.sh: $*" >&2
@@ -87,6 +81,11 @@ case "$preset" in
     *) die "Unknown preset '$preset'. Expected py3.11, py3.12, or py3.13." ;;
 esac
 [[ -z "$jobs" || "$jobs" =~ ^[1-9][0-9]*$ ]] || die "--jobs must be a positive integer."
+. "$SCRIPT_DIR/sdk-release.env"
+SDK_ARCHIVE="$SDK_NAME.tar.gz"
+SDK_URL="https://github.com/orbbec/OrbbecSDK_v2-EGO/releases/download/$SDK_RELEASE/$SDK_ARCHIVE"
+SDK_CACHE="$SOURCE_ROOT/build/ego-sdk/$SDK_RELEASE"
+
 if [[ -f /.dockerenv ]] || grep -qE '(docker|containerd|kubepods)' /proc/1/cgroup 2>/dev/null; then
     container=1
 fi
@@ -102,9 +101,6 @@ run_as_root() {
 
 command -v uv >/dev/null 2>&1 || missing_prerequisite "uv is not installed."
 command -v cmake >/dev/null 2>&1 || missing_prerequisite "CMake is not installed."
-cmake_version="$(cmake --version | awk 'NR == 1 {print $3}')"
-[[ "$(printf '%s\n%s\n' 3.24 "$cmake_version" | sort -V | head -n 1)" == 3.24 ]] \
-    || missing_prerequisite "CMake $cmake_version is too old; the source build needs CMake 3.24 or newer."
 
 # EGO adds the SDK download dependencies and lsusb for doctor.
 packages=(ca-certificates curl usbutils)

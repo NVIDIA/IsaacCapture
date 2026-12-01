@@ -42,8 +42,7 @@ try_compile(EGO_SDK_HAS_REQUIRED_APIS
 if(NOT EGO_SDK_HAS_REQUIRED_APIS)
     message(FATAL_ERROR
         "The SDK at '${ORBBEC_SDK_ROOT}' lacks the required EGO APIs or cannot link them. "
-        "Use the EGO-specific v2.10.6-EGO-20261019 build from "
-        "https://github.com/orbbec/OrbbecSDK_v2-EGO/releases/tag/v2.10.6-EGO-20261019\n"
+        "See the SDK setup in src/plugins/orbbec_ego/README.md.\n"
         "${_ego_sdk_check_output}")
 endif()
 
@@ -63,6 +62,7 @@ add_subdirectory(app)
 install(FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/plugin.yaml"
     "${CMAKE_CURRENT_SOURCE_DIR}/README.md"
+    "${CMAKE_CURRENT_SOURCE_DIR}/sdk-release.env"
     "${ORBBEC_SDK_ROOT}/lib/OrbbecSDKConfig.xml"
     ${ORBBEC_SDK_LIBRARY_FILES}
     DESTINATION plugins/orbbec_ego

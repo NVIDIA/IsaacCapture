@@ -7,9 +7,8 @@ set -euo pipefail
 SCRIPT="${1:?Pass the EGO installer path}"
 TMPDIR_TEST="$(mktemp -d)"
 trap 'rm -rf "$TMPDIR_TEST"' EXIT
-SDK_RELEASE="v2.10.6-EGO-20261019"
-SDK_NAME="OrbbecSDK_v2.10.6_202610191449_d49af169_linux_x86_64"
-SDK_SHA256="378761b4331b7c6ce75d3c7dc61817ed27a5cacb3265a77477587c4d9e3bf11a"
+SDK_RELEASE="v0.0.0-EGO-test"
+SDK_NAME="OrbbecSDK-EGO-test-linux-x86_64"
 SDK_URL="https://github.com/orbbec/OrbbecSDK_v2-EGO/releases/download/$SDK_RELEASE/$SDK_NAME.tar.gz"
 REPO="$TMPDIR_TEST/repo with spaces"
 MOCK_BIN="$TMPDIR_TEST/bin"
@@ -17,7 +16,8 @@ MOCK_LOG="$TMPDIR_TEST/commands"
 BUILD_LOG="$TMPDIR_TEST/build"
 MOCK_ARCHIVE="$TMPDIR_TEST/sdk.tar.gz"
 REAL_TAR="$(command -v tar)"
-export MOCK_LOG BUILD_LOG MOCK_ARCHIVE SDK_SHA256 REAL_TAR
+REAL_SHA256SUM="$(command -v sha256sum)"
+export MOCK_LOG BUILD_LOG MOCK_ARCHIVE REAL_TAR REAL_SHA256SUM
 unset ORBBEC_SDK_ROOT
 mkdir -p "$REPO/src/plugins/orbbec_ego" "$MOCK_BIN" "$TMPDIR_TEST/fixture/$SDK_NAME"
 cp "$SCRIPT" "$REPO/src/plugins/orbbec_ego/install.sh"
@@ -36,6 +36,9 @@ EOF
 }
 make_sdk "$TMPDIR_TEST/fixture/$SDK_NAME"
 "$REAL_TAR" -czf "$MOCK_ARCHIVE" -C "$TMPDIR_TEST/fixture" "$SDK_NAME"
+read -r fixture_sha256 _ < <("$REAL_SHA256SUM" "$MOCK_ARCHIVE")
+printf 'SDK_RELEASE="%s"\nSDK_NAME="%s"\nSDK_SHA256="%s"\n' \
+    "$SDK_RELEASE" "$SDK_NAME" "$fixture_sha256" > "$REPO/src/plugins/orbbec_ego/sdk-release.env"
 
 cat > "$REPO/src/plugins/orbbec_ego/orbbec_ego.sh" <<'EOF'
 #!/usr/bin/env bash
@@ -53,8 +56,8 @@ esac
 EOF
 cat > "$MOCK_BIN/cmake" <<'EOF'
 #!/usr/bin/env bash
-[[ "$1" == --version ]] || exit 1
-echo "cmake version ${MOCK_CMAKE_VERSION:-3.30.0}"
+echo "The installer must leave CMake invocation to the build command." >&2
+exit 1
 EOF
 cat > "$MOCK_BIN/uv" <<'EOF'
 #!/usr/bin/env bash
@@ -82,11 +85,7 @@ cat > "$MOCK_BIN/sha256sum" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 printf 'sha256sum %s\n' "$1" >> "$MOCK_LOG"
-if cmp -s "$1" "$MOCK_ARCHIVE"; then
-    printf '%s  %s\n' "$SDK_SHA256" "$1"
-else
-    printf '%064d  %s\n' 0 "$1"
-fi
+exec "$REAL_SHA256SUM" "$@"
 EOF
 cat > "$MOCK_BIN/tar" <<'EOF'
 #!/usr/bin/env bash
@@ -135,10 +134,14 @@ expect_failure 'Unknown preset' "$INSTALLER" --preset invalid
 expect_failure 'positive integer' "$INSTALLER" --jobs 0
 expect_failure 'Only Linux x86_64' env MOCK_ARCH=aarch64 "$INSTALLER"
 expect_failure 'Only Linux x86_64' env MOCK_PLATFORM=Darwin "$INSTALLER"
-expect_failure 'too old' env MOCK_CMAKE_VERSION=3.23.0 "$INSTALLER" --skip-deps --skip-udev
-grep -F 'Prerequisites and One time setup sections' "$TMPDIR_TEST/failure.log" >/dev/null
 # The prerequisite check runs before EGO's packages are installed.
-expect_failure 'too old' env MOCK_CMAKE_VERSION=3.23.0 MOCK_MISSING_DEPS=1 "$INSTALLER" --skip-udev
+NO_CMAKE_BIN="$TMPDIR_TEST/no-cmake"
+mkdir "$NO_CMAKE_BIN"
+for command_name in bash dirname grep uname uv; do
+    ln -s "$(command -v "$command_name")" "$NO_CMAKE_BIN/$command_name"
+done
+expect_failure 'CMake is not installed.' env PATH="$NO_CMAKE_BIN" MOCK_MISSING_DEPS=1 "$INSTALLER" --skip-udev
+grep -F 'Prerequisites and One time setup sections' "$TMPDIR_TEST/failure.log" >/dev/null
 [[ ! -s "$MOCK_LOG" ]]
 
 LOCAL_SDK="$TMPDIR_TEST/local SDK"

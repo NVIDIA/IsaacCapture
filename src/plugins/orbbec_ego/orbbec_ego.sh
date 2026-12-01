@@ -63,7 +63,7 @@ validate_sdk_root() {
     [[ -d "$sdk_root/lib/extensions" ]] || die "Invalid SDK root '$sdk_root': missing lib/extensions"
     command -v c++ >/dev/null 2>&1 || die "Missing C++ compiler. Install build-essential."
     if ! c++ -std=c++17 -fsyntax-only -I "$sdk_root/include" "$SCRIPT_DIR/tools/sdk_check.cpp"; then
-        die "SDK lacks the required EGO APIs. Use https://github.com/orbbec/OrbbecSDK_v2-EGO/releases/tag/v2.10.6-EGO-20261019"
+        die "SDK lacks the required EGO APIs. See the SDK setup in $SCRIPT_DIR/README.md."
     fi
 }
 
@@ -93,16 +93,6 @@ require_command() {
     fi
 }
 
-require_cmake_version() {
-    local version
-    require_command cmake "Install CMake 3.24 or newer." || return 1
-    version="$(cmake --version | awk 'NR == 1 { print $3 }')"
-    if [[ "$(printf '%s\n%s\n' "3.24" "$version" | sort -V | head -n 1)" != "3.24" ]]; then
-        warn "CMake $version is too old; Isaac Teleop requires CMake 3.24 or newer."
-        return 1
-    fi
-}
-
 command_doctor() {
     local sdk_root="${ORBBEC_SDK_ROOT:-}"
     local preset="$DEFAULT_PRESET"
@@ -125,14 +115,18 @@ command_doctor() {
         warn "The validated host architecture is x86_64."
     fi
     if [[ -r /etc/os-release ]]; then
-        . /etc/os-release
-        echo "OS: ${PRETTY_NAME:-unknown}"
+        local pretty_name
+        pretty_name="$(
+            . /etc/os-release
+            printf '%s' "${PRETTY_NAME:-unknown}"
+        )"
+        printf 'OS: %s\n' "$pretty_name"
     fi
     require_command python3 "Install it with: sudo apt update && sudo apt install -y python3" || failed=1
     local source_checkout=0
     [[ -f "$SOURCE_ROOT/CMakeLists.txt" ]] && source_checkout=1
     if (( source_checkout )); then
-        require_cmake_version || failed=1
+        require_command cmake "Install CMake before configuring Isaac Capture." || failed=1
         require_command c++ "Install it with: sudo apt update && sudo apt install -y build-essential" || failed=1
         require_command uv "Install uv before configuring Isaac Teleop." || failed=1
         if [[ -z "$sdk_root" ]]; then
@@ -231,9 +225,12 @@ command_build() {
     [[ -f "$SOURCE_ROOT/CMakeLists.txt" ]] || die "The build command is only available from a source checkout."
     preset_python_version "$preset" >/dev/null
     validate_sdk_root "$sdk_root"
-    require_cmake_version || die "Install CMake 3.24 or newer, then rerun build."
+    command -v cmake >/dev/null 2>&1 || die "CMake is not installed. Install it and rerun build."
     local build_dir
     build_dir="$(build_dir_for_preset "$preset")"
+    if [[ -n "$install_prefix" && "$install_prefix" != /* ]]; then
+        install_prefix="$SOURCE_ROOT/$install_prefix"
+    fi
     if (( clean )); then
         echo "Removing generated build directory: $build_dir"
         cmake -E rm -rf "$build_dir"
@@ -262,9 +259,13 @@ command_build() {
             cmake --install "$build_dir" --prefix "$install_prefix" --component orbbec_ego
         fi
     )
+    local plugin_path="$build_dir/src/plugins/orbbec_ego_camera/orbbec_ego_camera_plugin"
+    if [[ -n "$install_prefix" ]]; then
+        plugin_path="${install_prefix%/}/plugins/orbbec_ego/orbbec_ego_camera_plugin"
+    fi
     echo "Build completed."
-    echo "Plugin: $build_dir/src/plugins/orbbec_ego_camera/orbbec_ego_camera_plugin"
-    echo "Next: $SCRIPT_DIR/orbbec_ego.sh capabilities --preset $preset"
+    printf 'Plugin: %s\n' "$plugin_path"
+    printf 'Next: %q capabilities --preset %q --plugin %q\n' "$SCRIPT_DIR/orbbec_ego.sh" "$preset" "$plugin_path"
 }
 
 print_build_provenance() {
