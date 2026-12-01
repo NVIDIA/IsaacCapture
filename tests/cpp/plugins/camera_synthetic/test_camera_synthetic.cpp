@@ -204,6 +204,10 @@ public:
     {
     }
 
+    void add_imu(std::span<const ImuSample>) override
+    {
+    }
+
     std::uint64_t publish(std::span<const ImageInfo> images, const FrameTimeline&) override
     {
         const std::lock_guard lock(m_mutex);
@@ -528,6 +532,83 @@ TEST_CASE("a synthetic camera in CUDA memory reaches a reader in another process
     REQUIRE(held->image(0).info.device_frame_id == frame);
     REQUIRE_THROWS_AS(read_until_closed(*reader), CameraDisconnected);
     require_synthetic(held->image(1), 1);
+}
+
+TEST_CASE("a synthetic camera says where its sensors are and what its lenses do", "[unit][camera_synthetic]")
+{
+    const GroupDescription group = open_synthetic("head:width=640,height=480")->describe();
+    REQUIRE_FALSE(group.imu.has_value());
+    for (std::size_t i = 0; i < group.streams.size(); ++i)
+    {
+        const StreamDescription& stream = group.streams[i];
+        // An ideal lens over the middle of the image, and the sensors side by side.
+        REQUIRE(stream.intrinsics->distortion_model == DistortionModel::NONE);
+        REQUIRE(stream.intrinsics->distortion.empty());
+        REQUIRE(stream.intrinsics->fx == 640.0);
+        REQUIRE(stream.intrinsics->fy == 640.0);
+        REQUIRE(stream.intrinsics->cx == 319.5);
+        REQUIRE(stream.intrinsics->cy == 239.5);
+        REQUIRE(stream.pose->position == std::array<double, 3>{ 0.06 * static_cast<double>(i), 0.0, 0.0 });
+        REQUIRE(stream.pose->orientation == std::array<double, 4>{ 0.0, 0.0, 0.0, 1.0 });
+        // An image is drawn whole, for the instant of its capture time.
+        REQUIRE(stream.shutter == Shutter::GLOBAL);
+        REQUIRE(stream.capture_moment == CaptureMoment::EXPOSURE_END);
+    }
+    const GroupDescription with_imu = open_synthetic("head:imu=400")->describe();
+    REQUIRE(with_imu.imu->rate == 400.0);
+    REQUIRE(with_imu.imu->pose.has_value());
+    REQUIRE_THROWS_WITH(open_synthetic("head:imu=5000"), ContainsSubstring("imu"));
+}
+
+TEST_CASE("a reader in another process gets every sample of the synthetic camera's inertial sensor",
+          "[integration][camera_synthetic]")
+{
+    TemporaryDirectory directory;
+    const std::string endpoint = directory.socket_path();
+    PluginProcess plugin({ "--endpoint=" + endpoint, "--camera=head:width=64,height=48,fps=200,imu=1000" });
+    std::optional<CameraReader> reader = open_when_ready({ .endpoint = endpoint }, "head", { .window = 2 });
+    REQUIRE(reader.has_value());
+    REQUIRE(reader->group().imu->rate == 1000.0);
+    REQUIRE(reader->group().imu->capacity == 2000); // two seconds of samples
+
+    // The samples of the frame sets follow one another without a gap, each the one the
+    // synthetic sensor makes at that place, a millisecond after the one before.
+    std::vector<ImuSample> every;
+    for (int i = 0; i < 60; ++i)
+    {
+        const std::optional<FrameSet> frames = reader->next(2s);
+        REQUIRE(frames.has_value());
+        const std::vector<ImuSample> samples = frames->imu();
+        REQUIRE(samples.size() == frames->imu_count());
+        every.insert(every.end(), samples.begin(), samples.end());
+    }
+    REQUIRE(every.size() > 100);
+    const auto first = static_cast<std::uint64_t>(every.front().device_time_ns / 1'000'000);
+    for (std::size_t i = 0; i < every.size(); ++i)
+    {
+        const ImuSample expected = synthetic_imu_sample(first + i, 1000);
+        if (every[i].device_time_ns != expected.device_time_ns || every[i].acceleration != expected.acceleration ||
+            every[i].angular_velocity != expected.angular_velocity ||
+            (i > 0 && every[i].time_ns - every[i - 1].time_ns != 1'000'000))
+        {
+            FAIL("sample " << i << " is not the one after sample " << i - 1);
+        }
+    }
+
+    // Between frame sets a reader reads on from the end of its last one.
+    const std::optional<FrameSet> last = reader->next(2s);
+    REQUIRE(last.has_value());
+    // The plugin is another process and writes them when it gets to run: waited for, not
+    // assumed.
+    std::vector<ImuSample> since;
+    const auto deadline = std::chrono::steady_clock::now() + 2s;
+    while (since.empty() && std::chrono::steady_clock::now() < deadline)
+    {
+        std::this_thread::sleep_for(5ms);
+        since = reader->imu(last->imu_end());
+    }
+    REQUIRE_FALSE(since.empty());
+    REQUIRE(since.front().device_time_ns == static_cast<std::int64_t>(last->imu_end()) * 1'000'000);
 }
 
 TEST_CASE("a reader in another process gets frames from the plugin", "[integration][camera_synthetic]")

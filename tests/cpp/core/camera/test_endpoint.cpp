@@ -3,6 +3,7 @@
 
 #include <camera/endpoint.hpp>
 #include <camera/host_pool.hpp>
+#include <camera/imu_ring.hpp>
 #include <camera/message_socket.hpp>
 #include <camera/messages.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -726,6 +727,43 @@ TEST_CASE("an endpoint has its path from the start and is reached only while it 
     endpoint.start();
     Reader reader(path);
     REQUIRE(reader.handshake().first.groups.size() == 1);
+}
+
+TEST_CASE("the ring of an inertial sensor goes to readers that know of it", "[unit][camera]")
+{
+    TemporaryDirectory directory;
+    Publisher publisher;
+    GroupDescription described = gray_group("head", 1);
+    described.imu = ImuDescription{ 200.0, 64, {} };
+    const GroupId head = publisher.add_group(described);
+    HostPool pool(SLOTS, WIDTH * HEIGHT, "test");
+    ImuRing ring(64, "test_imu");
+    Endpoint endpoint(publisher, directory.socket_path());
+
+    // Named with the pools: one descriptor per stream, and the ring's after them.
+    REQUIRE_THROWS_AS(endpoint.set_group_memory(head, { pool.descriptor() }), std::invalid_argument);
+    endpoint.set_group_memory(head, { pool.descriptor(), ring.descriptor() });
+    endpoint.start();
+
+    {
+        Reader reader(directory.socket_path());
+        const auto [response, descriptors] = reader.handshake("head");
+        REQUIRE(response.error.empty());
+        REQUIRE(response.protocol_version == PROTOCOL_VERSION);
+        REQUIRE(response.groups.at(0).group.imu->capacity == 64);
+        REQUIRE(descriptors.size() == 2);
+    }
+    {
+        // A reader from before inertial sensors is sent what it expects: a pool per stream.
+        Reader reader(directory.socket_path());
+        reader.send(HandshakeRequest{ .protocol_version = 1, .reader_name = "older reader", .group = "head" });
+        Reader::Received received = reader.receive();
+        REQUIRE(received.status == ReceiveStatus::MESSAGE);
+        const HandshakeResponse& response = std::get<HandshakeResponse>(received.message);
+        REQUIRE(response.error.empty());
+        REQUIRE(response.protocol_version == 1);
+        REQUIRE(received.descriptors.size() == 1);
+    }
 }
 
 TEST_CASE("a group needs its memory named before readers can ask for it", "[unit][camera]")
