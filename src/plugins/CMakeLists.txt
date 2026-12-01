@@ -29,6 +29,10 @@ add_subdirectory(haptikos)
 add_subdirectory(jmex)
 add_subdirectory(camera_synthetic)
 
+if(BUILD_PLUGIN_REMOTE_DEVICE_BRIDGE)
+    add_subdirectory(remote_device_bridge)
+endif()
+
 if(BUILD_PLUGIN_NOITOM_MOCAP)
     add_subdirectory(noitom_mocap)
 endif()

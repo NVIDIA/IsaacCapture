@@ -42,3 +42,7 @@ endif()
 if(TARGET camera_oak_core)
     add_subdirectory(camera_oak)
 endif()
+
+if(TARGET Teleop::remote_plugin_session)
+    add_subdirectory(remote_device_bridge)
+endif()
