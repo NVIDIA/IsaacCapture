@@ -168,8 +168,19 @@ class World:
         return self.wait_entered(1)
 
     def wait_attempts(self, count: int) -> None:
-        """Wait until the holder has made `count` attempts to enter a session."""
-        until(lambda: len(self.entered_at) >= count, f"attempt {count}")
+        """Wait until the holder's attempt number `count` to enter a session is over.
+
+        A failed attempt is over when its pause has begun. The holder reads the
+        clock for the pause after it has logged the failure, so a clock moved
+        sooner would move the pause's start with it.
+        """
+        until(
+            lambda: (
+                len(self.entered_at) >= count
+                and self.link.state() != robot_state.ENTERING
+            ),
+            f"the end of attempt {count}",
+        )
 
     def wait_entered(self, count: int) -> Session:
         """Wait until the holder serves its session number `count`."""
