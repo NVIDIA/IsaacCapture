@@ -206,7 +206,13 @@ def test_cancelled_publish_reconciles_native_success(monkeypatch):
         room = SimpleNamespace(on=lambda *args: None, local_participant=participant)
         source = SimpleNamespace(aclose=AsyncMock())
         monkeypatch.setattr(module.rtc, "Room", lambda: room)
-        monkeypatch.setattr(module.rtc, "VideoSource", lambda *args: source)
+
+        # Preserve a class here: the lazily imported EncodedSource subclasses it.
+        class VideoSource:
+            def __new__(cls, *args):
+                return source
+
+        monkeypatch.setattr(module.rtc, "VideoSource", VideoSource)
         monkeypatch.setattr(
             module.rtc.LocalVideoTrack, "create_video_track", lambda *args: track
         )
