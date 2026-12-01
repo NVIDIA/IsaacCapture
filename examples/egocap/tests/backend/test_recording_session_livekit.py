@@ -53,6 +53,17 @@ class FakeSource:
     def timing_evidence(self):
         return None
 
+    def loss(self):
+        return {
+            "cam": {
+                "received": 3,
+                "queue_overflow": 0,
+                "publication_changes": 0,
+                "missing_frames": 1,
+                "frame_id_resets": 0,
+            }
+        }
+
 
 def make_coordinator(tmp_path: Path, source) -> RecordingSessionCoordinator:
     def factory() -> ServiceConfig:
