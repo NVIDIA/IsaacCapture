@@ -57,18 +57,23 @@ def load_calib(path):
             # An empty first line keeps a parse error's line numbers right.
             text = newline + rest
         data = yaml.load(text, Loader=_Loader)
+        if isinstance(data, dict):
+            data = {
+                k: (np.asarray(v, dtype=np.float64) if isinstance(v, list) else v)
+                for k, v in data.items()
+            }
     except OSError as exc:
         raise ConfigError(f"cannot open calib {path!r}: {exc}") from exc
     except yaml.YAMLError as exc:
         raise ConfigError(f"cannot parse calib {path!r}: {exc}") from exc
+    except (KeyError, TypeError, ValueError) as exc:
+        # A matrix without its rows, cols or data, or one that is not numbers.
+        raise ConfigError(
+            f"calib {path!r} holds a malformed matrix: {type(exc).__name__}: {exc}"
+        ) from exc
     if not isinstance(data, dict):
         raise ConfigError(f"calib {path!r} is not a mapping")
-    import numpy as _np
-
-    return {
-        k: (_np.asarray(v, dtype=_np.float64) if isinstance(v, list) else v)
-        for k, v in data.items()
-    }
+    return data
 
 
 def stereo_rectify_alpha(calib, alpha):
@@ -130,6 +135,24 @@ def _require_side_by_side(P2, calib_ref) -> None:
         )
 
 
+def _require_keys(calib: dict, calib_ref, alpha: float) -> None:
+    """Raise ConfigError unless ``calib`` holds what ``alpha`` needs."""
+    needed = _COMPUTED_KEYS if alpha >= 0.0 else _STORED_KEYS
+    missing = [key for key in needed if calib.get(key) is None]
+    if missing:
+        raise ConfigError(
+            f"calib {calib_ref!r} lacks {', '.join(missing)}: "
+            + ("rectifying it" if alpha >= 0.0 else "its stored rectification")
+            + f" (source.rectify_alpha {alpha:g}) needs {', '.join(needed)}"
+        )
+
+
+def check_calibration_file(path: str, alpha: float) -> None:
+    """Raise ConfigError unless the calibration file at ``path`` can be read
+    and holds what ``alpha`` needs. Builds no maps."""
+    _require_keys(load_calib(path), path, float(alpha))
+
+
 def build_rectification(
     config: SourceConfig,
     tag: str,
@@ -147,14 +170,7 @@ def build_rectification(
     if calib is None:
         calib = load_calib(calib_ref)
     alpha = float(config.rectify_alpha)
-    needed = _COMPUTED_KEYS if alpha >= 0.0 else _STORED_KEYS
-    missing = [key for key in needed if calib.get(key) is None]
-    if missing:
-        raise ConfigError(
-            f"calib {calib_ref!r} lacks {', '.join(missing)}: "
-            + ("rectifying it" if alpha >= 0.0 else "its stored rectification")
-            + f" (source.rectify_alpha {alpha:g}) needs {', '.join(needed)}"
-        )
+    _require_keys(calib, calib_ref, alpha)
     cw = int(calib["image_width"])
     ch = int(calib["image_height"])
     if alpha >= 0.0:
@@ -196,6 +212,12 @@ def build_rectification(
         # against them below, so a stale or hand-edited file fails.
         fx, fy = float(P1[0, 0]), float(P1[1, 1])
         cx, cy = float(P1[0, 2]), float(P1[1, 2])
+        if not (fx > 0.0 and fy > 0.0):
+            # With the shift below negative too, the baseline would be.
+            raise ConfigError(
+                f"calib {calib_ref!r}: P1 holds no positive focal length "
+                f"(fx={fx}, fy={fy})"
+            )
         _require_side_by_side(P2, calib_ref)
         if not np.allclose(P1[:, :3], P2[:, :3], rtol=0.0, atol=1e-3):
             # The frame carries one camera model for both eyes.
@@ -301,12 +323,18 @@ def picture_undistortion(K, D, R_out_from_picture, size, alpha: float):
 
     K = np.asarray(K, dtype=np.float64)
     D = np.asarray(D, dtype=np.float64)
-    new_K, _ = cv2.getOptimalNewCameraMatrix(K, D, size, float(alpha), size)
-    # OpenCV scales the two axes independently to fill the frame, which on a
-    # wide lens squeezes one of them. The longer focal length for both keeps
-    # the pixels square and stays inside what the other axis covered.
-    new_K[0, 0] = new_K[1, 1] = max(new_K[0, 0], new_K[1, 1])
     R = np.asarray(R_out_from_picture, dtype=np.float64)
+    if not D.any() and np.array_equal(R, np.eye(3)) and K[0, 0] == K[1, 1]:
+        # Nothing to undo. OpenCV 4.5's estimate puts the frame's edge one
+        # pixel outside the image, which the loop below answers by zooming.
+        new_K = K.copy()
+    else:
+        new_K, _ = cv2.getOptimalNewCameraMatrix(K, D, size, float(alpha), size)
+        # OpenCV scales the two axes independently to fill the frame, which
+        # on a wide lens squeezes one of them. The longer focal length for
+        # both keeps the pixels square and stays inside what the other axis
+        # covered.
+        new_K[0, 0] = new_K[1, 1] = max(new_K[0, 0], new_K[1, 1])
     while True:
         map_x, map_y = cv2.initUndistortRectifyMap(K, D, R, new_K, size, cv2.CV_32FC1)
         inside = (
