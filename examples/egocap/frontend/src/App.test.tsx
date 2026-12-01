@@ -17,6 +17,8 @@ import App from "./App";
 import { OPERATOR_SETTINGS_FIXTURE, SETTINGS_FIXTURE } from "./settingsTestDoubles";
 import { useCaptureSession, type AcceptedTracking, type CaptureSessionState } from "./useCaptureSession";
 import { Axes, HandJointOrder, PositionUnit, QuaternionOrder, type PreviewSnapshot } from "./captureProtocol";
+import { DeviceState, StatusReason } from "./captureStatus";
+import { handDisplay, syntheticHand } from "./handTestDoubles";
 import type { ControllerDisplay, DecodedTracking, HandDisplay } from "./trackingDecoder";
 
 vi.mock("./useCaptureSession", async (importOriginal) => {
@@ -441,6 +443,55 @@ describe("CaptureTree staleness advances with wall-clock time alone", () => {
     expect(groupDetails.open).toBe(true);
     expect(toggleDetails.open).toBe(true);
     expect(document.activeElement).toBe(toggle);
+  });
+});
+
+describe("a hand whose glove delivers nothing", () => {
+  /** A capture status with the two gloves in the given states; the sample beside it holds both hands whole. */
+  function withGloves(left: [number, number], right: [number, number]) {
+    const glove = (side: string, [status, reason]: [number, number]) => ({
+      id: `manus/hand/${side}`,
+      path: `/hand/${side}`,
+      type: "hand",
+      description: `${side} Manus glove`,
+      provider_id: "provider-manus",
+      status,
+      reason,
+      error: "",
+    });
+    const status = { updated_at_ns: "1", providers: [], devices: [glove("left", left), glove("right", right)], cameras: [] };
+    const hands = makeTracking({ handLeft: handDisplay(syntheticHand("left")), handRight: handDisplay(syntheticHand("right")) });
+    mockState(
+      makeState({
+        phase: "connected",
+        snapshot: makeSnapshot({
+          status: { session_id: "s1", type: 3, running: true, startup_stage: null, message: null, status } as PreviewSnapshot["status"],
+          tracking: { sequence: "1", age_ms: 10, diagnostic: null },
+        }),
+        trackingSample: makeTrackingSample(hands, { snapshotAgeMs: 10 }),
+        receivedAtMonotonic: performance.now(),
+      }),
+    );
+    render(<App />);
+  }
+  const captions = () => Array.from(document.querySelectorAll(".hand-view-caption")).map((caption) => caption.textContent);
+
+  it("is not counted as valid in the tracking data, and is not drawn, though the sample still carries it whole", () => {
+    // Left switched off, right with no current skeleton data: the capture session goes on sending the last poses.
+    withGloves([DeviceState.DISCONNECTED, StatusReason.NO_HARDWARE_SIGNAL], [DeviceState.DEGRADED, StatusReason.NO_CURRENT_DATA]);
+    expect(branchValue(branchSummary("Hands"))).toBe("Left not delivered (glove disconnected)   Right not delivered (glove degraded)");
+    const left = branchSummary("Left hand");
+    expect(branchValue(left)).toBe("not delivered (glove disconnected)");
+    // No joint keeps the value that was left over.
+    expect(new Set(rowCells(left, "Wrist"))).toEqual(new Set(["—"]));
+    expect(captions()).toEqual(["✗No data from the left glove", "✗No data from the right glove"]);
+  });
+
+  it("is counted and drawn again once the glove delivers, a glove whose calibration file was refused included", () => {
+    withGloves([DeviceState.CONNECTED, StatusReason.NONE], [DeviceState.DEGRADED, StatusReason.CALIBRATION_FAILED]);
+    expect(branchValue(branchSummary("Hands"))).toBe("Left 26/26 valid   Right 26/26 valid");
+    expect(branchValue(branchSummary("Left hand"))).toBe("26/26 joints valid");
+    expect(captions()).toEqual(["Left hand", "Right hand"]);
   });
 });
 

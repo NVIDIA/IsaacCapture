@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useEffect, useId, useReducer, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useId, useMemo, useReducer, useRef, useState, type CSSProperties } from "react";
 import { useCaptureSession, type ConnectionPhase } from "./useCaptureSession";
 import type { PreviewSnapshot } from "./captureProtocol";
 import {
@@ -37,7 +37,7 @@ import {
   maxSidebarWidth,
   saveSidebarWidth,
 } from "./sidebarWidth";
-import { deviceTone, retainedTone, type Tone } from "./deviceHealth";
+import { deviceTone, handDevices, retainedTone, type Tone } from "./deviceHealth";
 import { HandView } from "./HandView";
 import { loadHandViewShown, saveHandViewShown } from "./handViewSetting";
 import { PoseViserPanel } from "./PoseViserPanel";
@@ -501,6 +501,8 @@ export default function App() {
   } = useCaptureSession();
   const feedHealth = feedHealthFromPhase(phase);
   const response = snapshot === null ? null : snapshotToLegacyStatus(snapshot);
+  // The hands' devices change with the capture status alone, so the hand view is redrawn for nothing else.
+  const hands = useMemo(() => handDevices(snapshot === null ? null : snapshotToLegacyStatus(snapshot)), [snapshot]);
   const presentation = derivePresentation(response, phase === "connected");
   const recordingActions = buildRecordingActions(sendRecordingCommand);
   // A live take frames the cameras in red, so the state reads from across the room; never from a stale feed.
@@ -793,7 +795,7 @@ export default function App() {
                 <>
                   {handViewShown && (
                     <section className="op-panel op-panel--hands" aria-label="Hand view">
-                      <HandView trackingSample={presentation.live ? trackingSample : null} onHide={hideHandView} />
+                      <HandView trackingSample={presentation.live ? trackingSample : null} onHide={hideHandView} handDevices={hands} />
                     </section>
                   )}
                   {/* Always in the page, so a screen reader hears the change when the panel goes and learns where to bring it back. */}
@@ -810,6 +812,7 @@ export default function App() {
                     <CaptureTree
                       trackingSample={presentation.live ? trackingSample : null}
                       diagnostic={snapshot?.tracking?.diagnostic ?? null}
+                      handDevices={hands}
                     />
                     <SessionDetails response={response} live={presentation.live} freshnessLabel={presentation.freshnessLabel} />
                   </section>

@@ -694,6 +694,12 @@ panel of its own, never drawn over a camera picture, and it changes nothing in w
 - It draws from the tracking samples the Details tables list (`hand_left.*` and `hand_right.*`: the 26 OpenXR
   joints of each hand, as positions in metres in the stream's reference space with a validity flag per joint), and
   like them it shows nothing from a sample older than two seconds or from a feed that is not live.
+- A hand is judged on its device too. The capture session goes on sending the last pose of a glove that was
+  switched off or has no current data, every joint still flagged valid. So a hand whose device the capture status
+  does not call delivering (`handDevices` in `deviceHealth.ts`: connected, or degraded only because its
+  calibration file was refused, the station checklist's rule for a required device) is drawn as a glove that
+  sends nothing, and the Details tables read *not delivered (glove disconnected)* in place of a joint count and
+  show no value for its joints. A hand the capture status reports no device for is judged on the sample alone.
 
 How a hand is laid flat (`handProjection.ts`):
 

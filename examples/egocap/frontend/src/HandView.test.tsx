@@ -93,6 +93,24 @@ describe("HandView with a glove that sends nothing", () => {
     }
   });
 
+  it("draws no hand for a glove that delivers nothing, though the sample still carries its last pose", () => {
+    // What the capture session goes on sending for a glove that was switched off: a whole hand, every joint valid.
+    const devices = { left: { delivering: false, state: "disconnected" }, right: { delivering: true, state: "connected" } };
+    const { container } = render(<HandView trackingSample={handSample(LEFT, RIGHT)} onHide={vi.fn()} handDevices={devices} />);
+    expect(spoken()).toBe("Both hands as the gloves report them. The left glove sends nothing; right hand tracked.");
+    expect(captions(container)).toEqual(["✗No data from the left glove", "Right hand"]);
+    expect(container.querySelector(".hand-view-hand--left")).toBeNull();
+    expect(container.querySelectorAll(".hand-view-outline")).toHaveLength(1);
+    expect(container.querySelector(".hand-view-hand--right")).not.toBeNull();
+  });
+
+  it("draws the hand of a glove that still delivers while degraded, and of a hand no device is reported for", () => {
+    const devices = { left: { delivering: true, state: "degraded" }, right: null };
+    const { container } = render(<HandView trackingSample={handSample(LEFT, RIGHT)} onHide={vi.fn()} handDevices={devices} />);
+    expect(captions(container)).toEqual(["Left hand", "Right hand"]);
+    expect(container.querySelector(".hand-view-outline")).toBeNull();
+  });
+
   it("says the same of the right glove", () => {
     const { container } = mount(handSample(LEFT, { ...RIGHT, present: false }));
     expect(spoken()).toBe("Both hands as the gloves report them. Left hand tracked; the right glove sends nothing.");

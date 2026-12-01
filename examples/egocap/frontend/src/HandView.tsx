@@ -13,6 +13,7 @@
  */
 import { memo, useEffect, useRef, useState } from "react";
 import { currentTracking } from "./CaptureTree";
+import { NO_HAND_DEVICES, type HandDevice, type HandDevices } from "./deviceHealth";
 import { DRAWN_JOINTS, fitScale, flattenHand, handBones, smoothReach, type FlatPoint, type HandCell, type HandSide } from "./handProjection";
 import { HAND_WRIST, handJointIndex } from "./handJoints";
 import type { HandDisplay } from "./trackingDecoder";
@@ -100,10 +101,13 @@ function fmt(value: number): string {
   return value.toFixed(1);
 }
 
-/** Works out what one half shows from the hand in the current sample. */
-function drawHand(hand: HandDisplay | null, side: HandSide, previousReach: number | null): DrawnHand {
+/** Works out what one half shows from the hand in the current sample and from the hand's tracking device, which
+ * is null when the capture status reports none. */
+function drawHand(hand: HandDisplay | null, side: HandSide, previousReach: number | null, device: HandDevice | null): DrawnHand {
   // A hand the sample marks absent can still carry leftover joint values; they are not a measurement.
   if (hand === null || !hand.present) return { state: "silent", points: null, reach: null };
+  // Nor is the pose the capture session goes on sending for a glove that delivers nothing.
+  if (device !== null && !device.delivering) return { state: "silent", points: null, reach: null };
   const flat = flattenHand(hand.joints, side);
   if (flat === null) return { state: "unusable", points: null, reach: null };
   const reach = smoothReach(previousReach, flat.reach);
@@ -177,11 +181,13 @@ export interface HandViewProps {
   trackingSample: AcceptedTracking | null;
   /** Switches the hand view off, exactly as the setting in Settings does. */
   onHide: () => void;
+  /** The hands' tracking devices by the capture status; a hand whose device does not deliver is not drawn. */
+  handDevices?: HandDevices;
 }
 
 /** The hand view panel. It redraws when a new tracking sample arrives and at no other time, apart from a slow
  * tick that lets a sample which has gone stale stop being shown as a live hand. */
-export const HandView = memo(function HandView({ trackingSample, onHide }: HandViewProps) {
+export const HandView = memo(function HandView({ trackingSample, onHide, handDevices = NO_HAND_DEVICES }: HandViewProps) {
   const [, forceTick] = useState(0);
   useEffect(() => {
     // Staleness is a matter of elapsed time: without this, the last pose of a stream that stopped would stay up.
@@ -193,8 +199,8 @@ export const HandView = memo(function HandView({ trackingSample, onHide }: HandV
   // committed after the render: a state update here would draw every sample twice.
   const reaches = useRef<Record<HandSide, number | null>>({ left: null, right: null });
   const tracking = currentTracking(trackingSample, performance.now());
-  const left = drawHand(tracking?.handLeft ?? null, "left", reaches.current.left);
-  const right = drawHand(tracking?.handRight ?? null, "right", reaches.current.right);
+  const left = drawHand(tracking?.handLeft ?? null, "left", reaches.current.left, handDevices.left);
+  const right = drawHand(tracking?.handRight ?? null, "right", reaches.current.right, handDevices.right);
   useEffect(() => {
     reaches.current = { left: left.reach, right: right.reach };
   });
