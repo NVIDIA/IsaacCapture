@@ -80,6 +80,33 @@ The built-in camera profile takes `Gray8` global-shutter stereo. A stream that s
 rolling shutter, or states no shutter or no timed event, fails the run with `Setup`; a
 stated timed event is kept.
 
+### Camera events
+
+A camera input delivers its source description first, then frames and loss reports in
+delivery order, and ends with exactly one `InputEnded` or `InputFailed`, which may also come
+first:
+
+```mermaid
+stateDiagram-v2
+    [*] --> Subscribing
+    Subscribing --> Described: SourceDescription
+    Subscribing --> Ended: InputEnded or InputFailed
+    Described --> Described: StereoFrame or FrameLoss
+    Described --> Ended: InputEnded or InputFailed
+    Ended --> [*]
+```
+
+| Event | Preparing or Ready | Running | Draining |
+| --- | --- | --- | --- |
+| First `SourceDescription` | Kept as the source; Preparing resolves the setup from it, or, once the startup timeout has passed, the run fails with `CameraInput` | — | — |
+| Later `SourceDescription` | The run fails with `CameraInput` | The run fails with `CameraInput` | Ignored |
+| `StereoFrame` | Released unread | Prepared and offered to the engine; dropped when prepared storage is full | Released unread, and counted among the frames released after the finish request |
+| `FrameLoss` | Ignored | Counted as lost; none before the first frame | Ignored |
+| `InputEnded` or `InputFailed` | The run fails with `CameraInput` | The run fails with `CameraInput` | The engine's input is finished, unless the drain timeout has passed, which fails the run with `CameraInput`; its reason is logged unless it is the requested end |
+
+Each update takes at most 16 events and leaves the rest to the next one; Draining begins
+with `detach()`, so the input's last event is normally the requested `InputEnded`.
+
 ## Output
 
 The plugin opens an OpenXR session at launch, so the runtime must already have an OpenXR
