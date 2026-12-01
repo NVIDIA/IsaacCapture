@@ -1,0 +1,43 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# A drawn stereo camera: a furnished room seen by a slowly turning pair of
+# eyes, with real depth and no camera hardware. The room is an MJCF scene
+# file that ships with the example, drawn by the MuJoCo renderer in
+# isaaccapture (Linux, EGL). Window mode renders the LEFT eye.
+#
+# Both eyes come in one frame, so this camera is viewed locally and not
+# sent over RTP.
+
+source: local
+
+cameras:
+  - name: room
+    enabled: true
+    type: synthetic
+    stereo: true
+    scene: room                   # or the path of an MJCF scene file, relative to
+                                  # this YAML, with a site named `camera`
+    width: 1280
+    height: 720
+    fps: 60
+
+display:
+  mode: xr                        # window | xr
+  window:
+    width: 1280
+    height: 720
+  xr:
+    near_z: 0.05
+    far_z: 100.0
+    # How long create() waits for the headset to connect. -1 (default) waits
+    # forever, so you can start the viewer before putting the Quest on; 0
+    # fails fast.
+    system_wait_seconds: -1
+  clear_color: [0.05, 0.05, 0.08, 1.0]
+  placements:
+    room:
+      lock_mode: lazy
+      distance: 1.0
+      stereo_plane_distance_cm: 0.0  # 0 → both eyes see the same world quad
+                                  # (parallax purely from the drawn frames)
