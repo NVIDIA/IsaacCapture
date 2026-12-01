@@ -373,7 +373,7 @@ async def test_the_operator_the_station_names_has_their_pair_passed_at_the_first
     assert rig.gloves.uses_gloves and rig.gloves.capture_note() is None
 
 
-async def test_with_no_operator_capture_starts_without_files_and_says_to_enter_a_name(make_rig):
+async def test_with_no_operator_in_use_capture_starts_without_files_and_says_a_take_loads_them(make_rig):
     rig = await make_rig()
     await _capturing(rig, None)
     assert rig.files() == NO_FILES
@@ -381,8 +381,23 @@ async def test_with_no_operator_capture_starts_without_files_and_says_to_enter_a
     assert state["uses_gloves"] and state["loaded"] is None
     assert (state["operator"], state["in_use"], state["current"], state["expected"]) == (None, None, True, None)
     assert state["problem"] == pairs.NO_OPERATOR
+    # The backend hears an operator's name only with a take, so it cannot say that a page has none: it says
+    # what it knows, and what brings the calibration in.
+    assert pairs.NO_OPERATOR == (
+        "no take naming an operator has been asked for in this run yet, so no glove calibration is loaded; it is "
+        "loaded for the operator named on the recording page when Record is pressed"
+    )
+    assert "no operator name is set" not in pairs.NO_OPERATOR
+    # A page that names its operator to look their files up is shown them, and is still not who records.
+    write_pair(rig.station.directory, "Alex")
+    assert await rig.gloves.look_up("Alex") == "Alex"
+    assert rig.gloves.fact() == GloveFact(pairs.NO_OPERATOR) and rig.gloves.state()["in_use"] is None
     # A take that names nobody is not the glove service's to hold, and makes nobody the operator in use.
     assert await rig.take("") is None and rig.gloves.state()["in_use"] is None
+    assert rig.gloves.fact() == GloveFact(pairs.NO_OPERATOR)
+    # The take that names the operator is what the sentence said it would be.
+    await rig.recording("Alex")
+    assert rig.gloves.fact() == GloveFact(None, service.PUBLIC_LOADED) and rig.files() == ALEX
 
 
 async def test_a_pair_with_one_side_missing_is_refused_naming_the_missing_file(make_rig):

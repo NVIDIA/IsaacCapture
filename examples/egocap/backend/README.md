@@ -285,7 +285,10 @@ The flow is station, devices, record, wrap-up ([`setup_service.py`](egocap_web/s
   operator has no pair, a file was refused, or the pair waits for a take to end (see [Gloves](#gloves)). The
   checklist is read without a token, so the item names no operator and no file: `the operator's glove calibration
   is loaded`, and in place of a sentence that names either `the operator in use has no glove calibration that can
-  be used; Glove calibration under Settings, Devices says why`. A request that carries `X-Control-Token` gets the
+  be used; Glove calibration under Settings, Devices says why`. Until a take that names an operator is asked for
+  in a run there is no operator in use, whatever name a page shows, since the backend hears the name only with a
+  take; the item then says that no such take has been asked for yet and that Record loads the calibration.
+  A request that carries `X-Control-Token` gets the
   detail in full (`for Alex: Alex_left.mcal and Alex_right.mcal`, or the sentence that says why). The item holds
   no take through the checklist's last result (`setup_checks.HELD_AT_THE_TAKE`): where calibration is required
   the take itself is refused, by the gate that is asked as the take is admitted, for the take's own operator, a

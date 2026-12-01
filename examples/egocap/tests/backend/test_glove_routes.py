@@ -359,8 +359,8 @@ def test_the_application_loads_the_pair_of_the_operator_whose_take_is_asked_for_
             auth = {"X-Control-Token": context.control_token}
             _capturing(client)
             first = _capture_session(client)
-            # Nobody has asked for a take: no operator is in use, no file is loaded, and the checklist says to
-            # enter a name, to a page with the token and to one without alike.
+            # Nobody has asked for a take: no operator is in use, no file is loaded, and the checklist says
+            # that a take brings the calibration in, to a page with the token and to one without alike.
             assert _gloves(client)["problem"] == pairs.NO_OPERATOR
             _poll(lambda: _glove_check(client)["detail"] == pairs.NO_OPERATOR)
             assert (_glove_check(client)["status"], _glove_check(client, auth)["detail"]) == (

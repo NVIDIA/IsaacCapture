@@ -1225,7 +1225,7 @@ item for a reader with the token, and by Record where calibration is required.
 
 | When | The sentence |
 | --- | --- |
-| No operator name is set. | *no operator name is set, so no glove calibration is loaded; enter the operator name on the recording page* |
+| Nobody is the operator in use: no take that names one has been asked for in this run. The backend hears an operator's name only with a take, whatever name the recording page shows. | *no take naming an operator has been asked for in this run yet, so no glove calibration is loaded; it is loaded for the operator named on the recording page when Record is pressed* |
 | The name is too long to name files, or differs from another operator's only in capital and small letters on a disk that does not tell them apart. | The two sentences under "Whose files, and where they are kept". |
 | Neither file is listed. | *there is no glove calibration for Alex; open Glove calibration under Settings, Devices to make one* |
 | One file is listed. | *only the left glove has a calibration file for Alex, Alex_right.mcal is missing; calibrate the gloves again, the two files are made together* |
