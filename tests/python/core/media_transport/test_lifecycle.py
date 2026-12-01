@@ -71,11 +71,13 @@ def test_trace_rejects_symlink_and_hardlink(tmp_path):
     link = tmp_path / "trace"
     link.symlink_to(target)
     with pytest.raises(OSError):
-        open_trace(link)
+        with open_trace(link):
+            pass
     link.unlink()
     os.link(target, link)
     with pytest.raises(PermissionError):
-        open_trace(link)
+        with open_trace(link):
+            pass
     assert target.read_text() == "keep"
 
 
@@ -130,7 +132,7 @@ def test_extent_checked_independently_of_descriptor(monkeypatch):
 def test_bye_racing_offer_does_not_quarantine(tmp_path):
     server = IpcServer.__new__(IpcServer)
     server.path = tmp_path / "ipc.sock"
-    server.cp = SimpleNamespace(cuda=SimpleNamespace(Device=lambda gpu: nullcontext()))
+    server.cp = SimpleNamespace(cuda=SimpleNamespace(Device=nullcontext))
     server.receiver = SimpleNamespace(latest=lambda: object(), overwritten=0)
     server.tracks, server.gpu = ["cam"], 0
     server.quarantine, server.slots, server.sent = [], object(), 0
@@ -193,3 +195,18 @@ def test_import_shutdown_declines_unmapped_offer():
         send(server, {"bye": True})
         thread.join(2)
         assert not thread.is_alive()
+
+
+def test_recorder_directory_aliases_share_run_identity(tmp_path):
+    from isaac_media_transport.latency import get_recorder
+
+    (tmp_path / "sub").mkdir()
+    config = {"enabled": True, "run_id": "first", "log_path": str(tmp_path / "trace")}
+    recorder = get_recorder({"latency": config})
+    try:
+        alias = {**config, "log_path": str(tmp_path / "sub" / ".." / "trace")}
+        assert get_recorder({"latency": alias}) is recorder
+        with pytest.raises(ValueError, match="active run IDs"):
+            get_recorder({"latency": {**alias, "run_id": "second"}})
+    finally:
+        recorder.close()

@@ -406,6 +406,8 @@ def get_recorder(settings):
         config.get("run_id"), config.get("_process_role"), config.get("log_dir", "/tmp")
     )
     path = Path(path).expanduser().absolute()
+    # Resolve directory aliases, but leave the filename for no-follow opening.
+    path = path.parent.resolve() / path.name
     key = (os.getpid(), path)
     with _registry_lock:
         recorder = _recorders.get(key)
