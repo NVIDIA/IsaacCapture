@@ -410,7 +410,8 @@ scripts.
 
 The sender settings come from the checked-in profile `configs/default-camera-settings.yaml` (30 fps, 4 Mbit/s HEVC). Pass another file with `--sender-config`, or override single values with
 `--fps`, `--bitrate-mbps` and `--sender-port`; the receiver, bridge and CaptureServer descriptor are
-built from the same effective values. [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md) says which component owns which
+built from the same effective values. `--bridge-bitrate-mbps` and `--bridge-idr-period` pass the bridge its own
+bitrate maximum and keyframe period for each LiveKit track; without them the bridge's defaults stand. [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md) says which component owns which
 setting and lists every key.
 
 **All the station's cameras.** A profile may hold from one to three mono streams, one for each station camera:

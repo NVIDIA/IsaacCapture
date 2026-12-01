@@ -563,6 +563,42 @@ def bridge_timing_arguments(
     return [*flags, "--source-full-range"] if settings.full_range else flags
 
 
+def bridge_bitrate(text: str) -> str:
+    """A bitrate ceiling for the bridge as the operator wrote it, once it is a number above zero.
+
+    Checked here because the bridge reads its numbers without checking them: a word would become zero there.
+    """
+    try:
+        value = float(text)
+    except ValueError:
+        value = 0.0
+    # Not-a-number compares false with everything, and infinity is no ceiling.
+    if not 0.0 < value < float("inf"):
+        raise argparse.ArgumentTypeError(f"needs a bitrate above zero, in Mbit/s, got {text!r}")
+    return text
+
+
+def bridge_idr_period(text: str) -> str:
+    """A keyframe period for the bridge as the operator wrote it, once it is a whole number of frames."""
+    if not text.isascii() or not text.isdigit() or int(text) < 1:
+        raise argparse.ArgumentTypeError(f"needs a whole number of frames, at least 1, got {text!r}")
+    return text
+
+
+def bridge_encoder_arguments(bitrate_mbps: str | None, idr_period: str | None) -> list[str]:
+    """The bridge's own flags for what its encoder may use and how often it sends a keyframe, for each track.
+
+    Given only for what the operator set: left out, the bridge's defaults stand and its command line is the one
+    it has without these settings.
+    """
+    flags = []
+    if bitrate_mbps is not None:
+        flags += ["--bitrate-mbps", bitrate_mbps]
+    if idr_period is not None:
+        flags += ["--idr-period", idr_period]
+    return flags
+
+
 @dataclass(frozen=True)
 class BridgedStream:
     """One receiver stream the bridge publishes, and the station camera it is."""
@@ -1623,6 +1659,21 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--sender-port", type=int, help="override the profile's TCP video port")
     parser.add_argument(
+        "--bridge-bitrate-mbps",
+        type=bridge_bitrate,
+        metavar="MBPS",
+        help="the most the bridge's encoder may use for each LiveKit track, passed to the bridge as "
+        "--bitrate-mbps (default: not passed, so the bridge's own maximum stands); the encoder follows LiveKit's "
+        "target below it. Not the sender's HEVC bitrate, which --bitrate-mbps sets",
+    )
+    parser.add_argument(
+        "--bridge-idr-period",
+        type=bridge_idr_period,
+        metavar="FRAMES",
+        help="frames between keyframes of each LiveKit track, passed to the bridge as --idr-period (default: not "
+        "passed, so the bridge's own period stands, which is a second at 30 fps and half a second at 60)",
+    )
+    parser.add_argument(
         "--timesync-tool",
         type=Path,
         default=Path(os.environ.get("EGOCAP_TIMESYNC_TOOL", TIMESYNC_TOOL)),
@@ -1940,6 +1991,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     ),
                     "--fps",
                     str(sender.fps),
+                    *bridge_encoder_arguments(args.bridge_bitrate_mbps, args.bridge_idr_period),
                     *bridge_timing_arguments(
                         sender,
                         args.mock,

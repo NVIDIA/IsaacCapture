@@ -2433,3 +2433,64 @@ def test_every_taken_port_is_named_with_whose_it_is_and_one_nobody_can_name_says
     assert [(port.number, port.kind) for port in without] == [(9000, "tcp"), (8082, "tcp"), (5000, "tcp")]
     taken.clear()
     ss.refuse_taken_ports(needed)
+
+
+# --- the bridge's own bitrate ceiling and keyframe period, passed through ---------------------------------------
+
+
+def _bridge_words(recorded) -> list[str]:
+    return next(child.command for child in recorded.children if child.name == "bridge")
+
+
+def test_without_its_flags_the_bridge_is_started_with_no_bitrate_ceiling_or_keyframe_period_of_the_launchers(
+    recorded_main,
+):
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 0
+    bridge = _bridge_words(recorded_main)
+    # The bridge's own defaults stand: its command line is the one it had before the flags existed.
+    assert "--bitrate-mbps" not in bridge and "--idr-period" not in bridge
+    assert bridge[bridge.index("--fps") + 2] == "--timestamp-basis"
+    assert ss.bridge_encoder_arguments(None, None) == []
+
+
+def test_the_bridges_bitrate_ceiling_and_keyframe_period_are_passed_under_the_bridges_own_flag_names(
+    recorded_main,
+):
+    argv = [*ORIN_ARGV, *CAMERA_ARGS, "--bridge-bitrate-mbps", "6", "--bridge-idr-period", "90"]
+    assert ss.main(argv) == 0
+    bridge = _bridge_words(recorded_main)
+    at = bridge.index("--fps")
+    # After the rate they belong with, each under the name the bridge reads it by.
+    assert bridge[at : at + 6] == ["--fps", "30", "--bitrate-mbps", "6", "--idr-period", "90"]
+    assert bridge[at + 6] == "--timestamp-basis"
+    # The sender's own bitrate is another setting, on the other leg, and is left as the profile has it.
+    sender = yaml.safe_load((recorded_main.workdir / "sender.yaml").read_text())
+    assert sender["streams"][0]["output"]["bitrate_mbps"] == 4
+
+
+def test_either_bridge_setting_can_be_given_alone_and_a_fraction_of_a_megabit_is_passed_as_written(recorded_main):
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, "--bridge-idr-period", "60"]) == 0
+    bridge = _bridge_words(recorded_main)
+    assert "--bitrate-mbps" not in bridge
+    assert bridge[bridge.index("--idr-period") + 1] == "60"
+    assert ss.bridge_encoder_arguments("2.5", None) == ["--bitrate-mbps", "2.5"]
+
+
+@pytest.mark.parametrize(
+    ("flag", "value", "said"),
+    [
+        ("--bridge-bitrate-mbps", "0", "a bitrate above zero"),
+        ("--bridge-bitrate-mbps", "-4", "a bitrate above zero"),
+        ("--bridge-bitrate-mbps", "fast", "a bitrate above zero"),
+        ("--bridge-bitrate-mbps", "nan", "a bitrate above zero"),
+        ("--bridge-idr-period", "0", "a whole number of frames, at least 1"),
+        ("--bridge-idr-period", "2.5", "a whole number of frames, at least 1"),
+        ("--bridge-idr-period", "often", "a whole number of frames, at least 1"),
+    ],
+)
+def test_a_bridge_setting_the_bridge_would_misread_is_refused_on_the_command_line(capsys, flag, value, said):
+    # The bridge reads its numbers without checking them: a word would become zero there.
+    with pytest.raises(SystemExit) as refused:
+        ss.parse_args([flag, value])
+    assert refused.value.code == 2
+    assert said in capsys.readouterr().err
