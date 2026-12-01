@@ -737,8 +737,9 @@ void PoseProvider::run()
 void PoseProvider::drain()
 {
     // Each frame taken while Running is offered or dropped in the update that takes it, so no group is pending at the
-    // cutoff. A camera input that ends after the deadline fails without finish_input().
-    const bool late = Clock::now() >= drain_deadline_;
+    // cutoff. A camera input that ends at or after the deadline fails without finish_input(), so the clock is read
+    // again once its events are taken.
+    bool late = Clock::now() >= drain_deadline_;
     if (!input_finished_)
     {
         if (!detached_)
@@ -747,6 +748,7 @@ void PoseProvider::drain()
             detached_ = true;
         }
         take_camera_events(); // A finish is requested, so no camera event fails the run here.
+        late = Clock::now() >= drain_deadline_;
         if (camera_ended_ && !late)
         {
             const std::optional<uint64_t> next = input_->next_sequence();
