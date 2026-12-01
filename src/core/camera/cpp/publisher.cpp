@@ -138,7 +138,10 @@ void Publisher::set_slot_free_callback(GroupId group, SlotFreeCallback callback)
     target.on_free = callback ? std::make_shared<const SlotFreeCallback>(std::move(callback)) : nullptr;
 }
 
-std::uint64_t Publisher::publish(GroupId group, std::span<const ImageInfo> images, const FrameTimeline& timeline)
+std::uint64_t Publisher::publish(GroupId group,
+                                 std::span<const ImageInfo> images,
+                                 const FrameTimeline& timeline,
+                                 std::uint64_t imu_count)
 {
     std::vector<FreedSlot> freed;
     std::uint64_t sequence = 0;
@@ -164,6 +167,7 @@ std::uint64_t Publisher::publish(GroupId group, std::span<const ImageInfo> image
         set.generation = target.generation;
         set.timeline = timeline;
         set.timeline.published_ns = m_clock();
+        set.imu_count = imu_count;
         for (std::size_t i = 0; i < images.size(); ++i)
         {
             set.images[i] = images[i];
@@ -511,6 +515,7 @@ void Publisher::deliver(Group& group, SubscriptionId id, Subscription& subscript
         event.images = target->images;
         event.timeline = target->timeline;
         event.timeline.sent_ns = m_clock();
+        event.imu_count = target->imu_count;
 
         hold(group, *target);
         if (!subscription.sink->send_event(id, event))

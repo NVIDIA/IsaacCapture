@@ -124,6 +124,14 @@ _ENCODERS = ("opencv_mp4v", "ffmpeg_h264", "ffmpeg_h264_nvenc")
 _DEFAULT_NUMERIC_FRAME_TYPE = "NumericFrame"
 
 
+_INT64_MAX = 2**63 - 1
+
+
+def _storable_sequence(sequence: int | None) -> int | None:
+    """The sequence as stored: a value outside the non-negative int64 range is recorded as unknown."""
+    return sequence if sequence is not None and 0 <= sequence <= _INT64_MAX else None
+
+
 def _sha256(path: Path) -> str:
     """SHA-256 of a file's bytes."""
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -256,6 +264,9 @@ class _Take:
         # Timing evidence for this take (clock mappings and their quality), written to the kept episode's
         # attributes. Held in memory only: a take recovered after a crash has none, and says nothing of timing.
         self.timing: dict[str, Any] | None = None
+        # The capture session behind this take (clock, effective configuration, streams, device status), likewise
+        # held in memory only and written to the kept episode's attributes.
+        self.capture_session: dict[str, Any] | None = None
         self.released = store is None
         # How often the session's beat had stalled when this take began, and whether a stall was noted on it.
         self.beat_stalls = 0
@@ -407,6 +418,15 @@ class RecordingService:
         """
         json.dumps(timing)  # a value that cannot be written must fail here, not while the take is finalizing
         self._active(episode_id, "set timing").timing = timing
+
+    def set_episode_capture_session(self, episode_id: str, facts: dict[str, Any]) -> None:
+        """Attach the capture session's facts (JSON-serializable) to the active episode's attributes.
+
+        Same contract as :meth:`set_episode_timing`: call before ``stop_episode``; it replaces any earlier value
+        and raises ``StateError`` if the episode is not the active one.
+        """
+        json.dumps(facts)  # a value that cannot be written must fail here, not while the take is finalizing
+        self._active(episode_id, "set capture session").capture_session = facts
 
     async def discard_episode(self, episode_id: str) -> EpisodeResult:
         """Close admission, settle all work, and delete only this episode's unfinished output."""
@@ -600,6 +620,11 @@ class RecordingService:
                 raise ValidationError(
                     f"{sample.source}: continuity must be a (scope, identity) pair of str and str|int"
                 )
+        sequence = sample.source_sequence
+        # The type is checked here; a value outside the storable range is metadata gone wrong, not a reason to
+        # fail the take, so ``_copy`` records it as unknown.
+        if sequence is not None and (not isinstance(sequence, int) or isinstance(sequence, bool)):
+            raise ValidationError(f"{sample.source}: source_sequence must be an integer or None")
         if isinstance(sample, NumericSample):
             if kind != "numeric":
                 raise ValidationError(f"{sample.source} is a video source")
@@ -646,6 +671,7 @@ class RecordingService:
                 float(sample.receive_time),
                 {k: np.array(v, copy=True) for k, v in sample.fields.items()},
                 sample.continuity,
+                _storable_sequence(sample.source_sequence),
             )
         intrinsics = (
             None if sample.intrinsics is None else np.array(sample.intrinsics, dtype=np.float64, copy=True)
@@ -658,6 +684,7 @@ class RecordingService:
             float(sample.receive_time),
             intrinsics,
             sample.continuity,
+            _storable_sequence(sample.source_sequence),
         )
 
     # -- task and call ownership --------------------------------------------------
@@ -1207,13 +1234,20 @@ class RecordingService:
         """Append one sample to the store (runs on the storage thread) and record its progress."""
         assert take.store is not None
         if isinstance(sample, NumericSample):
-            take.store.append_numeric(sample.source, sample.capture_time, sample.receive_time, sample.fields)
+            take.store.append_numeric(
+                sample.source, sample.capture_time, sample.receive_time, sample.fields, sample.source_sequence
+            )
         else:
             frame = sample.image
             if sample.pixel_format is PixelFormat.RGB8:
                 frame = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
             take.store.append_video(
-                sample.source, frame, sample.capture_time, sample.receive_time, sample.intrinsics
+                sample.source,
+                frame,
+                sample.capture_time,
+                sample.receive_time,
+                sample.intrinsics,
+                sample.source_sequence,
             )
         take.written[sample.source] += 1
         span = take.span.setdefault(sample.source, [sample.capture_time, sample.capture_time])
@@ -1328,7 +1362,7 @@ class RecordingService:
                             take,
                             write_episode_attributes,
                             session_path / m.pending_path,
-                            self._attributes(m, take.timing),
+                            self._attributes(m, take.timing, take.capture_session),
                         )
                     final = await self._call(take, finalize_episode_dir, session_path, m)
                     # Before the checkpoint, so that a recovery after an interruption repeats them.
@@ -1345,7 +1379,7 @@ class RecordingService:
                             take,
                             write_episode_attributes,
                             session_path / m.pending_path,
-                            self._attributes(m, take.timing),
+                            self._attributes(m, take.timing, take.capture_session),
                         )
                     final = await self._call(take, finalize_episode_dir, session_path, m)
                     # The folder's totals are what lists this take as not valid. They are rewritten before the
@@ -1422,7 +1456,12 @@ class RecordingService:
         for name, value in changes.items():
             setattr(take.manifest, name, value)
 
-    def _attributes(self, m: EpisodeManifest, timing: dict[str, Any] | None = None) -> dict[str, Any]:
+    def _attributes(
+        self,
+        m: EpisodeManifest,
+        timing: dict[str, Any] | None = None,
+        capture_session: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         """Dataset-level metadata written to a kept episode, using the names existing readers consume.
 
         Only checks that actually ran are reported: the mandatory integrity check is recorded, and capture
@@ -1461,6 +1500,8 @@ class RecordingService:
         }
         if timing:
             attributes["timing"] = timing
+        if capture_session:
+            attributes["capture_session"] = capture_session
         if m.assignment is not None:
             attributes.update(
                 {"studio": m.studio, "route_group": m.assignment["group"], "output_index": m.assignment["slot"]}

@@ -64,6 +64,7 @@ from .livekit_recording import (
 )
 from .operator_settings import OperatorSettingsStore, operator_settings_path
 from .operator_settings import router as operator_settings_router
+from .preview_protocol import capture_session_facts
 from .preview_routes import router as preview_router
 from .recording_adapter import (
     MANUS_GLOVE_SPEC,
@@ -779,6 +780,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         initial_context=initial_context,
         livekit_source=livekit_source,
         tracking_latency=resolved_station.latency if resolved_station is not None else None,
+        capture_facts=lambda: capture_session_facts(monitor.native),
     )
     monitor.set_recording(coordinator)
     # The station registry sits beside the operator settings. Its selected station names what is recorded and
