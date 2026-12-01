@@ -848,9 +848,13 @@ by default; <code class="docutils literal notranslate"><span class="pre">stereo:
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">synthetic</span></code></p></td>
 <td><p>Debugging tool — GPU-generated test pattern, no camera or file required. <code class="docutils literal notranslate"><span class="pre">stereo:</span> <span class="pre">true</span></code> adds
-a <code class="docutils literal notranslate"><span class="pre">disparity_px</span></code> offset between the eyes; with it, <code class="docutils literal notranslate"><span class="pre">scene:</span> <span class="pre">room</span></code> draws a furnished room
-seen by a slowly turning pair of eyes instead, with real depth (local only, like the stereo
-pattern: <code class="docutils literal notranslate"><span class="pre">camera_streamer</span></code> does not send it).</p></td>
+a <code class="docutils literal notranslate"><span class="pre">disparity_px</span></code> offset between the eyes; with it, <code class="docutils literal notranslate"><span class="pre">scene:</span> <span class="pre">room</span></code> shows a furnished room
+to a slowly turning pair of eyes instead, with real depth. The room is an MJCF scene file
+that ships with the example, drawn by the MuJoCo renderer in <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code>. <code class="docutils literal notranslate"><span class="pre">scene</span></code>
+also takes the path of a scene file of your own: the camera rests at its site named
+<code class="docutils literal notranslate"><span class="pre">camera</span></code>, looking along the site’s -z axis with +y up. Needs Linux and the NVIDIA
+driver’s EGL (<code class="docutils literal notranslate"><span class="pre">libEGL.so.1</span></code>). Local only, like the stereo pattern: <code class="docutils literal notranslate"><span class="pre">camera_streamer</span></code>
+does not send it.</p></td>
 </tr>
 </tbody>
 </table>
@@ -894,7 +898,8 @@ Thor. Its tested settings use independent Argus sessions for sensors <code class
 stereo submits, and <code class="docutils literal notranslate"><span class="pre">swap_uv:</span> <span class="pre">true</span></code> for the observed SHW5G color layout. Some SENSING driver
 stacks also require running <code class="docutils literal notranslate"><span class="pre">nvargus-daemon</span></code> with <code class="docutils literal notranslate"><span class="pre">enableCamInfiniteTimeout=1</span></code>.</p>
 <p>Other ready-to-edit configs include <code class="docutils literal notranslate"><span class="pre">realsense.yaml</span></code>, <code class="docutils literal notranslate"><span class="pre">synthetic.yaml</span></code>,
-<code class="docutils literal notranslate"><span class="pre">synthetic_stereo.yaml</span></code>, <code class="docutils literal notranslate"><span class="pre">synthetic_xr_3up.yaml</span></code>, and <code class="docutils literal notranslate"><span class="pre">multi_camera.yaml</span></code> in
+<code class="docutils literal notranslate"><span class="pre">synthetic_stereo.yaml</span></code>, <code class="docutils literal notranslate"><span class="pre">synthetic_room.yaml</span></code>, <code class="docutils literal notranslate"><span class="pre">synthetic_xr_3up.yaml</span></code>, and
+<code class="docutils literal notranslate"><span class="pre">multi_camera.yaml</span></code> in
 <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/examples/camera_viz/configs" rel="noopener noreferrer" target="_blank">configs/</a>.</p>
 </section>
 </section>
@@ -1251,9 +1256,10 @@ its own plane (and, in split mode, its own RTP port). Abbreviated:</p>
 <span class="w">    </span><span class="nt">sensor_mode</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0</span><span class="w">            </span><span class="c1"># argus only</span>
 <span class="w">    </span><span class="nt">repeat_capture</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span><span class="w">      </span><span class="c1"># argus only — use repeat requests when supported</span>
 <span class="w">    </span><span class="nt">pair_emit_mode</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">both</span><span class="w">      </span><span class="c1"># argus independent stereo only: either | both</span>
-<span class="w">    </span><span class="nt">scene</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">room</span><span class="w">               </span><span class="c1"># synthetic stereo only, optional — draw a furnished room seen by</span>
-<span class="w">                              </span><span class="c1"># a slowly turning pair of eyes, in place of the test pattern</span>
-<span class="w">                              </span><span class="c1"># (local only: not sent over RTP)</span>
+<span class="w">    </span><span class="nt">scene</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">room</span><span class="w">               </span><span class="c1"># synthetic stereo only, optional — in place of the test pattern,</span>
+<span class="w">                              </span><span class="c1"># draw a scene for a slowly turning pair of eyes: room, or the</span>
+<span class="w">                              </span><span class="c1"># path of an MJCF file, relative to this YAML (Linux with EGL;</span>
+<span class="w">                              </span><span class="c1"># local only: not sent over RTP)</span>
 <span class="w">    </span><span class="nt">exposure</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">auto</span><span class="w">            </span><span class="c1"># zed only, optional — auto | 0..100; also gain, white_balance</span>
 <span class="w">                              </span><span class="c1"># (auto | 2800..6500), brightness, contrast, saturation,</span>
 <span class="w">                              </span><span class="c1"># sharpness (0..8), gamma (1..9). Absent keys leave the camera</span>
@@ -1644,7 +1650,7 @@ the <a class="reference internal" href="retargeting/index.html"><span class="doc
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on November 23, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 01, 2026.
       <br/>
     
   </p>
