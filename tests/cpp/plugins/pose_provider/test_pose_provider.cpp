@@ -563,6 +563,10 @@ TEST_CASE("The setup is resolved from the camera's description", "[unit][pose_pr
         Intrinsics{ 101.0, 102.0, 3.25, 1.75, DistortionModel::RadTan5, { -0.2, 0.05, 1e-3, -1e-3, 0.01 } };
     description.right.rate_hz = 60.0;
     description.right.timed_event = TimedEvent::FrameEnd;
+    // The profile applies to any backend, and takes the place of a shutter or timed event the source does not state.
+    description.backend = "other";
+    description.left.shutter = Shutter::Unknown;
+    description.left.timed_event = TimedEvent::Unknown;
     PoseProvider provider(ProviderConfig{}, fake_engine(script), ready_input(camera, description));
     provider.update();
     REQUIRE(provider.status().state == ProviderState::Ready);
@@ -616,14 +620,13 @@ TEST_CASE("A description the camera profile cannot use fails the setup, naming t
           "[unit][pose_provider]")
 {
     const SetupRejection rows[] = {
-        { [](SourceDescription& d, Script&) { d.backend = "other"; },
-          "other device 'fake-device': no camera profile for this backend" },
         { [](SourceDescription& d, Script&)
           {
               d.backend.clear();
               d.device_id.clear();
+              d.right.shutter = Shutter::Rolling;
           },
-          "streams 'fake/left' and 'fake/right': no camera profile for this backend" },
+          "streams 'fake/left' and 'fake/right': right eye 'fake/right' has a rolling shutter" },
         { [](SourceDescription& d, Script& s)
           {
               d.left.format = PixelFormat::RGBA8;
@@ -632,12 +635,6 @@ TEST_CASE("A description the camera profile cannot use fails the setup, naming t
           "oak device 'fake-device': the engine does not take Stereo host Gray8 images without distortion" },
         { [](SourceDescription& d, Script&) { d.left.format = PixelFormat::RGBA8; },
           "oak device 'fake-device': left eye 'fake/left' is not Gray8" },
-        { [](SourceDescription& d, Script&) { d.right.shutter = Shutter::Rolling; },
-          "oak device 'fake-device': right eye 'fake/right' has no global shutter" },
-        { [](SourceDescription& d, Script&) { d.left.shutter = Shutter::Unknown; },
-          "oak device 'fake-device': left eye 'fake/left' has no global shutter" },
-        { [](SourceDescription& d, Script&) { d.left.timed_event = TimedEvent::Unknown; },
-          "oak device 'fake-device': left eye 'fake/left' does not state which event its sample times mark" },
         { [](SourceDescription& d, Script&) { d.left.rate_hz.reset(); },
           "oak device 'fake-device': left eye 'fake/left' has no positive nominal rate" },
         { [](SourceDescription& d, Script&) { d.right.rate_hz = 0.0; },

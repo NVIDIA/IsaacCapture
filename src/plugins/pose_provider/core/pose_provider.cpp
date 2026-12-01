@@ -31,8 +31,7 @@ constexpr std::chrono::milliseconds kEnginePollPeriod{ 5 };
 // Far above the frame and loss that one frame period brings, yet few enough that each update reaches its checks.
 constexpr int kMaxCameraEventsPerUpdate = 16;
 
-// The one built-in camera profile, for any device of this backend; resolve_pose_setup() applies its rules.
-constexpr const char* kProfileBackend = "oak";
+// The one built-in camera profile, for any source the camera input describes; resolve_pose_setup() applies its rules.
 constexpr const char* kBodyFrame = "left_optical";
 
 // Accepts float-rounded rotations, which are renormalized; anything further off is not a rotation.
@@ -150,13 +149,11 @@ CheckedStream check_stream(const char* role, const StreamDescription& stream)
     {
         throw reject("is not Gray8");
     }
-    if (stream.shutter != Shutter::Global)
+    // An Unknown shutter takes the profile's global shutter, and an Unknown timed event the profile's end of exposure,
+    // which the OAK's capture time marks.
+    if (stream.shutter == Shutter::Rolling)
     {
-        throw reject("has no global shutter");
-    }
-    if (stream.timed_event == TimedEvent::Unknown)
-    {
-        throw reject("does not state which event its sample times mark");
+        throw reject("has a rolling shutter");
     }
     if (!stream.rate_hz || !std::isfinite(*stream.rate_hz) || *stream.rate_hz <= 0.0)
     {
@@ -303,10 +300,6 @@ ResolvedPoseSetup PoseProvider::resolve_pose_setup(const SourceDescription& sour
                                                    const EngineCapabilities& capabilities,
                                                    const EngineIdentity& identity)
 {
-    if (source.backend != kProfileBackend)
-    {
-        throw std::invalid_argument("no camera profile for this backend");
-    }
     // Generic validation, before the engine's own and before the undistortion search.
     if (!capabilities.input_modes.contains(InputMode::Stereo) || !capabilities.memory_kinds.contains(MemoryKind::Host) ||
         !capabilities.pixel_formats.contains(PixelFormat::Gray8) ||
