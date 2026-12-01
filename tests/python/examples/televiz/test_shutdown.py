@@ -805,6 +805,20 @@ def test_a_pipeline_that_cannot_be_built_destroys_the_session_under_a_deadline(
     ]
 
 
+def test_the_terminal_is_put_back_when_shutdown_begins(app, monkeypatch):
+    """The watchdog ends a shutdown that hangs without an exit handler."""
+    monkeypatch.setattr(
+        televiz,
+        "_install_recenter_inputs",
+        lambda: lambda: app.log.append("terminal restored"),
+    )
+    stages = [Worker("camera"), Worker("view")]
+    assert app.run(stages, "--max-runtime", "0.1") == 0
+    restored = app.log.index("terminal restored")
+    assert app.log.index("armed") < restored
+    assert restored < min(app.log.index(("asked", stage.name)) for stage in stages)
+
+
 def test_off_the_main_thread_the_app_touches_no_signal_handler(app, send_later):
     result = []
     runner = threading.Thread(
