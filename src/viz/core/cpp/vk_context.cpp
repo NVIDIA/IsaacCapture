@@ -19,9 +19,9 @@ namespace
 {
 
 constexpr const char* kValidationLayerName = "VK_LAYER_KHRONOS_validation";
-constexpr const char* kAppName = "Televiz";
+constexpr const char* kAppName = "IsaacCaptureViz";
 constexpr uint32_t kAppVersion = VK_MAKE_VERSION(1, 0, 0);
-constexpr const char* kEngineName = "Televiz";
+constexpr const char* kEngineName = "IsaacCaptureViz";
 constexpr uint32_t kEngineVersion = VK_MAKE_VERSION(1, 0, 0);
 constexpr uint32_t kApiVersion = VK_API_VERSION_1_2;
 
@@ -659,9 +659,9 @@ void VkContext::create_instance_xr(const Config& config)
 
     VkApplicationInfo app{};
     app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-    app.pApplicationName = "Televiz";
+    app.pApplicationName = kAppName;
     app.applicationVersion = VK_MAKE_VERSION(1, 0, 0);
-    app.pEngineName = "Televiz";
+    app.pEngineName = kEngineName;
     app.engineVersion = VK_MAKE_VERSION(1, 0, 0);
     app.apiVersion = kApiVersion;
 

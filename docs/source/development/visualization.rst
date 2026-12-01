@@ -163,7 +163,7 @@ Session configuration
      - Render size for window and offscreen modes. Ignored in XR (the runtime dictates per-eye
        resolution; query it with ``get_recommended_resolution()``).
    * - ``app_name``
-     - ``"televiz"``
+     - ``"isaaccapture.viz"``
      - OpenXR application name.
    * - ``required_extensions``
      - ``[]``
