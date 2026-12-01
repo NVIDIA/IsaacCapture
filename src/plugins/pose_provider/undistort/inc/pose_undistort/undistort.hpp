@@ -42,9 +42,10 @@ UndistortMap make_undistort_map(const CameraCalibration& source,
 
 /**
  * @brief The applied calibration for the delivered lens @p source: distortion None, the source principal point and
- * T_body_camera, and the source focal lengths times the smallest factor, to a relative 1e-6, whose map is valid:
- * within [0, width - 1] x [0, height - 1] and not folded, so every triangle of adjacent output pixels keeps its
- * orientation.
+ * T_body_camera, and the source focal lengths times a factor whose map is valid: the smallest that a search from
+ * factor 1 finds, to a relative 1e-6, by halving or doubling and then bisecting. A map is valid when it lies within
+ * [0, width - 1] x [0, height - 1] and does not fold: in each 2x2 cell of output pixels, the two triangles on either
+ * side of its diagonal from the upper-right to the lower-left pixel keep their orientation.
  *
  * @throws std::invalid_argument as make_undistort_map() does, or if that factor is not in (1/16, 16].
  */

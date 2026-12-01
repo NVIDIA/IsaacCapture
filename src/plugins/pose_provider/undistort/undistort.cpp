@@ -242,7 +242,7 @@ CameraCalibration widest_undistorted_calibration(const CameraCalibration& source
     UndistortMap map = sized_map(width, height);
     const auto fits = [&](double factor) { return valid_at(source, factor, output, map); };
 
-    // Bracket the smallest valid factor between low, invalid, and high, valid, by halving or doubling from 1.
+    // Bracket the header's factor between low, invalid, and high, valid, by halving or doubling from 1.
     double low = 1.0;
     double high = 1.0;
     if (fits(1.0))

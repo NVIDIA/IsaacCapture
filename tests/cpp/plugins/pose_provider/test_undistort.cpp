@@ -185,7 +185,7 @@ TEST_CASE("The undistortion map matches reference values", "[unit][pose_provider
     }
 }
 
-TEST_CASE("The widest undistorted calibration has the smallest focal length factor with a valid map",
+TEST_CASE("The widest undistorted calibration has the smallest focal length factor that its search finds valid",
           "[unit][pose_provider]")
 {
     SECTION("A barrel lens stops where its map would fold")
