@@ -56,7 +56,8 @@ as soon as the engine is ready; an application cannot start it separately.
 
 `--help` prints the defaults. SIGINT or SIGTERM finishes the run: a running engine drains,
 and a run that has not started ends at once. The exit status is 0 when the run finished, 1
-when it failed (the log gives the reason) and 2 for a usage error.
+when it failed (the log gives the reason) and 2 for a usage error. Nothing restarts a run
+that fails: the plugin exits, and the application that launched it starts a new run.
 
 After its SIGINT, `PluginManager` waits `shutdown_timeout_seconds` from
 [`plugin.yaml`](plugin.yaml) and then sends SIGKILL. Keep that value above the longest
