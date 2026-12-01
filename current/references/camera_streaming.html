@@ -1249,6 +1249,10 @@ its own plane (and, in split mode, its own RTP port). Abbreviated:</p>
 <span class="w">    </span><span class="nt">sensor_mode</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0</span><span class="w">            </span><span class="c1"># argus only</span>
 <span class="w">    </span><span class="nt">repeat_capture</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span><span class="w">      </span><span class="c1"># argus only — use repeat requests when supported</span>
 <span class="w">    </span><span class="nt">pair_emit_mode</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">both</span><span class="w">      </span><span class="c1"># argus independent stereo only: either | both</span>
+<span class="w">    </span><span class="nt">exposure</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">auto</span><span class="w">            </span><span class="c1"># zed only, optional — auto | 0..100; also gain, white_balance</span>
+<span class="w">                              </span><span class="c1"># (auto | 2800..6500), brightness, contrast, saturation,</span>
+<span class="w">                              </span><span class="c1"># sharpness (0..8), gamma (1..9). Absent keys leave the camera</span>
+<span class="w">                              </span><span class="c1"># as the last application set it.</span>
 <span class="w">    </span><span class="nt">rtp</span><span class="p">:</span>
 <span class="w">      </span><span class="nt">port</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">5000</span><span class="w">              </span><span class="c1"># left eye when stereo</span>
 <span class="w">      </span><span class="nt">port_right</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">5001</span><span class="w">        </span><span class="c1"># required when stereo + source: rtp</span>
@@ -1407,6 +1411,14 @@ source produces GPU frames where possible — e.g. the ZED source uses <code cla
 BGRA8 stays in VRAM and a CUDA kernel channel-swaps into contiguous RGBA with no host round-trip.
 The optional Argus source consumes Jetson EGLStreams with CUDA and publishes RGBA buffers without a
 CPU readback.</p></li>
+<li><p><strong>Stereo cameras for code that computes on the pair</strong> — depth or visual tracking, say — come from
+<code class="docutils literal notranslate"><span class="pre">build_stereo_camera(entry)</span></code> in
+<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/camera_viz/python/isaaccapture_examples/camera_viz/sources/__init__.py" rel="noopener noreferrer" target="_blank">sources/__init__.py</a>,
+which opens one <code class="docutils literal notranslate"><span class="pre">cameras:</span></code> entry. Every frame holds both eyes of one capture, in capture order
+and never twice, and stays intact until the reader asks for the next. <code class="docutils literal notranslate"><span class="pre">calibration()</span></code> and
+<code class="docutils literal notranslate"><span class="pre">imu()</span></code> give the stereo calibration and the IMU samples of a camera that has them, and
+<code class="docutils literal notranslate"><span class="pre">check_stereo_camera(entry)</span></code> says why an entry is not a stereo camera. The viewer keeps using
+<code class="docutils literal notranslate"><span class="pre">build_local_camera</span></code>, which pairs the newest image of each eye.</p></li>
 <li><p><strong>The viewer</strong> (<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/camera_viz/python/isaaccapture_examples/camera_viz/camera_viz.py" rel="noopener noreferrer" target="_blank">camera_viz.py</a>) creates a
 <code class="docutils literal notranslate"><span class="pre">VizSession</span></code> and adds one <code class="docutils literal notranslate"><span class="pre">QuadLayer</span></code> per enabled camera, then submits each frame to its layer
 and calls <code class="docutils literal notranslate"><span class="pre">render()</span></code> once per frame. Stereo cameras submit both eyes.</p></li>
@@ -1627,7 +1639,7 @@ the <a class="reference internal" href="retargeting/index.html"><span class="doc
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on November 30, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 01, 2026.
       <br/>
     
   </p>
