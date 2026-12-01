@@ -8,11 +8,13 @@
 #include <netinet/tcp.h>
 #include <sys/socket.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
 #include <memory>
 #include <netdb.h>
+#include <optional>
 #include <poll.h>
 #include <stdexcept>
 #include <unistd.h>
@@ -68,20 +70,42 @@ void configure_stream(int fd)
     setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &kSocketBufferBytes, sizeof(kSocketBufferBytes));
 }
 
-int poll_fd(int fd, short events, std::chrono::milliseconds timeout)
+//! Polls until `deadline` (none: wait forever). An interrupted poll retries with the time left, so signals cannot
+//! extend the wait; once the deadline has passed the result is 0, as for a timeout.
+int poll_until(int fd, short events, std::optional<std::chrono::steady_clock::time_point> deadline)
 {
     pollfd pfd{};
     pfd.fd = fd;
     pfd.events = events;
     while (true)
     {
-        const int result = ::poll(&pfd, 1, timeout.count() < 0 ? -1 : static_cast<int>(timeout.count()));
+        int wait_ms = -1;
+        if (deadline)
+        {
+            const auto left = std::chrono::ceil<std::chrono::milliseconds>(*deadline - std::chrono::steady_clock::now());
+            wait_ms = static_cast<int>(std::max<std::chrono::milliseconds::rep>(left.count(), 0));
+        }
+        const int result = ::poll(&pfd, 1, wait_ms);
         if (result < 0 && errno == EINTR)
         {
+            if (deadline && std::chrono::steady_clock::now() >= *deadline)
+            {
+                return 0;
+            }
             continue;
         }
         return result;
     }
+}
+
+//! A negative timeout waits forever.
+int poll_fd(int fd, short events, std::chrono::milliseconds timeout)
+{
+    if (timeout.count() < 0)
+    {
+        return poll_until(fd, events, std::nullopt);
+    }
+    return poll_until(fd, events, std::chrono::steady_clock::now() + timeout);
 }
 
 using AddrInfoList = std::unique_ptr<addrinfo, decltype(&freeaddrinfo)>;
@@ -284,18 +308,21 @@ std::string TcpSocket::peer_name() const
 bool TcpSocket::send_all(const uint8_t* data, size_t size)
 {
     size_t sent = 0;
+    // SO_SNDTIMEO starts over with every send(), so an interrupted send waits out the rest of the stall in poll().
+    auto stall_deadline = std::chrono::steady_clock::now() + kSendTimeout;
     while (sent < size)
     {
         const ssize_t n = ::send(m_fd, data + sent, size - sent, MSG_NOSIGNAL);
         if (n < 0)
         {
-            if (errno == EINTR)
+            if (errno == EINTR && poll_until(m_fd, POLLOUT, stall_deadline) > 0)
             {
                 continue;
             }
             return false;
         }
         sent += static_cast<size_t>(n);
+        stall_deadline = std::chrono::steady_clock::now() + kSendTimeout;
     }
     return true;
 }

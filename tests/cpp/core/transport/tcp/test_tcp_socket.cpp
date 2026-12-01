@@ -2,13 +2,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <catch2/catch_test_macros.hpp>
+#include <sys/time.h>
 #include <tcp/tcp_socket.hpp>
 
 #include <array>
 #include <chrono>
+#include <condition_variable>
+#include <csignal>
 #include <cstdint>
+#include <mutex>
+#include <pthread.h>
 #include <stdexcept>
 #include <string>
+#include <thread>
 
 using core::Endpoint;
 using core::RecvResult;
@@ -19,6 +25,97 @@ namespace
 
 constexpr std::chrono::milliseconds kWait{ 2000 };
 constexpr std::chrono::milliseconds kShort{ 100 };
+
+volatile std::sig_atomic_t g_alarm_ticks = 0;
+
+extern "C" void count_alarm(int)
+{
+    g_alarm_ticks = g_alarm_ticks + 1;
+}
+
+//! Raises SIGALRM every `period` from an interval timer, with a handler installed without SA_RESTART, so a blocking
+//! call on this thread fails with EINTR at each tick; g_alarm_ticks counts them from zero. A watchdog stops the timer
+//! after `limit`, which turns a wait that restarts on every signal into a slow return instead of a hang. Never throws:
+//! check armed(). Restores the previous handler and timer.
+class PeriodicAlarm
+{
+public:
+    PeriodicAlarm(std::chrono::microseconds period, std::chrono::milliseconds limit)
+    {
+        g_alarm_ticks = 0;
+        struct sigaction action = {};
+        action.sa_handler = count_alarm;
+        sigemptyset(&action.sa_mask);
+        m_handler_set = sigaction(SIGALRM, &action, &m_previous_action) == 0;
+
+        itimerval tick{};
+        tick.it_interval.tv_sec = static_cast<time_t>(period.count() / 1'000'000);
+        tick.it_interval.tv_usec = static_cast<suseconds_t>(period.count() % 1'000'000);
+        tick.it_value = tick.it_interval;
+        m_timer_set = m_handler_set && setitimer(ITIMER_REAL, &tick, &m_previous_timer) == 0;
+
+        // The watchdog thread starts with SIGALRM blocked, so the signal lands on this thread.
+        sigset_t alarm;
+        sigemptyset(&alarm);
+        sigaddset(&alarm, SIGALRM);
+        sigset_t previous_mask;
+        if (!m_timer_set || pthread_sigmask(SIG_BLOCK, &alarm, &previous_mask) != 0)
+        {
+            return;
+        }
+        m_watchdog = std::thread(
+            [this, limit]
+            {
+                std::unique_lock<std::mutex> lock(m_mutex);
+                if (!m_cv.wait_for(lock, limit, [this] { return m_stop; }))
+                {
+                    const itimerval off{};
+                    setitimer(ITIMER_REAL, &off, nullptr);
+                }
+            });
+        m_mask_restored = pthread_sigmask(SIG_SETMASK, &previous_mask, nullptr) == 0;
+    }
+
+    ~PeriodicAlarm()
+    {
+        if (m_watchdog.joinable())
+        {
+            {
+                std::lock_guard<std::mutex> lock(m_mutex);
+                m_stop = true;
+            }
+            m_cv.notify_one();
+            m_watchdog.join();
+        }
+        if (m_timer_set)
+        {
+            // Disarm first: a pending tick is handled on return from setitimer, while the counting handler is in place.
+            const itimerval off{};
+            setitimer(ITIMER_REAL, &off, nullptr);
+            setitimer(ITIMER_REAL, &m_previous_timer, nullptr);
+        }
+        if (m_handler_set)
+        {
+            sigaction(SIGALRM, &m_previous_action, nullptr);
+        }
+    }
+
+    bool armed() const
+    {
+        return m_watchdog.joinable() && m_mask_restored;
+    }
+
+private:
+    struct sigaction m_previous_action = {};
+    itimerval m_previous_timer{};
+    bool m_handler_set = false;
+    bool m_timer_set = false;
+    bool m_mask_restored = false;
+    std::mutex m_mutex;
+    std::condition_variable m_cv;
+    bool m_stop = false;
+    std::thread m_watchdog;
+};
 
 } // namespace
 
@@ -63,4 +160,29 @@ TEST_CASE("TcpSocket::connect throws when nothing listens", "[transport_tcp][uni
         port = probe.local_port();
     }
     REQUIRE_THROWS_AS(TcpSocket::connect(Endpoint{ "127.0.0.1", port }, kWait), std::runtime_error);
+}
+
+TEST_CASE("TcpSocket::recv_all keeps its timeout when signals interrupt the wait", "[transport_tcp][unit]")
+{
+    TcpSocket listener = TcpSocket::listen(Endpoint{ "127.0.0.1", 0 }, 1);
+    TcpSocket client = TcpSocket::connect(Endpoint{ "127.0.0.1", listener.local_port() }, kWait);
+    TcpSocket server = listener.accept(kWait);
+    REQUIRE(server.valid());
+
+    std::array<uint8_t, 4> received{};
+    RecvResult result = RecvResult::Ok;
+    std::chrono::steady_clock::duration elapsed{};
+    {
+        const PeriodicAlarm alarm(std::chrono::milliseconds{ 10 }, std::chrono::milliseconds{ 2000 });
+        REQUIRE(alarm.armed());
+        const auto start = std::chrono::steady_clock::now();
+        result = server.recv_all(received.data(), received.size(), kShort);
+        elapsed = std::chrono::steady_clock::now() - start;
+    }
+
+    INFO("elapsed " << std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count() << " ms, "
+                    << g_alarm_ticks << " signals");
+    CHECK(g_alarm_ticks >= 5);
+    CHECK(result == RecvResult::Timeout);
+    CHECK(elapsed < std::chrono::milliseconds{ 300 });
 }
