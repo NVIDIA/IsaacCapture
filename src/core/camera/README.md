@@ -21,6 +21,8 @@ What is in it, included as `<camera/NAME.hpp>` from the target `camera::camera`:
 - `publisher.hpp`: `Publisher`, which decides which pool slot holds which frame set and who may
   still read it.
 - `host_pool.hpp`: `HostPool` and `HostPoolView`, one stream's slots in shared host memory.
+- `cuda_pool.hpp`: `CudaPool` and `CudaPoolView`, one stream's slots in the memory of a CUDA
+  device, shared the same way.
 - `message_socket.hpp`: `MessageListener` and `MessageSocket`, the connection between the
   processes.
 - `endpoint_path.hpp`: where a camera plugin listens.
@@ -160,6 +162,103 @@ Not covered: a process that is stopped while it waits inside `next` is handed, w
 continues, the frame set that arrived meanwhile. A reader that needs to know how old its
 frame is has the times of every step in `timeline()`.
 
+### A camera on a GPU
+
+A camera plugin may publish a camera's frames on a GPU instead of in host memory;
+`stream->on_gpu()` says which. The reader maps the plugin's buffers on that device,
+read-only, and nothing is copied: not to the host and not on the device.
+
+```cpp
+const ImageView left = frames->image(0);
+if (left.stream->on_gpu())
+{
+    // The plane starts at this address on the device, in the device's primary context.
+    process_on_gpu(left.cuda_plane(0), left.cuda_device_index, left.stream->planes[0].stride_bytes);
+}
+```
+
+- **Ask `on_gpu()`, not for the kind of memory.** `stream->memory` says how the memory
+  crosses between the processes, which is the platform's business: memory of a CUDA device
+  is the one kind there is. What `cuda_plane()` gives is a CUDA address whichever kind it
+  is. Each plane has an address of its own; do not work one out from another's.
+- **The address is good in the device's primary context**, the context CuPy, PyTorch and the
+  CUDA runtime (`cudaMalloc`, `cudaMemcpy`) use. `cuda_device_index` is the device's index in
+  this process.
+- **The reader is on the same device.** A process that does not see the device, for example
+  through `CUDA_VISIBLE_DEVICES`, cannot open the camera, and the error says so.
+- **Give the frame set back when the device has finished.** A read that is queued on a CUDA
+  stream may run later. Hold the frame set until it has (`cudaStreamSynchronize`, or a copy
+  back to the host); once it is given back the camera writes the buffer again, and a read
+  that runs late sees the newer pixels.
+- **The buffers cannot be written to.** The device refuses a write through the reader's
+  mapping. A kernel that tries fails, and CUDA is not usable in that process afterwards, so
+  an in-place operation needs a copy first.
+- **A hardware encoder copies first.** NVENC does not register memory of this kind as an
+  input, from the plugin's process or a reader's. Copy the image on the device into memory
+  of your own and encode that; the frame set can go back as soon as the copy has finished.
+- `plane()` and `data` are for host memory and throw for an image on a GPU;
+  `cuda_plane()` is the other way round. `copy_from_cuda` (`cuda_pool.hpp`) copies an image
+  to the host for code that has no use for it on the device.
+- The library needs the CUDA Toolkit's headers when it is built and the NVIDIA driver when
+  CUDA memory is used, and nothing else: a process that reads cameras in host memory runs
+  where no driver is installed. Built without the toolkit, it reports such a camera as one it
+  cannot map.
+
+### Camera parameters and inertial samples
+
+A camera says what it knows about itself, and a reader has it with the group's description.
+
+```cpp
+const StreamDescription& left = reader.group().streams[0];
+if (left.intrinsics)
+{
+    // A pinhole in pixels, for the image as it is published, and what the lens does to it.
+    use(left.intrinsics->fx, left.intrinsics->fy, left.intrinsics->cx, left.intrinsics->cy);
+    use(left.intrinsics->distortion_model, left.intrinsics->distortion);
+}
+
+while (auto frames = reader.next(std::chrono::seconds(1)))
+{
+    for (const ImuSample& sample : frames->imu())   // since the frame set before
+    {
+        integrate(sample.time_ns, sample.acceleration, sample.angular_velocity);
+    }
+}
+```
+
+- **Intrinsics** are `fx`, `fy`, `cx`, `cy` in pixels, counted as OpenCV counts them, from
+  the centre of the upper-left pixel, and a distortion model with its coefficients: `NONE` for an ideal pinhole, which is what a rectified image has; `OPENCV`
+  for OpenCV's model, with as many of `k1 k2 p1 p2 k3 k4 k5 k6 s1 s2 s3 s4 tx ty` as the lens
+  has, which for OpenCV is the first four, five, eight, twelve or all fourteen; `FISHEYE` for
+  OpenCV's fisheye model, `k1 k2 k3 k4`. The coefficients are in OpenCV's
+  order, so they go to `cv::undistort` and `cv::fisheye` as they are.
+- **A pose** says where a sensor is in the camera's reference frame, which the plugin's
+  README names: a position in metres and a unit quaternion `x y z w` that turns the sensor's
+  frame into the reference frame. Frames are optical ones: x to the right, y down, z forward.
+  `stream.pose` is the sensor of a stream, and the pose of the inertial sensor is with it.
+- **A shutter and a capture moment** say how a stream's sensor exposes an image (`shutter`:
+  `GLOBAL`, every row over the same time, or `ROLLING`, row after row) and which moment of
+  that exposure a frame set's `capture_ns` marks (`capture_moment`: the start, the middle or
+  the end of the exposure, or the end of the readout). Of a rolling shutter it is the first
+  row's exposure that is meant.
+- **What a camera does not say is empty**, not zero. A camera whose SDK has no calibration
+  has no `intrinsics`, and a reader asks before it uses them. A shutter and a capture moment
+  the camera does not say are `UNKNOWN`.
+- **Inertial samples** are what the camera's inertial sensor measured, if it has one
+  (`group().imu`): a time on the host's monotonic clock, the same clock as a frame set's
+  timeline, the sensor's own time, the acceleration in metres per second squared and the
+  angular velocity in radians per second, both in the sensor's frame.
+- **A frame set comes with the samples since the frame set before.** `frames->imu()` are the
+  samples that had come when the frame set was published, after those of the frame set this
+  reader was given before; compare their times with `timeline().capture_ns`. This holds in
+  either order: a reader that skips frame sets skips no sample. A reader's first frame set
+  has none.
+- **Samples are kept for a while, not for ever.** The plugin keeps about two seconds of them
+  (`group().imu->capacity`). A reader that was away for longer gets the newest, and
+  `imu_count()` says how many there were.
+- **Between frame sets** a reader reads on with `reader.imu(frames->imu_end())`: samples are
+  there as soon as the camera has them, and do not wait for a frame.
+
 ### Python
 
 The same reader as `isaaccapture.camera`:
@@ -210,10 +309,38 @@ with CameraReader.open("head") as reader:
 - `with frames.borrow() as frames:` is for code that must not keep anything: the frame set
   goes back to the plugin when the block ends, and an array of it that still exists then
   raises `BufferError` instead of holding the frame set without a word.
-- Arrays are NumPy arrays over host memory. A DLPack export is added with the first pool
-  kind that is not host memory, where it is the way to hand a frame to a tensor library.
+- Arrays are NumPy arrays over host memory. An image on a GPU
+  (`image.stream.on_gpu`) is handed out on the device instead: `cuda_array()` and
+  `cuda_plane(i)` return a `CudaArray`, which CuPy, PyTorch and Numba turn into an array of
+  theirs without a copy, through `__cuda_array_interface__`:
+
+  ```python
+  plane = frames.image(0).cuda_array()             # shape (height, width, 4), on plane.device
+  with cupy.cuda.Device(plane.device):
+      left = cupy.asarray(plane)
+  # or: left = torch.as_tensor(plane, device=f"cuda:{plane.device}")
+  ```
+
+  Both name the camera's device, which need not be device 0: CuPy makes its array on the
+  device that is current, and fails when the buffer is on another.
+  It keeps its frame set held like a NumPy array does, and so does every array made from it.
+  The rules of "A camera on a GPU" apply: the buffer cannot be written to, and the
+  array is kept until the device has finished what reads it.
 - `bgra8` and `rgba8` images are `(height, width, 4)`, `gray8` is `(height, width)`; `nv12`
   has two planes, `plane(0)` and `plane(1)`. `data` is the flat bytes of the whole slot.
+- A stream's `intrinsics` and `pose`, and the group's `imu`, are `None` when the camera does
+  not say, and its `shutter` and `capture_moment` are then the string `'unknown'`.
+  `intrinsics.matrix` is the 3 by 3 camera matrix and `intrinsics.distortion` the
+  coefficients, as OpenCV takes them. `frames.imu` is a NumPy array of records, one per
+  sample, with the fields `time_ns`, `device_time_ns`, `acceleration` and
+  `angular_velocity`; `reader.imu(frames.imu_end)` reads on between frame sets. Ask for
+  `frames.imu` before the frame set is given back.
+
+  ```python
+  lens = reader.group.streams[0].intrinsics
+  flat = cv2.undistort(pixels, lens.matrix, np.array(lens.distortion))
+  turned = frames.imu["angular_velocity"]          # shape (samples, 3), radians per second
+  ```
 - The synthetic camera plugin ships in the package under `plugins/camera_synthetic`. The
   plugin manager, given `BUNDLED_PLUGINS_DIR` (the package's `plugins` directory, from
   `isaaccapture.teleop_session_manager`) as its search path, starts it by its name,
@@ -362,6 +489,31 @@ interface and the protocol carry no encoded video and no encoder control. A cons
 streams or records is a reader: it reads the frames and encodes them itself, with the
 settings its own purpose needs, and what it does about a lost or late frame is its own.
 
+**What a camera knows of itself goes into its description.** A stream's `intrinsics` are for
+the image as the source publishes it: a source that asks its SDK for a scaled, cropped or
+rectified image gives the parameters of that image. A `pose` is relative to the camera's
+reference frame, which the plugin's README names, and one frame serves every camera of a
+device. A `shutter` and a `capture_moment` are what the SDK or the sensor's data sheet says.
+What the SDK does not give stays empty.
+
+**A camera with an inertial sensor** says so in its description (`GroupDescription::imu`, with
+the rate) and hands over the samples with `add_imu()`, as they come and the oldest first,
+from one thread, which need not be the capture thread. A sample is both instruments at one
+time, in SI units: a source whose SDK gives the acceleration and the angular velocity apart
+puts them together, at the time of the one it takes as the clock. Its `time_ns` is on the
+host's monotonic clock.
+
+**A camera whose frames are on a GPU** describes its streams with `MemoryKind::CUDA` and the
+device they are on (`cuda_device_uuid()` in `cuda_pool.hpp`). Its slots are then memory of
+that device: `acquire()` gives the slot's address in `WritableImage::cuda`, and
+`slot_cuda_memory()` gives it for an SDK that is handed its buffers up front. The source
+writes there in the device's primary context and publishes **when the device has finished
+writing**, not when the write was queued: readers are other processes, and nothing orders
+their reads behind this process's CUDA streams. A copy from host memory is not finished
+when it returns either; `copy_to_cuda` waits. A camera that can do both takes the option
+`memory`, with `host` or `gpu`: the option says where the frames are, and the plugin takes
+the kind of GPU memory the platform has.
+
 ### Writing a camera plugin
 
 [`src/plugins/camera_synthetic`](../../plugins/camera_synthetic) is the template. For a
@@ -473,13 +625,16 @@ Three different things are true of a slot at different times, and they are kept 
 - **Held**: a lease says a reader may read the slot. It is not reused or rewritten while any
   lease or the ring refers to it, across a camera restart as well.
 - **Done**: `release` says everything the reader started on the slot has finished. For host
-  memory that is the moment it stops reading.
+  memory that is the moment it stops reading. For CUDA memory it is when the device has
+  finished the reads the reader queued.
 
 When a reader goes away its leases are taken back at once. That is right for host memory: a
 reader that is gone reads nothing, and one that closed its connection while still reading
-gets changing pixels, never memory that is gone. It is not evidence that work a reader handed
-to a GPU or a hardware encoder has finished, so a pool kind where such work can outlive the
-connection has to bring its own rule for these slots before it is added.
+gets changing pixels, never memory that is gone. It holds for CUDA memory for the same
+reason: a reader's mapping is read-only and keeps the memory alive, so work that a reader
+left on the device when it released too early, or when it went away, reads newer pixels and
+harms nobody else. A pool kind where late work could write, or could outlive the memory, has
+to bring its own rule for these slots before it is added.
 
 #### Pool budget
 
@@ -527,6 +682,80 @@ Why an anonymous sealed file and not named shared memory (`shm_open`):
   the others see, and cannot make the owner fault by shrinking the file under it.
 - **Access follows the connection.** Only a process that was handed the descriptor can map the
   pool.
+
+#### CUDA pool
+
+`CudaPool` is one stream's slots in the memory of one CUDA device: a single allocation, with
+the slots one stride apart, that the driver exports as a file descriptor
+(`cuMemCreate`, `cuMemExportToShareableHandle`). A reader is sent the descriptor like a host
+pool's and maps the allocation on the same device with `CudaPoolView`, read-only.
+
+```cpp
+const CudaDeviceUuid device = cuda_device_uuid(0);
+CudaPool pool(device, stream.slot_count, stream.slot_bytes);
+CudaAddress pixels = pool.slot(index);                   // the owner's GPU code writes here
+
+CudaPoolView view(std::move(received_descriptor), device, stream.slot_count, stream.slot_bytes);
+CudaAddress image = view.slot(index);                    // a reader's GPU code reads the same memory
+```
+
+It keeps what a host pool gives:
+
+- **Nothing to clean up.** The memory has no name, and is freed when the pool and every
+  mapping of it are gone. A reader's view stays good when the plugin ends or is killed.
+- **A reader's mistake cannot damage it.** A view is mapped read-only, and the device refuses
+  a write through it.
+- **Access follows the connection.** Only a process that was handed the descriptor can map
+  the pool.
+
+What differs:
+
+- **Read-only is the view's doing, not the descriptor's.** The driver cannot seal an
+  allocation or export it read-only: a process that maps the descriptor with its own code can
+  map it writable. `CudaPoolView` never does, which is what stops a reader's mistake. A
+  process that means to write is not stopped; only processes of the plugin's own user can
+  connect ("Where a plugin listens").
+- **A device is named by its UUID.** A device's index differs from process to process, so a
+  stream's description carries the UUID (`nvidia-smi -L` prints it), and each side finds its
+  own index for it.
+- **The layout is derived on both sides**, as for a host pool: the slots one stride apart,
+  rounded up to what the device allocates in. A reader maps the allocation whole, and a
+  description that does not fit the allocation it came with is refused by the driver.
+- **Addresses are per process.** A slot is at a different address in each process that maps
+  the pool; what the processes share is the slot's index.
+- **The driver is loaded when CUDA memory is first used** (`libcuda.so.1`), and the library
+  does not link against it. `cuda_unavailable()` says why CUDA memory cannot be used in this
+  process: built without the CUDA Toolkit, no driver, or no device.
+
+#### Sample ring
+
+`ImuRing` holds the newest samples of one inertial sensor, in shared host memory of the
+kind a host pool is made of: sealed, and mapped read-only by a reader with `ImuRingView`.
+
+```cpp
+ImuRing ring(capacity, "camera.head.imu");
+ring.write(samples);                                      // the owner, as samples come
+
+ImuRingView view(std::move(received_descriptor), capacity);
+std::vector<ImuSample> since = view.read(begin, end);     // a reader, whenever it likes
+```
+
+- **Samples are numbered** from the first one written, and a sample keeps its number. The
+  ring starts with the count of samples written, and sample n is at place n modulo the
+  capacity. A frame set carries the count at its publication, which is how a reader knows
+  which samples go with it.
+- **Nothing waits.** The owner writes a sample over the oldest and then raises the count; a
+  reader copies the range it wants and looks at the count again, and drops what the owner
+  reached meanwhile. There is no lock between processes and no message per sample. Both
+  sides go through the ring word by word as atomics, with a memory fence before the owner
+  writes over a sample and before the reader looks at the count again, so that what a reader
+  keeps is whole on any processor.
+- **Why a ring and not the frame event.** Samples come several hundred times a second on a
+  thread of their own. In the event, a reader that skips frame sets would lose the samples
+  of the ones it skipped, and every sample would wait for the next frame.
+- **The layout is part of the protocol**, like a pool's: the count is a `uint64` at offset 0,
+  the samples start at offset 64, and a sample is 40 bytes (two `int64` times, then six
+  `float32`). `camera_protocol.fbs` has it.
 
 #### Message socket
 
@@ -589,16 +818,16 @@ it connects. A directory that does not exist yet gives an empty list and is not 
 Three things have to cross between the processes: the frame memory, a small event per frame
 set, and the news that a peer has gone.
 
-Frame memory is named by a file descriptor: a sealed memory file here, and the same holds for
-the buffers of hardware capture and codec stacks (DMA-BUF) and for GPU memory that can be
-exported. Attaching a descriptor to a message on a Unix socket is the standard way to hand one
-to another process, so a socket is needed whatever else is used. Once it is there it also
+Frame memory is named by a file descriptor: a sealed memory file or an exported CUDA
+allocation here, and the same holds for the buffers of hardware capture and codec stacks
+(DMA-BUF). Attaching a descriptor to a message on a Unix socket is the standard way to hand
+one to another process, so a socket is needed whatever else is used. Once it is there it also
 carries the events and reports dead peers, which leaves a messaging library nothing to do.
 
 | Considered | Why it is not used |
 |---|---|
 | iceoryx2 | It moves self-contained data through host memory that it allocates. Frame memory that exists only as a descriptor would still need a socket beside it, and its C++ binding adds a Rust toolchain to the build. |
-| CUDA inter-process handles | A way to share one kind of GPU memory, not a way to connect processes: the handle still has to travel over some connection, and host memory and DMA-BUF are not covered. |
+| CUDA inter-process handles | A way to share one kind of GPU memory, not a way to connect processes: the handle still has to travel over some connection, and host memory and DMA-BUF are not covered. A CUDA pool is shared by the descriptor the driver exports, over this socket. |
 | ZeroMQ, gRPC, DDS | They copy the payload or share host memory only, and none of them pass descriptors. |
 | PipeWire, GStreamer | The same mechanism underneath, wrapped in a media graph and, for PipeWire, a daemon. A reader here needs neither. |
 
@@ -613,7 +842,8 @@ reader                                  plugin
   |  (version, group, window, order)       |
   |--------------------------------------->|
   |  handshake response (the group) with   |
-  |  one pool descriptor per stream        |
+  |  one pool descriptor per stream, and   |
+  |  the inertial sensor's ring            |
   |<---------------------------------------|
   |  acquire (after which frame set)       |   newest order only: once per frame set
   |--------------------------------------->|
@@ -649,9 +879,9 @@ is a recording format. A transport that sends frames to another machine carries 
 identifies a capture there (the group's `session_id` and a frame set's `sequence`, its
 times, its flags) in its own messages, and a recorder maps the times to its own timestamps.
 
-The descriptors attached to a handshake response are one per stream, in stream order. That
-is the rule for host memory, the one kind there is. A kind of memory that needs something
-else describes its attachments when it is added.
+The descriptors attached to a handshake response are one per stream, in stream order: the
+memory file of a host pool, or the descriptor the driver exports for a CUDA pool. A kind of
+memory that needs something else describes its attachments when it is added.
 
 #### Schema
 
@@ -686,6 +916,10 @@ and an older peer would build them.
   unaffected, and a reader that asks for it is told why it cannot have it.
 - **A request for something added later**, such as a delivery order, is refused with the
   reason.
+- **Version 2** sends the descriptor of an inertial sensor's ring after the pools'. A reader
+  of version 1 is sent the pools alone, which is what it expects, and reads the camera
+  without its samples. Camera parameters and the count of samples in a frame set are fields
+  that only inform: an older reader passes them over, and for an older plugin they are empty.
 
 #### Codec
 
@@ -756,8 +990,8 @@ subscription ends and every frame set it held goes back to the pool. A reader th
 bytes that are not a message, a message only a plugin sends, or an operation this build
 does not know, is dropped the same way; other readers are not affected.
 
-Why taking the frame sets back at once is right for host memory, and what another kind of
-memory needs before it is served from here, is in
+Why taking the frame sets back at once is right for host and for CUDA memory, and what
+another kind of memory needs before it is served from here, is in
 [What publishing, holding and releasing mean](#what-publishing-holding-and-releasing-mean).
 
 #### Logging
@@ -790,6 +1024,13 @@ start with `camera_`, and in a build with the Python bindings the Python tests b
   a thread, stopped with the signal a plugin process is stopped with: the instance name is the
   backend's unless it is given; the backend is opened once with all its cameras; what is
   served without arguments; what ends a plugin with an error; what is answered with the usage.
+
+  Camera parameters and inertial samples: a description with them is encoded and read back
+  as it was, and refused when a number in it cannot be; a lens model of a newer plugin
+  leaves the pinhole readable, and its shutter or capture moment reads as unknown; a sample
+  ring keeps the newest samples, numbers them, and is read while it is written; a frame set comes with the samples since the one before, for a
+  reader that takes every frame set and for one that skips; the ring's descriptor goes to a
+  reader that knows of it and not to an older one.
 - **Integration** (`ctest -L integration`): the cases that start a second process. One sends
   it a pool over the socket: it maps the pool, sees the owner's writes and cannot write itself.
   The others have the reader in the test process and `camera_test_peer`
@@ -800,9 +1041,17 @@ start with `camera_`, and in a build with the Python bindings the Python tests b
   killed and can still read what it holds; a reader finds two groups on two plugin processes by
   name, and still finds the one after the other was killed.
 
+- **GPU** (`ctest -L gpu`): the cases that need a CUDA device, which are skipped where there
+  is none. A pool and a view of it: the view sees the owner's writes, cannot be written
+  through, and keeps the memory when the pool is gone. A camera in CUDA memory behind a host,
+  read on the device by a reader, next to one in host memory.
+
 `tests/python/core/camera` (`ctest -L camera_python`) reads from the synthetic camera plugin
 that is bundled into the package, started as a process and, in one case, through the plugin
 manager. Besides the reading, the cases cover the finding, each in a user's directories of
 its own: a reader that is told nothing finds the plugin; a listing names the endpoint of its
 plugin; two plugins side by side are both found by group; a group on two plugins, and a
-group nobody publishes, are errors that name the endpoints and the directory.
+group nobody publishes, are errors that name the endpoints and the directory. The cases
+that read a camera in CUDA memory as a CuPy array need a CUDA device and CuPy
+(`uv run --extra dev --extra cuda pytest`), and are skipped without. A camera's lens
+parameters and the samples of its inertial sensor are read as OpenCV and NumPy take them.

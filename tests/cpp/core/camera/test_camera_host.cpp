@@ -3,11 +3,13 @@
 
 #include <camera/camera_host.hpp>
 #include <camera/camera_reader.hpp>
+#include <camera/cuda_pool.hpp>
 #include <camera/options.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -17,6 +19,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <numeric>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -66,6 +69,22 @@ struct ManualControl
 {
     FrameOutput* output = nullptr; // set while the camera runs
     std::size_t streams = 0;
+    std::optional<CudaDeviceUuid> cuda_device; // set for a camera whose frames are in CUDA memory
+    std::optional<ImuDescription> imu; // set for a camera with an inertial sensor
+    std::optional<Intrinsics> intrinsics; // of every stream, when set
+    std::optional<Pose> pose; // of every stream, when set
+
+    // The camera's inertial sensor makes the samples `begin` up to `end`, each of which says
+    // which one it is in its device time.
+    void measure(std::uint64_t begin, std::uint64_t end)
+    {
+        for (std::uint64_t number = begin; number < end; ++number)
+        {
+            ImuSample sample;
+            sample.device_time_ns = static_cast<std::int64_t>(number);
+            output->add_imu({ &sample, 1 });
+        }
+    }
 
     // Publishes one frame set whose every pixel is `value`. False when it had to be dropped.
     bool publish(std::uint8_t value)
@@ -82,7 +101,15 @@ struct ManualControl
                 }
                 return false;
             }
-            std::fill(image->data.begin(), image->data.end(), std::byte{ value });
+            if (cuda_device)
+            {
+                const std::vector<std::byte> pixels(WIDTH * HEIGHT, std::byte{ value });
+                copy_to_cuda(*cuda_device, image->cuda, pixels); // done when it returns
+            }
+            else
+            {
+                std::fill(image->data.begin(), image->data.end(), std::byte{ value });
+            }
             images[stream].slot = image->slot;
         }
         output->publish(images, {});
@@ -115,8 +142,16 @@ public:
             stream.slot_bytes = WIDTH * HEIGHT;
             stream.slot_count = m_slot_count;
             stream.frame_rate = 30.0;
+            if (m_control.cuda_device)
+            {
+                stream.memory = MemoryKind::CUDA;
+                stream.cuda_device = *m_control.cuda_device;
+            }
+            stream.intrinsics = m_control.intrinsics;
+            stream.pose = m_control.pose;
             group.streams.push_back(stream);
         }
+        group.imu = m_control.imu;
         return group;
     }
 
@@ -241,6 +276,14 @@ bool wait_until(const std::function<bool()>& condition)
 bool all_pixels_are(const FrameSet& frames, std::uint8_t value)
 {
     const auto pixels = frames.image(0).data;
+    return std::all_of(pixels.begin(), pixels.end(), [value](std::byte pixel) { return pixel == std::byte{ value }; });
+}
+
+// The same of an image in CUDA memory, which is copied to the host to be looked at.
+bool all_cuda_pixels_are(const ImageView& image, std::uint8_t value)
+{
+    std::vector<std::byte> pixels(image.stream->slot_bytes);
+    copy_from_cuda(image.stream->cuda_device, pixels, image.cuda_plane(0)); // the slot's start
     return std::all_of(pixels.begin(), pixels.end(), [value](std::byte pixel) { return pixel == std::byte{ value }; });
 }
 
@@ -495,4 +538,215 @@ TEST_CASE("a camera that restarts says so, and what a reader holds stays as it w
     REQUIRE(after.has_value());
     REQUIRE(after->generation() == 1);
     REQUIRE(all_pixels_are(*after, 12));
+}
+
+// The numbers of samples, which ManualControl::measure wrote into their device time.
+std::vector<std::uint64_t> numbers_of(const std::vector<ImuSample>& samples)
+{
+    std::vector<std::uint64_t> numbers;
+    for (const ImuSample& sample : samples)
+    {
+        numbers.push_back(static_cast<std::uint64_t>(sample.device_time_ns));
+    }
+    return numbers;
+}
+
+std::vector<std::uint64_t> counted(std::uint64_t begin, std::uint64_t end)
+{
+    std::vector<std::uint64_t> numbers(end - begin);
+    std::iota(numbers.begin(), numbers.end(), begin);
+    return numbers;
+}
+
+TEST_CASE("a frame set comes with the inertial samples since the one before", "[unit][camera]")
+{
+    TemporaryDirectory directory;
+    const PluginLocation plugin = { .endpoint = directory.socket_path() };
+    ManualControl camera;
+    camera.imu = ImuDescription{ 400.0, 32, Pose{ { 0.01, 0.02, 0.03 }, { 0.0, 0.0, 0.0, 1.0 } } };
+    CameraHost host(directory.socket_path());
+    host.add_camera(std::make_unique<ManualSource>("head", 1, camera), 4);
+    host.start();
+
+    // The description says that there is a sensor, how fast it is, where, and how much is kept.
+    CameraReader reader = CameraReader::open("head", { .window = 1, .order = DeliveryOrder::NEWEST }, plugin);
+    REQUIRE(reader.group().imu.has_value());
+    REQUIRE(reader.group().imu->rate == 400.0);
+    REQUIRE(reader.group().imu->capacity == 32);
+    REQUIRE(reader.group().imu->pose->position == std::array<double, 3>{ 0.01, 0.02, 0.03 });
+
+    // A reader's first frame set has none: there is no frame set before it.
+    camera.measure(0, 5);
+    REQUIRE(camera.publish(1));
+    {
+        const std::optional<FrameSet> first = reader.next(2s);
+        REQUIRE(first.has_value());
+        REQUIRE(first->imu_count() == 0);
+        REQUIRE(first->imu().empty());
+        REQUIRE(first->imu_end() == 5);
+    }
+
+    // Then each has what had come when it was published, after the one before. What comes
+    // later is read on from there, between frame sets.
+    camera.measure(5, 12);
+    REQUIRE(camera.publish(2));
+    camera.measure(12, 20);
+    {
+        const std::optional<FrameSet> second = reader.next(2s);
+        REQUIRE(second.has_value());
+        REQUIRE(second->imu_count() == 7);
+        REQUIRE(numbers_of(second->imu()) == counted(5, 12));
+        REQUIRE(numbers_of(reader.imu(second->imu_end())) == counted(12, 20));
+    }
+
+    // A reader that skips frame sets misses no sample.
+    REQUIRE(camera.publish(3));
+    camera.measure(20, 26);
+    REQUIRE(camera.publish(4));
+    {
+        const std::optional<FrameSet> fourth = reader.next(2s);
+        REQUIRE(fourth.has_value());
+        REQUIRE(fourth->skipped() == 1);
+        REQUIRE(numbers_of(fourth->imu()) == counted(12, 26));
+    }
+
+    // A reader that was away for longer than the ring holds gets the newest of them and
+    // can tell how many it lost. The samples are not part of what is given back.
+    camera.measure(26, 126);
+    REQUIRE(camera.publish(5));
+    std::optional<FrameSet> late = reader.next(2s);
+    REQUIRE(late.has_value());
+    REQUIRE(late->imu_count() == 100);
+    REQUIRE(numbers_of(late->imu()) == counted(95, 126));
+    late->release();
+    REQUIRE(numbers_of(late->imu()) == counted(95, 126));
+}
+
+TEST_CASE("a camera says what it knows of its lenses, and one without an inertial sensor has no samples", "[unit][camera]")
+{
+    TemporaryDirectory directory;
+    const PluginLocation plugin = { .endpoint = directory.socket_path() };
+    ManualControl camera;
+    camera.intrinsics = Intrinsics{ 60.5, 61.5, 32.0, 24.0, DistortionModel::OPENCV, { 0.1, -0.2, 0.001, 0.002, 0.3 } };
+    camera.pose = Pose{ { 0.06, 0.0, 0.0 }, { 0.0, 0.0, 0.0, 1.0 } };
+    ManualControl plain;
+    CameraHost host(directory.socket_path());
+    host.add_camera(std::make_unique<ManualSource>("head", 1, camera), 4);
+    host.add_camera(std::make_unique<ManualSource>("wrist", 1, plain), 4);
+
+    // A description that cannot be right is refused where the camera is added.
+    ManualControl broken;
+    broken.intrinsics = Intrinsics{ 0.0, 61.5, 32.0, 24.0, DistortionModel::NONE, {} };
+    REQUIRE_THROWS_WITH(
+        host.add_camera(std::make_unique<ManualSource>("chest", 1, broken), 4), ContainsSubstring("focal lengths"));
+    host.start();
+
+    CameraReader reader = CameraReader::open("head", {}, plugin);
+    const StreamDescription& stream = reader.group().streams[0];
+    REQUIRE(stream.intrinsics->fx == 60.5);
+    REQUIRE(stream.intrinsics->cy == 24.0);
+    REQUIRE(stream.intrinsics->distortion_model == DistortionModel::OPENCV);
+    REQUIRE(stream.intrinsics->distortion == std::vector<double>{ 0.1, -0.2, 0.001, 0.002, 0.3 });
+    REQUIRE(stream.pose->position == std::array<double, 3>{ 0.06, 0.0, 0.0 });
+
+    // A camera that says nothing: a reader is told nothing, not zeros, and has no samples.
+    CameraReader other = CameraReader::open("wrist", {}, plugin);
+    REQUIRE_FALSE(other.group().streams[0].intrinsics.has_value());
+    REQUIRE_FALSE(other.group().streams[0].pose.has_value());
+    REQUIRE_FALSE(other.group().imu.has_value());
+    REQUIRE_THROWS_AS(plain.measure(0, 1), std::logic_error);
+    REQUIRE(plain.publish(1));
+    const std::optional<FrameSet> frames = other.next(2s);
+    REQUIRE(frames.has_value());
+    REQUIRE(frames->imu().empty());
+    REQUIRE(frames->imu_count() == 0);
+    REQUIRE(other.imu(0).empty());
+}
+
+TEST_CASE("a camera in CUDA memory is read where it is, on the device", "[gpu][camera]")
+{
+    if (!cuda_unavailable().empty())
+    {
+        SKIP(cuda_unavailable());
+    }
+    const CudaDeviceUuid device = cuda_device_uuid(0);
+    TemporaryDirectory directory;
+    ManualControl head;
+    head.cuda_device = device;
+    ManualControl wrist; // in host memory, next to it
+    auto host = std::make_unique<CameraHost>(directory.socket_path());
+    host->add_camera(std::make_unique<ManualSource>("head", 2, head), 4);
+    host->add_camera(std::make_unique<ManualSource>("wrist", 1, wrist), 4);
+    host->start();
+
+    // The description says where the frames are.
+    const std::vector<GroupListing> groups = CameraReader::list({ .endpoint = directory.socket_path() });
+    REQUIRE(groups.size() == 2);
+    const StreamDescription& listed = groups[0].group.streams[1];
+    REQUIRE(listed.memory == MemoryKind::CUDA);
+    REQUIRE(listed.cuda_device == device);
+    REQUIRE(groups[1].group.streams[0].memory == MemoryKind::HOST);
+    REQUIRE(groups[1].group.streams[0].cuda_device == CudaDeviceUuid{});
+
+    // The camera is given a slot's place on the device, and asks for the kind of memory it has.
+    REQUIRE(head.output->slot_cuda_memory(1, 3) != 0);
+    REQUIRE_THROWS_AS(head.output->slot_memory(1, 3), std::logic_error);
+    REQUIRE_THROWS_AS(wrist.output->slot_cuda_memory(0, 0), std::logic_error);
+
+    CameraReader reader = CameraReader::open(
+        "head", { .window = 2, .order = DeliveryOrder::NEWEST }, { .endpoint = directory.socket_path() });
+    REQUIRE(head.publish(0x21));
+    const std::optional<FrameSet> held = reader.next(2s);
+    REQUIRE(held.has_value());
+    REQUIRE(held->image_count() == 2);
+    const ImageView image = held->image(1);
+    REQUIRE(image.stream->memory == MemoryKind::CUDA);
+    REQUIRE(image.stream->on_gpu());
+    REQUIRE(image.data.empty());
+    REQUIRE(image.cuda_plane(0) != 0);
+    REQUIRE(image.cuda_plane(0) != held->image(0).cuda_plane(0));
+    REQUIRE(image.cuda_device_index == 0);
+    REQUIRE_THROWS_AS(image.cuda_plane(1), std::out_of_range);
+    REQUIRE_THROWS_AS(image.plane(0), std::logic_error);
+    REQUIRE(all_cuda_pixels_are(image, 0x21));
+    REQUIRE(all_cuda_pixels_are(held->image(0), 0x21));
+
+    // A held frame set is not written again, however many the camera publishes after it.
+    for (std::uint8_t value = 1; value <= 12; ++value)
+    {
+        head.publish(value);
+    }
+    REQUIRE(all_cuda_pixels_are(image, 0x21));
+    const std::optional<FrameSet> newest = reader.next(2s);
+    REQUIRE(newest.has_value());
+    REQUIRE(all_cuda_pixels_are(newest->image(0), 12));
+
+    // And the memory is the reader's for as long as it holds the frame set: the plugin may go.
+    host.reset();
+    REQUIRE(all_cuda_pixels_are(image, 0x21));
+    REQUIRE(all_cuda_pixels_are(newest->image(1), 12));
+}
+
+TEST_CASE("a camera in CUDA memory that the plugin has no device for is refused", "[unit][camera]")
+{
+    TemporaryDirectory directory;
+    ManualControl camera; // before the host, which owns its source
+    CameraHost host(directory.socket_path());
+
+    // No device named.
+    ManualControl nowhere;
+    nowhere.cuda_device = CudaDeviceUuid{};
+    REQUIRE_THROWS_WITH(host.add_camera(std::make_unique<ManualSource>("head", 1, nowhere)),
+                        ContainsSubstring("does not say on which device"));
+
+    // A device this machine does not have, or a machine without CUDA: either way it is said why.
+    ManualControl elsewhere;
+    elsewhere.cuda_device = CudaDeviceUuid{ 0xde, 0xad, 0xbe, 0xef };
+    REQUIRE_THROWS_AS(host.add_camera(std::make_unique<ManualSource>("head", 1, elsewhere)), std::runtime_error);
+    REQUIRE(host.camera_count() == 0);
+
+    // The host goes on with the cameras it can serve.
+    host.add_camera(std::make_unique<ManualSource>("head", 1, camera));
+    host.start();
+    REQUIRE(camera.publish(1));
 }

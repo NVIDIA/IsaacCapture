@@ -3,8 +3,10 @@
 
 #include "inc/camera/camera_reader.hpp"
 
+#include "inc/camera/cuda_pool.hpp"
 #include "inc/camera/endpoint_path.hpp"
 #include "inc/camera/host_pool.hpp"
+#include "inc/camera/imu_ring.hpp"
 #include "inc/camera/message_socket.hpp"
 #include "inc/camera/messages.hpp"
 
@@ -296,6 +298,20 @@ std::string find_endpoint_of(const std::string& group)
 namespace detail
 {
 
+// A reader's mapping of one stream's pool, in the kind of memory the stream is in.
+struct PoolView
+{
+    std::optional<HostPoolView> host;
+    std::optional<CudaPoolView> cuda;
+};
+
+// A reader's mapping of the ring of its camera's inertial sensor. A frame set keeps it, so
+// that its samples can be had after the frame set was given back and its reader is gone.
+struct ImuSamples
+{
+    ImuRingView ring;
+};
+
 // Shared by a reader and the frame sets it handed out, so a frame set can be given back after
 // its reader is gone.
 class ReaderState
@@ -408,13 +424,15 @@ public:
     MessageSocket socket;
     GroupDescription group;
     ReaderOptions options;
-    std::vector<HostPoolView> pools; // one per stream
+    std::vector<PoolView> pools; // one per stream
+    std::shared_ptr<const ImuSamples> imu; // empty for a camera without an inertial sensor
     std::atomic<std::uint32_t> held{ 0 }; // frame sets handed out and not yet given back
 
     // The reading thread only.
     std::vector<std::byte> buffer;
     bool asked = false; // the plugin owes this reader a frame set
     std::uint64_t last_taken = 0; // the sequence of the last frame set handed out; 0 for none
+    std::optional<std::uint64_t> imu_taken; // where the samples of the last frame set handed out ended
 
 private:
     std::mutex m_send_mutex; // guards the encoder and sending on the socket
@@ -429,6 +447,10 @@ std::span<const std::byte> ImageView::plane(std::uint32_t index) const
     {
         throw std::out_of_range("the image has no plane " + std::to_string(index));
     }
+    if (stream->on_gpu())
+    {
+        throw std::logic_error("the image is on a GPU: cuda_plane() says where a plane is on the device");
+    }
     const PlaneSize size = plane_size_of(stream->pixel_format, stream->width, stream->height, index);
     const std::uint64_t offset = stream->planes[index].offset_bytes;
     const std::uint64_t bytes = stream->planes[index].stride_bytes * (size.rows - 1) + size.row_bytes;
@@ -439,13 +461,30 @@ std::span<const std::byte> ImageView::plane(std::uint32_t index) const
     return data.subspan(offset, bytes);
 }
 
-FrameSet::FrameSet(std::shared_ptr<detail::ReaderState> state, const FrameEvent& event)
-    : m_state(std::move(state)), m_event(event)
+CudaAddress ImageView::cuda_plane(std::uint32_t index) const
+{
+    if (stream == nullptr || index >= stream->plane_count)
+    {
+        throw std::out_of_range("the image has no plane " + std::to_string(index));
+    }
+    if (!stream->on_gpu())
+    {
+        throw std::logic_error("the image is in host memory: plane() gives the bytes of a plane");
+    }
+    return cuda_planes[index];
+}
+
+FrameSet::FrameSet(std::shared_ptr<detail::ReaderState> state, const FrameEvent& event, std::uint64_t imu_begin)
+    : m_state(std::move(state)), m_event(event), m_imu(m_state->imu), m_imu_begin(imu_begin)
 {
     ++m_state->held;
 }
 
-FrameSet::FrameSet(FrameSet&& other) noexcept : m_state(std::move(other.m_state)), m_event(other.m_event)
+FrameSet::FrameSet(FrameSet&& other) noexcept
+    : m_state(std::move(other.m_state)),
+      m_event(other.m_event),
+      m_imu(std::move(other.m_imu)),
+      m_imu_begin(other.m_imu_begin)
 {
 }
 
@@ -456,6 +495,8 @@ FrameSet& FrameSet::operator=(FrameSet&& other) noexcept
         release();
         m_state = std::move(other.m_state);
         m_event = other.m_event;
+        m_imu = std::move(other.m_imu);
+        m_imu_begin = other.m_imu_begin;
     }
     return *this;
 }
@@ -477,8 +518,25 @@ ImageView FrameSet::image(std::size_t stream) const
     }
     const StreamDescription& description = m_state->group.streams[stream];
     const ImageInfo& info = m_event.images[stream];
-    const std::span<const std::byte> slot = m_state->pools[stream].slot(info.slot);
-    return { &description, info, slot };
+    const detail::PoolView& pool = m_state->pools[stream];
+    if (pool.cuda)
+    {
+        // A CUDA pool maps a slot as one range, so a plane is at its offset in the slot.
+        ImageView view{ &description, info, {}, {}, pool.cuda->device_index() };
+        const CudaAddress slot = pool.cuda->slot(info.slot);
+        for (std::uint32_t plane = 0; plane < description.plane_count; ++plane)
+        {
+            view.cuda_planes[plane] = slot + description.planes[plane].offset_bytes;
+        }
+        return view;
+    }
+    const std::span<const std::byte> slot = pool.host->slot(info.slot);
+    return { &description, info, slot, {}, 0 };
+}
+
+std::vector<ImuSample> FrameSet::imu() const
+{
+    return m_imu ? m_imu->ring.read(m_imu_begin, m_event.imu_count) : std::vector<ImuSample>();
 }
 
 void FrameSet::release() noexcept
@@ -534,9 +592,17 @@ CameraReader CameraReader::open(const std::string& group, const ReaderOptions& o
         throw CameraReaderError("the camera plugin described group '" + group +
                                 "' in a way that cannot be read: " + problem);
     }
-    if (answer.descriptors.size() != entry.group.streams.size())
+    // A plugin that speaks this build's version sends the ring of the camera's inertial
+    // sensor after the pools; an older one knows of no such sensor.
+    const bool with_imu = entry.group.imu.has_value() && answer.response.protocol_version >= IMU_PROTOCOL_VERSION;
+    if (answer.descriptors.size() != entry.group.streams.size() + (with_imu ? 1 : 0))
     {
-        throw CameraReaderError("the camera plugin did not send group '" + group + "' with one pool per stream");
+        throw CameraReaderError("the camera plugin did not send group '" + group +
+                                "' with one pool per stream, and the ring of its inertial sensor if it has one");
+    }
+    if (!with_imu)
+    {
+        entry.group.imu.reset();
     }
     state->group = std::move(entry.group);
     state->options = { options.window, resolved_order(options) };
@@ -545,7 +611,22 @@ CameraReader CameraReader::open(const std::string& group, const ReaderOptions& o
         for (std::size_t i = 0; i < state->group.streams.size(); ++i)
         {
             const StreamDescription& stream = state->group.streams[i];
-            state->pools.emplace_back(std::move(answer.descriptors[i]), stream.slot_count, stream.slot_bytes);
+            detail::PoolView pool;
+            if (stream.memory == MemoryKind::CUDA)
+            {
+                pool.cuda.emplace(
+                    std::move(answer.descriptors[i]), stream.cuda_device, stream.slot_count, stream.slot_bytes);
+            }
+            else
+            {
+                pool.host.emplace(std::move(answer.descriptors[i]), stream.slot_count, stream.slot_bytes);
+            }
+            state->pools.push_back(std::move(pool));
+        }
+        if (state->group.imu)
+        {
+            state->imu = std::make_shared<const detail::ImuSamples>(detail::ImuSamples{
+                ImuRingView(std::move(answer.descriptors[state->group.streams.size()]), state->group.imu->capacity) });
         }
     }
     catch (const std::exception& error)
@@ -566,6 +647,12 @@ CameraReader::~CameraReader() = default;
 const GroupDescription& CameraReader::group() const
 {
     return m_state->group;
+}
+
+std::vector<ImuSample> CameraReader::imu(std::uint64_t from) const
+{
+    const std::shared_ptr<const detail::ImuSamples>& imu = m_state->imu;
+    return imu ? imu->ring.read(from, imu->ring.written()) : std::vector<ImuSample>();
 }
 
 std::optional<FrameSet> CameraReader::next(std::chrono::milliseconds timeout)
@@ -593,7 +680,11 @@ std::optional<FrameSet> CameraReader::next(std::chrono::milliseconds timeout)
         throw;
     }
     state.last_taken = event->sequence;
-    return FrameSet(m_state, *event);
+    // The samples that go with a frame set are those since the one before. A plugin's count
+    // is not trusted to go forward.
+    const std::uint64_t imu_begin = std::min(state.imu_taken.value_or(event->imu_count), event->imu_count);
+    state.imu_taken = event->imu_count;
+    return FrameSet(m_state, *event, imu_begin);
 }
 
 int CameraReader::descriptor() const
