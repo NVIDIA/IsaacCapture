@@ -114,6 +114,11 @@ class WatchedLiveKitSource:
         """The clock mappings the take's video was placed with, as the source reports them."""
         return self._source.timing_evidence()
 
+    def loss(self) -> dict[str, dict[str, int]] | None:
+        """What the receiver lost on the way to the take in progress, as the source counts it; None when no
+        take is feeding. The recorder asks before it stops the feed and writes the counts into the take."""
+        return self._source.loss()
+
     async def stop(self) -> None:
         """Stop feeding and leave the room; the frames noted are of a take that has ended."""
         try:
