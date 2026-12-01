@@ -58,6 +58,7 @@ stdout with `--status json`.
 | `--headset` against a CloudXR runtime with no headset attached | XR session created and shared with tracking, 30 frames submitted and rendered without error, exit 0, with `--panel-anchor head` and `world`. The runtime has no headset to show them on. Ctrl+C ended a longer run with reason `interrupt` (2026-11-22, `b88939098`) |
 | Headset panel GPU path, offscreen (Pillow image, cupy upload, quad layer, render, readback) | Test passes (2026-11-22, `b88939098`) |
 | Live `--record` with a worn headset, then `--replay` | Hand, gripper, body, and Manus recordings each replayed to `eof` with the data in them. The gripper replay printed the same status as the live run (2026-11-23, `82dd3730f` and `def637849`). Wuji recordings with and without `--headset` did the same (2026-11-25, `212f6cf25` and `04a9e4f01`) |
+| `--replay` of a live Manus recording, watched in the browser | A person watched the replay and the hands looked right (2026-11-30, `f31563ae8`) |
 | Ctrl+C on a live run | Every run ended with reason `interrupt` and exit status 0, and its plugin stopped with it. A `--headset` recording held one frame more than the `exit` event counted (2026-11-23, `def637849`) |
 
 ## Machine
