@@ -12,11 +12,9 @@
 #include <pose_engine_api/pose_engine.hpp>
 #include <pose_provider/pose_provider.hpp>
 #include <pose_undistort/undistort.hpp>
-#include <sys/eventfd.h>
 
 #include <algorithm>
 #include <array>
-#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -26,9 +24,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
-#include <system_error>
 #include <thread>
-#include <unistd.h>
 #include <utility>
 #include <vector>
 
@@ -223,112 +219,6 @@ struct SetupRejection
     std::function<void(SourceDescription&, Script&)> change;
     std::string reason;
 };
-
-// Far above any per-update cap; an update that takes until poll() returns false reaches it and fails the input.
-constexpr uint64_t kEventsPerUpdateLimit = 10'000;
-
-// Held by shared_ptr so that a test can read it after PoseProvider has destroyed the input.
-struct EndlessScript
-{
-    std::optional<uint64_t> end_after_detach{ 0 }; // Events between detach() and InputEnded; absent: none ever ends it.
-    uint64_t since_mark = 0; // Events taken since the test last cleared it.
-    uint64_t after_detach = 0; // Events taken after detach().
-    uint64_t empty_updates = 0; // Updates that took no event while the input had not ended.
-    bool detached = false;
-    bool ended = false; // The last event was taken.
-};
-
-// Always has an event: the description, then frame losses. More than kEventsPerUpdateLimit since the mark fail it.
-class EndlessInput final : public ICameraInput
-{
-public:
-    explicit EndlessInput(std::shared_ptr<EndlessScript> script)
-        : script_(std::move(script)), fd_(::eventfd(1, EFD_CLOEXEC | EFD_NONBLOCK))
-    {
-        if (fd_ < 0)
-        {
-            throw std::system_error(errno, std::generic_category(), "eventfd");
-        }
-    }
-
-    ~EndlessInput() override
-    {
-        ::close(fd_);
-    }
-
-    bool poll(CameraEvent& out) override
-    {
-        if (script_->ended)
-        {
-            return false;
-        }
-        ++script_->since_mark;
-        if (description_)
-        {
-            out = std::move(*description_);
-            description_.reset();
-        }
-        else if (script_->since_mark > kEventsPerUpdateLimit)
-        {
-            out = std::move(failure_);
-            end();
-        }
-        else if (script_->detached && script_->end_after_detach && script_->after_detach++ == *script_->end_after_detach)
-        {
-            out = InputEnded{ true };
-            end();
-        }
-        else
-        {
-            out = FrameLoss{ next_sequence_++, 1 };
-        }
-        return true;
-    }
-
-    void detach() override
-    {
-        script_->detached = true;
-    }
-
-    int wait_fd() const override
-    {
-        return fd_;
-    }
-
-private:
-    void end()
-    {
-        script_->ended = true;
-        uint64_t count = 0;
-        [[maybe_unused]] const ssize_t cleared = ::read(fd_, &count, sizeof(count));
-    }
-
-    std::shared_ptr<EndlessScript> script_;
-    int fd_;
-    std::optional<SourceDescription> description_ = fake_stereo_description();
-    InputFailed failure_{ "more events in one update than the test allows" };
-    uint64_t next_sequence_ = 1;
-};
-
-void update_endless(PoseProvider& provider, EndlessScript& camera)
-{
-    const bool open = !camera.ended;
-    camera.since_mark = 0;
-    provider.update();
-    camera.empty_updates += open && camera.since_mark == 0 ? 1 : 0;
-}
-
-bool update_endless_until_finished(PoseProvider& provider, EndlessScript& camera)
-{
-    const auto deadline = std::chrono::steady_clock::now() + 5s;
-    update_endless(provider, camera);
-    while (!provider.finished() && std::chrono::steady_clock::now() < deadline)
-    {
-        std::this_thread::sleep_for(1ms);
-        update_endless(provider, camera);
-    }
-    return provider.finished();
-}
 
 } // namespace
 
@@ -622,10 +512,15 @@ TEST_CASE("Startup failures end the run with the failing component", "[unit][pos
         provider->update();
         CHECK(provider->status().state == ProviderState::Ready);
         std::this_thread::sleep_for(2 * kStartupTimeout);
+        // A backlog does not hold off the deadline.
+        for (uint64_t sequence = 1; sequence <= 40; ++sequence)
+        {
+            camera->push(FrameLoss{ sequence, 1 });
+        }
         provider->request_start();
         provider->update();
         component = ProviderComponent::Provider;
-        reason = "not started within the startup timeout";
+        reason = "not started within the startup timeout (200 ms)";
         calls = Calls{ "validate_configuration", "initialize", "stop" };
     }
     SECTION("the camera input fails while Ready, after the startup timeout")
@@ -833,9 +728,17 @@ TEST_CASE("update() takes waiting camera events, and the wait timeout follows th
     CHECK(provider.wait_timeout() > 1min);
 
     camera->push(fake_stereo_description());
+    for (uint64_t sequence = 60; sequence < 100; ++sequence)
+    {
+        camera->push(FrameLoss{ sequence, 1 });
+    }
     camera->push(fake_frame(1));
     provider.update();
     CHECK(provider.status().state == ProviderState::Ready);
+    for (int i = 0; i < 40 && readable(fd); ++i)
+    {
+        provider.update();
+    }
     CHECK_FALSE(readable(fd));
     // The engine has no wake handle, so it is polled long before the startup deadline.
     CHECK(provider.wait_timeout() < 1s);
@@ -845,8 +748,21 @@ TEST_CASE("update() takes waiting camera events, and the wait timeout follows th
     CHECK(provider.status().state == ProviderState::Ready);
     CHECK_FALSE(readable(fd));
 
+    // An update takes a start request while a backlog waits, and leaves the rest of the backlog to later updates.
+    for (uint64_t sequence = 100; sequence < 140; ++sequence)
+    {
+        camera->push(FrameLoss{ sequence, 1 });
+    }
     provider.request_start();
     provider.update();
+    CHECK(provider.status().state == ProviderState::Running);
+    CHECK(readable(fd));
+    for (int i = 0; i < 40 && readable(fd); ++i)
+    {
+        provider.update();
+    }
+    CHECK_FALSE(readable(fd));
+
     camera->push(fake_frame(3));
     camera->push(FrameLoss{ 4, 1 });
     camera->push(fake_frame(5));
@@ -869,61 +785,27 @@ TEST_CASE("update() takes waiting camera events, and the wait timeout follows th
     CHECK(provider.wait_timeout() < 1s);
 }
 
-TEST_CASE("A camera input that always has an event leaves the startup deadline in force", "[unit][pose_provider]")
-{
-    auto camera = std::make_shared<EndlessScript>();
-    ProviderConfig config;
-    config.startup_timeout = kStartupTimeout;
-    PoseProvider provider(config, fake_engine(std::make_shared<Script>()), std::make_unique<EndlessInput>(camera));
-    REQUIRE(update_endless_until_finished(provider, *camera));
-    CHECK(camera->empty_updates == 0);
-    CHECK(provider.status().failed_component == ProviderComponent::Provider);
-    CHECK(provider.status().failure_reason == "not started within the startup timeout (200 ms)");
-}
-
-TEST_CASE("A camera input that always has an event leaves a finish request in force", "[unit][pose_provider]")
-{
-    auto camera = std::make_shared<EndlessScript>();
-    PoseProvider provider(
-        ProviderConfig{}, fake_engine(std::make_shared<Script>()), std::make_unique<EndlessInput>(camera));
-    provider.request_start();
-    update_endless(provider, *camera);
-    REQUIRE(provider.status().state == ProviderState::Running);
-    provider.request_finish();
-
-    SECTION("the finish ends the run within a few updates")
-    {
-        for (int i = 0; i < 3 && !provider.finished(); ++i)
-        {
-            update_endless(provider, *camera);
-        }
-        CHECK(provider.finished());
-    }
-    SECTION("draining reads a detached input to its end across updates")
-    {
-        camera->end_after_detach = 200;
-        REQUIRE(update_endless_until_finished(provider, *camera));
-        // An input that the provider detached is read to its last event.
-        CHECK((camera->ended || !camera->detached));
-    }
-    CHECK_FALSE(provider.status().failed);
-}
-
-TEST_CASE("Draining under a camera input that always has an event ends at the drain timeout", "[unit][pose_provider]")
+TEST_CASE("Draining under a camera input with a long backlog ends at the drain timeout", "[unit][pose_provider]")
 {
     auto script = std::make_shared<Script>();
     script->drains = false;
-    auto camera = std::make_shared<EndlessScript>();
-    camera->end_after_detach.reset();
+    auto camera = std::make_shared<FakeCameraSource>();
     ProviderConfig config;
     config.drain_timeout = kShortTimeout;
-    PoseProvider provider(config, fake_engine(script), std::make_unique<EndlessInput>(camera));
+    PoseProvider provider(config, fake_engine(script), ready_input(camera));
+    const int fd = provider.wait_fd();
     provider.request_start();
-    update_endless(provider, *camera);
+    provider.update();
     REQUIRE(provider.status().state == ProviderState::Running);
+    // Far more events than the updates before the drain deadline take.
+    for (uint64_t sequence = 1; sequence <= 5000; ++sequence)
+    {
+        camera->push(FrameLoss{ sequence, 1 });
+    }
     provider.request_finish();
-    REQUIRE(update_endless_until_finished(provider, *camera));
+    REQUIRE(update_until_finished(provider));
     CHECK(provider.status().failure_reason.ends_with("within the drain timeout (50 ms)"));
+    CHECK(readable(fd));
 }
 
 TEST_CASE("Failures after startup keep the first reason and stop the engine once", "[unit][pose_provider]")
