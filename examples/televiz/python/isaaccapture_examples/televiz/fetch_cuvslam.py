@@ -1,6 +1,9 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""Installs the pinned cuVSLAM release into the running environment:
+"""Installs the pinned cuVSLAM release into the running environment.
+
+Where the release has a wheel for this Python and system, it downloads the
+wheel, checks its SHA-256 and installs it. Otherwise it:
 
 1. downloads the C++ SDK archive of the release and checks its SHA-256;
 2. clones cuVSLAM's source at the release tag and checks the commit;
@@ -19,6 +22,7 @@ import contextlib
 import fcntl
 import hashlib
 import http.client
+import importlib.machinery
 import importlib.metadata
 import importlib.util
 import os
@@ -31,8 +35,11 @@ import sys
 import sysconfig
 import tarfile
 import tempfile
+import urllib.parse
 import urllib.request
+import zipfile
 from pathlib import Path, PurePosixPath
+from typing import NamedTuple
 
 CUVSLAM_VERSION = "17.0.1"
 #: The commit of tag v17.0.1. A clone of anything else is refused.
@@ -65,6 +72,44 @@ SDK_ARCHIVES = {
 
 #: The C library of each Ubuntu release an archive is built on, newest first.
 UBUNTU_GLIBC = (("24.04", (2, 39)), ("22.04", (2, 35)))
+
+
+class Wheel(NamedTuple):
+    """A wheel of the release and what it runs on."""
+
+    file: str
+    sha256: str
+    cuda: int
+    machine: str
+    glibc: tuple[int, int]  # the oldest C library
+    python: tuple[int, int]  # the oldest CPython
+    last_python: tuple[int, int] | None  # the newest, or None for no limit
+
+
+#: The release's wheels for a Python that Isaac Capture supports. Where none
+#: fits, the Python package is built from the SDK archive and the source.
+#: These two are tagged cp312-abi3 but hold a CPython 3.12 extension module:
+#: they install on a newer Python and cannot be imported there.
+WHEELS = (
+    Wheel(
+        "cuvslam-17.0.1+cu12-cp312-abi3-manylinux_2_39_x86_64.whl",
+        "a02e41dae6e2b6547a0cad81ff59743e5224a8f23d0c4fd42fac095e4a37ac2b",
+        cuda=12,
+        machine="x86_64",
+        glibc=(2, 39),
+        python=(3, 12),
+        last_python=(3, 12),
+    ),
+    Wheel(
+        "cuvslam-17.0.1+cu13-cp312-abi3-manylinux_2_39_x86_64.whl",
+        "dba2079a3e013b6bb37d8c9965e4beb42007282f33863815d69689568f820ed1",
+        cuda=13,
+        machine="x86_64",
+        glibc=(2, 39),
+        python=(3, 12),
+        last_python=(3, 12),
+    ),
+)
 
 #: The build tools cuVSLAM's Python package asks for, and what those need,
 #: at the versions this was tested with.
@@ -107,17 +152,24 @@ def installed_cupy_cuda() -> int | None:
     return found[0] if len(found) == 1 else None
 
 
+def _glibc(libc: tuple[str, str]) -> tuple[int, ...]:
+    """The version of the C library, or () for one that is not glibc."""
+    name, version = libc
+    if name != "glibc":
+        return ()
+    try:
+        return tuple(int(part) for part in version.split(".")[:2])
+    except ValueError:
+        return ()
+
+
 def ubuntu_release(libc: tuple[str, str] | None = None) -> str:
     """The newest Ubuntu release whose C library this system has."""
     name, version = platform.libc_ver() if libc is None else libc
-    try:
-        glibc = tuple(int(part) for part in version.split(".")[:2])
-    except ValueError:
-        glibc = ()
-    if name == "glibc":
-        for release, needed in UBUNTU_GLIBC:
-            if glibc >= needed:
-                return release
+    glibc = _glibc((name, version))
+    for release, needed in UBUNTU_GLIBC:
+        if glibc >= needed:
+            return release
     raise FetchError(
         f"the cuVSLAM {CUVSLAM_VERSION} SDK needs glibc 2.35 or newer "
         f"(Ubuntu 22.04); this system has {name or 'an unknown C library'} "
@@ -137,24 +189,70 @@ def select_archive(
     return SDK_ARCHIVES[(cuda, ubuntu_release(libc))]
 
 
-def require_tools(build: bool = True) -> None:
-    """Raise unless git and, to ``build``, what the build runs are here."""
+def select_wheel(
+    cuda: int,
+    machine: str,
+    python: tuple[int, int] | None = None,
+    libc: tuple[str, str] | None = None,
+) -> Wheel | None:
+    """The release's wheel for this CUDA version, Python and system, or None
+    where it has none and the Python package is built instead."""
+    if python is None:
+        # These wheels are for a CPython with the GIL.
+        if sys.implementation.name != "cpython":
+            return None
+        if sysconfig.get_config_var("Py_GIL_DISABLED"):
+            return None
+        python = sys.version_info[:2]
+    glibc = _glibc(platform.libc_ver() if libc is None else libc)
+    for wheel in WHEELS:
+        if (wheel.cuda, wheel.machine) != (cuda, machine) or glibc < wheel.glibc:
+            continue
+        last = wheel.last_python or python
+        if wheel.python <= python <= last:
+            return wheel
+    return None
+
+
+def loads_here(wheel: Path) -> bool:
+    """Whether this interpreter can import the extension modules in the
+    downloaded ``wheel``. Its tags do not settle that: a wheel tagged for
+    the stable ABI may hold a module built for one CPython."""
+    with zipfile.ZipFile(wheel) as archive:
+        files = [name.rsplit("/", 1)[-1] for name in archive.namelist()]
+    for file in files:
+        # module.cpython-312-x86_64-linux-gnu.so is found by that CPython only.
+        if file.endswith(".so") and ".cpython-" in file:
+            suffix = file[file.index(".") :]
+            if suffix not in importlib.machinery.EXTENSION_SUFFIXES:
+                return False
+    return True
+
+
+def require_tools(
+    source: bool = True, build: bool = True, install: bool = True
+) -> None:
+    """Raise unless what this run uses is here: git for the ``source``, a
+    compiler and CMake to ``build``, and uv or pip to ``install``."""
     version = f"{sys.version_info[0]}.{sys.version_info[1]}"
     # (what is needed, whether it is there, the Ubuntu package that has it)
-    needed = [("git", shutil.which("git"), "git")]
+    needed = []
+    if source:
+        needed.append(("git", shutil.which("git"), "git"))
     if build:
         compiler = os.environ.get("CXX") or next(
             (name for name in ("c++", "g++", "clang++") if shutil.which(name)), None
         )
         headers = Path(sysconfig.get_paths()["include"]) / "Python.h"
-        installer = shutil.which("uv") or importlib.util.find_spec("pip")
         needed += [
             ("a C++ compiler", compiler, "build-essential"),
             ("make", shutil.which("make"), "build-essential"),
             ("CMake", shutil.which("cmake"), "cmake"),
             ("the Python headers", headers.is_file(), f"python{version}-dev"),
-            ("uv on PATH or pip in this environment", installer, None),
         ]
+    if install:
+        installer = shutil.which("uv") or importlib.util.find_spec("pip")
+        needed.append(("uv on PATH or pip in this environment", installer, None))
     missing = [(label, package) for label, found, package in needed if not found]
     if not missing:
         return
@@ -216,7 +314,8 @@ def download(prefix: Path, file: str, sha256: str) -> Path:
         print(f"already downloaded: {target}", file=sys.stderr)
         return target
     part = target.with_name(target.name + ".part")
-    url = f"{RELEASE_URL}/{file}"
+    # Quoted for the + in a wheel's name.
+    url = f"{RELEASE_URL}/{urllib.parse.quote(file)}"
     print(f"downloading {url}", file=sys.stderr)
     try:
         with urllib.request.urlopen(url, timeout=60) as response, open(part, "wb") as f:
@@ -363,15 +462,37 @@ def build_and_install(sdk: Path, source: Path) -> int:
         return 1 if subprocess.run(command, env=env, check=False).returncode else 0
 
 
+def wheel_install_commands(wheel: Path) -> list[list[str]]:
+    """The commands that install the downloaded ``wheel`` into this
+    interpreter's environment in place of a cuvslam that is there. uv when
+    it is on PATH, since a uv venv has no pip."""
+    uv = shutil.which("uv")
+    if uv:
+        command = [uv, "pip", "install", "--python", sys.executable]
+        return [command + ["--reinstall-package", "cuvslam", str(wheel)]]
+    # Without the option pip keeps an installed cuvslam of the same version.
+    return [[sys.executable, "-m", "pip", "install", "--force-reinstall", str(wheel)]]
+
+
+def install_wheel(wheel: Path) -> int:
+    """Install the verified ``wheel``. Returns 0, or 1 if that failed."""
+    for command in wheel_install_commands(wheel):
+        if subprocess.run(command, check=False).returncode:
+            return 1
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m isaaccapture_examples.televiz.fetch_cuvslam",
         description=(
-            f"Download the cuVSLAM {CUVSLAM_VERSION} C++ SDK and check its "
-            "SHA-256, clone cuVSLAM's source at the same release, build its "
-            "Python package and install it into this environment. cuVSLAM "
-            "is licensed under the NVIDIA Community License, which permits "
-            f"its use on NVIDIA platforms only: {LICENSE_URL}"
+            f"Install cuVSLAM {CUVSLAM_VERSION} into this environment: the "
+            "release's wheel where it has one for this Python and system, "
+            "and otherwise its C++ SDK and its source, from which the Python "
+            "package is built here. A download is checked against a pinned "
+            "SHA-256 and the source against a pinned commit. cuVSLAM is "
+            "licensed under the NVIDIA Community License, which permits its "
+            f"use on NVIDIA platforms only: {LICENSE_URL}"
         ),
     )
     parser.add_argument(
@@ -383,7 +504,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--cuda",
         type=int,
         choices=(12, 13),
-        help="CUDA major version of the SDK (default: the installed CuPy's)",
+        help="CUDA major version to install for (default: the installed CuPy's)",
     )
     parser.add_argument(
         "--prefix",
@@ -392,9 +513,14 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"download directory, not inside this checkout (default: {DEFAULT_PREFIX})",
     )
     parser.add_argument(
+        "--build",
+        action="store_true",
+        help="build the Python package even where the release has a wheel",
+    )
+    parser.add_argument(
         "--download-only",
         action="store_true",
-        help="download and verify the SDK and the source without building",
+        help="download and verify without building or installing",
     )
     return parser
 
@@ -423,9 +549,33 @@ def main(argv: list[str] | None = None) -> int:
                 f"{of_cupy}; the two share one process and must match",
                 file=sys.stderr,
             )
-        file, sha256 = select_archive(cuda, platform.machine())
-        require_tools(build=not args.download_only)
+        machine, installs = platform.machine(), not args.download_only
         prefix = resolve_prefix(args.prefix)
+        wheel = None if args.build else select_wheel(cuda, machine)
+        if wheel is not None:
+            require_tools(source=False, build=False, install=installs)
+            with locked(prefix):
+                path = download(prefix, wheel.file, wheel.sha256)
+                print(f"cuVSLAM {CUVSLAM_VERSION} wheel: {path}", file=sys.stderr)
+                if not loads_here(path):
+                    wheel = None
+                elif installs and install_wheel(path):
+                    print(
+                        "error: the wheel could not be installed; --build "
+                        "builds the Python package instead",
+                        file=sys.stderr,
+                    )
+                    return 1
+            if wheel is not None:
+                return 0
+        file, sha256 = select_archive(cuda, machine)
+        require_tools(build=installs, install=installs)
+        if not args.build:
+            print(
+                f"the cuVSLAM {CUVSLAM_VERSION} release has no wheel that this "
+                "Python and system can use: building its Python package",
+                file=sys.stderr,
+            )
         with locked(prefix):
             sdk = unpack(download(prefix, file, sha256))
             source = clone_source(prefix)

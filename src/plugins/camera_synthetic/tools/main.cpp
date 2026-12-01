@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <camera/camera_reader.hpp>
+#include <camera/cuda_pool.hpp>
 #include <camera_synthetic/synthetic_backend.hpp>
 
 #include <algorithm>
@@ -141,6 +142,54 @@ const char* name_of(const StreamDescription& stream)
     return "unknown";
 }
 
+const char* name_of(core::camera::DistortionModel model)
+{
+    switch (model)
+    {
+    case core::camera::DistortionModel::NONE:
+        return "no distortion";
+    case core::camera::DistortionModel::OPENCV:
+        return "OpenCV distortion";
+    case core::camera::DistortionModel::FISHEYE:
+        return "fisheye distortion";
+    case core::camera::DistortionModel::UNKNOWN:
+        break;
+    }
+    return "a distortion this build does not know";
+}
+
+const char* name_of(core::camera::Shutter shutter)
+{
+    switch (shutter)
+    {
+    case core::camera::Shutter::GLOBAL:
+        return "global";
+    case core::camera::Shutter::ROLLING:
+        return "rolling";
+    case core::camera::Shutter::UNKNOWN:
+        break;
+    }
+    return "unknown";
+}
+
+const char* name_of(core::camera::CaptureMoment moment)
+{
+    switch (moment)
+    {
+    case core::camera::CaptureMoment::EXPOSURE_START:
+        return "the start of exposure";
+    case core::camera::CaptureMoment::EXPOSURE_MIDDLE:
+        return "the middle of exposure";
+    case core::camera::CaptureMoment::EXPOSURE_END:
+        return "the end of exposure";
+    case core::camera::CaptureMoment::READOUT_END:
+        return "the end of readout";
+    case core::camera::CaptureMoment::UNKNOWN:
+        break;
+    }
+    return "an unknown moment";
+}
+
 // `endpoint` is the socket path of the plugin that publishes the group, when it is to be shown.
 void print_group(const GroupDescription& group, const std::string& endpoint = {})
 {
@@ -148,9 +197,34 @@ void print_group(const GroupDescription& group, const std::string& endpoint = {}
                 endpoint.c_str());
     for (const StreamDescription& stream : group.streams)
     {
-        std::printf("  %-24s %ux%u %s, %.2f fps, %u slots of %llu bytes\n", stream.id.c_str(), stream.width,
-                    stream.height, name_of(stream), stream.frame_rate, stream.slot_count,
-                    static_cast<unsigned long long>(stream.slot_bytes));
+        std::printf(
+            "  %-24s %ux%u %s, %.2f fps, %u slots of %llu bytes%s%s\n", stream.id.c_str(), stream.width, stream.height,
+            name_of(stream), stream.frame_rate, stream.slot_count, static_cast<unsigned long long>(stream.slot_bytes),
+            stream.memory == core::camera::MemoryKind::CUDA ? ", CUDA memory on " : "",
+            stream.memory == core::camera::MemoryKind::CUDA ? core::camera::cuda_device_name(stream.cuda_device).c_str() :
+                                                              "");
+        if (stream.intrinsics)
+        {
+            const core::camera::Intrinsics& lens = *stream.intrinsics;
+            std::printf("  %-24s lens fx %.2f fy %.2f cx %.2f cy %.2f, %s\n", "", lens.fx, lens.fy, lens.cx, lens.cy,
+                        name_of(lens.distortion_model));
+        }
+        if (stream.pose)
+        {
+            std::printf("  %-24s at %.4f %.4f %.4f m\n", "", stream.pose->position[0], stream.pose->position[1],
+                        stream.pose->position[2]);
+        }
+        if (stream.shutter != core::camera::Shutter::UNKNOWN ||
+            stream.capture_moment != core::camera::CaptureMoment::UNKNOWN)
+        {
+            std::printf("  %-24s %s shutter, capture time at %s\n", "", name_of(stream.shutter),
+                        name_of(stream.capture_moment));
+        }
+    }
+    if (group.imu)
+    {
+        std::printf(
+            "  %-24s %.0f samples per second, %u kept\n", "inertial sensor", group.imu->rate, group.imu->capacity);
     }
 }
 
@@ -190,11 +264,19 @@ struct Stage
 };
 
 // Whether every byte of the image is what the synthetic backend wrote for its frame number.
-bool is_synthetic(const ImageView& image, std::size_t stream)
+// An image in CUDA memory is copied to `scratch` to be looked at.
+bool is_synthetic(const ImageView& image, std::size_t stream, std::vector<std::byte>& scratch)
 {
-    const std::uint64_t frame = plugins::camera_synthetic::synthetic_frame_number(image.data);
+    std::span<const std::byte> pixels = image.data;
+    if (image.stream->memory == core::camera::MemoryKind::CUDA)
+    {
+        scratch.resize(image.stream->slot_bytes);
+        core::camera::copy_from_cuda(image.stream->cuda_device, scratch, image.cuda_plane(0)); // the slot's start
+        pixels = scratch;
+    }
+    const std::uint64_t frame = plugins::camera_synthetic::synthetic_frame_number(pixels);
     const std::byte fill = plugins::camera_synthetic::synthetic_fill(frame, stream);
-    const auto rest = image.data.subspan(std::min(image.data.size(), sizeof(frame)));
+    const auto rest = pixels.subspan(std::min(pixels.size(), sizeof(frame)));
     return image.info.device_frame_id == frame &&
            std::all_of(rest.begin(), rest.end(), [fill](std::byte value) { return value == fill; });
 }
@@ -233,6 +315,9 @@ int run(const Arguments& arguments)
                                       { "capture -> reader", {} } } };
     std::uint64_t skipped = 0;
     std::uint64_t corrupt = 0;
+    std::uint64_t samples = 0; // of the inertial sensor: the ones that came with the frame sets
+    std::uint64_t samples_lost = 0;
+    std::vector<std::byte> scratch;
     const std::int64_t started = now_ns();
     for (std::uint32_t i = 0; i < arguments.frames; ++i)
     {
@@ -251,11 +336,14 @@ int run(const Arguments& arguments)
         stages[3].add(timeline.sent_ns, received);
         stages[4].add(timeline.capture_ns, received);
         skipped += frames->skipped();
+        const std::size_t came = frames->imu().size();
+        samples += came;
+        samples_lost += frames->imu_count() - came;
         if (arguments.check_synthetic)
         {
             for (std::size_t stream = 0; stream < frames->image_count(); ++stream)
             {
-                corrupt += is_synthetic(frames->image(stream), stream) ? 0 : 1;
+                corrupt += is_synthetic(frames->image(stream), stream, scratch) ? 0 : 1;
             }
         }
     }
@@ -267,6 +355,11 @@ int run(const Arguments& arguments)
     for (Stage& stage : stages)
     {
         stage.print();
+    }
+    if (reader.group().imu)
+    {
+        std::printf("inertial sensor: %llu samples with the frame sets, %llu lost\n",
+                    static_cast<unsigned long long>(samples), static_cast<unsigned long long>(samples_lost));
     }
     if (arguments.check_synthetic)
     {

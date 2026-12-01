@@ -126,16 +126,28 @@ public:
      * @brief Publish one frame set. images[i] belongs to stream i and names a slot taken with
      * acquire_slot or claim_slot.
      * @param timeline capture_ns and sdk_ready_ns from the backend; the rest is filled in here.
+     * @param imu_count The samples the group's inertial sensor has written so far, which
+     * readers are told with the frame set; 0 for a group without one.
      * @return The frame set's sequence number.
      * @throws std::invalid_argument if the images do not match the group or do not fit its slots.
      */
-    std::uint64_t publish(GroupId group, std::span<const ImageInfo> images, const FrameTimeline& timeline);
+    std::uint64_t publish(GroupId group,
+                          std::span<const ImageInfo> images,
+                          const FrameTimeline& timeline,
+                          std::uint64_t imu_count = 0);
 
     /**
      * @brief Tell readers the camera restarted: the generation changes and the ring is emptied.
      * Frame sets readers already hold stay valid, and their slots unused, until released.
      */
     void restart_group(GroupId group);
+
+    /**
+     * @brief Take back what the camera's side of a group had, for a camera whose backend is let
+     * go of: the slots it took and did not publish are free again, and its slot-free callback
+     * is dropped and no longer running when this returns. What readers hold stays theirs.
+     */
+    void detach_backend(GroupId group);
 
     // ---- reader side -----------------------------------------------------------------------
 
@@ -189,6 +201,7 @@ private:
         std::uint32_t generation = 0;
         FrameTimeline timeline;
         std::array<ImageInfo, MAX_STREAMS_PER_GROUP> images;
+        std::uint64_t imu_count = 0;
     };
 
     struct Subscription

@@ -3,12 +3,16 @@
 
 #include "inc/camera/camera_host.hpp"
 
+#include "inc/camera/cuda_pool.hpp"
 #include "inc/camera/endpoint.hpp"
 #include "inc/camera/host_pool.hpp"
+#include "inc/camera/imu_ring.hpp"
 
 #include <log_bridge/logger.hpp>
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -19,12 +23,32 @@ namespace core::camera
 namespace
 {
 
+// How much of what an inertial sensor measures its ring holds, when the camera does not say.
+constexpr double IMU_RING_SECONDS = 2.0;
+
+// One stream's slots, in the kind of memory the stream is described with.
+struct StreamPool
+{
+    std::unique_ptr<HostPool> host;
+    std::unique_ptr<CudaPool> cuda;
+
+    std::uint32_t slot_count() const
+    {
+        return host ? host->slot_count() : cuda->slot_count();
+    }
+
+    int descriptor() const
+    {
+        return host ? host->descriptor() : cuda->descriptor();
+    }
+};
+
 // One camera's way into the publisher: slots come from the camera's own pools.
 class PoolOutput final : public FrameOutput
 {
 public:
-    PoolOutput(Publisher& publisher, GroupId group, std::vector<std::unique_ptr<HostPool>>& pools)
-        : m_publisher(publisher), m_group(group), m_pools(pools)
+    PoolOutput(Publisher& publisher, GroupId group, std::vector<StreamPool>& pools, ImuRing* imu)
+        : m_publisher(publisher), m_group(group), m_pools(pools), m_imu(imu)
     {
     }
 
@@ -35,17 +59,34 @@ public:
         {
             return std::nullopt;
         }
-        return WritableImage{ *slot, m_pools.at(stream)->slot(*slot) };
+        const StreamPool& pool = m_pools.at(stream);
+        return pool.host ? WritableImage{ *slot, pool.host->slot(*slot), 0 } :
+                           WritableImage{ *slot, {}, pool.cuda->slot(*slot) };
     }
 
     std::uint32_t slot_count(std::size_t stream) const override
     {
-        return m_pools.at(stream)->slot_count();
+        return m_pools.at(stream).slot_count();
     }
 
     std::span<std::byte> slot_memory(std::size_t stream, std::uint32_t slot) override
     {
-        return m_pools.at(stream)->slot(slot);
+        const StreamPool& pool = m_pools.at(stream);
+        if (!pool.host)
+        {
+            throw std::logic_error("the stream's slots are in CUDA memory: ask for slot_cuda_memory()");
+        }
+        return pool.host->slot(slot);
+    }
+
+    CudaAddress slot_cuda_memory(std::size_t stream, std::uint32_t slot) override
+    {
+        const StreamPool& pool = m_pools.at(stream);
+        if (!pool.cuda)
+        {
+            throw std::logic_error("the stream's slots are in host memory: ask for slot_memory()");
+        }
+        return pool.cuda->slot(slot);
     }
 
     void claim(std::size_t stream, std::uint32_t slot) override
@@ -65,7 +106,16 @@ public:
 
     std::uint64_t publish(std::span<const ImageInfo> images, const FrameTimeline& timeline) override
     {
-        return m_publisher.publish(m_group, images, timeline);
+        return m_publisher.publish(m_group, images, timeline, m_imu != nullptr ? m_imu->written() : 0);
+    }
+
+    void add_imu(std::span<const ImuSample> samples) override
+    {
+        if (m_imu == nullptr)
+        {
+            throw std::logic_error("the camera described no inertial sensor, and hands over samples of one");
+        }
+        m_imu->write(samples);
     }
 
     void restart() override
@@ -76,15 +126,47 @@ public:
 private:
     Publisher& m_publisher;
     GroupId m_group;
-    std::vector<std::unique_ptr<HostPool>>& m_pools;
+    std::vector<StreamPool>& m_pools;
+    ImuRing* m_imu; // the samples of the camera's inertial sensor; null for a camera without one
 };
+
+// Whether a camera that comes back has the streams and the inertial sensor it left with: its
+// group, the pools, the sample ring and what readers mapped all rest on them. Its parameters
+// are not compared: readers keep the ones they were told.
+bool same_streams(const GroupDescription& before, const GroupDescription& now)
+{
+    if (before.streams.size() != now.streams.size() || before.imu.has_value() != now.imu.has_value() ||
+        (now.imu && before.imu->capacity != now.imu->capacity))
+    {
+        return false;
+    }
+    for (std::size_t i = 0; i < now.streams.size(); ++i)
+    {
+        const StreamDescription& a = before.streams[i];
+        const StreamDescription& b = now.streams[i];
+        bool same = a.id == b.id && a.pixel_format == b.pixel_format && a.memory == b.memory && a.width == b.width &&
+                    a.height == b.height && a.plane_count == b.plane_count && a.slot_bytes == b.slot_bytes &&
+                    a.slot_count == b.slot_count && a.frame_rate == b.frame_rate && a.cuda_device == b.cuda_device;
+        for (std::uint32_t plane = 0; same && plane < b.plane_count; ++plane)
+        {
+            same = a.planes[plane].offset_bytes == b.planes[plane].offset_bytes &&
+                   a.planes[plane].stride_bytes == b.planes[plane].stride_bytes;
+        }
+        if (!same)
+        {
+            return false;
+        }
+    }
+    return true;
+}
 
 struct Camera
 {
-    std::unique_ptr<CameraSource> source;
+    std::unique_ptr<CameraSource> source; // empty while the camera is lost
     std::string id;
     GroupId group = 0;
-    std::vector<std::unique_ptr<HostPool>> pools; // one per stream
+    std::vector<StreamPool> pools; // one per stream
+    std::unique_ptr<ImuRing> imu; // for a camera with an inertial sensor
     std::unique_ptr<PoolOutput> output;
     PublisherStats logged; // the counters at the previous log_activity()
 };
@@ -119,10 +201,6 @@ CameraHost::~CameraHost()
 
 void CameraHost::add_camera(std::unique_ptr<CameraSource> source, std::uint32_t slot_count)
 {
-    if (m_impl->started)
-    {
-        throw std::logic_error("cameras are added before the camera host starts");
-    }
     GroupDescription description = source->describe();
     for (StreamDescription& stream : description.streams)
     {
@@ -131,27 +209,122 @@ void CameraHost::add_camera(std::unique_ptr<CameraSource> source, std::uint32_t 
             stream.slot_count = slot_count;
         }
     }
+    if (description.imu && description.imu->capacity == 0 && std::isfinite(description.imu->rate))
+    {
+        // Room for what the sensor measures in a while, so that a reader which is away for
+        // that long still finds every sample.
+        const double samples = std::clamp(description.imu->rate * IMU_RING_SECONDS, 256.0, double{ MAX_IMU_SAMPLES });
+        description.imu->capacity = static_cast<std::uint32_t>(samples);
+    }
+    // A description that is not usable is refused before any memory is allocated for it, and
+    // a camera whose memory cannot be had is not published.
+    if (const std::string problem = problem_with(description); !problem.empty())
+    {
+        throw std::invalid_argument(problem);
+    }
+
+    // A camera that was lost comes back into its group: readers kept their connections and
+    // what they hold, and see a restart.
+    for (const auto& known : m_impl->cameras)
+    {
+        if (known->id == description.id && !known->source)
+        {
+            if (!same_streams(m_impl->publisher.group_description(known->group), description))
+            {
+                throw std::invalid_argument("camera '" + description.id +
+                                            "' came back with other streams or another inertial sensor than "
+                                            "it had; its readers have the memory of the camera it was");
+            }
+            known->output->restart();
+            if (m_impl->started)
+            {
+                try
+                {
+                    source->start(*known->output);
+                }
+                catch (...)
+                {
+                    source->stop();
+                    m_impl->publisher.detach_backend(known->group);
+                    throw;
+                }
+            }
+            known->source = std::move(source);
+            m_impl->logger->info("camera '{}' is back", description.id);
+            return;
+        }
+    }
 
     auto camera = std::make_unique<Camera>();
     camera->id = description.id;
-    // Refuses a description that is not usable before any memory is allocated for it.
-    const GroupId group = m_impl->publisher.add_group(description, source->backend_reserve());
-    camera->group = group;
     std::vector<int> descriptors;
     for (const StreamDescription& stream : description.streams)
     {
-        camera->pools.push_back(std::make_unique<HostPool>(stream.slot_count, stream.slot_bytes, "camera." + stream.id));
-        descriptors.push_back(camera->pools.back()->descriptor());
+        StreamPool pool;
+        if (stream.memory == MemoryKind::CUDA)
+        {
+            pool.cuda = std::make_unique<CudaPool>(stream.cuda_device, stream.slot_count, stream.slot_bytes);
+        }
+        else
+        {
+            pool.host = std::make_unique<HostPool>(stream.slot_count, stream.slot_bytes, "camera." + stream.id);
+        }
+        descriptors.push_back(pool.descriptor());
+        camera->pools.push_back(std::move(pool));
     }
+    if (description.imu)
+    {
+        camera->imu = std::make_unique<ImuRing>(description.imu->capacity, "camera." + description.id + ".imu");
+        descriptors.push_back(camera->imu->descriptor());
+    }
+    const GroupId group = m_impl->publisher.add_group(description, source->backend_reserve());
+    camera->group = group;
     m_impl->endpoint.set_group_memory(group, std::move(descriptors));
-    camera->output = std::make_unique<PoolOutput>(m_impl->publisher, group, camera->pools);
+    camera->output = std::make_unique<PoolOutput>(m_impl->publisher, group, camera->pools, camera->imu.get());
     camera->source = std::move(source);
 
     const StreamDescription& first = description.streams.front();
-    m_impl->logger->info("camera '{}': {} stream(s), {}x{} at {:.2f} fps, {} slots of {} bytes each", description.id,
-                         description.streams.size(), first.width, first.height, first.frame_rate, first.slot_count,
-                         first.slot_bytes);
+    m_impl->logger->info("camera '{}': {} stream(s), {}x{} at {:.2f} fps, {} slots of {} bytes each in {}",
+                         description.id, description.streams.size(), first.width, first.height, first.frame_rate,
+                         first.slot_count, first.slot_bytes,
+                         first.memory == MemoryKind::CUDA ? "CUDA memory on " + cuda_device_name(first.cuda_device) :
+                                                            std::string("host memory"));
+    // Added while the host serves, the camera starts at once; one that cannot start is
+    // stopped again and stays without a source, as a camera that was lost does.
+    if (m_impl->started)
+    {
+        try
+        {
+            camera->source->start(*camera->output);
+        }
+        catch (...)
+        {
+            camera->source->stop();
+            m_impl->publisher.detach_backend(camera->group);
+            camera->source.reset();
+            m_impl->cameras.push_back(std::move(camera));
+            throw;
+        }
+    }
     m_impl->cameras.push_back(std::move(camera));
+}
+
+std::vector<std::string> CameraHost::release_lost()
+{
+    std::vector<std::string> lost;
+    for (const auto& camera : m_impl->cameras)
+    {
+        if (camera->source && camera->source->lost())
+        {
+            // Stopped first, so that nothing publishes; then what it had taken and not published
+            // is free again, and only then is the source let go of.
+            camera->source->stop();
+            m_impl->publisher.detach_backend(camera->group);
+            camera->source.reset();
+            lost.push_back(camera->id);
+        }
+    }
+    return lost;
 }
 
 void CameraHost::start()
@@ -166,7 +339,10 @@ void CameraHost::start()
         m_impl->endpoint.start();
         for (const auto& camera : m_impl->cameras)
         {
-            camera->source->start(*camera->output);
+            if (camera->source)
+            {
+                camera->source->start(*camera->output);
+            }
         }
     }
     catch (...)
@@ -187,7 +363,10 @@ void CameraHost::stop()
     // Cameras first: nothing publishes into a pool or the endpoint once they have stopped.
     for (const auto& camera : m_impl->cameras)
     {
-        camera->source->stop();
+        if (camera->source)
+        {
+            camera->source->stop();
+        }
     }
     m_impl->endpoint.stop();
     m_impl->started = false;

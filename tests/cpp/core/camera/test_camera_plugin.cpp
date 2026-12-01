@@ -15,7 +15,9 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -176,7 +178,8 @@ private:
     std::vector<std::vector<CameraConfig>> m_calls;
 };
 
-// Stands for a vendor's capture code: opens an idle camera for each one it is given.
+// Stands for a vendor's capture code: opens an idle camera for each one it is given. A camera
+// with the option `unplugged` is not there to be opened.
 Backend standin_backend(const std::string& name, Opened& opened)
 {
     Backend backend;
@@ -185,14 +188,203 @@ Backend standin_backend(const std::string& name, Opened& opened)
     backend.open = [&opened](std::span<const CameraConfig> cameras)
     {
         opened.add(cameras);
-        std::vector<std::unique_ptr<CameraSource>> sources;
+        std::vector<OpenedCamera> sources;
         for (const CameraConfig& camera : cameras)
         {
-            sources.push_back(std::make_unique<IdleSource>(camera.id));
+            sources.push_back(camera.options.contains("unplugged") ?
+                                  OpenedCamera{ nullptr, "it is not plugged in" } :
+                                  OpenedCamera{ std::make_unique<IdleSource>(camera.id), {} });
         }
         return sources;
     };
     return backend;
+}
+
+// The cameras a test plugs in and pulls out while a plugin runs, each with the width of its
+// images. The plugin looks from its thread and a camera from its own.
+class Rig
+{
+public:
+    void plug(const std::string& id, std::uint32_t width = 64)
+    {
+        const std::lock_guard<std::mutex> lock(m_mutex);
+        m_plugged[id] = width;
+    }
+
+    void unplug(const std::string& id)
+    {
+        const std::lock_guard<std::mutex> lock(m_mutex);
+        m_plugged.erase(id);
+    }
+
+    std::optional<std::uint32_t> width_of(const std::string& id)
+    {
+        const std::lock_guard<std::mutex> lock(m_mutex);
+        const auto found = m_plugged.find(id);
+        return found == m_plugged.end() ? std::nullopt : std::optional<std::uint32_t>(found->second);
+    }
+
+    std::vector<std::string> plugged()
+    {
+        const std::lock_guard<std::mutex> lock(m_mutex);
+        std::vector<std::string> ids;
+        for (const auto& [id, width] : m_plugged)
+        {
+            ids.push_back(id);
+        }
+        return ids;
+    }
+
+private:
+    std::mutex m_mutex;
+    std::map<std::string, std::uint32_t> m_plugged;
+};
+
+// A camera of a rig: publishes a frame set every few milliseconds while it is plugged in, and
+// says that it is lost when it is pulled out.
+class RigSource final : public CameraSource
+{
+public:
+    RigSource(std::string id, std::uint32_t width, Rig& rig) : m_id(std::move(id)), m_width(width), m_rig(rig)
+    {
+    }
+
+    ~RigSource() override
+    {
+        stop();
+    }
+
+    GroupDescription describe() const override
+    {
+        StreamDescription stream;
+        stream.id = m_id + "/0";
+        stream.pixel_format = PixelFormat::GRAY8;
+        stream.width = m_width;
+        stream.height = 48;
+        stream.plane_count = 1;
+        stream.planes[0].stride_bytes = m_width;
+        stream.slot_bytes = static_cast<std::uint64_t>(m_width) * 48;
+        stream.frame_rate = 500.0;
+        return { .id = m_id, .streams = { stream } };
+    }
+
+    void start(FrameOutput& output) override
+    {
+        m_stopping = false;
+        m_thread = std::thread([this, &output] { run(output); });
+    }
+
+    void stop() override
+    {
+        m_stopping = true;
+        if (m_thread.joinable())
+        {
+            m_thread.join();
+        }
+    }
+
+    bool lost() const override
+    {
+        return m_lost;
+    }
+
+private:
+    void run(FrameOutput& output)
+    {
+        for (std::uint64_t frame = 0; !m_stopping; ++frame)
+        {
+            if (!m_rig.width_of(m_id))
+            {
+                m_lost = true;
+                return;
+            }
+            if (const std::optional<WritableImage> image = output.acquire(0))
+            {
+                ImageInfo info;
+                info.slot = image->slot;
+                info.device_frame_id = frame;
+                output.publish({ &info, 1 }, {});
+            }
+            std::this_thread::sleep_for(2ms);
+        }
+    }
+
+    std::string m_id;
+    std::uint32_t m_width;
+    Rig& m_rig;
+    std::thread m_thread;
+    std::atomic<bool> m_stopping{ false };
+    std::atomic<bool> m_lost{ false };
+};
+
+// A backend whose cameras are those of a rig: one that is not plugged in is not there to be
+// opened, and the backend finds the ones that are.
+Backend rig_backend(Rig& rig)
+{
+    Backend backend;
+    backend.name = "rig";
+    backend.description = "cameras a test plugs in and pulls out";
+    backend.open = [&rig](std::span<const CameraConfig> cameras)
+    {
+        std::vector<OpenedCamera> opened;
+        for (const CameraConfig& camera : cameras)
+        {
+            const std::optional<std::uint32_t> width = rig.width_of(camera.id);
+            opened.push_back(width ? OpenedCamera{ std::make_unique<RigSource>(camera.id, *width, rig), {} } :
+                                     OpenedCamera{ nullptr, "it is not plugged in" });
+        }
+        return opened;
+    };
+    backend.discover = [&rig]
+    {
+        std::vector<CameraConfig> found;
+        for (const std::string& id : rig.plugged())
+        {
+            found.push_back({ id, "rig", {} });
+        }
+        return found;
+    };
+    return backend;
+}
+
+// Waits, for longer than the plugin takes to look again, until something holds.
+bool eventually(const std::function<bool()>& holds)
+{
+    const auto deadline = std::chrono::steady_clock::now() + 15s;
+    while (!holds())
+    {
+        if (std::chrono::steady_clock::now() > deadline)
+        {
+            return false;
+        }
+        std::this_thread::sleep_for(20ms);
+    }
+    return true;
+}
+
+// The ids a reader that looks for cameras finds; nothing while no plugin answers.
+std::vector<std::string> published()
+{
+    std::vector<std::string> ids;
+    try
+    {
+        for (const GroupListing& group : CameraReader::list())
+        {
+            ids.push_back(group.group.id);
+        }
+    }
+    catch (const CameraReaderError&)
+    {
+    }
+    return ids;
+}
+
+// The generation of the next frame set a reader gets, which it gives back at once; nothing
+// when none comes in `timeout`.
+std::optional<std::uint32_t> next_generation(CameraReader& reader, std::chrono::milliseconds timeout)
+{
+    const std::optional<FrameSet> frames = reader.next(timeout);
+    return frames ? std::optional<std::uint32_t>(frames->generation()) : std::nullopt;
 }
 
 // run_camera_plugin() as the main() of a plugin, on a thread of this process.
@@ -446,6 +638,100 @@ TEST_CASE("a plugin that is not told which cameras to serve reads the user's fil
     REQUIRE(run_to_end(standin_backend("rig", opened), { "--auto" }).exit_code == 1);
 }
 
+TEST_CASE("a plugin serves the cameras that are there, without the ones that are not", "[unit][camera]")
+{
+    const UserDirectories user;
+    Opened opened;
+    const Backend backend = standin_backend("rig", opened);
+    {
+        PluginRun plugin(backend, { "--camera=head", "--camera=wrist:unplugged=yes", "--camera=chest" });
+        const std::vector<GroupListing> groups = list_when_served();
+        REQUIRE(groups.size() == 2);
+        REQUIRE(groups[0].group.id == "head");
+        REQUIRE(groups[1].group.id == "chest");
+        // The backend was asked for all three, in one call.
+        REQUIRE(opened.calls().back().size() == 3);
+        REQUIRE_THROWS_WITH(CameraReader::open("wrist"), ContainsSubstring("wrist"));
+        REQUIRE(plugin.stop() == 0);
+    }
+}
+
+TEST_CASE("a plugin waits for a camera that is not there, and serves it when it comes", "[unit][camera]")
+{
+    const UserDirectories user;
+    Rig rig;
+    PluginRun plugin(rig_backend(rig), { "--camera=head", "--camera=wrist", "--instance=bench" });
+
+    // None of its cameras is there: the plugin runs all the same, and answers that it
+    // publishes nothing.
+    REQUIRE(eventually(
+        []
+        {
+            try
+            {
+                return CameraReader::list({ .instance = "bench" }).empty();
+            }
+            catch (const CameraReaderError&)
+            {
+                return false; // it does not listen yet
+            }
+        }));
+    REQUIRE_THROWS_AS(CameraReader::open("wrist"), CameraReaderError);
+
+    // One comes: it is served, and read, while the other is still waited for.
+    rig.plug("wrist");
+    REQUIRE(eventually([] { return published() == std::vector<std::string>{ "wrist" }; }));
+    CameraReader wrist = CameraReader::open("wrist");
+    REQUIRE(next_generation(wrist, 2s).has_value());
+    REQUIRE_THROWS_AS(CameraReader::open("head"), CameraReaderError);
+
+    rig.plug("head");
+    REQUIRE(eventually([] { return published().size() == 2; }));
+    CameraReader head = CameraReader::open("head");
+    REQUIRE(next_generation(head, 2s).has_value());
+    REQUIRE(plugin.stop() == 0);
+}
+
+TEST_CASE("a camera that goes away and comes back goes on for its readers", "[unit][camera]")
+{
+    const UserDirectories user;
+    Rig rig;
+    rig.plug("head");
+    rig.plug("wrist");
+    PluginRun plugin(rig_backend(rig), { "--camera=head", "--camera=wrist" });
+    REQUIRE(eventually([] { return published().size() == 2; }));
+    CameraReader head = CameraReader::open("head");
+    CameraReader wrist = CameraReader::open("wrist");
+    const std::optional<std::uint32_t> before = next_generation(head, 2s);
+    REQUIRE(before.has_value());
+
+    // Pulled out: nothing comes from it any more, which its reader sees as a timeout and not
+    // as an error, and the plugin's other camera goes on.
+    rig.unplug("head");
+    REQUIRE(eventually([&head] { return !next_generation(head, 300ms).has_value(); }));
+    REQUIRE(next_generation(wrist, 2s).has_value());
+
+    // Back: the same reader gets frame sets again, of the next generation.
+    rig.plug("head");
+    REQUIRE(eventually([&head] { return next_generation(head, 300ms).has_value(); }));
+    REQUIRE(next_generation(head, 2s) == *before + 1);
+    REQUIRE(next_generation(wrist, 2s).has_value());
+    REQUIRE(plugin.stop() == 0);
+}
+
+TEST_CASE("a plugin that serves what it finds also finds what is plugged in later", "[unit][camera]")
+{
+    const UserDirectories user;
+    Rig rig;
+    // Nothing is plugged in and no file names a camera: the plugin runs and keeps looking.
+    PluginRun plugin(rig_backend(rig), {});
+    rig.plug("rig-17");
+    REQUIRE(eventually([] { return published() == std::vector<std::string>{ "rig-17" }; }));
+    rig.plug("rig-18");
+    REQUIRE(eventually([] { return published().size() == 2; }));
+    REQUIRE(plugin.stop() == 0);
+}
+
 TEST_CASE("a plugin that cannot run ends with an error and serves nothing", "[unit][camera]")
 {
     const UserDirectories user;
@@ -460,12 +746,12 @@ TEST_CASE("a plugin that cannot run ends with an error and serves nothing", "[un
 
     // A backend that does not return a camera for each one it was given.
     Backend losing = backend;
-    losing.open = [](std::span<const CameraConfig>) { return std::vector<std::unique_ptr<CameraSource>>(); };
+    losing.open = [](std::span<const CameraConfig>) { return std::vector<OpenedCamera>(); };
     REQUIRE(run_to_end(losing, { "--camera=head" }).exit_code == 1);
 
     // A backend that refuses a camera's options, and a pool too small for any reader.
     Backend refusing = backend;
-    refusing.open = [](std::span<const CameraConfig> cameras) -> std::vector<std::unique_ptr<CameraSource>>
+    refusing.open = [](std::span<const CameraConfig> cameras) -> std::vector<OpenedCamera>
     { throw std::invalid_argument("camera '" + cameras.front().id + "' (rig backend): there is no option 'colour'"); };
     REQUIRE(run_to_end(refusing, { "--camera=head:colour=red" }).exit_code == 1);
     REQUIRE(run_to_end(backend, { "--camera=head", "--slots=1" }).exit_code == 1);
