@@ -134,7 +134,10 @@ def _make_window(config: AppConfig):
     camera = OrbitCamera(
         display.window_width, display.window_height, display.window_fov_deg
     )
-    return DesktopWindow(camera, Mailbox("window_images"))
+    # A drawn camera's renderer takes an EGL context of its own.
+    entry = config.source.camera
+    drawn = entry.get("type") == "synthetic" and entry.get("scene") is not None
+    return DesktopWindow(camera, Mailbox("window_images"), egl_only=drawn)
 
 
 def build_pipeline(config: AppConfig, session=None, window=None) -> Pipeline:
