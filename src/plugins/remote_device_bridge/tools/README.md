@@ -14,10 +14,24 @@ Commands run from the repository root. `remote_device_bridge` is the bridge from
 ## remote_hand_sender_synthetic
 
 Stands in for a hand plugin: connects to a bridge over TCP and pushes two synthetic hands (fingers open and close
-on a 4 s sine) at `--rate-hz`, with the bridge's wrist pose as the hand root once it has one. `--schema-bytes=<n>`
-adds a schema channel of fixed-size payloads at `--schema-rate-hz` for bandwidth tests; `--hands=0` / `--wrist=0`
-drop the hand channels / wrist pull. It exits after `--duration-s` (default: on Ctrl+C), or with status 1 when the
-bridge disconnects.
+on a 4 s sine), with the bridge's wrist pose as the hand root once it has one, and optionally a schema channel of
+fixed-size payloads for bandwidth tests.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--remote=<host>[:<port>]` | `127.0.0.1:47500` | Bridge to connect to. |
+| `--rate-hz=<n>` | `90` | Hand sample rate, per hand, from 1 to 1000. |
+| `--duration-s=<s>` | `0` | Stop after this many seconds (a finite number, 0 or more); `0` runs until Ctrl+C. |
+| `--schema-bytes=<n>` | `0` | Also open a schema channel (`synthetic_tactile`) with samples of this size. `0` opens none. The bridge refuses the channel when the size exceeds its `--max-schema-bytes`; the sender warns when the size exceeds the bridge's default and keeps running. Samples of at most 8388564 bytes (8 MiB minus the 44-byte frame header and sample prefix) are sent. A larger size, up to 16777196, is accepted but never sent: the sender logs `dropped a <frame size>-byte sample, larger than the channel's 8388608-byte send queue` once and keeps running, and its `5s:` line shows `schema=0` and `dropped queue` above 0, while the `[sender]` line's `schema=` still counts every sample. |
+| `--schema-rate-hz=<n>` | `180` | Schema sample rate, from 1 to 1000. |
+| `--hands=0\|1` | `1` | `0` opens no hand channels. |
+| `--wrist=0\|1` | `1` | `0` does not ask the bridge for wrist poses. |
+| `--help`, `-h` | | Print usage and exit. |
+
+It exits with status 1 when it cannot connect, when the bridge refuses or disconnects it, when Ctrl+C stops it while
+it waits for the bridge, on an unknown argument or a bad value, and when the flags leave nothing to send
+(`--hands=0 --wrist=0` without `--schema-bytes`). Ctrl+C while it streams exits with status 0. A
+refused channel does not stop it.
 
 Built to `build/bin/`; a plain `cmake --install build` installs it to `install/bin/`, but the `remote_device_bridge`
 component does not include it.
@@ -36,7 +50,7 @@ connected; mode=hands+wrist, tick 90 Hz
 stopping after <n> frames, 0 schema samples
 ```
 
-The `[sender]` line repeats once per second; the bridge logs a matching `5s: rx hand=...` line per client. The wrist
+The `[sender]` line repeats once per second; the bridge logs a matching `5s: rx hand=...` line per plugin. The wrist
 fields read `valid=1,tracked=1` only while a headset or controller gives the runtime a wrist pose.
 
 ## latency_probe_xrclient.py
