@@ -762,6 +762,96 @@ async def test_a_session_whose_lock_file_is_empty_is_read_at_every_look_and_one_
     assert [reader.look(), reader.look()][-1] == [f"{first.session_id}/episode_1"]
 
 
+async def test_a_copy_taken_while_a_recorder_held_the_session_is_told_from_the_session_as_the_recorder_left_it(
+    tmp_path,
+):
+    root, backup = tmp_path / "out", tmp_path / "backup"
+    service = RecordingService(_config(root))
+    session = await service.open_session()
+    episode = await service.start_episode("t", "op")
+    await submit_all(service, episode.episode_id, take_samples(seconds=0.2))
+    # A live copy, taken while the take is written. The recorder then finishes within the same beat.
+    shutil.copytree(session.session_path, backup)
+    at_copy = _lock_file(backup).read_bytes()
+    await service.stop_episode(episode.episode_id)
+    assert (await service.close()).released
+    # What the recorder left is a value the copy cannot hold: its release wrote a beat of its own.
+    assert _lock_file(session.session_path).read_bytes() != at_copy
+    reader = _Reader(root, watch=0.0)
+    assert reader.look() == [] and reader.look() == []
+    _put_in_place_of(session.session_path, backup)
+    assert reader.look() == [f"{session.session_id}/episode_0"]
+
+
+async def test_a_copy_of_an_earlier_moment_of_the_same_holding_is_told_by_the_count_of_its_beats(tmp_path):
+    root, backup = tmp_path / "out", tmp_path / "backup"
+    service = RecordingService(_config(root))
+    session = await service.open_session()
+    interrupted = await _interrupted_take(service)
+    shutil.copytree(session.session_path, backup)  # a take waits in the copy
+    assert (await service.discard_pending(interrupted.episode_id)).disposition is Disposition.DISCARDED
+    assert (await service.close()).released
+    earlier, left = _lock_file(backup).read_bytes().split(), _lock_file(session.session_path).read_bytes().split()
+    # One holder, so one token: only the count says that the copy is of an earlier moment.
+    assert earlier[0] == left[0] and earlier[1] != left[1]
+    reader = _Reader(root, watch=0.0)
+    assert reader.look() == [] and reader.look() == []
+    _put_in_place_of(session.session_path, backup)
+    assert reader.look() == [interrupted.episode_id]
+
+
+async def test_a_session_without_a_lock_file_is_never_remembered_though_its_config_reads_and_nothing_waits(
+    tmp_path, monkeypatch
+):
+    root, side = tmp_path / "out", tmp_path / "side"
+    quiet = await _kept_only(side / "quiet")
+    waiting, _left = await _left_by_a_recorder_that_is_gone(side / "waiting")
+    by_hand = root / "by_hand"
+    shutil.copytree(quiet.session_path, by_hand)
+    _lock_file(by_hand).unlink()
+    opened = []
+    real_scan = output_scan.scan_session
+    monkeypatch.setattr(output_scan, "scan_session", lambda path: opened.append(path.name) or real_scan(path))
+    reader = _Reader(root, watch=0.0)
+    # Everything that lets a session settle is there but a recorder's word of who held it last.
+    assert reader.look() == [] and reader.look() == []
+    assert opened == ["by_hand"] * 2 and reader.scan._settled == {}
+    _put_in_place_of(by_hand, waiting.session_path)
+    _lock_file(by_hand).unlink()
+    # Listed as another session's records found here, which is what they are.
+    assert reader.look() == ["by_hand/episode_1"]
+
+
+async def test_a_recorder_that_takes_the_session_while_its_records_are_read_has_it_read_again(
+    tmp_path, monkeypatch
+):
+    root = tmp_path / "out"
+    session = await _kept_only(root)
+    real_scan = output_scan.scan_session
+    acted: list[str] = []
+
+    def read_then_a_recorder_acts(path):
+        found = real_scan(path)
+        if not acted:
+            # Right after the records were read: a recorder opens the session, leaves a take and closes.
+            async def a_recorder() -> None:
+                again = RecordingService(_config(root))
+                await again.open_session(session.session_id)
+                acted.append((await _interrupted_take(again)).episode_id)
+                assert (await again.close()).released
+
+            worker = threading.Thread(target=lambda: asyncio.run(a_recorder()))
+            worker.start()
+            worker.join()
+        return found
+
+    monkeypatch.setattr(output_scan, "scan_session", read_then_a_recorder_acts)
+    reader = _Reader(root, watch=0.0)
+    # The look saw the session as it was before the recorder came, and remembers it by what its lock held then.
+    assert reader.look() == [] and len(acted) == 1
+    assert reader.look() == acted
+
+
 async def test_a_lock_file_that_is_a_link_is_not_followed_and_its_session_is_never_remembered(
     tmp_path, monkeypatch
 ):
