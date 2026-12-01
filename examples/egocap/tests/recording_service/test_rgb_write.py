@@ -17,7 +17,7 @@ class _Store:
     def __init__(self):
         self.frames = []
 
-    def append_video(self, source, frame, capture_time, receive_time, intrinsics):
+    def append_video(self, source, frame, capture_time, receive_time, intrinsics, source_sequence=None):
         self.frames.append(frame)
 
 
