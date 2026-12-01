@@ -35,8 +35,8 @@
 #   AGENTIC_REMOTE_ISAAC_CAPTURE_PY  the Isaac Capture Python package built for it
 #   AGENTIC_REMOTE_APAI_SRC          the src folder of the APAI checkout
 #   AGENTIC_REMOTE_EXPERIMENT_DIR    the experiment folder
-#   AGENTIC_REMOTE_CAMERA_PR         the camera_streamer example of the camera
-#                                    pull request
+#   AGENTIC_REMOTE_CAMERA_PR         the camera streamer's folder,
+#                                    examples/camera_streamer
 # Optional, from FILE or the environment:
 #   AGENTIC_REMOTE_VIEWER_HOST       the address the viewer listens on, for
 #                                    example this machine's address on the

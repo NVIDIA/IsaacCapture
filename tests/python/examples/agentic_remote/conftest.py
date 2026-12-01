@@ -49,7 +49,7 @@ APAI_SRC_ENV = "AGENTIC_REMOTE_APAI_SRC"
 APAI_EXTRA_MODULES = ("pinocchio",)
 # The experiment folder (read-only); tests marked "experiment" skip without it.
 EXPERIMENT_DIR_ENV = "AGENTIC_REMOTE_EXPERIMENT_DIR"
-# The camera_streamer example of the camera pull request (read-only).
+# The camera streamer's folder, examples/camera_streamer (read-only).
 CAMERA_PR_ENV = "AGENTIC_REMOTE_CAMERA_PR"
 
 _apai_src = os.environ.get(APAI_SRC_ENV)
@@ -177,7 +177,7 @@ def experiment_dir() -> Path:
 
 @pytest.fixture(scope="session")
 def camera_pr_dir() -> Path:
-    """The camera pull request's example folder; skipped without it. Read-only."""
+    """The camera streamer's folder; the test is skipped without it. Read-only."""
     return _env_folder(CAMERA_PR_ENV)
 
 

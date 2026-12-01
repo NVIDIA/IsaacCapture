@@ -912,7 +912,7 @@ def test_the_bridge_program_does_not_start_on_the_wrong_stream(tmp_path, capfd):
     finally:
         receiver.stop()
 
-    # Without the pull request's folder the real slots cannot be opened.
+    # Without the camera streamer's folder the real slots cannot be opened.
     assert frame_bridge.main(["--receiver-socket", "a", "--listen", "b"]) == (
         frame_bridge.EXIT_NOT_RUN
         if not os.environ.get(frame_bridge.CAMERA_PR_ENV)
@@ -1175,7 +1175,7 @@ def test_the_bridge_needs_only_the_standard_library_to_start():
                 assert module in sys.stdlib_module_names, (name, module)
 
 
-# Against the camera pull request's own files (skipped without its folder)
+# Against the camera streamer's own files (skipped without its folder)
 
 
 def load(path: Path, name: str):
@@ -1254,7 +1254,7 @@ def test_the_receivers_own_publisher_speaks_to_the_bridge(camera_pr_dir, tmp_pat
     assert link.read_messages(0.0) is None
 
 
-def test_the_pull_request_still_has_what_the_bridge_uses(camera_pr_dir):
+def test_the_camera_streamer_still_has_what_the_bridge_uses(camera_pr_dir):
     consumer = load(camera_pr_dir / "cuda_ipc_consumer" / "consumer.py", "pr_consumer")
     client = consumer.CudaIpcClient("", [])
     assert callable(client._open_streams) and client.slots == {}
