@@ -357,7 +357,8 @@ The source kind is selected by the ``type`` field of each entry in the YAML ``ca
      - USB / UVC cameras — anything ``v4l2-ctl --list-formats-ext`` reports.
    * - ``oakd``
      - OAK-D RGB / LEFT / RIGHT; mono or ``stereo: true``. Stereo ships GRAY8 over USB to halve
-       bandwidth and is broadcast to RGBA on the GPU; ``stereo_rgb`` keeps color.
+       bandwidth and is broadcast to RGBA on the GPU; ``stereo_rgb`` keeps color. The two eyes of
+       a capture are matched by device timestamp and published together.
    * - ``zed``
      - ZED 2 / Mini / X One; mono or ``stereo: true`` (per-eye SDK retrieve, zero-copy on the GPU).
    * - ``argus``
