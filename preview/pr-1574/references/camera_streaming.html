@@ -1371,7 +1371,7 @@ temporary workaround for CuPy kernels, try:</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nv">CUPY_COMPILE_WITH_PTX</span><span class="o">=</span><span class="m">1</span><span class="w"> </span>./camera_viz.sh<span class="w"> </span>run<span class="w"> </span>configs/synthetic.yaml
 </pre></div>
 </div>
-<p>This lets the driver compile the kernel for the GPU (<a class="reference external" href="https://docs.cupy.dev/en/stable/reference/environment.html#cupy-compile-with-ptx" rel="noopener noreferrer" target="_blank">CuPy PTX option</a>).</p>
+<p>This lets the driver compile the kernel for the GPU (<a class="reference external" href="https://docs.cupy.dev/en/stable/reference/environment.html#envvar-CUPY_COMPILE_WITH_PTX" rel="noopener noreferrer" target="_blank">CuPy PTX option</a>).</p>
 </li>
 <li><p><strong>Not sure which side is stuck?</strong> — set <code class="docutils literal notranslate"><span class="pre">verbose:</span> <span class="pre">true</span></code> at the top of the YAML for periodic
 per-source breadcrumbs on both ends.</p></li>
