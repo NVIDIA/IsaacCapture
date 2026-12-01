@@ -962,8 +962,9 @@ class RecordingSessionCoordinator:
                     self._last_issue = "an earlier session did not fully release"
                 elif own_beat:
                     # The session was at rest before this process took it, so it is at rest again now: without
-                    # this its own beat would hide the session's other takes for a watch time.
-                    self._output_scan.note_closed(session_path)
+                    # this its own beat would hide the session's other takes for a watch time. In a thread: the
+                    # note reads the lock file and waits for a read of the whole output that is in flight.
+                    await asyncio.to_thread(self._output_scan.note_closed, session_path)
             finally:
                 await self.refresh_pending()
         # What the step did is reported whatever became of the read.
@@ -1126,8 +1127,9 @@ class RecordingSessionCoordinator:
             self._service = None
             self._status = SessionStatus.CLOSED
             if session is not None:
-                # The beat that just stopped was this process's own, so the session needs no second look.
-                self._output_scan.note_closed(session.session_path)
+                # The beat that just stopped was this process's own, so the session needs no second look. In a
+                # thread, as every other call into the reader: it waits for a read of the output in flight.
+                await asyncio.to_thread(self._output_scan.note_closed, session.session_path)
             # A take the closed session left pending is now an earlier session's, reachable only by this list.
             # The read is best effort: the batch rotates whether or not the output could be read.
             await self.refresh_pending()
