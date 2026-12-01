@@ -556,7 +556,16 @@ bool PoseProvider::take_camera_events()
         }
         if (auto* description = std::get_if<SourceDescription>(&event))
         {
-            source_ = std::move(*description);
+            // An input reports a changed source as InputFailed, so a second description breaks its contract.
+            if (!source_)
+            {
+                source_ = std::move(*description);
+            }
+            else if (!finish_requested_)
+            {
+                fail(ProviderComponent::CameraInput, "the camera input failed: it described its source a second time");
+                return false;
+            }
         }
         else if (std::holds_alternative<InputFailed>(event) || std::holds_alternative<InputEnded>(event))
         {
