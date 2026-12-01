@@ -71,9 +71,11 @@ def _wrong_type(cls, data: dict, context: str) -> str:
                 continue
             kind = kind[len("Optional[") : -1]
         accepted, name = _TYPES[kind]
-        # True and False are ints to Python, but not numbers to a config.
+        # True and False are ints to Python, but not numbers to a config,
+        # and neither are YAML's .nan and .inf.
         is_flag = isinstance(value, bool) and kind != "bool"
-        if is_flag or not isinstance(value, accepted):
+        endless = isinstance(value, float) and not math.isfinite(value)
+        if is_flag or endless or not isinstance(value, accepted):
             return f"{key} takes {name}, got {value!r}"
     return ""
 
@@ -400,7 +402,8 @@ def validate_cross_section(cfg: AppConfig, path) -> None:
         _check_recording(cfg.source.camera)
     except ConfigError as exc:
         raise ConfigError(f"{path}: {exc}") from exc
-    if picture and cfg.render.stereo:
+    # Without a display nothing is shown, in stereo or otherwise.
+    if picture and cfg.render.stereo and cfg.display.mode != "none":
         raise ConfigError(
             f"{path}: this camera is shown as the picture of its one colour "
             "sensor, so render.stereo must be false"

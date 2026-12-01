@@ -79,5 +79,6 @@ def test_only_the_pose_feed_keeps_a_history(setup, monkeypatch):
 
     monkeypatch.setattr(televiz, "Mailbox", Recorded)
     televiz.build_pipeline(AppConfig.load(setup.path), session=stand_in_session())
-    assert made.pop("pose_samples") == {"history_size": 16}
+    pose_options = made.pop("pose_samples")
+    assert pose_options == {"history_size": 16}
     assert made and all(options == {} for options in made.values())

@@ -265,11 +265,11 @@ def test_a_stop_event_stops_the_pipeline_cleanly():
 def test_on_shutdown_runs_once_before_any_stage_is_stopped():
     stages = [Worker("camera"), Worker("view")]
     seen = []
-    assert Pipeline(stages).run_until_interrupt(
+    stopped = Pipeline(stages).run_until_interrupt(
         max_runtime_s=0.05,
         on_shutdown=lambda: seen.append([stage.stop_requested for stage in stages]),
     )
-    assert seen == [[False, False]]
+    assert stopped and seen == [[False, False]]
 
 
 def test_without_a_stop_event_ctrl_c_still_stops_it(send_later, monkeypatch):
@@ -539,8 +539,13 @@ class Recorder:
         log.append(("watchdog", timeout_s))
 
         class Watchdog:
+            armed = False
+
             def arm(self):
-                log.append("armed")
+                # Once, like the one it stands in for.
+                if not self.armed:
+                    log.append("armed")
+                self.armed = True
 
             def cancel(self):
                 log.append("cancelled")
@@ -585,6 +590,7 @@ def app(monkeypatch, tmp_path, send_later):
                     stage.stop(2.0)
 
     record.run = run
+    record.config = config
     return record
 
 
@@ -763,7 +769,8 @@ def test_a_run_that_fails_with_every_stage_stopped_reports_its_error(app, monkey
         app.run(stages, "--stats", "0.01", "--max-runtime", str(GIVE_UP_S))
     # The runtime the session lives in is closed last, after the session
     # was destroyed as on a stop.
-    assert app.log.pop() == "runtime closed"
+    last = app.log.pop()
+    assert last == "runtime closed"
     assert_stopped_in_order(app, stages)
 
 
@@ -775,7 +782,27 @@ def test_a_start_that_fails_destroys_the_session_before_its_runtime_is_closed(
     with pytest.raises(RuntimeError, match="cannot start"):
         app.run(stages, "--max-runtime", str(GIVE_UP_S))
     assert stages[0].torn_down
+    # A start that failed shut nothing down, so the deadline is armed here.
+    assert app.log.index("armed") < app.log.index("session destroy begins")
     assert app.log[-3:] == ["session destroyed", "cancelled", "runtime closed"]
+
+
+def test_a_pipeline_that_cannot_be_built_destroys_the_session_under_a_deadline(
+    app, monkeypatch
+):
+    def cannot_build(config, session):
+        raise RuntimeError("cannot build")
+
+    monkeypatch.setattr(televiz, "build_pipeline", cannot_build)
+    with pytest.raises(RuntimeError, match="cannot build"):
+        televiz.main([str(app.config)])
+    assert app.log == [
+        ("watchdog", televiz.SESSION_DESTROY_ALLOWANCE_S),
+        "armed",
+        "session destroy begins",
+        "session destroyed",
+        "cancelled",
+    ]
 
 
 def test_off_the_main_thread_the_app_touches_no_signal_handler(app, send_later):

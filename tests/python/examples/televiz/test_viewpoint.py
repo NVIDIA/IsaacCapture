@@ -128,11 +128,27 @@ def test_first_pose_recenter_waits_for_the_baseline_of_a_shifted_anchor_eye(
     vp.update(_eyes())
     assert vp.anchor_epoch == 1  # the frame bridge only
     vp.set_baseline_m(b)
-    vp.update(_eyes())
+    vp.update(_eyes(), T_map_from_cam=cam)  # as the stage does with its frame
     assert vp.anchor_epoch == 2
     np.testing.assert_allclose(
         vp.compose(anchor)[:3, 3], cam[:3, 3] + [share * b, 0.0, 0.0], atol=1e-12
     )
+
+
+def test_the_first_pose_recenter_is_onto_the_pose_of_the_image_on_display():
+    """Until a frame is adopted the camera's pose is the mailbox's newest,
+    which can be of an image that is not shown yet."""
+    early, left = _camera_and_anchor_eye(0.0)
+    shown = early.copy()
+    shown[:3, 3] += [0.3, 0.0, 0.0]  # the camera moved on in between
+    poses = Mailbox("pose")
+    poses.publish(PoseSample(timestamp_ns=1, seq=0, T_map_from_cam=early))
+    vp = Viewpoint(pose_in=poses)
+    vp.update(_eyes())
+    assert vp.anchor_epoch == 1  # the frame bridge only
+    vp.update(_eyes(), T_map_from_cam=shown)
+    assert vp.anchor_epoch == 2
+    np.testing.assert_allclose(vp.compose(left)[:3, 3], shown[:3, 3], atol=1e-12)
 
 
 def test_first_pose_recenter_of_the_left_anchor_eye_needs_no_baseline():
