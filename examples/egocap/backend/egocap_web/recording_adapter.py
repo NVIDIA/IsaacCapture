@@ -327,6 +327,7 @@ def convert_camera_image(
         intrinsics=intrinsics,
         # The transport session says the connection was unbroken; it says nothing about the camera behind it.
         continuity=("capture_session", image.session_id),
+        source_sequence=image.sequence,
     )
 
 
@@ -348,11 +349,17 @@ def convert_capture_frame(frame: CaptureFrame, latency: Mapping[str, float] | No
     if pico_fields is not None:
         # A configured latency is taken off the poll time once, here: the saved time is the estimated event time.
         capture_time = poll_time - latency.get(PICO_CONTROLLER_SOURCE, 0.0)
-        samples.append(NumericSample(PICO_CONTROLLER_SOURCE, capture_time, receive_time, pico_fields, continuity))
+        samples.append(
+            NumericSample(
+                PICO_CONTROLLER_SOURCE, capture_time, receive_time, pico_fields, continuity, frame.sequence
+            )
+        )
     manus_fields = build_manus_glove_fields(tracking)
     if manus_fields is not None:
         capture_time = poll_time - latency.get(MANUS_GLOVE_SOURCE, 0.0)
-        samples.append(NumericSample(MANUS_GLOVE_SOURCE, capture_time, receive_time, manus_fields, continuity))
+        samples.append(
+            NumericSample(MANUS_GLOVE_SOURCE, capture_time, receive_time, manus_fields, continuity, frame.sequence)
+        )
     return samples
 
 

@@ -20,7 +20,7 @@ import cv2
 import numpy as np
 import zarr
 
-from .episode_store import TIMESTAMP_FIELDS, FieldSpec, NumericSourceSpec, VideoSourceSpec
+from .episode_store import ROW_FIELDS, FieldSpec, NumericSourceSpec, VideoSourceSpec
 
 
 @dataclass(frozen=True)
@@ -65,7 +65,7 @@ class EpisodeReader:
     def numeric_spec(self, source: str, fields: tuple[str, ...] | None = None) -> NumericSourceSpec:
         """Schema of a numeric source as stored (optionally restricted to ``fields``)."""
         group = self._group[source]
-        names = [n for n, _ in group.arrays() if n not in TIMESTAMP_FIELDS and (fields is None or n in fields)]
+        names = [n for n, _ in group.arrays() if n not in ROW_FIELDS and (fields is None or n in fields)]
         return NumericSourceSpec(
             source, tuple(FieldSpec(n, str(group[n].dtype), tuple(group[n].shape[1:])) for n in sorted(names))
         )
@@ -86,7 +86,7 @@ class EpisodeReader:
         group = self._group[source]
         total = self.row_count(source)
         stop = total if stop is None else min(stop, total)
-        names = [n for n, _ in group.arrays() if n not in TIMESTAMP_FIELDS]
+        names = [n for n, _ in group.arrays() if n not in ROW_FIELDS]
         capture, receive = group["capture_time"][start:stop], group["receive_time"][start:stop]
         data = {n: group[n][start:stop] for n in names}
         for i in range(stop - start):

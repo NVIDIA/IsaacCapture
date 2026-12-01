@@ -32,6 +32,12 @@ from .video_writer_backends import create_video_writer, resolve_video_encoder_op
 
 #: Per-source timestamp arrays every group carries (seconds, float64).
 TIMESTAMP_FIELDS = ("capture_time", "receive_time")
+#: Source-assigned sequence number of each row (int64), the producer's own count so a missing, repeated or
+#: reordered sample can be found offline. ``UNKNOWN_SEQUENCE`` marks a row whose producer gave none.
+SEQUENCE_FIELD = "source_sequence"
+UNKNOWN_SEQUENCE = -1
+#: Every per-row array a group carries besides its declared fields.
+ROW_FIELDS = (*TIMESTAMP_FIELDS, SEQUENCE_FIELD)
 #: Rows buffered in memory per array before they are appended to disk.
 FLUSH_ROWS = 256
 
@@ -86,7 +92,7 @@ def validate_source_specs(numeric: tuple[NumericSourceSpec, ...], video: tuple[V
         for field in spec.fields:
             if not field.name or "/" in field.name or "\\" in field.name or field.name.startswith("."):
                 raise ValueError(f"{spec.name}: field name {field.name!r} is not a safe array name")
-            if field.name in TIMESTAMP_FIELDS:
+            if field.name in ROW_FIELDS:
                 raise ValueError(f"{spec.name}: field name {field.name!r} collides with the timestamp arrays")
             try:
                 kind = np.dtype(field.dtype).kind
@@ -178,7 +184,7 @@ class EpisodeStore:
         #: Effective encoder options per camera (empty for encoders without options), for provenance.
         self.encoder_options: dict[str, dict[str, Any]] = {}
         self._release_failures: dict[str, str] | None = None
-        timestamps = tuple(FieldSpec(n, "float64") for n in TIMESTAMP_FIELDS)
+        timestamps = (*(FieldSpec(n, "float64") for n in TIMESTAMP_FIELDS), FieldSpec(SEQUENCE_FIELD, "int64"))
         for spec in numeric:
             self._numeric[spec.name] = _SourceArrays(self._root.create_group(spec.name), timestamps + spec.fields)
         for vspec in video:
@@ -222,12 +228,23 @@ class EpisodeStore:
             raise RuntimeError("episode store is closed to new samples")
 
     def append_numeric(
-        self, source: str, capture_time: float, receive_time: float, fields: Mapping[str, Any]
+        self,
+        source: str,
+        capture_time: float,
+        receive_time: float,
+        fields: Mapping[str, Any],
+        source_sequence: int | None = None,
     ) -> None:
-        """Store one numeric row (timestamps plus the declared fields)."""
+        """Store one numeric row: timestamps, the producer's sequence number if known, and the declared fields."""
         self._require_open()
         arrays = self._numeric[source]
-        arrays.commit(arrays.prepare({"capture_time": capture_time, "receive_time": receive_time, **fields}))
+        row = {
+            "capture_time": capture_time,
+            "receive_time": receive_time,
+            SEQUENCE_FIELD: np.int64(UNKNOWN_SEQUENCE if source_sequence is None else source_sequence),
+            **fields,
+        }
+        arrays.commit(arrays.prepare(row))
 
     def append_video(
         self,
@@ -236,6 +253,7 @@ class EpisodeStore:
         capture_time: float,
         receive_time: float,
         intrinsics: np.ndarray | None = None,
+        source_sequence: int | None = None,
     ) -> None:
         """Store one camera frame (uint8 BGR) and its timestamp row; one encoded frame per call.
 
@@ -244,7 +262,11 @@ class EpisodeStore:
         """
         self._require_open()
         spec = self._video_specs[source]
-        row: dict[str, Any] = {"capture_time": capture_time, "receive_time": receive_time}
+        row: dict[str, Any] = {
+            "capture_time": capture_time,
+            "receive_time": receive_time,
+            SEQUENCE_FIELD: np.int64(UNKNOWN_SEQUENCE if source_sequence is None else source_sequence),
+        }
         if spec.intrinsics:
             if intrinsics is None:
                 raise ValueError(f"{source}: intrinsics are declared but missing")

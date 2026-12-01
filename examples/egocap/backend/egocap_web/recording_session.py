@@ -52,6 +52,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, replace
 from enum import Enum
@@ -171,6 +172,8 @@ class CoordinatorSnapshot:
 #: keeping -- callers (including tests) must supply a real decision.
 ReadinessCheck = Callable[[], tuple[bool, str | None]]
 
+_logger = logging.getLogger(__name__)
+
 
 class RecordingSessionCoordinator:
     """Owns one ``RecordingService`` instance for this backend process's
@@ -190,8 +193,12 @@ class RecordingSessionCoordinator:
         initial_context: TaskContext | None = None,
         livekit_source: LiveKitRecordingSource | None = None,
         tracking_latency: dict[str, float] | None = None,
+        capture_facts: Callable[[], dict[str, Any] | None] | None = None,
     ) -> None:
         self._config_factory = config_factory
+        # Reads the capture session's own facts when a take stops; injected because this coordinator must not
+        # import the capture client.
+        self._capture_facts = capture_facts
         # Optional LiveKit video for each take: joined before storage opens, fed after the ingress starts, left
         # before the ingress is retired.
         self._livekit_source = livekit_source
@@ -617,6 +624,10 @@ class RecordingSessionCoordinator:
         if self._timing_evidence is not None:
             service.set_episode_timing(episode_id, self._timing_evidence)
             self._timing_evidence = None
+        # A provider that fails or has nothing to report must never stop the take from being saved.
+        facts = self._read_capture_facts()
+        if facts:
+            service.set_episode_capture_session(episode_id, facts)
         result = await service.stop_episode(episode_id)
         self._emit_result(result)
         return result
@@ -641,6 +652,16 @@ class RecordingSessionCoordinator:
         result = await service.discard_episode(episode_id)
         self._emit_result(result)
         return result
+
+    def _read_capture_facts(self) -> dict[str, Any] | None:
+        """The capture session's facts for the take being stopped, or None when unavailable."""
+        if self._capture_facts is None:
+            return None
+        try:
+            return self._capture_facts()
+        except Exception:  # noqa: BLE001 -- metadata is best effort; the recording itself is what matters
+            _logger.exception("reading the capture session facts failed")
+            return None
 
     async def _retire_current_ingress(self) -> _IngressRetirement:
         """The ONE place a take's ingress is ever retired: ``ingress.stop()``
