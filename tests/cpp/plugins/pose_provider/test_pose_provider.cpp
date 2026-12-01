@@ -2304,6 +2304,34 @@ TEST_CASE("The run log records the setup, every input decision, each published e
           "\"fatal_error\":false,\"fatal_reason\":\"\"}}");
 }
 
+TEST_CASE("The run log's setup says whether each shutter and timed event came from the source or the profile",
+          "[unit][pose_provider]")
+{
+    TempDirectory directory;
+    auto script = std::make_shared<Script>();
+    auto camera = std::make_shared<FakeCameraSource>();
+    ProviderConfig config;
+    config.episode_dir = directory.path();
+    SourceDescription description = fake_stereo_description();
+    description.right.shutter = Shutter::Unknown;
+    description.right.timed_event = TimedEvent::Unknown;
+    PoseProvider provider(config, fake_engine(script), ready_input(camera, description));
+    provider.update();
+    REQUIRE(provider.status().state == ProviderState::Ready);
+    provider.request_finish();
+    provider.update();
+    REQUIRE(provider.finished());
+
+    const std::vector<RunLogRecord> records = read_run_log(directory.path());
+    REQUIRE_FALSE(records.empty());
+    CHECK_THAT(records[0].json, Catch::Matchers::ContainsSubstring(
+                                    "\"shutter\":{\"value\":\"Global\",\"from\":\"source\"},\"timed_event\":{\"value\":"
+                                    "\"ExposureMidpoint\",\"from\":\"source\"},\"calibration\""));
+    CHECK_THAT(records[0].json, Catch::Matchers::ContainsSubstring(
+                                    "\"shutter\":{\"value\":\"Global\",\"from\":\"profile\"},\"timed_event\":{\"value\":"
+                                    "\"ExposureEnd\",\"from\":\"profile\"},\"calibration\""));
+}
+
 TEST_CASE("The run log's summary has the run's final outcome", "[unit][pose_provider]")
 {
     TempDirectory directory;
