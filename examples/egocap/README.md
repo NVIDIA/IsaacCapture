@@ -399,6 +399,16 @@ child to be gone, asks the Orin's deploy tool to stop the sender and says `the O
 confirmed. Whatever is not known to have stopped is named with the command that ends it, and the exit status is
 then 1: a child by its process group, the sender with the deploy tool's `check` and `stop`.
 
+What the stop does not reach:
+
+- A program one of the children started and moved out of that child's process group is not the launcher's to
+  find: it is neither stopped nor reported.
+- The launcher killed outright (`kill -9`) stops nothing: its children run in sessions of their own.
+- The Orin is given 60 s to answer the request to stop its sender. An answer that never comes is cut off then and
+  reported as not confirmed; nothing pressed shortens that wait.
+- Output piped into a program that stays alive and never reads blocks the launcher once the pipe is full, the
+  stop included, until that program reads or ends. `launcher.log` holds everything printed, so no pipe is needed.
+
 **Before it starts anything** the launcher refuses a start while a port the stack is about to bind is taken. It
 checks each port only when the program that binds it will be started, and on the address that program binds:
 
