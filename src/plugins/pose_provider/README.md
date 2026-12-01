@@ -72,9 +72,10 @@ and drops its exit status; the plugin's last log line still gives the outcome.
 The plugin executable creates no camera input, so it waits in Preparing until it is stopped
 or the startup timeout fails it.
 
-The built-in camera profile takes `Gray8` global-shutter stereo whose sample times mark the
-end of exposure. A stream that states a rolling shutter fails the run with `Setup`, and a
-stream that states no shutter or timed event takes the profile's.
+The built-in camera profile takes `Gray8` global-shutter stereo. A stream that states a
+rolling shutter fails the run with `Setup`. A stream that states no shutter takes the
+profile's global shutter, and one that states no timed event takes the profile's end of
+exposure; a stated timed event is kept.
 
 ## Write an adapter
 
