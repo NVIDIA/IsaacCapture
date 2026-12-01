@@ -288,6 +288,8 @@ async def test_a_look_tells_how_long_until_it_can_judge_a_session_it_has_not_wat
     holder = episode_layout.SessionLock(session.session_path)
     assert reader.scan.judge(session.session_path) == (False, 0.0)
     holder.release()
+    # The release writes a last beat, which the next look sees like any other; the watch starts from it.
+    assert reader.scan.judge(session.session_path) == (False, 0.0)
     reader.now += 0.5
     quiet, wait = reader.scan.judge(session.session_path)
     assert quiet is None and 0 < wait <= WATCH
@@ -655,6 +657,8 @@ async def test_a_settled_session_a_recorder_opens_again_and_leaves_a_take_in_is_
     interrupted = await _interrupted_take(again)
     assert reader.look() == []  # open: its recorder's to report
     await again.close()
+    # The look after the close sees the recorder's last beat, as it sees any beat; the next one lists the take.
+    assert reader.look() == []
     assert reader.look() == [interrupted.episode_id]
 
 

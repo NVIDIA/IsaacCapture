@@ -897,8 +897,17 @@ class SessionLock:
                 self._failing = False
 
     def release(self) -> None:
-        """Release the lock and stop the beat; safe to call twice."""
+        """Release the lock and stop the beat; safe to call twice.
+
+        A last beat is written first, so the lock file a released session keeps holds a value the session
+        showed at no moment while it was held, however short the holding. A reader that knows a session at
+        rest by that value can then tell it from a copy taken while it was held.
+        """
         self._released.set()
+        try:
+            self.beat()
+        except Exception:  # noqa: BLE001 - nothing a beat can raise may keep the session from being released
+            logger.exception("the session's last beat could not be written; the lock is released all the same")
         with self._guard:
             if not self._handle.closed:
                 fcntl.flock(self._handle, fcntl.LOCK_UN)
