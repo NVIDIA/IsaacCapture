@@ -41,9 +41,11 @@ public:
 
     /**
      * @brief Name what a reader maps for a group: one descriptor per stream, in stream order,
-     * for the stream's pool. The endpoint does not own them; they stay open while it serves.
-     * A group without them cannot be subscribed to.
-     * @throws std::logic_error after start().
+     * for the stream's pool, and after them the one of its inertial sensor's ring, if it has
+     * one. The endpoint does not own them; they stay open while it serves.
+     * A group without them cannot be subscribed to. The call may come while the endpoint
+     * serves, for a camera that is added then.
+     * @throws std::logic_error for a group whose memory was named before.
      * @throws std::out_of_range for a group the publisher does not have.
      * @throws std::invalid_argument if the count does not match the group's streams.
      */

@@ -24,3 +24,16 @@ def test_every_sdk_archive_is_of_the_pinned_release_with_a_sha256():
         assert file.startswith(prefix)
         assert re.fullmatch(r"[0-9a-f]{64}", sha256)
     assert re.fullmatch(r"[0-9a-f]{40}", fetch_cuvslam.CUVSLAM_COMMIT)
+
+
+def test_every_wheel_is_of_the_pinned_release_with_a_sha256():
+    assert fetch_cuvslam.WHEELS
+    for wheel in fetch_cuvslam.WHEELS:
+        name = f"cuvslam-{fetch_cuvslam.CUVSLAM_VERSION}+cu{wheel.cuda}-"
+        assert wheel.file.startswith(name) and wheel.file.endswith(".whl")
+        assert f"cp3{wheel.python[1]}-abi3" in wheel.file
+        assert wheel.last_python is None or wheel.last_python >= wheel.python
+        assert (
+            f"manylinux_{wheel.glibc[0]}_{wheel.glibc[1]}_{wheel.machine}" in wheel.file
+        )
+        assert re.fullmatch(r"[0-9a-f]{64}", wheel.sha256)

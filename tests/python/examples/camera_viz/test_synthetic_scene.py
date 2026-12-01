@@ -488,7 +488,7 @@ def test_a_scene_of_ones_own_is_drawn_from_its_file(drawers, tmp_path):
     mine = tmp_path / "lab.xml"
     mine.write_text("<mujoco/>")
     for build in (
-        lambda entry: build_stereo_camera(entry),
+        build_stereo_camera,
         lambda entry: build_local_camera(entry)[0],
     ):
         source = build({**ROOM, "scene": str(mine)})

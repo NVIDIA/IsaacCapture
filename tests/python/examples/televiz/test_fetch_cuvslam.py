@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -348,10 +349,20 @@ def test_an_installer_is_needed_and_either_one_will_do(tools, monkeypatch):
 def test_a_download_needs_git_only(tools):
     present, _ = tools
     present.intersection_update({"git"})
-    fc.require_tools(build=False)
+    fc.require_tools(build=False, install=False)
     present.clear()
     with pytest.raises(fc.FetchError, match="needs git; on Ubuntu: sudo apt install"):
-        fc.require_tools(build=False)
+        fc.require_tools(build=False, install=False)
+
+
+def test_a_wheel_needs_an_installer_only(tools):
+    present, _ = tools
+    present.intersection_update({"uv"})
+    fc.require_tools(source=False, build=False)
+    present.clear()
+    fc.require_tools(source=False, build=False, install=False)
+    with pytest.raises(fc.FetchError, match="needs uv on PATH or pip in this"):
+        fc.require_tools(source=False, build=False)
 
 
 def test_the_install_command_prefers_uv(tmp_path, monkeypatch):
@@ -477,6 +488,101 @@ def test_a_failed_build_is_exit_code_one(tmp_path, monkeypatch, code):
     assert fc.build_and_install(tmp_path / "sdk", tmp_path / "src") == 1
 
 
+# --- the release's wheel ----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "cuda, machine, python, libc, expected",
+    [
+        (13, "x86_64", (3, 12), ("glibc", "2.39"), "+cu13-cp312-abi3"),
+        (12, "x86_64", (3, 12), ("glibc", "2.41"), "+cu12-cp312-abi3"),
+        (13, "x86_64", (3, 11), ("glibc", "2.39"), None),
+        (13, "x86_64", (3, 13), ("glibc", "2.39"), None),  # installs, does not import
+        (13, "x86_64", (3, 12), ("glibc", "2.35"), None),  # Ubuntu 22.04
+        (13, "x86_64", (3, 12), ("musl", "1.2"), None),
+        (13, "aarch64", (3, 12), ("glibc", "2.39"), None),
+    ],
+)
+def test_the_wheel_follows_cuda_python_and_the_c_library(
+    cuda, machine, python, libc, expected
+):
+    wheel = fc.select_wheel(cuda, machine, python, libc)
+    if expected is None:
+        assert wheel is None
+    else:
+        assert expected in wheel.file and wheel.cuda == cuda
+
+
+def _wheel(file="w.whl", sha256="0" * 64, glibc=(2, 0), last_python=None):
+    """A wheel for CUDA 13 on x86_64, for every Python up to ``last_python``."""
+    return fc.Wheel(file, sha256, 13, "x86_64", glibc, (3, 0), last_python)
+
+
+@pytest.mark.parametrize(
+    "last_python, served", [(None, True), ((3, 99), True), ((3, 98), False)]
+)
+def test_a_wheel_serves_the_pythons_up_to_its_newest(monkeypatch, last_python, served):
+    monkeypatch.setattr(fc, "WHEELS", (_wheel(last_python=last_python),))
+    found = fc.select_wheel(13, "x86_64", (3, 99), ("glibc", "2.39"))
+    assert (found is not None) is served
+
+
+@pytest.mark.parametrize("why", ["another interpreter", "no GIL"])
+def test_a_python_that_these_wheels_are_not_for_gets_none(monkeypatch, why):
+    fits = _wheel()
+    monkeypatch.setattr(fc, "WHEELS", (fits,))
+    monkeypatch.setattr(fc.platform, "libc_ver", lambda: ("glibc", "2.39"))
+    monkeypatch.setattr(fc.sysconfig, "get_config_var", lambda name: None)
+    assert fc.select_wheel(13, "x86_64") is fits
+    if why == "no GIL":
+        monkeypatch.setattr(fc.sysconfig, "get_config_var", lambda name: 1)
+    else:
+        monkeypatch.setattr(fc.sys.implementation, "name", "pypy")
+    assert fc.select_wheel(13, "x86_64") is None
+
+
+def test_the_wheel_replaces_a_cuvslam_that_is_installed(tmp_path, monkeypatch):
+    wheel = tmp_path / "cuvslam.whl"
+    monkeypatch.setattr(fc.shutil, "which", lambda name: "/bin/uv")
+    assert fc.wheel_install_commands(wheel) == [
+        ["/bin/uv", "pip", "install", "--python", sys.executable]
+        + ["--reinstall-package", "cuvslam", str(wheel)]
+    ]
+    monkeypatch.setattr(fc.shutil, "which", lambda name: None)
+    # One command: pip resolves the replacement before it removes anything.
+    assert fc.wheel_install_commands(wheel) == [
+        [sys.executable, "-m", "pip", "install", "--force-reinstall", str(wheel)]
+    ]
+
+
+@pytest.mark.parametrize("code, expected", [(0, 0), (1, 1), (-9, 1)])
+def test_the_wheel_install_reports_whether_it_worked(
+    tmp_path, monkeypatch, code, expected
+):
+    def run(command, check):
+        return subprocess.CompletedProcess(command, code)
+
+    monkeypatch.setattr(fc.subprocess, "run", run)
+    assert fc.install_wheel(tmp_path / "cuvslam.whl") == expected
+
+
+@pytest.mark.parametrize(
+    "module, loads",
+    [
+        (f"cuvslam/pycuvslam{fc.importlib.machinery.EXTENSION_SUFFIXES[0]}", True),
+        ("cuvslam/pycuvslam.abi3.so", True),
+        ("cuvslam/pycuvslam.cpython-399-x86_64-linux-gnu.so", False),
+        ("cuvslam/__init__.py", True),  # no extension module of its own
+    ],
+)
+def test_a_wheel_is_checked_for_modules_this_python_can_import(tmp_path, module, loads):
+    wheel = tmp_path / "cuvslam.whl"
+    with zipfile.ZipFile(wheel, "w") as archive:
+        for name in ("cuvslam/libcuvslam.so", module):
+            archive.writestr(name, b"")
+    assert fc.loads_here(wheel) is loads
+
+
 # --- the whole script -------------------------------------------------------
 
 
@@ -490,7 +596,8 @@ def staged(release, tmp_path, monkeypatch):
     monkeypatch.setattr(fc, "ubuntu_release", lambda libc=None: "24.04")
     monkeypatch.setattr(fc.platform, "machine", lambda: "x86_64")
     monkeypatch.setattr(fc, "installed_cupy_cuda", lambda: 13)
-    monkeypatch.setattr(fc, "require_tools", lambda build=True: None)
+    monkeypatch.setattr(fc, "WHEELS", ())
+    monkeypatch.setattr(fc, "require_tools", lambda **needs: None)
     monkeypatch.setattr(fc, "clone_source", lambda prefix: prefix / "cuVSLAM")
     monkeypatch.setattr(
         fc, "build_and_install", lambda sdk, source: built.append((sdk, source)) or 0
@@ -565,3 +672,94 @@ def test_main_needs_a_cuda_version(staged, monkeypatch, capsys):
     monkeypatch.setattr(fc, "installed_cupy_cuda", lambda: None)
     assert fc.main(args) == 1
     assert "--cuda 12 or --cuda 13" in capsys.readouterr().err
+
+
+WHEEL = "cuvslam-0+cu13-test.whl"
+
+
+@pytest.fixture
+def wheeled(staged, monkeypatch):
+    """``staged``, on a system the release has a wheel for."""
+    built, args = staged
+    installed, needs = [], []
+    fits = _wheel(WHEEL, hashlib.sha256(SDK).hexdigest())
+    monkeypatch.setattr(fc, "WHEELS", (fits,))
+    monkeypatch.setattr(fc, "loads_here", lambda path: True)
+    monkeypatch.setattr(fc.platform, "libc_ver", lambda: ("glibc", "2.39"))
+    monkeypatch.setattr(fc.sysconfig, "get_config_var", lambda name: None)
+    monkeypatch.setattr(fc, "require_tools", lambda **kinds: needs.append(kinds))
+    monkeypatch.setattr(fc, "install_wheel", lambda path: installed.append(path) or 0)
+    return built, installed, needs, args
+
+
+def test_main_installs_the_releases_wheel_where_it_has_one(wheeled, release, tmp_path):
+    built, installed, needs, args = wheeled
+    assert fc.main(args) == 0
+    assert installed == [tmp_path / WHEEL] and built == []
+    assert (tmp_path / WHEEL).read_bytes() == SDK
+    # Neither git nor a compiler is asked for, and the + is quoted in the URL.
+    assert needs == [{"source": False, "build": False, "install": True}]
+    assert release == [f"{fc.RELEASE_URL}/cuvslam-0%2Bcu13-test.whl"]
+
+
+def test_the_build_can_be_asked_for_where_there_is_a_wheel(wheeled, capsys):
+    built, installed, _, args = wheeled
+    assert fc.main([*args, "--build"]) == 0
+    assert len(built) == 1 and installed == []
+    assert "has no wheel" not in capsys.readouterr().err
+
+
+def test_without_a_fitting_wheel_the_package_is_built(wheeled, monkeypatch, capsys):
+    built, installed, _, args = wheeled
+    monkeypatch.setattr(fc.platform, "machine", lambda: "x86_64")
+    monkeypatch.setattr(fc.platform, "libc_ver", lambda: ("glibc", "2.35"))
+    monkeypatch.setattr(fc, "WHEELS", (_wheel(WHEEL, glibc=(2, 39)),))
+    assert fc.main(args) == 0
+    assert len(built) == 1 and installed == []
+    assert "has no wheel that this Python and system can use" in capsys.readouterr().err
+
+
+def test_a_wheel_this_python_cannot_import_is_not_installed(
+    wheeled, monkeypatch, capsys
+):
+    built, installed, _, args = wheeled
+    monkeypatch.setattr(fc, "loads_here", lambda path: False)
+    assert fc.main(args) == 0
+    assert installed == [] and len(built) == 1
+    assert "building its Python package" in capsys.readouterr().err
+
+
+def test_a_mismatched_wheel_is_not_installed(wheeled, monkeypatch, tmp_path):
+    built, installed, _, args = wheeled
+    monkeypatch.setattr(fc, "WHEELS", (_wheel(WHEEL),))
+    assert fc.main(args) == 1
+    assert installed == [] and built == []
+    assert [p.name for p in tmp_path.iterdir()] == [".lock"]
+
+
+def test_download_only_keeps_the_wheel_and_installs_nothing(wheeled, tmp_path):
+    built, installed, needs, args = wheeled
+    assert fc.main([*args, "--download-only"]) == 0
+    assert installed == [] and built == []
+    assert (tmp_path / WHEEL).exists()
+    assert needs == [{"source": False, "build": False, "install": False}]
+
+
+def test_a_failed_wheel_install_fails_the_script_and_names_the_build(
+    wheeled, monkeypatch, capsys
+):
+    _, _, _, args = wheeled
+    monkeypatch.setattr(fc, "install_wheel", lambda path: 1)
+    assert fc.main(args) == 1
+    assert "--build builds the Python package instead" in capsys.readouterr().err
+
+
+def test_a_system_the_release_does_not_serve_is_refused_before_any_build(
+    wheeled, monkeypatch, capsys
+):
+    built, installed, _, args = wheeled
+    monkeypatch.setattr(fc.platform, "machine", lambda: "aarch64")
+    assert fc.main(args) == 1
+    assert built == [] and installed == []
+    err = capsys.readouterr().err
+    assert "are for x86_64; this is aarch64" in err and "building" not in err
