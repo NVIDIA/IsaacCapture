@@ -61,10 +61,11 @@ def main():
                 "Wheel directory must be owned by you and not writable by others"
             )
         wheels = []
-        for project in [
+        selected = [
             repo / "src/core/media_transport",
             *(catalog[name] for name in names),
-        ]:
+        ]
+        for project in dict.fromkeys(path.resolve() for path in selected):
             with tempfile.TemporaryDirectory(prefix="transport-build-") as temp:
                 subprocess.run(
                     ["uv", "build", "--wheel", "--out-dir", temp, str(project)],
