@@ -128,7 +128,7 @@ class EpisodeReader:
 
     def has_joint_validity(self, source: str, side: str) -> bool:
         """Whether the source stored the native per-joint validity of ``side``'s hand; False means unknown."""
-        return f"{side}_hand_joint_valid" in self._group[source]
+        return source in self._group and f"{side}_hand_joint_valid" in self._group[source]
 
     def video_frames(self, source: str, start: int = 0, stop: int | None = None) -> Iterator[VideoFrame]:
         """Yield decoded frames ``[start, stop)`` with their timestamps, converted from BGR to RGB once."""

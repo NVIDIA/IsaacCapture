@@ -193,8 +193,9 @@ count starts at zero when the take begins, so items offered before it are in no 
 - `status`: `complete`, `partial` (a stage could not be read, or the take was interrupted) or
   `unavailable`; `unavailable` lists the stages that could not be read and `interrupted` gives the reason.
 
-An interrupted take keeps the same evidence in its manifest, with the row counts so far, and a take recovered
-from that manifest writes it flagged `restored_from_manifest`. Reading or writing diagnostics never blocks a
+An interrupted take keeps the same evidence in its manifest, with the row counts so far. It stays `WRITING`
+and recovery does not accept it, so that evidence is read from the manifest. A take left pending at `SEALED`
+or `CHECKED` and recovered from its manifest writes the evidence flagged `restored_from_manifest`. Reading or writing diagnostics never blocks a
 save or changes a take's disposition: when they are unavailable the block is missing or partial. Episodes
 recorded before these fields existed have no `source_sequence` array, no joint validity and no `pipeline`
 block; readers treat each as unknown (`EpisodeReader.has_joint_validity`, `tracking_skips()` returns `None`),

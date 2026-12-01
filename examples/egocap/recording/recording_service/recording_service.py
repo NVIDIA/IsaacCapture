@@ -185,10 +185,10 @@ class _Take:
         self.operation = ""
         self.error: str | None = None
         # Timing evidence for this take (clock mappings and their quality), written to the kept episode's
-        # attributes. Held in memory only: a take recovered after a crash has none, and says nothing of timing.
+        # attributes. Also saved in the manifest once the take is sealed or retained, so recovery restores it.
         self.timing: dict[str, Any] | None = None
         # The capture session behind this take (clock, effective configuration, streams, device status), likewise
-        # held in memory only and written to the kept episode's attributes.
+        # saved in the manifest and written to the kept episode's attributes.
         self.capture_session: dict[str, Any] | None = None
         self.released = store is None
         # Work ownership: ``operating`` while a lifecycle operation owns the take,
@@ -341,8 +341,9 @@ class RecordingService:
     def set_episode_capture_session(self, episode_id: str, facts: dict[str, Any]) -> None:
         """Attach the capture session's facts (JSON-serializable) to the active episode's attributes.
 
-        Same contract as :meth:`set_episode_timing`: call before ``stop_episode``; it replaces any earlier value
-        and raises ``StateError`` if the episode is not the active one.
+        Same contract as :meth:`set_episode_timing`: call before ``stop_episode`` or ``interrupt_episode``; it
+        replaces any earlier value, is saved in the manifest once the take is sealed or retained, and raises
+        ``StateError`` if the episode is not the active one.
         """
         json.dumps(facts)  # a value that cannot be written must fail here, not while the take is finalizing
         self._active(episode_id, "set capture session").capture_session = facts

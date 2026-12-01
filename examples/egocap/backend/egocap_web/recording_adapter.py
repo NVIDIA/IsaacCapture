@@ -383,8 +383,9 @@ class TrackingSkipLog:
 
     Written from the conversion thread and read after it has drained, so it takes its own lock. A run is
     ``[first_sequence, last_sequence, left_reason, right_reason, ticks]`` with ``SKIP_*`` reason codes; a tick
-    whose sequence is unknown starts no run and is only counted in ``unsequenced``. Runs are capped so a tracker
-    that never recovers cannot grow the take's metadata without bound.
+    whose sequence is unknown starts no run and is only counted in ``ticks_without_sequence``. Runs are capped so a
+    tracker that never recovers cannot grow the take's metadata without bound; the per-side and reason totals
+    count every skipped tick regardless.
     """
 
     MAX_RUNS = 10_000
@@ -396,11 +397,16 @@ class TrackingSkipLog:
         self._ticks = 0
         self._unsequenced = 0
         self._dropped_runs = 0
+        self._totals: dict[str, dict[str, int]] = {"left": {}, "right": {}}
 
     def record(self, sequence: int | None, left_reason: int, right_reason: int) -> None:
         """Note one skipped tick, extending the last run when it continues it with the same reasons."""
         with self._lock:
             self._ticks += 1
+            for side, reason in (("left", left_reason), ("right", right_reason)):
+                if reason != SKIP_NONE:
+                    name = SKIP_REASONS[reason]
+                    self._totals[side][name] = self._totals[side].get(name, 0) + 1
             if sequence is None:
                 self._unsequenced += 1
                 return
@@ -416,12 +422,6 @@ class TrackingSkipLog:
     def summary(self) -> dict[str, Any]:
         """JSON-serializable evidence: the runs, totals per side and reason, and what was not itemised."""
         with self._lock:
-            totals: dict[str, dict[str, int]] = {"left": {}, "right": {}}
-            for _first, _last, left, right, ticks in self._runs:
-                for side, reason in (("left", left), ("right", right)):
-                    if reason != SKIP_NONE:
-                        name = SKIP_REASONS[reason]
-                        totals[side][name] = totals[side].get(name, 0) + ticks
             return {
                 "unit": "tracking_frames",
                 "run_fields": ["first_sequence", "last_sequence", "left_reason", "right_reason", "ticks"],
@@ -430,7 +430,7 @@ class TrackingSkipLog:
                 "runs": [list(r) for r in self._runs],
                 "itemised_runs_dropped": self._dropped_runs,
                 "ticks_without_sequence": self._unsequenced,
-                "by_side_and_reason": totals,
+                "by_side_and_reason": {side: dict(counts) for side, counts in self._totals.items()},
             }
 
 

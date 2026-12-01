@@ -239,6 +239,7 @@ def test_a_tick_without_a_sequence_is_counted_but_starts_no_run_and_breaks_none(
     summary = log.summary()
     assert summary["ticks"] == 3 and summary["ticks_without_sequence"] == 1
     assert summary["runs"] == [[5, 6, 1, 0, 2]]
+    assert summary["by_side_and_reason"] == {"left": {"wrist_invalid": 3}, "right": {}}
 
 
 def test_runs_beyond_the_cap_are_counted_not_itemised(monkeypatch):
@@ -248,8 +249,11 @@ def test_runs_beyond_the_cap_are_counted_not_itemised(monkeypatch):
         log.record(sequence, SKIP_WRIST_INVALID, SKIP_NONE)
     summary = log.summary()
     assert len(summary["runs"]) == 2 and summary["itemised_runs_dropped"] == 2 and summary["ticks"] == 4
+    assert summary["by_side_and_reason"]["left"] == {"wrist_invalid": 4}  # dropped runs still count
     log.record(8, SKIP_WRIST_INVALID, SKIP_NONE)  # the last itemised run ends at 3, so this is another new run
-    assert log.summary()["itemised_runs_dropped"] == 3
+    summary = log.summary()
+    assert summary["itemised_runs_dropped"] == 3
+    assert summary["by_side_and_reason"]["left"] == {"wrist_invalid": 5}
 
 
 def test_a_run_that_is_already_itemised_keeps_growing_after_the_cap_is_reached(monkeypatch):

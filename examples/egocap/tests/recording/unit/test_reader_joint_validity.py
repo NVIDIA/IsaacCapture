@@ -87,6 +87,10 @@ def test_has_joint_validity_is_per_side_and_false_for_an_absent_mask(tmp_path):
     assert not reader.has_joint_validity("glove", "middle")
 
 
+def test_has_joint_validity_is_false_for_a_source_absent_from_the_episode(tmp_path):
+    assert not EpisodeReader(_episode(tmp_path / "ep")).has_joint_validity("no_such_source", "left")
+
+
 def test_an_episode_from_before_these_fields_says_unknown_not_none_omitted(tmp_path):
     path = _episode(tmp_path / "ep", skips=None)
     group = zarr.open_group(str(path), mode="r+")
