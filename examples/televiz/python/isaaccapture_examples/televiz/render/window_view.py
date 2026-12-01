@@ -257,9 +257,9 @@ class SceneRaycaster:
         self._out_key = None
 
     def own(self, color, stream: int):
-        """A copy of the camera image for this stage to keep. The camera
-        reuses its buffers, and the window redraws between images. The copy
-        runs on the producer's stream, after its writes."""
+        """A copy of the camera image for this stage to keep: the window
+        redraws between images. The copy runs on the producer's stream,
+        after its writes."""
         cp = self._cp
         with color.device:
             producer = (
