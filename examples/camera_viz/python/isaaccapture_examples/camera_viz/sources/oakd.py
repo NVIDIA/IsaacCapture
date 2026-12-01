@@ -688,7 +688,7 @@ class _OakdDevice:
                 try:
                     getattr(handle, close)()
                 except Exception:
-                    pass
+                    pass  # an unplugged device cannot be stopped; drop it
         self._pipeline = self._device = self._imu_queue = self._matcher = None
         for slot in self._slots.values():
             slot.queue = None

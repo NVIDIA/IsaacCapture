@@ -49,3 +49,7 @@ endif()
 if(BUILD_PLUGIN_SHARPA_AVATAR)
     add_subdirectory(sharpa_avatar)
 endif()
+# Gated: Linux + the ZED SDK and the CUDA Toolkit. A missing one skips the plugin.
+if(BUILD_PLUGIN_CAMERA_ZED)
+    add_subdirectory(camera_zed)
+endif()
