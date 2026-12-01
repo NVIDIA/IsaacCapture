@@ -214,7 +214,7 @@ MANUS Core rejects is logged as ``Failed to apply <side> glove calibration file`
 and that glove is reported as calibration failed.
 
 To record MCAL files, run the browser calibration page in
-:code-file:`examples/manus_calibration/README.md`. Its worker,
+:code-file:`examples/devices/manus_calibration/README.md`. Its worker,
 ``manus_glove_calibrator``, is installed next to the plugin in
 ``./install/plugins/manus/``.
 
