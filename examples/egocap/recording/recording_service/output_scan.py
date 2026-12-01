@@ -6,7 +6,8 @@
 
 A caller that shows an operator what earlier sessions left behind reads the whole output, and reads it again from
 time to time. :class:`OutputScan` keeps what it learned between reads, so a repeated read costs one listing of the
-output plus the few sessions that can still change, however many sessions and takes the output holds.
+output, one small read of each settled session's lock file, and the few sessions that can still change, however
+many takes the output holds.
 
 A session some recorder has open is never listed and never remembered. Two things say so. Its lock, where the
 lock reaches. And its beat, which reaches wherever the directory can be seen: the recorder rewrites the lock
@@ -95,13 +96,29 @@ class _Watch:
     since: float
 
 
+def _last_holder(session_path: Path) -> bytes | None:
+    """What the last recorder to hold a session left in its lock file; None for a session without one.
+
+    The written value alone, without the file's time: only a recorder writes it, and a new holder never writes
+    an earlier holder's.
+    """
+    beat = session_beat(session_path)
+    return None if beat is None else beat[0]
+
+
 class OutputScan:
     """Reads what the sessions of one station left behind under a recording output, remembering between reads.
 
     A session is settled, and not opened again, when it was read with nothing left to resolve or when its
     ``config.yaml`` was read and names a station that is not this reader's. A session that still holds a take is
-    read again every time, and so is one that appeared since the last read, one that was replaced by another
-    directory of the same name, and one whose ``config.yaml`` could not be read yet.
+    read again every time, and so is one that appeared since the last read, one whose ``config.yaml`` could not
+    be read yet, and one no recorder ever locked.
+
+    A settled session is known again by what its last recorder left in its lock file: a token drawn for that
+    one holding of the session and the count of its beats, which only a recorder writes. A directory put in
+    its place under the same name, and the session itself once a recorder has opened it again, hold another
+    value and are read as new. Nothing the file system assigns is compared: it may hand a directory's number
+    to the next one made, and stamp both within one tick of its clock.
 
     A session is listed only once two looks of this reader, :data:`BEAT_WATCH_SECONDS` apart or more, found its
     lock free and its beat unchanged; so a take first appears one look after its session is first seen. A
@@ -118,9 +135,8 @@ class OutputScan:
         self._watch_seconds = watch_seconds
         self._clock = clock
         self._key: tuple[Path, frozenset[str]] | None = None
-        # Settled sessions by name, with the directory's own number so a directory that replaces another of the
-        # same name is read as the new one it is.
-        self._settled: dict[str, int] = {}
+        # Settled sessions by name, each with what its lock file held when it was read: see the class.
+        self._settled: dict[str, bytes] = {}
         self._watches: dict[str, _Watch] = {}
         self._reported: set[str] = set()
         self._first_looks = 0
@@ -150,16 +166,19 @@ class OutputScan:
             self._first_looks = 0
             try:
                 with os.scandir(output_root) as listing:
-                    entries = sorted(((entry.name, entry.inode()) for entry in listing))
+                    entries = sorted(entry.name for entry in listing)
             except OSError:  # no output yet, so nothing was left behind
                 return []
             found: list[LeftBehind] = []
-            for name, inode in entries:
+            for name in entries:
                 # Hidden entries are never sessions; the caller's own session is its own to report.
-                if name.startswith(".") or name == skip_session or self._settled.get(name) == inode:
+                if name.startswith(".") or name == skip_session:
                     continue
                 try:
-                    left, settle = self._read_session(output_root / name, names)
+                    # One small read tells a settled session that is as it was from anything else under its name.
+                    if name in self._settled and self._settled[name] == _last_holder(output_root / name):
+                        continue
+                    left, settled_as = self._read_session(output_root / name, names)
                 except OSError as exc:
                     if name not in self._reported:
                         self._reported.add(name)
@@ -170,12 +189,12 @@ class OutputScan:
                         )
                     continue
                 found += left
-                if settle:
-                    self._settled[name] = inode
+                if settled_as is not None:
+                    self._settled[name] = settled_as
                     self._watches.pop(name, None)
-            present = {name for name, _inode in entries}
+            present = set(entries)
             # A name that is gone could be used again for something else.
-            self._settled = {name: inode for name, inode in self._settled.items() if name in present}
+            self._settled = {name: held for name, held in self._settled.items() if name in present}
             self._watches = {name: watch for name, watch in self._watches.items() if name in present}
             return found
 
@@ -267,31 +286,38 @@ class OutputScan:
         remaining = self._watch_seconds - (now - watch.since)
         return remaining <= 0, max(remaining, 0.0)
 
-    def _read_session(self, session_path: Path, names: frozenset[str]) -> tuple[list[LeftBehind], bool]:
-        """What one entry of the output left behind, and whether it can be settled for good."""
+    def _read_session(self, session_path: Path, names: frozenset[str]) -> tuple[list[LeftBehind], bytes | None]:
+        """What one entry of the output left behind, and what its lock file held if it can be settled for good;
+        None when it must be read again."""
         try:
             sidecar = os.stat(session_path / MANIFEST_DIR)
         except (FileNotFoundError, NotADirectoryError):
             # Not a session: a studio folder, the quarantine folder, a stray file. Not remembered, since a session
             # being created right now looks the same for an instant.
-            return [], False
+            return [], None
         if not stat.S_ISDIR(sidecar.st_mode):
-            return [], False
+            return [], None
         # Whether a recorder has it open comes before anything is concluded from its files.
         if not session_lock_is_free(session_path):
             self._watches[session_path.name] = _Watch(session_beat(session_path), self._clock())
-            return [], False
+            return [], None
         first = session_path.name not in self._watches
         quiet, _wait = self._look(session_path)
         if not quiet:
             self._first_looks += first
-            return [], False
+            return [], None
+        # The value judged quiet, taken before the files are read: a recorder that opens the session while they
+        # are leaves another, and the session is then read again. None for a session no recorder ever locked,
+        # which holds nothing to know it by.
+        beat = self._watches[session_path.name].beat
+        held = None if beat is None else beat[0]
         read, station = frozen_station(session_path)
         if read and station is not None and station not in names:
             # Another station's session is that station's to resolve, and its name never changes.
-            return [], True
+            return [], held
         scan = scan_session(session_path)
         found = takes_left_behind(session_path, scan)
         # A session whose configuration could not be read is looked at again: it may still be written. So is
         # one whose records could not be listed: nothing says that no take waits in it.
-        return found, read and not found and RECORDS_UNLISTABLE not in scan.problems
+        settles = read and not found and RECORDS_UNLISTABLE not in scan.problems
+        return found, held if settles else None
