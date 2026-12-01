@@ -8,6 +8,7 @@
 #include <limits>
 #include <random>
 #include <stdexcept>
+#include <thread>
 #include <utility>
 
 namespace core::camera
@@ -138,7 +139,10 @@ void Publisher::set_slot_free_callback(GroupId group, SlotFreeCallback callback)
     target.on_free = callback ? std::make_shared<const SlotFreeCallback>(std::move(callback)) : nullptr;
 }
 
-std::uint64_t Publisher::publish(GroupId group, std::span<const ImageInfo> images, const FrameTimeline& timeline)
+std::uint64_t Publisher::publish(GroupId group,
+                                 std::span<const ImageInfo> images,
+                                 const FrameTimeline& timeline,
+                                 std::uint64_t imu_count)
 {
     std::vector<FreedSlot> freed;
     std::uint64_t sequence = 0;
@@ -164,6 +168,7 @@ std::uint64_t Publisher::publish(GroupId group, std::span<const ImageInfo> image
         set.generation = target.generation;
         set.timeline = timeline;
         set.timeline.published_ns = m_clock();
+        set.imu_count = imu_count;
         for (std::size_t i = 0; i < images.size(); ++i)
         {
             set.images[i] = images[i];
@@ -511,6 +516,7 @@ void Publisher::deliver(Group& group, SubscriptionId id, Subscription& subscript
         event.images = target->images;
         event.timeline = target->timeline;
         event.timeline.sent_ns = m_clock();
+        event.imu_count = target->imu_count;
 
         hold(group, *target);
         if (!subscription.sink->send_event(id, event))
@@ -524,6 +530,29 @@ void Publisher::deliver(Group& group, SubscriptionId id, Subscription& subscript
         subscription.cursor = target->sequence;
         subscription.started = true;
         subscription.wanted = false;
+    }
+}
+
+void Publisher::detach_backend(GroupId group)
+{
+    std::shared_ptr<const SlotFreeCallback> callback;
+    Group& target = group_at(group);
+    {
+        const std::lock_guard<std::mutex> lock(target.mutex);
+        for (std::vector<Slot>& slots : target.slots)
+        {
+            for (Slot& slot : slots)
+            {
+                slot.writing = false;
+            }
+        }
+        callback = std::move(target.on_free);
+        target.on_free = nullptr;
+    }
+    // A release on another thread took its copy under the lock and may be calling it still.
+    while (callback && callback.use_count() > 1)
+    {
+        std::this_thread::yield();
     }
 }
 

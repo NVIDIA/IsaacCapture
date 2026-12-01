@@ -30,3 +30,10 @@ endif()
 if(TARGET jmex_plugin_core)
     add_subdirectory(jmex)
 endif()
+
+# The camera plugins for real cameras: each is defined where its build option is on and its SDK
+# was found, and their tests share camera_support.
+if(TARGET camera_zed_core)
+    add_subdirectory(camera_support)
+    add_subdirectory(camera_zed)
+endif()
