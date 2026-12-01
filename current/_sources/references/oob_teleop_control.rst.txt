@@ -38,17 +38,6 @@ This will:
 4. Accept the self-signed certificate and click CONNECT automatically
    via Chrome DevTools Protocol (CDP)
 
-When the OpenXR application starts after the service, add
-``--defer-oob-connect``: steps 2-4 wait for ``GET /api/oob/v1/connect``, so
-the headset connects once there is a stream instead of retrying until one
-appears.
-
-.. code-block:: bash
-
-   python -m isaaccapture.cloudxr.service run --accept-eula --setup-oob --defer-oob-connect
-   # once the application has its OpenXR session:
-   curl -k -H "X-Control-Token: <CONTROL_TOKEN>" https://localhost:48322/api/oob/v1/connect
-
 Ordinary headset absence, an ``offline`` or ``unauthorized`` transport, and
 browser recovery failures leave the host running with a degraded OOB status.
 The lifecycle retries for 60 seconds at a 5-second cadence, then keeps
@@ -74,13 +63,6 @@ and is **not compatible with** ``--usb-local``:
 
    TELEOP_OOB_HUB_ONLY=1 python -m isaaccapture.cloudxr.service run --accept-eula --setup-oob
 
-Hub-only mode does not launch the headset or deliver a bookmark, so build the
-headset URL yourself (Quick start, Step 2 — manual fallback) with the
-session token. With ``CONTROL_TOKEN``
-unset, the generated token is printed in the startup banner on the service's
-stdout; under ``service start`` that is ``service.log`` in the logs directory.
-Set ``CONTROL_TOKEN`` yourself to avoid looking it up there.
-
 You should see output confirming the hub is running:
 
 .. code-block:: text
@@ -99,49 +81,16 @@ You should see output confirming the hub is running:
    Streaming and web page access use WiFi, not USB tethering.
    ``adb forward`` is used only temporarily for CDP automation.
 
-.. Keep quick-start labels bold so they do not introduce a new RST title level.
-
-**Automatic presence recovery**
-
-While ``--setup-oob`` owns the selected headset, automatic power recovery runs
-in both Wi-Fi and USB-local streaming, with normal menus or headless clients.
-It stops with the OOB service. It requires authorized ADB access to that pinned
-device; a network-only connection does not provide automatic wake.
-
-On supported PICO hardware, the live ``stk_stk3x1x`` wakeup proximity sensor
-must report NEAR and Android must report Asleep before a wake request is sent.
-FAR, missing sensor data, or sensor privacy leave PICO wake to the operator.
-Quest presence probing is currently unsupported; positively identified Meta/Oculus
-headsets retain the existing one-shot wake request before browser automation,
-which still waits for confirmed Awake. Unknown devices require manual wake. The worker
-rechecks presence before each attempt, confirms Awake afterward, and allows
-at most three attempts five seconds apart. A brief Awake bounce does not reset
-that budget. Remove and put on the headset again, or press its power button,
-after a failed recovery. No headset settings are changed.
-
-Power recovery preserves the browser page and XR session. Awake does not prove
-that tracking resumed: the client reports paused/waking/recovery-failed status,
-and confirms restored head tracking only after fresh visible XR frames and head
-poses. Controller pose ages remain separate; absent controllers do not imply
-that head-only or hand-tracking modes failed.
-The hub's ``xrPresence`` reports these independently of cached SDK metrics.
-The ``xr`` cadence contains ``sessionActive``, ``generation``, ``visibility``
-(2 visible, 1 blurred, 0 hidden, -1 unknown), ``frameAgeMs``, ``headAgeMs``,
-``leftAgeMs``, ``rightAgeMs``, and controller configuration flags. Client ages
-use a monotonic clock and -1 for unknown; the hub exposes unknown ages as null
-and adds monotonic receipt age. Session and visibility changes reset freshness.
-This heartbeat does not refresh stream-metric timestamps.
-
 **Step 2 — (Manual fallback) Open the web client on the headset**
 
 If the adb automation fails (e.g. headset not paired), you can manually open
 the client URL on the headset browser with **all three** required query
 parameters — ``oobEnable``, ``serverIP``, and ``port`` — plus the hub's
-``controlToken`` in the URL fragment:
+``controlToken``:
 
 .. parsed-literal::
 
-   |web_client_url|\ ?oobEnable=1&serverIP=<HOST_IP>&port=48322#?controlToken=<CONTROL_TOKEN>
+   |web_client_url|\ ?oobEnable=1&serverIP=<HOST_IP>&port=48322&controlToken=<CONTROL_TOKEN>
 
 Replace ``<HOST_IP>`` with the streaming host's LAN IP. The ``port`` must
 match the proxy port (default 48322). ``<CONTROL_TOKEN>`` is the value of
@@ -309,7 +258,6 @@ Headset → hub: ``clientMetrics``
      "type": "clientMetrics",
      "payload": {
        "t": 1712800000000,
-       "sampleAgeMs": 125,
        "cadence": "frame",
        "metrics": {
          "streaming.framerate": 72.0,
@@ -322,11 +270,6 @@ One message is sent per cadence per tick, carrying the last known value of every
 reported so far in that cadence. Metric names are the CloudXR.js ``MetricsName`` values,
 so they match the SDK documentation. The hub stores them as an arbitrary
 ``{name: value}`` map per cadence, so metrics added by a future SDK need no hub change.
-``sampleAgeMs`` is the elapsed client monotonic time since the last SDK observation
-in that cadence. Repeating cached metrics increases their age rather than renewing
-freshness. The hub subtracts this age from receipt time, independently of the device's
-wall clock. Older clients that omit the field retain receipt-time freshness; they
-must be updated to distinguish cached samples from new observations.
 
 Browser health exchange
 ^^^^^^^^^^^^^^^^^^^^^^^
@@ -388,9 +331,8 @@ and, in USB-local mode, TURN and reverse rules have been verified;
 matching browser health report was received; ``connectDispatched`` records a
 host CONNECT click; and ``streamConfirmed`` requires a streaming report with
 fresh metrics. ``readinessStage`` and ``readinessSince`` show the latest
-milestone and when it was entered. ``lastMetricsAt`` is the latest metric observation
-time in host epoch milliseconds, derived from receipt time minus sample age;
-``lastSeenAt`` remains the browser message receipt time. The launcher accepts ``streamConfirmed``
+milestone and when it was entered. ``lastMetricsAt`` is the host-received
+metrics time in epoch milliseconds; the launcher accepts ``streamConfirmed``
 only while those metrics and the lifecycle status are less than five seconds
 old. Recovery can move the stage backward, and a surviving browser can resume
 a stream without another host CONNECT click.
@@ -431,7 +373,7 @@ not create a fatal snapshot.
        the rate operator intent reaches the robot.
    * - ``render``
      - ``latency.xr_pose_age_ms``
-     - Age of the displayed frame's pose at render time.
+     - Age of the XR pose at send time.
    * - ``frame``
      - ``streaming.framerate``
      - Streamed video rate (FPS), rolling average.
@@ -467,30 +409,28 @@ not create a fatal snapshot.
      - Round-trip time.
    * - ``network``
      - ``network.packet_loss``
-     - Cumulative count of lost packets, not a ratio.
+     - Packet loss ratio.
    * - ``network``
      - ``network.avg_decode_time_ms``
      - Average video decode time.
    * - ``network``
      - ``network.quality_score``
-     - Composite network quality, 0-100: the lowest of the three component scores,
-       smoothed.
+     - Composite network quality, 0-4.
    * - ``network``
      - ``network.bandwidth_score``
-     - Bandwidth component of the quality score, 0-100.
+     - Bandwidth component of the quality score, 0-4.
    * - ``network``
      - ``network.network_loss_score``
-     - Loss component of the quality score, 0-100.
+     - Loss component of the quality score, 0-4.
    * - ``network``
      - ``network.latency_score``
-     - Latency component of the quality score, 0-100.
+     - Latency component of the quality score, 0-4.
    * - ``network``
      - ``session.quality``
      - Overall session quality, 0-4. Also drives the in-XR quality bars.
 
-The four ``network.*_score`` metrics run from 0 to 100; higher is better. Only
-``session.quality`` uses the SDK's ``QualityScore`` scale: 0 NoData,
-1 Unsustainable, 2 Degraded, 3 Good, 4 Excellent.
+Score metrics use the SDK's ``QualityScore`` scale: 0 NoData, 1 Unsustainable,
+2 Degraded, 3 Good, 4 Excellent.
 
 Metrics are cleared when the stream stops, so a new session never reports the previous
 session's last known values.
@@ -558,14 +498,6 @@ Supported query keys: ``serverIP``, ``port``, ``panelHiddenAtStart``, ``codec``.
 Optional ``targetClientId`` restricts the push to a single headset (returns 404
 if not connected).
 
-``GET /api/oob/v1/connect``
-^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-Releases headset setup on a service started with ``--defer-oob-connect``.
-Returns ``{"connectRequested": true, "alreadyRequested": false}``; repeating
-it is harmless (``"alreadyRequested": true``). A service that was not started
-deferred answers 409.
-
 Authentication
 --------------
 
@@ -577,24 +509,9 @@ prints it in the startup banner. Requests without the token, and WebSocket
 - WebSocket: ``"token"`` field in the ``register`` payload
 - HTTP: ``?token=<secret>`` query parameter or ``X-Control-Token`` header
 
-An application that embeds ``CloudXRService(setup_oob=True)`` has no startup
-banner. Read the token from ``service.control_token`` (``None`` without
-``setup_oob``); it is never written to the logs.
-
-The headset bookmark carries the token in the URL fragment
-(``#<route>?controlToken=<secret>``), which the browser never sends in a
-request or ``Referer``. The web client moves it into ``sessionStorage`` for that
-tab and removes it from the address bar, so reloads keep working. Treat bookmark
-URLs as secrets anyway: the fragment is visible to the page, to ``adb`` command
-arguments and to anyone who sees the URL.
-
-A client build older than this change only reads ``?controlToken=`` from the
-query and will not authenticate against a fragment bookmark. With
-``--host-client`` with ``--setup-oob`` the host refuses a cached ``bundle.js`` that
-lacks fragment support; rebuild ``deps/cloudxr/webxr_client`` and point
-``TELEOP_WEB_CLIENT_STATIC_DIR`` at the build output. A hand-built
-``?controlToken=`` query link still works, but that URL has already been sent in
-the request.
+The headset bookmark carries the token as ``controlToken`` in the URL query, so
+the hosting server and any proxy logs can see it. Treat bookmark URLs as
+secrets and prefer a client served from the streaming host (``--host-client``).
 
 Web client integration
 ----------------------
@@ -604,7 +521,7 @@ The web client connects to the hub when the page URL contains
 
 .. parsed-literal::
 
-   |web_client_url|\ ?oobEnable=1&serverIP=10.0.0.1&port=48322#?controlToken=<CONTROL_TOKEN>
+   |web_client_url|\ ?oobEnable=1&serverIP=10.0.0.1&port=48322&controlToken=<CONTROL_TOKEN>
 
 The client builds ``wss://{serverIP}:{port}/oob/v1/ws`` and:
 
@@ -657,16 +574,6 @@ Environment variables
      - Default video codec for headset bookmarks
    * - ``TELEOP_CLIENT_PANEL_HIDDEN_AT_START``
      - Hide control panel on load (``true`` / ``false``)
-   * - ``TELEOP_CLIENT_IMMERSIVE_MODE``
-     - WebXR session mode: ``vr`` or ``ar``. PICO 4 Ultra needs ``vr``.
-   * - ``TELEOP_CLIENT_REFERENCE_SPACE``
-     - XR reference space: ``auto``, ``local-floor``, ``local``, ``viewer`` or
-       ``unbounded``. Pin it to compare replays across runs.
-   * - ``TELEOP_CLIENT_REPLAY_PACING``
-     - Replay pacing: ``frame`` (one recorded frame per XR frame, independent
-       of server speed) or ``time``.
-   * - ``TELEOP_CLIENT_SHOW_RECORDING_CONTROLS``
-     - Enable the recording and replay controls (``true`` / ``false``).
    * - ``TELEOP_CLIENT_ROUTE``
      - HashRouter fragment appended to the bookmark URL. Default empty
        (no fragment — the web client picks its own landing route). Set
@@ -701,16 +608,6 @@ Environment variables
        Before each new browser launch, ADB must confirm
        ``mWakefulness=Awake``; wear or unlock the headset (or cover its
        proximity sensor) when the service reports that it is asleep.
-   * - ``TELEOP_OOB_RECORDING``
-     - Recording to select in the client before CONNECT: a host path, pushed to
-       the headset, or ``latest``, the newest
-       ``isaacteleop-input-recording*.json`` (the client's Save name) in its
-       Download folder.
-       Starting the replay is left to the operator. Unset by default.
-   * - ``TELEOP_HEADSET_BROWSER_PACKAGE``
-     - Headset browser package. Unset, the vendor's browser is used. On PICO,
-       set ``com.pico.browser``: in hand-tracking mode the OS holds VR from
-       non-system browsers behind a "requires controllers" dialog.
    * - ``TELEOP_OOB_RECOVERY_TIMEOUT_SEC``
      - Positive finite recovery-episode duration in seconds (default ``60``).
        Expiry changes to observation mode; it never stops the host. If this is
@@ -879,3 +776,7 @@ internet, this fails and ``--usb-local`` aborts.
 ``/client/<version>/`` directory) into the static dir, then re-run.  The
 launcher only downloads missing or empty files.  Override the target directory
 via ``TELEOP_WEB_CLIENT_STATIC_DIR``.
+
+**Fix:** Set the SDK versions in ``deps/cloudxr/.env`` (copy from
+``.env.default``) so the download script can resolve the right version,
+or stage ``nvidia-cloudxr-<version>.tgz`` in ``deps/cloudxr/`` manually.

@@ -617,7 +617,8 @@ checkout (see <a class="reference external" href="https://github.com/NVIDIA/Isaa
 the choice). It also installs the sample itself there as an editable package, which is what
 <code class="docutils literal notranslate"><span class="pre">python</span> <span class="pre">-m</span> <span class="pre">isaaccapture_examples.camera_viz</span></code> imports. When required system packages are
 missing, it prints the exact <code class="docutils literal notranslate"><span class="pre">apt-get</span></code> line to approve — declining, or a non-interactive run,
-aborts.</p>
+aborts. When a source build is selected, this includes the Televiz development headers
+and build tools; setup offers to install them before starting the build.</p>
 <p>Setup selects CuPy for the toolkit at <code class="docutils literal notranslate"><span class="pre">CUDA_PATH</span></code>, if set. Otherwise it takes the first CUDA
 12 or 13 toolkit among those of each <code class="docutils literal notranslate"><span class="pre">nvcc</span></code> on <code class="docutils literal notranslate"><span class="pre">PATH</span></code> and <code class="docutils literal notranslate"><span class="pre">/usr/local/cuda</span></code>: first one
 with a version file (<code class="docutils literal notranslate"><span class="pre">version.json</span></code>, <code class="docutils literal notranslate"><span class="pre">version.txt</span></code>, or a <code class="docutils literal notranslate"><span class="pre">cuda-X.Y</span></code> directory), then one
@@ -681,8 +682,8 @@ Python.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--build-from-source</span></code></p></td>
 <td><p>Skip the package index and build <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code> from the surrounding checkout without
-prompting — a full C++ / CUDA / Vulkan build (see
-<a class="reference internal" href="../development/build_from_source/index.html"><span class="doc">Build from Source</span></a>).</p></td>
+confirming the build choice — a full C++ / CUDA / Vulkan build (see
+<a class="reference internal" href="../development/build_from_source/index.html"><span class="doc">Build from Source</span></a>). Missing system packages still require approval.</p></td>
 </tr>
 </tbody>
 </table>
