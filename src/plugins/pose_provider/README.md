@@ -19,7 +19,7 @@ stream through an interchangeable pose estimation engine.
 | `engine_api/` | `pose_provider::pose_engine_api` | Header-only engine interface: `IPoseEngine`, its records and `ResolvedPoseSetup`; standard library only |
 | `camera_input/` | `pose_provider::pose_camera_input` | Header-only camera input interface: `ICameraInput`, its events and `StereoFrame`, for one stereo camera source read without blocking |
 | `camera_reader/` | `pose_provider::pose_camera_reader` | The camera input over the camera interface's `CameraReader`: one camera group's left and right streams, in host memory |
-| `undistort/` | `pose_provider::pose_undistort` | Undistortion of one camera image to a distortion-free pinhole of the same size and optical frame: the widest valid output calibration, its map and bilinear `Gray8` resampling |
+| `undistort/` | `pose_provider::pose_undistort` | Undistortion of one camera image to a distortion-free pinhole of the same size and optical frame: the widest valid output calibration, the lens check, its map and bilinear `Gray8` resampling |
 | `engines/stub/` | `pose_provider::pose_engine_stub` | Adapter of the full contract with no engine library behind it |
 | `engines/cuvslam/` | `pose_provider::pose_engine_cuvslam` | In-process cuVSLAM stereo visual odometry adapter; user-built only |
 | `engines/cuvslam/trust/` | `pose_provider::pose_engine_cuvslam_trust` | Header-only trust rules of the cuVSLAM adapter and its SlamWorld anchoring, on plain values; needs no cuVSLAM SDK, so every build has it |
@@ -149,7 +149,9 @@ contains `,`, and the group contains no `:`.
 
 The built-in camera profile takes `Gray8` global-shutter stereo. A stream that states a
 rolling shutter, or states no shutter or no timed event, fails the run with `Setup`; a
-stated timed event is kept.
+stated timed event is kept. A stream with no distortion is copied as delivered, and so is a
+stream whose distortion model the engine lists, with its lens; any other stream is
+undistorted to a distortion-free pinhole of the same size.
 
 ### Camera events
 
@@ -217,7 +219,7 @@ output collection and its device-clock time.
 
 | Topic | Written | Contents |
 | --- | --- | --- |
-| `setup` | Once, when the run becomes Ready | The camera source as `--camera-source` gave it, and the camera's description as the camera interface gives it, with its field names and enum spellings: session, and each stream's id, size, pixel format, frame rate, shutter, capture moment, intrinsics and pose. The setup the engine receives: each stream's undistorted calibration, undistortion factor and field of view. The engine's identity and capabilities, the prepared storage size, the output collection and the timeouts |
+| `setup` | Once, when the run becomes Ready | The camera source as `--camera-source` gave it, and the camera's description as the camera interface gives it, with its field names and enum spellings: session, and each stream's id, size, pixel format, frame rate, shutter, capture moment, intrinsics and pose. The setup the engine receives: each stream's applied calibration and preparation (`Copy` or `Undistort`), its undistortion factor and its field of view (null for a lens with distortion). The engine's identity and capabilities, the prepared storage size, the output collection and the timeouts |
 | `frame` | For each frame taken while running, before the engine sees it | Capture number; both streams' common-clock and device-clock times, `null` when absent; the captures lost just before it; its image group and fusion time, `null` when prepared storage was full |
 | `admission` | After each image group is offered | The group and the engine's answer |
 | `loss` | For each loss report taken while running | The missing capture numbers, and how many of them count as lost: none before the first frame |

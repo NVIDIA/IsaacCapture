@@ -41,6 +41,13 @@ UndistortMap make_undistort_map(const CameraCalibration& source,
                                 uint32_t height);
 
 /**
+ * @brief Checks @p lens as make_undistort_map() checks its source, without building a map.
+ *
+ * @throws std::invalid_argument with the same reasons.
+ */
+void check_lens(const CameraCalibration& lens);
+
+/**
  * @brief The applied calibration for the delivered lens @p source: distortion None, the source principal point and
  * T_body_camera, and the source focal lengths times a factor whose map is valid: the smallest that a search from
  * factor 1 finds, to a relative 1e-6, by halving or doubling and then bisecting. A map is valid when it lies within

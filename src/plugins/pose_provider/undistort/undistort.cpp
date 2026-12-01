@@ -229,6 +229,11 @@ UndistortMap make_undistort_map(const CameraCalibration& source,
     return map;
 }
 
+void check_lens(const CameraCalibration& lens)
+{
+    check_calibration(lens, "source");
+}
+
 CameraCalibration widest_undistorted_calibration(const CameraCalibration& source, uint32_t width, uint32_t height)
 {
     CameraCalibration output; // Copies the principal point and T_body_camera; scales the focal lengths.
