@@ -140,7 +140,7 @@ layer setup is identical; you just drive a frame loop (see `Frame loop`_) rather
       layer_cfg.openxr_composition = False
 
    Cylinder and equirect layers cannot opt out. In :doc:`/references/camera_streaming` the
-   same switch is YAML ``compositor: televiz`` (quads only).
+   same switch is YAML ``compositor: builtin`` (quads only).
 
 Session configuration
 ---------------------

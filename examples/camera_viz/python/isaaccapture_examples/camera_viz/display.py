@@ -74,7 +74,7 @@ def _build_layer(session: viz.VizSession, entry: SourceEntry, shape: str):
     """One layer of ``shape`` for ``entry``.
 
     quad     → QuadLayer, composited by the OpenXR runtime by default
-               (``compositor: televiz`` opts into the built-in compositor);
+               (``compositor: builtin`` opts into the built-in compositor);
                the placement strategy positions it per frame.
     cylinder → CylinderLayer: the feed wrapped on an arc facing the user
                (``cylinder_radius_m`` / ``cylinder_angle_deg``, aspect from
