@@ -671,9 +671,11 @@ async def test_a_session_that_stays_as_it_was_settled_is_not_opened_again_though
     assert (await record(finished)).disposition is Disposition.KEPT
     await finished.close()
     opened, beats = [], []
-    real_scan, real_beat = output_scan.scan_session, output_scan.session_beat
+    real_scan, real_value = output_scan.scan_session, output_scan.session_lock_value
     monkeypatch.setattr(output_scan, "scan_session", lambda path: opened.append(path.name) or real_scan(path))
-    monkeypatch.setattr(output_scan, "session_beat", lambda path: beats.append(path.name) or real_beat(path))
+    monkeypatch.setattr(
+        output_scan, "session_lock_value", lambda path: beats.append(path.name) or real_value(path)
+    )
     reader = _Reader(root, watch=0.0)
     assert reader.look() == [] and opened == [session.session_id]
     beats.clear()
@@ -697,7 +699,7 @@ async def test_a_settled_session_whose_lock_file_can_no_longer_be_read_is_passed
     def refuse(session_path):
         raise PermissionError(errno.EACCES, "Permission denied", str(session_path))
 
-    monkeypatch.setattr(output_scan, "session_beat", refuse)
+    monkeypatch.setattr(output_scan, "session_lock_value", refuse)
     with caplog.at_level(logging.WARNING, logger="isaaccapture.egocap.output_scan"):
         assert reader.look() == [] and reader.look() == []
     passed_over = "an entry of the recording output cannot be read and is passed over"
@@ -713,6 +715,70 @@ def test_a_session_no_recorder_ever_locked_is_read_every_time(tmp_path, monkeypa
     reader = _Reader(root, watch=0.0)
     # Nothing in it says who wrote it last, so nothing tells it from another put in its place.
     assert reader.look() == [] and reader.look() == [] and opened == ["session_by_hand"] * 2
+
+
+def _lock_file(session_path: Path) -> Path:
+    return session_path / episode_layout.MANIFEST_DIR / episode_layout.SESSION_LOCK_FILE
+
+
+def _put_in_place_of(session_path: Path, other: Path, other_id: str | None = None) -> None:
+    """Replace a session directory by a copy of another, under its name; ``other_id`` is the session the other's
+    records were written for, where they are to read as this one's own."""
+    shutil.rmtree(session_path)
+    shutil.copytree(other, session_path, symlinks=True)
+    if other_id is not None:
+        for record_file in (session_path / episode_layout.MANIFEST_DIR).glob("episode_*.json"):
+            record_file.write_text(record_file.read_text().replace(other_id, session_path.name))
+
+
+async def _kept_only(root: Path):
+    """A session with one kept take and nothing waiting, its recorder closed."""
+    service = RecordingService(_config(root))
+    session = await service.open_session()
+    assert (await record(service)).disposition is Disposition.KEPT
+    assert (await service.close()).released
+    return session
+
+
+async def test_a_session_whose_lock_file_is_empty_is_read_at_every_look_and_one_put_in_its_place_is_listed(
+    tmp_path, monkeypatch
+):
+    """A recorder that wrote no beat left its lock file empty: nothing in it tells such sessions apart."""
+    root, side = tmp_path / "out", tmp_path / "side"
+    first = await _kept_only(root)
+    _lock_file(first.session_path).write_bytes(b"")
+    opened = []
+    real_scan = output_scan.scan_session
+    monkeypatch.setattr(output_scan, "scan_session", lambda path: opened.append(path.name) or real_scan(path))
+    reader = _Reader(root, watch=0.0)
+    assert reader.look() == [] and reader.look() == []
+    # Never remembered: an empty lock is no value to know a session by.
+    assert opened == [first.session_id] * 2 and reader.scan._settled == {}
+    restored, _left = await _left_by_a_recorder_that_is_gone(side)
+    _lock_file(restored.session_path).write_bytes(b"")
+    _put_in_place_of(first.session_path, restored.session_path, restored.session_id)
+    # Watched like any session that was never remembered: the other file's time reads as a beat at the first
+    # look, and the take is listed at the latest by the one after.
+    assert [reader.look(), reader.look()][-1] == [f"{first.session_id}/episode_1"]
+
+
+async def test_a_lock_file_that_is_a_link_is_not_followed_and_its_session_is_never_remembered(
+    tmp_path, monkeypatch
+):
+    root = tmp_path / "out"
+    session = await _kept_only(root)
+    lock = _lock_file(session.session_path)
+    elsewhere = tmp_path / "elsewhere.lock"
+    lock.rename(elsewhere)
+    lock.symlink_to(elsewhere)
+    opened = []
+    real_scan = output_scan.scan_session
+    monkeypatch.setattr(output_scan, "scan_session", lambda path: opened.append(path.name) or real_scan(path))
+    reader = _Reader(root, watch=0.0)
+    # A link is nobody's lock file: what it points at is not taken for the word of a recorder of this session.
+    assert reader.look() == [] and reader.look() == []
+    assert opened == [session.session_id] * 2 and reader.scan._settled == {}
+    assert episode_layout.session_lock_value(session.session_path) is None
 
 
 # --- the station: every name it has had, and sessions that carry none -------------------------

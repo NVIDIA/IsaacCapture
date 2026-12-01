@@ -7,7 +7,8 @@
 A caller that shows an operator what earlier sessions left behind reads the whole output, and reads it again from
 time to time. :class:`OutputScan` keeps what it learned between reads, so a repeated read costs one listing of the
 output, one small read of each settled session's lock file, and the few sessions that can still change, however
-many takes the output holds.
+many takes the output holds. A session whose lock file says nothing cannot be remembered and is among those
+few at every read, with all its records: an output that holds many of them is read slowly for as long as it does.
 
 A session some recorder has open is never listed and never remembered. Two things say so. Its lock, where the
 lock reaches. And its beat, which reaches wherever the directory can be seen: the recorder rewrites the lock
@@ -44,6 +45,7 @@ from egocap.recording.episode_layout import (
     session_beat,
     session_has_lock_file,
     session_lock_is_free,
+    session_lock_value,
 )
 
 __all__ = ["LeftBehind", "OutputScan", "SessionOpen", "takes_left_behind"]
@@ -96,23 +98,14 @@ class _Watch:
     since: float
 
 
-def _last_holder(session_path: Path) -> bytes | None:
-    """What the last recorder to hold a session left in its lock file; None for a session without one.
-
-    The written value alone, without the file's time: only a recorder writes it, and a new holder never writes
-    an earlier holder's.
-    """
-    beat = session_beat(session_path)
-    return None if beat is None else beat[0]
-
-
 class OutputScan:
     """Reads what the sessions of one station left behind under a recording output, remembering between reads.
 
     A session is settled, and not opened again, when it was read with nothing left to resolve or when its
     ``config.yaml`` was read and names a station that is not this reader's. A session that still holds a take is
     read again every time, and so is one that appeared since the last read, one whose ``config.yaml`` could not
-    be read yet, and one no recorder ever locked.
+    be read yet, and one whose lock file says nothing: a session no recorder ever locked, one whose lock file
+    is empty (a recorder that wrote no beat left it so), and one whose lock file is a link.
 
     A settled session is known again by what its last recorder left in its lock file: a token drawn for that
     one holding of the session and the count of its beats, which only a recorder writes. A directory put in
@@ -176,7 +169,8 @@ class OutputScan:
                     continue
                 try:
                     # One small read tells a settled session that is as it was from anything else under its name.
-                    if name in self._settled and self._settled[name] == _last_holder(output_root / name):
+                    known = self._settled.get(name)
+                    if known is not None and known == session_lock_value(output_root / name):
                         continue
                     left, settled_as = self._read_session(output_root / name, names)
                 except OSError as exc:
@@ -307,10 +301,13 @@ class OutputScan:
             self._first_looks += first
             return [], None
         # The value judged quiet, taken before the files are read: a recorder that opens the session while they
-        # are leaves another, and the session is then read again. None for a session no recorder ever locked,
-        # which holds nothing to know it by.
+        # are leaves another, and the session is then read again. None for a session that holds nothing to
+        # know it by: one no recorder ever locked, and one whose lock file is empty or a link, which the
+        # look at the beat reads through and ``session_lock_value`` does not.
         beat = self._watches[session_path.name].beat
         held = None if beat is None else beat[0]
+        if held != session_lock_value(session_path):
+            held = None
         read, station = frozen_station(session_path)
         if read and station is not None and station not in names:
             # Another station's session is that station's to resolve, and its name never changes.
