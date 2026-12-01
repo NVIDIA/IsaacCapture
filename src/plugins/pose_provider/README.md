@@ -77,9 +77,8 @@ The plugin executable creates no camera input, so it waits in Preparing until it
 or the startup timeout fails it.
 
 The built-in camera profile takes `Gray8` global-shutter stereo. A stream that states a
-rolling shutter fails the run with `Setup`. A stream that states no shutter takes the
-profile's global shutter, and one that states no timed event takes the profile's end of
-exposure; a stated timed event is kept.
+rolling shutter, or states no shutter or no timed event, fails the run with `Setup`; a
+stated timed event is kept.
 
 ## Output
 
@@ -120,7 +119,7 @@ output collection and its device-clock time.
 
 | Topic | Written | Contents |
 | --- | --- | --- |
-| `setup` | Once, when the run becomes Ready | The camera's description as delivered: device, session, and each stream's size, rate, shutter, timed event, lens and pose in the rig. Each stream's shutter and timed event as applied, and whether each came from the source or, where it states none, the camera profile. The setup the engine receives: each stream's undistorted calibration, undistortion factor and field of view. The engine's identity and capabilities, the prepared storage size, the output collection and the timeouts |
+| `setup` | Once, when the run becomes Ready | The camera's description as delivered: device, session, and each stream's size, rate, shutter, timed event, lens and pose in the rig. The setup the engine receives: each stream's undistorted calibration, undistortion factor and field of view. The engine's identity and capabilities, the prepared storage size, the output collection and the timeouts |
 | `frame` | For each frame taken while running, before the engine sees it | Capture number; both streams' common-clock and device-clock times, `null` when absent; the captures lost just before it; its image group and fusion time, `null` when prepared storage was full |
 | `admission` | After each image group is offered | The group and the engine's answer |
 | `loss` | For each loss report taken while running | The missing capture numbers, and how many of them count as lost: none before the first frame |

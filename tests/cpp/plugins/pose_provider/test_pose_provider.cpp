@@ -1016,10 +1016,8 @@ TEST_CASE("The setup is resolved from the camera's description", "[unit][pose_pr
         Intrinsics{ 101.0, 102.0, 3.25, 1.75, DistortionModel::RadTan5, { -0.2, 0.05, 1e-3, -1e-3, 0.01 } };
     description.right.rate_hz = 60.0;
     description.right.timed_event = TimedEvent::FrameEnd;
-    // The profile applies to any backend, and takes the place of a shutter or timed event the source does not state.
+    // The profile applies to any backend.
     description.backend = "other";
-    description.left.shutter = Shutter::Unknown;
-    description.left.timed_event = TimedEvent::Unknown;
     PoseProvider provider(ProviderConfig{}, fake_engine(script), ready_input(camera, description));
     provider.update();
     REQUIRE(provider.status().state == ProviderState::Ready);
@@ -1080,6 +1078,10 @@ TEST_CASE("A description the camera profile cannot use fails the setup, naming t
               d.right.shutter = Shutter::Rolling;
           },
           "streams 'fake/left' and 'fake/right': right eye 'fake/right' has a rolling shutter" },
+        { [](SourceDescription& d, Script&) { d.left.shutter = Shutter::Unknown; },
+          "oak device 'fake-device': left eye 'fake/left' states no shutter" },
+        { [](SourceDescription& d, Script&) { d.right.timed_event = TimedEvent::Unknown; },
+          "oak device 'fake-device': right eye 'fake/right' states no timed event" },
         { [](SourceDescription& d, Script& s)
           {
               d.left.format = PixelFormat::RGBA8;
@@ -2302,34 +2304,6 @@ TEST_CASE("The run log records the setup, every input decision, each published e
           "\"frames_after_cutoff\":1,\"engine_health\":{\"dropped_image_groups\":0,\"dropped_imu_samples\":0,"
           "\"imu_gaps\":0,\"invalid_input_rejections\":0,\"not_running_rejections\":0,\"output_stalls\":0,"
           "\"fatal_error\":false,\"fatal_reason\":\"\"}}");
-}
-
-TEST_CASE("The run log's setup says whether each shutter and timed event came from the source or the profile",
-          "[unit][pose_provider]")
-{
-    TempDirectory directory;
-    auto script = std::make_shared<Script>();
-    auto camera = std::make_shared<FakeCameraSource>();
-    ProviderConfig config;
-    config.episode_dir = directory.path();
-    SourceDescription description = fake_stereo_description();
-    description.right.shutter = Shutter::Unknown;
-    description.right.timed_event = TimedEvent::Unknown;
-    PoseProvider provider(config, fake_engine(script), ready_input(camera, description));
-    provider.update();
-    REQUIRE(provider.status().state == ProviderState::Ready);
-    provider.request_finish();
-    provider.update();
-    REQUIRE(provider.finished());
-
-    const std::vector<RunLogRecord> records = read_run_log(directory.path());
-    REQUIRE_FALSE(records.empty());
-    CHECK_THAT(records[0].json, Catch::Matchers::ContainsSubstring(
-                                    "\"shutter\":{\"value\":\"Global\",\"from\":\"source\"},\"timed_event\":{\"value\":"
-                                    "\"ExposureMidpoint\",\"from\":\"source\"},\"calibration\""));
-    CHECK_THAT(records[0].json, Catch::Matchers::ContainsSubstring(
-                                    "\"shutter\":{\"value\":\"Global\",\"from\":\"profile\"},\"timed_event\":{\"value\":"
-                                    "\"ExposureEnd\",\"from\":\"profile\"},\"calibration\""));
 }
 
 TEST_CASE("The run log's summary has the run's final outcome", "[unit][pose_provider]")

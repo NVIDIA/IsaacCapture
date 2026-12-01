@@ -64,9 +64,6 @@ static_assert(kMaxOutputCollectionBytes == XR_MAX_TENSOR_IDENTIFIER_SIZE - 1);
 
 // The one built-in camera profile, for any source the camera input describes; resolve_pose_setup() applies its rules.
 constexpr const char* kBodyFrame = "left_optical";
-// For a stream that states no shutter or timed event. The end of exposure is what the OAK's capture time marks.
-constexpr Shutter kProfileShutter = Shutter::Global;
-constexpr TimedEvent kProfileTimedEvent = TimedEvent::ExposureEnd;
 
 // Accepts float-rounded rotations, which are renormalized; anything further off is not a rotation.
 constexpr double kUnitTolerance = 1e-3;
@@ -216,10 +213,17 @@ CheckedStream check_stream(const char* role, const StreamDescription& stream)
     {
         throw reject("is not Gray8");
     }
-    // An Unknown shutter or timed event takes kProfileShutter or kProfileTimedEvent.
+    if (stream.shutter == Shutter::Unknown)
+    {
+        throw reject("states no shutter");
+    }
     if (stream.shutter == Shutter::Rolling)
     {
         throw reject("has a rolling shutter");
+    }
+    if (stream.timed_event == TimedEvent::Unknown)
+    {
+        throw reject("states no timed event");
     }
     if (!stream.rate_hz || !std::isfinite(*stream.rate_hz) || *stream.rate_hz <= 0.0)
     {
@@ -693,17 +697,6 @@ void open_value(std::string& out, std::string_view key, char bracket)
     out += bracket;
 }
 
-// The value setup applied, the source's or, where that is Unknown, the profile's, and which of the two it is.
-template <typename Enum>
-void applied_field(std::string& out, std::string_view key, Enum stated, Enum profile)
-{
-    const bool from_source = stated != Enum::Unknown;
-    open_value(out, key, '{');
-    field(out, "value", from_source ? stated : profile);
-    field(out, "from", from_source ? "source" : "profile");
-    out += '}';
-}
-
 void transform_field(std::string& out, std::string_view key, const Transform& transform)
 {
     open_value(out, key, '{');
@@ -1158,8 +1151,6 @@ void RunLog::setup(const ProviderConfig& config,
         field(json_, "format", stream.layout.format);
         field(json_, "stride_bytes", stream.layout.stride_bytes);
         field(json_, "rate_hz", stream.rate_hz);
-        applied_field(json_, "shutter", delivered.at(i)->shutter, kProfileShutter);
-        applied_field(json_, "timed_event", delivered.at(i)->timed_event, kProfileTimedEvent);
         open_value(json_, "calibration", '{');
         lens_fields(json_, calibration.fx, calibration.fy, calibration.cx, calibration.cy, calibration.distortion,
                     calibration.coefficients);
