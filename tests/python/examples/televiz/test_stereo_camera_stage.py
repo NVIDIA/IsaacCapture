@@ -76,6 +76,7 @@ def test_the_camera_entry_reaches_camera_viz_as_it_is_written(tmp_path, monkeypa
         "_camera_viz",
         lambda: SimpleNamespace(
             resolve_video_paths=lambda cfg, base: None,
+            resolve_scene_paths=lambda cfg, base: None,
             describe_stereo_camera=lambda entry: seen.append(entry) or TRAITS,
         ),
     )
@@ -154,6 +155,18 @@ def test_a_recording_is_found_next_to_the_config(tmp_path):
         )
     )
     assert config.source.camera["path"] == str(tmp_path / "clips" / "sbs.mp4")
+
+
+def test_a_scene_file_is_found_next_to_the_config(tmp_path):
+    config = AppConfig.load(
+        _write(
+            tmp_path,
+            "source:\n"
+            "  camera: {name: drawn, type: synthetic, stereo: true, "
+            "scene: scenes/bench.xml, width: 640, height: 360}\n",
+        )
+    )
+    assert config.source.camera["scene"] == str(tmp_path / "scenes" / "bench.xml")
 
 
 def test_without_camera_viz_the_config_names_the_install_step(tmp_path, monkeypatch):
