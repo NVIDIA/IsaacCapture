@@ -355,8 +355,9 @@ class VideoReceiver:
                 coordinator = asyncio.create_task(self._coordinate())
 
                 def coordination_finished(task):
+                    # The coordinator belongs to the receiver, not a track subscription.
                     error = None if task.cancelled() else task.exception()
-                    if readers.get(sid) is reader and error is not None:
+                    if error is not None:
                         self.error = error
                         self._stop.set()
 
