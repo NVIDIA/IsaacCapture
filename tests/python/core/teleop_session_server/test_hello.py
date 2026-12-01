@@ -320,7 +320,7 @@ def test_the_served_extensions_cover_every_tracker_and_body_vendor():
         _tracker(
             "FullBodyTracker", f"body {vendor}", vendor={"id": vendor, "params": {}}
         )
-        for vendor in ("body.pico-xr", "body.noitom", "body.xsens")
+        for vendor in ("body.pico-xr", "body.noitom", "body.xsens", "body.jmex")
     ]
     trackers += [
         _tracker(name, f"pull {name}", params={"collection_id": "data"})

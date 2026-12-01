@@ -77,7 +77,7 @@ _PARAMETERLESS_TRACKERS = {
     )
 }
 # FullBodyTracker vendors served besides its default one.
-_OTHER_BODY_VENDORS = ("body.noitom", "body.xsens")
+_OTHER_BODY_VENDORS = ("body.noitom", "body.xsens", "body.jmex")
 _UNSUPPORTED_TRACKERS = {
     "KeyboardTracker": "it would read the Teleop Session Server's keyboard",
     "MessageChannelTracker": "message channels are not forwarded yet",
