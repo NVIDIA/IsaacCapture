@@ -102,6 +102,12 @@ function Checklist({ checks }: { checks: readonly CheckItem[] }) {
   );
 }
 
+/** What each position of the calibration requirement means, shown under its box for the position the box is in. */
+export const REQUIREMENT_HELP = {
+  on: "On: recording is held while calibration this station needs is missing.",
+  off: "Off: missing calibration is shown as a warning and does not hold recording.",
+} as const;
+
 /** The deployment's choice of whether a missing calibration file holds recording or only warns. */
 function CalibrationRequirement({
   required,
@@ -122,14 +128,16 @@ function CalibrationRequirement({
     setPending(next);
     run(() => save(next).finally(() => setPending(null)));
   };
+  // The position the box is drawn in; the help line describes that one, so the two cannot disagree.
+  const shown = pending ?? required;
   return (
     <Card title="Calibration requirement">
       <label className="settings-check">
-        <input type="checkbox" checked={pending ?? required} disabled={controlToken === null || busy} aria-describedby="require-calibration-help" onChange={(e) => change(e.target.checked)} />
+        <input type="checkbox" checked={shown} disabled={controlToken === null || busy} aria-describedby="require-calibration-help" onChange={(e) => change(e.target.checked)} />
         Require calibration files before recording
       </label>
       <p className="settings-note" id="require-calibration-help">
-        Off: missing calibration files are shown as a warning and takes are allowed.
+        {shown ? REQUIREMENT_HELP.on : REQUIREMENT_HELP.off}
       </p>
       {failure !== null && <p className="settings-note tone-warning">Not saved: {failure}</p>}
       <TokenHint controlToken={controlToken} />

@@ -6,7 +6,7 @@
 import type { ComponentType, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { ADVISORY_NOTE, DEVICES_REFRESH_MS, DevicesTab, type DevicesTabProps } from "./DevicesTab";
+import { ADVISORY_NOTE, DEVICES_REFRESH_MS, DevicesTab, REQUIREMENT_HELP, type DevicesTabProps } from "./DevicesTab";
 import { SettingsHttpError } from "./settingsApi";
 import { OPERATOR_SETTINGS_FIXTURE, TOOLS_FIXTURE } from "./settingsTestDoubles";
 import type { SetupStatus } from "./setupApi";
@@ -135,7 +135,31 @@ describe("the calibration requirement", () => {
     expect(within(card).getByLabelText("Require calibration files before recording")).toBe(requirement());
     expect(requirement().checked).toBe(false);
     expect(requirement().disabled).toBe(false);
-    expect(within(card).getByText("Off: missing calibration files are shown as a warning and takes are allowed.").id).toBe(requirement().getAttribute("aria-describedby"));
+    expect(within(card).getByText(REQUIREMENT_HELP.off).id).toBe(requirement().getAttribute("aria-describedby"));
+    expect(REQUIREMENT_HELP.off).toBe("Off: missing calibration is shown as a warning and does not hold recording.");
+  });
+
+  it("says what On means once the choice is saved as on, and nothing of Off", async () => {
+    await renderTab(SETUP_UNCALIBRATED, { stationSetup: withRequirement(true) });
+    expect(requirement().checked).toBe(true);
+    const help = document.getElementById(requirement().getAttribute("aria-describedby") ?? "");
+    expect(help?.textContent).toBe(REQUIREMENT_HELP.on);
+    expect(REQUIREMENT_HELP.on).toBe("On: recording is held while calibration this station needs is missing.");
+    expect(screen.queryByText(REQUIREMENT_HELP.off)).toBeNull();
+  });
+
+  it("describes the position the box shows while a new choice is on its way, and the saved one again if it is refused", async () => {
+    let refuse: (reason: Error) => void = () => undefined;
+    const saveRequireCalibration = vi.fn(() => new Promise<void>((_resolve, reject) => (refuse = reject)));
+    await renderTab(SETUP_ADVISED, { saveRequireCalibration });
+    fireEvent.click(requirement());
+    expect(requirement().checked).toBe(true);
+    expect(screen.getByText(REQUIREMENT_HELP.on)).toBeTruthy();
+    refuse(new SettingsHttpError("control token is invalid"));
+    await settle();
+    expect(requirement().checked).toBe(false);
+    expect(screen.getByText(REQUIREMENT_HELP.off)).toBeTruthy();
+    expect(screen.queryByText(REQUIREMENT_HELP.on)).toBeNull();
   });
 
   it("saves the new choice and reads the checklist again at once", async () => {
