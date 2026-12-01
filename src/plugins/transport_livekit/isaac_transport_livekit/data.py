@@ -41,6 +41,7 @@ class DataSession:
         self._peer_lease_at = 0
         self._sequence = 0
         self._heartbeat = None
+        self._start_attempted = False
         self._send_lock = asyncio.Lock()
         self.closed = asyncio.Event()
         self.error = None
@@ -93,7 +94,14 @@ class DataSession:
                 self.closed.set()
 
     async def start(self):
+        # A timed-out native join still owns this Room until late cleanup finishes.
+        if self._start_attempted or self.closed.is_set():
+            raise RuntimeError("Create a new DataSession for each connection attempt")
+        self._start_attempted = True
         await connect(self.room, self.settings, self.identity, publish=False)
+        if self.closed.is_set():
+            await disconnect(self.room)
+            return
         self._heartbeat = asyncio.create_task(self._leases())
 
     async def _leases(self):
