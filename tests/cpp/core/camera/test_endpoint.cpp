@@ -777,7 +777,6 @@ TEST_CASE("a group needs its memory named before readers can ask for it", "[unit
     REQUIRE_THROWS_AS(endpoint.set_group_memory(head, { pool.descriptor() }), std::invalid_argument);
     REQUIRE_THROWS_AS(endpoint.set_group_memory(head + 1, {}), std::out_of_range);
     endpoint.start();
-    REQUIRE_THROWS_AS(endpoint.set_group_memory(head, { pool.descriptor(), pool.descriptor() }), std::logic_error);
 
     MessageSocket socket = MessageSocket::connect(directory.socket_path());
     MessageEncoder encoder;
@@ -787,6 +786,14 @@ TEST_CASE("a group needs its memory named before readers can ask for it", "[unit
     REQUIRE(received.status == ReceiveStatus::MESSAGE);
     const ProtocolMessage answer = decode_message({ buffer.data(), received.bytes });
     REQUIRE_THAT(std::get<HandshakeResponse>(answer).error, ContainsSubstring("no memory a reader can map"));
+
+    // It may be named while the endpoint serves, as for a camera that comes then, and once.
+    endpoint.set_group_memory(head, { pool.descriptor(), pool.descriptor() });
+    {
+        Reader reader(directory.socket_path());
+        REQUIRE(reader.handshake("head").first.error.empty());
+    }
+    REQUIRE_THROWS_AS(endpoint.set_group_memory(head, { pool.descriptor(), pool.descriptor() }), std::logic_error);
 
     // Another endpoint cannot take the same path while this one lives.
     REQUIRE_THROWS_AS(Endpoint(publisher, directory.socket_path()), std::system_error);

@@ -19,6 +19,7 @@
 #include <exception>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <poll.h>
 #include <span>
@@ -112,10 +113,6 @@ public:
 
     void set_group_memory(GroupId group, std::vector<int> descriptors)
     {
-        if (m_thread.joinable())
-        {
-            throw std::logic_error("a camera group's memory is named before the endpoint starts");
-        }
         const GroupDescription description = m_publisher.group_description(group);
         if (descriptors.size() != description.streams.size() + (description.imu ? 1 : 0))
         {
@@ -123,7 +120,20 @@ public:
                 "camera group '" + description.id +
                 "' needs one descriptor per stream, and one for its inertial sensor if it has one");
         }
-        m_memory[group] = std::move(descriptors);
+        const std::lock_guard<std::mutex> lock(m_memory_mutex);
+        // Named once: the endpoint's thread keeps looking at an entry after it has found it.
+        if (!m_memory.emplace(group, std::move(descriptors)).second)
+        {
+            throw std::logic_error("camera group '" + description.id + "' already has its memory named");
+        }
+    }
+
+    // What a reader maps for a group, or nothing for a group whose memory was not named.
+    std::span<const int> memory_of(GroupId group)
+    {
+        const std::lock_guard<std::mutex> lock(m_memory_mutex);
+        const auto found = m_memory.find(group);
+        return found == m_memory.end() ? std::span<const int>() : std::span<const int>(found->second);
     }
 
     void start()
@@ -357,7 +367,7 @@ private:
         {
             response.error = "this camera plugin publishes no group '" + request.group + "'";
         }
-        else if (!m_memory.contains(*group))
+        else if (memory_of(*group).empty())
         {
             response.error = "camera group '" + request.group + "' has no memory a reader can map";
         }
@@ -368,7 +378,7 @@ private:
             {
                 connection.subscription = result.id;
                 response.groups.push_back({ m_publisher.group_description(*group), {} });
-                descriptors = m_memory.at(*group);
+                descriptors = memory_of(*group);
                 // A reader from before inertial sensors expects one descriptor per stream.
                 if (response.protocol_version < IMU_PROTOCOL_VERSION)
                 {
@@ -407,6 +417,7 @@ private:
     std::string m_path;
     std::optional<MessageListener> m_listener; // absent between stop() and the next start()
     UniqueFd m_wake;
+    std::mutex m_memory_mutex; // a camera may be added while the endpoint's thread serves
     std::map<GroupId, std::vector<int>> m_memory;
 
     std::thread m_thread;

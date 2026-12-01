@@ -85,6 +85,7 @@ struct ManualControl
             output->add_imu({ &sample, 1 });
         }
     }
+    bool lost = false; // the test pulls the camera out
 
     // Publishes one frame set whose every pixel is `value`. False when it had to be dropped.
     bool publish(std::uint8_t value)
@@ -163,6 +164,11 @@ public:
     void stop() override
     {
         m_control.output = nullptr;
+    }
+
+    bool lost() const override
+    {
+        return m_control.lost;
     }
 
 private:
@@ -346,7 +352,6 @@ TEST_CASE("a host gives each camera its pools and serves them all on one endpoin
 
     host.start();
     REQUIRE(head.output != nullptr);
-    REQUIRE_THROWS_AS(host.add_camera(std::make_unique<ManualSource>("late", 1, unused)), std::logic_error);
 
     const std::vector<GroupListing> groups = CameraReader::list({ .endpoint = directory.socket_path() });
     REQUIRE(groups.size() == 2);
@@ -622,6 +627,50 @@ TEST_CASE("a frame set comes with the inertial samples since the one before", "[
     REQUIRE(numbers_of(late->imu()) == counted(95, 126));
 }
 
+TEST_CASE("the samples of a camera that was lost go on when it is back", "[unit][camera]")
+{
+    TemporaryDirectory directory;
+    const PluginLocation plugin = { .endpoint = directory.socket_path() };
+    ManualControl head;
+    head.imu = ImuDescription{ 400.0, 32, {} };
+    head.intrinsics = Intrinsics{ 60.0, 60.0, 32.0, 24.0, DistortionModel::NONE, {} };
+    ManualControl without; // the camera, back without its sensor
+    ManualControl again;
+    again.imu = head.imu;
+    again.intrinsics = Intrinsics{ 61.0, 61.0, 32.0, 24.0, DistortionModel::NONE, {} };
+    CameraHost host(directory.socket_path());
+    host.add_camera(std::make_unique<ManualSource>("head", 1, head), 4);
+    host.start();
+
+    CameraReader reader = CameraReader::open("head", {}, plugin);
+    head.measure(0, 3);
+    REQUIRE(head.publish(1));
+    {
+        const std::optional<FrameSet> frames = reader.next(2s);
+        REQUIRE(frames.has_value());
+        REQUIRE(frames->imu_end() == 3);
+    }
+    head.measure(3, 5);
+    head.lost = true;
+    REQUIRE(host.release_lost() == std::vector<std::string>{ "head" });
+
+    // Not without its sensor: its readers have the ring mapped.
+    REQUIRE_THROWS_WITH(host.add_camera(std::make_unique<ManualSource>("head", 1, without), 4),
+                        ContainsSubstring("another inertial sensor"));
+
+    // Back, it writes on in the ring its readers have, and they miss no sample: the ones from
+    // before it was lost come with its next frame set.
+    host.add_camera(std::make_unique<ManualSource>("head", 1, again), 4);
+    again.measure(5, 9);
+    REQUIRE(again.publish(2));
+    const std::optional<FrameSet> frames = reader.next(2s);
+    REQUIRE(frames.has_value());
+    REQUIRE(numbers_of(frames->imu()) == counted(3, 9));
+
+    // The description is the one the camera was first added with, for a new reader too.
+    REQUIRE(CameraReader::open("head", {}, plugin).group().streams[0].intrinsics->fx == 60.0);
+}
+
 TEST_CASE("a camera says what it knows of its lenses, and one without an inertial sensor has no samples", "[unit][camera]")
 {
     TemporaryDirectory directory;
@@ -661,6 +710,71 @@ TEST_CASE("a camera says what it knows of its lenses, and one without an inertia
     REQUIRE(frames->imu().empty());
     REQUIRE(frames->imu_count() == 0);
     REQUIRE(other.imu(0).empty());
+}
+
+TEST_CASE("a camera is added while its host serves, and one that was lost is taken back", "[unit][camera]")
+{
+    TemporaryDirectory directory;
+    const PluginLocation plugin = { .endpoint = directory.socket_path() };
+    ManualControl head;
+    ManualControl late;
+    ManualControl other;
+    ManualControl again;
+    CameraHost host(directory.socket_path());
+    host.add_camera(std::make_unique<ManualSource>("head", 1, head), 4);
+    host.start();
+
+    // A camera that comes while the host serves starts at once, and readers find it.
+    host.add_camera(std::make_unique<ManualSource>("late", 1, late), 4);
+    REQUIRE(late.output != nullptr);
+    REQUIRE(CameraReader::list(plugin).size() == 2);
+    CameraReader late_reader = CameraReader::open("late", {}, plugin);
+    REQUIRE(late.publish(7));
+    REQUIRE(all_pixels_are(*late_reader.next(2s), 7));
+
+    CameraReader reader = CameraReader::open("head", {}, plugin);
+    REQUIRE(head.publish(1));
+    std::uint32_t generation = 0;
+    {
+        const std::optional<FrameSet> frames = reader.next(2s);
+        REQUIRE(frames.has_value());
+        generation = frames->generation();
+    }
+
+    // The camera takes a slot, and is lost before it has published into it.
+    REQUIRE(head.output->acquire(0).has_value());
+    REQUIRE(host.release_lost().empty());
+    head.lost = true;
+    REQUIRE(host.release_lost() == std::vector<std::string>{ "head" });
+    REQUIRE(head.output == nullptr);
+    REQUIRE(host.release_lost().empty());
+    REQUIRE(host.camera_count() == 2);
+    REQUIRE_FALSE(reader.next(50ms).has_value()); // its reader is still connected, and waits
+
+    // It is not taken back with other streams: its readers have the memory of the camera it was.
+    REQUIRE_THROWS_WITH(
+        host.add_camera(std::make_unique<ManualSource>("head", 2, other), 4), ContainsSubstring("other streams"));
+    REQUIRE(other.output == nullptr);
+
+    // Back as itself it goes on in its group. Every slot is free again, the one it had taken
+    // too, and its reader gets the next generation.
+    host.add_camera(std::make_unique<ManualSource>("head", 1, again), 4);
+    REQUIRE(again.output != nullptr);
+    std::vector<std::uint32_t> taken;
+    while (const std::optional<WritableImage> image = again.output->acquire(0))
+    {
+        taken.push_back(image->slot);
+    }
+    REQUIRE(taken.size() == 4);
+    for (const std::uint32_t slot : taken)
+    {
+        again.output->abandon(0, slot);
+    }
+    REQUIRE(again.publish(2));
+    const std::optional<FrameSet> frames = reader.next(2s);
+    REQUIRE(frames.has_value());
+    REQUIRE(frames->generation() == generation + 1);
+    REQUIRE(all_pixels_are(*frames, 2));
 }
 
 TEST_CASE("a camera in CUDA memory is read where it is, on the device", "[gpu][camera]")
