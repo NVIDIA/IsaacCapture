@@ -323,7 +323,7 @@ async def test_the_queued_copy_carries_the_submitted_continuity(tmp_path, own):
 # --- the producer's sequence number ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("bad", [-1, 1.5, True, "3"], ids=repr)
+@pytest.mark.parametrize("bad", [1.5, True, "3"], ids=repr)
 async def test_invalid_source_sequence_is_refused(tmp_path, own, bad):
     service = own(RecordingService(_config(tmp_path)))
     await service.open_session()
@@ -358,3 +358,12 @@ async def test_source_sequence_is_stored_per_row_for_numeric_and_video(tmp_path,
     )
     for source in ("pose", "cam"):
         assert group[source]["source_sequence"][:].tolist() == [-1, 0, 41]
+
+
+@pytest.mark.parametrize("out_of_range", [-1, 2**63])
+async def test_an_out_of_range_source_sequence_is_stored_as_unknown_not_refused(tmp_path, own, out_of_range):
+    service = own(RecordingService(_config(tmp_path)))
+    await service.open_session()
+    episode = await service.start_episode("t")
+    service.submit_sample(episode.episode_id, NumericSample("pose", 0.0, 0.0, {"v": 0.0}, None, out_of_range))
+    assert service._take.accepted["pose"] == 1

@@ -109,6 +109,14 @@ _ENCODERS = ("opencv_mp4v", "ffmpeg_h264", "ffmpeg_h264_nvenc")
 _DEFAULT_NUMERIC_FRAME_TYPE = "NumericFrame"
 
 
+_INT64_MAX = 2**63 - 1
+
+
+def _storable_sequence(sequence: int | None) -> int | None:
+    """The sequence as stored: a value outside the non-negative int64 range is recorded as unknown."""
+    return sequence if sequence is not None and 0 <= sequence <= _INT64_MAX else None
+
+
 def _sha256(path: Path) -> str:
     """SHA-256 of a file's bytes."""
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -427,9 +435,10 @@ class RecordingService:
                     f"{sample.source}: continuity must be a (scope, identity) pair of str and str|int"
                 )
         sequence = sample.source_sequence
-        # A sequence number is a non-negative integer; a negative one would collide with the "unknown" marker.
-        if sequence is not None and (not isinstance(sequence, int) or isinstance(sequence, bool) or sequence < 0):
-            raise ValidationError(f"{sample.source}: source_sequence must be a non-negative integer or None")
+        # The type is checked here; a value outside the storable range is metadata gone wrong, not a reason to
+        # fail the take, so ``_copy`` records it as unknown.
+        if sequence is not None and (not isinstance(sequence, int) or isinstance(sequence, bool)):
+            raise ValidationError(f"{sample.source}: source_sequence must be an integer or None")
         if isinstance(sample, NumericSample):
             if kind != "numeric":
                 raise ValidationError(f"{sample.source} is a video source")
@@ -476,7 +485,7 @@ class RecordingService:
                 float(sample.receive_time),
                 {k: np.array(v, copy=True) for k, v in sample.fields.items()},
                 sample.continuity,
-                sample.source_sequence,
+                _storable_sequence(sample.source_sequence),
             )
         intrinsics = (
             None if sample.intrinsics is None else np.array(sample.intrinsics, dtype=np.float64, copy=True)
@@ -489,7 +498,7 @@ class RecordingService:
             float(sample.receive_time),
             intrinsics,
             sample.continuity,
-            sample.source_sequence,
+            _storable_sequence(sample.source_sequence),
         )
 
     # -- task and call ownership --------------------------------------------------

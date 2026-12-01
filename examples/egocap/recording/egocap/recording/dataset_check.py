@@ -83,7 +83,9 @@ def _check_schema(
             continue
         for name, (dtype, shape) in arrays.items():
             if name not in group[source]:
-                issues.append(f"{source}/{name}: array missing")
+                # Episodes recorded before sequence numbers existed have no such array; that is not corruption.
+                if name != SEQUENCE_FIELD:
+                    issues.append(f"{source}/{name}: array missing")
                 continue
             array = group[source][name]
             if array.dtype != np.dtype(dtype) or tuple(array.shape[1:]) != shape:

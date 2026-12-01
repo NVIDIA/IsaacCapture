@@ -205,15 +205,15 @@ def test_store_writes_the_given_sequence_and_minus_one_when_unknown(tmp_path):
     assert group["bare"]["source_sequence"][:].tolist() == [-1, -1, -1]
 
 
-def test_checker_flags_a_missing_or_wrong_dtype_sequence_array(episode, tmp_path):
+def test_checker_accepts_a_missing_sequence_array_but_flags_a_wrong_dtype_one(episode, tmp_path):
     path, counts = episode
     assert _check(path, counts).outcome is Outcome.PASSED
 
     missing = tmp_path / "missing"
     shutil.copytree(path, missing)
     shutil.rmtree(missing / "tracker" / "source_sequence")
-    report = _check(missing, counts)
-    assert report.outcome is not Outcome.PASSED
+    # An episode recorded before sequence numbers existed has no such array and is still valid.
+    assert _check(missing, counts).outcome is Outcome.PASSED
 
     wrong = tmp_path / "wrong"
     shutil.copytree(path, wrong)

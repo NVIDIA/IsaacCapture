@@ -184,20 +184,22 @@ class LiveKitRecordingFeed:
         self._max_uncertainty_ns = uncertainty_budget_ns() if max_uncertainty_ns is None else max_uncertainty_ns
         self._tasks: list[asyncio.Task[None]] = []
         self.failure: str | None = None
-        self._baseline: dict[int, tuple[int, int]] = {}
+        # Receiver counters at the start of the take: (queue_overflow, publication_changes, received,
+        # missing_frames, frame_id_resets). The receiver's own counters run for the whole connection.
+        self._baseline: dict[int, tuple[int, int, int, int, int]] = {}
 
     def loss(self) -> dict[str, dict[str, int]]:
         """What the receiver lost on the way to this take, per stream name (counted since the take began)."""
         out: dict[str, dict[str, int]] = {}
         for stream_id, stream in self._streams.items():
             counters = self._receiver.counters[stream_id]
-            overflow, changes = self._baseline.get(stream_id, (0, 0))
+            overflow, changes, received, missing, resets = self._baseline.get(stream_id, (0, 0, 0, 0, 0))
             out[stream.name] = {
-                "received": counters.received,
+                "received": counters.received - received,
                 "queue_overflow": counters.queue_overflow - overflow,
                 "publication_changes": counters.publication_changes - changes,
-                "missing_frames": counters.missing_frames,
-                "frame_id_resets": counters.frame_id_resets,
+                "missing_frames": counters.missing_frames - missing,
+                "frame_id_resets": counters.frame_id_resets - resets,
             }
         return out
 
@@ -205,7 +207,13 @@ class LiveKitRecordingFeed:
         """Begin feeding; one task per stream so a slow stream never delays another."""
         for stream_id in self._streams:
             counters = self._receiver.counters[stream_id]
-            self._baseline[stream_id] = (counters.queue_overflow, counters.publication_changes)
+            self._baseline[stream_id] = (
+                counters.queue_overflow,
+                counters.publication_changes,
+                counters.received,
+                counters.missing_frames,
+                counters.frame_id_resets,
+            )
         loop = asyncio.get_running_loop()
         self._tasks = [loop.create_task(self._run(stream_id)) for stream_id in self._streams]
 
@@ -263,7 +271,7 @@ class LiveKitRecordingFeed:
             # What the receiver lost since this take began: video that was not recorded must not look like video
             # that was, so a gap or a replaced publication ends the take with its reason.
             counters = self._receiver.counters[stream_id]
-            overflow, changes = self._baseline[stream_id]
+            overflow, changes, *_ = self._baseline[stream_id]
             if counters.queue_overflow > overflow:
                 self._fail(
                     f"{stream.name}: the recorder fell behind and dropped "

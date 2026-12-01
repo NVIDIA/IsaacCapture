@@ -175,12 +175,12 @@ async def _pipeline_blocks(tmp_path: Path, monkeypatch, source, takes: int) -> l
 async def test_the_pipeline_block_includes_the_receiver_loss_when_the_source_reports_it(tmp_path, monkeypatch):
     loss = {"cam": {"received": 3, "missing_frames": 1}}
     (facts,) = await _pipeline_blocks(tmp_path, monkeypatch, _LossSource([loss]), 1)
-    assert facts["pipeline"] == {"ingress": {"offered": 0, "rejected": 0}, "livekit_receiver": loss}
+    assert facts["pipeline"] == {"ingress": {"offered": 0}, "livekit_receiver": loss}
 
 
 async def test_the_pipeline_block_omits_the_receiver_when_the_source_reports_no_loss(tmp_path, monkeypatch):
     (facts,) = await _pipeline_blocks(tmp_path, monkeypatch, _LossSource([None]), 1)
-    assert facts["pipeline"] == {"ingress": {"offered": 0, "rejected": 0}}
+    assert facts["pipeline"] == {"ingress": {"offered": 0}}
 
 
 async def test_one_takes_pipeline_evidence_is_not_reused_for_the_next(tmp_path, monkeypatch):

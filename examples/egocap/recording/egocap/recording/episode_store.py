@@ -6,7 +6,7 @@
 
 This is the concrete persistence backend used by the recording service. It writes
 the same layout the recorders produce (one Zarr group per source holding one array
-per field plus ``capture_time``/``receive_time``, and one ``<source>.mp4`` per
+per field plus ``capture_time``/``receive_time``/``source_sequence``, and one ``<source>.mp4`` per
 camera), but accepts each sample exactly once through :meth:`EpisodeStore.append_numeric`
 and :meth:`EpisodeStore.append_video` instead of polling a clocked source buffer, so
 nothing is resampled or dropped.
@@ -93,7 +93,9 @@ def validate_source_specs(numeric: tuple[NumericSourceSpec, ...], video: tuple[V
             if not field.name or "/" in field.name or "\\" in field.name or field.name.startswith("."):
                 raise ValueError(f"{spec.name}: field name {field.name!r} is not a safe array name")
             if field.name in ROW_FIELDS:
-                raise ValueError(f"{spec.name}: field name {field.name!r} collides with the timestamp arrays")
+                raise ValueError(
+                    f"{spec.name}: field name {field.name!r} collides with a per-row timestamp or sequence array"
+                )
             try:
                 kind = np.dtype(field.dtype).kind
             except TypeError as exc:

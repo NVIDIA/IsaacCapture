@@ -20,7 +20,14 @@ import cv2
 import numpy as np
 import zarr
 
-from .episode_store import ROW_FIELDS, FieldSpec, NumericSourceSpec, VideoSourceSpec
+from .episode_store import (
+    ROW_FIELDS,
+    SEQUENCE_FIELD,
+    UNKNOWN_SEQUENCE,
+    FieldSpec,
+    NumericSourceSpec,
+    VideoSourceSpec,
+)
 
 
 @dataclass(frozen=True)
@@ -30,6 +37,8 @@ class NumericRow:
     capture_time: float
     receive_time: float
     fields: dict[str, Any]
+    #: The producer's sequence number, or None when it gave none or the episode predates the array.
+    source_sequence: int | None = None
 
 
 @dataclass(frozen=True)
@@ -40,6 +49,8 @@ class VideoFrame:
     capture_time: float
     receive_time: float
     intrinsics: np.ndarray | None
+    #: As on ``NumericRow``.
+    source_sequence: int | None = None
 
 
 class EpisodeReader:
@@ -89,8 +100,17 @@ class EpisodeReader:
         names = [n for n, _ in group.arrays() if n not in ROW_FIELDS]
         capture, receive = group["capture_time"][start:stop], group["receive_time"][start:stop]
         data = {n: group[n][start:stop] for n in names}
+        sequences = self._sequences(group, start, stop)
         for i in range(stop - start):
-            yield NumericRow(float(capture[i]), float(receive[i]), {n: data[n][i] for n in names})
+            yield NumericRow(float(capture[i]), float(receive[i]), {n: data[n][i] for n in names}, sequences[i])
+
+    @staticmethod
+    def _sequences(group: zarr.Group, start: int, stop: int) -> list[int | None]:
+        """Sequence numbers of rows ``[start, stop)`` as plain ints; None when unknown or the array is absent."""
+        if SEQUENCE_FIELD not in group:
+            return [None] * (stop - start)
+        values = group[SEQUENCE_FIELD][start:stop]
+        return [None if v == UNKNOWN_SEQUENCE else int(v) for v in values]
 
     def video_frames(self, source: str, start: int = 0, stop: int | None = None) -> Iterator[VideoFrame]:
         """Yield decoded frames ``[start, stop)`` with their timestamps, converted from BGR to RGB once."""
@@ -110,6 +130,7 @@ class EpisodeReader:
                     float(group["capture_time"][i]),
                     float(group["receive_time"][i]),
                     intrinsics,
+                    self._sequences(group, i, i + 1)[0],
                 )
         finally:
             capture.release()

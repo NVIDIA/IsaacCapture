@@ -49,7 +49,7 @@ def _status(snapshot=None):
     )
 
 
-_EMPTY_PIPELINE = {"ingress": {"offered": 0, "rejected": 0}}
+_EMPTY_PIPELINE = {"ingress": {"offered": 0}}
 
 
 def test_no_facts_before_a_capture_session_has_started():

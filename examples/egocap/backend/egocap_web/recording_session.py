@@ -629,11 +629,8 @@ class RecordingSessionCoordinator:
             self._timing_evidence = None
         # A provider that fails or has nothing to report must never stop the take from being saved.
         facts = self._read_capture_facts()
-        if self._pipeline_evidence is not None:
-            facts = {**(facts or {}), "pipeline": self._pipeline_evidence}
-            self._pipeline_evidence = None
-        if facts:
-            service.set_episode_capture_session(episode_id, facts)
+        pipeline, self._pipeline_evidence = self._pipeline_evidence, None
+        self._attach_capture_session(service, episode_id, facts, pipeline)
         result = await service.stop_episode(episode_id)
         self._emit_result(result)
         return result
@@ -658,6 +655,24 @@ class RecordingSessionCoordinator:
         result = await service.discard_episode(episode_id)
         self._emit_result(result)
         return result
+
+    @staticmethod
+    def _attach_capture_session(
+        service: _RecordingService, episode_id: str, facts: dict[str, Any] | None, pipeline: dict[str, Any] | None
+    ) -> None:
+        """Attach the capture facts and pipeline counters to the take; metadata never stops it being saved.
+
+        A facts value that cannot be written falls back to the pipeline block alone.
+        """
+        merged = {**(facts or {}), **({"pipeline": pipeline} if pipeline is not None else {})}
+        for candidate in (merged, {"pipeline": pipeline} if pipeline is not None else {}):
+            if not candidate:
+                return
+            try:
+                service.set_episode_capture_session(episode_id, candidate)
+                return
+            except (TypeError, ValueError):
+                _logger.exception("the capture session facts could not be recorded")
 
     def _read_capture_facts(self) -> dict[str, Any] | None:
         """The capture session's facts for the take being stopped, or None when unavailable."""
@@ -715,11 +730,11 @@ class RecordingSessionCoordinator:
     def _pipeline_counters(ingress: RecordingIngress, receiver_loss: dict[str, Any] | None) -> dict[str, Any]:
         """What each stage between the camera and the store counted for this take.
 
-        Receiver loss is counted since the take began; the ingress counters cover its own queue. Rows the
-        service accepted and wrote are in the episode's sealed counts. Stages outside this process (the
-        camera sender and sensor) are visible only through the per-row source sequence.
+        Receiver loss is counted since the take began; ``offered`` counts raw items (a tracking frame yields
+        0-2 rows). Rows the service accepted and wrote are in the episode's sealed counts. Stages outside this
+        process (the camera sender and sensor) are visible only through the per-row source sequence.
         """
-        stages: dict[str, Any] = {"ingress": {"offered": ingress.offered, "rejected": ingress.rejected}}
+        stages: dict[str, Any] = {"ingress": {"offered": ingress.offered}}
         if receiver_loss is not None:
             stages["livekit_receiver"] = receiver_loss
         return stages
