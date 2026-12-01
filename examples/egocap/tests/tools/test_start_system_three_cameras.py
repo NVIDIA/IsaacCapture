@@ -1417,9 +1417,11 @@ def test_a_one_stream_start_writes_the_files_and_says_the_lines_it_did_before_th
     profile = yaml.safe_load(ss.DEFAULT_SENDER_CONFIG.read_text())
     assert (workdir / "sender.yaml").read_text() == yaml.safe_dump(profile, sort_keys=False)
     out = capsys.readouterr().out.splitlines()
-    assert out[0] == "stream 'head': published as received; no rectification is switched on for it"
-    assert out[1] == f"sender config {ss.DEFAULT_SENDER_CONFIG}: 30 fps, 4 Mbit/s, release egocap-start"
-    assert out[2].startswith("the Orin sender stops after 3600 s (about ")
+    # Where the launcher's own log is comes first; what it says of the start follows as it always did.
+    assert out[0] == f"launcher log: {workdir / ss.LAUNCHER_LOG} (everything printed here is written there too)"
+    assert out[1] == "stream 'head': published as received; no rectification is switched on for it"
+    assert out[2] == f"sender config {ss.DEFAULT_SENDER_CONFIG}: 30 fps, 4 Mbit/s, release egocap-start"
+    assert out[3].startswith("the Orin sender stops after 3600 s (about ")
     # Nothing a several-stream start adds: no line for the stream's role and track.
     assert not any(line.startswith("stream 'head': ego") for line in out)
 

@@ -15,6 +15,13 @@ The servers, the backend and the receiver are waited on until they are ready bef
 children are stopped, last started first, when this script ends on Ctrl-C, on SIGTERM or after an error. The
 Orin sender runs for ``--seconds``; when it ends the whole stack is stopped.
 
+The stop is carried out to its end whatever happens to the terminal and whatever is pressed: a second Ctrl-C
+only hurries it (the children still running are killed without their grace). Each child is waited for, the Orin
+is asked to stop its sender, and anything not known to have stopped is named with the command that ends it; the
+exit status is then 1. What the launcher and its helpers print is also written to ``launcher.log`` in the run
+directory, named in its first line. A start is refused, before anything is deployed or started, while a port
+the stack listens on is already taken.
+
 The sender settings come from the checked-in profile ``configs/default-camera-settings.yaml`` (see
 CAMERA_SETTINGS.md). CaptureServer runs real acquisition (a built IsaacCapture checkout and tracking hardware)
 unless ``--mock`` gives it synthetic tracking and cameras. ``--mock`` also replaces the Orin sender with a local
@@ -45,24 +52,28 @@ from __future__ import annotations
 
 import argparse
 import base64
+import codecs
 import contextlib
+import errno
 import hashlib
 import hmac
 import ipaddress
 import json
 import os
+import re
 import shlex
 import signal
 import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import webbrowser
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn, TextIO
 
 import yaml
 
@@ -122,6 +133,16 @@ DEFAULT_GRACE_S = 15.0
 BACKEND_GRACE_S = 90.0
 # Signals that mean "stop the stack"; while it is stopping they mean "stop faster".
 STOP_SIGNALS = tuple(sig for sig in (signal.SIGTERM, getattr(signal, "SIGHUP", None)) if sig is not None)
+# Seconds a killed child, and whatever is left of its process group, is given to be gone before it is reported.
+KILL_WAIT_S = 5.0
+# The launcher's own log in the run directory: what it and its helpers print, so its output need not be piped.
+LAUNCHER_LOG = "launcher.log"
+# Where CaptureServer listens: its own default port, which the backend's default address names too.
+CAPTURE_SERVER_PORT = 8082
+# What `livekit-server --dev` listens on: signalling, then media over TCP and over UDP.
+LIVEKIT_PORT = 7880
+LIVEKIT_RTC_TCP_PORT = 7881
+LIVEKIT_RTC_UDP_PORT = 7882
 # The mock sender sends no capture time, so the bridge stamps the frame-ready time on its own clock instead.
 MOCK_TIMESTAMP_BASIS = "monotonic_us"
 # The bridge shrinks a picture it does not rectify by this integer factor before encoding, so the descriptor
@@ -938,6 +959,240 @@ def port_open(host: str, port: int) -> bool:
         return False
 
 
+@dataclass(frozen=True)
+class NeededPort:
+    """A port of this PC that a program of the stack listens on."""
+
+    number: int
+    #: ``tcp`` or ``udp``.
+    kind: str
+    #: Whose it is, as a refusal says it: "the backend's".
+    whose: str
+    #: The option that chooses another port, where there is one.
+    option: str | None = None
+
+
+def needed_ports(backend_port: int, livekit: bool, mock_sender_port: int | None) -> list[NeededPort]:
+    """The ports of this PC the programs about to be started listen on.
+
+    ``livekit`` is whether a LiveKit server is started; ``mock_sender_port`` is the profile's video port when a
+    local mock sender listens on it, None when the sender is on the Orin or there is none.
+    """
+    ports = [
+        NeededPort(backend_port, "tcp", "the backend's", "--backend-port"),
+        NeededPort(CAPTURE_SERVER_PORT, "tcp", "CaptureServer's"),
+    ]
+    if livekit:
+        ports += [
+            NeededPort(LIVEKIT_PORT, "tcp", "LiveKit's"),
+            NeededPort(LIVEKIT_RTC_TCP_PORT, "tcp", "LiveKit's"),
+            NeededPort(LIVEKIT_RTC_UDP_PORT, "udp", "LiveKit's"),
+        ]
+    if mock_sender_port is not None:
+        ports.append(NeededPort(mock_sender_port, "tcp", "the mock sender's", "--sender-port"))
+    return ports
+
+
+def port_taken(kind: str, number: int) -> bool:
+    """Whether a program on this PC already holds the port, on any of its addresses.
+
+    Asked on every address because LiveKit listens for media on the addresses of the network interfaces too,
+    whatever address it is told to bind.
+    """
+    # A listener answers a connection whichever address it bound; a bind alone misses one on some systems.
+    if kind == "tcp" and port_open("127.0.0.1", number):
+        return True
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM if kind == "tcp" else socket.SOCK_DGRAM) as probe:
+        if kind == "tcp":
+            # As a server sets it: connections left closing by a run that has just ended hold nothing.
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            probe.bind(("", number))
+        except OSError as error:
+            # Any other refusal (a port this user may not bind) is the program's own to report.
+            return error.errno == errno.EADDRINUSE
+    return False
+
+
+def _said(command: Sequence[str]) -> str:
+    """What a short query tool printed; nothing when it is not installed or takes too long."""
+    try:
+        tool = subprocess.Popen(  # noqa: S603 -- a fixed tool name with a port number
+            list(command), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True
+        )
+    except OSError:
+        return ""
+    with tool:
+        try:
+            return tool.communicate(timeout=2.0)[0]
+        except subprocess.TimeoutExpired:
+            # Ended here, so that leaving the block does not wait for it after all.
+            tool.kill()
+            return ""
+
+
+def port_holder(kind: str, number: int) -> str | None:
+    """The program that holds a port, as ``name (pid N)``, where a tool of this system tells; None where none
+    does. A process of another user is not named to this one."""
+    letter = "t" if kind == "tcp" else "u"
+    found = re.search(r'users:\(\("([^"]+)",pid=(\d+)', _said(["ss", "-H", f"-l{letter}np", f"sport = :{number}"]))
+    if found is not None:
+        return f"{found[1]} (pid {found[2]})"
+    listening = ["-sTCP:LISTEN"] if kind == "tcp" else []
+    found = re.search(
+        r"^p(\d+)\nc(.+)$", _said(["lsof", "-nP", f"-i{kind.upper()}:{number}", *listening, "-Fpc"]), re.MULTILINE
+    )
+    return f"{found[2]} (pid {found[1]})" if found is not None else None
+
+
+def refuse_taken_ports(ports: Sequence[NeededPort]) -> None:
+    """Stop the start when a port the stack needs is already held, naming each port, whose it is and, where
+    the system tells, the program that holds it.
+
+    Asked before anything is deployed or started: a program left by an earlier run would otherwise stop this
+    one half way up, with the Orin's sender already running.
+    """
+    taken = [port for port in ports if port_taken(port.kind, port.number)]
+    if not taken:
+        return
+    said = []
+    for port in taken:
+        holder = port_holder(port.kind, port.number)
+        kind = port.kind.upper()
+        # Where no tool names the holder, the commands that do for whoever may run them.
+        how = f"`ss -l{port.kind[0]}np` or `lsof -nP -i{kind}:{port.number}` names the program"
+        by = f" by {holder}" if holder is not None else f" ({how})"
+        said.append(f"port {port.number} ({port.whose}, {kind}) is already in use{by}")
+    # Another port is offered only where one option answers the whole refusal.
+    other = f", or choose another port with {taken[0].option}" if len(taken) == 1 and taken[0].option else ""
+    programs = "that program" if len(taken) == 1 else "those programs"
+    remedy = f"An earlier run may still be up: stop {programs}{other}, then start again."
+    raise StartupError(f"{'; '.join(said)}. {remedy}")
+
+
+class _Passed:
+    """One of the launcher's output streams while a run log is open: what is written to it goes to the stream
+    it stands for and into the log."""
+
+    def __init__(self, log: "RunLog", stream: TextIO) -> None:
+        """Stand for ``stream``, passing what is written on through ``log``."""
+        self._log = log
+        self._stream = stream
+
+    def write(self, text: str) -> int:
+        """Show and log ``text``; a stream that no longer takes it is not an error of the writer's."""
+        self._log.record(text, self._stream)
+        return len(text)
+
+    def flush(self) -> None:
+        """Nothing is held back: every write is passed on at once."""
+
+    def __getattr__(self, name: str) -> Any:
+        """Everything else (whether it is a terminal, its encoding) is the stream's own answer."""
+        return getattr(self._stream, name)
+
+
+class RunLog:
+    """What the launcher and its helpers print, kept in a file of the run directory as well as shown.
+
+    While it is open the launcher's own output streams pass every line to the terminal and into the file, and
+    a helper started with ``for_helper()`` writes into a pipe that a thread of this log reads the same way. A
+    terminal that has gone away (a pipe whose reader ended) stops nothing: the line is still logged, and that
+    stream is written to no more.
+    """
+
+    def __init__(self, path: Path) -> None:
+        """Name the file; nothing is opened or changed until ``open``."""
+        self.path = path
+        self._file: TextIO | None = None
+        self._streams: tuple[TextIO, TextIO] | None = None
+        # The streams that refused a write: trying each line again would only fail again.
+        self._gone: set[int] = set()
+        # The launcher's thread and the helpers' reader write through one door.
+        self._guard = threading.Lock()
+        self._helper_end: int | None = None
+        self._reader: threading.Thread | None = None
+
+    def open(self) -> None:
+        """Start logging: take the place of the output streams and start reading the helpers' pipe."""
+        self._file = self.path.open("a", encoding="utf-8", errors="replace")
+        self._streams = (sys.stdout, sys.stderr)
+        sys.stdout, sys.stderr = _Passed(self, sys.stdout), _Passed(self, sys.stderr)
+        read_end, self._helper_end = os.pipe()
+        # A daemon: a helper's child that keeps the pipe open must not keep the launcher from exiting.
+        self._reader = threading.Thread(target=self._relay, args=(read_end,), name="launcher-log", daemon=True)
+        self._reader.start()
+
+    def close(self) -> None:
+        """Stop logging and give the output streams back. What helpers had written is read to its end, for a
+        bounded time."""
+        if self._streams is None:
+            return
+        sys.stdout, sys.stderr = self._streams
+        os.close(self._helper_end)
+        self._reader.join(timeout=2.0)
+        with self._guard:
+            self._file.close()
+            self._file, self._streams = None, None
+
+    def __enter__(self) -> "RunLog":
+        """Open for a block."""
+        self.open()
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        """Close at the block's end, however it ended."""
+        self.close()
+
+    def for_helper(self) -> dict[str, int]:
+        """The output arguments for a helper process, whose lines then reach the terminal and the log through
+        this launcher and never a terminal that went away."""
+        return {"stdout": self._helper_end, "stderr": self._helper_end}
+
+    def record(self, text: str, stream: TextIO) -> None:
+        """Write ``text`` into the log and on to ``stream``, which is given up on once it refuses a write."""
+        with self._guard:
+            if self._file is not None:
+                self._file.write(text)
+                self._file.flush()
+            if id(stream) in self._gone:
+                return
+            try:
+                stream.write(text)
+                stream.flush()
+            except (OSError, ValueError):
+                # The reader of a pipe ended, or the stream was closed: the stop this may be part of goes on.
+                self._gone.add(id(stream))
+
+    def _relay(self, read_end: int) -> None:
+        """Pass on what helpers write until every writer has closed the pipe; the reader thread's work."""
+        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        with os.fdopen(read_end, "rb", buffering=0) as pipe:
+            while chunk := pipe.read(65536):
+                self.record(decoder.decode(chunk), self._streams[0] if self._streams is not None else sys.stdout)
+
+
+@contextlib.contextmanager
+def stop_signals_noted(note: Callable[[], None]) -> Iterator[None]:
+    """While the block runs, Ctrl-C, SIGTERM and SIGHUP call ``note`` and raise nothing, so no step of a stop
+    is cut short by one. The handlers found are put back afterwards."""
+    previous: dict[int, Any] = {}
+
+    def noted(signum, frame) -> None:
+        """The handler: pass the signal on as a call and raise nothing."""
+        note()
+
+    try:
+        for sig in (signal.SIGINT, *STOP_SIGNALS):
+            previous[sig] = signal.signal(sig, noted)
+        yield
+    finally:
+        for sig, handler in previous.items():
+            # None stands for a handler that was not set from Python, which cannot be put back from here.
+            if handler is not None:
+                signal.signal(sig, handler)
+
+
 @dataclass
 class Managed:
     """One child process and the log file its output goes to."""
@@ -969,7 +1224,7 @@ def run_supervised(stack: "Stack", command: list[str]) -> int:
 
     A required child that dies meanwhile stops the helper and raises, instead of going unnoticed until it returns.
     """
-    process = subprocess.Popen(command)
+    process = subprocess.Popen(command, **stack.helper_output)
     try:
         while process.poll() is None:
             raise_if_a_child_exited(stack)
@@ -1009,6 +1264,9 @@ class Stack:
         """Keep each child's log under ``workdir`` so a failed step can point at the file to read."""
         self.workdir = workdir
         self.children: list[Managed] = []
+        #: The output arguments of a helper run beside the children (``RunLog.for_helper``); none sends its
+        #: output straight to the terminal.
+        self.helper_output: Mapping[str, int] = {}
 
     def start(
         self,
@@ -1071,15 +1329,18 @@ class Stack:
         except ProcessLookupError:
             # The last process of the group exited after poll() looked, which is a stop, not an error.
             return False
+        except PermissionError:
+            # Nothing in the group takes a signal from this user. Some systems answer so for members that were
+            # killed and are not collected yet; whether anything is left is asked when the stop ends.
+            return False
         return True
 
     def _kill(self, child: Managed) -> None:
-        """Kill the child's group and reap it, so no zombie or orphan outlives this script."""
+        """Kill the child's group and reap it, so no zombie or orphan outlives this script. One that is still
+        there afterwards is found, and reported, by ``stop_all``."""
         self._signal_group(child, signal.SIGKILL)
-        try:
-            child.process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            print(f"{child.name} did not die after SIGKILL; leaving it", file=sys.stderr)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            child.process.wait(timeout=KILL_WAIT_S)
 
     @staticmethod
     def _wait(child: Managed, timeout_s: float, hurry: list[bool]) -> bool:
@@ -1093,63 +1354,172 @@ class Stack:
                 continue
         return child.process.poll() is not None
 
-    def stop_all(self) -> None:
-        """Stop the children last started first, waiting for each to exit before signalling the next.
+    @staticmethod
+    def _gone(child: Managed, timeout_s: float) -> bool:
+        """Whether the child and whatever was left of its process group are gone, giving what was killed up to
+        ``timeout_s`` to be collected by the system."""
+        deadline = time.monotonic() + timeout_s
+        while True:
+            if child.process.poll() is not None:
+                try:
+                    # Signal 0 sends nothing; it only asks whether the group still has a member.
+                    os.killpg(child.process.pid, 0)
+                except ProcessLookupError:
+                    return True
+                except PermissionError:
+                    # A member this user may not signal is a member all the same.
+                    pass
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.05)
+
+    def _stop(self, child: Managed, hurry: list[bool]) -> None:
+        """Stop one child: the polite signal and its grace, unless hurried, then the kill for one still there."""
+        if child.process.poll() is not None:
+            # The leader is gone already; anything it left in the group goes with it.
+            self._signal_group(child, signal.SIGKILL)
+            return
+        if not hurry[0]:
+            # SIGINT lets the receiver and sender drain and free the GPU and cameras. A leader-only child gets
+            # it alone, so its helper processes are not interrupted behind its back.
+            try:
+                if child.leader_only:
+                    child.process.send_signal(signal.SIGINT)
+                else:
+                    self._signal_group(child, signal.SIGINT)
+            except ProcessLookupError:
+                # The leader exited between poll() and the signal, which is a stop and not an error.
+                pass
+            if self._wait(child, child.grace_s, hurry):
+                self._signal_group(child, signal.SIGKILL)
+                return
+            if not hurry[0]:
+                print(f"{child.name} did not exit within {child.grace_s:.0f} s; killing it", file=sys.stderr)
+        self._kill(child)
+
+    def stop_all(self) -> list[Managed]:
+        """Stop the children last started first, waiting for each to exit before signalling the next, and
+        return the ones that are still running afterwards.
 
         A child later in the start order depends on the ones before it (the backend needs CaptureServer's live
         connection to close a take), so it must be gone before its dependencies are signalled. Each child gets its
         own grace period before it is killed, and whatever is left of its process group once it has exited is
-        killed too. A second Ctrl-C, or a SIGTERM or SIGHUP, while waiting kills the rest at once instead of
-        aborting.
+        killed too.
+
+        Nothing ends the stop before every child was dealt with. A second Ctrl-C, or a SIGTERM or SIGHUP,
+        while it runs hurries it: the children still running are killed at once, without their grace. Any
+        further one changes nothing.
         """
         hurry = [False]
-
-        def hurry_up(signum, frame) -> None:
-            hurry[0] = True
-
-        # A signal while stopping must hurry the cleanup, not raise out of it and leave children running.
-        previous = {sig: signal.signal(sig, hurry_up) for sig in STOP_SIGNALS}
-        try:
-            for child in reversed(self.children):
-                if child.process.poll() is not None:
-                    self._signal_group(child, signal.SIGKILL)
-                    continue
-                if hurry[0]:
-                    self._kill(child)
-                    continue
-                # SIGINT lets the receiver and sender drain and free the GPU and cameras. A leader-only child gets
-                # it alone, so its helper processes are not interrupted behind its back.
+        stopped: set[int] = set()
+        with stop_signals_noted(lambda: hurry.__setitem__(0, True)):
+            while True:
                 try:
-                    if child.leader_only:
-                        child.process.send_signal(signal.SIGINT)
-                    else:
-                        self._signal_group(child, signal.SIGINT)
-                except ProcessLookupError:
-                    # The leader exited between poll() and the signal, which is a stop and not an error.
-                    pass
-                try:
-                    exited = self._wait(child, child.grace_s, hurry)
+                    for child in reversed(self.children):
+                        if id(child) not in stopped:
+                            self._stop(child, hurry)
+                            stopped.add(id(child))
+                    return [child for child in self.children if not self._gone(child, KILL_WAIT_S)]
                 except KeyboardInterrupt:
-                    # An impatient operator: stop waiting for this child and for every one after it.
+                    # One that was already on its way when the handlers were set: it hurries like the rest,
+                    # and the child it interrupted is taken up again.
                     hurry[0] = True
-                    exited = False
-                if exited:
-                    # The leader is gone; anything it left in the group goes with it.
-                    self._signal_group(child, signal.SIGKILL)
-                else:
-                    if not hurry[0]:
-                        print(
-                            f"{child.name} did not exit within {child.grace_s:.0f} s; killing it", file=sys.stderr
-                        )
-                    self._kill(child)
-        finally:
-            for sig, handler in previous.items():
-                signal.signal(sig, handler)
 
 
-def _raise_interrupt(signum, frame) -> None:
-    """Turn SIGTERM and SIGHUP into the Ctrl-C path, so a closed terminal stops the stack like Ctrl-C does."""
-    raise KeyboardInterrupt
+def shut_down(stack: Stack, stop_sender: Sequence[str] | None) -> list[str]:
+    """Stop everything this run started and say what became of it; returns what is not known to have stopped,
+    which is nothing when all of it has.
+
+    ``stop_sender`` is the deploy tool's command that stops the sender on the Orin, None when the Orin was never
+    asked for anything. Every step is carried out whatever is pressed meanwhile: Ctrl-C, SIGTERM and SIGHUP
+    hurry the children's stop and cut nothing short, the Orin is asked in a session of its own that a Ctrl-C at
+    the terminal does not reach, and the wait for its answer is bounded.
+    """
+    while True:
+        try:
+            with stop_signals_noted(lambda: None):
+                return _shut_down(stack, stop_sender)
+        except KeyboardInterrupt:
+            # Only one already on its way before the handlers were set gets here, before anything was done.
+            continue
+
+
+def _shut_down(stack: Stack, stop_sender: Sequence[str] | None) -> list[str]:
+    """The steps of ``shut_down``, which keeps signals from cutting them short."""
+    left = []
+    for child in stack.stop_all():
+        group = child.process.pid
+        left.append(f"{child.name} (process group {group})")
+        print(
+            f"still running after the stop: {child.name} (process group {group}); end it with "
+            f"`kill -KILL -- -{group}`",
+            file=sys.stderr,
+        )
+    if stack.children and not left:
+        print("every program this run started has stopped")
+    if stop_sender is not None:
+        # Ending the local ssh does not end the remote sender; ask it to stop so it frees the cameras. The
+        # deploy tool's stop succeeds only when no sender is left running, which is what is then said.
+        try:
+            stopped = (
+                subprocess.run(
+                    list(stop_sender),
+                    check=False,
+                    timeout=ORIN_COMMAND_TIMEOUT_S,
+                    start_new_session=True,
+                    **stack.helper_output,
+                ).returncode
+                == 0
+            )
+        except (OSError, subprocess.SubprocessError):
+            stopped = False
+        if stopped:
+            print("the Orin sender is stopped")
+        else:
+            left.append("the sender on the Orin")
+            check = shlex.join([*stop_sender[:-1], "check"])
+            print(
+                f"could not confirm that the Orin sender stopped; the cameras stay taken while it runs: "
+                f"`{check}` lists it and `{shlex.join(stop_sender)}` stops it",
+                file=sys.stderr,
+            )
+    return left
+
+
+def leave(status: int) -> NoReturn:
+    """Exit with ``status`` whatever became of the terminal and whatever is pressed on the way out. Output the
+    interpreter still holds for a reader that ended would otherwise fail its last flush and replace the status."""
+    # Everything is stopped by now: a Ctrl-C has nothing left to do but spoil the exit.
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.flush()
+        except (OSError, ValueError):
+            # Nothing reads it any more: what is left to flush goes nowhere, and says nothing on the way.
+            with contextlib.suppress(OSError, ValueError):
+                os.dup2(os.open(os.devnull, os.O_WRONLY), stream.fileno())
+    sys.exit(status)
+
+
+class StopRequest:
+    """What ``main`` does on Ctrl-C, SIGTERM and SIGHUP: the first of them takes the Ctrl-C path, so a closed
+    terminal stops the stack like Ctrl-C does, and any that follows raises nothing.
+
+    Two can arrive together: a terminal's Ctrl-C reaches the launcher and a wrapper that runs it, which may pass
+    its own on. The second must not cut the stop off before it has begun; once the stop runs, its own handlers
+    take such a signal as a request to hurry.
+    """
+
+    def __init__(self) -> None:
+        """Nothing has asked for a stop yet."""
+        self.asked = False
+
+    def __call__(self, signum, frame) -> None:
+        """Ask for the stop once, by raising ``KeyboardInterrupt`` where the main thread is."""
+        if self.asked:
+            return
+        self.asked = True
+        raise KeyboardInterrupt
 
 
 def control_token(log: Path) -> str | None:
@@ -1310,16 +1680,26 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     orin_host = args.orin.rsplit("@", 1)[-1] if args.orin else None
     room, publisher = "egocap-room", "egocap-bridge"
-    livekit_url = "ws://127.0.0.1:7880"
+    livekit_url = f"ws://127.0.0.1:{LIVEKIT_PORT}"
     workdir = Path(tempfile.mkdtemp(prefix="egocap-start-"))
     ipc_socket = str(workdir / "camera_receiver.sock")
     stack = Stack(workdir)
     orin_contacted = False
-    # Children run in their own sessions, so a signal to this script reaches none of them; turn the ones that mean
-    # stop into the Ctrl-C path so the finally below always runs stop_all().
-    for sig in STOP_SIGNALS:
-        signal.signal(sig, _raise_interrupt)
+    status = 0
+    log = RunLog(workdir / LAUNCHER_LOG)
+    stop_request = StopRequest()
+    # The handlers found, put back when this function returns.
+    found: dict[int, Any] = {}
     try:
+        # Children run in their own sessions, so a signal to this script reaches none of them; the signals that
+        # mean stop take the Ctrl-C path once, so the finally below always runs the stop, and runs it whole.
+        for sig in (signal.SIGINT, *STOP_SIGNALS):
+            found[sig] = signal.signal(sig, stop_request)
+        # From its first line on, what this launcher and its helpers print is also in a file of the run
+        # directory, so its output need not be piped to be kept. Opened inside the block that closes it.
+        log.open()
+        print(f"launcher log: {log.path} (everything printed here is written there too)")
+        helper = stack.helper_output = log.for_helper()
         # The deploy is checked first so a missing tool fails before anything is running.
         if args.orin and args.mock:
             raise StartupError("--mock replaces the Orin sender with a local mock sender; do not pass --orin")
@@ -1412,6 +1792,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 f"the frontend is not built ({FRONTEND_INDEX} is missing); run `npm install && npm run build` "
                 f"in {EGOCAP_ROOT / 'frontend'}"
             )
+        # Before anything is deployed or started: a program an earlier run left on a port would stop this run
+        # half way up.
+        mock_sender_port = sender.port if chain and args.mock else None
+        refuse_taken_ports(needed_ports(args.backend_port, bool(args.livekit_server), mock_sender_port))
         token_file = workdir / "publisher-token.txt"
         token_file.write_text(publisher_token(LIVEKIT_DEV_KEY, LIVEKIT_DEV_SECRET, room, publisher))
         token_file.chmod(0o600)
@@ -1438,14 +1822,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             deploy = [python, args.deploy_script, args.orin]
             # nvargus-daemon returns at boot and holds the cameras, which SIPL capture needs free; a sender left
             # by an earlier run outlives its ssh session.
-            subprocess.run([*deploy, "stop"], check=False, timeout=ORIN_COMMAND_TIMEOUT_S)
+            subprocess.run([*deploy, "stop"], check=False, timeout=ORIN_COMMAND_TIMEOUT_S, **helper)
             if sender.sipl:
-                subprocess.run([*deploy, "stop-daemon"], check=True, timeout=ORIN_COMMAND_TIMEOUT_S)
+                subprocess.run([*deploy, "stop-daemon"], check=True, timeout=ORIN_COMMAND_TIMEOUT_S, **helper)
             if not args.skip_deploy:
                 print("deploying the sender to", args.orin)
                 subprocess.run(
                     [*deploy, "deploy", *(["--with-sipl"] if sender.sipl else []), "--name", args.release],
                     check=True,
+                    **helper,
                 )
             stack.start(
                 "sender",
@@ -1469,7 +1854,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         # 2. LiveKit carries the video from the bridge to the browser and the recorder.
         if args.livekit_server:
             server = stack.start("livekit", [args.livekit_server, "--dev", "--bind", "127.0.0.1"])
-            stack.wait_until(server, lambda: port_open("127.0.0.1", 7880), "listening on 7880", 30)
+            stack.wait_until(
+                server, lambda: port_open("127.0.0.1", LIVEKIT_PORT), f"listening on {LIVEKIT_PORT}", 30
+            )
         # 3. CaptureServer announces the streams and serves tracking.
         capture = stack.start(
             "capture-server",
@@ -1487,7 +1874,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             env={"PYTHONPATH": pythonpath},
             cwd=EGOCAP_ROOT,
         )
-        stack.wait_until(capture, lambda: port_open("127.0.0.1", 8082), "listening on 8082", 60)
+        stack.wait_until(
+            capture,
+            lambda: port_open("127.0.0.1", CAPTURE_SERVER_PORT),
+            f"listening on {CAPTURE_SERVER_PORT}",
+            60,
+        )
         # 4. The backend serves the page and runs the recorder.
         backend = stack.start(
             "backend",
@@ -1582,6 +1974,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                         [python, str(args.timesync_tool), "ensure-local"],
                         check=False,
                         timeout=ENSURE_LOCAL_TIMEOUT_S,
+                        **helper,
                     ).returncode
                     == 0
                 )
@@ -1622,6 +2015,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                             ],
                             check=False,
                             timeout=90,
+                            **helper,
                         ).returncode
                         == 0
                     )
@@ -1655,36 +2049,31 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print("time sync: settled", flush=True)
         # Stay up until a child dies or the operator interrupts.
         dead = watch(stack)
-        if dead.name == "sender" and dead.process.returncode == 0:
-            # The sender runs for --seconds and then exits cleanly: that is the requested end, not a failure.
-            print(f"the Orin sender finished its {args.seconds} s run; stopping the stack")
-            return 0
-        raise StartupError(f"{dead.name} exited with {dead.process.returncode}; see {dead.log}")
+        # The sender runs for --seconds and then exits cleanly: that is the requested end, not a failure.
+        if dead.name != "sender" or dead.process.returncode != 0:
+            raise StartupError(f"{dead.name} exited with {dead.process.returncode}; see {dead.log}")
+        print(f"the Orin sender finished its {args.seconds} s run; stopping the stack")
     except KeyboardInterrupt:
-        return 0
+        # Ctrl-C, SIGTERM or SIGHUP: the stop that was asked for, carried out below.
+        pass
     except (StartupError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
         print(f"error: {error}", file=sys.stderr)
-        return 1
+        status = 1
     finally:
-        stack.stop_all()
+        stop_sender = [sys.executable, args.deploy_script, args.orin, "stop"] if orin_contacted else None
+        left = shut_down(stack, stop_sender)
         # A remap table is tens of megabytes and nothing reads it once the bridge has stopped. The logs stay.
         for table in workdir.glob(f"*{REMAP_TABLE_SUFFIX}"):
             with contextlib.suppress(OSError):
                 table.unlink()
-        if orin_contacted:
-            # Ending the local ssh does not end the remote sender; ask it to stop so it frees the cameras.
-            try:
-                subprocess.run(
-                    [sys.executable, args.deploy_script, args.orin, "stop"],
-                    check=False,
-                    timeout=ORIN_COMMAND_TIMEOUT_S,
-                )
-            except (subprocess.TimeoutExpired, KeyboardInterrupt):
-                print(
-                    "could not confirm that the Orin sender stopped; check it with the deploy tool",
-                    file=sys.stderr,
-                )
+        log.close()
+        # Given back last, so that nothing pressed after the stop ends this function before it has returned.
+        for sig, handler in found.items():
+            if handler is not None:
+                signal.signal(sig, handler)
+    # A run that left something running did not end well, however it was asked to end.
+    return 1 if left else status
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    leave(main())

@@ -14,6 +14,7 @@ import re
 import shlex
 import signal
 import stat
+import subprocess
 import sys
 import threading
 import time
@@ -183,8 +184,9 @@ def test_descriptor_declares_the_bridge_downscaled_size_and_the_receiver_the_sen
     monkeypatch.setattr(ss, "FRONTEND_INDEX", index)
     monkeypatch.setattr(ss.Stack, "start", record_start)
     monkeypatch.setattr(ss.Stack, "wait_until", lambda *_, **__: None)
-    monkeypatch.setattr(ss.Stack, "stop_all", lambda *_: None)
-    monkeypatch.setattr(ss.subprocess, "run", lambda *_, **__: None)
+    monkeypatch.setattr(ss.Stack, "stop_all", lambda *_: [])
+    monkeypatch.setattr(ss, "port_taken", lambda kind, number: False)
+    monkeypatch.setattr(ss.subprocess, "run", lambda *_, **__: SimpleNamespace(returncode=0))
     argv = ["--orin", "user@192.0.2.5", "--deploy-script", "x", "--bridge", "b", "--livekit-server", "l"]
     argv += ["--timesync-tool", str(timesync), "--host-lan-ip", "192.0.2.2", *CAMERA_ARGS]
     assert ss.main(argv) == 1
@@ -556,8 +558,10 @@ def recorded_main(monkeypatch, tmp_path: Path):
     monkeypatch.setattr(ss, "FRONTEND_INDEX", frontend)
     monkeypatch.setattr(ss.Stack, "start", fake_start)
     monkeypatch.setattr(ss.Stack, "wait_until", lambda *_, **__: None)
-    # The fake children are not real processes, so there is nothing to signal.
-    monkeypatch.setattr(ss.Stack, "stop_all", lambda self: None)
+    # The fake children are not real processes, so there is nothing to signal and nothing is left running.
+    monkeypatch.setattr(ss.Stack, "stop_all", lambda self: [])
+    # Whatever this machine happens to run on the stack's ports does not decide these tests.
+    monkeypatch.setattr(ss, "port_taken", lambda kind, number: False)
     monkeypatch.setattr(ss, "ensure_receiver_environment", lambda: None)
     # Every deploy, stop and timesync step is recorded and reports success.
     monkeypatch.setattr(
@@ -764,7 +768,8 @@ def test_a_remote_stop_that_times_out_on_exit_does_not_raise(recorded_main, monk
         return real_run(command, **kwargs)
 
     monkeypatch.setattr(ss.subprocess, "run", run)
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 0
+    # Nothing is raised, and the run is not called a clean one: its sender may still hold the cameras.
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 1
     assert "could not confirm that the Orin sender stopped" in capsys.readouterr().err
 
 
@@ -847,9 +852,16 @@ def test_main_installs_the_stop_handlers_and_starts_the_backend_leader_only(reco
     mock_sender.write_text("")
     argv = ["--mock", "--bridge", "b", "--livekit-server", "l", "--mock-sender", str(mock_sender)]
     assert ss.main(argv) == 0
-    handlers = dict(recorded_main.installed)
-    assert handlers[signal.SIGTERM] is ss._raise_interrupt
-    assert handlers[signal.SIGHUP] is ss._raise_interrupt
+    # While the stack is up Ctrl-C and the signals that mean stop take one path, once; the stop then sets its own
+    # handlers, under which the same signals only hurry it.
+    first = {}
+    for sig, handler in recorded_main.installed:
+        first.setdefault(sig, handler)
+    request = first[signal.SIGINT]
+    assert isinstance(request, ss.StopRequest)
+    assert first[signal.SIGTERM] is request and first[signal.SIGHUP] is request
+    during_the_stop = [sig for sig, handler in recorded_main.installed if handler is not request]
+    assert set(during_the_stop) == {signal.SIGINT, signal.SIGTERM, signal.SIGHUP}
     leader_only = {c.name: c.leader_only for c in recorded_main.children}
     assert leader_only["backend"] is True
 
@@ -1028,7 +1040,8 @@ def _run_main_with_stub_children(monkeypatch, tmp_path: Path, extra_argv: list[s
     monkeypatch.setattr(ss, "FRONTEND_INDEX", index)
     monkeypatch.setattr(ss.Stack, "start", fake_start)
     monkeypatch.setattr(ss.Stack, "wait_until", lambda *_, **__: None)
-    monkeypatch.setattr(ss.Stack, "stop_all", lambda *_: None)
+    monkeypatch.setattr(ss.Stack, "stop_all", lambda *_: [])
+    monkeypatch.setattr(ss, "port_taken", lambda kind, number: False)
     monkeypatch.setattr(ss.subprocess, "run", lambda cmd, **__: runs.append(list(cmd)) or _Done())
     monkeypatch.setattr(ss.time, "sleep", lambda *_: None)
     argv = ["--orin", "user@192.0.2.5", "--deploy-script", "x", "--bridge", "b", "--livekit-server", "l"]
@@ -2119,3 +2132,304 @@ def test_a_run_started_without_rectification_says_so_to_the_reader_of_its_stream
     state = read_streams_state(recorded_main.workdir / ss.STREAMS_STATE_FILE)
     # Told apart from a plan that asked for nothing: started the same way again, the saved choice stays unused.
     assert state.no_rectify is True and not state.rectified("head") and state.camera("head").divisor == 2
+
+
+# --- the stop completes whatever happens to the terminal, and the start refuses a port that is taken -----------
+
+# A launcher of its own in a child process: three children, then the launcher's own way down on Ctrl-C. It writes
+# its children's pids for the test, and says so on its output like any launcher line.
+STOP_DRIVER = """
+import signal, sys, time
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import start_system as ss
+# Ctrl-C as a terminal gives it, also where the tests themselves were started with it ignored (in the background
+# of a script), which a child would inherit.
+signal.signal(signal.SIGINT, signal.default_int_handler)
+work, pids, stubborn, grace = Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4], float(sys.argv[5])
+stack = ss.Stack(work)
+log = ss.RunLog(work / ss.LAUNCHER_LOG)
+log.open()
+for name in "abc":
+    stack.start(name, [sys.executable, "-c", stubborn, str(work / f"{name}.ready")], grace_s=grace)
+while not all((work / f"{name}.ready").exists() for name in "abc"):
+    time.sleep(0.02)
+pids.write_text(" ".join(str(child.process.pid) for child in stack.children))
+try:
+    time.sleep(60)
+except KeyboardInterrupt:
+    pass
+# The launcher's own way down. A Ctrl-C between its return and the next line here is this script's to survive,
+# not the launcher's: the stop is asked again, and finds everything gone.
+left = []
+while not left:
+    try:
+        left.append(ss.shut_down(stack, None))
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+    except KeyboardInterrupt:
+        left.clear()
+log.close()
+(work / "left").write_text(repr(left[0]))
+ss.leave(1 if left[0] else 0)
+"""
+
+
+def _stop_driver(tmp_path: Path, grace: float, **popen):
+    """A launcher in a child process with three children that ignore the polite signal; (process, their pids)."""
+    pids = tmp_path / "pids"
+    driver = subprocess.Popen(
+        [sys.executable, "-c", STOP_DRIVER, str(EGOCAP / "tools"), str(tmp_path), str(pids), STUBBORN_CHILD]
+        + [str(grace)],
+        env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)},
+        **popen,
+    )
+    _await_files([pids])
+    return driver, [int(pid) for pid in pids.read_text().split()]
+
+
+def _kill_leftovers(pids: list[int]) -> None:
+    for pid in pids:
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
+def test_a_stop_whose_terminal_went_away_mid_stop_leaves_no_child_alive(tmp_path: Path):
+    # Output and errors into one pipe, as under `2>&1 | tee`; the reader goes away as Ctrl-C arrives.
+    driver, pids = _stop_driver(tmp_path, 0.3, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    try:
+        driver.stdout.close()
+        driver.send_signal(signal.SIGINT)
+        assert driver.wait(timeout=30) == 0
+        for pid in pids:
+            _assert_pid_gone(pid)
+        assert (tmp_path / "left").read_text() == "[]"
+        # What the terminal no longer took is in the launcher's own log, the stop's lines included.
+        said = (tmp_path / ss.LAUNCHER_LOG).read_text()
+        assert "c did not exit within 0 s; killing it" in said
+        assert "every program this run started has stopped" in said
+    finally:
+        _kill_leftovers(pids)
+        driver.kill()
+        driver.wait()
+
+
+def test_ctrl_c_pressed_again_and_again_during_the_stop_only_hurries_it(tmp_path: Path):
+    driver, pids = _stop_driver(tmp_path, 30.0, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        started = time.monotonic()
+        # The first asks for the stop; the rest land wherever the stop happens to be.
+        for _ in range(40):
+            if driver.poll() is not None:
+                break
+            driver.send_signal(signal.SIGINT)
+            time.sleep(0.02)
+        assert driver.wait(timeout=30) == 0
+        # Hurried: nobody was given the thirty seconds a child may take to leave by itself.
+        assert time.monotonic() - started < 15
+        for pid in pids:
+            _assert_pid_gone(pid)
+        assert (tmp_path / "left").read_text() == "[]"
+    finally:
+        _kill_leftovers(pids)
+        driver.kill()
+        driver.wait()
+
+
+def test_a_ctrl_c_that_lands_while_a_child_is_being_killed_does_not_end_the_stop(
+    stack, tmp_path: Path, monkeypatch
+):
+    ready = [_stubborn(stack, tmp_path, name, grace_s=30) for name in "abc"]
+    _await_files(ready)
+    last = stack.children[2].process
+    real_wait = last.wait
+    calls = []
+
+    def interrupted_wait(*args, **kwargs):
+        calls.append(1)
+        # Once while its grace is waited out, and once more inside the kill that follows.
+        if len(calls) <= 2:
+            raise KeyboardInterrupt
+        return real_wait(*args, **kwargs)
+
+    monkeypatch.setattr(last, "wait", interrupted_wait)
+    assert stack.stop_all() == []
+    assert [c.process.returncode for c in stack.children] == [-signal.SIGKILL] * 3
+
+
+def test_a_child_that_outlives_the_stop_is_reported_with_how_to_end_it(stack, tmp_path: Path, monkeypatch, capsys):
+    ready = [_stubborn(stack, tmp_path, "survivor", grace_s=0.2), _polite(stack, tmp_path, "polite")]
+    _await_files(ready)
+    survivor = stack.children[0]
+    group = survivor.process.pid
+    real_killpg = os.killpg
+    # Undone before the test ends, so that what it leaves running can be ended after it.
+    with monkeypatch.context() as held:
+        # Nothing this launcher sends ends it: a process it may not signal, or one stuck in the kernel.
+        held.setattr(ss.os, "killpg", lambda pgid, sig: None if pgid == group and sig else real_killpg(pgid, sig))
+        held.setattr(ss, "KILL_WAIT_S", 0.3)
+        left = stack.stop_all()
+        assert [child.name for child in left] == ["survivor"]
+        assert ss.shut_down(stack, None) == [f"survivor (process group {group})"]
+    said = capsys.readouterr()
+    assert f"still running after the stop: survivor (process group {group})" in said.err
+    assert f"kill -KILL -- -{group}" in said.err
+    # Not said of a stop that left something behind.
+    assert "every program this run started has stopped" not in said.out
+
+
+def test_the_first_signal_that_means_stop_takes_the_ctrl_c_path_and_one_that_follows_at_once_raises_nothing():
+    request = ss.StopRequest()
+    with pytest.raises(KeyboardInterrupt):
+        request(signal.SIGINT, None)
+    # The same Ctrl-C passed on by a wrapper, or a second key press before the stop has set its own handlers.
+    request(signal.SIGINT, None)
+    request(signal.SIGTERM, None)
+    assert request.asked
+
+
+def test_the_launcher_says_first_where_its_log_is_and_the_log_holds_what_it_and_its_helpers_print(
+    recorded_main, capsys
+):
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 0
+    log = recorded_main.workdir / ss.LAUNCHER_LOG
+    printed = capsys.readouterr()
+    assert printed.out.splitlines()[0] == f"launcher log: {log} (everything printed here is written there too)"
+    written = log.read_text()
+    # Every line of its own, on either stream.
+    for line in (printed.out + printed.err).splitlines():
+        assert line in written
+    assert "Ctrl-C stops everything." in written
+
+
+def test_a_helpers_output_reaches_the_log_and_the_terminal_through_the_launcher(tmp_path: Path, capsys):
+    log = ss.RunLog(tmp_path / ss.LAUNCHER_LOG)
+    with log:
+        print("the launcher's own line")
+        subprocess.run(
+            [sys.executable, "-c", "import sys; print('said by a helper'); print('its error', file=sys.stderr)"],
+            check=True,
+            **log.for_helper(),
+        )
+    written = (tmp_path / ss.LAUNCHER_LOG).read_text()
+    assert written.index("the launcher's own line") < written.index("said by a helper")
+    assert "its error" in written
+    printed = capsys.readouterr().out
+    assert "said by a helper" in printed and "its error" in printed
+    # Put back as it was found.
+    assert not isinstance(sys.stdout, ss._Passed)
+
+
+def test_the_orin_senders_stop_is_confirmed_and_said_and_a_stop_that_is_not_confirmed_fails_the_run(
+    recorded_main, monkeypatch, capsys
+):
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 0
+    assert "the Orin sender is stopped" in capsys.readouterr().out
+    stops: list[int] = []
+
+    def run(command, **kwargs):
+        recorded_main.deploys.append(list(command))
+        if command[-1] == "stop":
+            stops.append(1)
+        # The deploy tool's stop on exit says the sender was still running when it gave up.
+        return SimpleNamespace(returncode=1 if command[-1] == "stop" and len(stops) == 2 else 0)
+
+    monkeypatch.setattr(ss.subprocess, "run", run)
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 1
+    said = capsys.readouterr()
+    assert "the Orin sender is stopped" not in said.out
+    assert "could not confirm that the Orin sender stopped" in said.err
+    assert "x user@192.0.2.10 check" in said.err and "x user@192.0.2.10 stop" in said.err
+
+
+# The launcher's own look at a port, kept from before any fixture stands in for it.
+REAL_PORT_TAKEN = ss.port_taken
+
+
+def _holder(tmp_path: Path, kind: str) -> tuple[subprocess.Popen, int]:
+    """A real process that holds a port of this machine until it is killed; (process, port)."""
+    told = tmp_path / f"{kind}.port"
+    program = (
+        "import socket, sys, time\n"
+        "s = socket.socket(socket.AF_INET, socket.SOCK_STREAM if sys.argv[1] == 'tcp' else socket.SOCK_DGRAM)\n"
+        "s.bind(('127.0.0.1', 0))\n"
+        "if sys.argv[1] == 'tcp': s.listen()\n"
+        "open(sys.argv[2] + '.part', 'w').write(str(s.getsockname()[1]))\n"
+        "__import__('os').replace(sys.argv[2] + '.part', sys.argv[2])\n"
+        "time.sleep(60)\n"
+    )
+    process = subprocess.Popen([sys.executable, "-c", program, kind, str(told)])
+    _await_files([told])
+    return process, int(told.read_text())
+
+
+@pytest.mark.parametrize("kind", ["tcp", "udp"])
+def test_a_port_another_process_holds_is_taken_and_free_again_once_that_process_is_gone(tmp_path: Path, kind):
+    process, port = _holder(tmp_path, kind)
+    try:
+        assert REAL_PORT_TAKEN(kind, port)
+        holder = ss.port_holder(kind, port)
+        # Named where this system has a tool that tells: then it is that process and no other.
+        assert holder is None or f"pid {process.pid}" in holder
+    finally:
+        process.kill()
+        process.wait()
+    assert not REAL_PORT_TAKEN(kind, port)
+    assert ss.port_holder(kind, port) is None
+
+
+@pytest.fixture
+def held_port(tmp_path: Path):
+    """A TCP port of this machine held by a real process for the length of a test; (process, port)."""
+    process, port = _holder(tmp_path, "tcp")
+    yield process, port
+    process.kill()
+    process.wait()
+
+
+# Asked for before ``recorded_main``, which stops every sleep of the test that uses it.
+def test_a_port_the_stack_needs_that_is_taken_refuses_the_start_before_anything_is_deployed_or_started(
+    held_port, recorded_main, monkeypatch, capsys
+):
+    process, port = held_port
+    # The launcher's own look at the port and at who holds it. Only the backend's port is this test's: whatever
+    # else this machine runs on the stack's other ports does not decide it.
+    monkeypatch.setattr(ss, "port_taken", lambda kind, number: number == port and REAL_PORT_TAKEN(kind, number))
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, "--backend-port", str(port)]) == 1
+    said = capsys.readouterr().err
+    assert said.startswith(f"error: port {port} (the backend's, TCP) is already in use")
+    assert said.endswith(
+        ". An earlier run may still be up: stop that program, or choose another port with --backend-port, then "
+        "start again.\n"
+    )
+    # Named where this system has a tool that tells; otherwise the commands that name it are given.
+    assert f"(pid {process.pid})" in said or f"lsof -nP -iTCP:{port}" in said
+    # Nothing was deployed, asked of the Orin or started.
+    assert recorded_main.children == [] and recorded_main.deploys == []
+
+
+def test_every_taken_port_is_named_with_whose_it_is_and_one_nobody_can_name_says_how_to_find_out(monkeypatch):
+    taken = {("tcp", 7880), ("udp", 7882)}
+    monkeypatch.setattr(ss, "port_taken", lambda kind, number: (kind, number) in taken)
+    monkeypatch.setattr(ss, "port_holder", lambda kind, _number: {"tcp": "livekit-server (pid 41)"}.get(kind))
+    needed = ss.needed_ports(backend_port=8010, livekit=True, mock_sender_port=None)
+    assert [(port.number, port.kind) for port in needed] == [
+        (8010, "tcp"),
+        (8082, "tcp"),
+        (7880, "tcp"),
+        (7881, "tcp"),
+        (7882, "udp"),
+    ]
+    with pytest.raises(ss.StartupError) as refused:
+        ss.refuse_taken_ports(needed)
+    assert str(refused.value) == (
+        "port 7880 (LiveKit's, TCP) is already in use by livekit-server (pid 41); port 7882 (LiveKit's, UDP) is "
+        "already in use (`ss -lunp` or `lsof -nP -iUDP:7882` names the program). An earlier run may still be up: "
+        "stop those programs, then start again."
+    )
+    # A start without the camera chain needs no LiveKit port; a mock sender listens on the profile's port here.
+    without = ss.needed_ports(backend_port=9000, livekit=False, mock_sender_port=5000)
+    assert [(port.number, port.kind) for port in without] == [(9000, "tcp"), (8082, "tcp"), (5000, "tcp")]
+    taken.clear()
+    ss.refuse_taken_ports(needed)

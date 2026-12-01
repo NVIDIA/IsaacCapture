@@ -362,7 +362,8 @@ says at its top when a station runs with the rule off or weakened.
 uv run python tools/start_system.py --orin user@orin --deploy-script PATH --livekit-server PATH --bridge PATH --open
 ```
 
-It prints the page URL and the recording control token. CaptureServer runs real acquisition, which needs a built
+It prints the page URL and the recording control token, and writes what it and its helpers print to
+`launcher.log` in its run directory, which its first line names. CaptureServer runs real acquisition, which needs a built
 IsaacCapture checkout (`ISAAC_ROOT`) and tracking hardware, and it opens only the cameras it is given with
 `--capture-camera NAME=DEVICE_ID`. The default station file (`--station-config`) is the shipped example, which
 requests three cameras, so the launcher refuses to start unless each one is given; use a station file whose
@@ -387,6 +388,19 @@ the Orin's clock, and `configure-remote` on the Orin; each step has a timeout. T
 is printed, and a failure leaves the preview up with capture times unavailable (`--require-chrony` makes it fatal). For
 the SIPL backend the launcher also stops `nvargus-daemon` on the Orin before starting the sender, since it holds the
 cameras; it does not restart it.
+
+**Stopping.** Ctrl-C once stops everything: the children last started first, each given its time to finish (the
+backend closes a take that is being recorded), then the sender on the Orin. The stop is carried out to its end
+whatever happens to the terminal. A second Ctrl-C does not abort it: it hurries it, so the children still running
+are killed at once without their time to finish; any further one changes nothing. The launcher waits for each
+child to be gone, asks the Orin's deploy tool to stop the sender and says `the Orin sender is stopped` once that is
+confirmed. Whatever is not known to have stopped is named with the command that ends it, and the exit status is
+then 1: a child by its process group, the sender with the deploy tool's `check` and `stop`.
+
+**Before it starts anything** the launcher refuses a start while a port the stack listens on is taken: the
+backend's (`--backend-port`, 8010), CaptureServer's (8082) and, with a LiveKit server, LiveKit's (7880 and 7881 over
+TCP, 7882 over UDP). The refusal names each port, whose it is and, where the system tells, the program that holds
+it, which is usually a program an earlier run left behind.
 
 The page needs the frontend built once (`cd frontend && npm install && npm run build`); the launcher refuses to start
 without `frontend/dist`. For the default receiver, the launcher runs the receiver's `setup.sh` (venv, requirements,
