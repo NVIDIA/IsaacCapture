@@ -7,9 +7,10 @@ from __future__ import annotations
 
 import dataclasses
 import re
+import shutil
 
 import pytest
-from _app import ZED_SOURCE
+from _app import EXAMPLE_DIR, ZED_SOURCE
 
 from isaaccapture_examples.televiz import app as televiz
 from isaaccapture_examples.televiz.pipeline import config as config_module
@@ -47,8 +48,24 @@ def _write(tmp_path, text):
             ZED_SOURCE + "pipeline: {stop_timeout_s: null}\n",
             r"pipeline\.stop_timeout_s takes a number, got None",
         ),
+        (
+            f"source: {{{CAMERA}, rectify_alpha: .nan}}\n",
+            r"source\.rectify_alpha takes a number, got nan",
+        ),
+        (
+            ZED_SOURCE + "pipeline: {stop_timeout_s: .inf}\n",
+            r"pipeline\.stop_timeout_s takes a number, got inf",
+        ),
     ],
-    ids=["quoted-number", "number-for-text", "quoted-optional", "flag", "nothing"],
+    ids=[
+        "quoted-number",
+        "number-for-text",
+        "quoted-optional",
+        "flag",
+        "nothing",
+        "not-a-number",
+        "endless",
+    ],
 )
 def test_a_value_of_another_type_than_its_key_takes_is_refused_by_name(
     tmp_path, config, message
@@ -63,7 +80,6 @@ def test_a_value_of_another_type_than_its_key_takes_is_refused_by_name(
         ("{stats_interval_s: 0}", r"stats_interval_s must be above 0"),
         ("{max_runtime_s: -1}", r"max_runtime_s must be 0 or above"),
         ("{stop_timeout_s: 0}", r"stop_timeout_s must be a time above 0"),
-        ("{stop_timeout_s: .inf}", r"stop_timeout_s must be a time above 0"),
     ],
 )
 def test_a_time_the_run_cannot_use_is_refused(tmp_path, pipeline, message):
@@ -122,12 +138,32 @@ def test_a_recording_that_is_not_there_fails_when_the_config_is_loaded(tmp_path)
         "  camera: {name: clip, type: video, stereo: true, path: clips/pair.mp4}\n"
         "  calibration: rig.yaml\n",
     )
+    shutil.copy(
+        EXAMPLE_DIR / "configs/calibrations/shw5g_calib.yaml", tmp_path / "rig.yaml"
+    )
     complaint = rf"no recording at {re.escape(str(recording))}: none ships with"
     with pytest.raises(ConfigError, match=complaint):
         AppConfig.load(config)
     recording.parent.mkdir()
     recording.touch()
     assert AppConfig.load(config).source.camera["path"] == str(recording)
+
+
+def test_a_calibration_file_that_cannot_be_used_fails_when_the_config_is_loaded(
+    tmp_path,
+):
+    (tmp_path / "pair.mp4").touch()
+    config = _write(
+        tmp_path,
+        "source:\n"
+        "  camera: {name: clip, type: video, stereo: true, path: pair.mp4}\n"
+        "  calibration: rig.yaml\n",
+    )
+    with pytest.raises(ConfigError, match=r"cannot open calib .*rig\.yaml"):
+        AppConfig.load(config)
+    (tmp_path / "rig.yaml").write_text("K1: [[1, 0, 0], [0, 1, 0], [0, 0, 1]]\n")
+    with pytest.raises(ConfigError, match=r"rig\.yaml' lacks .*D1, K2, D2, R, T"):
+        AppConfig.load(config)
 
 
 def test_the_stages_stop_budget_is_the_configs(tmp_path):
