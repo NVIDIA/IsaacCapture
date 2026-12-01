@@ -143,6 +143,17 @@ std::optional<std::string_view> flag_value(std::string_view arg, std::string_vie
     return std::nullopt;
 }
 
+// The value of a flag that names something. Given without one, the flag is a mistake, not a
+// flag that was left out.
+std::string named_by(std::string_view flag, std::string_view value)
+{
+    if (value.empty())
+    {
+        throw std::invalid_argument(std::string(flag) + " is given without a value");
+    }
+    return std::string(value);
+}
+
 struct Arguments
 {
     std::string endpoint;
@@ -170,15 +181,15 @@ Arguments parse(int argc, char** argv, const Backend& backend)
         }
         else if (const auto endpoint = flag_value(arg, "--endpoint"))
         {
-            arguments.endpoint = *endpoint;
+            arguments.endpoint = named_by("--endpoint", *endpoint);
         }
         else if (const auto instance = flag_value(arg, "--instance"))
         {
-            arguments.instance = *instance;
+            arguments.instance = named_by("--instance", *instance);
         }
         else if (const auto config = flag_value(arg, "--config"))
         {
-            arguments.config_file = *config;
+            arguments.config_file = named_by("--config", *config);
         }
         else if (const auto camera = flag_value(arg, "--camera"))
         {

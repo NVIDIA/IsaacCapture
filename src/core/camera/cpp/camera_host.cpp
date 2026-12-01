@@ -224,7 +224,7 @@ void CameraHost::add_camera(std::unique_ptr<CameraSource> source, std::uint32_t 
     }
 
     // A camera that was lost comes back into its group: readers kept their connections and
-    // what they hold, and see a restart.
+    // what they hold, and see the restart it was given when it left.
     for (const auto& known : m_impl->cameras)
     {
         if (known->id == description.id && !known->source)
@@ -235,7 +235,6 @@ void CameraHost::add_camera(std::unique_ptr<CameraSource> source, std::uint32_t 
                                             "' came back with other streams or another inertial sensor than "
                                             "it had; its readers have the memory of the camera it was");
             }
-            known->output->restart();
             if (m_impl->started)
             {
                 try
@@ -317,9 +316,12 @@ std::vector<std::string> CameraHost::release_lost()
         if (camera->source && camera->source->lost())
         {
             // Stopped first, so that nothing publishes; then what it had taken and not published
-            // is free again, and only then is the source let go of.
+            // is free again, and only then is the source let go of. The group restarts here
+            // and not when the camera is back: a reader that comes meanwhile would be shown
+            // what the camera saw before it left.
             camera->source->stop();
             m_impl->publisher.detach_backend(camera->group);
+            camera->output->restart();
             camera->source.reset();
             lost.push_back(camera->id);
         }

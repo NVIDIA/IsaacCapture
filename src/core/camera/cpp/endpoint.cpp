@@ -363,13 +363,11 @@ private:
             // At debug: a reader that looks for its camera asks this of every plugin of its user.
             m_logger->debug("camera reader '{}' asked what is published", connection.name);
         }
-        else if (!group)
+        else if (!group || memory_of(*group).empty())
         {
+            // A group whose memory is not named yet is a camera that is being added: for a
+            // reader it is not there yet, which is an answer it asks again after.
             response.error = "this camera plugin publishes no group '" + request.group + "'";
-        }
-        else if (memory_of(*group).empty())
-        {
-            response.error = "camera group '" + request.group + "' has no memory a reader can map";
         }
         else
         {

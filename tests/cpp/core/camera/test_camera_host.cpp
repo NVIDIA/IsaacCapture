@@ -751,6 +751,11 @@ TEST_CASE("a camera is added while its host serves, and one that was lost is tak
     REQUIRE(host.camera_count() == 2);
     REQUIRE_FALSE(reader.next(50ms).has_value()); // its reader is still connected, and waits
 
+    // A reader that comes while the camera is away waits too: it is not shown what the camera
+    // saw before it left.
+    CameraReader newcomer = CameraReader::open("head", {}, plugin);
+    REQUIRE_FALSE(newcomer.next(50ms).has_value());
+
     // It is not taken back with other streams: its readers have the memory of the camera it was.
     REQUIRE_THROWS_WITH(
         host.add_camera(std::make_unique<ManualSource>("head", 2, other), 4), ContainsSubstring("other streams"));
@@ -775,6 +780,10 @@ TEST_CASE("a camera is added while its host serves, and one that was lost is tak
     REQUIRE(frames.has_value());
     REQUIRE(frames->generation() == generation + 1);
     REQUIRE(all_pixels_are(*frames, 2));
+    const std::optional<FrameSet> first = newcomer.next(2s);
+    REQUIRE(first.has_value());
+    REQUIRE(first->generation() == generation + 1);
+    REQUIRE(all_pixels_are(*first, 2));
 }
 
 TEST_CASE("a camera in CUDA memory is read where it is, on the device", "[gpu][camera]")

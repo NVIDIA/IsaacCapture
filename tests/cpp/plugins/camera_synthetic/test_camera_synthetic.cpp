@@ -253,6 +253,9 @@ void require_synthetic(const ImageView& image, std::size_t stream)
     }
     const std::uint64_t frame = synthetic_frame_number(pixels);
     REQUIRE(image.info.device_frame_id == frame);
+    // The sensor's own clock counts the frame periods since its first capture.
+    const std::int64_t period_ns = 1'000'000'000 / static_cast<std::int64_t>(image.stream->frame_rate);
+    REQUIRE(image.info.device_time_ns == static_cast<std::int64_t>(frame) * period_ns);
     const std::byte fill = synthetic_fill(frame, stream);
     const auto rest = pixels.subspan(sizeof(frame));
     REQUIRE(std::all_of(rest.begin(), rest.end(), [fill](std::byte value) { return value == fill; }));
