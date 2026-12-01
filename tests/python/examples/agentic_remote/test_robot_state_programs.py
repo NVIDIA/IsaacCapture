@@ -110,9 +110,11 @@ def says(program: Program, part: str) -> str:
 
 
 def test_the_tests_server_serves_no_headset_on_a_port_the_system_picked(
-    folder: Path, programs: list[Program]
+    folder: Path, programs: list[Program], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     assert SERVER_ARGS == ("--no-headset",)
+    # The server's console is at its own level, whatever this process has.
+    monkeypatch.setenv("ISAACCAPTURE_LOG_LEVEL", "warning")
     server = TeleopServer(folder)
     programs.append(server)
     endpoint = server.wait_ready()
@@ -148,8 +150,10 @@ class ServerScript(StartScript):
                 "AGENTIC_REMOTE_ROBOT_STATE_SOCKET": self.socket_path,
                 "AGENTIC_REMOTE_TELEOP_SERVER_ARGS": "",
                 # The server leads its own logging, as in its pane: its lines
-                # come on the pipe and not to this process.
+                # come on the pipe and not to this process, with the console
+                # at the server's own level and not at one this process has.
                 "ISAACCAPTURE_LOG_SOCKET": "",
+                "ISAACCAPTURE_LOG_LEVEL": "",
                 "ISAACCAPTURE_LOG_DIR": str(folder / "logs"),
                 "ISAACCAPTURE_NATIVE_CAPTURE": "off",
             },
@@ -160,8 +164,10 @@ class ServerScript(StartScript):
 
 
 def test_the_server_script_starts_a_server_without_a_headset(
-    folder: Path, programs: list[Program]
+    folder: Path, programs: list[Program], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # The server's console is at its own level, whatever this process has.
+    monkeypatch.setenv("ISAACCAPTURE_LOG_LEVEL", "warning")
     script = ServerScript(folder)
     programs.append(script)
     said = script.wait_line("run_teleop_server.sh: ")

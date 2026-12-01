@@ -313,8 +313,8 @@ class TeleopServer(Program):
 
     It listens on 127.0.0.1 and a port the system picks, with its reader socket
     and its log files in `folder`. `port` names the port of a server that is
-    started again. The process leads its own logging and keeps its output on
-    the pipe the test reads.
+    started again. The process leads its own logging, with its console at the
+    server's own level, and keeps its output on the pipe the test reads.
     """
 
     def __init__(self, folder: Path, port: int = 0) -> None:
@@ -325,6 +325,9 @@ class TeleopServer(Program):
         self.endpoint = ""  # HOST:PORT a robot app dials, once the server listens
         env = program_env()
         env.pop("ISAACCAPTURE_LOG_SOCKET", None)
+        # A program run inside this process leaves its console level in the
+        # environment; above info it hides the server's log lines.
+        env.pop("ISAACCAPTURE_LOG_LEVEL", None)
         env["ISAACCAPTURE_LOG_DIR"] = str(folder / "logs")
         env["ISAACCAPTURE_NATIVE_CAPTURE"] = "off"
         super().__init__(
