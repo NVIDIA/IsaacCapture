@@ -127,9 +127,11 @@ output collection and its device-clock time.
 | `estimate` | After each published estimate | The group, tracking state, both anchor times and the publication time |
 | `summary` | Once, at the end | `finished` or `failed` with the failing component and reason; whether a finish was requested; the number of published estimates and the last one's times; the frame counts; the next capture number after the frames taken; the frames released unread after the finish request; the engine's health |
 
-Each message's sequence number orders the records across topics, and its log time is the
-common clock when it was written. A topic without records does not appear. Any MCAP reader
-opens the file, for example the `mcap` Python package with `json.loads` on each message.
+A frame or loss report that fails its checks gets no record; the run fails with
+`InputPreparation`, and the `summary` gives the reason. Each message's sequence number
+orders the records across topics, and its log time is the common clock when it was written.
+A topic without records does not appear. Any MCAP reader opens the file, for example the
+`mcap` Python package with `json.loads` on each message.
 
 If the run log cannot be created, written or closed, the run fails with `RunLog`; poses
 already published stand. A failure at the close comes after the summary is written, so the
