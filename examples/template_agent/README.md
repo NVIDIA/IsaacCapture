@@ -8,7 +8,9 @@ SPDX-License-Identifier: Apache-2.0
 A small agent loop around Isaac Capture, written to be read and then copied. A **robot app** reads an arm and
 publishes its robot state through the library; a **harness** reads that state, and camera frames when you switch
 them on, calls a policy and sends the next action back; the robot app applies it under a few rules. It runs on one
-machine with no robot, camera, GPU or headset: the arm is simulated and the cameras can be made up.
+machine with no robot, camera, GPU or headset: the arm is simulated and the cameras can be made up. Beside it,
+[`examples/robot_state`](../robot_state/README.md) is the page for robot state alone; this example is the whole loop
+with one joints series. Test: `ctest --test-dir build -R template_agent_example_`.
 
 Words: a **reading** is one robot state sample, **fresh** while its robot app is connected and it is not older than
 its series allows. A **link message** is one message on a connection, a **camera frame** one picture of one camera,
@@ -37,9 +39,6 @@ camera sender (app: another example) == camera frames ==> camera receiver (app: 
 Camera frames do not travel through Isaac Capture's library. Actions do not either. Every file here is app code.
 **A line that calls Isaac Capture, or reads a field of an object it returned, ends with `# library`** (the first
 line of a statement that spans several): `grep -rn "# library$" examples/template_agent/python` lists them all.
-
-Beside it, [`examples/robot_state`](../robot_state/README.md) is the page for robot state alone; this example is the
-whole loop with one joints series. Test: `ctest --test-dir build -R template_agent_example_`.
 
 ## Run it on one machine
 
@@ -115,7 +114,7 @@ never goes back and cannot be compared between two machines; `wall` is the wall 
 | `state.sent_robot_mono_ns` | **T1**: the time of the robot app's publish call. Not when the joints were measured (a driver with a slow read passes `time_ns=` to the publish call), not when the bytes left | `Reading.publish_time_ns` (library) |
 | `state.received_ws_mono_ns` | **T4**: the reading arrived at the Teleop Session Server | `Reading.receive_time_ns` (library) |
 | `cameras.<name>.source`, `.sender_session`, `.sequence` | who offered the camera frame, and which one it is. Each camera has its own T2 and T3: the cameras are not synchronized | the camera receiver |
-| `cameras.<name>.sent_camera_wall_ns` | **T2**: the camera sender handed the encoded camera frame to its TCP queue; `null` when the sender's clock is not `realtime`. The picture was taken earlier, so a camera age is too small by that much (the receiver's `sender_capture_ready_ns` is nearer to the picture and is not carried) | the receiver's `sender_tcp_enqueue_ns` |
+| `cameras.<name>.sent_camera_wall_ns` | **T2**: the camera sender handed the encoded camera frame to its TCP queue; `null` when the sender's clock is not `realtime`. The picture was taken earlier, so a camera age is too small by that much. The receiver has two nearer times that the template does not carry: `sender_capture_ready_ns`, and the camera frame's own time `sensor_capture_realtime_ns` (the sensor's start of the camera frame on the sender's wall clock, with the flag `sensor_capture_valid`) | the receiver's `sender_tcp_enqueue_ns` |
 | `cameras.<name>.received_ws_mono_ns` | **T3**: the camera receiver had read the whole camera frame, before decoding | the receiver's `receiver_rx_payload_done_mono_ns` |
 | `sent_ws_mono_ns`, `sent_ws_wall_ns` | the harness's two clocks, read just before the send | harness |
 
@@ -135,7 +134,9 @@ ACTION that used it, at most one pass after its bytes arrived. An **age** is the
 ## Two machines
 
 `down_s` is only right when the two wall clocks agree. With chrony, the workstation serves the time and the robot
-machine follows it. Install chrony on both machines and give each one file (the paths are Ubuntu's):
+machine follows it. With the library's `src/core/timesync` tool, both wall clocks keep their offset: the workstation
+only measures the other clock. Skip this step where the files in `examples/camera_streamer/argus_sender/deploy` set
+chrony up the same way; else install chrony on both machines and give each one file (the paths are Ubuntu's):
 
 ```text
 # Workstation, /etc/chrony/conf.d/template-agent.conf
@@ -167,20 +168,19 @@ arm (`action 48 not applied (the action connection is down)`) and dials once a s
 socket path, `--cameras` reads the camera receiver of the camera streamer example, which the template never starts:
 
 ```bash
-# Robot machine, in <camera streamer folder>
+# Robot machine, in <camera streamer folder>: examples/camera_streamer of the ZED sender branch (commit 4deef30fd)
 ./zed_sender/run.sh --config zed_sender/configs/zed_multi.yaml
-# Workstation, in <camera streamer folder>
+# Workstation: the receiver in <camera streamer folder>, then the harness as the receiver's user
 ./camera_receiver/run.sh camera_receiver/configs/receiver_auto.yaml --host <robot address> --port <camera port>
-# Workstation, the harness, as the receiver's user
 python -m isaaccapture_examples.template_agent.harness --listen 0.0.0.0:<action port> --cameras <receiver socket path>
 ```
 
-- **How it works.** `cameras.py` runs inside the harness. It connects to the receiver's local socket (the receiver config's `ipc.socket_path`), asks for every **stream** (the camera frames of one camera, or of one eye, under a name) and maps the receiver's shared GPU memory. The receiver decides the cameras: three ZED cameras give `cam0`, `cam1`, `cam2`; a camera that sends both eyes gives `camN.left` and `camN.right`.
+- **How it works.** `cameras.py` runs inside the harness. It connects to the receiver's local socket (the receiver config's `ipc.socket_path`), asks for every **stream** (the camera frames of one camera, or of one eye, under a name) and maps the receiver's shared GPU memory. The receiver decides the cameras: three ZED cameras give `cam0`, `cam1`, `cam2`; a camera that sends both eyes gives `camN.left` and `camN.right`. The commands above need the ZED sender branch: this repository's own `examples/camera_streamer` has no `zed_sender` and no `receiver_auto.yaml`. Its receiver serves a fixed set of cameras, the streams its config file lists (`./camera_receiver/run.sh --host <robot address> --port <camera port>` reads `camera_receiver/configs/receiver.yaml`: `head.left`, `head.right`, `wrist1`, `wrist2`). By its code that receiver sends every link message and key the reader needs; that command was not run with the reader.
 - **What a policy gets.** `frames[name]` is a `CameraFrame` with its times and `frame.gpu`, a CuPy `uint8` array of shape `(height * 3 / 2, width)` in NV12 (the brightness rows, then the colour rows at half height). It is the receiver's own memory, not a copy: valid until the next pass, and written over, with no lock, when five more camera frames of that camera have arrived. `cupy.array(frame.gpu)` makes a GPU copy that stays whole, `cupy.asnumpy(frame.gpu)` a copy in host memory: 86 kB at 320x180, 346 kB at 640x360, per camera and pass.
 - **When something is missing.** No receiver, or one that left: one line `Running without camera frames: <reason>` and a new attempt once a second. A camera with no camera frame for 1 s is left out, never given with its last one. Camera frames that reach the harness more than 1 s after the receiver read them are left out too, with one line `Camera frames are left out: they arrive more than 1 s after the receiver read them`; "One thread" below names the cause. No CuPy, or GPU memory that cannot be opened: one line `Camera frames carry their times but no picture: <reason>`, `frame.gpu` is `None`, and every ACTION still names each camera frame and its times. The one command waits up to 10 s for the first camera frames before it starts the robot app.
-- **What to install, and what is proven.** For times only, nothing. For pictures, CuPy in the harness's Python, and the harness on the receiver's machine and GPU. The camera streamer's own reader pins `cupy-cuda12x>=13.0,<14` beside `numpy>=1.26,<2`; `isaaccapture` runs in a Python with that CuPy and numpy 1.26, while CuPy beside numpy 2 is not proven. The reader ran against the made-up cameras, and with `tests/python/examples/template_agent/gpu_check.py` on one workstation GPU against the camera streamer's publishing class with real shared GPU memory, never with a real receiver or a camera. Run that check by hand on your workstation first.
+- **What to install, and what is proven.** For times only, nothing. For pictures, CuPy in the harness's Python, and the harness on the receiver's machine and GPU. The camera streamer's own reader pins `cupy-cuda12x>=13.0,<14` beside `numpy>=1.26,<2`; `isaaccapture` runs in a Python with that CuPy and numpy 1.26, while CuPy beside numpy 2 is not proven. The reader ran against the made-up cameras, and with `tests/python/examples/template_agent/gpu_check.py` on one workstation GPU against the camera streamer's publishing class with real shared GPU memory, never with a real receiver or a camera. Run that check by hand on your workstation first; its `--camera-streamer` folder is that branch's too.
 - **One thread.** The camera part shares the harness's one thread. Opening GPU memory for the first time makes one pass long (how long was not measured), and no ACTION is sent meanwhile. A policy must return well inside `--max-reading-age-s`. A policy's first GPU computation on a picture can take seconds, once. The receiver has one sending thread for all its readers, and its send waits on a reader that leaves about 13 `frame` link messages unread (counted on one machine, with link messages of 1,945 bytes). Its other readers, such as the camera streamer's own display, then get nothing: with three cameras, from 0.3 s after that reader's last read at 15 camera frames a second, from 0.15 s at 30. A reader that reads nothing is dropped about 2 s after that, and the harness then connects again. A reader that reads, but too seldom, is never dropped: every reader gets its camera frames later and later, and the harness gets its own more than 1 s late and hands out none. So the harness reads the camera socket every 5 ms while it waits at the end of a pass. It cannot read while the policy runs: keep streams x camera frames a second x the seconds of one policy call below about 13. With three cameras that is a policy call of 0.29 s at 15 a second and of 0.14 s at 30 (computed from the 13, not measured at the edge). Measured to hold, against the camera streamer's publishing class with made-up GPU memory: three cameras at 15 a second with a policy call of 0.25 s, three at 30 with 0.1 s, six streams at 30 with a policy that takes no time. A reader thread in `cameras.py` would take the limit away; the template has none, to stay at one thread.
-- **What it relies on.** The receiver's link messages `hello` (`version` 2, `owner`), `subscribe`, `subscribed` and `streams` (per stream `name`, `width`, `height`, `pixel_format`, `gpu_id`, `epoch`, and per **slot**, a piece of its GPU memory that holds one camera frame, `slot`, `handle`, `nbytes`, `shape`, `strides`), `error`, and `frame` (`stream`, `slot`, `seq`, and in `metadata` `session_id`, `sender_wall_clock`, `sender_tcp_enqueue_ns`, `receiver_rx_payload_done_mono_ns`), as read at commit `4deef30fd` of the camera streamer. The `epoch` changes when the receiver makes a stream again; the reader then maps its memory again.
+- **What it relies on.** The receiver's link messages `hello` (`version` 2, `owner`), `subscribe`, `subscribed` and `streams` (per stream `name`, `width`, `height`, `pixel_format`, `gpu_id`, `epoch`, and per **slot**, a piece of its GPU memory that holds one camera frame, `slot`, `handle`, `nbytes`, `shape`, `strides`), `error`, and `frame` (`stream`, `slot`, `seq`, and in `metadata` `session_id`, `sender_wall_clock`, `sender_tcp_enqueue_ns`, `receiver_rx_payload_done_mono_ns`), as read at commit `4deef30fd` of the camera streamer, on that branch. The `epoch` changes when the receiver makes a stream again; the reader then maps its memory again. This repository's receiver sends no `streams` and no `epoch`, and the reader needs neither. The camera streamer calls its receiver and this socket "temporary integration", to be replaced by a shared camera publisher with "a receiver backend for remote sources" (`examples/camera_streamer/camera_receiver/README.md`, "Integration boundary"). The library's camera interface, `isaaccapture.camera`, is meant as the one place applications get camera frames from; it reads the camera plugins of one machine, in host memory, and cannot bring camera frames from another machine yet.
 
 ## Your arm
 

@@ -5,8 +5,8 @@
 
 It speaks the receiver's local socket (one JSON object per line) and maps the receiver's
 shared GPU memory in the harness process. Read against examples/camera_streamer at commit
-4deef30fd; the README lists the link messages. Nothing of the camera streamer is imported,
-and CuPy is imported only where a stream offers GPU memory.
+4deef30fd (its ZED sender branch); the README lists the link messages. Nothing of the
+camera streamer is imported, and CuPy only where a stream offers GPU memory.
 """
 
 import base64
