@@ -888,7 +888,7 @@ the rate operator intent reaches the robot.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">render</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">latency.xr_pose_age_ms</span></code></p></td>
-<td><p>Age of the XR pose at send time.</p></td>
+<td><p>Age of the displayed frame’s pose at render time.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">frame</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">streaming.framerate</span></code></p></td>
@@ -936,7 +936,7 @@ the rate operator intent reaches the robot.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">network</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">network.packet_loss</span></code></p></td>
-<td><p>Packet loss ratio.</p></td>
+<td><p>Cumulative count of lost packets, not a ratio.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">network</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">network.</span><wbr><span class="pre">avg_</span><wbr><span class="pre">decode_</span><wbr><span class="pre">time_</span><wbr><span class="pre">ms</span></code></p></td>
@@ -944,19 +944,20 @@ the rate operator intent reaches the robot.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">network</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">network.quality_score</span></code></p></td>
-<td><p>Composite network quality, 0-4.</p></td>
+<td><p>Composite network quality, 0-100: the lowest of the three component scores,
+smoothed.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">network</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">network.bandwidth_score</span></code></p></td>
-<td><p>Bandwidth component of the quality score, 0-4.</p></td>
+<td><p>Bandwidth component of the quality score, 0-100.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">network</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">network.</span><wbr><span class="pre">network_</span><wbr><span class="pre">loss_</span><wbr><span class="pre">score</span></code></p></td>
-<td><p>Loss component of the quality score, 0-4.</p></td>
+<td><p>Loss component of the quality score, 0-100.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">network</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">network.latency_score</span></code></p></td>
-<td><p>Latency component of the quality score, 0-4.</p></td>
+<td><p>Latency component of the quality score, 0-100.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">network</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">session.quality</span></code></p></td>
@@ -965,8 +966,9 @@ the rate operator intent reaches the robot.</p></td>
 </tbody>
 </table>
 </div>
-<p>Score metrics use the SDK’s <code class="docutils literal notranslate"><span class="pre">QualityScore</span></code> scale: 0 NoData, 1 Unsustainable,
-2 Degraded, 3 Good, 4 Excellent.</p>
+<p>The four <code class="docutils literal notranslate"><span class="pre">network.*_score</span></code> metrics run from 0 to 100; higher is better. Only
+<code class="docutils literal notranslate"><span class="pre">session.quality</span></code> uses the SDK’s <code class="docutils literal notranslate"><span class="pre">QualityScore</span></code> scale: 0 NoData,
+1 Unsustainable, 2 Degraded, 3 Good, 4 Excellent.</p>
 <p>Metrics are cleared when the stream stops, so a new session never reports the previous
 session’s last known values.</p>
 </section>
@@ -1347,9 +1349,6 @@ internet, this fails and <code class="docutils literal notranslate"><span class=
 <code class="docutils literal notranslate"><span class="pre">/client/&lt;version&gt;/</span></code> directory) into the static dir, then re-run.  The
 launcher only downloads missing or empty files.  Override the target directory
 via <code class="docutils literal notranslate"><span class="pre">TELEOP_</span><wbr><span class="pre">WEB_</span><wbr><span class="pre">CLIENT_</span><wbr><span class="pre">STATIC_</span><wbr><span class="pre">DIR</span></code>.</p>
-<p><strong>Fix:</strong> Set the SDK versions in <code class="docutils literal notranslate"><span class="pre">deps/cloudxr/.env</span></code> (copy from
-<code class="docutils literal notranslate"><span class="pre">.env.default</span></code>) so the download script can resolve the right version,
-or stage <code class="docutils literal notranslate"><span class="pre">nvidia-cloudxr-&lt;version&gt;.tgz</span></code> in <code class="docutils literal notranslate"><span class="pre">deps/cloudxr/</span></code> manually.</p>
 </section>
 </section>
 </section>
