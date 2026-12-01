@@ -468,10 +468,10 @@ def test_current_records_are_validated_strictly(tmp_path: Path, changes) -> None
         read_manifest(_checked_record(tmp_path, **changes))
 
 
-def test_schema_version_four_is_written_and_readable_versions_include_it(tmp_path: Path) -> None:
+def test_schema_version_five_is_written_and_readable_versions_include_it(tmp_path: Path) -> None:
     write_manifest(tmp_path, _manifest(0))
-    assert json.loads(manifest_path(tmp_path, 0).read_text())["schema_version"] == 4 == MANIFEST_SCHEMA_VERSION
-    assert set(READABLE_SCHEMA_VERSIONS) == {1, 2, 3, 4}
+    assert json.loads(manifest_path(tmp_path, 0).read_text())["schema_version"] == 5 == MANIFEST_SCHEMA_VERSION
+    assert set(READABLE_SCHEMA_VERSIONS) == {1, 2, 3, 4, 5}
 
 
 def test_a_version_three_manifest_without_continuity_reads_as_no_evidence(tmp_path: Path) -> None:
