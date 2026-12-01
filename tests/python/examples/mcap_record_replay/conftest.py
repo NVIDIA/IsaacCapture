@@ -12,7 +12,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from repo_paths import repo_root  # noqa: E402
 
-sys.path.insert(0, str(repo_root() / "examples" / "mcap_record_replay" / "python"))
+sys.path.insert(
+    0, str(repo_root() / "examples" / "api" / "mcap_record_replay" / "python")
+)
 
 
 @pytest.fixture

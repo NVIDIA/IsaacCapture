@@ -252,7 +252,7 @@ example.
 
 Recording is also available directly from C++: pass a ``McapRecordingConfig``
 to ``DeviceIOSession::run()`` with the tracker mapped to the ``full_body``
-channel base name. ``examples/mcap_record_replay/cpp/record_full_body.cpp``
+channel base name. ``examples/api/mcap_record_replay/cpp/record_full_body.cpp``
 demonstrates this — a file recorded there replays unchanged with
 ``replay_full_body.py``. Give it an output directory and each run writes a
 fresh timestamped take into it. With the runtime started and its environment
@@ -261,7 +261,7 @@ sourced as above, and the example package installed as in
 
 .. code-block:: bash
 
-   ./install/examples/mcap_record_replay/cpp/record_full_body 5 recordings/
+   ./install/examples/api/mcap_record_replay/cpp/record_full_body 5 recordings/
    python -m isaaccapture_examples.mcap_record_replay.replay_full_body
 
 The replay picks the newest ``full_body_*.mcap`` under ``./recordings/``.
