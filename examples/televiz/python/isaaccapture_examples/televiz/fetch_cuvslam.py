@@ -41,6 +41,9 @@ import zipfile
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
+# TODO(#1667): temporary duplicate. The pose provider's build_cuvslam.sh pins
+# the same release and SDK archives. With both on main, keep one copy of the
+# pins, or add a test that the two agree.
 CUVSLAM_VERSION = "17.0.1"
 #: The commit of tag v17.0.1. A clone of anything else is refused.
 CUVSLAM_COMMIT = "51631ba358ea51262342f9ae649820d639363eb9"
