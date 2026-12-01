@@ -549,7 +549,9 @@ const HostImage& image_of(const EngineImageGroup& group, StreamId stream)
 TEST_CASE("PoseProvider runs the stub engine through a live run", "[unit][pose_provider]")
 {
     auto camera = std::make_shared<FakeCameraSource>();
-    PoseProvider provider(ProviderConfig{}, make_pose_engine(), std::make_unique<FakeCameraInput>(camera));
+    auto output = fake_output(std::make_shared<Script>(), camera);
+    PoseProvider provider(
+        output_config(), make_pose_engine(), std::make_unique<FakeCameraInput>(camera), open_on(output));
 
     SECTION("start requested after Ready")
     {
@@ -575,14 +577,22 @@ TEST_CASE("PoseProvider runs the stub engine through a live run", "[unit][pose_p
     }
 
     // The stub checks each group against the setup and returns one estimate per group, in order.
+    std::vector<FakeFrame> frames;
     for (uint64_t sequence = 1; sequence <= 3; ++sequence)
     {
-        camera->push(fake_frame(sequence));
+        frames.push_back(fake_frame(sequence));
+        camera->push(frames.back());
     }
     provider.update();
     provider.request_finish();
     provider.request_finish();
     CHECK(update_until_finished(provider));
+    REQUIRE(output->poses.size() == frames.size());
+    for (std::size_t i = 0; i < frames.size(); ++i)
+    {
+        CHECK(output->poses[i].times.local_common_clock_ns == *frames[i].left.local_common_clock_ns);
+        CHECK(output->poses[i].times.raw_device_clock_ns == *frames[i].left.raw_device_clock_ns);
+    }
     const ProviderStatus status = provider.status();
     CHECK(status.state == ProviderState::Finished);
     CHECK_FALSE(status.failed);
