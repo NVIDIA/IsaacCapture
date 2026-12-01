@@ -6,7 +6,9 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace core::camera
@@ -20,7 +22,8 @@ inline constexpr std::uint32_t MAX_SLOTS_PER_STREAM = 64;
 // description can wrap.
 inline constexpr std::uint64_t MAX_SLOT_BYTES = std::uint64_t{ 1 } << 32;
 
-// Marks a time that is not known. All times are nanoseconds on the host's monotonic clock.
+// Marks a time that is not known. A frame set's timeline is in nanoseconds on the host's
+// monotonic clock; an image's device_time_ns is in its SDK's clock.
 inline constexpr std::int64_t TIME_UNKNOWN = -1;
 
 enum class PixelFormat : std::uint32_t
@@ -76,6 +79,66 @@ constexpr PlaneSize plane_size_of(PixelFormat format, std::uint32_t width, std::
 enum class MemoryKind : std::uint32_t
 {
     HOST = 1, // shared host memory
+    CUDA = 2, // memory of one CUDA device (cuda_pool.hpp)
+};
+
+// Names a CUDA device in every process: the driver's UUID for it. All zero names none.
+using CudaDeviceUuid = std::array<std::uint8_t, 16>;
+
+// The address of a byte of device memory. It means something only on the device it belongs
+// to, in that device's primary context, which is the context CuPy, PyTorch and most SDKs use.
+using CudaAddress = std::uintptr_t;
+
+// How a lens bends its image: which coefficients Intrinsics::distortion holds.
+enum class DistortionModel : std::uint32_t
+{
+    UNKNOWN = 0, // a model this build does not know; the pinhole still holds
+    NONE = 1, // an ideal pinhole, as a rectified image is
+    OPENCV = 2, // OpenCV's: k1 k2 p1 p2 k3 k4 k5 k6 s1 s2 s3 s4 tx ty, as many as the lens has
+    FISHEYE = 3, // OpenCV's fisheye model: k1 k2 k3 k4
+};
+
+inline constexpr std::size_t MAX_DISTORTION_COEFFICIENTS = 14;
+
+// How a stream's pixels map to rays, for the image as it is published: a pinhole in pixels,
+// and what the lens does to it. Pixels are counted as OpenCV counts them: the centre of the
+// upper-left pixel is (0, 0).
+struct Intrinsics
+{
+    double fx = 0.0;
+    double fy = 0.0;
+    double cx = 0.0;
+    double cy = 0.0;
+    DistortionModel distortion_model = DistortionModel::NONE;
+    std::vector<double> distortion; // the model's coefficients, in OpenCV's order
+};
+
+// How a sensor exposes an image.
+enum class Shutter : std::uint32_t
+{
+    UNKNOWN = 0, // the camera does not say
+    GLOBAL = 1, // every row over the same time
+    ROLLING = 2, // row after row, each a little later than the one before
+};
+
+// The moment of a stream's exposure that a frame set's capture_ns marks. Of a rolling shutter
+// it is the first row's exposure that is meant.
+enum class CaptureMoment : std::uint32_t
+{
+    UNKNOWN = 0, // the camera does not say, or its time marks none of these
+    EXPOSURE_START = 1,
+    EXPOSURE_MIDDLE = 2,
+    EXPOSURE_END = 3,
+    READOUT_END = 4, // the last row has left the sensor
+};
+
+// A place and an orientation in a camera's reference frame, which the plugin's README names.
+// Frames are optical ones: x to the right, y down, z forward.
+struct Pose
+{
+    std::array<double, 3> position{}; // metres
+    // A unit quaternion x y z w that turns the described frame into the reference frame.
+    std::array<double, 4> orientation{ 0.0, 0.0, 0.0, 1.0 };
 };
 
 struct StreamDescription
@@ -90,6 +153,48 @@ struct StreamDescription
     std::uint64_t slot_bytes = 0; // capacity of one slot
     std::uint32_t slot_count = 0;
     double frame_rate = 0.0; // configured or measured, not the sensor mode's maximum
+
+    // CUDA memory only: the device the stream's pool is on.
+    CudaDeviceUuid cuda_device = {};
+
+    // What the camera says of its lens, and where the sensor is in the camera's reference
+    // frame. Each is empty when the camera says nothing.
+    std::optional<Intrinsics> intrinsics;
+    std::optional<Pose> pose;
+
+    // What the camera says of its sensor: how it exposes an image, and which moment of that
+    // exposure a frame set's capture_ns marks. Each is UNKNOWN when the camera does not say.
+    Shutter shutter = Shutter::UNKNOWN;
+    CaptureMoment capture_moment = CaptureMoment::UNKNOWN;
+
+    // Whether the images are on a GPU, whichever kind of memory carries them there: a reader
+    // then has device addresses for them (ImageView::cuda_plane), not host bytes.
+    constexpr bool on_gpu() const
+    {
+        return memory != MemoryKind::HOST;
+    }
+};
+
+// One sample of an inertial sensor: both instruments at one time. Its layout is what
+// readers map (camera_protocol.fbs).
+struct ImuSample
+{
+    std::int64_t time_ns = TIME_UNKNOWN; // on the host's monotonic clock, as a frame set's timeline
+    std::int64_t device_time_ns = TIME_UNKNOWN; // the sensor's own time, as the SDK gave it
+    std::array<float, 3> acceleration{}; // metres per second squared, in the sensor's frame
+    std::array<float, 3> angular_velocity{}; // radians per second
+};
+static_assert(sizeof(ImuSample) == 40 && std::is_trivially_copyable_v<ImuSample>);
+
+// The most samples a ring holds: about a minute at a thousand samples per second.
+inline constexpr std::uint32_t MAX_IMU_SAMPLES = std::uint32_t{ 1 } << 16;
+
+// The inertial sensor of a group's camera.
+struct ImuDescription
+{
+    double rate = 0.0; // samples per second, configured or measured
+    std::uint32_t capacity = 0; // samples the ring holds; left 0, the plugin sizes it for the rate
+    std::optional<Pose> pose; // of the sensor in the camera's reference frame, when known
 };
 
 // One or more hardware-synchronised streams that are published as one frame set.
@@ -103,6 +208,9 @@ struct GroupDescription
     std::uint64_t session_id = 0;
 
     std::vector<StreamDescription> streams;
+
+    // Empty for a camera without an inertial sensor.
+    std::optional<ImuDescription> imu;
 };
 
 /**
@@ -122,14 +230,25 @@ struct ImageInfo
 {
     std::uint32_t slot = 0;
     std::uint32_t flags = 0; // ImageFlag bits
-    std::uint64_t device_frame_id = 0; // the SDK's own frame number
-    std::int64_t device_time_ns = TIME_UNKNOWN; // the SDK's own timestamp, in the SDK's clock
+
+    // The capture's number, one more for each capture: the SDK's where it counts that way,
+    // otherwise the backend's count of the captures the SDK handed over. A capture that is not
+    // published keeps its number, so a gap between consecutive frame sets is what was dropped
+    // before publication.
+    std::uint64_t device_frame_id = 0;
+
+    // The SDK's own time for this image, as it gave it, in a clock the plugin's README names.
+    // An SDK that also gives a time on the host's clock has that one in capture_ns.
+    std::int64_t device_time_ns = TIME_UNKNOWN;
 };
 
 // Where a frame set was at each step, so latency can be read off every frame.
 struct FrameTimeline
 {
-    std::int64_t capture_ns = TIME_UNKNOWN; // sensor capture, when the backend can map it to the host clock
+    // When the sensors captured the frame set, where the backend can place that on the host
+    // clock: one time for the group, whose streams are captured together. Which moment of the
+    // exposure it marks is the SDK's, and is in each stream's description (capture_moment).
+    std::int64_t capture_ns = TIME_UNKNOWN;
     std::int64_t sdk_ready_ns = TIME_UNKNOWN; // the SDK handed the frame to the backend
     std::int64_t published_ns = TIME_UNKNOWN; // set by Publisher::publish
     std::int64_t sent_ns = TIME_UNKNOWN; // set when the event is handed to a reader
@@ -138,14 +257,16 @@ struct FrameTimeline
 struct FrameEvent
 {
     std::uint64_t lease_id = 0; // this reader's hold on the frame set; return it with Publisher::release
-    // The frame set's place among the group's captures in this session. The same for every
-    // reader, so readers see gaps rather than a numbering of their own; a restart does not reset it.
+    // The frame set's place among those the group published in this session; a capture that
+    // was dropped before publication takes no number. The same for every reader, so readers
+    // see gaps rather than a numbering of their own; a restart does not reset it.
     std::uint64_t sequence = 0;
     std::uint32_t generation = 0; // restarts of the camera within the session
     std::uint32_t skipped = 0; // frame sets this reader did not receive since its previous one
     std::uint32_t image_count = 0;
     FrameTimeline timeline;
     std::array<ImageInfo, MAX_STREAMS_PER_GROUP> images; // images[i] belongs to stream i
+    std::uint64_t imu_count = 0; // samples the group's inertial sensor had written at publication
 };
 
 enum class DeliveryOrder
