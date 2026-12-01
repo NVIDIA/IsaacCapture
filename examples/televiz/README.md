@@ -61,17 +61,23 @@ Run every command from the repository root.
 ## cuVSLAM
 
 The command in [Setup](#setup) installs cuVSLAM
-[17.0.1](https://github.com/nvidia-isaac/cuVSLAM/releases/tag/v17.0.1). It
-downloads that release's C++ SDK archive and checks its SHA-256, clones
-[cuVSLAM](https://github.com/nvidia-isaac/cuVSLAM) at tag `v17.0.1` and checks
-the commit, then builds cuVSLAM's Python package against the SDK and installs
-it. The build takes about 15 seconds and fetches its build tools, nanobind
-and scikit-build-core, at pinned versions from your package index.
+[17.0.1](https://github.com/nvidia-isaac/cuVSLAM/releases/tag/v17.0.1).
 
-The SDK, with cuVSLAM's `LICENSE` file, and the clone are kept in `~/cuvslam`
-(`--prefix` names another directory, outside this checkout). The SDK matches
-the CUDA version of the installed CuPy (`--cuda 12` or `--cuda 13` overrides
-that).
+Where that release has a wheel for your Python and system, the command
+downloads the wheel, checks its SHA-256 and installs it. Today that is Python
+3.12 on Ubuntu 24.04.
+
+Otherwise it downloads the release's C++ SDK archive and checks its SHA-256,
+clones [cuVSLAM](https://github.com/nvidia-isaac/cuVSLAM) at tag `v17.0.1` and
+checks the commit, then builds cuVSLAM's Python package against the SDK and
+installs it. The build takes about 15 seconds and fetches its build tools,
+nanobind and scikit-build-core, at pinned versions from your package index.
+`--build` does this where there is a wheel too.
+
+What it downloads is kept in `~/cuvslam` (`--prefix` names another directory,
+outside this checkout): the wheel, or the SDK with cuVSLAM's `LICENSE` file
+and the clone. It matches the CUDA version of the installed CuPy (`--cuda 12`
+or `--cuda 13` overrides that).
 
 cuVSLAM is not part of Isaac Capture and is not distributed with it. It is
 licensed under the
