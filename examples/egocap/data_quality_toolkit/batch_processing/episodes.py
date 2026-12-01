@@ -1,0 +1,234 @@
+# SPDX-FileCopyrightText: 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""Find the episodes under a path, once, before any process runs.
+
+A scan walks a tree, registers each directory that holds a supported episode layout and does not descend into
+it, so an episode's own chunk directories are never visited. It reads only names, sizes and small metadata
+files; it never decodes video and never writes. The result is a frozen, sorted list.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+#: Directory names that are never episodes and never searched: a take still being written, recorder bookkeeping.
+_SKIPPED_SUFFIXES = (".pending",)
+_SKIPPED_NAMES = (".recording",)
+#: Attribute the recorder stamps on every episode it writes; used only to spot two paths claiming one identity.
+IDENTITY_ATTR = "recording_episode_id"
+
+
+@dataclass(frozen=True)
+class Episode:
+    """One discovered episode: a stable id, where it is and a cheap fingerprint of its source files."""
+
+    episode_id: str
+    path: Path
+    revision: str
+
+    def to_json(self) -> dict[str, str]:
+        """The record stored in a run manifest."""
+        return {"episode_id": self.episode_id, "path": str(self.path), "revision": self.revision}
+
+
+@dataclass
+class ScanResult:
+    """Everything a scan found, including what it could not read, so an incomplete scan is never silent."""
+
+    episodes: list[Episode] = field(default_factory=list)
+    folders_visited: int = 0
+    unreadable: list[dict[str, str]] = field(default_factory=list)
+    duplicates: list[dict[str, str]] = field(default_factory=list)
+    conflicts: list[dict[str, Any]] = field(default_factory=list)
+
+    @property
+    def complete(self) -> bool:
+        """Whether every part of the requested tree was readable."""
+        return not self.unreadable
+
+
+def _zarr_metadata(path: Path) -> dict[str, Any] | None:
+    """The group metadata of a Zarr directory (either on-disk generation), or None if it is not a group."""
+    for name in ("zarr.json", ".zgroup"):
+        marker = path / name
+        if marker.is_file():
+            try:
+                data = json.loads(marker.read_text())
+            except (OSError, ValueError):
+                return None
+            return data if isinstance(data, dict) else None
+    return None
+
+
+def is_episode(path: Path) -> bool:
+    """Whether path is an episode: a Zarr group with at least one source group that stores capture times."""
+    if _zarr_metadata(path) is None:
+        return False
+    try:
+        children = [c for c in path.iterdir() if c.is_dir()]
+    except OSError:
+        return False
+    # A source group is recognised by the capture-time array every recorded stream carries.
+    return any((child / "capture_time").is_dir() for child in children)
+
+
+def _identity(path: Path) -> str | None:
+    """The recorder's own identity stamp of an episode, when it has one."""
+    meta = _zarr_metadata(path) or {}
+    attributes = meta.get("attributes") or {}
+    value = attributes.get(IDENTITY_ATTR)
+    return value if isinstance(value, str) else None
+
+
+def source_revision(path: Path) -> str:
+    """A fingerprint of an episode's source files: names, sizes and modification times, two levels deep.
+
+    Chunk files are not listed, so this is cheap on a large recording. It changes when a file is added, removed
+    or rewritten at the episode or source level, which is what a stale cached result has to notice.
+    """
+    digest = hashlib.sha256()
+    directories = [path, *(c for c in sorted(path.iterdir()) if c.is_dir())]
+    for directory in directories:
+        for entry in sorted(directory.iterdir(), key=lambda e: e.name):
+            if entry.is_file():
+                stat = entry.stat()
+                relative = entry.relative_to(path).as_posix()
+                digest.update(f"{relative}\0{stat.st_size}\0{stat.st_mtime_ns}\n".encode())
+    return digest.hexdigest()[:16]
+
+
+def _episode_id(root: Path, path: Path) -> str:
+    """A readable id: the path below the scan root, or the directory name when the root is the episode."""
+    relative = path.relative_to(root).as_posix() if path != root else path.name
+    return relative or path.name
+
+
+def safe_name(episode_id: str) -> str:
+    """The id as one directory name, made unique by a hash of the original so two ids never collide."""
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", episode_id).strip("._") or "episode"
+    return f"{cleaned[:60]}-{hashlib.sha256(episode_id.encode()).hexdigest()[:8]}"
+
+
+def scan(
+    source: Path,
+    work_dir: Path | None = None,
+    on_progress: Callable[[int, int], None] | None = None,
+) -> ScanResult:
+    """Discover the episodes at source: a directory tree, a single episode, or a collection manifest.
+
+    work_dir is skipped wherever it appears so a run never ingests its own output. on_progress is called
+    with (folders_visited, episodes_found) as the scan advances.
+    """
+    result = ScanResult()
+    seen: dict[Path, str] = {}  # resolved path -> id already registered, for duplicate references
+    skip = work_dir.resolve() if work_dir is not None else None
+
+    def register(root: Path, path: Path, episode_id: str | None = None) -> None:
+        """Add one episode, once per real path, and note a second path that claims an identity already seen."""
+        real = path.resolve()
+        if real in seen:
+            result.duplicates.append({"path": str(path), "same_as": seen[real]})
+            return
+        try:
+            episode = Episode(episode_id or _episode_id(root, path), path, source_revision(path))
+        except OSError as exc:
+            result.unreadable.append({"path": str(path), "reason": str(exc)})
+            return
+        seen[real] = episode.episode_id
+        result.episodes.append(episode)
+        if on_progress is not None:
+            on_progress(result.folders_visited, len(result.episodes))
+
+    if source.is_file():
+        _scan_manifest(source, result, register)
+    elif source.is_dir():
+        _walk(source, source, skip, result, register, on_progress)
+    else:
+        result.unreadable.append({"path": str(source), "reason": "path does not exist"})
+    result.episodes.sort(key=lambda e: e.episode_id)
+    _flag_conflicts(result)
+    return result
+
+
+def _walk(
+    root: Path,
+    directory: Path,
+    skip: Path | None,
+    result: ScanResult,
+    register: Callable[..., None],
+    on_progress: Callable[[int, int], None] | None,
+) -> None:
+    """Visit directory: register it if it is an episode, otherwise descend into its subdirectories."""
+    if skip is not None and directory.resolve() == skip:
+        return
+    result.folders_visited += 1
+    if on_progress is not None:
+        on_progress(result.folders_visited, len(result.episodes))
+    if is_episode(directory):
+        # An episode owns its subdirectories; descending would visit every chunk directory.
+        register(root, directory)
+        return
+    try:
+        children = sorted(c for c in directory.iterdir() if c.is_dir())
+    except OSError as exc:
+        # An unreadable folder is recorded, and the scan carries on with its siblings.
+        result.unreadable.append({"path": str(directory), "reason": str(exc)})
+        return
+    for child in children:
+        if child.name in _SKIPPED_NAMES or child.name.endswith(_SKIPPED_SUFFIXES):
+            continue
+        _walk(root, child, skip, result, register, on_progress)
+
+
+def _scan_manifest(manifest: Path, result: ScanResult, register: Callable[..., None]) -> None:
+    """Register the explicit roots listed by a collection manifest, validating each one.
+
+    The manifest is a JSON list (or an object with an episodes list) of paths or of objects with a source
+    path and an optional id.
+    """
+    try:
+        data = json.loads(manifest.read_text())
+    except (OSError, ValueError) as exc:
+        result.unreadable.append({"path": str(manifest), "reason": f"collection manifest unreadable: {exc}"})
+        return
+    entries = data.get("episodes") if isinstance(data, dict) else data
+    if not isinstance(entries, list):
+        result.unreadable.append({"path": str(manifest), "reason": "collection manifest has no episode list"})
+        return
+    for entry in entries:
+        raw = entry.get("source") if isinstance(entry, dict) else entry
+        episode_id = entry.get("id") if isinstance(entry, dict) else None
+        if not isinstance(raw, str):
+            result.unreadable.append({"path": str(manifest), "reason": f"entry without a source path: {entry!r}"})
+            continue
+        path = Path(raw)
+        result.folders_visited += 1
+        if not is_episode(path):
+            result.unreadable.append({"path": raw, "reason": "not a supported episode layout"})
+            continue
+        register(path.parent, path, episode_id if isinstance(episode_id, str) else None)
+
+
+def _flag_conflicts(result: ScanResult) -> None:
+    """Flag recorder identities claimed by more than one episode path; both stay in the list."""
+    by_identity: dict[str, list[str]] = {}
+    for episode in result.episodes:
+        identity = _identity(episode.path)
+        if identity is not None:
+            by_identity.setdefault(identity, []).append(episode.episode_id)
+    result.conflicts = [
+        {"identity": identity, "episodes": ids} for identity, ids in sorted(by_identity.items()) if len(ids) > 1
+    ]
+    # Episode ids must also be unique among themselves, whatever the recorder stamped.
+    counts: dict[str, int] = {}
+    for episode in result.episodes:
+        counts[episode.episode_id] = counts.get(episode.episode_id, 0) + 1
+    result.conflicts += [{"episode_id": i, "count": n} for i, n in sorted(counts.items()) if n > 1]
