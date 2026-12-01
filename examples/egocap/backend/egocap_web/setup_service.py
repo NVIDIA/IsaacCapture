@@ -62,6 +62,9 @@ _STALE_SECONDS = 10.0
 #: Why a take is held while no current result exists: before the first one, just after the station in use
 #: changed, or while an evaluation is stuck.
 CHECKS_PENDING = "the station checks are being evaluated"
+#: What follows a warning in the Devices step: the finding is named, and it does not stop a take from starting.
+#: Say it of recording: said of takes, "not held" reads as "not kept".
+NOT_BLOCKED = "recording is not blocked"
 
 
 def capture_facts(
@@ -373,5 +376,5 @@ class SetupService:
             return _step("devices", "Devices", ATTENTION, failure)
         warning = first_warning(items)
         if warning is not None:
-            return _step("devices", "Devices", DONE, f"{warning}; takes are not held")
+            return _step("devices", "Devices", DONE, f"{warning}; {NOT_BLOCKED}")
         return _step("devices", "Devices", DONE, "all checks pass")

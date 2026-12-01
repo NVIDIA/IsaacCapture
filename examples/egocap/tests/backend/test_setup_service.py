@@ -193,7 +193,7 @@ async def test_missing_calibration_is_advisory_unless_the_deployment_requires_it
     assert setup.block_reason() is None
     status = _status(setup)
     assert status["blocked_reason"] is None
-    assert _steps(setup)["devices"] == ("done", f"{missing}; takes are not held")
+    assert _steps(setup)["devices"] == ("done", f"{missing}; recording is not blocked")
     calibration = next(item for item in status["checks"] if item["id"] == "calibration")
     assert (calibration["label"], calibration["status"]) == ("Camera calibration", "warn")
     assert calibration["detail"] == "missing: " + ", ".join(CALIBRATION)
@@ -307,7 +307,7 @@ async def test_a_device_that_is_not_connected_does_not_hold_a_take(tmp_path):
     )
     await setup.refresh()
     assert setup.block_reason() is None
-    assert _steps(setup)["devices"] == ("done", "Glove: degraded; takes are not held")
+    assert _steps(setup)["devices"] == ("done", "Glove: degraded; recording is not blocked")
 
 
 async def test_a_device_the_station_requires_holds_a_take_until_it_connects_and_says_why(tmp_path):
@@ -344,7 +344,7 @@ async def test_a_device_the_station_requires_holds_a_take_until_it_connects_and_
     await stations.update(stations.registry.selected_id, {"required_devices": []})
     await setup.refresh()
     assert setup.block_reason() is None
-    assert _steps(setup)["devices"] == ("done", "Headset: disconnected; takes are not held")
+    assert _steps(setup)["devices"] == ("done", "Headset: disconnected; recording is not blocked")
 
 
 async def test_a_required_device_that_still_delivers_with_a_problem_does_not_hold_the_station(tmp_path):
@@ -359,7 +359,7 @@ async def test_a_required_device_that_still_delivers_with_a_problem_does_not_hol
     world.facts = _healthy(devices=(headset, glove("glove calibration failed", "CALIBRATION_FAILED")))
     await setup.refresh()
     assert setup.block_reason() is None
-    assert _steps(setup)["devices"] == ("done", "Left glove: glove calibration failed; takes are not held")
+    assert _steps(setup)["devices"] == ("done", "Left glove: glove calibration failed; recording is not blocked")
     # Degraded with nothing to send, it holds: Record would save a take without the glove's data.
     silent = "glove present but has no current usable skeleton data"
     world.facts = _healthy(devices=(headset, glove(silent, "NO_CURRENT_DATA")))

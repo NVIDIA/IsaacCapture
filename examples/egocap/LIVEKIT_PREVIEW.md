@@ -125,7 +125,7 @@ view therefore tells the backend, every two seconds, what its preview receives o
 
 A stream that cannot be recorded at all still fails, as before. A report never fails the item and never holds a
 take, and the page says so: a warning is listed as "Advisory: does not hold recording.", the Devices step reads
-"takes are not held", and each sentence above names the recorder as what checks next. A report is one browser's
+"recording is not blocked", and each sentence above names the recorder as what checks next. A report is one browser's
 observation, and a browser can fail to receive video the recorder would receive (another network path, a codec
 the browser lacks). What refuses a take is the recorder itself, which joins the room when the take starts and
 gives up, with its reason, when a stream sends no frame within ten seconds.
