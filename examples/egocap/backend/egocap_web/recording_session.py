@@ -234,6 +234,8 @@ class CoordinatorSnapshot:
 #: keeping -- callers (including tests) must supply a real decision.
 ReadinessCheck = Callable[[], tuple[bool, str | None]]
 
+_logger = logging.getLogger(__name__)
+
 
 class RecordingSessionCoordinator:
     """Owns one ``RecordingService`` instance for this backend process's
@@ -256,9 +258,13 @@ class RecordingSessionCoordinator:
         scan_config_factory: Callable[[], ServiceConfig] | None = None,
         station_names: Callable[[], Collection[str]] | None = None,
         watch_seconds: float | None = None,
+        capture_facts: Callable[[], dict[str, Any] | None] | None = None,
         capture_is_synthetic: Callable[[], bool | None] | None = None,
     ) -> None:
         self._config_factory = config_factory
+        # Reads the capture session's own facts when a take stops; injected because this coordinator must not
+        # import the capture client.
+        self._capture_facts = capture_facts
         # Whether what the capture side serves now is synthetic (a mock, a replay), by its own report; None
         # while that is not known. Injected like the readiness check and for the same reason. It is asked when
         # a take starts and written into that take's record: no command carries it, so the page can neither
@@ -294,6 +300,8 @@ class RecordingSessionCoordinator:
         self._tracking_latency = dict(tracking_latency or {})
         #: The clock-mapping evidence of the take in progress, gathered when its video source stops.
         self._timing_evidence: dict[str, Any] | None = None
+        #: Per-stage counters of the take in progress (receiver loss, ingress queue), gathered when it stops.
+        self._pipeline_evidence: dict[str, Any] | None = None
         self._queue_capacity = queue_capacity
         self._queue_bytes = queue_bytes
         self._readiness_check = readiness_check
@@ -600,6 +608,7 @@ class RecordingSessionCoordinator:
         # Operations run one at a time and an unsettled take's ingress is still current (refused above), so no
         # pending stop can still need the evidence cleared here.
         self._timing_evidence = None
+        self._pipeline_evidence = None
         if self._livekit_source is None:
             return await self._start_episode_with_storage(frozen_context)
         # LiveKit video must be flowing before any storage is opened, so a missing camera fails the start itself.
@@ -794,6 +803,10 @@ class RecordingSessionCoordinator:
         if self._timing_evidence is not None:
             service.set_episode_timing(episode_id, self._timing_evidence)
             self._timing_evidence = None
+        # A provider that fails or has nothing to report must never stop the take from being saved.
+        facts = self._read_capture_facts()
+        pipeline, self._pipeline_evidence = self._pipeline_evidence, None
+        self._attach_capture_session(service, episode_id, facts, pipeline)
         result = await service.stop_episode(episode_id)
         self._emit_result(result)
         return result
@@ -818,6 +831,34 @@ class RecordingSessionCoordinator:
         result = await service.discard_episode(episode_id)
         self._emit_result(result)
         return result
+
+    @staticmethod
+    def _attach_capture_session(
+        service: _RecordingService, episode_id: str, facts: dict[str, Any] | None, pipeline: dict[str, Any] | None
+    ) -> None:
+        """Attach the capture facts and pipeline counters to the take; metadata never stops it being saved.
+
+        A facts value that cannot be written falls back to the pipeline block alone.
+        """
+        merged = {**(facts or {}), **({"pipeline": pipeline} if pipeline is not None else {})}
+        for candidate in (merged, {"pipeline": pipeline} if pipeline is not None else {}):
+            if not candidate:
+                return
+            try:
+                service.set_episode_capture_session(episode_id, candidate)
+                return
+            except (TypeError, ValueError):
+                _logger.exception("the capture session facts could not be recorded")
+
+    def _read_capture_facts(self) -> dict[str, Any] | None:
+        """The capture session's facts for the take being stopped, or None when unavailable."""
+        if self._capture_facts is None:
+            return None
+        try:
+            return self._capture_facts()
+        except Exception:  # noqa: BLE001 -- metadata is best effort; the recording itself is what matters
+            _logger.exception("reading the capture session facts failed")
+            return None
 
     async def _retire_current_ingress(self) -> _IngressRetirement:
         """The ONE place a take's ingress is ever retired: ``ingress.stop()``
@@ -845,6 +886,7 @@ class RecordingSessionCoordinator:
             if media is not None:
                 evidence = {**media, "event_time": {**media.get("event_time", {}), **evidence["event_time"]}}
         self._timing_evidence = evidence
+        receiver_loss = None if self._livekit_source is None else self._livekit_source.loss()
         if self._livekit_source is not None:
             # The producer stops first, so nothing is offered to an ingress that is draining.
             await self._livekit_source.stop()
@@ -854,9 +896,24 @@ class RecordingSessionCoordinator:
                 settled=False,
                 failure=ingress.failure or "ingress did not settle (conversion work still unresolved)",
             )
+        # Counters are read once the ingress has drained, so every offered item is accounted for.
+        self._pipeline_evidence = self._pipeline_counters(ingress, receiver_loss)
         if self._current_ingress is ingress:
             self._current_ingress = None
         return _IngressRetirement(settled=True, failure=ingress.failure)
+
+    @staticmethod
+    def _pipeline_counters(ingress: RecordingIngress, receiver_loss: dict[str, Any] | None) -> dict[str, Any]:
+        """What each stage between the camera and the store counted for this take.
+
+        Receiver loss is counted since the take began; ``offered`` counts raw items (a tracking frame yields
+        0-2 rows). Rows the service accepted and wrote are in the episode's sealed counts. Stages outside this
+        process (the camera sender and sensor) are visible only through the per-row source sequence.
+        """
+        stages: dict[str, Any] = {"ingress": {"offered": ingress.offered}}
+        if receiver_loss is not None:
+            stages["livekit_receiver"] = receiver_loss
+        return stages
 
     def _require_matching_active_episode(self, service: _RecordingService, episode_id: str) -> None:
         """Validates the EXACT active episode identity BEFORE any

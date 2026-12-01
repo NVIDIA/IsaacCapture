@@ -181,6 +181,32 @@ def _capture_stopped_to_json(stopped: CaptureStopped) -> dict:
     }
 
 
+#: Facts the capture protocol does not carry, so a reader never mistakes their absence for a clean value.
+CAPTURE_FACTS_UNAVAILABLE = ("per_stream_counters_at_episode_boundaries", "sync_lock_telemetry", "exposure_gain")
+
+
+def capture_session_facts(native: NativeFacts) -> dict | None:
+    """The capture session behind a take: effective configuration, clock, streams and the latest device status.
+
+    None before any capture session has started. Stream counters are included only once the session has
+    ended; the protocol reports no counters at episode boundaries.
+    """
+    if native.started is None:
+        return None
+    facts = _capture_started_to_json(native.started)
+    # A take's own record states the configuration as CaptureServer does, the glove calibration files by name:
+    # the form above is the viewers', who read without the control token and are told only that a file is
+    # loaded. The take names its operator already, and a reader of it must find the same members with the
+    # same kinds of value whichever station recorded it.
+    facts["effective_config"] = native.started.effective_config.to_json()
+    if native.latest_status is not None:
+        facts["latest_status"] = _status_snapshot_to_json(native.latest_status)
+    if native.stopped is not None:
+        facts["stopped"] = _capture_stopped_to_json(native.stopped)
+    facts["unavailable"] = list(CAPTURE_FACTS_UNAVAILABLE)
+    return facts
+
+
 def _status_snapshot_to_json(status: p.StatusSnapshot) -> dict:
     """Boundary adapter for one native StatusSnapshot (providers/devices)."""
     # Same nanosecond-timestamp-as-decimal-string boundary rule as the
