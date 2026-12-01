@@ -77,7 +77,7 @@ option(BUILD_EXAMPLES "Build examples" ON)
 option(BUILD_EXAMPLE_TELEOP_ROS2 "Build only the teleop_ros2 ROS 2 reference integration (e.g. for Docker)" OFF)
 option(BUILD_TESTING "Build unit tests" ON)
 option(BUILD_OVXR_CAMERA_QUADS "Build optional application-owned OVXR camera quad support" OFF)
-# Televiz (src/viz) needs Vulkan, the CUDA Toolkit, and glslangValidator.
+# The viz module (src/viz) needs Vulkan, the CUDA Toolkit, and glslangValidator.
 # Only Vulkan and CUDA gate the default -- without them the machine cannot build
 # viz at all, so a core-only source build still configures. glslangValidator is
 # an apt package, not a GPU stack, so CheckBuildDeps fails on a missing one
@@ -89,7 +89,7 @@ if(Vulkan_FOUND AND CUDAToolkit_FOUND)
 else()
     set(_viz_default OFF)
 endif()
-option(BUILD_VIZ "Build Televiz visualization module (auto-ON when Vulkan + CUDA are found)" ${_viz_default})
+option(BUILD_VIZ "Build the visualization module (auto-ON when Vulkan + CUDA are found)" ${_viz_default})
 if(BUILD_VIZ AND NOT (Vulkan_FOUND AND CUDAToolkit_FOUND))
     message(WARNING "BUILD_VIZ=ON but Vulkan / the CUDA Toolkit were not detected; the viz build "
                     "may fail. Install the deps or pass -DBUILD_VIZ=OFF.")
@@ -165,7 +165,7 @@ endif()
 # Build interfaces (headers)
 add_subdirectory(deps/cloudxr/openxr_extensions)
 
-# Build the first-party tree: core modules, the Python package, Televiz, plugins.
+# Build the first-party tree: core modules, the Python package, the viz module, plugins.
 add_subdirectory(src)
 
 # Build examples if requested (examples/CMakeLists.txt honours both options).

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Video-file replay — plays a recording through the same source →
-# QuadLayer → Televiz path as a live camera. Preview / Televiz testing
+# QuadLayer → compositor path as a live camera. Preview / compositor testing
 # when no camera is attached; also works as camera_streamer's capture
 # side (mono only) to exercise the full RTP path camera-free.
 #

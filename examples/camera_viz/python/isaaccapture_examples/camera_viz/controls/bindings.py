@@ -22,7 +22,7 @@ Left hand -- what surface it is mapped onto:
                      equirect  X = h-span, Y = v-span
 
 Input arrives through a ``ControllerTracker`` on a ``DeviceIOSession`` that
-shares the OpenXR session Televiz owns, so there is one CloudXR connection
+shares the OpenXR session the VizSession owns, so there is one CloudXR connection
 for rendering and input both. XR only -- window mode has no controllers.
 
 Every limit below sits strictly inside what the layers validate, because
@@ -241,7 +241,7 @@ class ControllerControls:
     @staticmethod
     def required_extensions() -> List[str]:
         """OpenXR extensions to declare on ``VizSessionConfig`` *before*
-        creating the session -- Televiz owns the XrInstance."""
+        creating the session -- the VizSession owns the XrInstance."""
         import isaaccapture.deviceio as deviceio
 
         return list(

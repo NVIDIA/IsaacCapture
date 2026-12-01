@@ -450,7 +450,7 @@ That is a full C++ / CUDA / Vulkan build and takes a while. First install
 the source-build prerequisites from the Prerequisites and One time setup
 sections of:
   $REPO_ROOT/docs/source/development/build_from_source/index.rst
-camera_viz needs Televiz (isaaccapture.viz), which is built only when the
+camera_viz needs the visualization module (isaaccapture.viz), which is built only when the
 Vulkan headers (libvulkan-dev) and the CUDA toolkit are found.
 EOF
 

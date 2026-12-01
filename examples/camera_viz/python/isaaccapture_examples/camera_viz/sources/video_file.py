@@ -3,7 +3,7 @@
 """Video-file replay source for camera_viz.
 
 Plays a recording through the same FrameSource contract as a live
-camera — preview / Televiz testing when no hardware is attached, and a
+camera — preview / compositor testing when no hardware is attached, and a
 deterministic stand-in for a camera on the RTP sender side.
 
 Decode is OpenCV's FFmpeg backend (any container / codec it reads),

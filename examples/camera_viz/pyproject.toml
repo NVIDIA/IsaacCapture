@@ -3,7 +3,7 @@
 #
 # Standalone pyproject for camera_viz so `uv run` resolves the example's
 # deps without polluting the IsaacTeleop wheel's runtime requirements.
-# isaaccapture (which bundles Televiz) is installed from PyPI by default by
+# isaaccapture (which bundles the viz module) is installed from PyPI by default by
 # ``camera_viz.sh setup``; pass ``setup --wheel <path>`` to use a locally
 # built wheel instead.
 
@@ -16,7 +16,7 @@ build-backend = "hatchling.build"
 # top-level name in site-packages.
 name = "isaaccapture-examples-camera-viz"
 version = "0.0.0"
-description = "Televiz camera-feed visualizer"
+description = "Camera-feed visualizer on isaaccapture.viz"
 requires-python = ">=3.11,<3.14"
 dependencies = [
     "pyyaml>=6.0",
