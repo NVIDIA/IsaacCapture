@@ -279,6 +279,11 @@ TEST_CASE("parse_camera_source reads a group, its two streams or their defaults,
         INFO(text);
         CHECK_THROWS_AS(parse_camera_source(text), std::invalid_argument);
     }
+    CHECK_THROWS_WITH(parse_camera_source("head:left=head/right"),
+                      "camera source 'head:left=head/right' gives the same stream 'head/right' as left and right (right "
+                      "by default)");
+    CHECK_THROWS_WITH(parse_camera_source("head:left=a,right=a"),
+                      "camera source 'head:left=a,right=a' gives the same stream 'a' as left and right");
 }
 
 TEST_CASE("The input keeps trying until its camera plugin is there, then describes the configured pair first",

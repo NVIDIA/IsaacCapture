@@ -692,17 +692,20 @@ CameraSource parse_camera_source(std::string_view text)
             options = options.substr(comma + 1);
         }
     }
+    const char* defaulted = "";
     if (source.left_stream.empty())
     {
         source.left_stream = source.group + "/left";
+        defaulted = " (left by default)";
     }
     if (source.right_stream.empty())
     {
         source.right_stream = source.group + "/right";
+        defaulted = " (right by default)";
     }
     if (source.left_stream == source.right_stream)
     {
-        throw reject("gives the same stream as left and right");
+        throw reject("gives the same stream '" + source.left_stream + "' as left and right" + defaulted);
     }
     if (!source.instance.empty() && !source.endpoint.empty())
     {
