@@ -17,10 +17,11 @@
 # Legacy: under python/. Drop the legacy branch once every example has moved.
 #
 # Usage:
-#   install_python_example(DESTINATION examples/<name>)          # converted
-#   install_python_example(DESTINATION examples/<name>/python)   # legacy
-#   install_python_example(DESTINATION examples/teleop_ros2/python
+#   install_python_example(DESTINATION examples/<path>)          # converted
+#   install_python_example(DESTINATION examples/<path>/python)   # legacy
+#   install_python_example(DESTINATION examples/<path>
 #       EXTRA_UV_EXTRA_BUILD_DEPS "nlopt = [\"numpy\"]")
+# <path> is the example's path under examples/, as in examples/README.md.
 # ==============================================================================
 
 macro(install_python_example)
