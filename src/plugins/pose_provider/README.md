@@ -114,8 +114,8 @@ contains `,`, and the group contains no `:`.
   camera plugin's README.
 - **Not supported:** formats other than `GRAY8` and `RGBA8`, more than one camera, and IMU
   input; streams in GPU memory are not supported yet. The camera interface does not carry a
-  stream's shutter, timed event, lens or pose in the rig. Setup needs the lens and pose, so
-  a run on any camera plugin fails with `Setup` until the camera interface carries them.
+  stream's shutter, timed event, lens or pose in the rig. Setup needs all four, so a run on
+  any camera plugin fails with `Setup` until the camera interface carries them.
 
 The built-in camera profile takes `Gray8` global-shutter stereo. A stream that states a
 rolling shutter, or states no shutter or no timed event, fails the run with `Setup`; a
