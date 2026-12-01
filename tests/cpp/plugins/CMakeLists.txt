@@ -11,6 +11,7 @@ endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_subdirectory(spacemouse)
     add_subdirectory(gamepad)
+    add_subdirectory(camera_synthetic)
 endif()
 
 if(BUILD_PLUGIN_OGLO)
@@ -20,6 +21,10 @@ endif()
 # Defined on Linux whether or not the Manus SDK is present (see src/plugins/manus_calibration/CMakeLists.txt).
 if(TARGET manus_calibration_core)
     add_subdirectory(manus_calibration)
+endif()
+
+if(BUILD_PLUGIN_OMNIGLOVE)
+    add_subdirectory(omniglove)
 endif()
 
 if(TARGET jmex_plugin_core)
