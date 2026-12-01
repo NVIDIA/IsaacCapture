@@ -12,8 +12,8 @@ Build the image from the repository root:
 
 .. code-block:: bash
 
-   docker build -f examples/teleop_ros2/Dockerfile -t teleop_ros2_ref .
+   docker build -f examples/integrations/teleop_ros2/Dockerfile -t teleop_ros2_ref .
 
-:code-file:`examples/teleop_ros2/README.md` covers running the container (including the
+:code-file:`examples/integrations/teleop_ros2/README.md` covers running the container (including the
 Jetson ``docker run`` flag), hand-tracking providers and retargeters, parameters, published
 topics, and MCAP replay.

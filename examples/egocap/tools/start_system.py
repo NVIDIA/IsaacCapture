@@ -589,7 +589,7 @@ def control_token(log: Path) -> str | None:
 
 def ensure_receiver_environment() -> None:
     """Run the receiver's own ``setup.sh`` when its venv or its native decoder is missing; it is idempotent."""
-    receiver_dir = REPO_ROOT / "examples/camera_streamer/camera_receiver"
+    receiver_dir = REPO_ROOT / "examples/integrations/camera_streamer/camera_receiver"
     has_venv = receiver_venv_python(receiver_dir).is_file()
     has_codec = any((receiver_dir / "codec").glob("_camera_receiver_codec*.so"))
     if has_venv and has_codec:
@@ -612,7 +612,7 @@ def receiver_venv_python(receiver_dir: Path) -> Path:
 
 def default_receiver_command() -> str:
     """Run the receiver with the Python from its own ``setup.sh`` environment, which has CuPy, when it exists."""
-    receiver_dir = REPO_ROOT / "examples/camera_streamer/camera_receiver"
+    receiver_dir = REPO_ROOT / "examples/integrations/camera_streamer/camera_receiver"
     venv_python = receiver_venv_python(receiver_dir)
     python = str(venv_python) if venv_python.is_file() else "python3"
     return shlex.join([python, str(receiver_dir / "camera_receiver.py")])

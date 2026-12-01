@@ -68,6 +68,6 @@ jobs:
       with:
         python-version: "3.12"
     - name: Install example package
-      run: python -m pip install './examples/synthetic_xr[franka]'
+      run: python -m pip install './examples/integrations/synthetic_xr[franka]'
     - name: Test task contracts without a GPU
-      run: python -m unittest discover -s examples/synthetic_xr/tests -v
+      run: python -m unittest discover -s examples/integrations/synthetic_xr/tests -v

@@ -731,7 +731,7 @@ def test_a_remote_stop_that_times_out_on_exit_does_not_raise(recorded_main, monk
     assert "could not confirm that the Orin sender stopped" in capsys.readouterr().err
 
 
-DEPLOY_TOOL = ss.REPO_ROOT / "examples/camera_streamer/argus_sender/deploy/deploy_sender.py"
+DEPLOY_TOOL = ss.REPO_ROOT / "examples/integrations/camera_streamer/argus_sender/deploy/deploy_sender.py"
 
 
 @pytest.mark.skipif(
@@ -919,7 +919,7 @@ def test_load_timesync_tool_missing_file_raises(tmp_path: Path):
 
 
 def test_default_receiver_uses_its_venv_python_when_present(monkeypatch, tmp_path: Path):
-    receiver_dir = tmp_path / "examples/camera_streamer/camera_receiver"
+    receiver_dir = tmp_path / "examples/integrations/camera_streamer/camera_receiver"
     (receiver_dir / ".venv/bin").mkdir(parents=True)
     (receiver_dir / ".venv/bin/python").write_text("")
     monkeypatch.setattr(ss, "REPO_ROOT", tmp_path)
@@ -929,7 +929,7 @@ def test_default_receiver_uses_its_venv_python_when_present(monkeypatch, tmp_pat
 
 
 def test_ensure_receiver_environment_runs_setup_only_when_something_is_missing(monkeypatch, tmp_path: Path):
-    receiver_dir = tmp_path / "examples/camera_streamer/camera_receiver"
+    receiver_dir = tmp_path / "examples/integrations/camera_streamer/camera_receiver"
     (receiver_dir / ".venv/bin").mkdir(parents=True)
     (receiver_dir / "codec").mkdir()
     monkeypatch.setattr(ss, "REPO_ROOT", tmp_path)
@@ -970,7 +970,7 @@ def _run_main_with_stub_children(monkeypatch, tmp_path: Path, extra_argv: list[s
     index.write_text("")
     timesync = tmp_path / "timesync_tool.py"
     timesync.write_text(TIMESYNC_STUB, encoding="utf-8")
-    receiver_dir = tmp_path / "repo/examples/camera_streamer/camera_receiver"
+    receiver_dir = tmp_path / "repo/examples/integrations/camera_streamer/camera_receiver"
     receiver_dir.mkdir(parents=True)
 
     def fake_start(self, name, command, *_, **__):
@@ -1000,7 +1000,7 @@ def _run_main_with_stub_children(monkeypatch, tmp_path: Path, extra_argv: list[s
 
 
 def test_first_run_starts_the_receiver_with_the_venv_python_that_setup_created(monkeypatch, tmp_path: Path):
-    venv_python = tmp_path / "repo/examples/camera_streamer/camera_receiver/.venv/bin/python"
+    venv_python = tmp_path / "repo/examples/integrations/camera_streamer/camera_receiver/.venv/bin/python"
     setups = []
 
     def fake_setup():

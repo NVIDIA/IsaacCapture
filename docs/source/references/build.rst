@@ -49,7 +49,8 @@ The layout below reflects the actual ``CMakeLists.txt`` hierarchy (root ``CMakeL
        ├── oxr/                    # OpenXR examples (C++ and Python)
        ├── retargeting/
        ├── teleop_session_manager/
-       ├── teleop_ros2/
+       ├── integrations/
+       │   └── teleop_ros2/
        ├── schemaio/
        └── native_openxr/
 
