@@ -17,3 +17,5 @@ if(BUILD_PYTHON_BINDINGS)
         add_subdirectory(camera)
     endif()
 endif()
+
+add_subdirectory(media_transport)
