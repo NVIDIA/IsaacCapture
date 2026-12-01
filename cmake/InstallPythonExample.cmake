@@ -38,16 +38,16 @@ macro(install_python_example)
     endif()
 
     # Read the bare pyproject.toml and append uv configuration for the
-    # installed environment. `find-links` is relative to the installed
-    # pyproject, so its depth follows the layout: <prefix>/examples/<name>/ for
-    # a converted example, one level deeper for a legacy one.
+    # installed environment.
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/pyproject.toml")
         set(_IPE_PYPROJECT "${CMAKE_CURRENT_SOURCE_DIR}/pyproject.toml")
-        set(_IPE_FIND_LINKS "../../wheels")
     else()
         set(_IPE_PYPROJECT "${CMAKE_CURRENT_SOURCE_DIR}/python/pyproject.toml")
-        set(_IPE_FIND_LINKS "../../../wheels")
     endif()
+    # `find-links` is relative to the installed pyproject: one `..` per
+    # component of DESTINATION leads back to the install prefix.
+    string(REGEX REPLACE "[^/]+" ".." _IPE_FIND_LINKS "${_IPE_DESTINATION}")
+    string(APPEND _IPE_FIND_LINKS "/wheels")
     file(READ "${_IPE_PYPROJECT}" _PYPROJECT_BASE)
 
     # A source-tree [tool.uv.sources] path is relative to the pyproject, so from
