@@ -49,6 +49,9 @@ def _status(snapshot=None):
     )
 
 
+_EMPTY_PIPELINE = {"ingress": {"offered": 0, "rejected": 0}}
+
+
 def test_no_facts_before_a_capture_session_has_started():
     assert capture_session_facts(NativeFacts()) is None
 
@@ -96,17 +99,20 @@ async def _kept_attrs(tmp_path: Path, capture_facts) -> dict:
 
 async def test_provider_facts_are_written_to_the_kept_episode(tmp_path: Path):
     facts = {"session_id": "s1", "unavailable": ["exposure_gain"]}
-    assert (await _kept_attrs(tmp_path, lambda: facts))["capture_session"] == facts
+    assert (await _kept_attrs(tmp_path, lambda: facts))["capture_session"] == {
+        **facts,
+        "pipeline": _EMPTY_PIPELINE,
+    }
 
 
 async def test_a_raising_provider_does_not_prevent_the_take_being_saved(tmp_path: Path):
     def boom():
         raise RuntimeError("no capture client")
 
-    assert "capture_session" not in await _kept_attrs(tmp_path, boom)
+    assert (await _kept_attrs(tmp_path, boom))["capture_session"] == {"pipeline": _EMPTY_PIPELINE}
 
 
-async def test_a_provider_with_nothing_to_report_adds_no_attribute(tmp_path: Path):
-    assert "capture_session" not in await _kept_attrs(tmp_path / "none", lambda: None)
-    assert "capture_session" not in await _kept_attrs(tmp_path / "empty", lambda: {})
-    assert "capture_session" not in await _kept_attrs(tmp_path / "absent", None)
+async def test_a_provider_with_nothing_to_report_still_records_the_pipeline_counters(tmp_path: Path):
+    assert (await _kept_attrs(tmp_path / "none", lambda: None))["capture_session"] == {"pipeline": _EMPTY_PIPELINE}
+    assert (await _kept_attrs(tmp_path / "empty", lambda: {}))["capture_session"] == {"pipeline": _EMPTY_PIPELINE}
+    assert (await _kept_attrs(tmp_path / "absent", None))["capture_session"] == {"pipeline": _EMPTY_PIPELINE}

@@ -206,6 +206,8 @@ class RecordingSessionCoordinator:
         self._tracking_latency = dict(tracking_latency or {})
         #: The clock-mapping evidence of the take in progress, gathered when its video source stops.
         self._timing_evidence: dict[str, Any] | None = None
+        #: Per-stage counters of the take in progress (receiver loss, ingress queue), gathered when it stops.
+        self._pipeline_evidence: dict[str, Any] | None = None
         self._queue_capacity = queue_capacity
         self._queue_bytes = queue_bytes
         self._readiness_check = readiness_check
@@ -435,6 +437,7 @@ class RecordingSessionCoordinator:
         # Operations run one at a time and an unsettled take's ingress is still current (refused above), so no
         # pending stop can still need the evidence cleared here.
         self._timing_evidence = None
+        self._pipeline_evidence = None
         if self._livekit_source is None:
             return await self._start_episode_with_storage(frozen_context)
         # LiveKit video must be flowing before any storage is opened, so a missing camera fails the start itself.
@@ -626,6 +629,9 @@ class RecordingSessionCoordinator:
             self._timing_evidence = None
         # A provider that fails or has nothing to report must never stop the take from being saved.
         facts = self._read_capture_facts()
+        if self._pipeline_evidence is not None:
+            facts = {**(facts or {}), "pipeline": self._pipeline_evidence}
+            self._pipeline_evidence = None
         if facts:
             service.set_episode_capture_session(episode_id, facts)
         result = await service.stop_episode(episode_id)
@@ -689,6 +695,7 @@ class RecordingSessionCoordinator:
             if media is not None:
                 evidence = {**media, "event_time": {**media.get("event_time", {}), **evidence["event_time"]}}
         self._timing_evidence = evidence
+        receiver_loss = None if self._livekit_source is None else self._livekit_source.loss()
         if self._livekit_source is not None:
             # The producer stops first, so nothing is offered to an ingress that is draining.
             await self._livekit_source.stop()
@@ -698,9 +705,24 @@ class RecordingSessionCoordinator:
                 settled=False,
                 failure=ingress.failure or "ingress did not settle (conversion work still unresolved)",
             )
+        # Counters are read once the ingress has drained, so every offered item is accounted for.
+        self._pipeline_evidence = self._pipeline_counters(ingress, receiver_loss)
         if self._current_ingress is ingress:
             self._current_ingress = None
         return _IngressRetirement(settled=True, failure=ingress.failure)
+
+    @staticmethod
+    def _pipeline_counters(ingress: RecordingIngress, receiver_loss: dict[str, Any] | None) -> dict[str, Any]:
+        """What each stage between the camera and the store counted for this take.
+
+        Receiver loss is counted since the take began; the ingress counters cover its own queue. Rows the
+        service accepted and wrote are in the episode's sealed counts. Stages outside this process (the
+        camera sender and sensor) are visible only through the per-row source sequence.
+        """
+        stages: dict[str, Any] = {"ingress": {"offered": ingress.offered, "rejected": ingress.rejected}}
+        if receiver_loss is not None:
+            stages["livekit_receiver"] = receiver_loss
+        return stages
 
     def _require_matching_active_episode(self, service: _RecordingService, episode_id: str) -> None:
         """Validates the EXACT active episode identity BEFORE any

@@ -454,6 +454,9 @@ class RecordingIngress:
         # never block or raise.
         self._on_failure = on_failure
         self._active = True
+        #: Items offered, and items refused because the queue or its byte budget was full.
+        self.offered = 0
+        self.rejected = 0
         self._failure: str | None = None
         self._consumer_task: asyncio.Task[None] | None = None
         self._stopped = False
@@ -482,13 +485,16 @@ class RecordingIngress:
         whether it was actually queued."""
         if not self._active:
             return False
+        self.offered += 1
         size = _raw_item_bytes(raw_item) if self._queue_bytes is not None else 0
         if self._queue_bytes is not None and self._queued_bytes + size > self._queue_bytes:
+            self.rejected += 1
             self._fail("ingress queue overflow (byte budget)")
             return False
         try:
             self._queue.put_nowait((raw_item, size))
         except asyncio.QueueFull:
+            self.rejected += 1
             self._fail("ingress queue overflow")
             return False
         self._queued_bytes += size

@@ -310,6 +310,8 @@ class LiveKitRecordingFeed:
                 receive_time=receive_time,
                 # The mapping that placed this frame, read once here: a later refresh must not relabel it.
                 continuity=("clock_mapping", mapping.epoch),
+                # The publisher's own frame number, so a missing frame shows in the recorded sequence.
+                source_sequence=frame.frame_id,
             )
             if not self._ingress.offer(sample):
                 # The ingress refuses once it has failed or stopped; it reports its own reason.
@@ -494,6 +496,13 @@ class LiveKitRecordingSource:
             max_uncertainty_ns=self._budget_ns,
         )
         self._feed.start()
+
+    def loss(self) -> dict[str, dict[str, int]] | None:
+        """What the receiver lost on the way to the take in progress, or None when no take is feeding.
+
+        Read before ``stop()``, which discards the feed.
+        """
+        return None if self._feed is None else self._feed.loss()
 
     def timing_evidence(self) -> dict[str, Any] | None:
         """The clock mappings this take's video was placed on the PC's clock with, for the take's attributes.
