@@ -248,6 +248,17 @@ CameraCalibration lens(const Intrinsics& intrinsics, const Transform& T_body_cam
                               intrinsics.distortion, intrinsics.coefficients, T_body_camera };
 }
 
+// The source by its backend and device, or by its streams when it names no device.
+std::string source_name(const SourceDescription& source)
+{
+    if (source.device_id.empty())
+    {
+        return "streams '" + source.left.stream_id + "' and '" + source.right.stream_id + "'";
+    }
+    const std::string device = "device '" + source.device_id + "'";
+    return source.backend.empty() ? device : source.backend + " " + device;
+}
+
 // Field of view in degrees across @p size pixels, from pixel edge to pixel edge.
 double field_of_view_deg(double principal_point, double focal_length, uint32_t size)
 {
@@ -1571,10 +1582,7 @@ void PoseProvider::prepare()
     }
     catch (const std::invalid_argument& e)
     {
-        const std::string named = source_->backend.empty() ?
-                                      "streams '" + source_->left.stream_id + "' and '" + source_->right.stream_id + "'" :
-                                      source_->backend + " device '" + source_->device_id + "'";
-        fail(ProviderComponent::Setup, named + ": " + e.what());
+        fail(ProviderComponent::Setup, source_name(*source_) + ": " + e.what());
         return;
     }
 
@@ -1734,11 +1742,11 @@ void PoseProvider::enter(ProviderState state)
         const std::array<double, 2> left_view = field_of_view(left);
         const std::array<double, 2> right_view = field_of_view(right);
         logger->info(
-            "Ready: {} device '{}', session '{}', Body {}; left eye '{}' as stream {}: undistortion factor {:.3f}, "
+            "Ready: {}, session '{}', Body {}; left eye '{}' as stream {}: undistortion factor {:.3f}, "
             "field of view {:.1f} x {:.1f} deg; right eye '{}' as stream {}: undistortion factor {:.3f}, field of "
             "view {:.1f} x {:.1f} deg",
-            source_->backend, source_->device_id, source_->session_id, setup_->body_frame, source_->left.stream_id,
-            left.id.value, undistortion_factor(source_->left, left), left_view[0], left_view[1], source_->right.stream_id,
+            source_name(*source_), source_->session_id, setup_->body_frame, source_->left.stream_id, left.id.value,
+            undistortion_factor(source_->left, left), left_view[0], left_view[1], source_->right.stream_id,
             right.id.value, undistortion_factor(source_->right, right), right_view[0], right_view[1]);
         break;
     }
