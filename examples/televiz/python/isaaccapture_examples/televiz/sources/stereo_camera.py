@@ -39,7 +39,11 @@ from ..pipeline.mailbox import Mailbox
 from ..pipeline.messages import CameraModel, StereoFrame
 from ..pipeline.stage import Stage
 from ._kernels import RGBA_GRAY_KERNEL_SRC, RGBA_RECTIFY_KERNEL_SRC
-from ._rectify import build_rectification, picture_undistortion
+from ._rectify import (
+    build_rectification,
+    check_calibration_file,
+    picture_undistortion,
+)
 
 log = logging.getLogger("isaaccapture.televiz.sources.stereo_camera")
 
@@ -108,7 +112,7 @@ def check_camera(entry, calibration: str = "", rectify_alpha: float = 0.0) -> bo
     calibration is known, its own or the file ``calibration`` names, and
     ``rectify_alpha`` asks for nothing its calibration lacks. Returns
     whether the camera delivers a picture of its own, which is then what is
-    shown. Opens nothing."""
+    shown. Opens no camera."""
     if entry is None:
         raise ConfigError(
             "source.camera is missing: it describes the camera, in the "
@@ -119,11 +123,13 @@ def check_camera(entry, calibration: str = "", rectify_alpha: float = 0.0) -> bo
         traits = camera_viz.describe_stereo_camera(entry)
     except (ValueError, TypeError, KeyError) as exc:
         raise ConfigError(f"source.camera: {exc}") from exc
-    if not traits.calibrated and not calibration:
-        raise ConfigError(
-            "source.camera: this camera stores no calibration: name its stereo "
-            "calibration file in source.calibration"
-        )
+    if not traits.calibrated:
+        if not calibration:
+            raise ConfigError(
+                "source.camera: this camera stores no calibration: name its "
+                "stereo calibration file in source.calibration"
+            )
+        check_calibration_file(calibration, rectify_alpha)
     if traits.calibrated and not traits.rectified and rectify_alpha < 0.0:
         raise ConfigError(
             "source.rectify_alpha must be in [0, 1] for this camera: the "

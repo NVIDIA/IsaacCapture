@@ -144,6 +144,8 @@ def test_a_camera_shown_as_its_one_colour_picture_cannot_be_shown_in_stereo(tmp_
     with pytest.raises(ConfigError, match=r"render\.stereo must be false"):
         AppConfig.load(_write(tmp_path, oakd + "render: {stereo: true}\n"))
     AppConfig.load(_write(tmp_path, oakd + "render: {stereo: false}\n"))
+    # Without a display there is nothing to show in stereo.
+    AppConfig.load(_write(tmp_path, oakd), display_mode="none")
     # The pair alone is shown as a pair.
     pair = oakd.replace("mode: stereo_rgb", "stereo: true")
     AppConfig.load(_write(tmp_path, pair + "render: {stereo: true}\n"))

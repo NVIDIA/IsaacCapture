@@ -371,6 +371,15 @@ def _destroy_session(session, pipeline) -> None:
     session.destroy()
 
 
+def _put_back(restore_terminal) -> None:
+    """Run what puts the terminal back as it was, if anything changed it."""
+    if restore_terminal is not None:
+        try:
+            restore_terminal()
+        except Exception:  # noqa: BLE001 - the terminal is gone
+            pass
+
+
 def _run(config: AppConfig, args, session, window) -> int:
     """Run the pipeline, and destroy the session once no stage can be
     inside it."""
@@ -381,8 +390,15 @@ def _run(config: AppConfig, args, session, window) -> int:
         if config.display.mode != "none":
             restore_terminal = _install_recenter_inputs()
     except BaseException:
-        # No stage has started, so none is inside the session.
-        _destroy_session(session, pipeline)
+        # No stage has started, so none is inside the session. Its destroy
+        # is native code all the same, so it gets a deadline of its own.
+        if session is not None:
+            cleanup = ShutdownWatchdog(SESSION_DESTROY_ALLOWANCE_S)
+            cleanup.arm()
+            try:
+                _destroy_session(session, pipeline)
+            finally:
+                cleanup.cancel()
         raise
 
     # Ctrl-C and SIGTERM both ask the pipeline to stop by setting a flag.
@@ -401,6 +417,13 @@ def _run(config: AppConfig, args, session, window) -> int:
     # If shutdown hangs in native code, the watchdog ends the process with
     # every thread's stack on stderr.
     watchdog = ShutdownWatchdog(pipeline.stop_timeout_s + SESSION_DESTROY_ALLOWANCE_S)
+
+    def begin_shutdown() -> None:
+        # The watchdog ends a shutdown that hangs without running an exit
+        # handler, so the terminal is put back before anything is stopped.
+        watchdog.arm()
+        _put_back(restore_terminal)
+
     try:
         try:
             stopped_clean = pipeline.run_until_interrupt(
@@ -416,7 +439,7 @@ def _run(config: AppConfig, args, session, window) -> int:
                     else args.max_runtime
                 ),
                 stop_event=stop,
-                on_shutdown=watchdog.arm,
+                on_shutdown=begin_shutdown,
                 main_thread_work=window.tick if window is not None else None,
             )
         except Exception as exc:  # noqa: BLE001
@@ -424,6 +447,8 @@ def _run(config: AppConfig, args, session, window) -> int:
                 # With no stage left that could be inside the session, it
                 # is destroyed here: main closes the runtime it lives in.
                 if not any(s.running for s in pipeline.stages):
+                    # A start that failed shut nothing down: begin here.
+                    begin_shutdown()
                     _destroy_session(session, pipeline)
                 raise
             # Raising past a stage that did not stop would end in the
@@ -442,11 +467,7 @@ def _run(config: AppConfig, args, session, window) -> int:
             # Stage threads are not daemons, so a normal return would block
             # in the interpreter's join on the wedged one. This exit runs
             # no exit handler, so the terminal is put back here.
-            if restore_terminal is not None:
-                try:
-                    restore_terminal()
-                except Exception:  # noqa: BLE001 - the terminal is gone
-                    pass
+            _put_back(restore_terminal)
             logging.shutdown()
             os._exit(1)
         return 0 if pipeline.failed_stage is None else 1
