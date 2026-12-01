@@ -178,6 +178,39 @@ const char* format_name(camera::PixelFormat format)
     return "an unknown format";
 }
 
+Shutter shutter_of(camera::Shutter shutter)
+{
+    switch (shutter)
+    {
+    case camera::Shutter::GLOBAL:
+        return Shutter::Global;
+    case camera::Shutter::ROLLING:
+        return Shutter::Rolling;
+    case camera::Shutter::UNKNOWN:
+        break;
+    }
+    return Shutter::Unknown;
+}
+
+// The timed event of the moment that a frame set's capture time marks.
+TimedEvent timed_event_of(camera::CaptureMoment moment)
+{
+    switch (moment)
+    {
+    case camera::CaptureMoment::EXPOSURE_START:
+        return TimedEvent::ExposureStart;
+    case camera::CaptureMoment::EXPOSURE_MIDDLE:
+        return TimedEvent::ExposureMidpoint;
+    case camera::CaptureMoment::EXPOSURE_END:
+        return TimedEvent::ExposureEnd;
+    case camera::CaptureMoment::READOUT_END:
+        return TimedEvent::FrameEnd;
+    case camera::CaptureMoment::UNKNOWN:
+        break;
+    }
+    return TimedEvent::Unknown;
+}
+
 // The camera interface marks an unknown time with TIME_UNKNOWN; every other value, 0 included, is a time.
 std::optional<int64_t> known_time(int64_t ns)
 {
@@ -202,8 +235,67 @@ std::string group_name(const std::string& group, const std::string& endpoint)
     return "camera group '" + group + "' on '" + endpoint + "'";
 }
 
+// The model of OpenCV's first @p count coefficients, or nullopt for a count that is none of its forms.
+std::optional<DistortionModel> opencv_model(std::size_t count)
+{
+    switch (count)
+    {
+    case 4: // k1, k2, p1, p2: RadTan5 with k3 = 0.
+    case 5:
+        return DistortionModel::RadTan5;
+    case 8:
+        return DistortionModel::Rational8;
+    case 12:
+        return DistortionModel::ThinPrism12;
+    case 14:
+        return DistortionModel::Tilted14;
+    default:
+        return std::nullopt;
+    }
+}
+
+// Fills @p out's lens and pose in the rig from @p stream's, or returns why the lens has no exact form here. The camera
+// interface's pose maps the stream's optical frame into the camera's reference frame, which is T_rig_camera.
+std::string describe_geometry(const camera::StreamDescription& stream, StreamDescription& out)
+{
+    if (stream.pose)
+    {
+        out.T_rig_camera = Transform{ stream.pose->position, stream.pose->orientation };
+    }
+    if (!stream.intrinsics)
+    {
+        return {};
+    }
+    const camera::Intrinsics& lens = *stream.intrinsics;
+    Intrinsics intrinsics{ lens.fx, lens.fy, lens.cx, lens.cy, DistortionModel::None, {} };
+    switch (lens.distortion_model)
+    {
+    case camera::DistortionModel::NONE:
+        break;
+    case camera::DistortionModel::OPENCV:
+    {
+        const std::optional<DistortionModel> model = opencv_model(lens.distortion.size());
+        if (!model)
+        {
+            return "has stream '" + stream.id + "' with " + std::to_string(lens.distortion.size()) +
+                   " OpenCV distortion coefficients, which have no exact form here";
+        }
+        intrinsics.distortion = *model;
+        intrinsics.coefficients = lens.distortion;
+        intrinsics.coefficients.resize(coefficient_count(*model), 0.0);
+        break;
+    }
+    case camera::DistortionModel::FISHEYE:
+        return "has stream '" + stream.id + "' with OpenCV's fisheye lens model, which has no form here";
+    case camera::DistortionModel::UNKNOWN:
+        return "has stream '" + stream.id + "' with a lens model that the camera interface does not name";
+    }
+    out.intrinsics = std::move(intrinsics);
+    return {};
+}
+
 // Fills @p out's description and stream places for the configured pair of @p group, or returns why it cannot be read
-// here. The source declares no backend, device, shutter, timed event, lens or pose, so those stay absent.
+// here. The source declares no backend or device, so those stay absent.
 std::string describe(const camera::GroupDescription& group, const CameraSource& source, Connection& out)
 {
     out.description = SourceDescription{};
@@ -242,6 +334,12 @@ std::string describe(const camera::GroupDescription& group, const CameraSource& 
         if (found->frame_rate > 0.0)
         {
             described.rate_hz = found->frame_rate;
+        }
+        described.shutter = shutter_of(found->shutter);
+        described.timed_event = timed_event_of(found->capture_moment);
+        if (const std::string problem = describe_geometry(*found, described); !problem.empty())
+        {
+            return problem;
         }
         out.streams[eye] = static_cast<std::size_t>(found - group.streams.begin());
     }

@@ -9,9 +9,11 @@
 #include <camera/endpoint_path.hpp>
 #include <camera/host_pool.hpp>
 #include <camera/message_socket.hpp>
+#include <camera/messages.hpp>
 #include <camera/publisher.hpp>
 #include <camera/types.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include <pose_camera_input/camera_input.hpp>
 #include <pose_camera_reader/camera_reader_input.hpp>
@@ -33,6 +35,7 @@
 #include <thread>
 #include <utility>
 #include <variant>
+#include <vector>
 
 using namespace pose_provider;
 using namespace std::chrono_literals;
@@ -246,6 +249,19 @@ void turn_away(camera::MessageListener& listener)
     REQUIRE(listener.accept(kWait).has_value());
 }
 
+// Answers one request for what is published with @p group, which a Publisher would refuse.
+void list_unchecked(camera::MessageListener& listener, const camera::GroupDescription& group)
+{
+    std::optional<camera::MessageSocket> socket = listener.accept(kWait);
+    REQUIRE(socket.has_value());
+    std::vector<std::byte> buffer(camera::MAX_MESSAGE_BYTES);
+    REQUIRE(socket->receive(buffer, kWait).status == camera::ReceiveStatus::MESSAGE);
+    camera::HandshakeResponse response;
+    response.groups.push_back({ group, {} });
+    camera::MessageEncoder encoder;
+    REQUIRE(socket->send(encoder.encode(response)) == camera::SendStatus::SENT);
+}
+
 } // namespace
 
 TEST_CASE("parse_camera_source reads a group, its two streams or their defaults, and the plugin, and nothing else",
@@ -323,6 +339,96 @@ TEST_CASE("The input keeps trying until its camera plugin is there, then describ
     idle(*input);
 }
 
+TEST_CASE("A stream's lens and pose are described as the camera states them", "[unit][pose_provider]")
+{
+    TemporaryDirectory directory;
+    const std::string path = directory.socket_path();
+    const auto [count, model] = GENERATE(table<std::size_t, DistortionModel>({ { 0, DistortionModel::None },
+                                                                               { 4, DistortionModel::RadTan5 },
+                                                                               { 5, DistortionModel::RadTan5 },
+                                                                               { 8, DistortionModel::Rational8 },
+                                                                               { 12, DistortionModel::ThinPrism12 },
+                                                                               { 14, DistortionModel::Tilted14 } }));
+    // Zero terms after k2 must not narrow the model.
+    const bool trailing_zeros = GENERATE(false, true);
+    camera::GroupDescription group = stereo_group("head");
+    std::vector<double> coefficients(count);
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        coefficients[i] = trailing_zeros && i >= 2 ? 0.0 : 0.01 * static_cast<double>(i + 1);
+    }
+    group.streams[1].intrinsics = camera::Intrinsics{
+        4.0, 5.0, 3.5, 1.5, count == 0 ? camera::DistortionModel::NONE : camera::DistortionModel::OPENCV, coefficients
+    };
+    group.streams[1].pose = camera::Pose{ { 0.0, 0.0, 0.0 }, { 0.0, 0.0, 0.0, 1.0 } };
+    group.streams[0].pose = camera::Pose{ { 0.06, 0.001, -0.002 }, { 0.0, 0.6, 0.0, 0.8 } };
+    Plugin plugin(path, group);
+    const std::unique_ptr<ICameraInput> input = make_camera_reader_input(named_source(path));
+
+    const SourceDescription description = expect<SourceDescription>(*input);
+    REQUIRE(description.left.intrinsics.has_value());
+    const Intrinsics& lens = *description.left.intrinsics;
+    CHECK(lens.fx == 4.0);
+    CHECK(lens.fy == 5.0);
+    CHECK(lens.cx == 3.5);
+    CHECK(lens.cy == 1.5);
+    CHECK(lens.distortion == model);
+    std::vector<double> expected = coefficients;
+    expected.resize(coefficient_count(model), 0.0);
+    CHECK(lens.coefficients == expected);
+    CHECK_FALSE(description.right.intrinsics.has_value());
+    REQUIRE(description.left.T_rig_camera.has_value());
+    CHECK(description.left.T_rig_camera->rotation_xyzw == std::array<double, 4>{ 0.0, 0.0, 0.0, 1.0 });
+    REQUIRE(description.right.T_rig_camera.has_value());
+    CHECK(description.right.T_rig_camera->translation_m == std::array<double, 3>{ 0.06, 0.001, -0.002 });
+    CHECK(description.right.T_rig_camera->rotation_xyzw == std::array<double, 4>{ 0.0, 0.6, 0.0, 0.8 });
+    idle(*input);
+}
+
+TEST_CASE("A stream's shutter and capture moment are described as the camera states them", "[unit][pose_provider]")
+{
+    TemporaryDirectory directory;
+    const std::string path = directory.socket_path();
+    const auto [shutter, expected_shutter, moment, expected_event] =
+        GENERATE(table<camera::Shutter, Shutter, camera::CaptureMoment, TimedEvent>(
+            { { camera::Shutter::GLOBAL, Shutter::Global, camera::CaptureMoment::EXPOSURE_START, TimedEvent::ExposureStart },
+              { camera::Shutter::ROLLING, Shutter::Rolling, camera::CaptureMoment::EXPOSURE_MIDDLE,
+                TimedEvent::ExposureMidpoint },
+              { camera::Shutter::UNKNOWN, Shutter::Unknown, camera::CaptureMoment::EXPOSURE_END, TimedEvent::ExposureEnd },
+              { camera::Shutter::GLOBAL, Shutter::Global, camera::CaptureMoment::READOUT_END, TimedEvent::FrameEnd },
+              { camera::Shutter::ROLLING, Shutter::Rolling, camera::CaptureMoment::UNKNOWN, TimedEvent::Unknown } }));
+    camera::GroupDescription group = stereo_group("head");
+    group.streams[1].shutter = shutter;
+    group.streams[1].capture_moment = moment;
+    Plugin plugin(path, group);
+    const std::unique_ptr<ICameraInput> input = make_camera_reader_input(named_source(path));
+
+    const SourceDescription description = expect<SourceDescription>(*input);
+    CHECK(description.left.shutter == expected_shutter);
+    CHECK(description.left.timed_event == expected_event);
+    CHECK(description.right.shutter == Shutter::Unknown);
+    CHECK(description.right.timed_event == TimedEvent::Unknown);
+    idle(*input);
+}
+
+TEST_CASE("An OpenCV lens with a coefficient count of none of its forms fails the input", "[unit][pose_provider]")
+{
+    TemporaryDirectory directory;
+    const std::string path = directory.socket_path();
+    const std::size_t count = GENERATE(as<std::size_t>{}, 0, 1, 2, 3, 6, 7, 9, 10, 11, 13);
+    camera::GroupDescription group = stereo_group("head");
+    group.streams[0].intrinsics =
+        camera::Intrinsics{ 4.0, 5.0, 3.5, 1.5, camera::DistortionModel::OPENCV, std::vector<double>(count, 0.01) };
+    camera::MessageListener listener(path);
+    listener.listen();
+    const std::unique_ptr<ICameraInput> input = make_camera_reader_input(named_source(path));
+    list_unchecked(listener, group);
+
+    CHECK(failure(*input) == "camera group 'head' on '" + path + "' has stream 'head/cam0' with " + std::to_string(count) +
+                                 " OpenCV distortion coefficients, which have no exact form here");
+    idle(*input);
+}
+
 TEST_CASE("A named camera plugin without the configured pair fails the input with the reason", "[unit][pose_provider]")
 {
     TemporaryDirectory directory;
@@ -371,6 +477,25 @@ TEST_CASE("A named camera plugin without the configured pair fails the input wit
         plugin.emplace(path, stereo_group("head", camera::PixelFormat::BGRA8));
         input = make_camera_reader_input(named_source(path));
         reason = "camera group 'head' on '" + path + "' has stream 'head/cam1' in BGRA8, which has no exact form here";
+    }
+    SECTION("the right eye's lens is OpenCV's fisheye model")
+    {
+        camera::GroupDescription group = stereo_group("head");
+        group.streams[0].intrinsics =
+            camera::Intrinsics{ 4.0, 5.0, 3.5, 1.5, camera::DistortionModel::FISHEYE, { 0.1, 0.2, 0.3, 0.4 } };
+        plugin.emplace(path, group);
+        input = make_camera_reader_input(named_source(path));
+        reason = "camera group 'head' on '" + path +
+                 "' has stream 'head/cam0' with OpenCV's fisheye lens model, which has no form here";
+    }
+    SECTION("the right eye's lens model is one the camera interface does not name")
+    {
+        camera::GroupDescription group = stereo_group("head");
+        group.streams[0].intrinsics = camera::Intrinsics{ 4.0, 5.0, 3.5, 1.5, camera::DistortionModel::UNKNOWN, {} };
+        plugin.emplace(path, group);
+        input = make_camera_reader_input(named_source(path));
+        reason = "camera group 'head' on '" + path +
+                 "' has stream 'head/cam0' with a lens model that the camera interface does not name";
     }
 
     CHECK(failure(*input) == reason);

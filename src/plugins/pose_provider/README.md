@@ -109,13 +109,18 @@ contains `,`, and the group contains no `:`.
   Captures missing between two frames are reported as lost before the later one, whether the
   camera plugin dropped them before publishing or Pose Provider skipped them.
 - **Times:** both eyes' common-clock time is the frame set's capture time; each eye's
-  device-clock time is its image's camera SDK timestamp. The camera interface leaves the
-  moment of the exposure that the capture time marks, and the clock of the timestamp, to each
-  camera plugin's README.
+  device-clock time is its image's camera SDK timestamp, in a clock that each camera
+  plugin's README names.
+- **Shutter, timed event, lens and pose:** each stream's shutter, timed event, lens and pose
+  are taken as its camera plugin states them: the timed event is its capture moment, and the
+  pose is in the camera's reference frame, which is the rig. OpenCV's lens model with 4 or 5
+  coefficients is `RadTan5`, with k3 = 0 for 4; with 8, 12 or 14 it is `Rational8`,
+  `ThinPrism12` or `Tilted14`. Coefficients are kept as stated. Another count, the fisheye
+  model and a model the camera interface does not name fail the run with `CameraInput`. A
+  camera that states all four, as the profile below takes them, reaches Ready; a stream
+  without a lens or pose fails the run with `Setup`.
 - **Not supported:** formats other than `GRAY8` and `RGBA8`, more than one camera, and IMU
-  input; streams in GPU memory are not supported yet. The camera interface does not carry a
-  stream's shutter, timed event, lens or pose in the rig. Setup needs all four, so a run on
-  any camera plugin fails with `Setup` until the camera interface carries them.
+  input; streams in GPU memory are not supported yet.
 
 The built-in camera profile takes `Gray8` global-shutter stereo. A stream that states a
 rolling shutter, or states no shutter or no timed event, fails the run with `Setup`; a
