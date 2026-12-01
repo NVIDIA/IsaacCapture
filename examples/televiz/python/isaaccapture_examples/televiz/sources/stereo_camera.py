@@ -96,7 +96,9 @@ def resolve_camera(entry, base_dir) -> dict:
             f"source.camera: expected a mapping, got {type(entry).__name__}"
         )
     entry = copy.deepcopy(entry)
-    _camera_viz().resolve_video_paths({"cameras": [entry]}, base_dir)
+    camera_viz, cameras = _camera_viz(), {"cameras": [entry]}
+    camera_viz.resolve_video_paths(cameras, base_dir)
+    camera_viz.resolve_scene_paths(cameras, base_dir)
     return entry
 
 
