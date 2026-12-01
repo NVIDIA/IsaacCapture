@@ -58,7 +58,7 @@ display:
       # Surface the feed is mapped onto (all shapes are per-camera):
       #   shape: quad           # quad (default) | cylinder | equirect
       #   compositor: openxr    # openxr (default: the OpenXR runtime
-      #                         # composites the layer) | televiz (built-in
+      #                         # composites the layer) | builtin (the module's
       #                         # compositor; quad shape only)
       #   cylinder_radius_m: 2.0    # cylinder only
       #   cylinder_angle_deg: 90    # cylinder only
