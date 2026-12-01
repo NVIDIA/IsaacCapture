@@ -378,6 +378,18 @@ differently:
    # --reinstall-package replaces an already-installed isaaccapture, e.g. after a rebuild.
    uv pip install "isaaccapture[retargeters,cloudxr,ui]==X.Y+local" --find-links=./install/wheels/ --reinstall-package isaaccapture
 
+.. admonition:: Smaller ``retargeters-lite`` extra
+
+   ``retargeters-lite`` installs only SciPy. The full ``retargeters`` extra adds
+   dex-retargeting and PyTorch, which ``DexHandRetargeter`` and ``DexBiManualRetargeter``
+   need, and Pinocchio, which ``JointStateRetargeter`` needs for ``mode="ee_pose"``.
+   When you use none of these, for example to keep a Jetson install small, install the
+   lite extra instead:
+
+   .. code-block:: bash
+
+      uv pip install "isaaccapture[retargeters-lite,cloudxr,ui]==X.Y+local" --find-links=./install/wheels/ --reinstall-package isaaccapture
+
 .. _build-from-source-editable-examples:
 
 Install an example into this venv with ``--no-sources``:
@@ -476,16 +488,6 @@ What this path does and how it differs from the classic flow:
    ``pip install -e .``) first.
 
 See :doc:`/references/build` for the full build-system reference.
-
-.. admonition:: ``retargeters`` extra on aarch64 (Jetson / DGX)
-
-   The full ``retargeters`` extra does **not** resolve on ``aarch64`` (some of its
-   pinned dependencies have no aarch64 wheels). On Jetson/DGX-class robotics
-   targets, install the ``retargeters-lite`` extra instead:
-
-   .. code-block:: bash
-
-      pip install "isaaccapture[retargeters-lite]"
 
 .. toctree::
    :hidden:
