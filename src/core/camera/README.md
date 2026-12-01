@@ -370,7 +370,8 @@ the plugin that publishes a camera
 ([How a reader finds its camera](#how-a-reader-finds-its-camera)); none of them links a camera
 SDK. [`camera_synthetic`](../../plugins/camera_synthetic) is the plugin that needs no hardware
 and the one to copy; see [Writing a camera plugin](#writing-a-camera-plugin).
-[`camera_zed`](../../plugins/camera_zed) is one for a vendor's SDK.
+[`camera_zed`](../../plugins/camera_zed) and [`camera_oak`](../../plugins/camera_oak) are
+plugins for a vendor's SDK.
 
 `run_camera_plugin` is everything a plugin's `main` does. It reads the arguments, chooses the
 cameras, takes the endpoint, opens the cameras through the plugin's backend, serves until
@@ -461,7 +462,8 @@ accepted and not used. A plugin can also be run by hand or from a service. A rea
 starts it ([Reading cameras](#reading-cameras)).
 
 A misspelt argument, option or setting is an error, not something ignored. `SIGINT` and
-`SIGTERM` stop the plugin cleanly; readers see their connection close. `--help` prints the
+`SIGTERM` stop the plugin cleanly, also while it is still opening its cameras; readers see
+their connection close. `--help` prints the
 arguments under the name of the executable.
 
 Every ten seconds the plugin logs, per camera, how many frame sets it published. It warns
@@ -1062,7 +1064,8 @@ start with `camera_`, and in a build with the Python bindings the Python tests b
   backend's unless it is given; the backend is opened once with all its cameras; a camera
   that is not there is waited for and served when it comes; one that goes away and comes
   back goes on for its readers; a camera found after the plugin started; what is served
-  without arguments; what ends a plugin with an error; what is answered with the usage.
+  without arguments; what ends a plugin with an error; a stop signal that another thread of
+  the process is handed; what is answered with the usage.
 
   Camera parameters and inertial samples: a description with them is encoded and read back
   as it was, and refused when a number in it cannot be; a lens model of a newer plugin
