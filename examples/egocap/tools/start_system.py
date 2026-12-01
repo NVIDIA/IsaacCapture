@@ -41,11 +41,15 @@ published picture is the chosen size either way. A plan that cannot be built for
 each bridged camera is published as. The plan file and the streams state are the library's to name, read and
 write (``egocap.calibration.rectification_files``); the backend asks the same module.
 
-The sender release the profile describes, its deploy tool, the timesync tool, the LiveKit server, the bridge and
-the mock sender are not part of this tree's base, so the tools' paths are options (or ``EGOCAP_DEPLOY_SCRIPT``,
-``EGOCAP_TIMESYNC_TOOL``, ``EGOCAP_LIVEKIT_SERVER``, ``EGOCAP_BRIDGE``, ``EGOCAP_MOCK_SENDER``). The pure
-helpers sit above the supervisor so they can be tested without
-starting anything.
+The sender, its deploy tool, the mock sender, the bridge and the timesync tool are in this repository; a LiveKit
+server is not. The launcher is told where the programs are that it cannot find by itself: the LiveKit server
+(``--livekit-server`` or ``EGOCAP_LIVEKIT_SERVER``), the bridge built from ``examples/camera_livekit_bridge``
+(``--bridge`` or ``EGOCAP_BRIDGE``), the deploy tool (``--deploy-script`` or ``EGOCAP_DEPLOY_SCRIPT``), which is
+``examples/camera_streamer/argus_sender/deploy/deploy_sender.py``, and, with ``--mock``, the mock sender
+(``--mock-sender`` or ``EGOCAP_MOCK_SENDER``), which is ``examples/camera_streamer/mock_sender/mock_sender.py``.
+The timesync tool, ``src/core/timesync/tools/timesync_tool.py``, is used from where it is unless
+``--timesync-tool`` (or ``EGOCAP_TIMESYNC_TOOL``) names another. The pure helpers sit above the supervisor so they
+can be tested without starting anything.
 """
 
 from __future__ import annotations
@@ -1080,8 +1084,8 @@ def needed_ports(
             NeededPort(LIVEKIT_RTC_UDP_PORT, "udp", "LiveKit's", host=""),
         ]
     if mock_sender_port is not None:
-        # The mock sender is not of this tree; nothing here says which address it binds.
-        ports.append(NeededPort(mock_sender_port, "tcp", "the mock sender's", "--sender-port", host=""))
+        # The mock sender binds loopback unless it is told another address, and the launcher tells it none.
+        ports.append(NeededPort(mock_sender_port, "tcp", "the mock sender's", "--sender-port"))
     if chrony_cmd_port is not None:
         ports.append(NeededPort(chrony_cmd_port, "udp", "the time-sync follower's", "--chrony-cmd-port"))
     return ports
@@ -1843,7 +1847,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--mock-sender",
         type=Path,
         default=Path(os.environ["EGOCAP_MOCK_SENDER"]) if os.environ.get("EGOCAP_MOCK_SENDER") else None,
-        help="camera_streamer's mock_sender.py (not in this tree), used with --mock (needs ffmpeg with libx265)",
+        help="camera_streamer's mock_sender.py (examples/camera_streamer/mock_sender in this repository), used "
+        "with --mock (needs ffmpeg with libx265)",
     )
     parser.add_argument(
         "--capture-camera",

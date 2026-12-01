@@ -771,13 +771,15 @@ capture server, scripted stand-ins or synthetic data:
   start of a take, were measured with the recorder driven by the mock CaptureServer on one development computer,
   and the hardware H.264 encoder was not run. See
   [`../CALIBRATION_TOOLS.md`](../CALIBRATION_TOOLS.md), "Not yet verified on hardware".
-- **Three cameras through the launcher have never been run on an Orin.** No Jetson, GMSL camera or CUDA GPU was
-  at hand: the three-stream start was run against stand-ins for the programs it starts, and
-  `configs/three-camera-settings.example.yaml` holds a placeholder for every station value. A first run must check
-  that each stream arrives as the camera its role says, that each corrected picture is corrected with its own
-  camera's calibration, the GPU's memory and load with three decode, remap and encode pipelines, the bitrate the
-  link between the Orin and the PC carries, that time sync settles for all three streams, and what happens when
-  one camera drops. [`CAMERA_SETTINGS.md`](../CAMERA_SETTINGS.md#not-yet-verified-on-hardware) says how to check each.
+- **Three cameras through the launcher have been run on an Orin once, in one way.** On one station, through the
+  Argus backend, at one frame rate, published as received (not corrected), from the launcher to the page.
+  Everything else of the three-stream start was run against stand-ins for the programs it starts, and both example
+  profiles hold a placeholder for every station value. Not yet run on hardware: three cameras corrected live, each
+  with its own camera's calibration; the SIPL backend with three cameras; a recording of three cameras, and with
+  it that their takes are time-aligned; and what happens when one camera drops. A station still checks for itself
+  which stream is which camera, what its GPU carries with three decode, remap and encode pipelines, and what its
+  link between the Orin and the PC carries. [`CAMERA_SETTINGS.md`](../CAMERA_SETTINGS.md#not-yet-verified-on-hardware) says how
+  to check each.
   The backend's side of it (three cameras read from the launcher's report, the seven files a session of three
   corrected cameras carries, the Rectification tool's and the calibration tools' answers for each role) was run
   on a report made by the launcher's own planning from three synthetic lenses, never on a report of a real run.

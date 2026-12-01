@@ -372,18 +372,21 @@ requests three cameras, so the launcher refuses to start unless each one is give
 `video_sources` name no CaptureServer cameras when the video comes from the Orin through LiveKit.
 
 `--mock` runs without hardware: CaptureServer gives synthetic tracking and cameras, and a local mock sender replaces
-the Orin, so nothing real is started and `--orin` is refused. The mock sender is `camera_streamer`'s `mock_sender.py`.
-It is not in this tree (it is added by the camera_streamer mock-sender change, PR #1476), so give its path with
+the Orin, so nothing real is started and `--orin` is refused. The mock sender is `camera_streamer`'s `mock_sender.py`,
+`examples/camera_streamer/mock_sender/mock_sender.py` in this repository; give its path with
 `--mock-sender` or `EGOCAP_MOCK_SENDER`; it needs `ffmpeg` with `libx265`. With `--bridge`, `--livekit-server` and the
 mock sender the mock video goes through the same receiver, bridge and page, with the frame-ready time as its
 timestamp because the mock sender has no clock to measure. A recording made in this mode is synthetic data.
 
 Without `--orin` or `--mock` only the PC side starts. `--skip-deploy` reuses the previous release. The sender runs
 for `--seconds` (default one hour) and the launcher stops the whole stack when it ends, so a take in progress is
-cut off; the launcher prints the stop time at startup. The sender release the profile describes, its deploy tool, the
-timesync tool, the LiveKit server and the bridge are not in this tree's base, so pass their paths (or set
-`EGOCAP_DEPLOY_SCRIPT`, `EGOCAP_TIMESYNC_TOOL`, `EGOCAP_LIVEKIT_SERVER`, `EGOCAP_BRIDGE`); `--orin` needs the timesync
-tool and refuses to start without it. `--orin` also needs an IPv4 address, because the bridge finds the sender's chrony
+cut off; the launcher prints the stop time at startup. The sender, its deploy tool, the mock sender, the bridge and
+the timesync tool are all in this repository; a LiveKit server is not. The launcher is told where two programs are
+that it cannot find by itself: the LiveKit server (`--livekit-server` or `EGOCAP_LIVEKIT_SERVER`) and the bridge,
+which is built from `examples/camera_livekit_bridge` (`--bridge` or `EGOCAP_BRIDGE`). The deploy tool is
+`examples/camera_streamer/argus_sender/deploy/deploy_sender.py`, named with `--deploy-script` (or
+`EGOCAP_DEPLOY_SCRIPT`). The timesync tool is `src/core/timesync/tools/timesync_tool.py`, which the launcher uses
+unless `--timesync-tool` (or `EGOCAP_TIMESYNC_TOOL`) names another; `--orin` needs it and refuses to start without it. `--orin` also needs an IPv4 address, because the bridge finds the sender's chrony
 by it. After the bridge starts, the launcher runs time sync through `src/core/timesync/tools/timesync_tool.py` (see that
 module's README): `ensure-local` (which may install chrony on this PC), an unprivileged chronyd on this PC that measures
 the Orin's clock, and `configure-remote` on the Orin; each step has a timeout. These steps run before the page address
@@ -419,7 +422,7 @@ checks each port only when the program that binds it will be started, and on the
 | `EGOCAP_VISER_PORT`, 8085, TCP | the backend's 3D view | unless `EGOCAP_VISER_ENABLED` switches it off | `EGOCAP_VISER_HOST`, loopback unless set |
 | 7880, TCP | LiveKit, signalling | with `--livekit-server` | loopback |
 | 7881, TCP and 7882, UDP | LiveKit, media | with `--livekit-server` | every address of this PC, since LiveKit listens for media on the network interfaces' own addresses |
-| the profile's `network.port`, TCP | the mock sender | with `--mock` and the camera chain | every address |
+| the profile's `network.port`, TCP | the mock sender | with `--mock` and the camera chain | loopback |
 | `--chrony-cmd-port`, 12301, UDP | the time-sync follower | with `--orin` | loopback |
 
 The refusal names each port, whose it is and, where the system tells (`ss`, else `lsof`), the program that holds
@@ -481,13 +484,15 @@ its [Limits](CALIBRATION_TOOLS.md#limits) for what of this has and has not been 
 
 Not yet verified on hardware:
 
-- **Three cameras through the launcher have never been run on an Orin.** No Jetson, GMSL camera or CUDA GPU was
-  at hand: the three-stream start was run against stand-ins for the programs it starts, and
-  `configs/three-camera-settings.example.yaml` holds a placeholder for every station value. A first run must check
-  that each stream arrives as the camera its role says, that each corrected picture is corrected with its own
-  camera's calibration, the GPU's memory and load with three decode, remap and encode pipelines, the bitrate the
-  link between the Orin and the PC carries, that time sync settles for all three streams, and what happens when
-  one camera drops. [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md#not-yet-verified-on-hardware) says how to check each.
+- **Three cameras through the launcher have been run on an Orin once, in one way.** On one station, through the
+  Argus backend, at one frame rate, published as received (not corrected), from the launcher to the page.
+  Everything else of the three-stream start was run against stand-ins for the programs it starts, and both example
+  profiles hold a placeholder for every station value. Not yet run on hardware: three cameras corrected live, each
+  with its own camera's calibration; the SIPL backend with three cameras; a recording of three cameras, and with
+  it that their takes are time-aligned; and what happens when one camera drops. A station still checks for itself
+  which stream is which camera, what its GPU carries with three decode, remap and encode pipelines, and what its
+  link between the Orin and the PC carries. [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md#not-yet-verified-on-hardware) says how
+  to check each.
 
 ### Integration boundary
 

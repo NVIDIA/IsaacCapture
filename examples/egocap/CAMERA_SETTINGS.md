@@ -167,10 +167,15 @@ What differs between the two examples:
 |---|---|---|
 | What names the cameras | A platform file, a platform name and link masks (`sipl.*`), then each stream's SIPL pipeline index | Each stream's Argus device index and sensor-mode index (`cameras[].device`, `cameras[].mode`), read from `build/argus_sender --list-modes` in a deployed release on the Orin |
 | `cameras[].device` is not | the GMSL link number | the number of the port the camera is cabled to |
-| Picture size | The sensor's own; the backend does not scale | The sensor mode's own, or a smaller one the sender scales to |
+| Picture size | The sensor's own; the backend does not scale | The sensor mode's own. The backend would scale to a smaller one, which this chain is designed to avoid: see below |
 | `nvargus-daemon` | Stopped by the launcher before the sender starts, since it holds the cameras | Left running: Argus capture goes through it |
 | Colour range the bridge is told | Full range (`--source-full-range`) | Limited range, the bridge's default |
 | Capture mode of each stream | Not used | `capture.mode`, below |
+
+**Picture size on Argus.** State each stream's sensor mode's own size in `output.width` and `output.height`. This
+chain does no resizing on the Orin: the PC corrects and resizes the picture on its GPU. The Argus backend accepts a
+smaller size and then scales the picture on the Orin, which is what the chain is designed to avoid, and correction
+on the PC then starts from a scaled picture.
 
 **Capture modes on Argus.** The sender takes one stream for its priority stream: a stereo HEVC stream at the
 highest rate when there is one, otherwise the first stream at the highest rate. In the example that is `head`,
@@ -237,10 +242,10 @@ bridge's guide states what a stream takes in all, and it was not measured.
 
 ## Sender profile keys
 
-These keys belong to the sender release the profile targets, which is not part of this tree: it supports the SIPL
-backend and the timing extension. An older `argus_sender` in this repository has a different parser and rejects some
-of these keys, so check a release's parser before using a key. Defaults are that parser's own and can differ from the
-shipped profile.
+These keys are read by the sender, `examples/camera_streamer/argus_sender` in this repository; its parser is
+`src/Config.cpp` there. A release that was deployed from another checkout may have another parser, which rejects
+some of these keys, so check the parser of the release in use before using a key. Defaults are the parser's own and
+can differ from the shipped profile.
 
 | Key | Default / requirement | Meaning and consumer |
 |---|---|---|
@@ -337,22 +342,30 @@ timestamps; it does not configure the Orin or join LiveKit for anyone.
 
 ## Not yet verified on hardware
 
-- **Three cameras through the launcher have never been run on an Orin.** No Jetson, GMSL camera or CUDA GPU was
-  at hand. The launcher's three-stream start was run against stand-ins for every program it starts; the receiver
-  config, the mock sender's command, the deploy commands and the stream descriptor it writes were read by those
-  programs' own parsers; the bridge's command line was held only to the rules its guide states, since the bridge
-  needs CUDA to build. `configs/three-camera-settings.example.yaml` holds a placeholder for every station value
-  and was never deployed; `configs/three-camera-settings.argus.example.yaml` was written from the sender's guide
-  and was never deployed either, and what it says of capture modes is the guide's, not a measurement. A first run on a station must check:
+- **Three cameras through the launcher have been run on an Orin once, in one way.** On one station, through the
+  Argus backend, at one frame rate, published as received (not corrected), from the launcher to the page. That is
+  all that was run on hardware. The rest of the three-stream start was run against stand-ins for every program it
+  starts; the receiver config, the mock sender's command, the deploy commands and the stream descriptor it writes
+  were read by those programs' own parsers; the bridge's command line was held only to the rules its guide states.
+  Neither example profile was deployed as it is shipped: each holds a placeholder for every station value, and
+  what the Argus one says of capture modes is the sender's guide's, not a measurement.
+
+  Not yet run on hardware:
+  - **three cameras corrected live:** that each corrected picture is corrected with its own camera's calibration
+    (straight edges come out straight in all three, and a take's `rectification.json` names each role's own
+    intrinsics file), and the GPU's memory and load with a remap step in each of the three pipelines; neither
+    guide of the receiver or the bridge states a figure;
+  - **the SIPL backend with three cameras:** the SIPL example profile, the daemon stop before the sender starts,
+    and full-range pictures through the bridge;
+  - **a recording of three cameras:** that a take holds all three, and that time sync leaves all three streams
+    with capture times, so that takes are aligned;
+  - **what happens when one camera drops:** whether the sender keeps sending the other two, what the receiver and
+    the bridge report for the missing one, and that a bridge that exits stops the whole stack, as the launcher
+    means it to. A take is given up when any one of its cameras sends no frame.
+
+  What a station checks for itself, whatever was run elsewhere:
   - that each stream arrives as the camera its role says: cover one lens at a time and see which tile goes dark,
     against the `stream '<id>': <role>, ...` lines the launcher prints;
-  - that each corrected picture is corrected with its own camera's calibration: straight edges come out straight
-    in all three, and a take's `rectification.json` names each role's own intrinsics file;
-  - the GPU's memory and load with three decode, remap and encode pipelines running, and that the GPU allows that
-    many decoder and encoder sessions at once; neither guide of the receiver or the bridge states a figure;
-  - the bitrate the link between the Orin and the PC carries with three streams, against the sum the profile
-    asks for (`deploy_sender.py user@orin linktest`), and the receiver's measured rate for each stream;
-  - that time sync settles and all three streams carry capture times, so takes are aligned;
-  - what happens when one camera drops: whether the sender keeps sending the other two, what the receiver and the
-    bridge report for the missing one, and that a bridge that exits stops the whole stack, as the launcher means
-    it to. A take is given up when any one of its cameras sends no frame.
+  - that its GPU allows three decoder and three encoder sessions at once, and what they take;
+  - the bitrate its link between the Orin and the PC carries with three streams, against the sum the profile asks
+    for (`deploy_sender.py user@orin linktest`), and the receiver's measured rate for each stream.

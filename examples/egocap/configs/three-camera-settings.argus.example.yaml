@@ -47,7 +47,9 @@ streams:
       - {device: PLACEHOLDER_HEAD_ARGUS_DEVICE, mode: PLACEHOLDER_HEAD_SENSOR_MODE}
     output:
       codec: hevc
-      # The size this stream is sent at: the sensor mode's own size, or a smaller one, which the sender scales to.
+      # The sensor mode's own size, which `--list-modes` prints. This chain does no resizing on the Orin: the PC
+      # corrects and resizes on its GPU. A smaller size here makes the Orin scale the picture, which the chain is
+      # designed to avoid, and correction on the PC then starts from a scaled picture.
       width: PLACEHOLDER_HEAD_WIDTH
       height: PLACEHOLDER_HEAD_HEIGHT
       # One rate for all three streams, since the bridge runs every stream at one; at most the sensor mode's rate.
@@ -67,7 +69,7 @@ streams:
       - {device: PLACEHOLDER_LEFT_WRIST_ARGUS_DEVICE, mode: PLACEHOLDER_LEFT_WRIST_SENSOR_MODE}
     output:
       codec: hevc
-      width: PLACEHOLDER_LEFT_WRIST_WIDTH  # the size this stream is sent at
+      width: PLACEHOLDER_LEFT_WRIST_WIDTH  # this camera's sensor mode's own size, as for the head
       height: PLACEHOLDER_LEFT_WRIST_HEIGHT
       fps: PLACEHOLDER_FPS  # the same rate as the head stream
       bitrate_mbps: PLACEHOLDER_LEFT_WRIST_BITRATE_MBPS  # this stream's share of the link
@@ -81,7 +83,7 @@ streams:
       - {device: PLACEHOLDER_RIGHT_WRIST_ARGUS_DEVICE, mode: PLACEHOLDER_RIGHT_WRIST_SENSOR_MODE}
     output:
       codec: hevc
-      width: PLACEHOLDER_RIGHT_WRIST_WIDTH  # the size this stream is sent at
+      width: PLACEHOLDER_RIGHT_WRIST_WIDTH  # this camera's sensor mode's own size, as for the head
       height: PLACEHOLDER_RIGHT_WRIST_HEIGHT
       fps: PLACEHOLDER_FPS  # the same rate as the head stream
       bitrate_mbps: PLACEHOLDER_RIGHT_WRIST_BITRATE_MBPS  # this stream's share of the link

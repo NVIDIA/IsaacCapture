@@ -2434,6 +2434,8 @@ def test_every_taken_port_is_named_with_whose_it_is_and_one_nobody_can_name_says
     # A start without the camera chain needs no LiveKit port; a mock sender listens on the profile's port here.
     without = ss.needed_ports(backend_port=9000, livekit=False, mock_sender_port=5000)
     assert [(port.number, port.kind) for port in without] == [(9000, "tcp"), (8082, "tcp"), (5000, "tcp")]
+    # The mock sender binds loopback: its own default, which the launcher's command leaves alone.
+    assert without[-1].host == "127.0.0.1"
     taken.clear()
     ss.refuse_taken_ports(needed)
 
