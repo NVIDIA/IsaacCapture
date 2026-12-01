@@ -157,7 +157,7 @@ def capture_session_facts(native: NativeFacts) -> dict | None:
         return None
     facts = _capture_started_to_json(native.started)
     if native.latest_status is not None:
-        facts["latest_status"] = _capture_status_to_json(native.latest_status)
+        facts["latest_status"] = _status_snapshot_to_json(native.latest_status)
     if native.stopped is not None:
         facts["stopped"] = _capture_stopped_to_json(native.stopped)
     facts["unavailable"] = list(CAPTURE_FACTS_UNAVAILABLE)

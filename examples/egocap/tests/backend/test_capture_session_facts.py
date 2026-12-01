@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import pytest
 import zarr
 
 from capture_server import protocol as p
@@ -62,11 +61,6 @@ def test_started_session_reports_its_configuration_and_the_unavailable_facts():
     json.dumps(facts)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="source bug: capture_session_facts passes the StatusSnapshot latest_status to _capture_status_to_json, "
-    "which expects a CaptureStatus; it should use _status_snapshot_to_json",
-)
 def test_latest_status_and_stopped_are_included_when_present():
     snapshot = p.StatusSnapshot(updated_at_ns=5)
     stopped = CaptureStopped(
