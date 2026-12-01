@@ -1366,6 +1366,114 @@ def test_the_example_profile_uses_only_keys_the_senders_parser_knows():
     assert all(f'"{key}"' in parser for key in keys), sorted(key for key in keys if f'"{key}"' not in parser)
 
 
+# --- the example profile for an Orin that captures through Argus ----------------------------------------------
+
+ARGUS_EXAMPLE = ss.EGOCAP_ROOT / "configs" / "three-camera-settings.argus.example.yaml"
+
+
+def test_the_argus_example_is_three_mono_hevc_streams_and_is_refused_as_shipped_for_its_placeholders(
+    recorded_main, capsys
+):
+    example = yaml.safe_load(ARGUS_EXAMPLE.read_text())
+    assert example["capture_backend"] == "argus" and "sipl" not in example
+    assert [stream["id"] for stream in example["streams"]] == ["head", "left_wrist", "right_wrist"]
+    assert [(stream["type"], stream["output"]["codec"]) for stream in example["streams"]] == [("mono", "hevc")] * 3
+    err = _refused(recorded_main, capsys, _argv(ARGUS_EXAMPLE))
+    assert err.startswith(f"error: {ARGUS_EXAMPLE.name} still holds placeholders (")
+    held = set(ss.placeholders(example))
+    # Everything that belongs to a station: each camera's Argus device and sensor mode, sizes, rate, bitrate.
+    for index in range(3):
+        assert {f"streams[{index}].cameras[0].device", f"streams[{index}].cameras[0].mode"} <= held
+        for key in ("width", "height", "fps", "bitrate_mbps"):
+            assert f"streams[{index}].output.{key}" in held
+    # Nothing of the SIPL backend is asked of a station that has none.
+    assert not any(where.startswith("sipl") for where in held)
+
+
+def test_the_argus_example_names_a_camera_by_its_argus_device_and_never_by_a_port():
+    text = ARGUS_EXAMPLE.read_text()
+    example = yaml.safe_load(text)
+    devices = [stream["cameras"][0]["device"] for stream in example["streams"]]
+    assert devices == [
+        "PLACEHOLDER_HEAD_ARGUS_DEVICE",
+        "PLACEHOLDER_LEFT_WRIST_ARGUS_DEVICE",
+        "PLACEHOLDER_RIGHT_WRIST_ARGUS_DEVICE",
+    ]
+    # It says where the index is read from and that it is not the port's number.
+    assert "--list-modes" in text and "not the number of the port" in text
+    # No station's own value is in it: every number a station would fill in is still a placeholder.
+    for stream in example["streams"]:
+        assert all(isinstance(value, str) for value in stream["cameras"][0].values())
+        output = stream["output"]
+        assert all(isinstance(output[key], str) for key in ("width", "height", "fps", "bitrate_mbps"))
+
+
+def test_the_argus_example_captures_the_head_as_the_senders_priority_stream_and_the_wrists_in_fifo():
+    example = yaml.safe_load(ARGUS_EXAMPLE.read_text())
+    # The sender takes the first stream at the highest rate for its priority stream, and refuses one in fifo.
+    assert [stream["capture"]["mode"] for stream in example["streams"]] == ["mailbox", "fifo", "fifo"]
+    # A fifo length is only read for a raw stream's own queue; an HEVC stream takes none.
+    assert all("fifo_length" not in stream["capture"] for stream in example["streams"])
+    guide = (CAMERA_STREAMER / "argus_sender" / "README.md").read_text()
+    assert "A priority\nstream must use the default mailbox policy regardless of codec" in guide
+    assert "otherwise it uses the first maximum-rate stream" in guide
+
+
+def _filled_for_argus(value, where: str):
+    """The Argus example with a station's values in place: a sensor mode beside what ``_filled`` fills in."""
+    if isinstance(value, dict):
+        return {key: _filled_for_argus(inner, f"{where}.{key}") for key, inner in value.items()}
+    if isinstance(value, list):
+        return [_filled_for_argus(inner, f"{where}[{index}]") for index, inner in enumerate(value)]
+    if isinstance(value, str) and ss.PLACEHOLDER_MARK in value and where.endswith("cameras[0].mode"):
+        return 0
+    return _filled(value, where)
+
+
+def test_the_argus_example_with_a_stations_values_in_place_starts_three_cameras_without_anything_of_sipl(
+    recorded_main, station_calibration, tmp_path: Path
+):
+    example = yaml.safe_load(ARGUS_EXAMPLE.read_text())
+    profile = tmp_path / "station.yaml"
+    filled = _filled_for_argus(example, "")
+    assert ss.placeholders(filled) == []
+    profile.write_text(yaml.safe_dump(filled, sort_keys=False))
+    assert ss.main(_argv(profile, "--no-rectify")) == 0
+    bridge = _child(recorded_main, "bridge").command
+    assert bridge.count("--stream") == 3
+    assert [camera["role"] for camera in _state(recorded_main)["cameras"].values()] == [
+        "ego",
+        "wrist_left",
+        "wrist_right",
+    ]
+    # An Argus sender: nvargus-daemon is left running, the deploy builds no SIPL backend, and the pictures are
+    # not signalled as full range.
+    assert not any("stop-daemon" in deploy or "--with-sipl" in deploy for deploy in recorded_main.deploys)
+    assert "--source-full-range" not in bridge
+    # The profile reaches the sender as the station filled it in, capture modes included.
+    sent = yaml.safe_load((recorded_main.workdir / "sender.yaml").read_text())
+    assert [stream["capture"] for stream in sent["streams"]] == [
+        {"mode": "mailbox"},
+        {"mode": "fifo"},
+        {"mode": "fifo"},
+    ]
+    assert sent["capture_backend"] == "argus"
+
+
+def test_the_argus_example_uses_only_keys_the_senders_parser_knows():
+    parser = (CAMERA_STREAMER / "argus_sender" / "src" / "Config.cpp").read_text()
+    example = yaml.safe_load(ARGUS_EXAMPLE.read_text())
+    keys = set(example)
+    for section in ("network", "runtime"):
+        keys |= set(example.get(section) or {})
+    for stream in example["streams"]:
+        keys |= set(stream) | set(stream["output"]) | set(stream["capture"])
+        keys |= {key for camera in stream["cameras"] for key in camera}
+    assert all(f'"{key}"' in parser for key in keys), sorted(key for key in keys if f'"{key}"' not in parser)
+    # The values the example does write are ones the parser takes.
+    assert '"mailbox"' in parser and '"fifo"' in parser and "argus" in parser
+
+
 # --- the one-camera start, held to what it was -------------------------------------------------------------------
 
 ONE_CAMERA_RECEIVER = """version: 1

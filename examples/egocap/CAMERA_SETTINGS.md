@@ -119,7 +119,10 @@ beside the rate in use.
 ## A profile for three cameras
 
 A station with a head camera and two wrist cameras on one Orin runs them as three mono streams of one profile.
-[`configs/three-camera-settings.example.yaml`](configs/three-camera-settings.example.yaml) shows the structure. It
+There is an example for each capture backend of the sender; [Which example a station uses](#which-example-a-station-uses)
+says how to tell. [`configs/three-camera-settings.example.yaml`](configs/three-camera-settings.example.yaml) shows
+the structure for the SIPL backend and
+[`configs/three-camera-settings.argus.example.yaml`](configs/three-camera-settings.argus.example.yaml) for Argus. Each
 is an example, not a station's file: every value that belongs to one station is written `PLACEHOLDER_...` with a
 comment that says where the station finds it, and the launcher refuses the file while one is left (*... still
 holds placeholders (...); replace each with this station's value, which the comment beside it says where to
@@ -138,11 +141,46 @@ launcher refuses to start without them.
 is a template for a station whose cameras all arrive through the bridge; with it, and a filled-in profile, the
 command above starts as written.
 
+### Which example a station uses
+
+The sender captures through one of two backends, and a profile names the one it is written for
+(`capture_backend`). Which a station can use is a property of its Orin:
+
+| The Orin | Backend | Example |
+|---|---|---|
+| has the SIPL API installed (`/usr/src/jetson_sipl_api`) | `sipl` | `configs/three-camera-settings.example.yaml` |
+| has no SIPL API | `argus` | `configs/three-camera-settings.argus.example.yaml` |
+
+`deploy_sender.py user@orin check` tells: under *SIPL and multimedia packages* it prints `present:
+/usr/src/jetson_sipl_api` or `missing: /usr/src/jetson_sipl_api`. It only reads; nothing on the Orin is changed.
+Without the SIPL API the SIPL backend cannot be built there, so a SIPL profile's deploy fails; with it, either
+backend can be chosen.
+
+What differs between the two examples:
+
+| | SIPL example | Argus example |
+|---|---|---|
+| What names the cameras | A platform file, a platform name and link masks (`sipl.*`), then each stream's SIPL pipeline index | Each stream's Argus device index and sensor-mode index (`cameras[].device`, `cameras[].mode`), read from `build/argus_sender --list-modes` in a deployed release on the Orin |
+| `cameras[].device` is not | the GMSL link number | the number of the port the camera is cabled to |
+| Picture size | The sensor's own; the backend does not scale | The sensor mode's own, or a smaller one the sender scales to |
+| `nvargus-daemon` | Stopped by the launcher before the sender starts, since it holds the cameras | Left running: Argus capture goes through it |
+| Colour range the bridge is told | Full range (`--source-full-range`) | Limited range, the bridge's default |
+| Capture mode of each stream | Not used | `capture.mode`, below |
+
+**Capture modes on Argus.** The sender takes one stream for its priority stream: a stereo HEVC stream at the
+highest rate when there is one, otherwise the first stream at the highest rate. In the example that is `head`,
+which is listed first and runs at the rate all three share. The other streams' frames are matched to the priority
+stream's. A priority stream is captured in the default mode, `mailbox`; the sender refuses one in `fifo`. The two
+wrist streams are `fifo`: the sender keeps each one's last two frames and sends the one closest in time to the
+head's frame, where a `mailbox` stream is asked for one frame at each tick and has no second one to choose from.
+To make another camera the priority stream, list it first. `capture.fifo_length` belongs to a raw stream's own
+queue and is not applied to an HEVC stream; left out, it is 3, the least the sender accepts with `fifo`.
+
 **What the three streams share, and what each has of its own.**
 
 | Shared by all streams | Each stream's own |
 |---|---|
-| One sender process and one deployment on the Orin, from one uploaded file | Its SIPL pipeline index (`cameras[].device`), which is not the GMSL link number |
+| One sender process and one deployment on the Orin, from one uploaded file | Its SIPL pipeline index or Argus device index (`cameras[].device`), which is neither the GMSL link number nor a port's number |
 | One TCP connection to the PC (`network.port`), so one link carries all of them | Its picture size, which on the SIPL backend is the sensor's own |
 | One receiver process and one bridge process on the PC | Its HEVC bitrate (`output.bitrate_mbps`) |
 | One frame rate: the bridge's `--fps` is one value for every stream, so the launcher refuses streams at different rates | Its receiver output and CUDA IPC name, which is the stream's id |
@@ -299,7 +337,8 @@ timestamps; it does not configure the Orin or join LiveKit for anyone.
   config, the mock sender's command, the deploy commands and the stream descriptor it writes were read by those
   programs' own parsers; the bridge's command line was held only to the rules its guide states, since the bridge
   needs CUDA to build. `configs/three-camera-settings.example.yaml` holds a placeholder for every station value
-  and was never deployed. A first run on a station must check:
+  and was never deployed; `configs/three-camera-settings.argus.example.yaml` was written from the sender's guide
+  and was never deployed either, and what it says of capture modes is the guide's, not a measurement. A first run on a station must check:
   - that each stream arrives as the camera its role says: cover one lens at a time and see which tile goes dark,
     against the `stream '<id>': <role>, ...` lines the launcher prints;
   - that each corrected picture is corrected with its own camera's calibration: straight edges come out straight

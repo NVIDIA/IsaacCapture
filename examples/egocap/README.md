@@ -431,8 +431,10 @@ The station file is part of the command: the default one requests CaptureServer 
 refuses to start without. `recording/egocap/stations/ego_stations.bridged.example.yaml` is a template for a
 station whose cameras all arrive through the bridge.
 
-`configs/three-camera-settings.example.yaml` shows such a profile, with a placeholder for every value that belongs
-to one station; the launcher refuses it until each is filled in. The streams run at one frame rate, share the one
+`configs/three-camera-settings.example.yaml` shows such a profile for an Orin with the SIPL API, and
+`configs/three-camera-settings.argus.example.yaml` for one without it, which captures through Argus
+([`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md#which-example-a-station-uses) says how to tell). Each has a placeholder
+for every value that belongs to one station; the launcher refuses it until each is filled in. The streams run at one frame rate, share the one
 link between the Orin and the PC, and `--fps` and `--bitrate-mbps` set every stream alike. See
 [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md#a-profile-for-three-cameras) for what the streams share, what the
 station file and the station's roles on the page must then name, and the bitrate.
