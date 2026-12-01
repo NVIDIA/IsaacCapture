@@ -789,6 +789,11 @@ TEST_CASE("a plugin answers arguments it cannot use with its usage, under its ow
                  ContainsSubstring("both say where to listen"));
     REQUIRE_THAT(refused({ "--auto", "--camera=head" }), ContainsSubstring("give one kind"));
     REQUIRE_THAT(refused({ "--camera=head", "--slots=many" }), ContainsSubstring("--slots takes a whole number"));
+    // A flag that names something and is given without a value is a mistake, not a flag left out.
+    for (const std::string flag : { "--endpoint", "--instance", "--config" })
+    {
+        REQUIRE_THAT(refused({ "--camera=head", flag + "=" }), ContainsSubstring(flag + " is given without a value"));
+    }
     REQUIRE(opened.calls().empty());
 
     const Ended help = run_to_end(backend, { "--help" }, "/opt/plugins/camera_rig");

@@ -423,7 +423,8 @@ logged once, and again when the reason changes.
 
 A camera that goes away while the plugin runs, unplugged or no longer answering, is let go
 of and looked for like the others. Its readers stay connected. They get no frame set while it
-is away (`next` returns nothing), and when it is back its frame sets go on, in the next
+is away (`next` returns nothing), and neither does a reader that opens it meanwhile: what the
+camera saw before it left is not handed out. When it is back its frame sets go on, in the next
 generation, and the samples of its inertial sensor go on in their numbering. A camera that
 comes back with other streams than it had, another size or format, or without the inertial
 sensor it had, is not taken back, because its readers have the memory of the camera it was;
