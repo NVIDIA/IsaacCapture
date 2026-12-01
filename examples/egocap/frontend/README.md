@@ -469,7 +469,9 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
 - **Side panel (right).** Open until the operator closes it: the hand view on top while it is switched on, then the 3D
   tracking view, then the raw tracking tables and session details (Details scrolls inside itself, so it and the 3D
   view are never pushed off the screen; with the hand view above them a short window has no room for all three, and
-  the side panel scrolls to Details instead).
+  the side panel scrolls to Details instead). The session details list the capture server's own cameras with
+  their state; cameras that arrive over LiveKit are not in the capture status, so they are counted and named in
+  one line that points at the camera tiles and the Devices checklist for their state.
 - **Closing the side panel.** The button at the top of the divider, *Close side panel*, takes the panel and the
   divider out of the page, and the cameras, the status bar and the controls take the full width. The same button
   stays as a slim tab down the right edge of the page, now *Open side panel* (`SidebarToggle.tsx`); focus stays on

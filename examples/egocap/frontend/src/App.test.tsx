@@ -13,11 +13,11 @@
 import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import App from "./App";
+import App, { SourceStatusList, liveKitCamerasLine } from "./App";
 import { OPERATOR_SETTINGS_FIXTURE, SETTINGS_FIXTURE } from "./settingsTestDoubles";
 import { useCaptureSession, type AcceptedTracking, type CaptureSessionState } from "./useCaptureSession";
 import { Axes, HandJointOrder, PositionUnit, QuaternionOrder, type PreviewSnapshot } from "./captureProtocol";
-import { DeviceState, StatusReason } from "./captureStatus";
+import { DeviceState, StatusReason, type CaptureStatusResponse } from "./captureStatus";
 import { handDisplay, syntheticHand } from "./handTestDoubles";
 import type { ControllerDisplay, DecodedTracking, HandDisplay } from "./trackingDecoder";
 
@@ -492,6 +492,44 @@ describe("a hand whose glove delivers nothing", () => {
     expect(branchValue(branchSummary("Hands"))).toBe("Left 26/26 valid   Right 26/26 valid");
     expect(branchValue(branchSummary("Left hand"))).toBe("26/26 joints valid");
     expect(captions()).toEqual(["Left hand", "Right hand"]);
+  });
+});
+
+describe("the cameras of the session details", () => {
+  const cameraStatus = (name: string) => ({ name, stream_id: 1, status: DeviceState.CONNECTED, reason: StatusReason.NONE, error: "", intrinsics: null });
+  const statusWith = (cameras: unknown[]) => ({ status: { providers: [], devices: [], cameras } }) as unknown as CaptureStatusResponse;
+  const camerasSection = () => screen.getByRole("heading", { name: "Cameras" }).closest("section") as HTMLElement;
+  const overLiveKit = "3 cameras arrive over LiveKit: head, left_wrist, right_wrist. Their state is on the camera tiles and in the Devices checklist.";
+
+  it("names the cameras that arrive over LiveKit and never says that none is selected beside them", () => {
+    render(<SourceStatusList response={statusWith([])} live freshnessLabel={null} liveKitCameras={["head", "left_wrist", "right_wrist"]} />);
+    expect(within(camerasSection()).getByText(overLiveKit)).toBeTruthy();
+    expect(screen.queryByText("No cameras selected.")).toBeNull();
+  });
+
+  it("lists the capture server's cameras and the LiveKit ones together", () => {
+    render(<SourceStatusList response={statusWith([cameraStatus("cam_head")])} live freshnessLabel={null} liveKitCameras={["left_wrist"]} />);
+    expect(within(camerasSection()).getByText("cam_head")).toBeTruthy();
+    expect(within(camerasSection()).getByText("1 camera arrives over LiveKit: left_wrist. Their state is on the camera tiles and in the Devices checklist.")).toBeTruthy();
+    expect(screen.queryByText("No cameras selected.")).toBeNull();
+  });
+
+  it("says no camera is selected only of a session with no camera of either kind", () => {
+    render(<SourceStatusList response={statusWith([])} live freshnessLabel={null} />);
+    expect(within(camerasSection()).getByText("No cameras selected.")).toBeTruthy();
+    expect(liveKitCamerasLine([])).toBeNull();
+  });
+
+  it("is given the started session's LiveKit cameras by the page", () => {
+    const stream = (stream_id: number, name: string) => ({ kind: "livekit_camera", stream_id, name, url: "wss://lk", room: "r", publisher: "bridge", track: name, timestamp_basis: 4 });
+    const streams = [stream(16, "head"), stream(17, "left_wrist"), stream(18, "right_wrist")] as never;
+    // The preview of these cameras is not what is looked at here: it is refused its token and stays out of the way.
+    vi.stubGlobal("fetch", vi.fn(async () => ({ status: 503, ok: false, json: async () => ({}) })));
+    mockState(makeState({ phase: "connected", snapshot: makeSnapshot({ started: { session_id: "s1", running: true, mode: 0, streams } }) }));
+    render(<App />);
+    // The camera grid has a heading of the same name; the details' own list is the one read.
+    expect(within(document.querySelector(".source-groups") as HTMLElement).getByText(overLiveKit)).toBeTruthy();
+    expect(within(document.querySelector(".source-groups") as HTMLElement).queryByText("No cameras selected.")).toBeNull();
   });
 });
 
