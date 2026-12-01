@@ -107,6 +107,37 @@ the injected hand sits that far off the tracked one; with a controller, set
 Editor (`scripts/tactile_metadata`), a model rooted at `palm_link` needs URDF
 Alignment Position `(0, 0, -w)`; the editor does not save it.
 
+### Anatomical mapping for PTV1
+
+`--hand-mapping=anatomical-v4` selects the calibrated human skeleton instead of
+the default `mechanical` mapping. It uses SDK link rotations relative to the
+flat-hand calibration, fixed finger and thumb bone lengths, palm-fixed MCP/CMC
+centres, valid metacarpals, and anatomical joint radii. WRIST remains the origin
+with the fixed basis described above; the normal wrist source places the whole
+hand in the session. This profile was fitted to PTV1 recordings, separately for
+each hand; it is not a per-user calibration and is rejected for P1.
+
+The calibration is compiled into the plugin; no Python or URDF files are read
+at runtime.
+
+The CTS launcher can select the mapping through the environment:
+
+```bash
+REVOHUMAN_HAND_MAPPING=anatomical-v4 REVOHUMAN_WRIST_SOURCE=controller \
+  src/python/isaaccapture/cts/hand/capture/record.sh revohuman \
+  --plugin revohuman --note 'PTV1 anatomical-v4; built-in left/right calibration'
+```
+
+Run that command from the repository root, after building and installing the
+plugin and following the hand CTS prerequisites. The capture records the
+injected hand. The plugin's glove-open log identifies `anatomical-v4` and the
+SDK model hash.
+Conflicting environment and command-line mapping choices are refused.
+
+Anatomical mode refuses tactile metadata: the mechanical LBS binding does not
+follow the retargeted skeleton. Hand and encoder streams continue; tactile
+status reports failure rather than publishing a misplaced layout.
+
 ## Tactile
 
 | Collection | Contract |

@@ -40,7 +40,7 @@ constexpr std::int64_t kTactileMaxAgeNs = 100'000'000;
 enum class TactileSkip
 {
     None,
-    NoShape, //!< The SDK has no taxel layout for the glove.
+    NoShape, //!< No tactile geometry metadata compatible with this glove and hand mapping.
     NoTactile, //!< The product has no tactile sensors.
     Invalid,
     Uncalibrated,

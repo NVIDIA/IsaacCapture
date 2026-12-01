@@ -23,7 +23,7 @@ namespace revohuman
 constexpr std::size_t kGloveJointCount = RH_JOINT_COUNT;
 //! OpenXR hand joints.
 constexpr std::size_t kHandJointCount = core::HandJoint_NUM_JOINTS;
-//! The four non-thumb metacarpals are placeholders and never valid.
+//! Mechanical mapping: the four non-thumb metacarpals are placeholders and never valid.
 constexpr std::uint32_t kMappedHandMask =
     ((1u << kHandJointCount) - 1u) &
     ~((1u << core::HandJoint_INDEX_METACARPAL) | (1u << core::HandJoint_MIDDLE_METACARPAL) |
@@ -53,6 +53,12 @@ constexpr const char* hand_name(Hand hand)
 struct HandJointPoses
 {
     std::array<core::Pose, kHandJointCount> joints{};
+    std::array<float, kHandJointCount> radii = []
+    {
+        std::array<float, kHandJointCount> radii;
+        radii.fill(.01f);
+        return radii;
+    }();
     std::uint32_t position_valid_mask = 0;
     std::uint32_t orientation_valid_mask = 0;
 };

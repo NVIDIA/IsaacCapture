@@ -3,6 +3,10 @@
 
 # The hand mapping and the per-hand push pipeline, apart from OpenXR so they are unit-tested without a runtime.
 add_library(revohuman_core STATIC
+    anatomical.cpp
+    anatomical.hpp
+    anatomical_calibration.inc
+    hand_math.hpp
     hand_model.cpp
     hand_fit.inc
     hand_points.hpp

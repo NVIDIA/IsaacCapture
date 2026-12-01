@@ -31,6 +31,7 @@ namespace
 constexpr std::string_view kUsage =
     "Usage: revohuman_plugin\n"
     "         [--collection-prefix=NAME]\n"
+    "         [--hand-mapping=mechanical|anatomical-v4]\n"
     "         [--wrist-source=auto|hand_tracking|controller]\n"
     "         [--aim-to-wrist-left=px,py,pz,qx,qy,qz,qw] [--aim-to-wrist-right=px,py,pz,qx,qy,qz,qw]\n"
     "         [--plugin-root-id=ID]\n"
@@ -56,6 +57,15 @@ plugin_utils::WristSourceMode wrist_source_mode(const std::string& value, std::s
     if (value == "controller")
         return plugin_utils::WristSourceMode::Controller;
     throw std::invalid_argument(std::string(name) + " must be auto, hand_tracking or controller, got '" + value + "'");
+}
+
+HandMapping hand_mapping(const std::string& value)
+{
+    if (value == "mechanical")
+        return HandMapping::Mechanical;
+    if (value == "anatomical-v4")
+        return HandMapping::AnatomicalV4;
+    throw std::invalid_argument("hand mapping must be mechanical or anatomical-v4, got '" + value + "'");
 }
 
 // "px,py,pz,qx,qy,qz,qw" in meters, quaternion normalized.
@@ -93,6 +103,7 @@ try
     auto logger = isaaccapture::Logger::get("isaaccapture.plugins.revohuman.main");
     RevoHumanPluginConfig config;
     std::optional<std::string> wrist_flag;
+    std::optional<std::string> mapping_flag;
     for (int i = 1; i < argc; ++i)
     {
         const std::string_view arg = argv[i];
@@ -103,6 +114,8 @@ try
         }
         if (auto value = flag_value(arg, "--collection-prefix"))
             config.collection_prefix = *value;
+        else if (auto value = flag_value(arg, "--hand-mapping"))
+            config.hand_mapping = hand_mapping(*(mapping_flag = *value));
         else if (auto value = flag_value(arg, "--wrist-source"))
             config.wrist.mode = wrist_source_mode(*(wrist_flag = *value), "--wrist-source");
         else if (auto value = flag_value(arg, "--aim-to-wrist-left"))
@@ -118,6 +131,12 @@ try
         throw std::invalid_argument("--collection-prefix must not be empty");
     if (config.plugin_root_id && config.plugin_root_id->empty())
         throw std::invalid_argument("--plugin-root-id must not be empty");
+    if (const char* env = std::getenv("REVOHUMAN_HAND_MAPPING"); env != nullptr && *env != '\0')
+    {
+        if (mapping_flag && *mapping_flag != env)
+            throw std::invalid_argument("--hand-mapping disagrees with REVOHUMAN_HAND_MAPPING");
+        config.hand_mapping = hand_mapping(env);
+    }
     // The hand capture labels a take with this variable, so a flag that disagrees is refused.
     if (const char* env = std::getenv("REVOHUMAN_WRIST_SOURCE"); env != nullptr && *env != '\0')
     {

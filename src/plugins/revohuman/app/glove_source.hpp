@@ -46,7 +46,7 @@ class GloveSource
 {
 public:
     //! Throws std::runtime_error when the SDK cannot start. Gloves that never open are reported, not thrown.
-    GloveSource();
+    explicit GloveSource(HandMapping mapping = HandMapping::Mechanical);
     GloveSource(const GloveSource&) = delete;
     GloveSource& operator=(const GloveSource&) = delete;
 
@@ -95,6 +95,7 @@ public:
     void request_tare();
 
 private:
+    HandMapping mapping_;
     //! Frames the SDK buffers per glove between polls (1.3 s at 200 Hz).
     static constexpr std::uint32_t kQueueSize = 256;
     static constexpr std::uint32_t kTactileQueueSize = 512; //!< The SDK's split tactile queue per glove.

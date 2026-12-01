@@ -127,7 +127,7 @@ GloveSource::Sdk::~Sdk()
     rh_set_log_callback(nullptr, nullptr); // The SDK no longer calls into a plugin that may be unloading.
 }
 
-GloveSource::GloveSource()
+GloveSource::GloveSource(HandMapping mapping) : mapping_(mapping)
 {
     RhAutoKitOptions options;
     rh_autokit_options_init(&options);
@@ -253,7 +253,7 @@ std::optional<HandMeta> GloveSource::adopt(Hand hand, const Opened& opened)
     meta.device_id = std::string("revohuman_") + hand_name(hand) + (sn.empty() ? "" : "_" + sn);
     try
     {
-        HandModel model(meta.product_code);
+        HandModel model(meta.product_code, mapping_);
         for (std::size_t i = 0; i < kGloveJointCount; ++i)
         {
             char name[RH_ID_MAX + 16];
