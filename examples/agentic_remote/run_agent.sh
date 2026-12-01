@@ -10,8 +10,8 @@
 #                                  full stack, torch with CUDA and Warp
 #   AGENTIC_REMOTE_APAI_SRC        the src folder of the APAI checkout
 #   AGENTIC_REMOTE_EXPERIMENT_DIR  the experiment folder (experiment.stack: full)
-#   AGENTIC_REMOTE_CAMERA_PR       the camera_streamer example of the camera pull
-#                                  request (--camera link)
+#   AGENTIC_REMOTE_CAMERA_PR       the camera streamer's folder,
+#                                  examples/camera_streamer (--camera link)
 #   AGENTIC_REMOTE_ENV_DIR         the workstation's APAI Python environment
 #                                  (setup_workstation_env.sh), as an absolute
 #                                  path without a "." or ".." component;

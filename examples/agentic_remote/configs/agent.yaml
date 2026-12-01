@@ -133,9 +133,9 @@ task:
 
 camera:
   # The interpreter of the camera consumer (it has CuPy); the camera frame bridge
-  # runs under it: <camera pull request>/cuda_ipc_consumer/.venv/bin/python.
+  # runs under it: <camera streamer folder>/cuda_ipc_consumer/.venv/bin/python.
   bridge_python: ""
-  # The camera_streamer example of the camera pull request. Empty: the
+  # The camera streamer's folder, examples/camera_streamer. Empty: the
   # environment variable AGENTIC_REMOTE_CAMERA_PR.
   camera_pr: ""
   # ipc.socket_path of camera_receiver_rebot.yaml.

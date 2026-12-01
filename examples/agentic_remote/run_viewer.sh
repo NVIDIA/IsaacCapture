@@ -53,8 +53,8 @@
 #   AGENTIC_REMOTE_EXPERIMENT_DIR  the experiment folder, which holds thor_viewer.py
 #   AGENTIC_REMOTE_APAI_SRC        the src folder of the APAI checkout
 # For everything live (the picture, the arm, the live view), off without it:
-#   AGENTIC_REMOTE_CAMERA_PR       the camera_streamer example of the camera
-#                                  streamer's pull request
+#   AGENTIC_REMOTE_CAMERA_PR       the camera streamer's folder,
+#                                  examples/camera_streamer
 #
 # Exit code 2 and nothing started: a variable that cannot be used, an argument
 # of the above without its value, a --runs that names no folder, or a state

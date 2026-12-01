@@ -2834,20 +2834,23 @@ def test_the_readme_builds_isaac_capture_with_settings_the_build_has():
     for flag in flags:
         assert re.search(rf"^\s*(option|set)\({flag}\b", options, re.M), flag
         assert f"| `-D{flag}=" in step, flag
-    # The two stops of a configure without them, as the build's files say them.
+    # The two stops of a configure without them: each is an entry of the list of
+    # missing tools, which configure prints before it reads ClangFormat.cmake.
     told = troubleshooting()
-    for file, line in (
-        (
-            "ClangFormat.cmake",
-            "clang-format not found but ENABLE_CLANG_FORMAT_CHECK is ON",
-        ),
-        (
-            "CheckBuildDeps.cmake",
-            "glslangValidator (BUILD_VIZ=ON -- compiles Televiz shaders to SPIR-V)",
-        ),
+    check = (root / "cmake" / "CheckBuildDeps.cmake").read_text(encoding="utf-8")
+    listed = options.index("\nisaac_teleop_check_build_deps()\n")
+    assert listed < options.index("\ninclude(cmake/ClangFormat.cmake)\n")
+    before = one_line(readme_section("### Before the session day"))
+    for line in (
+        "clang-format-14 (ENABLE_CLANG_FORMAT_CHECK=ON)",
+        "glslangValidator (BUILD_VIZ=ON -- compiles the viz shaders to SPIR-V)",
     ):
-        assert line in (root / "cmake" / file).read_text(encoding="utf-8"), file
-        assert f"`{line}`" in told, line
+        assert f'list(APPEND _missing_tools "{line}")' in check, line
+        assert f"cmake, on the Thor: a list of missing tools with `{line}`" in told
+        # The step and the list of the session day name the program as the build does.
+        program = line.split()[0]
+        assert f"the program `{program}` is not installed" in step, program
+        assert f"for `{program}`" in before, program
     # The clone: no file of the example is one that Git LFS keeps.
     kept = (root / ".gitattributes").read_text(encoding="utf-8")
     suffixes = set(re.findall(r"^\*(\.\w+) filter=lfs", kept, re.M))
@@ -2888,7 +2891,7 @@ def test_the_readme_tells_the_camera_as_its_two_files_and_programs_have_it():
     script = (CONFIGS.parent / "run_camera_receiver.sh").read_text(encoding="utf-8")
     assert 'config="${here}/configs/camera_receiver_rebot.yaml"' in script
     # The texts of the camera streamer and of the experiment folder, where
-    # those folders are named: both are outside this repository.
+    # those folders are named.
     streamer = os.environ.get("AGENTIC_REMOTE_CAMERA_PR")
     if streamer:
         from pathlib import Path

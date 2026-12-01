@@ -2,12 +2,12 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-# Start the camera receiver of the camera pull request on the workstation with
+# Start the camera receiver of the camera streamer on the workstation with
 # this rig's configuration: set its environment, then exec its own run.sh.
 #   ./run_camera_receiver.sh --host <thor address>
 #
 # Needs in the environment:
-#   AGENTIC_REMOTE_CAMERA_PR  the camera_streamer example of the camera pull request
+#   AGENTIC_REMOTE_CAMERA_PR  the camera streamer's folder, examples/camera_streamer
 # A first argument that does not begin with "-" is another configuration file.
 set -euo pipefail
 
@@ -15,7 +15,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 pr="${AGENTIC_REMOTE_CAMERA_PR:-}"
 if [[ -z "${pr}" || ! -x "${pr}/camera_receiver/run.sh" ]]; then
-  echo "run_camera_receiver.sh: AGENTIC_REMOTE_CAMERA_PR must name the camera_streamer example of the camera pull request (it is '${pr}')" >&2
+  echo "run_camera_receiver.sh: AGENTIC_REMOTE_CAMERA_PR must name the camera streamer's folder, examples/camera_streamer (it is '${pr}')" >&2
   exit 2
 fi
 

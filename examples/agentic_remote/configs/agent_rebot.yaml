@@ -7,7 +7,7 @@
 # session. Angles are in rad, speeds in rad/s, times in s. A relative path is
 # taken from this file's folder. The paths name ${AGENTIC_REMOTE_EXPERIMENT_DIR}
 # (the workstation's copy of the experiment folder), ${AGENTIC_REMOTE_CAMERA_PR}
-# (the camera_streamer example of the camera pull request) and
+# (the camera streamer's folder, examples/camera_streamer) and
 # ${AGENTIC_REMOTE_ENV_DIR} (the workstation's APAI Python environment); the
 # program refuses any other variable and one that is not set.
 #

@@ -691,7 +691,7 @@ class Bridge:
 
 
 def load_cuda(camera_pr: Path, gpu_id: int) -> tuple[Any, Any]:
-    """The pull request's consumer module and CuPy, with the CUDA context made.
+    """The camera streamer's consumer module and CuPy, with the CUDA context made.
 
     The part of open_cuda_slots that takes time; it needs no receiver.
     """
@@ -715,7 +715,7 @@ def open_cuda_slots(
     gpu_id: int,
     loaded: tuple[Any, Any] | None = None,
 ) -> SlotReader:
-    """Open the receiver's slots with the pull request's CudaIpcClient (CuPy).
+    """Open the receiver's slots with the camera streamer's CudaIpcClient (CuPy).
 
     `loaded` is what load_cuda() gave, when it was called beforehand.
     """

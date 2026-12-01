@@ -172,9 +172,11 @@ steps for a session on the real arm are in [First run on the rig](#first-run-on-
   wall clock. Every permit quotes it, and the Thor refuses a permit whose evidence is too old.
 - **Self mask**: the arm's own pixels are removed from a depth image before it goes into the
   obstacle grid, with the arm pose at the time the camera frame was exposed.
-- **Camera sender**, **camera receiver**: the two programs of the camera streamer, an example
-  of a separate pull request: the sender runs on the Thor, the receiver on the workstation.
-  `AGENTIC_REMOTE_CAMERA_PR` names that example's folder. **Camera frame bridge**: a child
+- **Camera sender**, **camera receiver**: the two programs of the camera streamer, the
+  example `examples/camera_streamer` of this repository: the sender runs on the Thor, the
+  receiver on the workstation. `AGENTIC_REMOTE_CAMERA_PR` names that example's folder on
+  each machine (step 3 of [Set up and start the rig](#set-up-and-start-the-rig) says which
+  one). **Camera frame bridge**: a child
   process of the agent program that hands it the receiver's decoded stereo pairs.
 - **Experiment folder**: a folder outside this repository with the reBot rig's calibration, its
   depth code and its behaviour hooks for APAI. `AGENTIC_REMOTE_EXPERIMENT_DIR` names it. It is
@@ -260,9 +262,10 @@ inside it; [Layout](#layout) shows where.
 
 ## What it does not contain
 
-- APAI, the experiment folder and the camera streamer are not in this repository. The agent
-  program imports the first two from where their environment variables point;
-  `run_camera_receiver.sh` starts the third's receiver.
+- APAI and the experiment folder are not in this repository. The agent program imports
+  them from where their environment variables point. The camera streamer is another
+  example of this repository, `examples/camera_streamer`: `run_camera_receiver.sh`
+  starts its receiver from the folder `AGENTIC_REMOTE_CAMERA_PR` names.
 - No camera frame from a Thor has reached the camera input or the viewer's live picture
   in a test. Both are tested on recorded stereo pairs and on stereo pairs the tests make up.
 - No headset was connected. Every takeover and every motion of a person in the tests comes
@@ -6734,8 +6737,11 @@ GIT_LFS_SKIP_SMUDGE=1 git -C IsaacCapture pull --ff-only /absolute/path/isaac_ca
   in Git LFS.
 - **Write both commit ids into the session record.** After every change of the code,
   compare `git rev-parse HEAD` on both machines again before a program is started.
-- APAI, the experiment folder and the camera streamer are not part of the bundle. Each
-  machine has its own copy of each.
+- APAI and the experiment folder are not part of the bundle. Each machine has its own
+  copy of each. The bundle holds `examples/camera_streamer` as this commit has it, but
+  for its two `.remap` files, which are kept in Git LFS and which the rig's sender file
+  does not name. A checkout of another commit of the camera streamer (step 3) is not
+  part of the bundle.
 
 ### 2. Build Isaac Capture on the Thor
 
@@ -6753,7 +6759,7 @@ cmake --build build --parallel
 | `-DISAAC_TELEOP_PYTHON_VERSION=3.12` | Builds the Python package for Python 3.12, the version of APAI's environment on the Thor. Without it the build is for 3.11 |
 | `-DBUILD_VIZ=OFF` | Leaves out Televiz, Isaac Capture's own viewer, which no program of this example uses. Where the build would include it, configure stops when the program `glslangValidator` is not installed |
 | `-DBUILD_TESTING=OFF` | Leaves out Isaac Capture's unit tests, which the Thor does not run |
-| `-DENABLE_CLANG_FORMAT_CHECK=OFF` | Switches off the check of the code's formatting, which is on by default on Linux. With it on, configure stops when `clang-format` is not installed |
+| `-DENABLE_CLANG_FORMAT_CHECK=OFF` | Switches off the check of the code's formatting, which is on by default on Linux. With it on, configure stops when the program `clang-format-14` is not installed |
 
 The built package is the folder `<checkout>/build/python_package/Release`. That is the
 value of `AGENTIC_REMOTE_ISAAC_CAPTURE_PY` on the Thor. The workstation has its own
@@ -6783,10 +6789,18 @@ AGENTIC_REMOTE_CAMERA_PR=<camera streamer folder>
 # AGENTIC_REMOTE_TELEOP_LISTEN=<workstation address>
 ```
 
-`AGENTIC_REMOTE_CAMERA_PR` names the folder `examples/camera_streamer` of a checkout of
-the camera streamer. Check out commit `4deef30fd` of its branch `rahulsi/zed_streamer`,
-on both machines. No program checks the commit, and whether the rig's camera programs
-run it was not checked.
+`AGENTIC_REMOTE_CAMERA_PR` names a folder `examples/camera_streamer`: the one of this
+checkout, or the one of a checkout of commit `4deef30fd` of the branch
+`rahulsi/zed_streamer`, which is older. **Both machines take the same one.** The sender
+of this checkout sets a timing flag on every bundle of camera frames, and the receiver of
+`4deef30fd` refuses a flag it does not know (`unknown AVS1 bundle flags`): with this
+checkout's sender on the Thor and that receiver on the workstation no camera frame
+arrives. No program checks the commit, and whether the rig's camera programs run
+`4deef30fd` was not checked. This checkout's camera streamer was not run with a camera
+for this example. By reading and by test: the two tests of the camera frame bridge that
+read the camera streamer's files pass against this checkout's folder; the parser of its
+sender takes every key the parser of `4deef30fd` takes; and its sender, built without
+`WITH_SIPL` as by default, captures through Argus.
 
 `AGENTIC_REMOTE_VIEWER_HOST` is optional, and only `run_workstation.sh` reads it. It
 names the address the experiment's viewer listens on: the workstation's address on the
@@ -7246,8 +7260,8 @@ mistake that session made, or is one of the lines the programs print since the c
 | The line | What it means | What to do |
 |---|---|---|
 | git, at a clone on the Thor: an error that names `smudge filter lfs` | Git LFS tried to fetch pictures and meshes that the bundle does not hold | Clone again with `GIT_LFS_SKIP_SMUDGE=1` in front (step 1) |
-| cmake, on the Thor: a list of missing tools with `glslangValidator (BUILD_VIZ=ON -- compiles Televiz shaders to SPIR-V)` | The build would include Isaac Capture's viewer, which needs a tool the Thor does not have | Configure with `-DBUILD_VIZ=OFF` (step 2) |
-| cmake, on the Thor: `clang-format not found but ENABLE_CLANG_FORMAT_CHECK is ON` | The format check is on by default on Linux and needs `clang-format` | Configure with `-DENABLE_CLANG_FORMAT_CHECK=OFF` (step 2) |
+| cmake, on the Thor: a list of missing tools with `glslangValidator (BUILD_VIZ=ON -- compiles the viz shaders to SPIR-V)` | The build would include Isaac Capture's viewer, which needs a tool the Thor does not have | Configure with `-DBUILD_VIZ=OFF` (step 2) |
+| cmake, on the Thor: a list of missing tools with `clang-format-14 (ENABLE_CLANG_FORMAT_CHECK=ON)` | The format check is on by default on Linux and needs the program `clang-format-14`, which the Thor does not have | Configure with `-DENABLE_CLANG_FORMAT_CHECK=OFF` (step 2) |
 | `run_robot_app.sh: AGENTIC_REMOTE_THOR_PYTHON must name the Python of APAI's environment on the Thor (it is '')` | The variables are not set in this terminal, and the script was started without `--env` | Start it with `--env ~/agentic_remote_thor.env` as its first argument (step 3) |
 | `robot link service: the configuration cannot be used: allowed_peers must be a non-empty list, ...` | The service's file names no address it may take the robot connection from | Write `[<Thor address>]` into `allowed_peers` of `configs/link_service_rebot.yaml`, in the checkout the service is started from (step 5) |
 | Service: `refused a robot connection from <address>: not an allowed address`. Thor: `robot app: no robot connection: ...; dialing again every 1 s` | The robot app dials from an address that is not in `allowed_peers` | Write the address the service names into the list and start the service again. The robot app goes on dialing by itself |
@@ -7378,7 +7392,7 @@ stop.
   record. Nothing checks that the two are the same.
 - Isaac Capture is built on the Thor for the Python of APAI's environment there, with
   the four settings of [step 2](#2-build-isaac-capture-on-the-thor): without them
-  configure stops for `glslangValidator` and for `clang-format`.
+  configure stops for `glslangValidator` and for `clang-format-14`.
 - The camera sender is built on the Thor, and the rig's camera bring-up script is known
   ([step 8](#8-the-camera-from-the-thor-to-the-workstation)).
 - The variables of each machine are in one file
@@ -7414,7 +7428,13 @@ For part F, demo 2, in addition:
   environment of the owner's tested headset recipe, with the Isaac Capture build in front
   on `PYTHONPATH`. The workstation environment and the test folder's `.venv` cannot: they
   lack `websockets` and `cryptography`, which the CloudXR service needs
-  (`requirements-cloudxr.txt` of the build).
+  (`requirements-cloudxr.txt` of the build). That file asks for `websockets>=17.3`:
+  the service's proxy for the headset's page lets websockets read HTTP OPTIONS requests,
+  which a browser sends ahead of a request to another address, and by that file
+  websockets does so from 17.3 on. The service does not check the version: with an older
+  one it starts, and the headset's page may not connect. By reading; not run. Check it
+  before F1: `SRVPY -c "import websockets; print(websockets.__version__)"` prints 17.3 or
+  higher.
 - The human program runs on the Thor. There `AGENTIC_REMOTE_HUMAN_PYTHON` names the
   Python that `AGENTIC_REMOTE_THOR_PYTHON` names, which also needs PyYAML and pinocchio,
   and the other two variables of `run_human.sh` are those of `run_robot_app.sh`. The
@@ -7483,7 +7503,7 @@ its live picture showing; F8 takes it away on purpose.
 | # | Where | Do | Must show | Write down | Abort if |
 |---|---|---|---|---|---|
 | F0 | Workstation, Thor | Switch the screen lock and blanking off for the session; keep the viewer's window un-minimised with its tab in front and the live picture showing. From step 12's numbers choose `human.view_age_limit_s`: the highest age plus 0.2 s, at most 1.0 s. With a VIEW_STATUS every 0.2 s the age swings by about 0.2 s before any camera delay. Write the limit into `robot_app_human_check.yaml` and `robot_app_rebot.yaml` on the Thor. Then `quit` step 10's robot app (it is at rest) and start it again with its socket for the human program: `EX/run_robot_app.sh --config EX/configs/robot_app_human_check.yaml --arm sim --connect WS:47610 --human-socket ~/.agentic_remote/human.sock` | The Thor terminal prints `robot app: the human program's socket is ...` after its session line, and no line that begins `robot app: human driving is not tied to a live view`. The console's `WELCOME` says `driver sim`; `view` stays under the chosen limit | The ages; the limit chosen | The Thor terminal prints `robot app: human driving is not tied to a live view (human.require_live_view false)`: the file on the Thor does not require the live view; put `human.require_live_view: true` back. The highest age is above 0.8 s or drifts: no human motion today |
-| F1 | Workstation | Terminal T1: `TELEOP_CLIENT_WARMUP_END_TIMEOUT_MS=0 PYTHONPATH=BUILD/python_package/Release SRVPY -m isaaccapture.cloudxr.service run --accept-eula --setup-oob --usb-local`. Without that variable the web client on the headset drops the stream after about 30 s. Then terminal T2, on the address the Thor reaches: `PYTHONPATH=BUILD/python_package/Release SRVPY -m isaaccapture.teleop_session_server --listen tcp://WS:47600` | T2 prints `Teleop Session Server listening on ...`, then logs `No headset is connected to CloudXR; waiting for one` | Both start lines | Exit code 1: CloudXR is not available |
+| F1 | Workstation | First `SRVPY -c "import websockets; print(websockets.__version__)"`, which must print 17.3 or higher (see [Before the session day](#before-the-session-day)). Then terminal T1: `TELEOP_CLIENT_WARMUP_END_TIMEOUT_MS=0 PYTHONPATH=BUILD/python_package/Release SRVPY -m isaaccapture.cloudxr.service run --accept-eula --setup-oob --usb-local`. Without that variable the web client on the headset drops the stream after about 30 s. Then terminal T2, on the address the Thor reaches: `PYTHONPATH=BUILD/python_package/Release SRVPY -m isaaccapture.teleop_session_server --listen tcp://WS:47600` | T2 prints `Teleop Session Server listening on ...`, then logs `No headset is connected to CloudXR; waiting for one` | The websockets version; both start lines | Exit code 1: CloudXR is not available |
 | F2 | Thor, second terminal | Start the human program before the headset is connected, with the variables of `run_robot_app.sh` set: `AGENTIC_REMOTE_HUMAN_PYTHON="$AGENTIC_REMOTE_THOR_PYTHON" bash EX/run_human.sh --config EX/configs/human_rebot.yaml` | `human program: teleop; driver sim; arm model rebot_rs, 6 joints`; then `human program: Teleop Session Server connecting_openxr: ...` or `waiting_for_headset: ...`. Console: `human program at the robot app`, `headset <that stage>` and `takeover: not possible: no fresh controller data: stage ...` | The lines | The human program ends. `cannot attach to the robot link service or the robot app: ...`: the robot app of F0 was started without `--human-socket`, or with another path than `socket_path` of `human_rebot.yaml`. `no_server` while T2 runs: `teleop.endpoint` still holds its placeholder, T2 does not listen on `WS`, or the workstation's firewall keeps the Thor from port 47600 |
 | F3 | Headset | Headset on the USB cable. In the web client's panel switch Headless on, then press Connect | T2 logs `Opened the OpenXR session`; its line `Serving robot app 'agentic_remote_human' ...` names the human program. Without a restart of the human program: `human program: Teleop Session Server ready`, `human program: right controller seen`; console `headset ready` | The time from Connect to `ready` | No `ready` within 2 minutes. `NotSupportedError` in a loop on the headset: switch Headless on, press Connect by hand, restart T2 |
 | F4 | Thor, second terminal | Read the human program's report line for one minute | `stage ready`; tick age, state age and round trip steady | Each of the three: lowest, middle, highest. The tick age is that of SAMPLES that crossed the wired link. The round trip is the way through the robot app's own socket both ways plus one pass of the human program. Also `controller X s` of the console's status line: the sample age with the way to the robot app in it | The tick age comes near `teleop.max_tick_age_s` (0.15 s), or the round trip is above 0.1 s or drifts: find out why before any human motion |
