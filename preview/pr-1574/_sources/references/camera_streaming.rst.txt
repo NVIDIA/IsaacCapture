@@ -370,7 +370,13 @@ The source kind is selected by the ``type`` field of each entry in the YAML ``ca
        :ref:`recorded-camera-streaming`.
    * - ``synthetic``
      - Debugging tool — GPU-generated test pattern, no camera or file required. ``stereo: true`` adds
-       a ``disparity_px`` offset between the eyes.
+       a ``disparity_px`` offset between the eyes; with it, ``scene: room`` shows a furnished room
+       to a slowly turning pair of eyes instead, with real depth. The room is an MJCF scene file
+       that ships with the example, drawn by the MuJoCo renderer in ``isaaccapture``. ``scene``
+       also takes the path of a scene file of your own: the camera rests at its site named
+       ``camera``, looking along the site's -z axis with +y up. Needs Linux and the NVIDIA
+       driver's EGL (``libEGL.so.1``). Local only, like the stereo pattern: ``camera_streamer``
+       does not send it.
 
 .. _camera-streaming-live-camera:
 
@@ -426,7 +432,8 @@ stereo submits, and ``swap_uv: true`` for the observed SHW5G color layout. Some 
 stacks also require running ``nvargus-daemon`` with ``enableCamInfiniteTimeout=1``.
 
 Other ready-to-edit configs include ``realsense.yaml``, ``synthetic.yaml``,
-``synthetic_stereo.yaml``, ``synthetic_xr_3up.yaml``, and ``multi_camera.yaml`` in
+``synthetic_stereo.yaml``, ``synthetic_room.yaml``, ``synthetic_xr_3up.yaml``, and
+``multi_camera.yaml`` in
 :code-dir:`configs/ <examples/camera_viz/configs>`.
 
 Display modes
@@ -795,6 +802,10 @@ its own plane (and, in split mode, its own RTP port). Abbreviated:
        sensor_mode: 0            # argus only
        repeat_capture: true      # argus only — use repeat requests when supported
        pair_emit_mode: both      # argus independent stereo only: either | both
+       scene: room               # synthetic stereo only, optional — in place of the test pattern,
+                                 # draw a scene for a slowly turning pair of eyes: room, or the
+                                 # path of an MJCF file, relative to this YAML (Linux with EGL;
+                                 # local only: not sent over RTP)
        exposure: auto            # zed only, optional — auto | 0..100; also gain, white_balance
                                  # (auto | 2800..6500), brightness, contrast, saturation,
                                  # sharpness (0..8), gamma (1..9). Absent keys leave the camera
