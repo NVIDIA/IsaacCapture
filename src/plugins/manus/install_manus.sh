@@ -255,8 +255,9 @@ run cmake -S . -B "$BUILD_DIR" -DCMAKE_BUILD_TYPE=Release -DBUILD_PLUGINS=ON \
     -DBUILD_VIZ=OFF -DENABLE_CLANG_FORMAT_CHECK=OFF \
     -DMANUS_SDK_ROOT="$SCRIPT_DIR/ManusSDK" \
     || die "cmake configure failed"
+# Every target the manus install component carries has to be built first: the install below fails on a missing one.
 run cmake --build "$BUILD_DIR" \
-    --target manus_hand_plugin manus_hand_tracker_printer -j"$(nproc)" \
+    --target manus_hand_plugin manus_hand_tracker_printer manus_glove_calibrator -j"$(nproc)" \
     || die "build failed"
 run cmake --install "$BUILD_DIR" --component manus || die "install failed"
 done_ok
@@ -268,6 +269,7 @@ cat <<EOF
 === Installation Complete ===
   SDK:                $SCRIPT_DIR/ManusSDK
   Plugin executable:  $INSTALL_PREFIX/plugins/manus/manus_hand_plugin
+  Glove calibrator:   $INSTALL_PREFIX/plugins/manus/manus_glove_calibrator
   Printer diagnostic: $BUILD_DIR/bin/manus_hand_tracker_printer
 EOF
 
