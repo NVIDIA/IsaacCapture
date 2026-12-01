@@ -462,7 +462,7 @@ from setup and a camera-free first run to real cameras and the robot → worksta
 It is the primary user guide for the sample, including commands, configuration, controller
 bindings, and troubleshooting.</p>
 <figure class="align-default" id="id1">
-<a class="no-image-zoom reference internal image-reference" href="../_images/televiz_2d.gif"><img alt="camera_viz in window mode with synthetic multi-camera feeds" class="no-image-zoom" src="../_images/televiz_2d.gif" style="width: 420px;" />
+<a class="no-image-zoom reference internal image-reference" href="../_images/camera_viz_2d.gif"><img alt="camera_viz in window mode with synthetic multi-camera feeds" class="no-image-zoom" src="../_images/camera_viz_2d.gif" style="width: 420px;" />
 </a>
 <figcaption>
 <p><span class="caption-text"><code class="docutils literal notranslate"><span class="pre">camera_viz</span></code> in XR mode — one plane per camera.</span><a class="headerlink" href="#id1" title="Link to this image">#</a></p>
@@ -1087,10 +1087,11 @@ pose shift (no effect on the equirect sphere at its default infinite radius).</p
 <p>Surfaces are composited by the OpenXR runtime, which keeps them sharp under head motion and lets
 CloudXR stream them efficiently (see
 <a class="reference internal" href="../development/visualization.html#openxr-composition-layers"><span class="std std-ref">OpenXR composition layers</span></a>). For flat planes only,
-<code class="docutils literal notranslate"><span class="pre">compositor:</span> <span class="pre">televiz</span></code> opts a camera back into the visualization module’s built-in compositor.
-On Jetson Orin (CloudXR experimental runtime), set <code class="docutils literal notranslate"><span class="pre">compositor:</span> <span class="pre">televiz</span></code> so the plane is not
+<code class="docutils literal notranslate"><span class="pre">compositor:</span> <span class="pre">builtin</span></code> opts a camera back into the visualization module’s built-in compositor.
+On Jetson Orin (CloudXR experimental runtime), set <code class="docutils literal notranslate"><span class="pre">compositor:</span> <span class="pre">builtin</span></code> so the plane is not
 left black; see Troubleshooting below. On the module’s own API the same switch is
-<code class="docutils literal notranslate"><span class="pre">openxr_composition</span> <span class="pre">=</span> <span class="pre">False</span></code> (see <a class="reference internal" href="../development/visualization.html#orin-openxr-composition"><span class="std std-ref">Jetson Orin, XR</span></a>).</p>
+<code class="docutils literal notranslate"><span class="pre">openxr_composition</span> <span class="pre">=</span> <span class="pre">False</span></code> (see <a class="reference internal" href="../development/visualization.html#orin-openxr-composition"><span class="std std-ref">Jetson Orin, XR</span></a>). The
+earlier value <code class="docutils literal notranslate"><span class="pre">televiz</span></code> is still accepted.</p>
 <section id="aiming-an-equirect">
 <h3><a class="toc-backref" href="#id20" role="doc-backlink">Aiming an equirect</a><a class="headerlink" href="#aiming-an-equirect" title="Link to this heading">#</a></h3>
 <p>The middle of the texture maps to the sphere pose’s <strong>−z</strong> direction and the middle row to
@@ -1280,7 +1281,7 @@ its own plane (and, in split mode, its own RTP port). Abbreviated:</p>
 <span class="w">      </span><span class="c1"># stereo_plane_distance_cm: 0   # gap between the eyes' planes</span>
 <span class="w">      </span><span class="c1"># shape: quad           # quad | cylinder | equirect (cylinder/equirect are XR-only)</span>
 <span class="w">      </span><span class="c1"># equirect_yaw_deg: 0.0  # equirect: heading the middle of the feed points at</span>
-<span class="w">      </span><span class="c1"># compositor: openxr    # openxr (default) | televiz — quads only</span>
+<span class="w">      </span><span class="c1"># compositor: openxr    # openxr (default) | builtin — quads only</span>
 <span class="w">      </span><span class="c1"># cylinder_radius_m: 2.0</span>
 <span class="w">      </span><span class="c1"># cylinder_angle_deg: 90</span>
 </pre></div>
@@ -1342,12 +1343,12 @@ environment; rerun <code class="docutils literal notranslate"><span class="pre">
 <a class="reference internal" href="../teleop/quick_start.html#connect-xr-headset"><span class="std std-ref">5. Connect an XR headset</span></a>.</p></li>
 <li><p><strong>Black camera plane on Orin</strong> — with the CloudXR experimental runtime on Orin, the default
 OpenXR compositor shows the camera plane but leaves its contents black. Under the camera’s
-<code class="docutils literal notranslate"><span class="pre">display.placements</span></code> entry, set <code class="docutils literal notranslate"><span class="pre">compositor:</span> <span class="pre">televiz</span></code> (quads only). The same feed displays
+<code class="docutils literal notranslate"><span class="pre">display.placements</span></code> entry, set <code class="docutils literal notranslate"><span class="pre">compositor:</span> <span class="pre">builtin</span></code> (quads only). The same feed displays
 correctly with this workaround:</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">display</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">placements</span><span class="p">:</span>
 <span class="w">    </span><span class="nt">cam</span><span class="p">:</span>
-<span class="w">      </span><span class="nt">compositor</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">televiz</span>
+<span class="w">      </span><span class="nt">compositor</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">builtin</span>
 </pre></div>
 </div>
 </li>

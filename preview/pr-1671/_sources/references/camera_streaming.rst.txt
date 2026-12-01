@@ -20,7 +20,7 @@ from setup and a camera-free first run to real cameras and the robot → worksta
 It is the primary user guide for the sample, including commands, configuration, controller
 bindings, and troubleshooting.
 
-.. figure:: ../_static/televiz_2d.gif
+.. figure:: ../_static/camera_viz_2d.gif
    :alt: camera_viz in window mode with synthetic multi-camera feeds
    :width: 420px
    :class: no-image-zoom
@@ -604,10 +604,11 @@ pose shift (no effect on the equirect sphere at its default infinite radius).
 Surfaces are composited by the OpenXR runtime, which keeps them sharp under head motion and lets
 CloudXR stream them efficiently (see
 :ref:`OpenXR composition layers <openxr-composition-layers>`). For flat planes only,
-``compositor: televiz`` opts a camera back into the visualization module's built-in compositor.
-On Jetson Orin (CloudXR experimental runtime), set ``compositor: televiz`` so the plane is not
+``compositor: builtin`` opts a camera back into the visualization module's built-in compositor.
+On Jetson Orin (CloudXR experimental runtime), set ``compositor: builtin`` so the plane is not
 left black; see Troubleshooting below. On the module's own API the same switch is
-``openxr_composition = False`` (see :ref:`Jetson Orin, XR <orin-openxr-composition>`).
+``openxr_composition = False`` (see :ref:`Jetson Orin, XR <orin-openxr-composition>`). The
+earlier value ``televiz`` is still accepted.
 
 Aiming an equirect
 ^^^^^^^^^^^^^^^^^^
@@ -824,7 +825,7 @@ its own plane (and, in split mode, its own RTP port). Abbreviated:
          # stereo_plane_distance_cm: 0   # gap between the eyes' planes
          # shape: quad           # quad | cylinder | equirect (cylinder/equirect are XR-only)
          # equirect_yaw_deg: 0.0  # equirect: heading the middle of the feed points at
-         # compositor: openxr    # openxr (default) | televiz — quads only
+         # compositor: openxr    # openxr (default) | builtin — quads only
          # cylinder_radius_m: 2.0
          # cylinder_angle_deg: 90
 
@@ -892,7 +893,7 @@ Troubleshooting
   :ref:`connect-xr-headset`.
 - **Black camera plane on Orin** — with the CloudXR experimental runtime on Orin, the default
   OpenXR compositor shows the camera plane but leaves its contents black. Under the camera's
-  ``display.placements`` entry, set ``compositor: televiz`` (quads only). The same feed displays
+  ``display.placements`` entry, set ``compositor: builtin`` (quads only). The same feed displays
   correctly with this workaround:
 
   .. code-block:: yaml
@@ -900,7 +901,7 @@ Troubleshooting
      display:
        placements:
          cam:
-           compositor: televiz
+           compositor: builtin
 
 - **``type: argus`` is unavailable** — rerun setup on the Jetson with ``--with-argus`` and confirm
   the Jetson Multimedia API Argus headers exist under ``/usr/src/jetson_multimedia_api/argus``.

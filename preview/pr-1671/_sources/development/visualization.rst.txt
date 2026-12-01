@@ -140,7 +140,7 @@ layer setup is identical; you just drive a frame loop (see `Frame loop`_) rather
       layer_cfg.openxr_composition = False
 
    Cylinder and equirect layers cannot opt out. In :doc:`/references/camera_streaming` the
-   same switch is YAML ``compositor: televiz`` (quads only).
+   same switch is YAML ``compositor: builtin`` (quads only).
 
 Session configuration
 ---------------------
@@ -163,7 +163,7 @@ Session configuration
      - Render size for window and offscreen modes. Ignored in XR (the runtime dictates per-eye
        resolution; query it with ``get_recommended_resolution()``).
    * - ``app_name``
-     - ``"televiz"``
+     - ``"isaaccapture.viz"``
      - OpenXR application name.
    * - ``required_extensions``
      - ``[]``
