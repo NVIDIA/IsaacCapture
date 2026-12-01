@@ -451,8 +451,13 @@ class _OakdDevice:
 
     def stop(self) -> None:
         with self._lock:
-            self._stop.set()
-            thread = self._thread
+            self._stop_producer()
+
+    def _stop_producer(self) -> None:
+        """Under the lock, so that a start waits for the producer to end
+        and then makes a new one."""
+        self._stop.set()
+        thread = self._thread
         if thread is None:
             return
         thread.join(timeout=_STOP_S)
@@ -481,9 +486,8 @@ class _OakdDevice:
             if self._refcount <= 0:
                 return
             self._refcount -= 1
-            if self._refcount > 0:
-                return
-        self.stop()
+            if self._refcount == 0:
+                self._stop_producer()
 
     def latest(self, stream_name: str) -> Optional[Frame]:
         """The newest image of one stream, once."""

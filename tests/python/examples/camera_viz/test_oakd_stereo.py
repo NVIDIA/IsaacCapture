@@ -1235,3 +1235,41 @@ def test_a_viewer_stopped_twice_starts_again_on_one_device(depthai):
     finally:
         pair.stop()
     assert len(depthai) == 2 and depthai[1].closed
+
+
+@requires_gpu
+def test_an_eye_started_as_the_other_stops_the_device_gets_one_that_runs(depthai):
+    class Lock:  # the device's lock; ``after`` runs once it is next let go
+        def __init__(self):
+            self._lock, self.after = threading.Lock(), None
+
+        def __enter__(self):
+            self._lock.acquire()
+
+        def __exit__(self, *_exc):
+            self._lock.release()
+            after, self.after = self.after, None
+            if after is not None:
+                after()
+
+    [pair] = build_local_camera(PAIR)
+    left, right = pair.left, pair.right
+
+    def start_the_other():  # on a thread of its own, as a second sender would
+        thread = threading.Thread(target=right.start)
+        thread.start()
+        thread.join(10.0)
+        assert not thread.is_alive()
+
+    left.start()
+    try:
+        _wait(left)
+        lock = left._device._lock = Lock()
+        lock.after = start_the_other  # between the last stop and what follows it
+        left.stop()
+        right.latest()  # what the first session left
+        _wait(right, 3)
+    finally:
+        right.stop()
+        left.stop()
+    assert all(device.closed for device in depthai)
