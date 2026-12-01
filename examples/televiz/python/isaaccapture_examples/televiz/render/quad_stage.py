@@ -42,10 +42,9 @@ from .viewpoint import (
 log = logging.getLogger("isaaccapture.televiz.render.quad_stage")
 
 #: How many frames wait for their pose. A pose always lands after its
-#: frame, so a buffer the size of a source's ring stops joining as soon as
-#: tracking takes longer than the ring covers, and the view freezes, then
-#: snaps. A frame parked past the ring may show newer pixels under its own
-#: slightly older pose, which is the lesser fault.
+#: frame: with too few, the view stops joining as soon as tracking takes
+#: longer than they cover, and it freezes, then snaps. Each waiting frame
+#: holds its images on the GPU.
 MAX_PENDING_FRAMES = 16
 
 #: Wake interval of the join loop. The image mailbox holds one frame, so an
