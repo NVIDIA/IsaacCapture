@@ -22,7 +22,7 @@ import cv2
 import numpy as np
 import zarr
 
-from .episode_store import TIMESTAMP_FIELDS, NumericSourceSpec, VideoSourceSpec
+from .episode_store import SEQUENCE_FIELD, TIMESTAMP_FIELDS, NumericSourceSpec, VideoSourceSpec
 
 
 class Outcome(Enum):
@@ -68,9 +68,13 @@ def _check_schema(
     wanted: dict[str, dict[str, tuple[str, tuple[int, ...]]]] = {}
     for spec in numeric:
         fields = {f.name: (f.dtype, f.shape) for f in spec.fields}
-        wanted[spec.name] = {**{t: ("float64", ()) for t in TIMESTAMP_FIELDS}, **fields}
+        wanted[spec.name] = {
+            **{t: ("float64", ()) for t in TIMESTAMP_FIELDS},
+            SEQUENCE_FIELD: ("int64", ()),
+            **fields,
+        }
     for vspec in video:
-        wanted[vspec.name] = {t: ("float64", ()) for t in TIMESTAMP_FIELDS}
+        wanted[vspec.name] = {**{t: ("float64", ()) for t in TIMESTAMP_FIELDS}, SEQUENCE_FIELD: ("int64", ())}
         if vspec.intrinsics:
             wanted[vspec.name]["intrinsics"] = ("float64", (3, 3))
     for source, arrays in wanted.items():
@@ -79,7 +83,9 @@ def _check_schema(
             continue
         for name, (dtype, shape) in arrays.items():
             if name not in group[source]:
-                issues.append(f"{source}/{name}: array missing")
+                # Episodes recorded before sequence numbers existed have no such array; that is not corruption.
+                if name != SEQUENCE_FIELD:
+                    issues.append(f"{source}/{name}: array missing")
                 continue
             array = group[source][name]
             if array.dtype != np.dtype(dtype) or tuple(array.shape[1:]) != shape:
