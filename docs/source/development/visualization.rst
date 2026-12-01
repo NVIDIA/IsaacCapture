@@ -30,6 +30,13 @@ The module ships inside the ``isaaccapture`` wheel — install it from PyPI:
 
    pip install isaaccapture
 
+The examples on this page pass CuPy arrays, and the plain wheel does not install CuPy. On Linux it
+comes with the ``cloudxr`` extra:
+
+.. code-block:: bash
+
+   pip install "isaaccapture[cloudxr]"
+
 The published wheels (Linux x86_64 / aarch64, CPython 3.11–3.13) bundle the compiled
 ``isaaccapture.viz`` module, so **no source build is required**. Verify with:
 
@@ -124,8 +131,9 @@ A minimal offscreen render-and-readback (no GPU display, no headset):
    session.destroy()
 
 For a window or headset, set ``mode`` to ``DisplayMode.kWindow`` or ``DisplayMode.kXr`` instead. The
-layer setup is identical; you just drive a frame loop (see `Frame loop`_) rather than the one-shot
-``readback_to_host()``, which is offscreen-only.
+layer setup is identical, except that in XR the quad also needs a placement (see `QuadLayer`_); you
+just drive a frame loop (see `Frame loop`_) rather than the one-shot ``readback_to_host()``, which
+is offscreen-only.
 
 .. _orin-openxr-composition:
 
@@ -505,11 +513,14 @@ The renderer runs **in-loop** with the frame loop: read the predicted view poses
    while running:
        info = session.begin_frame()
        if info.should_render:
-           # Render against THIS frame's per-eye poses (info.views[i].pose + .fov).
-           color, depth = renderer.render(info.views)        # RGBA8 + D32F CUDA buffers
+           # Render against THIS frame's per-eye poses (info.views[i].pose + .fov):
+           # one (RGBA8 color, D32F depth) pair of CUDA buffers per view.
+           buffers = renderer.render(info.views)
            if layer.stereo:
+               (left_color, left_depth), (right_color, right_depth) = buffers
                layer.submit(left_color, left_depth, right_color, right_depth, stream=cuda_stream)
            else:
+               color, depth = buffers[0]
                layer.submit(color, depth, stream=cuda_stream)
        session.end_frame()
 
