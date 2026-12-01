@@ -135,6 +135,9 @@ BACKEND_GRACE_S = 90.0
 STOP_SIGNALS = tuple(sig for sig in (signal.SIGTERM, getattr(signal, "SIGHUP", None)) if sig is not None)
 # Seconds a killed child, and whatever is left of its process group, is given to be gone before it is reported.
 KILL_WAIT_S = 5.0
+# Signals that mean stop and come closer together than this are one request: a terminal's Ctrl-C and the copy a
+# wrapper passes on. One that comes later, while nothing has stopped, asks again.
+SAME_REQUEST_S = 1.0
 # The launcher's own log in the run directory: what it and its helpers print, so its output need not be piped.
 LAUNCHER_LOG = "launcher.log"
 # Where CaptureServer listens: its own default port, which the backend's default address names too.
@@ -1260,13 +1263,16 @@ def run_supervised(stack: "Stack", command: list[str]) -> int:
 
     A required child that dies meanwhile stops the helper and raises, instead of going unnoticed until it returns.
     """
-    process = subprocess.Popen(command, **stack.helper_output)
+    process = None
     try:
+        # A stop request waits until the helper is one the ``finally`` below ends.
+        with stack.creating():
+            process = subprocess.Popen(command, **stack.helper_output)
         while process.poll() is None:
             raise_if_a_child_exited(stack)
             time.sleep(1)
     finally:
-        if process.poll() is None:
+        if process is not None and process.poll() is None:
             process.kill()
             process.wait()
     return process.returncode
@@ -1303,6 +1309,9 @@ class Stack:
         #: The output arguments of a helper run beside the children (``RunLog.for_helper``); none sends its
         #: output straight to the terminal.
         self.helper_output: Mapping[str, int] = {}
+        #: What a process is created under, so that a stop request cannot land between its creation and the
+        #: line that makes the stop cover it (``StopRequest.held``); nothing by default.
+        self.creating: Callable[[], contextlib.AbstractContextManager[None]] = contextlib.nullcontext
 
     def start(
         self,
@@ -1324,7 +1333,7 @@ class Stack:
         log = self.workdir / f"{name}.log"
         # A new session makes the child the leader of its own process group, so a signal to the group reaches
         # anything it spawned and never this script.
-        with log.open("w") as handle:
+        with self.creating(), log.open("w") as handle:
             try:
                 process = subprocess.Popen(
                     list(command),
@@ -1337,9 +1346,10 @@ class Stack:
             except OSError as error:
                 # A wrong tool path is an operator mistake, so say which tool instead of printing a traceback.
                 raise StartupError(f"cannot start {name} ({command[0]}): {error}") from error
-        # Registering the child here is what makes stop_all() cover it even if a later step fails.
-        child = Managed(name, process, log, grace_s, leader_only, optional)
-        self.children.append(child)
+            # Registering the child here is what makes stop_all() cover it even if a later step fails. Inside
+            # the block that holds a stop request back: a child that exists is one the stop knows of.
+            child = Managed(name, process, log, grace_s, leader_only, optional)
+            self.children.append(child)
         print(f"started {name} (pid {process.pid}); log {log}")
         return child
 
@@ -1539,23 +1549,65 @@ def leave(status: int) -> NoReturn:
 
 class StopRequest:
     """What ``main`` does on Ctrl-C, SIGTERM and SIGHUP: the first of them takes the Ctrl-C path, so a closed
-    terminal stops the stack like Ctrl-C does, and any that follows raises nothing.
+    terminal stops the stack like Ctrl-C does, and one that comes with it raises nothing.
 
     Two can arrive together: a terminal's Ctrl-C reaches the launcher and a wrapper that runs it, which may pass
     its own on. The second must not cut the stop off before it has begun; once the stop runs, its own handlers
     take such a signal as a request to hurry.
+
+    A request is held while a child is being created (``held``): raised between the child's creation and its
+    registration it would leave a child the stop does not know of. And a request can be lost: what it raises
+    inside a finalizer is printed and dropped by the interpreter. So a signal that comes later than
+    ``SAME_REQUEST_S`` after the last request, while the stop has not begun, asks again.
     """
 
-    def __init__(self) -> None:
-        """Nothing has asked for a stop yet."""
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        """Nothing has asked for a stop yet. ``clock`` tells how far apart two signals are."""
         self.asked = False
+        self._clock = clock
+        self._asked_at = 0.0
+        # While a child is being created a request waits; whether one came meanwhile.
+        self._held = False
+        self._waiting = False
+        # Once the stop has begun nothing asks for it again.
+        self._begun = False
 
     def __call__(self, signum, frame) -> None:
-        """Ask for the stop once, by raising ``KeyboardInterrupt`` where the main thread is."""
-        if self.asked:
+        """Ask for the stop, by raising ``KeyboardInterrupt`` where the main thread is, unless the stop has
+        begun, this is the request just made, or a child is being created."""
+        if self._begun:
             return
-        self.asked = True
+        # One that comes with the first is the same request; a later one found the first unanswered.
+        if self.asked and self._clock() - self._asked_at < SAME_REQUEST_S:
+            return
+        if self._held:
+            # Asked for once the child is registered, so that the stop finds it.
+            self._waiting = True
+            return
+        self._ask()
+
+    def _ask(self) -> None:
+        """Note the request and when it was made, and raise it."""
+        self.asked, self._asked_at = True, self._clock()
         raise KeyboardInterrupt
+
+    @contextlib.contextmanager
+    def held(self) -> Iterator[None]:
+        """Keep a stop request from raising inside the block; one that came meanwhile is raised when the block
+        has ended. For the lines between a child's creation and its registration."""
+        self._held = True
+        try:
+            yield
+        finally:
+            self._held = False
+        if self._waiting:
+            self._waiting = False
+            self._ask()
+
+    def begun(self) -> None:
+        """The stop that was asked for is being carried out: no later signal asks for it again. The stop's own
+        handlers take signals from here on, and this one again once they are put back."""
+        self._begun = True
 
 
 def control_token(log: Path) -> str | None:
@@ -1751,6 +1803,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         log.open()
         print(f"launcher log: {log.path} (everything printed here is written there too)")
         helper = stack.helper_output = log.for_helper()
+        stack.creating = stop_request.held
         # The deploy is checked first so a missing tool fails before anything is running.
         if args.orin and args.mock:
             raise StartupError("--mock replaces the Orin sender with a local mock sender; do not pass --orin")
@@ -2112,6 +2165,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"error: {error}", file=sys.stderr)
         status = 1
     finally:
+        # First of all: from here the stop's own handlers answer a signal, and none asks for the stop again.
+        stop_request.begun()
         stop_sender = [sys.executable, args.deploy_script, args.orin, "stop"] if orin_contacted else None
         left = shut_down(stack, stop_sender)
         # A remap table is tens of megabytes and nothing reads it once the bridge has stopped. The logs stay.
