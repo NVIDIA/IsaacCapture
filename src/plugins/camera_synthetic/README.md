@@ -87,12 +87,24 @@ stops with an error that says so.
 | `format` | `bgra8` | `bgra8`, `rgba8`, `gray8`, `nv12` |
 | `memory` | `host` | `host`, or `gpu` for frames on a GPU |
 | `gpu` | 0 | with `memory=gpu`: the device, by its index in the plugin's process |
+| `imu` | 0 | 0 for no inertial sensor, or its samples per second, up to 2000 |
 
 The streams of a camera `head` are `head/left` and `head/right` when there are two, and
 `head/0`, `head/1`, ... otherwise. Frame n of stream s starts with n as eight little-endian
 bytes; every other byte of the image is `(n + 17 * s) & 0xff`
 (`core/inc/camera_synthetic/synthetic_backend.hpp`). An option the plugin does not know is an
 error.
+
+A synthetic camera says what a real one would about itself
+([Camera parameters and inertial samples](../../core/camera/README.md#camera-parameters-and-inertial-samples)).
+Every stream is an ideal pinhole with a focal length of the image's width in pixels, its
+centre in the middle of the image and no distortion. The reference frame is the first
+stream's sensor, and stream s is 0.06 m times s to its right. An image is drawn whole for
+one instant, so a stream states a global shutter and `capture_ns` as the end of its
+exposure. With `imu` the camera has an
+inertial sensor at the first stream's sensor, and sample n is known from n as a frame is
+from its number (`synthetic_imu_sample`): the sensor's time is n sample periods, the
+acceleration is gravity along y, and the angular velocity about z counts up with n.
 
 A camera with `memory=gpu` stands in for a camera whose SDK delivers frames on a GPU: a
 reader gets them on the device, with no copy
@@ -138,7 +150,9 @@ The bench finds the plugin as a reader does. `--instance=NAME` or `--endpoint=PA
 from that one plugin instead. `--window` and `--order` read as a recorder would, and
 `--check-synthetic` checks every byte of every image against the synthetic pattern. A
 stream in CUDA memory is listed with its device (`CUDA memory on GPU-...`), and its images
-are copied to the host to be checked.
+are copied to the host to be checked. A stream that says so is listed with its lens and
+where its sensor is, and a camera with an inertial sensor with its rate; the bench then
+also counts the samples that came with the frame sets and the ones it lost.
 
 ## Layout
 
@@ -158,7 +172,8 @@ with `camera_bench`, `plugin.yaml` and this file.
 `tests/cpp/plugins/camera_synthetic`, run with `ctest -L camera_synthetic`.
 
 - **Unit** (`ctest -L unit`): the synthetic backend's options and layouts; two synthetic
-  cameras read through one host, every byte checked.
+  cameras read through one host, every byte checked; what a synthetic camera says about its
+  lenses and sensors.
 - **Integration** (`ctest -L integration`): `camera_synthetic_plugin` and `camera_bench` as
   processes of their own. A reader in the test process reads from the plugin and checks every
   byte; a second plugin cannot take a running one's endpoint; `SIGTERM` is a clean stop; a
@@ -167,7 +182,8 @@ with `camera_bench`, `plugin.yaml` and this file.
   was told nothing finds it; a second instance runs beside it and both are found by group; a
   file whose cameras are all another backend's stops the plugin; the plugin manager starts
   and stops the plugin; the bench finds a camera, reports each step and lists what is
-  published and where.
+  published and where; a reader gets every sample of the inertial sensor, in order and
+  once, each as the pattern has it.
 - **GPU** (`ctest -L gpu`), skipped where there is no CUDA device: a camera in CUDA memory
   is read on the device by a reader in another process, every byte checked, also after the
   plugin was killed under it; the bench lists and checks such a camera.

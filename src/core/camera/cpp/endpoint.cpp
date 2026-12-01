@@ -117,9 +117,11 @@ public:
             throw std::logic_error("a camera group's memory is named before the endpoint starts");
         }
         const GroupDescription description = m_publisher.group_description(group);
-        if (descriptors.size() != description.streams.size())
+        if (descriptors.size() != description.streams.size() + (description.imu ? 1 : 0))
         {
-            throw std::invalid_argument("camera group '" + description.id + "' needs one descriptor per stream");
+            throw std::invalid_argument(
+                "camera group '" + description.id +
+                "' needs one descriptor per stream, and one for its inertial sensor if it has one");
         }
         m_memory[group] = std::move(descriptors);
     }
@@ -367,6 +369,11 @@ private:
                 connection.subscription = result.id;
                 response.groups.push_back({ m_publisher.group_description(*group), {} });
                 descriptors = m_memory.at(*group);
+                // A reader from before inertial sensors expects one descriptor per stream.
+                if (response.protocol_version < IMU_PROTOCOL_VERSION)
+                {
+                    descriptors = descriptors.first(response.groups.back().group.streams.size());
+                }
             }
             else
             {

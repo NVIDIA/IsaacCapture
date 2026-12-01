@@ -6,10 +6,13 @@
 #include "inc/camera/cuda_pool.hpp"
 #include "inc/camera/endpoint.hpp"
 #include "inc/camera/host_pool.hpp"
+#include "inc/camera/imu_ring.hpp"
 
 #include <log_bridge/logger.hpp>
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -19,6 +22,9 @@ namespace core::camera
 
 namespace
 {
+
+// How much of what an inertial sensor measures its ring holds, when the camera does not say.
+constexpr double IMU_RING_SECONDS = 2.0;
 
 // One stream's slots, in the kind of memory the stream is described with.
 struct StreamPool
@@ -41,8 +47,8 @@ struct StreamPool
 class PoolOutput final : public FrameOutput
 {
 public:
-    PoolOutput(Publisher& publisher, GroupId group, std::vector<StreamPool>& pools)
-        : m_publisher(publisher), m_group(group), m_pools(pools)
+    PoolOutput(Publisher& publisher, GroupId group, std::vector<StreamPool>& pools, ImuRing* imu)
+        : m_publisher(publisher), m_group(group), m_pools(pools), m_imu(imu)
     {
     }
 
@@ -100,7 +106,16 @@ public:
 
     std::uint64_t publish(std::span<const ImageInfo> images, const FrameTimeline& timeline) override
     {
-        return m_publisher.publish(m_group, images, timeline);
+        return m_publisher.publish(m_group, images, timeline, m_imu != nullptr ? m_imu->written() : 0);
+    }
+
+    void add_imu(std::span<const ImuSample> samples) override
+    {
+        if (m_imu == nullptr)
+        {
+            throw std::logic_error("the camera described no inertial sensor, and hands over samples of one");
+        }
+        m_imu->write(samples);
     }
 
     void restart() override
@@ -112,6 +127,7 @@ private:
     Publisher& m_publisher;
     GroupId m_group;
     std::vector<StreamPool>& m_pools;
+    ImuRing* m_imu; // the samples of the camera's inertial sensor; null for a camera without one
 };
 
 struct Camera
@@ -120,6 +136,7 @@ struct Camera
     std::string id;
     GroupId group = 0;
     std::vector<StreamPool> pools; // one per stream
+    std::unique_ptr<ImuRing> imu; // for a camera with an inertial sensor
     std::unique_ptr<PoolOutput> output;
     PublisherStats logged; // the counters at the previous log_activity()
 };
@@ -166,6 +183,13 @@ void CameraHost::add_camera(std::unique_ptr<CameraSource> source, std::uint32_t 
             stream.slot_count = slot_count;
         }
     }
+    if (description.imu && description.imu->capacity == 0 && std::isfinite(description.imu->rate))
+    {
+        // Room for what the sensor measures in a while, so that a reader which is away for
+        // that long still finds every sample.
+        const double samples = std::clamp(description.imu->rate * IMU_RING_SECONDS, 256.0, double{ MAX_IMU_SAMPLES });
+        description.imu->capacity = static_cast<std::uint32_t>(samples);
+    }
     // A description that is not usable is refused before any memory is allocated for it, and
     // a camera whose memory cannot be had is not published.
     if (const std::string problem = problem_with(description); !problem.empty())
@@ -190,10 +214,15 @@ void CameraHost::add_camera(std::unique_ptr<CameraSource> source, std::uint32_t 
         descriptors.push_back(pool.descriptor());
         camera->pools.push_back(std::move(pool));
     }
+    if (description.imu)
+    {
+        camera->imu = std::make_unique<ImuRing>(description.imu->capacity, "camera." + description.id + ".imu");
+        descriptors.push_back(camera->imu->descriptor());
+    }
     const GroupId group = m_impl->publisher.add_group(description, source->backend_reserve());
     camera->group = group;
     m_impl->endpoint.set_group_memory(group, std::move(descriptors));
-    camera->output = std::make_unique<PoolOutput>(m_impl->publisher, group, camera->pools);
+    camera->output = std::make_unique<PoolOutput>(m_impl->publisher, group, camera->pools, camera->imu.get());
     camera->source = std::move(source);
 
     const StreamDescription& first = description.streams.front();

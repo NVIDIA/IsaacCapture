@@ -100,6 +100,15 @@ public:
     virtual std::uint64_t publish(std::span<const ImageInfo> images, const FrameTimeline& timeline) = 0;
 
     /**
+     * @brief Hand over samples of the camera's inertial sensor, the oldest first, as they
+     * come. Readers have them at once, and each frame set tells its readers how many had
+     * come when it was published. From one thread at a time, which need not be the one that
+     * publishes.
+     * @throws std::logic_error for a camera that described no inertial sensor.
+     */
+    virtual void add_imu(std::span<const ImuSample> samples) = 0;
+
+    /**
      * @brief Say that the camera restarted. Readers see a new generation, and nothing from
      * before the restart is handed out any more. Frame sets readers still hold stay theirs,
      * and their slots out of use, until they are given back.
@@ -119,7 +128,9 @@ public:
     /**
      * @brief What the camera publishes: the group, its streams and the size of a slot. A
      * stream's slot_count may be left 0 to take the plugin's pool size. A stream in CUDA
-     * memory names its device (cuda_device_uuid() in cuda_pool.hpp).
+     * memory names its device (cuda_device_uuid() in cuda_pool.hpp). A stream says what the
+     * camera knows of its lens and of where the sensor is, and the group says whether the
+     * camera has an inertial sensor, whose samples then go to add_imu().
      */
     virtual GroupDescription describe() const = 0;
 
