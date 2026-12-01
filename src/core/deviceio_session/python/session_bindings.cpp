@@ -376,8 +376,9 @@ PYBIND11_MODULE(_deviceio_session, m)
         .def("tick", &core::PyRemoteSessionHost::tick,
              "Update the DeviceIOSession once and send the result as one SAMPLES link message. Releases the GIL.")
         .def("stop_session", &core::PyRemoteSessionHost::stop_session,
-             "End the DeviceIOSession and keep the connection; start_session() may be called again. A plugin-fed "
-             "tracker that had data is first reported without data. Releases the GIL.")
+             "End the DeviceIOSession and keep the connection; start_session() may be called again. A head, hand, "
+             "controller, full-body or plugin-fed tracker that had data is first reported without data. Releases "
+             "the GIL.")
         .def_property_readonly("alive", &core::PyRemoteSessionHost::alive, "False once the link is down.")
         .def_property_readonly(
             "close_reason", &core::PyRemoteSessionHost::close_reason, "Why the link went down ('' while alive).")

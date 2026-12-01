@@ -5,7 +5,10 @@
 
 #include "generated_output_watch_includes.inc"
 
+#include <deviceio_trackers/controller_tracker.hpp>
 #include <deviceio_trackers/full_body_tracker.hpp>
+#include <deviceio_trackers/hand_tracker.hpp>
+#include <deviceio_trackers/head_tracker.hpp>
 #include <log_bridge/logger.hpp>
 #include <mcap/recording_traits.hpp>
 #include <mcap/sample_stream.hpp>
@@ -14,13 +17,15 @@
 #include <remote_link/messages.hpp>
 #include <remote_link/websocket_transport.hpp>
 #include <robot_state_store/robot_state_store.hpp>
+#include <schema/controller_generated.h>
 #include <schema/full_body_generated.h>
+#include <schema/hand_generated.h>
+#include <schema/head_generated.h>
 #include <schema/timestamp_generated.h>
 
 #include <algorithm>
 #include <condition_variable>
 #include <exception>
-#include <iterator>
 #include <mutex>
 #include <span>
 #include <stdexcept>
@@ -42,10 +47,12 @@ std::span<const uint8_t> samples_records(const std::vector<uint8_t>& payload)
 }
 
 /*!
- * @brief A tracker type whose live output can go away without a record saying so.
+ * @brief One output of a tracker type whose live output can go away without a record saying so.
  *
- * Plugin-fed trackers record only new samples. When the plugin's collection goes away, the live impl empties its
- * output, which a local reader sees as no data, and records nothing, so the robot would keep the last sample.
+ * Plugin-fed trackers record only new samples, and the trackers that read the headset record nothing while the
+ * OpenXR session is stopped, as it is while the headset sleeps. When the plugin's collection goes away or the
+ * session stops, the live impl empties its output, which a local reader sees as no data, and records nothing, so
+ * the robot would keep the last sample.
  */
 struct OutputWatch
 {
@@ -72,8 +79,16 @@ OutputWatch output_watch(const char* channel)
     };
 }
 
-// Full body is plugin-fed for the Noitom and Xsens vendors.
+// Head, hands, controllers and PICO full body read the headset; hands and controllers have one output per side.
+// Full body is plugin-fed for the j-mex, Noitom and Xsens vendors.
 const OutputWatch kOutputWatches[] = {
+    output_watch<HeadTracker, HeadPoseRecord, &HeadTracker::get_head>(HeadRecordingTraits::replay_channels[0]),
+    output_watch<HandTracker, HandPoseRecord, &HandTracker::get_left_hand>(HandRecordingTraits::replay_channels[0]),
+    output_watch<HandTracker, HandPoseRecord, &HandTracker::get_right_hand>(HandRecordingTraits::replay_channels[1]),
+    output_watch<ControllerTracker, ControllerSnapshotRecord, &ControllerTracker::get_left_controller>(
+        ControllerRecordingTraits::replay_channels[0]),
+    output_watch<ControllerTracker, ControllerSnapshotRecord, &ControllerTracker::get_right_controller>(
+        ControllerRecordingTraits::replay_channels[1]),
     output_watch<FullBodyTracker, FullBodyPoseRecord, &FullBodyTracker::get_body_pose>(
         FullBodyRecordingTraits::replay_channels[0]),
 #include "generated_output_watches.inc"
@@ -289,16 +304,17 @@ void RemoteSessionHost::start_session(const std::vector<std::shared_ptr<ITracker
     session_ = DeviceIOSession::run(trackers, handles, std::move(recording), vendor_config);
     for (const auto& [tracker, name] : tracker_names)
     {
-        const auto watch = std::find_if(std::begin(kOutputWatches), std::end(kOutputWatches),
-                                        [tracker](const OutputWatch& w) { return w.matches(*tracker); });
-        if (watch == std::end(kOutputWatches))
+        for (const OutputWatch& watch : kOutputWatches)
         {
-            continue;
-        }
-        std::string topic = mcap_topic(name, watch->channel);
-        if (topics.empty() || std::find(topics.begin(), topics.end(), topic) != topics.end())
-        {
-            watched_.push_back(WatchedOutput{ tracker, &*watch, std::move(topic) });
+            if (!watch.matches(*tracker))
+            {
+                continue;
+            }
+            std::string topic = mcap_topic(name, watch.channel);
+            if (topics.empty() || std::find(topics.begin(), topics.end(), topic) != topics.end())
+            {
+                watched_.push_back(WatchedOutput{ tracker, &watch, std::move(topic) });
+            }
         }
     }
     isaaccapture::Logger::get("isaaccapture.core.RemoteSessionHost")

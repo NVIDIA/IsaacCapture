@@ -73,7 +73,8 @@ public:
                        const std::vector<std::string>& topics);
 
     //! One DeviceIOSession::update(), sent as one SAMPLES link message after a SETUP for the channels it declared.
-    //! A plugin-fed tracker whose output went away during the update also gets a record without data, which the
+    //! A head, hand, controller, full-body or plugin-fed tracker whose output went away during the update, as it
+    //! does when the headset sleeps or a plugin's data goes away, also gets a record without data, which the
     //! session does not write. Sends nothing once the link is down. Throws what update() throws.
     void tick();
 
@@ -81,8 +82,8 @@ public:
      * @brief Ends the DeviceIOSession and its stream. The link, the robot-state store and the tick numbering stay,
      *        and start_session() may be called again.
      *
-     * A plugin-fed tracker that had data first gets a record without data, sent as one last SAMPLES link message;
-     * nothing is sent otherwise. Does nothing without a session. Does not throw.
+     * A head, hand, controller, full-body or plugin-fed tracker that had data first gets a record without data, sent
+     * as one last SAMPLES link message; nothing is sent otherwise. Does nothing without a session. Does not throw.
      */
     void stop_session();
 

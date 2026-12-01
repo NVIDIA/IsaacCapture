@@ -3,7 +3,8 @@
 
 // Both ends of a remote session over loopback: a RemoteSessionHost recording a live DeviceIOSession, and a
 // RemoteSessionClient feeding a RemoteSession. The server's KeyboardTracker never touches the OpenXR session
-// handles, so placeholder handles stand in for a runtime; plugin-fed trackers read a fake tensor runtime.
+// handles, so placeholder handles stand in for a runtime; plugin-fed trackers read a fake tensor runtime, and the
+// trackers that read the headset a fake headset runtime.
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -14,8 +15,11 @@
 #include <deviceio_session/remote_session.hpp>
 #include <deviceio_session/remote_session_client.hpp>
 #include <deviceio_session/remote_session_host.hpp>
+#include <deviceio_trackers/controller_tracker.hpp>
 #include <deviceio_trackers/full_body_tracker.hpp>
 #include <deviceio_trackers/generic_3axis_pedal_tracker.hpp>
+#include <deviceio_trackers/hand_tracker.hpp>
+#include <deviceio_trackers/head_tracker.hpp>
 #include <deviceio_trackers/keyboard_tracker.hpp>
 #include <mcap/sample_stream.hpp>
 #include <oxr_utils/os_time.hpp>
@@ -26,6 +30,7 @@
 #include <remote_link/tcp_transport.hpp>
 #include <remote_link/websocket_transport.hpp>
 #include <remote_link_test_support/test_sockets.hpp>
+#include <schema/controller_generated.h>
 #include <schema/full_body_generated.h>
 #include <schema/keyboard_generated.h>
 #include <schema/pedals_generated.h>
@@ -36,19 +41,23 @@
 #    include <tensor_test_support/fake_tensor_runtime.hpp>
 #endif
 
+#include <XR_NVX1_action_context.h>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <cstdlib>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
+#include <time.h>
 #include <unistd.h>
 #include <utility>
 #include <vector>
@@ -1427,6 +1436,625 @@ TEST_CASE("RemoteSessionHost: stop_session reports a plugin tracker without data
     runtime.create(c.collection, c.sample_size, c.tensor_identifier);
     runtime.push(c.collection, c.payload, core::os_monotonic_now_ns());
     CHECK(ticks_until_robot_reads(true));
+    CHECK(stream->dropped_messages() == 0);
+    CHECK(pair.client->alive());
+}
+
+namespace
+{
+
+/*!
+ * The OpenXR functions the head, hand, controller and PICO full-body trackers load, answered from memory, so their
+ * live impls run without an OpenXR runtime. The headset, both hands, both controllers and the body are tracked, and
+ * every trigger is held. XrTime is nanoseconds on the monotonic clock. One instance at a time.
+ */
+class FakeHeadsetRuntime
+{
+public:
+    FakeHeadsetRuntime()
+    {
+        if (s_current != nullptr)
+        {
+            throw std::logic_error("FakeHeadsetRuntime: one instance at a time");
+        }
+        s_current = this;
+    }
+
+    ~FakeHeadsetRuntime()
+    {
+        s_current = nullptr;
+    }
+
+    FakeHeadsetRuntime(const FakeHeadsetRuntime&) = delete;
+    FakeHeadsetRuntime& operator=(const FakeHeadsetRuntime&) = delete;
+
+    core::OpenXRSessionHandles handles() const
+    {
+        core::OpenXRSessionHandles handles;
+        handles.instance = reinterpret_cast<XrInstance>(1);
+        handles.session = reinterpret_cast<XrSession>(1);
+        handles.space = reinterpret_cast<XrSpace>(1);
+        handles.xrGetInstanceProcAddr = &get_instance_proc_addr;
+        handles.session_running = m_session_running;
+        return handles;
+    }
+
+    //! False is the OpenXR session of a headset that sleeps: stopped, as OpenXRSession reports it to the trackers.
+    void set_session_running(bool running)
+    {
+        m_session_running->store(running);
+    }
+
+    //! Whether the right hand and the right controller are tracked.
+    void set_right_side_tracked(bool tracked)
+    {
+        m_right_side_tracked = tracked;
+    }
+
+private:
+    static constexpr XrPath kLeftPath = 1;
+    static constexpr XrPath kRightPath = 2;
+    static constexpr XrPath kOtherPath = 3;
+    static constexpr XrSpaceLocationFlags kTracked =
+        XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT |
+        XR_SPACE_LOCATION_POSITION_TRACKED_BIT | XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
+
+    template <typename Parent, typename Info, typename Handle>
+    static XrResult XRAPI_CALL create(Parent, const Info*, Handle* handle)
+    {
+        *handle = reinterpret_cast<Handle>(1);
+        return XR_SUCCESS;
+    }
+
+    template <typename Handle>
+    static XrResult XRAPI_CALL destroy(Handle)
+    {
+        return XR_SUCCESS;
+    }
+
+    template <typename Handle>
+    static void XRAPI_CALL destroy_context(Handle)
+    {
+    }
+
+    template <typename Target, typename Info>
+    static XrResult XRAPI_CALL accept(Target, const Info*)
+    {
+        return XR_SUCCESS;
+    }
+
+    static XrResult XRAPI_CALL get_system(XrInstance, const XrSystemGetInfo*, XrSystemId* system_id)
+    {
+        *system_id = 1;
+        return XR_SUCCESS;
+    }
+
+    static XrResult XRAPI_CALL get_system_properties(XrInstance, XrSystemId, XrSystemProperties* properties)
+    {
+        for (auto* next = static_cast<XrBaseOutStructure*>(properties->next); next != nullptr; next = next->next)
+        {
+            if (next->type == XR_TYPE_SYSTEM_HAND_TRACKING_PROPERTIES_EXT)
+            {
+                reinterpret_cast<XrSystemHandTrackingPropertiesEXT*>(next)->supportsHandTracking = XR_TRUE;
+            }
+            else if (next->type == XR_TYPE_SYSTEM_BODY_TRACKING_PROPERTIES_BD)
+            {
+                reinterpret_cast<XrSystemBodyTrackingPropertiesBD*>(next)->supportsBodyTracking = XR_TRUE;
+            }
+        }
+        return XR_SUCCESS;
+    }
+
+    static XrResult XRAPI_CALL locate_space(XrSpace, XrSpace, XrTime, XrSpaceLocation* location)
+    {
+        location->locationFlags = kTracked;
+        location->pose = {};
+        location->pose.orientation.w = 1;
+        return XR_SUCCESS;
+    }
+
+    static XrResult XRAPI_CALL string_to_path(XrInstance, const char* text, XrPath* path)
+    {
+        const std::string_view name(text);
+        *path = name == "/user/hand/left" ? kLeftPath : name == "/user/hand/right" ? kRightPath : kOtherPath;
+        return XR_SUCCESS;
+    }
+
+    static XrResult XRAPI_CALL sync_actions(XrSession, const XrActionsSyncInfo2NV*, XrActionsSyncState2NV*)
+    {
+        return XR_SUCCESS;
+    }
+
+    static XrResult XRAPI_CALL pose_state(XrSession, const XrActionStateGetInfo* info, XrActionStatePose* state)
+    {
+        const bool left = info->subactionPath == kLeftPath;
+        state->isActive = (left || s_current->m_right_side_tracked) ? XR_TRUE : XR_FALSE;
+        return XR_SUCCESS;
+    }
+
+    //! A button or a thumbstick at rest.
+    template <typename State>
+    static XrResult XRAPI_CALL input_state(XrSession, const XrActionStateGetInfo*, State* state)
+    {
+        state->isActive = XR_TRUE;
+        state->currentState = {};
+        return XR_SUCCESS;
+    }
+
+    //! A trigger or a squeeze, held.
+    static XrResult XRAPI_CALL float_state(XrSession, const XrActionStateGetInfo*, XrActionStateFloat* state)
+    {
+        state->isActive = XR_TRUE;
+        state->currentState = 1.0f;
+        return XR_SUCCESS;
+    }
+
+    //! The handle names the hand.
+    static XrResult XRAPI_CALL create_hand_tracker(XrSession,
+                                                   const XrHandTrackerCreateInfoEXT* info,
+                                                   XrHandTrackerEXT* tracker)
+    {
+        *tracker = reinterpret_cast<XrHandTrackerEXT>(static_cast<uintptr_t>(info->hand));
+        return XR_SUCCESS;
+    }
+
+    static XrResult XRAPI_CALL locate_hand_joints(XrHandTrackerEXT tracker,
+                                                  const XrHandJointsLocateInfoEXT*,
+                                                  XrHandJointLocationsEXT* locations)
+    {
+        const bool left = tracker == reinterpret_cast<XrHandTrackerEXT>(static_cast<uintptr_t>(XR_HAND_LEFT_EXT));
+        locations->isActive = (left || s_current->m_right_side_tracked) ? XR_TRUE : XR_FALSE;
+        for (uint32_t i = 0; locations->isActive && i < locations->jointCount; ++i)
+        {
+            locations->jointLocations[i] = {};
+            locations->jointLocations[i].pose.orientation.w = 1;
+            locations->jointLocations[i].locationFlags = kTracked;
+        }
+        return XR_SUCCESS;
+    }
+
+    static XrResult XRAPI_CALL locate_body_joints(XrBodyTrackerBD,
+                                                  const XrBodyJointsLocateInfoBD*,
+                                                  XrBodyJointLocationsBD* locations)
+    {
+        locations->allJointPosesTracked = XR_TRUE;
+        for (uint32_t i = 0; i < locations->jointLocationCount; ++i)
+        {
+            locations->jointLocations[i] = {};
+            locations->jointLocations[i].pose.orientation.w = 1;
+            locations->jointLocations[i].locationFlags = kTracked;
+        }
+        return XR_SUCCESS;
+    }
+
+    static XrResult XRAPI_CALL timespec_to_time(XrInstance, const struct timespec* ts, XrTime* time)
+    {
+        *time = static_cast<XrTime>(ts->tv_sec) * 1000000000 + ts->tv_nsec;
+        return XR_SUCCESS;
+    }
+
+    static XrResult XRAPI_CALL time_to_timespec(XrInstance, XrTime time, struct timespec* ts)
+    {
+        ts->tv_sec = static_cast<time_t>(time / 1000000000);
+        ts->tv_nsec = static_cast<long>(time % 1000000000);
+        return XR_SUCCESS;
+    }
+
+    template <typename Function>
+    static PFN_xrVoidFunction untyped(Function* function)
+    {
+        return reinterpret_cast<PFN_xrVoidFunction>(function);
+    }
+
+    //! The XDev functions are absent, so the hand tracker uses the runtime's own hand trackers.
+    static XrResult XRAPI_CALL get_instance_proc_addr(XrInstance, const char* name, PFN_xrVoidFunction* function)
+    {
+        static const std::map<std::string_view, PFN_xrVoidFunction> functions = {
+            { "xrGetSystem", untyped(&get_system) },
+            { "xrGetSystemProperties", untyped(&get_system_properties) },
+            { "xrCreateReferenceSpace", untyped(&create<XrSession, XrReferenceSpaceCreateInfo, XrSpace>) },
+            { "xrDestroySpace", untyped(&destroy<XrSpace>) },
+            { "xrLocateSpace", untyped(&locate_space) },
+            { "xrStringToPath", untyped(&string_to_path) },
+            { "xrCreateActionSet", untyped(&create<XrInstance, XrActionSetCreateInfo, XrActionSet>) },
+            { "xrDestroyActionSet", untyped(&destroy<XrActionSet>) },
+            { "xrCreateAction", untyped(&create<XrActionSet, XrActionCreateInfo, XrAction>) },
+            { "xrCreateActionSpace", untyped(&create<XrSession, XrActionSpaceCreateInfo, XrSpace>) },
+            { "xrSuggestInteractionProfileBindings",
+              untyped(&accept<XrInstance, XrInteractionProfileSuggestedBinding>) },
+            { "xrAttachSessionActionSets", untyped(&accept<XrSession, XrSessionActionSetsAttachInfo>) },
+            { "xrCreateInstanceActionContextNV",
+              untyped(&create<XrInstance, XrInstanceActionContextCreateInfoNV, XrInstanceActionContextNV>) },
+            { "xrDestroyInstanceActionContextNV", untyped(&destroy_context<XrInstanceActionContextNV>) },
+            { "xrCreateSessionActionContextNV",
+              untyped(&create<XrSession, XrSessionActionContextCreateInfoNV, XrSessionActionContextNV>) },
+            { "xrDestroySessionActionContextNV", untyped(&destroy_context<XrSessionActionContextNV>) },
+            { "xrSyncActions2NV", untyped(&sync_actions) },
+            { "xrGetActionStatePose", untyped(&pose_state) },
+            { "xrGetActionStateBoolean", untyped(&input_state<XrActionStateBoolean>) },
+            { "xrGetActionStateFloat", untyped(&float_state) },
+            { "xrGetActionStateVector2f", untyped(&input_state<XrActionStateVector2f>) },
+            { "xrCreateHandTrackerEXT", untyped(&create_hand_tracker) },
+            { "xrDestroyHandTrackerEXT", untyped(&destroy<XrHandTrackerEXT>) },
+            { "xrLocateHandJointsEXT", untyped(&locate_hand_joints) },
+            { "xrCreateBodyTrackerBD", untyped(&create<XrSession, XrBodyTrackerCreateInfoBD, XrBodyTrackerBD>) },
+            { "xrDestroyBodyTrackerBD", untyped(&destroy<XrBodyTrackerBD>) },
+            { "xrLocateBodyJointsBD", untyped(&locate_body_joints) },
+            { "xrConvertTimespecTimeToTimeKHR", untyped(&timespec_to_time) },
+            { "xrConvertTimeToTimespecTimeKHR", untyped(&time_to_timespec) },
+        };
+        const auto it = functions.find(name);
+        *function = it != functions.end() ? it->second : nullptr;
+        return it != functions.end() ? XR_SUCCESS : XR_ERROR_FUNCTION_UNSUPPORTED;
+    }
+
+    inline static FakeHeadsetRuntime* s_current = nullptr;
+
+    std::shared_ptr<std::atomic_bool> m_session_running = std::make_shared<std::atomic_bool>(true);
+    bool m_right_side_tracked = true;
+};
+
+//! Whether each output of a tracker has data: one output, or the left and the right side.
+using Outputs = std::vector<bool>;
+
+//! A tracker type that reads the headset through the OpenXR session: the server runs its live impl on the fake
+//! headset runtime, the robot the same tracker type through a RemoteSession.
+struct HeadsetTrackerCase
+{
+    std::string kind;
+    std::shared_ptr<core::ITracker> server_tracker;
+    std::unique_ptr<core::ITracker> robot_tracker;
+    std::function<Outputs(const core::ITracker&, const core::ITrackerSession&)> outputs;
+};
+
+template <typename TrackerT, auto... Get>
+HeadsetTrackerCase headset_case(std::string kind)
+{
+    HeadsetTrackerCase c;
+    c.kind = std::move(kind);
+    c.server_tracker = std::make_shared<TrackerT>();
+    c.robot_tracker = std::make_unique<TrackerT>();
+    c.outputs = [](const core::ITracker& t, const core::ITrackerSession& s)
+    { return Outputs{ static_cast<bool>((static_cast<const TrackerT&>(t).*Get)(s))... }; };
+    return c;
+}
+
+HeadsetTrackerCase headset_case(int index)
+{
+    using Hands = core::HandTracker;
+    using Controllers = core::ControllerTracker;
+    switch (index)
+    {
+    case 0:
+        return headset_case<core::HeadTracker, &core::HeadTracker::get_head>("head");
+    case 1:
+        return headset_case<Hands, &Hands::get_left_hand, &Hands::get_right_hand>("hands");
+    case 2:
+        return headset_case<Controllers, &Controllers::get_left_controller, &Controllers::get_right_controller>(
+            "controllers");
+    default:
+        // Without a vendor the full-body tracker reads the PICO headset.
+        return headset_case<core::FullBodyTracker, &core::FullBodyTracker::get_body_pose>("PICO full body");
+    }
+}
+
+//! A RemoteSessionHost that runs one headset tracker on the fake headset runtime, and the robot's RemoteSession of
+//! the same tracker type, over a socket pair. The test thread runs both ends.
+struct HeadsetLoopback
+{
+    // A generous tick age limit: the robot reads every SAMPLES however late it looks.
+    static constexpr int64_t kMaxTickAgeNs = 5'000'000'000;
+
+    explicit HeadsetLoopback(HeadsetTrackerCase tracker_case)
+        : c(std::move(tracker_case)),
+          session(core::RemoteSession::run({ stream, { { c.robot_tracker.get(), "0" } }, kMaxTickAgeNs })),
+          pair(stream)
+    {
+    }
+
+    void start()
+    {
+        pair.host->start_session({ c.server_tracker }, { { c.server_tracker.get(), "0" } }, runtime.handles(), {},
+                                 stream->subscribed_topics());
+    }
+
+    //! What the robot reads at its next update; empty when the samples are stale.
+    Outputs robot_reads()
+    {
+        session->update();
+        return session->is_fresh() ? c.outputs(*c.robot_tracker, *session) : Outputs{};
+    }
+
+    //! Waits until the robot has taken a SAMPLES newer than the one of `last_tick_time_ns`.
+    bool robot_took_samples_after(const std::optional<int64_t>& last_tick_time_ns) const
+    {
+        return wait_until([&] { return stream->newest_tick_time_ns() != last_tick_time_ns; });
+    }
+
+    //! One tick, then what the robot reads from its SAMPLES; empty when they did not reach the robot.
+    Outputs robot_reads_after_one_tick()
+    {
+        const std::optional<int64_t> last_tick_time_ns = stream->newest_tick_time_ns();
+        pair.host->tick();
+        return robot_took_samples_after(last_tick_time_ns) ? robot_reads() : Outputs{};
+    }
+
+    // Declared first: the host's trackers call into the runtime until their session ends.
+    FakeHeadsetRuntime runtime;
+    HeadsetTrackerCase c;
+    std::shared_ptr<core::TrackerSampleStreamReader> stream = std::make_shared<core::TrackerSampleStreamReader>();
+    std::unique_ptr<core::RemoteSession> session;
+    HostOnSocketPair pair;
+};
+
+PFN_xrGetInstanceProcAddr g_headset_functions = nullptr;
+PFN_xrGetInstanceProcAddr g_tensor_functions = nullptr;
+
+//! The functions of the fake headset runtime, then those of the fake tensor runtime, for a session that reads both.
+XrResult XRAPI_CALL headset_and_tensor_functions(XrInstance instance, const char* name, PFN_xrVoidFunction* function)
+{
+    if (XR_SUCCEEDED(g_headset_functions(instance, name, function)) && *function != nullptr)
+    {
+        return XR_SUCCESS;
+    }
+    return g_tensor_functions(instance, name, function);
+}
+
+} // namespace
+
+TEST_CASE("RemoteSessionHost: a headset tracker reads no data while the headset sleeps, as in a local session",
+          "[remote][session][network]")
+{
+    HeadsetLoopback loop(headset_case(GENERATE(0, 1, 2, 3)));
+    CAPTURE(loop.c.kind);
+    const size_t outputs = loop.c.outputs(*loop.c.robot_tracker, *loop.session).size();
+    const Outputs none(outputs, false);
+    const Outputs all(outputs, true);
+    // Without the right hand or controller, a tracker of two sides has data on the left one only.
+    Outputs left_only = all;
+    left_only.back() = outputs == 1;
+
+    loop.start();
+    REQUIRE(loop.robot_reads_after_one_tick() == all);
+    if (const auto* controllers = dynamic_cast<const core::ControllerTracker*>(loop.c.robot_tracker.get()))
+    {
+        CHECK(controllers->get_right_controller(*loop.session)->inputs()->trigger_value() == 1.0f);
+    }
+
+    // The headset sleeps with the trigger held: the first tick after that tells the robot.
+    loop.runtime.set_session_running(false);
+    CHECK(loop.robot_reads_after_one_tick() == none);
+    CHECK(loop.robot_reads_after_one_tick() == none);
+
+    loop.runtime.set_session_running(true);
+    CHECK(loop.robot_reads_after_one_tick() == all);
+
+    // Each side by itself: the right one is away before the headset sleeps and after it wakes.
+    loop.runtime.set_right_side_tracked(false);
+    CHECK(loop.robot_reads_after_one_tick() == left_only);
+    loop.runtime.set_session_running(false);
+    CHECK(loop.robot_reads_after_one_tick() == none);
+    loop.runtime.set_session_running(true);
+    CHECK(loop.robot_reads_after_one_tick() == left_only);
+    loop.runtime.set_right_side_tracked(true);
+    CHECK(loop.robot_reads_after_one_tick() == all);
+
+    CHECK(loop.stream->dropped_messages() == 0);
+    CHECK(loop.pair.client->alive());
+}
+
+TEST_CASE("RemoteSessionHost: stop_session reports a headset tracker without data before it ends the session",
+          "[remote][session][network]")
+{
+    HeadsetLoopback loop(headset_case(GENERATE(0, 1, 2, 3)));
+    CAPTURE(loop.c.kind);
+    const size_t outputs = loop.c.outputs(*loop.c.robot_tracker, *loop.session).size();
+    const Outputs none(outputs, false);
+    const Outputs all(outputs, true);
+
+    loop.start();
+    REQUIRE(loop.robot_reads_after_one_tick() == all);
+    const size_t sent = loop.pair.link->samples_sent().size();
+
+    // One last SAMPLES carries the records without data.
+    const std::optional<int64_t> last_tick_time_ns = loop.stream->newest_tick_time_ns();
+    loop.pair.host->stop_session();
+    CHECK(loop.robot_took_samples_after(last_tick_time_ns));
+    CHECK(loop.pair.link->samples_sent().size() == sent + 1);
+    CHECK(loop.robot_reads() == none);
+
+    // The headset went to sleep meanwhile, so the next session records nothing for the tracker.
+    loop.runtime.set_session_running(false);
+    loop.start();
+    CHECK(loop.robot_reads_after_one_tick() == none);
+
+    loop.runtime.set_session_running(true);
+    CHECK(loop.robot_reads_after_one_tick() == all);
+    CHECK(loop.stream->dropped_messages() == 0);
+    CHECK(loop.pair.client->alive());
+}
+
+TEST_CASE("RemoteSessionHost: every headset tracker of one session reads no data while the headset sleeps",
+          "[remote][session][network]")
+{
+    // The robot reads every tracker, or asked for the hands' topics only.
+    const bool hands_only = GENERATE(false, true);
+    CAPTURE(hands_only);
+
+    // Declared first: the host's trackers call into the runtime until their session ends.
+    FakeHeadsetRuntime runtime;
+    const auto head = std::make_shared<core::HeadTracker>();
+    const auto hands = std::make_shared<core::HandTracker>();
+    const auto controllers = std::make_shared<core::ControllerTracker>();
+    const auto body = std::make_shared<core::FullBodyTracker>();
+    core::HeadTracker robot_head;
+    core::HandTracker robot_hands;
+    core::ControllerTracker robot_controllers;
+    core::FullBodyTracker robot_body;
+
+    std::vector<std::pair<const core::ITracker*, std::string>> robot_names{ { &robot_hands, "hands" } };
+    if (!hands_only)
+    {
+        robot_names.push_back({ &robot_head, "head" });
+        robot_names.push_back({ &robot_controllers, "controllers" });
+        robot_names.push_back({ &robot_body, "body" });
+    }
+    const auto stream = std::make_shared<core::TrackerSampleStreamReader>();
+    const auto session = core::RemoteSession::run({ stream, robot_names, HeadsetLoopback::kMaxTickAgeNs });
+    HostOnSocketPair pair(stream);
+    CHECK(stream->subscribed_topics().size() == (hands_only ? 2u : 6u));
+
+    const auto start = [&]
+    {
+        pair.host->start_session({ head, hands, controllers, body },
+                                 { { head.get(), "head" },
+                                   { hands.get(), "hands" },
+                                   { controllers.get(), "controllers" },
+                                   { body.get(), "body" } },
+                                 runtime.handles(), {}, stream->subscribed_topics());
+    };
+    // Left hand, right hand, then head, left controller, right controller, body.
+    const auto robot_reads = [&]() -> Outputs
+    {
+        session->update();
+        if (!session->is_fresh())
+        {
+            return {};
+        }
+        Outputs outputs{ static_cast<bool>(robot_hands.get_left_hand(*session)),
+                         static_cast<bool>(robot_hands.get_right_hand(*session)) };
+        if (!hands_only)
+        {
+            outputs.push_back(static_cast<bool>(robot_head.get_head(*session)));
+            outputs.push_back(static_cast<bool>(robot_controllers.get_left_controller(*session)));
+            outputs.push_back(static_cast<bool>(robot_controllers.get_right_controller(*session)));
+            outputs.push_back(static_cast<bool>(robot_body.get_body_pose(*session)));
+        }
+        return outputs;
+    };
+    const auto robot_reads_after_one_tick = [&]() -> Outputs
+    {
+        const std::optional<int64_t> last = stream->newest_tick_time_ns();
+        pair.host->tick();
+        return wait_until([&] { return stream->newest_tick_time_ns() != last; }) ? robot_reads() : Outputs{};
+    };
+    const Outputs none(hands_only ? 2 : 6, false);
+    const Outputs all(hands_only ? 2 : 6, true);
+    const Outputs without_right = hands_only ? Outputs{ true, false } : Outputs{ true, false, true, true, false, true };
+
+    start();
+    REQUIRE(robot_reads_after_one_tick() == all);
+    runtime.set_session_running(false);
+    CHECK(robot_reads_after_one_tick() == none);
+    CHECK(robot_reads_after_one_tick() == none);
+    runtime.set_session_running(true);
+    CHECK(robot_reads_after_one_tick() == all);
+
+    // The right side is away before the headset sleeps and after it wakes; every other output keeps its data.
+    runtime.set_right_side_tracked(false);
+    CHECK(robot_reads_after_one_tick() == without_right);
+    runtime.set_session_running(false);
+    CHECK(robot_reads_after_one_tick() == none);
+    runtime.set_session_running(true);
+    CHECK(robot_reads_after_one_tick() == without_right);
+    runtime.set_right_side_tracked(true);
+    CHECK(robot_reads_after_one_tick() == all);
+
+    // One last SAMPLES carries the records without data.
+    const size_t sent = pair.link->samples_sent().size();
+    const std::optional<int64_t> last_tick_time_ns = stream->newest_tick_time_ns();
+    pair.host->stop_session();
+    CHECK(wait_until([&] { return stream->newest_tick_time_ns() != last_tick_time_ns; }));
+    CHECK(pair.link->samples_sent().size() == sent + 1);
+    CHECK(robot_reads() == none);
+
+    // The headset went to sleep meanwhile, so the next session records nothing for the trackers.
+    runtime.set_session_running(false);
+    start();
+    CHECK(robot_reads_after_one_tick() == none);
+    runtime.set_session_running(true);
+    CHECK(robot_reads_after_one_tick() == all);
+    // A record on a topic the robot did not ask for would be counted here.
+    CHECK(stream->dropped_messages() == 0);
+    CHECK(pair.client->alive());
+}
+
+TEST_CASE("RemoteSessionHost: a headset tracker and a plugin tracker of one session lose their data each by itself",
+          "[remote][session][network]")
+{
+    // Declared first: the host's trackers call into the runtimes until their session ends.
+    FakeHeadsetRuntime headset;
+    FakeTensorRuntime tensors;
+    g_headset_functions = headset.handles().xrGetInstanceProcAddr;
+    g_tensor_functions = tensors.handles().xrGetInstanceProcAddr;
+    core::OpenXRSessionHandles handles = headset.handles();
+    handles.xrGetInstanceProcAddr = &headset_and_tensor_functions;
+
+    PluginTrackerCase pedal = pedal_case();
+    const auto head = std::make_shared<core::HeadTracker>();
+    core::HeadTracker robot_head;
+    const auto stream = std::make_shared<core::TrackerSampleStreamReader>();
+    std::vector<std::pair<const core::ITracker*, std::string>> robot_names{ { &robot_head, "head" } };
+    robot_names.push_back({ pedal.robot_tracker.get(), "pedal" });
+    const auto session = core::RemoteSession::run({ stream, robot_names, HeadsetLoopback::kMaxTickAgeNs });
+    HostOnSocketPair pair(stream);
+    pair.host->start_session({ head, pedal.server_tracker },
+                             { { head.get(), "head" }, { pedal.server_tracker.get(), "pedal" } }, handles,
+                             pedal.vendors, stream->subscribed_topics());
+
+    // Head, then pedal.
+    const auto robot_reads = [&]() -> Outputs
+    {
+        session->update();
+        return session->is_fresh() ? Outputs{ static_cast<bool>(robot_head.get_head(*session)),
+                                              pedal.has_data(*pedal.robot_tracker, *session) } :
+                                     Outputs{};
+    };
+    const auto robot_reads_after_one_tick = [&]() -> Outputs
+    {
+        const std::optional<int64_t> last = stream->newest_tick_time_ns();
+        pair.host->tick();
+        return wait_until([&] { return stream->newest_tick_time_ns() != last; }) ? robot_reads() : Outputs{};
+    };
+    const auto ticks_until_robot_reads = [&](const Outputs& expected)
+    { return wait_until([&] { return robot_reads_after_one_tick() == expected; }); };
+    const auto publish = [&]
+    {
+        tensors.create(pedal.collection, pedal.sample_size, pedal.tensor_identifier);
+        tensors.push(pedal.collection, pedal.payload, core::os_monotonic_now_ns());
+    };
+
+    CHECK(robot_reads_after_one_tick() == Outputs{ true, false });
+    publish();
+    REQUIRE(ticks_until_robot_reads({ true, true }));
+
+    // The headset sleeps: the head goes within one tick, the pedal keeps its sample.
+    headset.set_session_running(false);
+    CHECK(robot_reads_after_one_tick() == Outputs{ false, true });
+    CHECK(robot_reads_after_one_tick() == Outputs{ false, true });
+
+    // The plugin's data goes away while the headset sleeps.
+    tensors.destroy(pedal.collection);
+    CHECK(ticks_until_robot_reads({ false, false }));
+
+    headset.set_session_running(true);
+    CHECK(robot_reads_after_one_tick() == Outputs{ true, false });
+    publish();
+    CHECK(ticks_until_robot_reads({ true, true }));
+
+    // The plugin's data goes away while the headset is awake: the head keeps its data.
+    tensors.destroy(pedal.collection);
+    CHECK(ticks_until_robot_reads({ true, false }));
+    publish();
+    CHECK(ticks_until_robot_reads({ true, true }));
+
+    // One last SAMPLES carries both records without data.
+    const size_t sent = pair.link->samples_sent().size();
+    const std::optional<int64_t> last_tick_time_ns = stream->newest_tick_time_ns();
+    pair.host->stop_session();
+    CHECK(wait_until([&] { return stream->newest_tick_time_ns() != last_tick_time_ns; }));
+    CHECK(pair.link->samples_sent().size() == sent + 1);
+    CHECK(robot_reads() == Outputs{ false, false });
     CHECK(stream->dropped_messages() == 0);
     CHECK(pair.client->alive());
 }
