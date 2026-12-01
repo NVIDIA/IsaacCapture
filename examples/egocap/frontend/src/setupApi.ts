@@ -47,6 +47,9 @@ export interface CheckItem {
   status: CheckStatus;
   /** Why it did not simply pass, or null. */
   detail: string | null;
+  /** What the capture session calls a tracking device whose label is the station's name for it; null or absent
+   * where the two are one name, for any other check, and from a backend that does not send it. */
+  reported_as?: string | null;
 }
 
 /** Where the headset connects, for the station in use. */

@@ -72,6 +72,10 @@ class CheckItem:
     #: The tracking device this item is about, by the name a station requires it under; None for any other
     #: item. Not sent: it lets a take that does not use the device leave the item out of what holds it.
     device: str | None = None
+    #: What the capture session calls a tracking device whose label is the station's name for it, so the row
+    #: can be matched with the session's own list of devices; None where the two are one name, and for any
+    #: other item. It is no part of a sentence made from the label and the detail.
+    reported_as: str | None = None
 
     def to_json(self) -> dict[str, Any]:
         """The wire form."""
@@ -81,6 +85,7 @@ class CheckItem:
             "label": self.label,
             "status": self.status,
             "detail": self.detail,
+            "reported_as": self.reported_as,
         }
 
 
@@ -193,6 +198,7 @@ def _tracking_items(facts: CaptureFacts, required: Collection[str]) -> list[Chec
     """One item per tracking device the session reports, one per requirement of the station that no reported
     device answers, and one for whether tracking data is arriving.
 
+    A device is named as the Station tab names it, with the capture session's own name sent beside it.
     A device that is not connected warns: recording readiness judges the tracking data, not the state each
     device reports, and a station may leave a controller or a glove unused. A device the station requires
     fails instead unless it is delivering its data when Record is pressed: connected, or degraded for a
@@ -208,10 +214,13 @@ def _tracking_items(facts: CaptureFacts, required: Collection[str]) -> list[Chec
             # Said with the reason it holds a take, since the same state only warns at another station.
             state = f"{state}; {REQUIRED_HERE}"
         status = PASS if device.connected else (FAIL if holds else WARN)
-        # A device the station requires is called what the Station tab calls it, so the box that was ticked
-        # and the row that fails name one thing. Every other device keeps the capture session's description.
-        label = TRACKING_DEVICES[device.kind] if needed and device.kind is not None else device.label
-        items.append(CheckItem(f"device:{index}", TRACKING, label, status, state, device.kind))
+        # A device a station can require has one name in every row, the Station tab's, whether or not this
+        # station requires it: the box that is ticked and the row name one thing, and a row does not change
+        # its name with the box. The capture session's description goes with it; a device no station can
+        # require has only that.
+        label = TRACKING_DEVICES.get(device.kind, device.label)
+        reported_as = device.label if device.label != label else None
+        items.append(CheckItem(f"device:{index}", TRACKING, label, status, state, device.kind, reported_as))
     reported = {device.kind for device in facts.devices}
     # Every requirement no reported device answers fails under its own name: the devices in the order they are
     # listed to the operator, then whatever else the station names. A glove whose software is not running has

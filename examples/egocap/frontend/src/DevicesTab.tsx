@@ -58,6 +58,13 @@ function CheckRow({ item }: { item: CheckItem }) {
         {/* An advisory row says so in view, below; said here as well it would be read out twice. */}
         {!advisory && <span className="visually-hidden"> {outcome.word}</span>}
       </span>
+      {/* The capture session's own name for the device, by which the side panel lists it. */}
+      {typeof item.reported_as === "string" && (
+        <span className="check-source">
+          <span className="visually-hidden">, which the capture session calls </span>
+          {item.reported_as}
+        </span>
+      )}
       {item.detail !== null && <span className="check-detail">{sentence(item.detail)}</span>}
       {advisory && <span className="check-detail check-advisory">{ADVISORY_NOTE}</span>}
     </li>

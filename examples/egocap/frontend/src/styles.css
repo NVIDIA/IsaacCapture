@@ -787,6 +787,13 @@ button.step:hover {
   overflow-wrap: anywhere;
 }
 
+/* A device's other name: never in the row's outcome colour, since it states no finding. */
+.check-source {
+  grid-column: 2;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
 .check-row--pass .check-mark {
   color: var(--positive);
 }

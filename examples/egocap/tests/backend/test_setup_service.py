@@ -254,6 +254,7 @@ async def test_a_failed_glove_calibration_is_shown_as_failed_and_holds_no_take_t
         "label": "Glove calibration",
         "status": "fail",
         "detail": problem,
+        "reported_as": None,
     }
     # It is shown as failed, in the step too. It is not what holds a take: the take's own gate is, which is
     # asked as the take is admitted and for the take's operator, not for whoever was in use a moment ago.

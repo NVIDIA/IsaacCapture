@@ -86,6 +86,44 @@ describe("a tracking device the station requires", () => {
   });
 });
 
+describe("a tracking device", () => {
+  const gloves = (required: boolean): SetupStatus => ({
+    ...SETUP_READY,
+    checks: [
+      { id: "device:0", group: "tracking", label: "Headset", status: "pass", detail: null, reported_as: "OpenXR headset" },
+      { id: "device:1", group: "tracking", label: "Left glove", status: required ? "fail" : "warn", detail: required ? "disconnected; this station requires it" : "disconnected", reported_as: "Left Manus glove" },
+      { id: "device:2", group: "tracking", label: "Right glove", status: "pass", detail: null, reported_as: "Right Manus glove" },
+      { id: "device:3", group: "tracking", label: "Waist tracker", status: "pass", detail: null, reported_as: null },
+    ],
+  });
+
+  it("has the station's name whether or not it is required, with the capture session's name beside it", async () => {
+    const { state } = await renderTab(gloves(false));
+    const names = () =>
+      within(screen.getByRole("region", { name: "Tracking" }))
+        .getAllByRole("listitem")
+        .map((row) => [row.querySelector(".check-label")?.firstChild?.textContent, row.querySelector(".check-source")?.lastChild?.textContent ?? null]);
+    const named = [
+      ["Headset", "OpenXR headset"],
+      ["Left glove", "Left Manus glove"],
+      ["Right glove", "Right Manus glove"],
+      // A device the session alone names has one name, and no second line repeats it.
+      ["Waist tracker", null],
+    ];
+    expect(names()).toEqual(named);
+    // Requiring the device changes its outcome and its reason, never what the row is called.
+    state.answer = gloves(true);
+    await settle(DEVICES_REFRESH_MS);
+    expect(names()).toEqual(named);
+    expect(rowsOf("Tracking")[1]).toBe("✗Left glove failed, which the capture session calls Left Manus gloveDisconnected; this station requires it");
+  });
+
+  it("shows no second name for a check from a backend that sends none", async () => {
+    await renderTab(SETUP_DEVICE_REQUIRED);
+    expect(document.querySelector(".check-source")).toBeNull();
+  });
+});
+
 describe("a check whose outcome this page does not know", () => {
   it("is shown as unrecognised with its reason, never as passed or not needed", async () => {
     const [first, ...rest] = SETUP_READY.checks.filter((check) => check.group === "system");
