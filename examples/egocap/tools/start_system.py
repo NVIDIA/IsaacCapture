@@ -1008,48 +1008,91 @@ class NeededPort:
     kind: str
     #: Whose it is, as a refusal says it: "the backend's".
     whose: str
-    #: The option that chooses another port, where there is one.
+    #: What chooses another port, where something does: an option, or a setting in the environment.
     option: str | None = None
+    #: The address the program binds; empty for every address of this PC.
+    host: str = "127.0.0.1"
 
 
-def needed_ports(backend_port: int, livekit: bool, mock_sender_port: int | None) -> list[NeededPort]:
-    """The ports of this PC the programs about to be started listen on.
+def port_number(text: str) -> int:
+    """A port given on the command line, once it is one a program can bind."""
+    if not (text.isascii() and text.isdigit() and 1 <= int(text) <= 65535):
+        raise argparse.ArgumentTypeError(f"needs a port from 1 to 65535, got {text!r}")
+    return int(text)
+
+
+def viser_endpoint(environ: Mapping[str, str]) -> tuple[str, int] | None:
+    """Where the backend's 3D view will listen, read from the environment the backend is started in as the
+    backend reads it (``egocap_web.config.visualization_from_env``); None when it is switched off.
+
+    Also None for a setting the backend itself refuses: that refusal is the backend's to make, with its words.
+    """
+    if environ.get("EGOCAP_VISER_ENABLED", "1").strip().lower() not in ("1", "true", "yes"):
+        return None
+    try:
+        port = int(environ.get("EGOCAP_VISER_PORT", "8085"))
+    except ValueError:
+        return None
+    return environ.get("EGOCAP_VISER_HOST", "127.0.0.1"), port
+
+
+def needed_ports(
+    backend_port: int,
+    livekit: bool,
+    mock_sender_port: int | None,
+    viser: tuple[str, int] | None = None,
+    chrony_cmd_port: int | None = None,
+) -> list[NeededPort]:
+    """The ports of this PC the programs about to be started listen on, each with the address it is bound on.
 
     ``livekit`` is whether a LiveKit server is started; ``mock_sender_port`` is the profile's video port when a
-    local mock sender listens on it, None when the sender is on the Orin or there is none.
+    local mock sender listens on it, None when the sender is on the Orin or there is none. ``viser`` is where
+    the backend's 3D view listens, None when it is switched off; ``chrony_cmd_port`` is the command port of the
+    time-sync follower, None when none is started (no Orin).
     """
     ports = [
         NeededPort(backend_port, "tcp", "the backend's", "--backend-port"),
         NeededPort(CAPTURE_SERVER_PORT, "tcp", "CaptureServer's"),
     ]
+    if viser is not None:
+        host, port = viser
+        ports.append(
+            NeededPort(port, "tcp", "the backend's 3D view's", "EGOCAP_VISER_PORT in the environment", host)
+        )
     if livekit:
         ports += [
             NeededPort(LIVEKIT_PORT, "tcp", "LiveKit's"),
-            NeededPort(LIVEKIT_RTC_TCP_PORT, "tcp", "LiveKit's"),
-            NeededPort(LIVEKIT_RTC_UDP_PORT, "udp", "LiveKit's"),
+            # LiveKit listens for media on the addresses of the network interfaces, whatever it is told to bind.
+            NeededPort(LIVEKIT_RTC_TCP_PORT, "tcp", "LiveKit's", host=""),
+            NeededPort(LIVEKIT_RTC_UDP_PORT, "udp", "LiveKit's", host=""),
         ]
     if mock_sender_port is not None:
-        ports.append(NeededPort(mock_sender_port, "tcp", "the mock sender's", "--sender-port"))
+        # The mock sender is not of this tree; nothing here says which address it binds.
+        ports.append(NeededPort(mock_sender_port, "tcp", "the mock sender's", "--sender-port", host=""))
+    if chrony_cmd_port is not None:
+        ports.append(NeededPort(chrony_cmd_port, "udp", "the time-sync follower's", "--chrony-cmd-port"))
     return ports
 
 
-def port_taken(kind: str, number: int) -> bool:
-    """Whether a program on this PC already holds the port, on any of its addresses.
+def port_taken(kind: str, number: int, host: str = "") -> bool:
+    """Whether a program on this PC already holds the port on ``host``, the address a program of the stack
+    will bind; an empty ``host`` asks for every address of this PC.
 
-    Asked on every address because LiveKit listens for media on the addresses of the network interfaces too,
-    whatever address it is told to bind.
+    Asked of the address and not of the number alone: a listener on another address of this PC does not keep
+    a program from binding loopback.
     """
     # A listener answers a connection whichever address it bound; a bind alone misses one on some systems.
-    if kind == "tcp" and port_open("127.0.0.1", number):
+    if kind == "tcp" and port_open("127.0.0.1" if host in ("", "0.0.0.0") else host, number):
         return True
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM if kind == "tcp" else socket.SOCK_DGRAM) as probe:
         if kind == "tcp":
             # As a server sets it: connections left closing by a run that has just ended hold nothing.
             probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
-            probe.bind(("", number))
+            probe.bind((host, number))
         except OSError as error:
-            # Any other refusal (a port this user may not bind) is the program's own to report.
+            # Any other refusal (a port this user may not bind, an address this PC does not have) is the
+            # program's own to report.
             return error.errno == errno.EADDRINUSE
     return False
 
@@ -1071,18 +1114,35 @@ def _said(command: Sequence[str]) -> str:
             return ""
 
 
+def lsof_holder(listing: str, number: int) -> str | None:
+    """The process bound to a port, as ``name (pid N)``, from ``lsof -F pcn`` output; None when none is.
+
+    ``lsof -i`` also lists a socket that is only connected to the port, under whichever process has it. Such a
+    socket's name is ``local->remote``: the holder is the process with a socket whose local end is the port.
+    """
+    pid = name = None
+    for line in listing.splitlines():
+        field, value = line[:1], line[1:]
+        if field == "p":
+            # A new process: the fields that follow are its own.
+            pid, name = value, None
+        elif field == "c":
+            name = value
+        elif field == "n" and pid is not None and value.split("->", 1)[0].rsplit(":", 1)[-1] == str(number):
+            return f"{name or 'a process'} (pid {pid})"
+    return None
+
+
 def port_holder(kind: str, number: int) -> str | None:
     """The program that holds a port, as ``name (pid N)``, where a tool of this system tells; None where none
     does. A process of another user is not named to this one."""
     letter = "t" if kind == "tcp" else "u"
+    # ``ss`` lists sockets by their local port, so what it names is the holder.
     found = re.search(r'users:\(\("([^"]+)",pid=(\d+)', _said(["ss", "-H", f"-l{letter}np", f"sport = :{number}"]))
     if found is not None:
         return f"{found[1]} (pid {found[2]})"
     listening = ["-sTCP:LISTEN"] if kind == "tcp" else []
-    found = re.search(
-        r"^p(\d+)\nc(.+)$", _said(["lsof", "-nP", f"-i{kind.upper()}:{number}", *listening, "-Fpc"]), re.MULTILINE
-    )
-    return f"{found[2]} (pid {found[1]})" if found is not None else None
+    return lsof_holder(_said(["lsof", "-nP", f"-i{kind.upper()}:{number}", *listening, "-Fpcn"]), number)
 
 
 def refuse_taken_ports(ports: Sequence[NeededPort]) -> None:
@@ -1092,7 +1152,7 @@ def refuse_taken_ports(ports: Sequence[NeededPort]) -> None:
     Asked before anything is deployed or started: a program left by an earlier run would otherwise stop this
     one half way up, with the Orin's sender already running.
     """
-    taken = [port for port in ports if port_taken(port.kind, port.number)]
+    taken = [port for port in ports if port_taken(port.kind, port.number, port.host)]
     if not taken:
         return
     said = []
@@ -1747,7 +1807,9 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         default=Path(os.environ.get("EGOCAP_TIMESYNC_TOOL", TIMESYNC_TOOL)),
         help="the timesync module's timesync_tool.py",
     )
-    parser.add_argument("--chrony-cmd-port", type=int, default=12301, help="command port of this PC's chronyd")
+    parser.add_argument(
+        "--chrony-cmd-port", type=port_number, default=12301, help="command port of this PC's chronyd"
+    )
     parser.add_argument(
         "--chrony-wait",
         type=float,
@@ -1783,7 +1845,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="folder of the operators' glove calibration files (.mcal), given to CaptureServer and to the backend "
         f"alike (default: {GLOVE_CALIBRATION_SUBDIR}/ under the calibration directory)",
     )
-    parser.add_argument("--backend-port", type=int, default=8010)
+    parser.add_argument("--backend-port", type=port_number, default=8010)
     parser.add_argument(
         "--seconds",
         type=int,
@@ -1915,7 +1977,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         # Before anything is deployed or started: a program an earlier run left on a port would stop this run
         # half way up.
         mock_sender_port = sender.port if chain and args.mock else None
-        refuse_taken_ports(needed_ports(args.backend_port, bool(args.livekit_server), mock_sender_port))
+        # The backend is started in this environment, so its 3D view listens where this environment says; the
+        # follower's command port is bound only when the Orin's clock is followed.
+        refuse_taken_ports(
+            needed_ports(
+                args.backend_port,
+                bool(args.livekit_server),
+                mock_sender_port,
+                viser_endpoint(os.environ),
+                args.chrony_cmd_port if args.orin else None,
+            )
+        )
         token_file = workdir / "publisher-token.txt"
         token_file.write_text(publisher_token(LIVEKIT_DEV_KEY, LIVEKIT_DEV_SECRET, room, publisher))
         token_file.chmod(0o600)

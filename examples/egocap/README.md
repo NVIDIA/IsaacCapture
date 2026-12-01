@@ -399,10 +399,22 @@ child to be gone, asks the Orin's deploy tool to stop the sender and says `the O
 confirmed. Whatever is not known to have stopped is named with the command that ends it, and the exit status is
 then 1: a child by its process group, the sender with the deploy tool's `check` and `stop`.
 
-**Before it starts anything** the launcher refuses a start while a port the stack listens on is taken: the
-backend's (`--backend-port`, 8010), CaptureServer's (8082) and, with a LiveKit server, LiveKit's (7880 and 7881 over
-TCP, 7882 over UDP). The refusal names each port, whose it is and, where the system tells, the program that holds
-it, which is usually a program an earlier run left behind.
+**Before it starts anything** the launcher refuses a start while a port the stack is about to bind is taken. It
+checks each port only when the program that binds it will be started, and on the address that program binds:
+
+| Port | Whose | Checked when | On |
+| --- | --- | --- | --- |
+| `--backend-port`, 8010, TCP | the backend | always | loopback |
+| 8082, TCP | CaptureServer | always | loopback |
+| `EGOCAP_VISER_PORT`, 8085, TCP | the backend's 3D view | unless `EGOCAP_VISER_ENABLED` switches it off | `EGOCAP_VISER_HOST`, loopback unless set |
+| 7880, TCP | LiveKit, signalling | with `--livekit-server` | loopback |
+| 7881, TCP and 7882, UDP | LiveKit, media | with `--livekit-server` | every address of this PC, since LiveKit listens for media on the network interfaces' own addresses |
+| the profile's `network.port`, TCP | the mock sender | with `--mock` and the camera chain | every address |
+| `--chrony-cmd-port`, 12301, UDP | the time-sync follower | with `--orin` | loopback |
+
+The refusal names each port, whose it is and, where the system tells (`ss`, else `lsof`), the program that holds
+it, which is usually a program an earlier run left behind. A port taken after the check is reported by the
+program that fails to bind it, and the stack is stopped. A port outside 1 to 65535 is refused on the command line.
 
 The page needs the frontend built once (`cd frontend && npm install && npm run build`); the launcher refuses to start
 without `frontend/dist`. For the default receiver, the launcher runs the receiver's `setup.sh` (venv, requirements,

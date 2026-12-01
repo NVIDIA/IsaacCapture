@@ -13,6 +13,7 @@ import os
 import re
 import shlex
 import signal
+import socket
 import stat
 import subprocess
 import sys
@@ -185,7 +186,7 @@ def test_descriptor_declares_the_bridge_downscaled_size_and_the_receiver_the_sen
     monkeypatch.setattr(ss.Stack, "start", record_start)
     monkeypatch.setattr(ss.Stack, "wait_until", lambda *_, **__: None)
     monkeypatch.setattr(ss.Stack, "stop_all", lambda *_: [])
-    monkeypatch.setattr(ss, "port_taken", lambda kind, number: False)
+    monkeypatch.setattr(ss, "port_taken", lambda kind, number, host="": False)
     monkeypatch.setattr(ss.subprocess, "run", lambda *_, **__: SimpleNamespace(returncode=0))
     argv = ["--orin", "user@192.0.2.5", "--deploy-script", "x", "--bridge", "b", "--livekit-server", "l"]
     argv += ["--timesync-tool", str(timesync), "--host-lan-ip", "192.0.2.2", *CAMERA_ARGS]
@@ -561,7 +562,7 @@ def recorded_main(monkeypatch, tmp_path: Path):
     # The fake children are not real processes, so there is nothing to signal and nothing is left running.
     monkeypatch.setattr(ss.Stack, "stop_all", lambda self: [])
     # Whatever this machine happens to run on the stack's ports does not decide these tests.
-    monkeypatch.setattr(ss, "port_taken", lambda kind, number: False)
+    monkeypatch.setattr(ss, "port_taken", lambda kind, number, host="": False)
     monkeypatch.setattr(ss, "ensure_receiver_environment", lambda: None)
     # Every deploy, stop and timesync step is recorded and reports success.
     monkeypatch.setattr(
@@ -1041,7 +1042,7 @@ def _run_main_with_stub_children(monkeypatch, tmp_path: Path, extra_argv: list[s
     monkeypatch.setattr(ss.Stack, "start", fake_start)
     monkeypatch.setattr(ss.Stack, "wait_until", lambda *_, **__: None)
     monkeypatch.setattr(ss.Stack, "stop_all", lambda *_: [])
-    monkeypatch.setattr(ss, "port_taken", lambda kind, number: False)
+    monkeypatch.setattr(ss, "port_taken", lambda kind, number, host="": False)
     monkeypatch.setattr(ss.subprocess, "run", lambda cmd, **__: runs.append(list(cmd)) or _Done())
     monkeypatch.setattr(ss.time, "sleep", lambda *_: None)
     argv = ["--orin", "user@192.0.2.5", "--deploy-script", "x", "--bridge", "b", "--livekit-server", "l"]
@@ -2395,7 +2396,9 @@ def test_a_port_the_stack_needs_that_is_taken_refuses_the_start_before_anything_
     process, port = held_port
     # The launcher's own look at the port and at who holds it. Only the backend's port is this test's: whatever
     # else this machine runs on the stack's other ports does not decide it.
-    monkeypatch.setattr(ss, "port_taken", lambda kind, number: number == port and REAL_PORT_TAKEN(kind, number))
+    monkeypatch.setattr(
+        ss, "port_taken", lambda kind, number, host="": number == port and REAL_PORT_TAKEN(kind, number, host)
+    )
     assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, "--backend-port", str(port)]) == 1
     said = capsys.readouterr().err
     assert said.startswith(f"error: port {port} (the backend's, TCP) is already in use")
@@ -2411,7 +2414,7 @@ def test_a_port_the_stack_needs_that_is_taken_refuses_the_start_before_anything_
 
 def test_every_taken_port_is_named_with_whose_it_is_and_one_nobody_can_name_says_how_to_find_out(monkeypatch):
     taken = {("tcp", 7880), ("udp", 7882)}
-    monkeypatch.setattr(ss, "port_taken", lambda kind, number: (kind, number) in taken)
+    monkeypatch.setattr(ss, "port_taken", lambda kind, number, host="": (kind, number) in taken)
     monkeypatch.setattr(ss, "port_holder", lambda kind, _number: {"tcp": "livekit-server (pid 41)"}.get(kind))
     needed = ss.needed_ports(backend_port=8010, livekit=True, mock_sender_port=None)
     assert [(port.number, port.kind) for port in needed] == [
@@ -2494,3 +2497,154 @@ def test_a_bridge_setting_the_bridge_would_misread_is_refused_on_the_command_lin
         ss.parse_args([flag, value])
     assert refused.value.code == 2
     assert said in capsys.readouterr().err
+
+
+# --- every port a start will bind is checked, on the address it is bound on ------------------------------------
+
+
+def test_the_3d_views_port_and_the_followers_command_port_are_checked_only_where_they_will_be_bound():
+    viser, chrony = ("127.0.0.1", 8085), 12301
+    needed = ss.needed_ports(8010, livekit=True, mock_sender_port=None, viser=viser, chrony_cmd_port=chrony)
+    assert [(port.number, port.kind, port.host, port.whose) for port in needed] == [
+        (8010, "tcp", "127.0.0.1", "the backend's"),
+        (8082, "tcp", "127.0.0.1", "CaptureServer's"),
+        (8085, "tcp", "127.0.0.1", "the backend's 3D view's"),
+        (7880, "tcp", "127.0.0.1", "LiveKit's"),
+        # LiveKit listens for media on the addresses of the network interfaces, whatever it is told to bind.
+        (7881, "tcp", "", "LiveKit's"),
+        (7882, "udp", "", "LiveKit's"),
+        (12301, "udp", "127.0.0.1", "the time-sync follower's"),
+    ]
+    # A start with the 3D view switched off, or without the Orin, binds neither.
+    plain = ss.needed_ports(8010, livekit=False, mock_sender_port=None)
+    assert [(port.number, port.kind) for port in plain] == [(8010, "tcp"), (8082, "tcp")]
+
+
+@pytest.mark.parametrize(
+    ("environment", "endpoint"),
+    [
+        ({}, ("127.0.0.1", 8085)),
+        ({"EGOCAP_VISER_PORT": "9001", "EGOCAP_VISER_HOST": "0.0.0.0"}, ("0.0.0.0", 9001)),
+        ({"EGOCAP_VISER_ENABLED": "off"}, None),
+        ({"EGOCAP_VISER_ENABLED": " No "}, None),
+        ({"EGOCAP_VISER_ENABLED": "TRUE"}, ("127.0.0.1", 8085)),
+    ],
+)
+def test_the_3d_views_address_is_read_from_the_environment_as_the_backend_reads_it(
+    monkeypatch, environment, endpoint
+):
+    assert ss.viser_endpoint(environment) == endpoint
+    # The backend's own reading of the same environment, which is the authority for it.
+    from egocap_web.config import visualization_from_env
+
+    for name in ("EGOCAP_VISER_ENABLED", "EGOCAP_VISER_HOST", "EGOCAP_VISER_PORT"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in environment.items():
+        monkeypatch.setenv(name, value)
+    backend = visualization_from_env()
+    assert ((backend.host, backend.port) if backend.enabled else None) == endpoint
+
+
+@pytest.mark.parametrize("environment", [{"EGOCAP_VISER_ENABLED": "maybe"}, {"EGOCAP_VISER_PORT": "eighty"}])
+def test_a_3d_view_setting_the_backend_will_refuse_is_left_for_the_backend_to_refuse(environment):
+    assert ss.viser_endpoint(environment) is None
+
+
+def test_main_asks_for_the_3d_views_port_and_with_the_orin_the_followers_command_port(
+    recorded_main, monkeypatch, capsys
+):
+    asked: list[tuple[str, int, str]] = []
+    monkeypatch.setattr(
+        ss, "port_taken", lambda kind, number, host="": asked.append((kind, number, host)) or False
+    )
+    monkeypatch.setenv("EGOCAP_VISER_PORT", "9001")
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, "--chrony-cmd-port", "12999"]) == 0
+    assert ("tcp", 9001, "127.0.0.1") in asked and ("udp", 12999, "127.0.0.1") in asked
+    asked.clear()
+    # The PC side alone starts no follower, and a 3D view that is switched off has no port.
+    monkeypatch.setenv("EGOCAP_VISER_ENABLED", "0")
+    assert ss.main([*CAMERA_ARGS, "--chrony-cmd-port", "12999"]) == 0
+    assert asked == [("tcp", 8010, "127.0.0.1"), ("tcp", 8082, "127.0.0.1")]
+
+
+def test_a_taken_3d_view_port_refuses_the_start_and_names_the_setting_that_moves_it(
+    recorded_main, monkeypatch, capsys
+):
+    monkeypatch.setattr(ss, "port_taken", lambda kind, number, host="": number == 8085)
+    monkeypatch.setattr(ss, "port_holder", lambda kind, number: None)
+    monkeypatch.delenv("EGOCAP_VISER_PORT", raising=False)
+    monkeypatch.delenv("EGOCAP_VISER_ENABLED", raising=False)
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 1
+    assert capsys.readouterr().err == (
+        "error: port 8085 (the backend's 3D view's, TCP) is already in use (`ss -ltnp` or `lsof -nP -iTCP:8085` "
+        "names the program). An earlier run may still be up: stop that program, or choose another port with "
+        "EGOCAP_VISER_PORT in the environment, then start again.\n"
+    )
+    assert recorded_main.children == [] and recorded_main.deploys == []
+
+
+@pytest.mark.parametrize("flag", ["--backend-port", "--chrony-cmd-port"])
+@pytest.mark.parametrize("value", ["70000", "0", "-1", "http"])
+def test_a_port_out_of_range_is_refused_in_a_sentence_on_the_command_line(capsys, flag, value):
+    with pytest.raises(SystemExit) as refused:
+        ss.parse_args([flag, value])
+    assert refused.value.code == 2
+    assert f"argument {flag}: needs a port from 1 to 65535, got '{value}'" in capsys.readouterr().err
+
+
+def test_a_listener_on_another_address_of_this_pc_does_not_take_the_loopback_port(tmp_path: Path):
+    # What the probe is asked: whether the address a program will bind is free, not whether the number is used
+    # anywhere. Asked of loopback while this test holds the number on loopback, then of an address nobody holds.
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as holder:
+        holder.bind(("127.0.0.1", 0))
+        holder.listen()
+        port = holder.getsockname()[1]
+        assert REAL_PORT_TAKEN("tcp", port, "127.0.0.1") and REAL_PORT_TAKEN("tcp", port, "")
+    assert not REAL_PORT_TAKEN("tcp", port, "127.0.0.1")
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as holder:
+        holder.bind(("127.0.0.1", 0))
+        port = holder.getsockname()[1]
+        assert REAL_PORT_TAKEN("udp", port, "127.0.0.1")
+        # A TCP listener's number is not a UDP port's.
+        assert not REAL_PORT_TAKEN("tcp", port, "127.0.0.1")
+    # An address this PC does not have is no port a program could bind, and is not called taken.
+    assert not REAL_PORT_TAKEN("tcp", port, "192.0.2.77")
+
+
+LSOF_LISTING = """p311
+cpython3.12
+f5
+n127.0.0.1:53124->127.0.0.1:7882
+p902
+clivekit-server
+f9
+n*:7882
+f10
+n192.0.2.9:7882
+"""
+
+
+def test_the_holder_lsof_names_is_the_process_bound_to_the_port_not_one_connected_to_it():
+    # A lower process number with a socket connected to the port comes first in the listing.
+    assert ss.lsof_holder(LSOF_LISTING, 7882) == "livekit-server (pid 902)"
+    assert ss.lsof_holder(LSOF_LISTING, 53124) == "python3.12 (pid 311)"
+    assert ss.lsof_holder(LSOF_LISTING, 7880) is None and ss.lsof_holder("", 7882) is None
+    # An IPv6 listener's name ends in the port as well.
+    assert ss.lsof_holder("p7\ncnode\nf3\nn[::1]:7882\n", 7882) == "node (pid 7)"
+
+
+def test_a_port_held_by_one_process_and_talked_to_by_another_is_named_for_the_holder(tmp_path: Path):
+    holder, port = _holder(tmp_path, "udp")
+    talks = "import socket, sys, time\ns = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)\n"
+    talks += "s.connect(('127.0.0.1', int(sys.argv[1])))\nopen(sys.argv[2], 'w').close()\ntime.sleep(60)\n"
+    ready = tmp_path / "talker.ready"
+    talkers = [subprocess.Popen([sys.executable, "-c", talks, str(port), str(ready)]) for _ in range(3)]
+    try:
+        _await_files([ready])
+        named = ss.port_holder("udp", port)
+        # Named where this system has a tool that tells: then it is the holder, whichever number is lower.
+        assert named is None or f"(pid {holder.pid})" in named
+    finally:
+        for process in (holder, *talkers):
+            process.kill()
+            process.wait()
