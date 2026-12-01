@@ -20,7 +20,7 @@ from setup and a camera-free first run to real cameras and the robot → worksta
 It is the primary user guide for the sample, including commands, configuration, controller
 bindings, and troubleshooting.
 
-.. figure:: ../_static/televiz_2d.gif
+.. figure:: ../_static/camera_viz_2d.gif
    :alt: camera_viz in window mode with synthetic multi-camera feeds
    :width: 420px
    :class: no-image-zoom
