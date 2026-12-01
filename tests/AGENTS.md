@@ -86,3 +86,6 @@ Shared C++ fixtures (not executables) live under `tests/cpp/viz/support/`
   the ones CI runs.
 - ROS2 Docker integration helpers under `examples/teleop_ros2/.../integration_tests/`.
 - `scripts/sbom/tests/` — the SBOM collector's tests, run from its own uv project.
+
+- Use descriptive parameter names in pytest parametrization; `request` is reserved
+  for pytest’s built-in fixture, and rename both the decorator and function argument.

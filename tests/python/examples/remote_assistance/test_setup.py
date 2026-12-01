@@ -117,8 +117,10 @@ def test_ipc_display_preserves_eye_order_and_rejects_wrong_dimensions(monkeypatc
     assert source.latest() is None
 
 
-def test_bundle_uses_one_shared_latency_policy(monkeypatch, tmp_path):
+@pytest.mark.parametrize("write_failure", [False, True])
+def test_bundle_uses_one_shared_latency_policy(monkeypatch, tmp_path, write_failure):
     import sys
+    from pathlib import Path
     import yaml
     from remote_assistance import network_setup
 
@@ -162,6 +164,22 @@ def test_bundle_uses_one_shared_latency_policy(monkeypatch, tmp_path):
             str(policy),
         ],
     )
+    if write_failure:
+        output.mkdir()
+        (output / "sentinel").write_text("previous")
+        original = Path.write_text
+
+        def write(path, content, *args, **kwargs):
+            if path.name == "latency.yaml" and path.parent.name == "client":
+                raise OSError("disk full")
+            return original(path, content, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "write_text", write)
+        with pytest.raises(SystemExit):
+            network_setup.main()
+        assert list(output.iterdir()) == [output / "sentinel"]
+        assert (output / "sentinel").read_text() == "previous"
+        return
     network_setup.main()
     host = yaml.safe_load((output / "host/latency.yaml").read_text())
     assert host == yaml.safe_load((output / "client/latency.yaml").read_text())

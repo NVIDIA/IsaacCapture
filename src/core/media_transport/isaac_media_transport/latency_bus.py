@@ -59,6 +59,9 @@ class EventBuffer:
         self._thread.start()
 
     def append(self, event):
+        serialized = json.dumps(event, allow_nan=False)
+        if len(serialized.encode("utf-8")) > 64 * 1024:
+            raise ValueError("Latency event exceeds byte limit")
         with self._lock:
             self._seq += 1
             self._events.append((self._seq, event))
@@ -109,8 +112,18 @@ class EventBuffer:
                             events=[e for _, e in selected],
                             last=last,
                         )
+                    # Reserve headroom for the last-event/status envelope.
+                    size = 0
+                    prefix = []
+                    for n, event in selected:
+                        size += len(json.dumps(event).encode("utf-8")) + 2
+                        if size > 3 * 1024 * 1024:
+                            break
+                        prefix.append((n, event))
+                    answer["events"] = [event for _, event in prefix]
+                    answer["next"] = prefix[-1][0] if prefix else (offset or 0)
                     conn.sendall(json.dumps(answer).encode() + b"\n")
-                except (OSError, ValueError, TypeError):
+                except (OSError, ValueError, TypeError, OverflowError):
                     continue
 
     def close(self):

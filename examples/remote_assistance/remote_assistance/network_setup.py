@@ -3,6 +3,10 @@
 """Generate host/client bundles with the selected installed transport plugin."""
 
 import argparse
+from contextlib import contextmanager
+import fcntl
+import stat
+from tempfile import TemporaryDirectory
 from pathlib import Path
 import os
 import re
@@ -10,6 +14,50 @@ import uuid
 import yaml
 from isaac_media_transport.transport import get_transport
 from isaac_media_transport.transport_plugins import available_transports
+
+
+@contextmanager
+def staged_bundle(destination):
+    """Publish only a fully written generation, retaining the previous bundle."""
+    destination = Path(destination).absolute()
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(
+        str(destination) + ".lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600
+    )
+    try:
+        info = os.fstat(fd)
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid != os.getuid()
+            or info.st_nlink != 1
+        ):
+            raise PermissionError("Invalid bundle generation lock")
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        if destination.is_symlink() or (
+            destination.exists() and not destination.is_dir()
+        ):
+            raise ValueError("Output must be a directory, not a file or symlink")
+        with TemporaryDirectory(
+            prefix=f".{destination.name}.staging-", dir=destination.parent
+        ) as temporary:
+            fresh = Path(temporary) / "bundle"
+            yield fresh
+            backup = None
+            if destination.exists():
+                backup = destination.with_name(
+                    f"{destination.name}.backup.{uuid.uuid4().hex}"
+                )
+                destination.rename(backup)
+            try:
+                fresh.rename(destination)
+            except OSError:
+                if backup is not None:
+                    backup.rename(destination)
+                raise
+        if backup is not None:
+            print(f"Previous bundle preserved at {backup}")
+    finally:
+        os.close(fd)
 
 
 def main():
@@ -48,41 +96,45 @@ def main():
                 raise ValueError(
                     "Set CLIENT_USER and CLIENT_IP, or clock.client in the latency YAML"
                 )
-        output = (
-            get_transport({"transport": args.transport})
-            .provisioner()
-            .generate(
-                args.output,
-                args.host_ip,
-                args.session_config,
-                args.camera_config,
-                hours=args.hours,
-                signal_port=args.signal_port,
-                http_port=args.http_port,
-                tcp_port=args.tcp_port,
-                udp_port=args.udp_port,
+        with staged_bundle(args.output) as staging:
+            output = (
+                get_transport({"transport": args.transport})
+                .provisioner()
+                .generate(
+                    staging,
+                    args.host_ip,
+                    args.session_config,
+                    args.camera_config,
+                    hours=args.hours,
+                    signal_port=args.signal_port,
+                    http_port=args.http_port,
+                    tcp_port=args.tcp_port,
+                    udp_port=args.udp_port,
+                )
             )
-        )
-        updates = {}
-        # Validate every site's layout and YAML before changing any generated file.
-        for role in ("host", "client"):
-            site = Path(output) / role
-            for name in ("camera.yaml", "session.yaml"):
-                target = site / name
-                cfg = yaml.safe_load(target.read_text())
-                if not isinstance(cfg, dict) or not isinstance(
-                    cfg.get("livekit", {}), dict
-                ):
-                    raise ValueError(
-                        f"Provisioner must produce mapping configs: {target}"
-                    )
-                cfg.get("livekit", {}).pop("latency", None)
-                cfg["latency_config"] = "latency.yaml"
-                updates[target] = yaml.safe_dump(cfg, sort_keys=False)
-            updates[site / "latency.yaml"] = yaml.safe_dump(latency, sort_keys=False)
-        for target, content in updates.items():
-            target.write_text(content)
-            target.chmod(0o600)
+            updates = {}
+            # Validate every site's layout and YAML before changing any generated file.
+            for role in ("host", "client"):
+                site = Path(output) / role
+                for name in ("camera.yaml", "session.yaml"):
+                    target = site / name
+                    cfg = yaml.safe_load(target.read_text())
+                    if not isinstance(cfg, dict) or not isinstance(
+                        cfg.get("livekit", {}), dict
+                    ):
+                        raise ValueError(
+                            f"Provisioner must produce mapping configs: {target}"
+                        )
+                    cfg.get("livekit", {}).pop("latency", None)
+                    cfg["latency_config"] = "latency.yaml"
+                    updates[target] = yaml.safe_dump(cfg, sort_keys=False)
+                updates[site / "latency.yaml"] = yaml.safe_dump(
+                    latency, sort_keys=False
+                )
+            for target, content in updates.items():
+                target.write_text(content)
+                target.chmod(0o600)
+        output = args.output
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
     print(f"Created {output}/host and {output}/client using {args.transport}.")

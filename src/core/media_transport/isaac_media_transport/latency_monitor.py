@@ -695,7 +695,7 @@ async def wait_for_traces(remote, host_tails, run_id, *, timeout=10):
 
 async def monitor(args):
     output = args.output.expanduser()
-    output.mkdir(parents=True, exist_ok=False)
+    output.mkdir(mode=0o700, parents=True, exist_ok=False)
     clocks = ClockSamples(
         clock_identity(),
         max_age_ns=int(args.clock_max_age * 1e9),
@@ -762,6 +762,12 @@ async def monitor(args):
                 "-T",
                 "-o",
                 "BatchMode=yes",
+                "-o",
+                "ForwardAgent=no",
+                "-o",
+                "ForwardX11=no",
+                "-o",
+                "ClearAllForwardings=yes",
                 "-o",
                 "ConnectTimeout=5",
                 args.client,
@@ -906,6 +912,7 @@ async def monitor(args):
                 except TimeoutError:
                     break
                 await asyncio.sleep(0.05)
+            await probe()
             if guide:
                 await guide
         except (OSError, ValueError, TimeoutError, KeyError) as exc:

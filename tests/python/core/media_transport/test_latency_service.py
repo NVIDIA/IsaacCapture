@@ -12,8 +12,12 @@ from isaac_media_transport.latency_online import expire_stale_tracks
 from isaac_media_transport.latency_monitor import TOTAL_SPAN, wait_for_traces
 
 
+@pytest.mark.parametrize(
+    "wire_request", [b"[]\n", b'{"offset": Infinity}\n', b'{"offset": 1e400}\n']
+)
 def test_event_service_survives_nonmapping_request_and_detects_zero_cursor_gap(
     tmp_path,
+    wire_request,
 ):
     path = tmp_path / "private/events.sock"
     buffer = EventBuffer(path, capacity=2)
@@ -21,7 +25,7 @@ def test_event_service_survives_nonmapping_request_and_detects_zero_cursor_gap(
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
             conn.settimeout(1)
             conn.connect(str(path))
-            conn.sendall(b"[]\n")
+            conn.sendall(wire_request)
             assert conn.recv(1) == b""
         tail = SocketTail(path)
         assert tail.follow() == 0
@@ -123,3 +127,63 @@ def test_readiness_does_not_retain_a_disappeared_trace(monkeypatch):
             )
 
     asyncio.run(exercise())
+
+
+def test_event_replies_are_byte_bounded_and_cursor_advances(tmp_path):
+    buffer = EventBuffer(tmp_path / "private/events.sock")
+    try:
+        # Escaped Unicode expands far beyond the original character count.
+        event = {"record_type": "stage", "text": "\U0001f600" * 4000}
+        for _ in range(256):
+            buffer.append(event)
+        tail = SocketTail(buffer.path)
+        first = tail.read()
+        assert 0 < len(first) < 256
+        collected = len(first)
+        while collected < 256:
+            batch = tail.read()
+            assert batch
+            collected += len(batch)
+        assert tail.offset == 256
+        with pytest.raises(ValueError, match="byte limit"):
+            buffer.append({"text": "x" * 65536})
+    finally:
+        buffer.close()
+
+
+def test_telemetry_endpoint_failure_does_not_block_media(tmp_path):
+    from isaac_media_transport.latency import Recorder
+
+    directory = tmp_path / "public"
+    directory.mkdir(mode=0o755)
+    recorder = Recorder(
+        tmp_path / "trace", "run", event_endpoint=directory / "events.sock"
+    )
+    assert recorder.events is None
+    assert recorder.record("capture_available", "eye", 1)
+    assert recorder.close()
+    assert "capture_available" in (tmp_path / "trace").read_text()
+
+
+def test_event_endpoint_closes_even_when_trace_close_fails(tmp_path):
+    from isaac_media_transport.latency import Recorder
+
+    recorder = Recorder(
+        tmp_path / "trace",
+        "run",
+        file_enabled=False,
+        event_endpoint=tmp_path / "private/events.sock",
+    )
+
+    class Broken:
+        def write(self, data):
+            raise OSError("disk full")
+
+        def close(self):
+            raise OSError("disk full")
+
+    recorder._stream = Broken()
+    assert not recorder.close()
+    assert not recorder.events.path.exists()
+    replacement = EventBuffer(recorder.events.path)
+    replacement.close()

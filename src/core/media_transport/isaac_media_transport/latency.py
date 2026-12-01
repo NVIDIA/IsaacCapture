@@ -238,7 +238,10 @@ class Recorder:
         self.path = Path(log_path).expanduser().absolute()
         self._stream = None
         if file_enabled:
-            self._stream = open_trace(self.path)
+            try:
+                self._stream = open_trace(self.path)
+            except (OSError, ValueError):
+                logger.exception("Latency file unavailable; media will continue")
         self.events = None
         if event_endpoint is not None:
             from .latency_bus import EventBuffer
@@ -246,9 +249,7 @@ class Recorder:
             try:
                 self.events = EventBuffer(event_endpoint)
             except (OSError, ValueError):
-                if self._stream is not None:
-                    self._stream.close()
-                raise
+                logger.exception("Latency endpoint unavailable; media will continue")
         self.base = dict(
             schema=SCHEMA, run_id=run_id, pid=os.getpid(), **clock_identity()
         )
@@ -261,6 +262,7 @@ class Recorder:
         self.dropped = self.invalid = self.written = 0
         self.error = None
         self._counts = Counter()
+        self.enabled = self._stream is not None or self.events is not None
         self._thread = threading.Thread(
             target=self._run, name="latency-jsonl", daemon=True
         )
@@ -268,7 +270,7 @@ class Recorder:
 
     def record(self, stage, track, source_timestamp_ns, *, at_ns=None, details=None):
         """Offer scalar metadata only; contention or capacity pressure drops telemetry."""
-        if self.closed or self.error is not None:
+        if not self.enabled or self.closed or self.error is not None:
             return False
         if (
             not isinstance(stage, str)
@@ -307,10 +309,15 @@ class Recorder:
 
     def _write(self, event):
         event = {**self.base, **event}
+        serialized = json.dumps(event, allow_nan=False)
+        # Bound bytes after escaping, in the worker rather than the media callback.
+        if len(serialized.encode("utf-8")) > 64 * 1024:
+            self.invalid += 1
+            return
         if self.events is not None:
             self.events.append(event)
         if self._stream is not None:
-            self._stream.write(json.dumps(event, allow_nan=False) + "\n")
+            self._stream.write(serialized + "\n")
 
     def _status(self):
         self._write(
@@ -370,10 +377,15 @@ class Recorder:
             self.error = str(exc)
             logger.exception("Latency telemetry writer failed: %s", self.path)
         finally:
-            if self._stream is not None:
-                self._stream.close()
-            if self.events is not None:
-                self.events.close()
+            try:
+                if self._stream is not None:
+                    self._stream.close()
+            except OSError as exc:
+                self.error = str(exc)
+                logger.exception("Latency trace close failed")
+            finally:
+                if self.events is not None:
+                    self.events.close()
 
     def close(self, timeout=5):
         """Drain off the media path; return false if the writer exceeds the deadline."""

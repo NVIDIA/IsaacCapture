@@ -40,8 +40,10 @@ class MediaIpcSource(FrameSource):
         self._receiver.start()
 
     def stop(self):
-        self._receiver.stop()
-        self.latency_reporter.close()
+        try:
+            self._receiver.stop()
+        finally:
+            self.latency_reporter.close()
 
     def report_status(self):
         self.latency_reporter.report(lambda text: notify("latency", text))

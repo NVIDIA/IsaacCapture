@@ -123,6 +123,12 @@ class OnlineLatency:
             "-o",
             "BatchMode=yes",
             "-o",
+            "ForwardAgent=no",
+            "-o",
+            "ForwardX11=no",
+            "-o",
+            "ClearAllForwardings=yes",
+            "-o",
             "ConnectTimeout=5",
             self.client,
             shlex.join(command),
@@ -209,9 +215,11 @@ class OnlineLatency:
                     next_report = time.monotonic() + 1
                 await asyncio.sleep(0.1)
         finally:
-            if stream:
-                stream.close()
-            await remote.close()
+            try:
+                if stream:
+                    stream.close()
+            finally:
+                await remote.close()
 
     def lines(self):
         with self._lock:
