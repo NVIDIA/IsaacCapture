@@ -36,10 +36,10 @@ from egocap.studio.studio_path_names import sanitize_studio_dir_name
 from .constants import PENDING_SUFFIX
 
 MANIFEST_DIR = ".recording"
-MANIFEST_SCHEMA_VERSION = 4
+MANIFEST_SCHEMA_VERSION = 5
 #: Older records are decoded onto the current fields when read and rewritten at the current version only when
 #: next saved; nothing is migrated at startup.
-READABLE_SCHEMA_VERSIONS = (1, 2, 3, 4)
+READABLE_SCHEMA_VERSIONS = (1, 2, 3, 4, 5)
 _EPISODE_NAME = re.compile(r"^episode_(\d+)(\.pending)?$")
 
 #: What finalization does with a checked take, recorded durably so recovery never re-derives it from policy:
@@ -88,6 +88,10 @@ class EpisodeManifest:
     duration_seconds: float = 0.0
     # Optional free-text context the operator attached to the task; "" on manifests written before it existed.
     task_details: str = ""
+    # Diagnostic evidence {"timing": ..., "capture_session": ...} kept so a take retained after an interruption
+    # still describes itself when it is recovered, even by another process. None on manifests written before it
+    # existed, which says nothing about the take's pipeline; it never means "nothing was lost".
+    evidence: dict[str, Any] | None = None
     schema_version: int = MANIFEST_SCHEMA_VERSION
 
 
