@@ -879,10 +879,22 @@ TEST_CASE("update() takes waiting camera events, and the wait timeout follows th
     CHECK(camera->frames_released() == 4);
 
     camera->push(fake_frame(6));
+    for (uint64_t sequence = 7; sequence < 47; ++sequence)
+    {
+        camera->push(FrameLoss{ sequence, 1 });
+    }
     provider.request_finish();
     provider.update();
+    // Engine input ends only once the backlog, and then the input's end, are taken.
+    CHECK(readable(fd));
+    CHECK(script->calls.back() == "start");
+    for (int i = 0; i < 40 && readable(fd); ++i)
+    {
+        provider.update();
+    }
     CHECK(provider.status().state == ProviderState::Draining);
     CHECK_FALSE(readable(fd));
+    CHECK(script->calls.back() == "finish_input");
     CHECK(camera->frames_released() == 5);
     CHECK(provider.wait_timeout() > 0ms);
     CHECK(provider.wait_timeout() < 1s);
