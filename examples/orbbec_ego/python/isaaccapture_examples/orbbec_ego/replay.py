@@ -25,6 +25,8 @@ from isaaccapture.schema import (
     OrbbecEgoDeviceSnapshot,
 )
 from mcap.reader import make_reader
+from mcap.records import Channel, Message
+from mcap.stream_reader import StreamReader
 
 logger = logging.getLogger("isaaccapture.examples.orbbec_ego.replay")
 
@@ -34,30 +36,35 @@ DEVICE_STATE_TOPIC = "orbbec_ego_device/DeviceState"
 
 def _topic_counts(path: Path, topics: set[str]) -> Counter[str]:
     with path.open("rb") as stream:
-        reader = make_reader(stream)
-        summary = reader.get_summary()
+        summary = make_reader(stream).get_summary()
         counts: Counter[str] = Counter()
-        if summary is not None:
+        if (
+            summary is not None
+            and (statistics := summary.statistics) is not None
+            and statistics.channel_count == len(summary.channels)
+            and statistics.channel_message_counts.keys() <= summary.channels.keys()
+        ):
             for channel in summary.channels.values():
                 if channel.topic in topics:
                     counts[channel.topic] = 0
-            if (
-                summary.statistics is not None
-                and summary.statistics.channel_message_counts.keys()
-                <= summary.channels.keys()
+            for channel_id, count in statistics.channel_message_counts.items():
+                topic = summary.channels[channel_id].topic
+                if topic in topics:
+                    counts[topic] += count
+            return counts
+
+        # A channel can be declared without any messages.
+        stream.seek(0)
+        channel_topics: dict[int, str] = {}
+        for record in StreamReader(stream).records:
+            if isinstance(record, Channel) and record.topic in topics:
+                channel_topics[record.id] = record.topic
+                counts.setdefault(record.topic, 0)
+            elif (
+                isinstance(record, Message)
+                and (topic := channel_topics.get(record.channel_id)) is not None
             ):
-                for (
-                    channel_id,
-                    count,
-                ) in summary.statistics.channel_message_counts.items():
-                    topic = summary.channels[channel_id].topic
-                    if topic in topics:
-                        counts[topic] += count
-                return counts
-        for _, channel, _ in reader.iter_messages(
-            topics=list(topics), log_time_order=False
-        ):
-            counts[channel.topic] += 1
+                counts[topic] += 1
         return counts
 
 

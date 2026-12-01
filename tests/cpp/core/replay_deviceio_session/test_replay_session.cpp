@@ -5,6 +5,8 @@
 // session via ReplaySession::run, and verify tracker data
 // round-trips through update() and the typed tracker query methods.
 
+#include "temporary_mcap_file.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 #include <deviceio_session/replay_session.hpp>
 #include <deviceio_trackers/hand_tracker.hpp>
@@ -27,24 +29,12 @@
 #include <schema/tactile_metadata_generated.h>
 
 #include <array>
-#include <atomic>
 #include <cstdint>
-#include <filesystem>
 #include <memory>
 #include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
-
-#ifdef _WIN32
-#    include <process.h>
-#    define GET_PID() _getpid()
-#else
-#    include <unistd.h>
-#    define GET_PID() ::getpid()
-#endif
-
-namespace fs = std::filesystem;
 
 namespace
 {
@@ -53,27 +43,8 @@ namespace
 // Helpers
 // ============================================================================
 
-std::string get_temp_mcap_path()
-{
-    static std::atomic<int> cnt{ 0 };
-    auto fn = "test_replay_" + std::to_string(GET_PID()) + "_" + std::to_string(cnt++) + ".mcap";
-    return (fs::temp_directory_path() / fn).string();
-}
-
-struct TempFileCleanup
-{
-    std::string path;
-    explicit TempFileCleanup(const std::string& p) : path(p)
-    {
-    }
-    ~TempFileCleanup() noexcept
-    {
-        std::error_code ec;
-        fs::remove(path, ec);
-    }
-    TempFileCleanup(const TempFileCleanup&) = delete;
-    TempFileCleanup& operator=(const TempFileCleanup&) = delete;
-};
+using replay_tests::get_temp_mcap_path;
+using replay_tests::TempFileCleanup;
 
 std::unique_ptr<mcap::McapWriter> open_writer(const std::string& path)
 {

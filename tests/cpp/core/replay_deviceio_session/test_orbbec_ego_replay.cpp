@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 ORBBEC INC. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+#include "temporary_mcap_file.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 #include <deviceio_session/replay_session.hpp>
 #include <deviceio_trackers/orbbec_ego_calibration_tracker.hpp>
@@ -14,34 +16,12 @@
 #include <schema/orbbec_ego_device_state_bfbs_generated.h>
 #include <schema/orbbec_ego_imu_bfbs_generated.h>
 
-#include <atomic>
-#include <chrono>
-#include <filesystem>
 #include <memory>
 #include <string>
-#include <system_error>
 #include <vector>
 
 namespace
 {
-
-struct Recording
-{
-    std::string path;
-    Recording()
-    {
-        static std::atomic<unsigned> counter{ 0 };
-        const auto time = std::chrono::steady_clock::now().time_since_epoch().count();
-        path = (std::filesystem::temp_directory_path() /
-                ("ego_replay_" + std::to_string(time) + "_" + std::to_string(counter++) + ".mcap"))
-                   .string();
-    }
-    ~Recording()
-    {
-        std::error_code error;
-        std::filesystem::remove(path, error);
-    }
-};
 
 std::vector<std::string> channels(auto values)
 {
@@ -61,12 +41,13 @@ TEST_CASE("EGO replay reads every raw stream and retains snapshots", "[unit][rep
         include_tracked = true;
     }
 
-    Recording recording;
+    const auto path = replay_tests::get_temp_mcap_path();
+    const replay_tests::TempFileCleanup cleanup(path);
     {
         mcap::McapWriter writer;
         mcap::McapWriterOptions options("ego-test");
         options.compression = mcap::Compression::None;
-        REQUIRE(writer.open(recording.path, options).ok());
+        REQUIRE(writer.open(path, options).ok());
         const auto frame_channels = include_tracked ?
                                         channels(core::OrbbecEgoFrameMetadataRecordingTraits::recording_channels) :
                                         std::vector<std::string>{ "FrameMetadata" };
@@ -146,7 +127,7 @@ TEST_CASE("EGO replay reads every raw stream and retains snapshots", "[unit][rep
     core::OrbbecEgoImuTracker gyro("ego/Gyro");
     core::OrbbecEgoCalibrationTracker calibration("ego_calibration/Calibration");
     core::OrbbecEgoDeviceStateTracker state("ego_device/DeviceState");
-    auto session = core::ReplaySession::run({ recording.path,
+    auto session = core::ReplaySession::run({ path,
                                               {
                                                   { &left, "orbbec_ego_metadata_colorleft" },
                                                   { &right, "orbbec_ego_metadata_colorright" },

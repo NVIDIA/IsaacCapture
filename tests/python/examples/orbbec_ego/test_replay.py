@@ -143,14 +143,27 @@ def test_host_recording_without_device_state_replays_without_diagnostics(
     assert set(counts.values()) == {2}
 
 
+@pytest.mark.parametrize("summary", ["full", "none", "statistics-only"])
+@pytest.mark.parametrize("chunked", [True, False])
 def test_empty_device_state_channel_still_requires_diagnostic_records(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, summary, chunked
 ):
     path = tmp_path / "missing_diagnostics.mcap"
     with path.open("wb") as stream:
-        writer = Writer(stream, compression=CompressionType.NONE)
+        writer = Writer(
+            stream,
+            compression=CompressionType.NONE,
+            use_chunking=chunked,
+            index_types=IndexType.NONE,
+            repeat_schemas=summary == "full",
+            repeat_channels=summary == "full",
+            use_statistics=summary != "none",
+            use_summary_offsets=summary != "none",
+        )
         writer.start()
         writer.register_channel(replay.DEVICE_STATE_TOPIC, "test", 0)
+        other_channel = writer.register_channel("other/ignored", "test", 0)
+        writer.add_message(other_channel, 1, b"sample", 1)
         writer.finish()
     mock_trackers(monkeypatch)
     assert replay.replay(path, 0)["DeviceState"] == 0
