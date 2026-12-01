@@ -318,3 +318,52 @@ async def test_the_queued_copy_carries_the_submitted_continuity(tmp_path, own):
     # No await since the submission, so the worker has not drained the queue yet.
     (queued,) = service._take.queue
     assert queued.continuity == (MAPPING, 9)
+
+
+# --- the producer's sequence number ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("bad", [1.5, True, "3"], ids=repr)
+async def test_invalid_source_sequence_is_refused(tmp_path, own, bad):
+    service = own(RecordingService(_config(tmp_path)))
+    await service.open_session()
+    episode = await service.start_episode("t")
+    sample = NumericSample("pose", 0.0, 0.0, {"v": 0.0}, None, bad)
+    with pytest.raises(impl.ValidationError, match="source_sequence"):
+        service.submit_sample(episode.episode_id, sample)
+    assert service._take.accepted["pose"] == 0
+
+
+async def test_source_sequence_is_stored_per_row_for_numeric_and_video(tmp_path, own):
+    config = _config(tmp_path)
+    config = ServiceConfig(
+        output_root=config.output_root,
+        numeric_sources=config.numeric_sources,
+        video_sources=(VideoSourceSpec("cam", 64, 48, 30.0),),
+        qc=config.qc,
+    )
+    service = own(RecordingService(config))
+    session = await service.open_session()
+    episode = await service.start_episode("t")
+    eid = episode.episode_id
+    for i, sequence in enumerate((None, 0, 41)):
+        pose = NumericSample("pose", float(i), float(i), {"v": 1.0}, None, sequence)
+        assert service.submit_sample(eid, pose).status is SubmissionStatus.ACCEPTED
+        frame = np.zeros((48, 64, 3), dtype=np.uint8)
+        video = VideoSample("cam", frame, PixelFormat.RGB8, float(i), float(i), np.eye(3), None, sequence)
+        assert service.submit_sample(eid, video).status is SubmissionStatus.ACCEPTED
+    await service.stop_episode(eid)
+    group = zarr.open_group(
+        str(session.session_path / read_manifest(manifest_path(session.session_path, 0)).final_path), mode="r"
+    )
+    for source in ("pose", "cam"):
+        assert group[source]["source_sequence"][:].tolist() == [-1, 0, 41]
+
+
+@pytest.mark.parametrize("out_of_range", [-1, 2**63])
+async def test_an_out_of_range_source_sequence_is_stored_as_unknown_not_refused(tmp_path, own, out_of_range):
+    service = own(RecordingService(_config(tmp_path)))
+    await service.open_session()
+    episode = await service.start_episode("t")
+    service.submit_sample(episode.episode_id, NumericSample("pose", 0.0, 0.0, {"v": 0.0}, None, out_of_range))
+    assert service._take.accepted["pose"] == 1

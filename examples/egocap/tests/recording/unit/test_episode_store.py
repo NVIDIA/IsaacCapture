@@ -330,6 +330,7 @@ def test_read_manifest_rejects_noncanonical_paths_and_indices(tmp_path: Path) ->
         (NumericSourceSpec("s", (FieldSpec("a/b", "float64"),)), None, "safe array name"),
         (NumericSourceSpec("s", (FieldSpec(".v", "float64"),)), None, "safe array name"),
         (NumericSourceSpec("s", (FieldSpec("receive_time", "float64"),)), None, "timestamp"),
+        (NumericSourceSpec("s", (FieldSpec("source_sequence", "int64"),)), None, "collides"),
         (NumericSourceSpec("s", (FieldSpec("v", "not-a-dtype"),)), None, "invalid dtype"),
         (NumericSourceSpec("s", (FieldSpec("v", "U4"),)), None, "bool, integer or float"),
         (NumericSourceSpec("s", (FieldSpec("v", "float64", (2, -1)),)), None, "invalid shape"),
