@@ -197,6 +197,17 @@ def test_a_stated_baseline_other_than_the_stored_rectification_s_is_refused(tmp_
         build_rectification(_config(path), "test")
 
 
+def test_a_stored_rectification_with_a_mirrored_focal_length_is_refused(tmp_path):
+    """With its shift negative as well, it would give a negative baseline."""
+    calib, _ = _base_calib()
+    for key in ("P1", "P2"):
+        calib[key][0][0] = -calib[key][0][0]
+    for stated in ("baseline_m", "rectified_fx"):
+        calib.pop(stated, None)
+    with pytest.raises(ConfigError, match="P1 holds no positive focal length"):
+        build_rectification(_config(_write(tmp_path, calib)), "test")
+
+
 def test_a_stored_rectification_with_two_principal_points_is_refused(tmp_path):
     """The frame carries one camera model for both eyes."""
     calib, _ = _base_calib()
@@ -302,6 +313,24 @@ def test_a_file_written_by_opencv_loads_like_the_plain_one(tmp_path):
     assert written.keys() == plain.keys()
     for key, value in plain.items():
         np.testing.assert_array_equal(written[key], value, err_msg=key)
+
+
+@pytest.mark.parametrize(
+    "matrix",
+    [
+        "{rows: 3, cols: 3, dt: d}",
+        "{rows: 1, cols: 3, dt: d, data: [a, b, c]}",
+        "{rows: x, cols: 3, dt: d, data: [1, 2, 3]}",
+    ],
+    ids=["no data", "not numbers", "no row count"],
+)
+def test_a_malformed_matrix_is_a_calibration_error_that_names_the_file(
+    tmp_path, matrix
+):
+    path = tmp_path / "calib.yaml"
+    path.write_text(f"%YAML:1.0\n---\nK1: !!opencv-matrix {matrix}\n")
+    with pytest.raises(ConfigError, match=r"calib\.yaml.* holds a malformed matrix"):
+        load_calib(str(path))
 
 
 # -- a camera's separate picture -------------------------------------------------

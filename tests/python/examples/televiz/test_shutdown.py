@@ -265,11 +265,11 @@ def test_a_stop_event_stops_the_pipeline_cleanly():
 def test_on_shutdown_runs_once_before_any_stage_is_stopped():
     stages = [Worker("camera"), Worker("view")]
     seen = []
-    assert Pipeline(stages).run_until_interrupt(
+    stopped = Pipeline(stages).run_until_interrupt(
         max_runtime_s=0.05,
         on_shutdown=lambda: seen.append([stage.stop_requested for stage in stages]),
     )
-    assert seen == [[False, False]]
+    assert stopped and seen == [[False, False]]
 
 
 def test_without_a_stop_event_ctrl_c_still_stops_it(send_later, monkeypatch):

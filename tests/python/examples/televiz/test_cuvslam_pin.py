@@ -68,7 +68,7 @@ class _Tracker:
 def fake_cuvslam(monkeypatch):
     module = types.ModuleType("cuvslam")
     module.Tracker = _Tracker
-    module.Camera = lambda **kw: types.SimpleNamespace(**kw)
+    module.Camera = types.SimpleNamespace
     module.Pose = lambda rotation, translation: (rotation, translation)
     module.Rig = lambda cameras: cameras
     monkeypatch.setitem(sys.modules, "cuvslam", module)

@@ -68,9 +68,11 @@ def _wrong_type(cls, data: dict, context: str) -> str:
                 continue
             kind = kind[len("Optional[") : -1]
         accepted, name = _TYPES[kind]
-        # True and False are ints to Python, but not numbers to a config.
+        # True and False are ints to Python, but not numbers to a config,
+        # and neither are YAML's .nan and .inf.
         is_flag = isinstance(value, bool) and kind != "bool"
-        if is_flag or not isinstance(value, accepted):
+        endless = isinstance(value, float) and not math.isfinite(value)
+        if is_flag or endless or not isinstance(value, accepted):
             return f"{key} takes {name}, got {value!r}"
     return ""
 
