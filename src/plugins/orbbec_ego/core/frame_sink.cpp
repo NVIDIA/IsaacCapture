@@ -128,15 +128,6 @@ public:
             media_failed_ = true;
             throw std::runtime_error("Failed while finalizing Ego media sidecars: " + failures);
         }
-        media_closed_ = true;
-    }
-
-    void commit_metadata()
-    {
-        if (!media_closed_ || media_failed_)
-            throw std::runtime_error("Cannot commit Ego metadata before media sidecars close successfully");
-        if (metadata_sink_)
-            metadata_sink_->commit();
     }
 
 private:
@@ -318,7 +309,6 @@ private:
 
     std::map<core::OrbbecEgoCameraStream, Writer> writers_;
     std::unique_ptr<IMetadataSink> metadata_sink_;
-    bool media_closed_ = false;
     bool media_failed_ = false;
 };
 
@@ -355,22 +345,11 @@ void FrameSink::close_metadata()
         sink->close();
 }
 
-void FrameSink::abort_metadata()
-{
-    if (auto* sink = impl_->metadata_sink())
-        sink->abort();
-}
-
 std::string FrameSink::metadata_error() const
 {
     if (const auto* sink = impl_->metadata_sink())
         return sink->error();
     return {};
-}
-
-void FrameSink::commit_metadata()
-{
-    impl_->commit_metadata();
 }
 
 } // namespace plugins::ego

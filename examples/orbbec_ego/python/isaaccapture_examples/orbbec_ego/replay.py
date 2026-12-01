@@ -3,7 +3,7 @@
 
 """Replay all structured EGO trackers from a recorded MCAP file.
 
-Pass the ``metadata.mcap`` produced by ``orbbec_ego.sh record``.
+Pass the MCAP file written by the host session.
 """
 
 import argparse
@@ -29,72 +29,39 @@ from mcap.reader import make_reader
 logger = logging.getLogger("isaaccapture.examples.orbbec_ego.replay")
 
 
-def _update_count(path: Path, topics: set[str]) -> int:
+DEVICE_STATE_TOPIC = "orbbec_ego_device/DeviceState"
+
+
+def _topic_counts(path: Path, topics: set[str]) -> Counter[str]:
     with path.open("rb") as stream:
         reader = make_reader(stream)
         summary = reader.get_summary()
         counts: Counter[str] = Counter()
-        if (
-            summary is not None
-            and summary.statistics is not None
-            and summary.statistics.channel_message_counts.keys()
-            <= summary.channels.keys()
-        ):
-            for channel_id, count in summary.statistics.channel_message_counts.items():
-                topic = summary.channels[channel_id].topic
-                if topic in topics:
-                    counts[topic] += count
-        else:
-            for _, channel, _ in reader.iter_messages(
-                topics=topics, log_time_order=False
-            ):
-                counts[channel.topic] += 1
-    return max(counts.values(), default=0)
-
-
-def _diagnostic_policy(path: Path, expected: bool | None) -> bool:
-    policy = None
-    with path.open("rb") as stream:
-        reader = make_reader(stream)
-        for metadata in reader.iter_metadata():
-            if metadata.name != "orbbec_ego.recording":
-                continue
-            value = metadata.metadata.get("record_device_diagnostics")
-            if value not in ("on", "off"):
-                raise ValueError("Unsupported EGO recording policy")
-            enabled = value == "on"
-            if policy is not None and policy != enabled:
-                raise ValueError("Conflicting EGO recording policies")
-            policy = enabled
-        if expected is not None and policy is not None and policy != expected:
-            raise ValueError("Requested and recorded diagnostic policies disagree")
-        enabled = policy if policy is not None else expected
-        if enabled is False:
-            summary = reader.get_summary()
-            if summary is None:
-                raise ValueError(
-                    "Diagnostics-off replay requires a complete channel inventory"
-                )
+        if summary is not None:
             for channel in summary.channels.values():
-                schema = summary.schemas.get(channel.schema_id)
-                if (
-                    schema is not None
-                    and schema.name == "core.OrbbecEgoDeviceStateRecord"
-                ):
-                    raise ValueError(
-                        f"Diagnostics off but channel exists: {channel.topic}"
-                    )
-        if policy is None:
-            logger.warning(
-                "No EGO recording policy; current diagnostic schema is still required"
-            )
-    return enabled is not False
+                if channel.topic in topics:
+                    counts[channel.topic] = 0
+            if (
+                summary.statistics is not None
+                and summary.statistics.channel_message_counts.keys()
+                <= summary.channels.keys()
+            ):
+                for (
+                    channel_id,
+                    count,
+                ) in summary.statistics.channel_message_counts.items():
+                    topic = summary.channels[channel_id].topic
+                    if topic in topics:
+                        counts[topic] += count
+                return counts
+        for _, channel, _ in reader.iter_messages(
+            topics=list(topics), log_time_order=False
+        ):
+            counts[channel.topic] += 1
+        return counts
 
 
-def replay(
-    path: Path, max_updates: int, *, record_device_diagnostics: bool | None = None
-) -> dict[str, int]:
-    diagnostics = _diagnostic_policy(path, record_device_diagnostics)
+def replay(path: Path, max_updates: int) -> dict[str, int]:
     # One tracker per stream; each records under orbbec_ego_<kind>_<stream>.
     frame_trackers = {
         name: OrbbecEgoFrameMetadataTracker(f"ego/{name}")
@@ -130,15 +97,16 @@ def replay(
         "orbbec_ego_imu_accel/Imu",
         "orbbec_ego_imu_gyro/Imu",
         "orbbec_ego_calibration/Calibration",
-        "orbbec_ego_device/DeviceState",
+        DEVICE_STATE_TOPIC,
     }
+    topic_counts = _topic_counts(path, topics)
+    diagnostics = DEVICE_STATE_TOPIC in topic_counts
     if diagnostics:
         trackers.append((state_tracker, "orbbec_ego_device"))
     else:
         del counts["DeviceState"]
-        topics.remove("orbbec_ego_device/DeviceState")
     # ReplaySession has no EOF accessor; payload-less records also return None.
-    updates = _update_count(path, topics)
+    updates = max(topic_counts.values(), default=0)
     if max_updates:
         updates = min(updates, max_updates)
 
@@ -203,23 +171,13 @@ def main() -> int:
         default=0,
         help="Stop after this many replay updates; 0 reads to end of file",
     )
-    parser.add_argument(
-        "--record-device-diagnostics",
-        choices=("on", "off"),
-        help="Expected policy; otherwise use MCAP Metadata (defaults to on when absent)",
-    )
     args = parser.parse_args()
     if not args.mcap.is_file():
         parser.error(f"MCAP file does not exist: {args.mcap}")
     if args.max_updates < 0:
         parser.error("--max-updates must be non-negative")
 
-    expected = (
-        None
-        if args.record_device_diagnostics is None
-        else args.record_device_diagnostics == "on"
-    )
-    counts = replay(args.mcap, args.max_updates, record_device_diagnostics=expected)
+    counts = replay(args.mcap, args.max_updates)
     print(
         "Replay counts: "
         + ", ".join(f"{name}={count}" for name, count in counts.items())

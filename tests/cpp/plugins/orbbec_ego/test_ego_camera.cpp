@@ -6,8 +6,6 @@
 #include <ego_camera/cancellation.hpp>
 #include <ego_camera/ego_camera.hpp>
 #include <ego_camera/sdk_timestamp.hpp>
-#include <ego_mcap/checked_write.hpp>
-#include <schema/orbbec_ego_camera_bfbs_generated.h>
 
 #include <atomic>
 #include <chrono>
@@ -23,12 +21,6 @@
 #include <string>
 #include <thread>
 #include <vector>
-
-#if defined(__linux__)
-#    include <sys/resource.h>
-
-#    include <csignal>
-#endif
 
 namespace
 {
@@ -292,17 +284,9 @@ TEST_CASE("EGO capture refuses existing sidecars before creating sibling outputs
         std::ofstream file(existing);
         file << "preserve";
     }
-    plugins::ego::CaptureConfig config;
-    std::vector<plugins::ego::StreamConfig> streams{ { core::OrbbecEgoCameraStream_ColorLeft, sibling.string() } };
-    SECTION("video")
-    {
-        streams.push_back({ core::OrbbecEgoCameraStream_ColorRight, existing.string() });
-    }
-    SECTION("archive")
-    {
-        config.mcap_filename = existing.string();
-    }
-    REQUIRE_THROWS_AS(plugins::ego::create_frame_sink(streams, config), std::invalid_argument);
+    const std::vector<plugins::ego::StreamConfig> streams{ { core::OrbbecEgoCameraStream_ColorLeft, sibling.string() },
+                                                           { core::OrbbecEgoCameraStream_ColorRight, existing.string() } };
+    REQUIRE_THROWS_AS(plugins::ego::create_frame_sink(streams, "ego"), std::invalid_argument);
     CHECK(read_bytes(existing) == std::vector<uint8_t>{ 'p', 'r', 'e', 's', 'e', 'r', 'v', 'e' });
     CHECK_FALSE(std::filesystem::exists(sibling));
     std::filesystem::remove(existing);
@@ -311,21 +295,11 @@ TEST_CASE("EGO capture refuses existing sidecars before creating sibling outputs
 TEST_CASE("EGO capture rejects aliased outputs before creating files", "[ego][writer]")
 {
     const auto output = std::filesystem::temp_directory_path() / "ego_aliased_output_test";
-    plugins::ego::CaptureConfig config;
-    std::vector<plugins::ego::StreamConfig> streams{ { core::OrbbecEgoCameraStream_ColorLeft, output.string() } };
-    SECTION("two cameras")
-    {
-        streams.push_back({ core::OrbbecEgoCameraStream_ColorRight, output.string() });
-    }
-    SECTION("normalized path")
-    {
-        config.mcap_filename = (output.parent_path() / "." / output.filename()).string();
-    }
-    SECTION("archive")
-    {
-        config.mcap_filename = output.string();
-    }
-    REQUIRE_THROWS_AS(plugins::ego::create_frame_sink(streams, config), std::invalid_argument);
+    const std::vector<plugins::ego::StreamConfig> streams{
+        { core::OrbbecEgoCameraStream_ColorLeft, output.string() },
+        { core::OrbbecEgoCameraStream_ColorRight, (output.parent_path() / "." / output.filename()).string() }
+    };
+    REQUIRE_THROWS_AS(plugins::ego::create_frame_sink(streams, "ego"), std::invalid_argument);
     CHECK_FALSE(std::filesystem::exists(output));
 }
 
@@ -670,97 +644,6 @@ TEST_CASE("EGO FrameSink observers work without a metadata sink", "[ego][writer]
     std::filesystem::remove(output);
 }
 
-TEST_CASE("EGO local MCAP and SchemaPusher modes are mutually exclusive", "[ego][cli][mcap]")
-{
-    plugins::ego::CaptureConfig config;
-    config.collection_prefix = "ego";
-    config.mcap_filename = "metadata.mcap";
-    REQUIRE_THROWS_AS(plugins::ego::create_frame_sink({}, config), std::invalid_argument);
-}
-
-TEST_CASE("EGO local MCAP is promoted only by an explicit successful close", "[ego][mcap][shutdown]")
-{
-    const auto base = std::filesystem::temp_directory_path() / "isaacteleop_ego_shutdown_test.mcap";
-    const auto partial = std::filesystem::path(base.string() + ".partial");
-    plugins::ego::CaptureConfig config;
-
-    std::filesystem::remove(base);
-    std::filesystem::remove(partial);
-    config.mcap_filename = base.string();
-    {
-        auto sink = plugins::ego::create_frame_sink({}, config);
-        sink->abort_metadata();
-    }
-    CHECK_FALSE(std::filesystem::exists(base));
-    CHECK(std::filesystem::exists(partial));
-    std::filesystem::remove(partial);
-
-    {
-        auto sink = plugins::ego::create_frame_sink({}, config);
-        CHECK_THROWS(sink->commit_metadata());
-        sink->close_media();
-        sink->close_metadata();
-        CHECK_FALSE(std::filesystem::exists(base));
-        CHECK(std::filesystem::exists(partial));
-        sink->commit_metadata();
-    }
-    CHECK(std::filesystem::exists(base));
-    CHECK_FALSE(std::filesystem::exists(partial));
-    std::filesystem::remove(base);
-}
-
-TEST_CASE("EGO composite metadata rejects promotion after any close failure", "[ego][mcap][shutdown]")
-{
-    struct Sink final : plugins::ego::IMetadataSink
-    {
-        bool fail = false;
-        bool closed = false;
-        bool committed = false;
-        void on_frame_metadata(const plugins::ego::CapturedFrame&) override
-        {
-        }
-        void close() override
-        {
-            closed = true;
-            if (fail)
-                throw std::runtime_error("publisher close failed");
-        }
-        void commit() override
-        {
-            committed = true;
-        }
-    };
-    auto publisher = std::make_unique<Sink>();
-    auto archive = std::make_unique<Sink>();
-    auto* publisher_ptr = publisher.get();
-    auto* archive_ptr = archive.get();
-    publisher->fail = true;
-    std::vector<std::unique_ptr<plugins::ego::IMetadataSink>> children;
-    children.push_back(std::move(publisher));
-    children.push_back(std::move(archive));
-    auto sink = plugins::ego::compose_metadata_sinks(std::move(children));
-    CHECK_THROWS(sink->close());
-    CHECK(publisher_ptr->closed);
-    CHECK(archive_ptr->closed);
-    CHECK_THROWS(sink->commit());
-    CHECK_FALSE(publisher_ptr->committed);
-    CHECK_FALSE(archive_ptr->committed);
-}
-
-TEST_CASE("EGO checked MCAP writes reject non-I/O writer errors", "[ego][mcap]")
-{
-    const auto path = std::filesystem::temp_directory_path() / "ego_closed_writer_test.mcap";
-    mcap::McapWriter writer;
-    REQUIRE(writer.open(path.string(), mcap::McapWriterOptions("ego")).ok());
-    core::McapTrackerChannels<core::OrbbecEgoFrameMetadataRecord> channels(
-        writer, "orbbec_ego_metadata_colorleft", { "FrameMetadata" });
-    writer.close();
-    const auto record =
-        core::pack_record<core::OrbbecEgoFrameMetadataRecord>(nullptr, core::DeviceDataTimestamp(1, 2, 3));
-    CHECK_THROWS_AS(ego_mcap::write_checked(writer, channels, 0, record), std::runtime_error);
-    std::filesystem::remove(path);
-}
-
 TEST_CASE("EGO startup waits respond to cancellation without waiting for readiness timeout", "[ego][shutdown]")
 {
     std::atomic<bool> cancelled{ false };
@@ -789,247 +672,4 @@ TEST_CASE("EGO startup wait reports cancellation even when the streams are ready
     CHECK_THROWS_AS(plugins::ego::wait_capture_ready(
                         wake, lock, std::chrono::seconds(10), [] { return true; }, [] { return true; }),
                     plugins::ego::CaptureCancelled);
-}
-
-TEST_CASE("EGO abort after sealing cannot promote a readable partial MCAP", "[ego][mcap][shutdown]")
-{
-    const auto path = std::filesystem::temp_directory_path() / "ego_sealed_abort_test.mcap";
-    std::filesystem::remove(path);
-    plugins::ego::CaptureConfig config;
-    config.mcap_filename = path.string();
-    auto sink = plugins::ego::create_frame_sink({}, config);
-    sink->close_media();
-    sink->close_metadata();
-    sink->abort_metadata();
-    CHECK_THROWS(sink->commit_metadata());
-    CHECK_FALSE(std::filesystem::exists(path));
-    CHECK(std::filesystem::exists(path.string() + ".partial"));
-    std::filesystem::remove(path.string() + ".partial");
-}
-
-TEST_CASE("EGO capture preserves existing final and partial archives", "[ego][mcap][shutdown]")
-{
-    const auto path = std::filesystem::temp_directory_path() / "ego_existing_output_test.mcap";
-    const auto partial = std::filesystem::path(path.string() + ".partial");
-    std::filesystem::remove(path);
-    std::filesystem::remove(partial);
-    plugins::ego::CaptureConfig config;
-    config.mcap_filename = path.string();
-    const std::vector<uint8_t> expected{ 'k', 'e', 'e', 'p' };
-    SECTION("existing final")
-    {
-        std::ofstream(path) << "keep";
-        CHECK_THROWS(plugins::ego::create_frame_sink({}, config));
-        CHECK(read_bytes(path) == expected);
-        CHECK_FALSE(std::filesystem::exists(partial));
-    }
-    SECTION("existing partial")
-    {
-        std::ofstream(partial) << "keep";
-        CHECK_THROWS(plugins::ego::create_frame_sink({}, config));
-        CHECK(read_bytes(partial) == expected);
-        CHECK_FALSE(std::filesystem::exists(path));
-    }
-#if defined(__linux__)
-    SECTION("dangling partial symlink")
-    {
-        std::filesystem::create_symlink(path, partial);
-        CHECK_THROWS(plugins::ego::create_frame_sink({}, config));
-        CHECK(std::filesystem::is_symlink(partial));
-        CHECK_FALSE(std::filesystem::exists(path));
-    }
-#endif
-    SECTION("final appears before commit")
-    {
-        auto sink = plugins::ego::create_frame_sink({}, config);
-        sink->close_media();
-        sink->close_metadata();
-        std::ofstream(path) << "keep";
-        CHECK_THROWS(sink->commit_metadata());
-        CHECK(read_bytes(path) == expected);
-        CHECK(std::filesystem::exists(partial));
-    }
-    std::filesystem::remove(path);
-    std::filesystem::remove(partial);
-}
-
-TEST_CASE("EGO local MCAP preserves structured records through the final drain", "[ego][mcap]")
-{
-    const auto path = std::filesystem::temp_directory_path() / "ego_complete_archive_test.mcap";
-    const auto left = std::filesystem::temp_directory_path() / "ego_complete_archive_left.mjpg";
-    const auto right = std::filesystem::temp_directory_path() / "ego_complete_archive_right.mjpg";
-    for (const auto& output : { path, std::filesystem::path(path.string() + ".partial"), left, right })
-        std::filesystem::remove(output);
-    plugins::ego::CaptureConfig config;
-    config.mcap_filename = path.string();
-    auto sink = plugins::ego::create_frame_sink({ { core::OrbbecEgoCameraStream_ColorLeft, left.string() },
-                                                  { core::OrbbecEgoCameraStream_ColorRight, right.string() } },
-                                                config);
-    for (const auto camera : { core::OrbbecEgoCameraStream_ColorLeft, core::OrbbecEgoCameraStream_ColorRight })
-    {
-        for (uint64_t sequence = 0; sequence < 2; ++sequence)
-        {
-            plugins::ego::CapturedFrame frame;
-            frame.metadata.stream = camera;
-            frame.metadata.sequence_number = sequence;
-            frame.metadata.capture_epoch = 3;
-            frame.metadata.width = 1600;
-            frame.metadata.height = 1300;
-            frame.metadata.fps = 30;
-            frame.encoded_data = { 0xff, 0xd8, 0xff, 0xd9 };
-            frame.sample_time_local_common_clock_ns = 123 + sequence;
-            frame.sample_time_raw_device_clock_ns = 456 + sequence;
-            sink->on_frame(frame);
-        }
-    }
-    auto* metadata = sink->metadata_sink();
-    core::OrbbecEgoImuBatchT imu;
-    imu.capture_epoch = 3;
-    imu.sensor = core::OrbbecEgoImuSensor_Accel;
-    metadata->on_imu_batch(imu, 123, 456);
-    imu.sensor = core::OrbbecEgoImuSensor_Gyro;
-    metadata->on_imu_batch(imu, 123, 456);
-    core::OrbbecEgoCalibrationT calibration;
-    calibration.capture_epoch = 3;
-    metadata->on_calibration(calibration, 123, 456);
-    core::OrbbecEgoDeviceStateT state;
-    state.capture_epoch = 3;
-    state.device_uid = "fixture";
-    state.observed_at_ns = 123;
-    core::OrbbecEgoCaptureSummaryT summary;
-    summary.is_final = true;
-    summary.queue_capacity = 4096;
-    summary.queue_peak = 7;
-    state.event.Set(summary);
-    metadata->on_device_state(state, 123, 0);
-    sink->close_media();
-    sink->close_metadata();
-    sink->commit_metadata();
-
-    mcap::McapReader reader;
-    REQUIRE(reader.open(path.string()).ok());
-    std::map<std::string, size_t> counts;
-    for (const auto& view : reader.readMessages())
-    {
-        ++counts[view.channel->topic];
-        CHECK(view.message.logTime > 0);
-        if (view.channel->topic == "orbbec_ego_device/DeviceState")
-        {
-            const auto* record = flatbuffers::GetRoot<core::OrbbecEgoDeviceStateRecord>(view.message.data);
-            const auto* event = record->data()->event_as_OrbbecEgoCaptureSummary();
-            REQUIRE(event);
-            CHECK(event->is_final());
-            CHECK(event->queue_peak() == 7);
-            CHECK(record->data()->observed_at_ns() == record->timestamp()->sample_time_local_common_clock());
-        }
-        if (view.channel->topic == "orbbec_ego_metadata_colorleft/FrameMetadata" ||
-            view.channel->topic == "orbbec_ego_metadata_colorright/FrameMetadata")
-        {
-            flatbuffers::Verifier verifier(reinterpret_cast<const uint8_t*>(view.message.data), view.message.dataSize);
-            REQUIRE(verifier.VerifyBuffer<core::OrbbecEgoFrameMetadataRecord>());
-            const auto* record = flatbuffers::GetRoot<core::OrbbecEgoFrameMetadataRecord>(view.message.data);
-            REQUIRE(record->data());
-            REQUIRE(record->timestamp());
-            CHECK(record->data()->capture_epoch() == 3);
-            CHECK(record->timestamp()->sample_time_local_common_clock() == 123 + record->data()->sequence_number());
-            CHECK(record->timestamp()->sample_time_raw_device_clock() == 456 + record->data()->sequence_number());
-            CHECK(record->timestamp()->available_time_local_common_clock() == static_cast<int64_t>(view.message.logTime));
-        }
-    }
-    CHECK(counts == std::map<std::string, size_t>{ { "orbbec_ego_metadata_colorleft/FrameMetadata", 2 },
-                                                   { "orbbec_ego_metadata_colorright/FrameMetadata", 2 },
-                                                   { "orbbec_ego_imu_accel/Imu", 1 },
-                                                   { "orbbec_ego_imu_gyro/Imu", 1 },
-                                                   { "orbbec_ego_calibration/Calibration", 1 },
-                                                   { "orbbec_ego_device/DeviceState", 1 } });
-    reader.close();
-    sink.reset();
-    for (const auto& output : { path, left, right })
-        std::filesystem::remove(output);
-}
-
-#if defined(__linux__)
-TEST_CASE("EGO MCAP flush failures prevent final archive promotion", "[ego][mcap][shutdown]")
-{
-    const auto path = std::filesystem::temp_directory_path() / "ego_full_output_test.mcap";
-    const auto partial = std::filesystem::path(path.string() + ".partial");
-    std::filesystem::remove(path);
-    std::filesystem::remove(partial);
-    plugins::ego::CaptureConfig config;
-    config.mcap_filename = path.string();
-    auto sink = plugins::ego::create_frame_sink({}, config);
-    sink->close_media();
-    struct FileLimit
-    {
-        rlimit previous{};
-        using Handler = void (*)(int);
-        Handler handler;
-        FileLimit()
-        {
-            REQUIRE(getrlimit(RLIMIT_FSIZE, &previous) == 0);
-            const rlimit limit{ 0, previous.rlim_max };
-            REQUIRE(setrlimit(RLIMIT_FSIZE, &limit) == 0);
-            handler = std::signal(SIGXFSZ, SIG_IGN);
-        }
-        ~FileLimit()
-        {
-            setrlimit(RLIMIT_FSIZE, &previous);
-            std::signal(SIGXFSZ, handler);
-        }
-    };
-    {
-        FileLimit limit;
-        CHECK_THROWS(sink->close_metadata());
-    }
-    CHECK_THROWS(sink->commit_metadata());
-    CHECK_FALSE(std::filesystem::exists(path));
-    sink.reset();
-    std::filesystem::remove(partial);
-}
-#endif
-
-TEST_CASE("EGO diagnostics off omits schema channel and messages but preserves sensors", "[ego][mcap]")
-{
-    const auto path = std::filesystem::temp_directory_path() / "ego_diagnostics_off_test.mcap";
-    std::filesystem::remove(path);
-    std::filesystem::remove(path.string() + ".partial");
-    plugins::ego::CaptureConfig config;
-    config.mcap_filename = path.string();
-    config.record_device_diagnostics = false;
-    auto sink = plugins::ego::create_frame_sink({}, config);
-    core::OrbbecEgoDeviceStateT diagnostic;
-    diagnostic.device_uid = "fixture";
-    diagnostic.observed_at_ns = 100;
-    diagnostic.event.Set(core::OrbbecEgoSdkReportT{});
-    sink->metadata_sink()->on_device_state(diagnostic, 100, 0);
-    core::OrbbecEgoCalibrationT calibration;
-    calibration.device_uid = "test";
-    sink->metadata_sink()->on_calibration(calibration, 100, 0);
-    sink->close_media();
-    sink->close_metadata();
-    sink->commit_metadata();
-    mcap::McapReader reader;
-    REQUIRE(reader.open(path.string()).ok());
-    REQUIRE(reader.readSummary(mcap::ReadSummaryMethod::NoFallbackScan).ok());
-    for (const auto& [id, schema] : reader.schemas())
-        CHECK(schema->name != "core.OrbbecEgoDeviceStateRecord");
-    CHECK(reader.statistics()->messageCount == 1);
-    for (const auto& view : reader.readMessages())
-        CHECK(view.channel->topic == "orbbec_ego_calibration/Calibration");
-    auto& data = *reader.dataSource();
-    mcap::TypedRecordReader records(data, sizeof(mcap::Magic), data.size() - sizeof(mcap::Magic));
-    unsigned policies = 0;
-    records.onMetadata = [&](const mcap::Metadata& metadata, auto)
-    {
-        if (metadata.name == "orbbec_ego.recording")
-        {
-            ++policies;
-            CHECK(metadata.metadata == mcap::KeyValueMap{ { "record_device_diagnostics", "off" } });
-        }
-    };
-    while (records.next())
-        REQUIRE(records.status().ok());
-    CHECK(policies == 1);
-    reader.close();
-    std::filesystem::remove(path);
 }

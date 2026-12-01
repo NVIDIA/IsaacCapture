@@ -110,9 +110,7 @@ void print_usage(const char* program)
               << "  --enable-imu --imu-rate=400|1000\n"
               << "  --accel-full-scale=<g> --gyro-full-scale=<dps>\n"
               << "Metadata (mutually exclusive):\n"
-              << "  --mcap-filename=PATH            Write a local MCAP\n"
-              << "  --collection-prefix=PREFIX      Publish metadata via OpenXR tensors\n"
-              << "  --record-device-diagnostics=on|off  Save detailed diagnostics in local MCAP (default on)\n"
+              << "  --collection-prefix=PREFIX      Publish metadata via OpenXR tensors (required for capture)\n"
               << "Device controls:\n"
               << "  --exposure=N --gain=N --white-balance=N --brightness=N\n"
               << "  --sharpness=N --saturation=N --contrast=N --power-frequency=N\n"
@@ -131,6 +129,8 @@ int main(int argc, char** argv)
 try
 {
     plugins::ego::CaptureConfig capture_config;
+    std::string collection_prefix;
+    std::string plugin_root_id;
     std::map<core::OrbbecEgoCameraStream, plugins::ego::StreamConfig> stream_map;
     bool list_capabilities = false;
     for (int index = 1; index < argc; ++index)
@@ -177,9 +177,7 @@ try
         else if (argument.rfind("--gyro-full-scale=", 0) == 0)
             capture_config.gyro_full_scale_dps = std::stof(argument.substr(18));
         else if (argument.rfind("--collection-prefix=", 0) == 0)
-            capture_config.collection_prefix = argument.substr(20);
-        else if (argument.rfind("--mcap-filename=", 0) == 0)
-            capture_config.mcap_filename = argument.substr(16);
+            collection_prefix = argument.substr(20);
         else if (argument == "--persist-controls")
             capture_config.persist_controls = true;
         else if (argument == "--list-capabilities")
@@ -210,9 +208,7 @@ try
             capture_config.properties.push_back(
                 { "OB_PROP_COLOR_POWER_LINE_FREQUENCY_INT", std::stod(argument.substr(18)) });
         else if (argument.rfind("--plugin-root-id=", 0) == 0)
-            capture_config.plugin_root_id = argument.substr(17);
-        else if (argument.rfind("--record-device-diagnostics=", 0) == 0)
-            capture_config.record_device_diagnostics = parse_on_off(argument.substr(28));
+            plugin_root_id = argument.substr(17);
         else
         {
             std::cerr << "Unknown option: " << argument << std::endl;
@@ -220,8 +216,6 @@ try
             return 1;
         }
     }
-    if (!capture_config.collection_prefix.empty() && !capture_config.mcap_filename.empty())
-        throw std::runtime_error("--collection-prefix and --mcap-filename are mutually exclusive");
 #if !ORBBEC_EGO_ENABLE_PREVIEW
     if (capture_config.preview)
     {
@@ -254,7 +248,8 @@ try
     std::signal(SIGINT, signal_handler);
     std::signal(SIGTERM, signal_handler);
     capture_config.stop_requested = [] { return stop_requested.load(std::memory_order_relaxed); };
-    auto sink = plugins::ego::create_frame_sink(streams, capture_config);
+    auto sink =
+        plugins::ego::create_frame_sink(streams, collection_prefix, plugin_root_id, capture_config.stop_requested);
     plugins::ego::EgoCamera camera(capture_config, streams, std::move(sink));
     const auto stats_interval = std::chrono::seconds(5);
     auto last_stats = std::chrono::steady_clock::now();

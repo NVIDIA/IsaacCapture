@@ -116,8 +116,8 @@ private:
                                               bool device_removal_confirmed = false) noexcept;
     void check_cancelled() const;
     void update_capture();
-    void shutdown(bool promote_metadata);
-    void shutdown_noexcept(bool promote_metadata) noexcept;
+    void shutdown(bool completed_capture);
+    void shutdown_noexcept(bool completed_capture) noexcept;
 
     // Video capture.
     struct VideoStartupReadiness;

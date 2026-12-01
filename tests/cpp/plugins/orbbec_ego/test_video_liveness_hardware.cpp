@@ -39,14 +39,15 @@ public:
         status = value;
     }
 
-    void commit() override
+    // This sink observes publication shutdown. The host owns MCAP finalization.
+    void close() override
     {
-        committed = true;
+        closed = true;
     }
 
     std::map<core::OrbbecEgoCameraStream, uint64_t> frames;
     plugins::ego::CaptureStatus status;
-    bool committed = false;
+    bool closed = false;
 
 private:
     std::chrono::seconds delay_;
@@ -93,7 +94,7 @@ void check_capture_liveness(std::chrono::seconds sink_delay, std::chrono::second
     CHECK_FALSE(observed->frames.empty());
     CHECK(observed->status.availability == plugins::ego::CaptureAvailability::Streaming);
     CHECK_NOTHROW(camera.close());
-    CHECK(observed->committed);
+    CHECK(observed->closed);
     CHECK(camera.auxiliary_stats().reconnect_attempts == 0);
     // Read callback-owned counters only after close has stopped the producers.
     const auto dropped = camera.auxiliary_stats().dropped_video_frame_sets;
@@ -105,7 +106,7 @@ void check_capture_liveness(std::chrono::seconds sink_delay, std::chrono::second
         CHECK(std::filesystem::file_size(stream.output_path) > 0);
     }
 
-    if (update_succeeded && observed->committed && (consumer_pause == std::chrono::seconds::zero() || dropped > 0))
+    if (update_succeeded && observed->closed && (consumer_pause == std::chrono::seconds::zero() || dropped > 0))
     {
         std::filesystem::remove_all(directory);
     }

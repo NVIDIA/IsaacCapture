@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "diagnostics.hpp"
+#include "inc/ego_camera/cancellation.hpp"
 #include "metadata_sink.hpp"
 
 #include <deviceio_trackers/orbbec_ego_calibration_tracker.hpp>
@@ -36,33 +37,31 @@ class SchemaMetadataSink final : public IMetadataSink
 public:
     SchemaMetadataSink(const std::vector<StreamConfig>& streams,
                        const std::string& collection_prefix,
-                       const std::string& plugin_root_id)
-        // Live publication waits for the runtime's system, as other plugins do. Local
-        // capture's status-only session fails fast instead, so it never blocks recording.
-        : session_(std::make_shared<core::OpenXRSession>(
-              "OrbbecEgoCameraPlugin", core::SchemaPusher::get_required_extensions(), !collection_prefix.empty())),
+                       const std::string& plugin_root_id,
+                       const std::function<bool()>& stop_requested)
+        : session_(std::make_shared<core::OpenXRSession>("OrbbecEgoCameraPlugin",
+                                                         core::SchemaPusher::get_required_extensions(),
+                                                         true,
+                                                         [&stop_requested] { check_capture_cancelled(stop_requested); })),
           plugin_root_id_(plugin_root_id)
     {
-        if (!collection_prefix.empty())
+        // Sizes come from the generated trackers; a reader with a different size gets no data.
+        for (const auto& stream : streams)
         {
-            // Sizes come from the generated trackers; a reader with a different size gets no data.
-            for (const auto& stream : streams)
-            {
-                const std::string name = core::EnumNameOrbbecEgoCameraStream(stream.camera);
-                pushers_.emplace(
-                    stream.camera, make_pusher(collection_prefix + "/" + name, "frame_metadata", "Ego frame metadata",
-                                               core::OrbbecEgoFrameMetadataTracker::DEFAULT_MAX_FLATBUFFER_SIZE));
-            }
-            constexpr size_t imu_size = core::OrbbecEgoImuTracker::DEFAULT_MAX_FLATBUFFER_SIZE;
-            imu_pushers_.emplace(core::OrbbecEgoImuSensor_Accel,
-                                 make_pusher(collection_prefix + "/Accel", "imu_batch", "Ego accelerometer", imu_size));
-            imu_pushers_.emplace(core::OrbbecEgoImuSensor_Gyro,
-                                 make_pusher(collection_prefix + "/Gyro", "imu_batch", "Ego gyroscope", imu_size));
-            calibration_pusher_ = make_pusher(collection_prefix + "/Calibration", "calibration", "Ego calibration",
-                                              core::OrbbecEgoCalibrationTracker::DEFAULT_MAX_FLATBUFFER_SIZE);
-            device_state_pusher_ = make_pusher(collection_prefix + "/DeviceState", "device_state", "Ego device state",
-                                               core::OrbbecEgoDeviceStateTracker::DEFAULT_MAX_FLATBUFFER_SIZE);
+            const std::string name = core::EnumNameOrbbecEgoCameraStream(stream.camera);
+            pushers_.emplace(
+                stream.camera, make_pusher(collection_prefix + "/" + name, "frame_metadata", "Ego frame metadata",
+                                           core::OrbbecEgoFrameMetadataTracker::DEFAULT_MAX_FLATBUFFER_SIZE));
         }
+        constexpr size_t imu_size = core::OrbbecEgoImuTracker::DEFAULT_MAX_FLATBUFFER_SIZE;
+        imu_pushers_.emplace(core::OrbbecEgoImuSensor_Accel,
+                             make_pusher(collection_prefix + "/Accel", "imu_batch", "Ego accelerometer", imu_size));
+        imu_pushers_.emplace(core::OrbbecEgoImuSensor_Gyro,
+                             make_pusher(collection_prefix + "/Gyro", "imu_batch", "Ego gyroscope", imu_size));
+        calibration_pusher_ = make_pusher(collection_prefix + "/Calibration", "calibration", "Ego calibration",
+                                          core::OrbbecEgoCalibrationTracker::DEFAULT_MAX_FLATBUFFER_SIZE);
+        device_state_pusher_ = make_pusher(collection_prefix + "/DeviceState", "device_state", "Ego device state",
+                                           core::OrbbecEgoDeviceStateTracker::DEFAULT_MAX_FLATBUFFER_SIZE);
         latest_status_.observed_at_ns = core::os_monotonic_now_ns();
         publisher_ = std::thread([this] { publish_loop(); });
     }
@@ -363,9 +362,10 @@ private:
 
 std::unique_ptr<IMetadataSink> make_schema_metadata_sink(const std::vector<StreamConfig>& streams,
                                                          const std::string& prefix,
-                                                         const std::string& plugin_root_id)
+                                                         const std::string& plugin_root_id,
+                                                         const std::function<bool()>& stop_requested)
 {
-    return std::make_unique<SchemaMetadataSink>(streams, prefix, plugin_root_id);
+    return std::make_unique<SchemaMetadataSink>(streams, prefix, plugin_root_id, stop_requested);
 }
 
 } // namespace plugins::ego

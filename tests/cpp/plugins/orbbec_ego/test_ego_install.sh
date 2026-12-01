@@ -163,7 +163,7 @@ cp "$TMPDIR_TEST/original-rules" "$LOCAL_SDK/shared/99-obsensor-libusb.rules"
 env MOCK_MISSING_DEPS=1 "$INSTALLER" --sdk-root "$LOCAL_SDK" --container --preview > "$TMPDIR_TEST/container.log"
 grep -F 'apt-get update' "$MOCK_LOG" >/dev/null
 # Exactly EGO's packages; the source-build prerequisites are left to the documented setup.
-grep -Fx 'apt-get install -y ca-certificates curl ffmpeg usbutils libsdl2-dev libavcodec-dev libavutil-dev libswscale-dev' \
+grep -Fx 'apt-get install -y ca-certificates curl usbutils libsdl2-dev libavcodec-dev libavutil-dev libswscale-dev' \
     "$MOCK_LOG" >/dev/null
 grep -F 'Container: skipping host udev setup' "$TMPDIR_TEST/container.log" >/dev/null
 grep -F 'host for EGO USB 2bc5:1201, then reconnect' "$TMPDIR_TEST/container.log" >/dev/null

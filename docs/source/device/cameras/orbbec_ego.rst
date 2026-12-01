@@ -6,11 +6,9 @@ Orbbec EGO Camera Plugin
 
 Orbbec EGO is a stereo camera module for egocentric data collection. The
 ``orbbec_ego_camera`` C++ plugin records its ``ColorLeft`` and ``ColorRight`` video
-streams, with optional accelerometer and gyroscope data. It also records
-calibration and device diagnostics.
-
-The plugin supports standalone recording and live data publication to an
-Isaac Capture session. Source code and detailed configuration are in
+streams and publishes frame metadata, calibration, device diagnostics, and
+optional accelerometer and gyroscope data through CloudXR. An Isaac Capture
+host session records selected trackers into MCAP. Detailed configuration is in
 :code-file:`src/plugins/orbbec_ego/README.md`.
 
 .. contents:: On this page
@@ -20,10 +18,7 @@ Isaac Capture session. Source code and detailed configuration are in
 Supported data
 --------------
 
-Video is recorded as MJPEG, H.264, or H.265 elementary streams. The ``orbbec_ego.sh``
-recording wrapper defaults to stereo H.264 at ``1600×1300@30`` and enables available
-accelerometer and gyroscope streams. These are wrapper defaults; the native
-executable requires explicit stream configuration.
+Video is recorded as MJPEG, H.264, or H.265 elementary streams.
 
 Inspect the connected camera's capabilities before selecting a profile. The
 requested left/right combination must be supported simultaneously; the plugin
@@ -33,72 +28,29 @@ Depth and infrared capture are not supported.
 Installation
 ------------
 
-On Linux x86_64, first install the toolchain and system packages in
-:doc:`/development/build_from_source/index`, for ``install.sh`` and the manual
-build alike. Then run from the Isaac Capture repository root:
-
-.. code-block:: bash
-
-   ./src/plugins/orbbec_ego/install.sh
-
-The installer adds the packages EGO itself uses (``ca-certificates``, ``curl``,
-``ffmpeg`` and ``usbutils``), downloads the pinned
-`OrbbecSDK_v2-EGO v2.10.6-EGO-20261019 <https://github.com/orbbec/OrbbecSDK_v2-EGO/releases/tag/v2.10.6-EGO-20261019>`_
-package, verifies its SHA-256, installs udev rules, and builds the plugin.
-General OrbbecSDK v2 packages do not provide the required EGO APIs.
-
-Run the installer as your normal user; it requests elevated privileges for
-system setup when needed. Add ``--preview`` for optional SDL2/FFmpeg preview
-support, which also installs ``libsdl2-dev``, ``libavcodec-dev``,
-``libavutil-dev`` and ``libswscale-dev``. To use an extracted EGO SDK, pass
-``--sdk-root /path/to/OrbbecSDK`` or set ``ORBBEC_SDK_ROOT``. Manual setup and build options are documented in
-the :code-file:`plugin README <src/plugins/orbbec_ego/README.md>`.
-
-Reconnect the camera after installation, then inspect its profiles and controls:
-
-.. code-block:: bash
-
-   ./src/plugins/orbbec_ego/orbbec_ego.sh capabilities
-
-For non-root USB access, the SDK's udev rules must include the EGO device
-(``2bc5:1201``). In a container, install these rules on the host and reconnect
-the camera; the installer skips udev setup inside containers.
+The plugin runs on Linux x86_64 and requires the EGO-specific Orbbec SDK.
+See :doc:`/development/build_from_source/index` for the general prerequisites
+and the "Install and Build" section of the
+:code-file:`plugin README <src/plugins/orbbec_ego/README.md>` for setup steps.
 
 Capture and verify
 ------------------
 
-Record 30 seconds using the wrapper's default stereo and IMU configuration.
-Use a fresh output directory for each recording:
-
-.. code-block:: bash
-
-   RUN="recordings/ego_$(date +%Y%m%d_%H%M%S)"
-   ./src/plugins/orbbec_ego/orbbec_ego.sh record --duration 30 --output "$RUN"
-
-The wrapper writes video under ``raw/`` and structured data, including
-calibration, to ``metadata.mcap``. It preserves the requested profile,
-device/software identity, and capture log, then verifies the recording.
-To repeat the integrity checks later:
-
-.. code-block:: bash
-
-   ./src/plugins/orbbec_ego/orbbec_ego.sh verify "$RUN"
-
-Integrity verification does not establish physical synchronization between
-sensors.
+See "TeleopSession: one MCAP with other trackers" and "Output and Verification"
+in the :code-file:`plugin README <src/plugins/orbbec_ego/README.md>` for capture
+and verification steps.
 
 Data flow and published collections
 -----------------------------------
 
-Standalone recording writes media and structured records locally and requires
-no OpenXR runtime. For live sessions, ``--collection-prefix`` publishes
-structured data through OpenXR SchemaPusher; DeviceIO trackers read it during
-session updates. Live publication requires the CloudXR runtime, and a process
-that starts the plugin itself needs its environment loaded (see
-:ref:`load-cloudxr-environment-variables`). The plugin waits until the runtime
-provides an OpenXR system before it opens the camera.
-The native options ``--mcap-filename`` and ``--collection-prefix`` select these
-two workflows and are mutually exclusive.
+Capture requires a nonempty ``--collection-prefix``. The plugin publishes
+structured data through OpenXR SchemaPusher. DeviceIO trackers read the
+collections during host session updates, and the host records the trackers
+selected in ``McapRecordingConfig``. Load the :ref:`CloudXR environment
+<load-cloudxr-environment-variables>` before starting the session. The plugin
+waits for the runtime's OpenXR system before opening the camera.
+See :ref:`cloudxr-form-factor-unavailable` if the runtime is still waiting for a
+system. Press Ctrl-C to cancel startup while the plugin is waiting.
 
 With ``--collection-prefix=ego``, the collections and Python read APIs are:
 
@@ -122,7 +74,9 @@ With ``--collection-prefix=ego``, the collections and Python read APIs are:
      - ``OrbbecEgoDeviceStateTracker``
      - ``get_data``
 
-All reads return the schema payload directly or ``None`` when unavailable.
+Frame metadata is published for the eyes configured with ``--add-stream``.
+IMU samples require ``--enable-imu``. All reads return the schema payload
+directly or ``None`` when unavailable.
 Create one tracker per collection, for example
 ``OrbbecEgoImuTracker("ego/Accel")``. To record a tracker, name it
 ``orbbec_ego_metadata_<stream>`` or ``orbbec_ego_imu_<stream>`` in lowercase, such as
@@ -142,12 +96,9 @@ availability, using the root ID configured for the plugin.
 ``OrbbecEgoDeviceStateTracker`` provides historical SDK reports, capture summaries,
 recovery events, and device snapshots for diagnosis.
 
-Diagnostic recording is enabled by default. To omit these events from MCAP,
-pass ``--record-device-diagnostics=off`` to the recording wrapper. This option
-leaves availability monitoring, recovery, and logging enabled, and applies only
-to the plugin's local MCAP. For ``TeleopSession``, leave ``orbbec_ego_device``
-out of the recording configuration and keep ``OrbbecEgoDeviceStateTracker``
-out of pipeline sources, which the session records automatically.
+To omit diagnostic events from MCAP, leave ``orbbec_ego_device`` out of
+``McapRecordingConfig`` and keep ``OrbbecEgoDeviceStateTracker`` out of pipeline
+sources, which the session records automatically.
 
 Multi-device sessions
 ---------------------
@@ -158,9 +109,8 @@ Add the EGO trackers to a
 controller trackers; list ``OrbbecEgoCalibrationTracker`` there so the MCAP
 carries calibration. Configure ``orbbec_ego_camera`` through ``PluginConfig`` with
 ``--collection-prefix=ego``. Its ``plugin.yaml`` gives the plugin 15 seconds to
-close its files when the session stops. Complete the full source build and install its Python wheel
-before using the EGO tracker bindings; the wrapper's ``build`` command builds only
-the native plugin.
+close its video files when the session stops. Complete the full source build
+and install its Python wheel before using the EGO tracker bindings.
 
 The full configuration and clean-stop procedure are documented under
 "TeleopSession: one MCAP with other trackers" in the
@@ -176,26 +126,26 @@ loaded, run from the repository root:
 
 .. code-block:: bash
 
-   python tests/python/xr_runtime/test_orbbec_ego_camera.py --mode schema-pusher --duration 30
+   python tests/python/xr_runtime/test_orbbec_ego_camera.py --duration 30
 
-Each run writes its media and MCAP to a new ``recordings/ego_<time>/``
-directory; ``--mode no-metadata`` writes media only. ``--mode plugin-mcap`` and
-``--mode no-metadata`` record without the CloudXR runtime.
+By default, the script writes video files and a host-recorded ``ego.mcap``
+to a new ``recordings/ego_<time>/`` directory.
 
 Replay and visualization
 ------------------------
 
 With the built Python package installed, inspect structured EGO records using
-the replay example. It requires stereo camera metadata, IMU, calibration, and
-any enabled diagnostic channels:
+the replay example. Pass the MCAP path from your host session, such as the
+``ego.mcap`` produced by the test command above. Record both eyes, IMU, and
+calibration. The example reads device diagnostics when their channel is present.
 
 .. code-block:: bash
 
    uv pip install -e ./examples/orbbec_ego
-   python -m isaaccapture_examples.orbbec_ego.replay "$RUN/metadata.mcap"
+   python -m isaaccapture_examples.orbbec_ego.replay /path/to/metadata.mcap
 
 The example reads structured records without decoding video. To play video,
-open the elementary streams under ``raw/`` with FFmpeg.
+open the elementary stream files with FFmpeg.
 
 To check framing and exposure while recording, configure the plugin with
 ``-DORBBEC_EGO_ENABLE_PREVIEW=ON`` and pass ``--preview``: the plugin shows the two
@@ -204,22 +154,6 @@ eyes side by side in a desktop window without changing the recording.
 Troubleshooting
 ---------------
 
-- **No camera or USB access:** install the selected SDK's udev rules, reconnect,
-  and run ``./src/plugins/orbbec_ego/orbbec_ego.sh doctor`` and
-  ``capabilities``.
-- **Profile rejected:** choose an exact advertised left/right combination;
-  the current plugin rejects H.264/H.265 profiles above 30 FPS.
-- **Partial MCAP:** the recording did not finish successfully. Preserve it and
-  the log for diagnosis before starting a new recording.
-- **Dropped frames or sequence gaps:** logged as warnings; the recording is
-  still finalized and ``verify`` reports them without failing. Compressed video
-  resumes at the next IDR. Reduce host load if they recur.
-- **Live plugin stalls at** ``waiting for a system...``: the runtime has no
-  OpenXR system yet; see :ref:`cloudxr-form-factor-unavailable`. Ctrl-C does
-  not interrupt this wait; ``PluginManager`` stops the plugin after its
-  shutdown timeout.
-- **Publisher startup failure:** check that the CloudXR environment is loaded
-  and the plugin search path is correct.
-- **Local recording logs an** ``NV_CXR_RUNTIME_DIR`` **error:** under
-  ``PluginManager`` without the CloudXR environment, the plugin skips device
-  status publication and keeps recording, as the warning after it says.
+For USB access, capture failures, and session publishing issues, see
+"Troubleshooting" in the
+:code-file:`plugin README <src/plugins/orbbec_ego/README.md>`.

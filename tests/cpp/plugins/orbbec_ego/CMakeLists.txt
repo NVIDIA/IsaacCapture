@@ -18,7 +18,6 @@ add_executable(ego_camera_tests
 target_link_libraries(ego_camera_tests
     PRIVATE
         ego::camera_core
-        ego::mcap_support
         Catch2::Catch2WithMain
 )
 
@@ -28,6 +27,7 @@ add_test(
     NAME ego_script_tests
     COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/test_ego_script.sh"
         "${CMAKE_SOURCE_DIR}/src/plugins/orbbec_ego/orbbec_ego.sh"
+        $<TARGET_FILE:orbbec_ego_camera_plugin>
 )
 
 add_test(

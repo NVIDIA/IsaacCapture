@@ -78,6 +78,14 @@ void ensure_cloudxr_runtime_configured()
 } // anonymous namespace
 
 OpenXRSession::OpenXRSession(const std::string& app_name, const std::vector<std::string>& extensions, bool wait_for_system)
+    : OpenXRSession(app_name, extensions, wait_for_system, {})
+{
+}
+
+OpenXRSession::OpenXRSession(const std::string& app_name,
+                             const std::vector<std::string>& extensions,
+                             bool wait_for_system,
+                             const std::function<void()>& check_cancelled)
     : instance_(XR_NULL_HANDLE, &xrDestroyInstance),
       system_id_(XR_NULL_SYSTEM_ID),
       session_(XR_NULL_HANDLE, &xrDestroySession),
@@ -86,7 +94,7 @@ OpenXRSession::OpenXRSession(const std::string& app_name, const std::vector<std:
       wait_for_system_(wait_for_system)
 {
     create_instance(app_name, extensions);
-    create_system();
+    create_system(check_cancelled);
     create_session();
     create_reference_space();
     create_headset_probe();
@@ -288,7 +296,7 @@ void OpenXRSession::create_instance(const std::string& app_name, const std::vect
     logger_->info("Created OpenXR instance");
 }
 
-void OpenXRSession::create_system()
+void OpenXRSession::create_system(const std::function<void()>& check_cancelled)
 {
     XrSystemGetInfo system_info{ XR_TYPE_SYSTEM_GET_INFO };
     system_info.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
@@ -296,6 +304,8 @@ void OpenXRSession::create_system()
     bool logged_waiting = false;
     while (true)
     {
+        if (check_cancelled)
+            check_cancelled();
         XrResult result = xrGetSystem(instance_.get(), &system_info, &system_id_);
         if (XR_SUCCEEDED(result))
         {

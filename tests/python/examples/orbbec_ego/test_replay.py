@@ -130,58 +130,27 @@ def test_recording_without_raw_topics_finishes_immediately(tmp_path, monkeypatch
     assert set(counts.values()) == {0}
 
 
-@pytest.mark.parametrize("enabled", [True, False])
-def test_recorded_policy_controls_diagnostic_tracker_registration(
-    tmp_path, monkeypatch, enabled
+@pytest.mark.parametrize("summary", [True, False])
+def test_host_recording_without_device_state_replays_without_diagnostics(
+    tmp_path, monkeypatch, summary
 ):
-    path = tmp_path / "policy.mcap"
-    with path.open("wb") as stream:
-        writer = Writer(stream, compression=CompressionType.NONE)
-        writer.start()
-        writer.add_metadata(
-            "orbbec_ego.recording",
-            {
-                "record_device_diagnostics": "on" if enabled else "off",
-            },
-        )
-        channel = writer.register_channel(
-            "orbbec_ego_metadata_colorleft/FrameMetadata", "test", 0
-        )
-        writer.add_message(channel, 1, b"test", 1)
-        writer.finish()
+    path = tmp_path / "sensors.mcap"
+    write_recording(path, summary, TOPICS - {replay.DEVICE_STATE_TOPIC})
     mock_trackers(monkeypatch)
     counts = replay.replay(path, 0)
-    assert ("DeviceState" in counts) == enabled
+    assert "DeviceState" not in counts
+    assert len(counts) == 5
+    assert set(counts.values()) == {2}
 
 
-def test_off_rejects_diagnostic_channel_under_a_different_topic(tmp_path):
-    path = tmp_path / "conflict.mcap"
+def test_empty_device_state_channel_still_requires_diagnostic_records(
+    tmp_path, monkeypatch
+):
+    path = tmp_path / "missing_diagnostics.mcap"
     with path.open("wb") as stream:
         writer = Writer(stream, compression=CompressionType.NONE)
         writer.start()
-        writer.add_metadata(
-            "orbbec_ego.recording",
-            {"record_device_diagnostics": "off"},
-        )
-        schema = writer.register_schema(
-            "core.OrbbecEgoDeviceStateRecord", "flatbuffer", b"fixture"
-        )
-        writer.register_channel("custom/topic", "flatbuffer", schema)
+        writer.register_channel(replay.DEVICE_STATE_TOPIC, "test", 0)
         writer.finish()
-    with pytest.raises(ValueError, match="channel exists"):
-        replay.replay(path, 0)
-
-
-@pytest.mark.parametrize("value", ["", "yes", "ON"])
-def test_unsupported_diagnostic_policy_is_rejected(tmp_path, value):
-    path = tmp_path / "unsupported.mcap"
-    with path.open("wb") as stream:
-        writer = Writer(stream, compression=CompressionType.NONE)
-        writer.start()
-        writer.add_metadata(
-            "orbbec_ego.recording",
-            {"record_device_diagnostics": value},
-        )
-        writer.finish()
-    with pytest.raises(ValueError, match="Unsupported EGO"):
-        replay.replay(path, 0)
+    mock_trackers(monkeypatch)
+    assert replay.replay(path, 0)["DeviceState"] == 0

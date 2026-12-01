@@ -4,7 +4,6 @@
 include(GNUInstallDirs)
 option(ORBBEC_EGO_ENABLE_PREVIEW "Build the EGO SDL/FFmpeg preview" OFF)
 set(EGO_PLUGIN_OUTPUT_DIR "${CMAKE_BINARY_DIR}/src/plugins/orbbec_ego_camera")
-add_subdirectory(mcap)
 
 if(NOT DEFINED ORBBEC_SDK_ROOT AND DEFINED ENV{ORBBEC_SDK_ROOT})
     set(ORBBEC_SDK_ROOT "$ENV{ORBBEC_SDK_ROOT}" CACHE PATH "Path to the OrbbecSDK v2 package root")
@@ -63,7 +62,6 @@ add_subdirectory(app)
 
 install(FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/plugin.yaml"
-    "${CMAKE_CURRENT_SOURCE_DIR}/orbbec_ego.example.toml"
     "${CMAKE_CURRENT_SOURCE_DIR}/README.md"
     "${ORBBEC_SDK_ROOT}/lib/OrbbecSDKConfig.xml"
     ${ORBBEC_SDK_LIBRARY_FILES}
@@ -79,4 +77,7 @@ install(DIRECTORY "${ORBBEC_SDK_ROOT}/lib/extensions"
     DESTINATION plugins/orbbec_ego
     COMPONENT orbbec_ego
 )
-install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/tools" DESTINATION plugins/orbbec_ego COMPONENT orbbec_ego)
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/tools/sdk_check.cpp"
+    DESTINATION plugins/orbbec_ego/tools
+    COMPONENT orbbec_ego
+)

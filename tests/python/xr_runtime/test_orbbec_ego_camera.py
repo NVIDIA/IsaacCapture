@@ -2,11 +2,10 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 ORBBEC INC. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Record every EGO data class through PluginManager in one of three modes.
+"""Record every EGO data class through a CloudXR host session.
 
-Loads the plugin from a full build and install. ``schema-pusher`` also needs the
-CloudXR environment loaded (see docs/source/device/cameras/orbbec_ego.rst). Each run writes
-to a new ``recordings/ego_<time>/`` under the current directory.
+Load the plugin from a full build and install with the CloudXR environment set.
+Each run defaults to a new ``recordings/ego_<time>/`` directory.
 """
 
 import argparse
@@ -25,11 +24,6 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--duration", type=float, default=15.0)
     add_plugin_root_argument(parser)
-    parser.add_argument(
-        "--mode",
-        choices=["no-metadata", "plugin-mcap", "schema-pusher"],
-        default="schema-pusher",
-    )
     parser.add_argument("--format", choices=["mjpg", "h264", "h265"], default="h264")
     parser.add_argument("--preview", action="store_true")
     parser.add_argument(
@@ -65,6 +59,7 @@ def main() -> int:
 
     suffix = {"mjpg": "mjpg", "h264": "h264", "h265": "h265"}[args.format]
     plugin_args = [
+        f"--collection-prefix={prefix}",
         f"--add-stream=camera=ColorLeft,output={out}/left.{suffix},format={args.format},width=1600,height=1300,fps=30",
         f"--add-stream=camera=ColorRight,output={out}/right.{suffix},format={args.format},width=1600,height=1300,fps=30",
         "--enable-imu",
@@ -72,23 +67,12 @@ def main() -> int:
     ]
     if args.preview:
         plugin_args.append("--preview")
-    if args.mode == "plugin-mcap":
-        plugin_args.append(f"--mcap-filename={mcap}")
-    elif args.mode == "schema-pusher":
-        plugin_args.append(f"--collection-prefix={prefix}")
 
     manager = plugin_manager.PluginManager([str(args.plugin_root)])
     if "orbbec_ego_camera" not in manager.get_plugin_names():
         raise RuntimeError("orbbec_ego_camera plugin was not discovered")
 
     with manager.start("orbbec_ego_camera", "ego_camera", plugin_args) as plugin:
-        if args.mode != "schema-pusher":
-            deadline = time.monotonic() + args.duration
-            while time.monotonic() < deadline:
-                plugin.check_health()
-                time.sleep(0.1)
-            return 0
-
         extensions = DeviceIOSession.get_required_extensions(trackers)
         recording = McapRecordingConfig(
             str(mcap),
@@ -138,6 +122,9 @@ def main() -> int:
 
                 if not all_data_received():
                     raise RuntimeError("lost an EGO data class during recording")
+    for path in (mcap, out / f"left.{suffix}", out / f"right.{suffix}"):
+        if not path.is_file() or path.stat().st_size == 0:
+            raise RuntimeError(f"Missing or empty recording output: {path}")
     return 0
 
 

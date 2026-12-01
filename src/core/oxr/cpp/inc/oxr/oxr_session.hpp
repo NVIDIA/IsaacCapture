@@ -9,6 +9,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -55,6 +56,11 @@ class OpenXRSession
 {
 public:
     OpenXRSession(const std::string& app_name, const std::vector<std::string>& extensions, bool wait_for_system = true);
+    // The caller may throw from the startup check to cancel the system wait.
+    OpenXRSession(const std::string& app_name,
+                  const std::vector<std::string>& extensions,
+                  bool wait_for_system,
+                  const std::function<void()>& check_cancelled);
     ~OpenXRSession();
 
     // Get session handles for use with trackers
@@ -71,7 +77,7 @@ private:
 
     // Initialization methods
     void create_instance(const std::string& app_name, const std::vector<std::string>& extensions);
-    void create_system();
+    void create_system(const std::function<void()>& check_cancelled);
     void create_session();
     void create_reference_space();
     void create_headset_probe();

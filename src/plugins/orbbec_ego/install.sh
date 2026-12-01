@@ -106,9 +106,8 @@ cmake_version="$(cmake --version | awk 'NR == 1 {print $3}')"
 [[ "$(printf '%s\n%s\n' 3.24 "$cmake_version" | sort -V | head -n 1)" == 3.24 ]] \
     || missing_prerequisite "CMake $cmake_version is too old; the source build needs CMake 3.24 or newer."
 
-# Only what EGO adds to the source-build prerequisites: the SDK download, ffmpeg/ffprobe for
-# verify, and lsusb for doctor.
-packages=(ca-certificates curl ffmpeg usbutils)
+# EGO adds the SDK download dependencies and lsusb for doctor.
+packages=(ca-certificates curl usbutils)
 if (( preview )); then
     packages+=(libsdl2-dev libavcodec-dev libavutil-dev libswscale-dev)
 fi

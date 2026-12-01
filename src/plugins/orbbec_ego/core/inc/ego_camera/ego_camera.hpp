@@ -60,10 +60,6 @@ struct CaptureConfig
     // the profiles enumerated from the selected device.
     float accel_full_scale_g = 24.0f;
     float gyro_full_scale_dps = 2000.0f;
-    std::string collection_prefix;
-    std::string plugin_root_id;
-    bool record_device_diagnostics = true;
-    std::string mcap_filename;
     std::vector<PropertySetting> properties;
     bool persist_controls = false;
     uint32_t reconnect_timeout_seconds = 30;
@@ -124,21 +120,11 @@ public:
     virtual void close()
     {
     }
-    // Sealing and promotion are separate so producer cleanup can veto delivery.
-    virtual void commit()
-    {
-    }
-    virtual void abort()
-    {
-        close();
-    }
     virtual std::string error() const
     {
         return {};
     }
 };
-
-std::unique_ptr<IMetadataSink> compose_metadata_sinks(std::vector<std::unique_ptr<IMetadataSink>> sinks);
 
 class FrameSink
 {
@@ -155,8 +141,6 @@ public:
     IMetadataSink* metadata_sink();
     void close_media();
     void close_metadata();
-    void commit_metadata();
-    void abort_metadata();
     std::string metadata_error() const;
 
 private:
@@ -165,8 +149,9 @@ private:
 };
 
 std::unique_ptr<FrameSink> create_frame_sink(const std::vector<StreamConfig>& streams,
-                                             const std::string& collection_prefix);
-std::unique_ptr<FrameSink> create_frame_sink(const std::vector<StreamConfig>& streams, const CaptureConfig& config);
+                                             const std::string& collection_prefix,
+                                             const std::string& plugin_root_id = {},
+                                             const std::function<bool()>& stop_requested = {});
 
 struct StreamStats
 {

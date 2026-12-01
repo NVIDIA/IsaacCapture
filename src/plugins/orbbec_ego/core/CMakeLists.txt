@@ -20,7 +20,6 @@ set(ego_camera_core_sources
     frame_sink.cpp
     metadata_sink.cpp
     metadata_sink.hpp
-    mcap_metadata_sink.cpp
     schema_metadata_sink.cpp
     sdk_timestamp.cpp
     inc/ego_camera/ego_camera.hpp
@@ -49,12 +48,11 @@ target_link_libraries(ego_camera_core
     PRIVATE
         yaml-cpp::yaml-cpp
         ob::OrbbecSDK
-        ego::mcap_support
         deviceio::deviceio_trackers
         log_bridge::log_bridge_core
         oxr::oxr_core
         pusherio::pusherio
-        Teleop::plugin_utils
+        Teleop::plugin_device_status_publisher
 )
 
 if(ORBBEC_EGO_ENABLE_PREVIEW)

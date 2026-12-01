@@ -285,7 +285,7 @@ void EgoCamera::Impl::close()
     shutdown(true);
 }
 
-void EgoCamera::Impl::shutdown(bool promote_metadata)
+void EgoCamera::Impl::shutdown(bool completed_capture)
 {
     const auto shutdown_started = std::chrono::steady_clock::now();
     if (shutdown_complete_)
@@ -399,32 +399,25 @@ void EgoCamera::Impl::shutdown(bool promote_metadata)
              });
     // Aborted capture must not produce a healthy final summary, even if cleanup succeeds.
     const auto final_diagnostic_error = !shutdown_error.empty() ? shutdown_error :
-                                        promote_metadata        ? std::string{} :
+                                        completed_capture       ? std::string{} :
                                                                   "Capture aborted before completion";
     finalize("final diagnostic summary",
              [this, &final_diagnostic_error] { publish_periodic_device_state(final_diagnostic_error, true); });
-    if (promote_metadata && shutdown_error.empty())
-    {
-        finalize("metadata close", [this] { sink_->close_metadata(); });
-        if (shutdown_error.empty())
-            finalize("metadata commit", [this] { sink_->commit_metadata(); });
-    }
-    else
-        finalize("metadata abort", [this] { sink_->abort_metadata(); });
+    finalize("metadata close", [this] { sink_->close_metadata(); });
     shutdown_complete_ = true;
     detail::log_info()
         << "Ego shutdown completed in "
         << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - shutdown_started).count()
-        << " ms; archive_committed=" << (promote_metadata && shutdown_error.empty());
+        << " ms.";
     if (!shutdown_error.empty())
         throw std::runtime_error(shutdown_error);
 }
 
-void EgoCamera::Impl::shutdown_noexcept(bool promote_metadata) noexcept
+void EgoCamera::Impl::shutdown_noexcept(bool completed_capture) noexcept
 {
     try
     {
-        shutdown(promote_metadata);
+        shutdown(completed_capture);
     }
     catch (const std::exception& error)
     {
@@ -491,7 +484,6 @@ void EgoCamera::Impl::update_capture()
     }
 }
 
-// orbbec_ego.sh verify and test_ego_script.sh parse these lines; change their patterns and fixtures together.
 void EgoCamera::Impl::print_stats() const
 {
     uint64_t dropped_video_frame_sets = 0;
