@@ -351,7 +351,8 @@ def validate_cross_section(cfg: AppConfig, path) -> None:
         _check_recording(cfg.source.camera)
     except ConfigError as exc:
         raise ConfigError(f"{path}: {exc}") from exc
-    if picture and cfg.render.stereo:
+    # Without a display nothing is shown, in stereo or otherwise.
+    if picture and cfg.render.stereo and cfg.display.mode != "none":
         raise ConfigError(
             f"{path}: this camera is shown as the picture of its one colour "
             "sensor, so render.stereo must be false"

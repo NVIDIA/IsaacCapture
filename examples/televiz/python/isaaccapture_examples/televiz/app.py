@@ -268,8 +268,15 @@ def _run(config: AppConfig, args, session) -> int:
     try:
         pipeline = build_pipeline(config, session=session)
     except BaseException:
-        # No stage has started, so none is inside the session.
-        _destroy_session(session, pipeline)
+        # No stage has started, so none is inside the session. Its destroy
+        # is native code all the same, so it gets a deadline of its own.
+        if session is not None:
+            cleanup = ShutdownWatchdog(SESSION_DESTROY_ALLOWANCE_S)
+            cleanup.arm()
+            try:
+                _destroy_session(session, pipeline)
+            finally:
+                cleanup.cancel()
         raise
 
     # Ctrl-C and SIGTERM both ask the pipeline to stop by setting a flag.
@@ -310,6 +317,8 @@ def _run(config: AppConfig, args, session) -> int:
                 # With no stage left that could be inside the session, it
                 # is destroyed here: main closes the runtime it lives in.
                 if not any(s.running for s in pipeline.stages):
+                    # A start that failed shut nothing down: arm here.
+                    watchdog.arm()
                     _destroy_session(session, pipeline)
                 raise
             # Raising past a stage that did not stop would end in the

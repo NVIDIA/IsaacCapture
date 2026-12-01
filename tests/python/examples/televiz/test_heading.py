@@ -260,10 +260,14 @@ def test_a_dropped_recenter_says_why_once_per_reason(caplog):
             stream.post(Action.RECENTER, SOURCE_CONTROLLER)
             vp.update(eyes(head), T_map_from_cam=camera)
     assert [r.message for r in caplog.records if "recenter requested" in r.message] == [
-        "viewpoint: recenter requested before the head and the camera are both "
-        "tracked, ignored",
-        "viewpoint: recenter requested while the head or the camera is rolled onto its "
-        "side (it has no heading), ignored",
+        (
+            "viewpoint: recenter requested before the head and the camera are both "
+            "tracked, ignored"
+        ),
+        (
+            "viewpoint: recenter requested while the head or the camera is rolled onto "
+            "its side (it has no heading), ignored"
+        ),
     ]
 
 
