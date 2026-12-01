@@ -181,3 +181,52 @@ def test_attributes_identity_and_session_lock(tmp_path):
     lock.release()
     lock.release()
     SessionLock(session).release()
+
+
+def _sequence_episode(path: Path) -> None:
+    store = EpisodeStore(path, (NUMERIC,), (CAMERA, BARE_CAMERA))
+    store.start_encoders()
+    for i, sequence in enumerate((7, None, 0)):
+        fields = {"pose": np.eye(4), "flag": np.bool_(True)}
+        store.append_numeric("tracker", float(i), float(i), fields, sequence)
+        frame = np.zeros((48, 64, 3), dtype=np.uint8)
+        store.append_video("cam", frame, float(i), float(i), np.eye(3), sequence)
+        store.append_video("bare", frame, float(i), float(i), None)
+    store.seal()
+
+
+def test_store_writes_the_given_sequence_and_minus_one_when_unknown(tmp_path):
+    path = tmp_path / "seq"
+    _sequence_episode(path)
+    group = zarr.open_group(str(path), mode="r")
+    for source in ("tracker", "cam"):
+        assert group[source]["source_sequence"].dtype == np.int64
+        assert group[source]["source_sequence"][:].tolist() == [7, -1, 0]
+    assert group["bare"]["source_sequence"][:].tolist() == [-1, -1, -1]
+
+
+def test_checker_accepts_a_missing_sequence_array_but_flags_a_wrong_dtype_one(episode, tmp_path):
+    path, counts = episode
+    assert _check(path, counts).outcome is Outcome.PASSED
+
+    missing = tmp_path / "missing"
+    shutil.copytree(path, missing)
+    shutil.rmtree(missing / "tracker" / "source_sequence")
+    # An episode recorded before sequence numbers existed has no such array and is still valid.
+    assert _check(missing, counts).outcome is Outcome.PASSED
+
+    wrong = tmp_path / "wrong"
+    shutil.copytree(path, wrong)
+    group = zarr.open_group(str(wrong), mode="r+")
+    del group["cam"]["source_sequence"]
+    group["cam"].create_array("source_sequence", shape=(ROWS,), dtype="float64", fill_value=0)
+    report = _check(wrong, counts)
+    assert report.outcome is not Outcome.PASSED
+    assert any("source_sequence" in issue for r in report.check_results for issue in map(str, r.issues))
+
+
+def test_reader_does_not_treat_the_sequence_as_a_field(episode):
+    path, _ = episode
+    reader = EpisodeReader(path)
+    assert "source_sequence" not in {f.name for f in reader.numeric_spec("tracker").fields}
+    assert all("source_sequence" not in row.fields for row in reader.numeric_rows("tracker"))
