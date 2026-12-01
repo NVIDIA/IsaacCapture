@@ -292,6 +292,32 @@ jobs:
         if-no-files-found: error
         retention-days: 7
 
+    - name: Package camera test binaries (Release, py3.11, x64 only)
+      # The camera's [gpu]-tagged tests skip on this runner as well and run in the
+      # test-viz-gpu job, on x64. The plugin and the bench tool go with them: the tests
+      # that read a camera from another process start those, and find them beside
+      # themselves.
+      if: ${{ matrix.build_type == 'Release' && matrix.python_version == '3.11' && matrix.arch == 'x64' }}
+      run: |
+        set -euo pipefail
+        mkdir -p camera-tests-pkg
+        for binary in tests/cpp/core/camera/camera_tests \
+                      tests/cpp/plugins/camera_synthetic/camera_synthetic_tests \
+                      src/plugins/camera_synthetic/app/camera_synthetic_plugin \
+                      src/plugins/camera_synthetic/tools/camera_bench; do
+          cp -v "${BUILD_DIR}/${binary}" camera-tests-pkg/
+        done
+        tar -cvzf camera-tests.tar.gz -C camera-tests-pkg .
+
+    - name: Upload camera test binaries (Release, py3.11, x64 only)
+      if: ${{ matrix.build_type == 'Release' && matrix.python_version == '3.11' && matrix.arch == 'x64' }}
+      uses: actions/upload-artifact@v6
+      with:
+        name: camera-tests-${{ matrix.arch }}
+        path: camera-tests.tar.gz
+        if-no-files-found: error
+        retention-days: 7
+
     - name: Install (Release only)
       if: matrix.build_type == 'Release'
       run: cmake --install "${BUILD_DIR}"
@@ -694,6 +720,57 @@ jobs:
           exit 1
         fi
 
+    # ── camera GPU tests ─────────────────────────────────────────────
+    # The camera library's [gpu]-tagged tests: cameras whose frames are in
+    # CUDA memory, read in place by a reader in another process. They need
+    # the NVIDIA driver only; the library loads libcuda.so.1 itself.
+    #
+    # x64 only. That memory is a discrete GPU's, shared between processes
+    # as a descriptor the driver exports. The arm64 GPU runner is a Jetson,
+    # whose GPU memory the camera interface does not carry yet; its steps
+    # come with that.
+
+    - name: Download camera test binaries
+      if: ${{ matrix.arch == 'x64' }}
+      uses: actions/download-artifact@v7
+      with:
+        name: camera-tests-${{ matrix.arch }}
+
+    - name: Run camera [gpu] tests
+      if: ${{ matrix.arch == 'x64' }}
+      run: |
+        set -euo pipefail
+        mkdir -p camera-tests
+        tar -xzvf camera-tests.tar.gz -C camera-tests
+        cd camera-tests
+        chmod +x camera_tests camera_synthetic_tests camera_synthetic_plugin camera_bench
+        # No --allow-running-no-tests here: both binaries have [gpu] tests, and
+        # one in which they all skip (no device, or a build without CUDA
+        # memory) exits with 4, so the step fails instead of passing empty.
+        # One retry, as for the viz tests above: the runner is shared.
+        run_one() {
+          local bin=$1
+          if ./"${bin}" "[gpu]" --reporter compact; then
+            return 0
+          fi
+          echo "::warning::${bin} [gpu] failed on first attempt; retrying after 5s"
+          sleep 5
+          ./"${bin}" "[gpu]" --reporter compact
+        }
+        failures=0
+        for test_bin in camera_tests camera_synthetic_tests; do
+          echo "================================================================"
+          echo "Running ${test_bin} [gpu]"
+          echo "================================================================"
+          if ! run_one "${test_bin}"; then
+            failures=$((failures + 1))
+          fi
+        done
+        if [ "${failures}" -ne 0 ]; then
+          echo "${failures} camera GPU test binary/binaries reported failures"
+          exit 1
+        fi
+
     # ── viz_python GPU tests ─────────────────────────────────────────
     # build-ubuntu runs the headless Python tests (import smoke, protocol
     # dict shape, numpy round-trip). The remaining viz_python suite —
@@ -743,6 +820,35 @@ jobs:
         }
         if ! run_pytest; then
           echo "::warning::viz_python GPU tests failed on first attempt; retrying after 5s"
+          sleep 5
+          run_pytest
+        fi
+
+    # The camera reader's tests of cameras in CUDA memory, against the same
+    # wheel: its bundled camera_synthetic plugin as a process, read with CuPy.
+    # build-ubuntu runs the rest of that suite; there these skip (no CuPy).
+    # x64 only, as the camera [gpu] tests above.
+    - name: Run camera Python tests against the GPU
+      if: ${{ matrix.arch == 'x64' }}
+      run: |
+        set -euo pipefail
+        shopt -s nullglob
+        wheels=(viz-python-wheels/isaaccapture-*.whl)
+        # pytest passes when its tests skip, and the two that read on the device
+        # have to have run: hence the count.
+        run_pytest() {
+          uv run --python 3.12 \
+                 --find-links viz-python-wheels \
+                 --with "${wheels[0]}" \
+                 --with pytest \
+                 --with numpy \
+                 --with cupy-cuda12x \
+                 pytest -v --tb=short -rs -k "cuda or device" tests/python/core/camera/ \
+            | tee camera-python.log \
+            && grep -q -E "[2-9] passed" camera-python.log
+        }
+        if ! run_pytest; then
+          echo "::warning::camera Python GPU tests failed on first attempt; retrying after 5s"
           sleep 5
           run_pytest
         fi
