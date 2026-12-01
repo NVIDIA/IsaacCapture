@@ -108,6 +108,11 @@ The launcher passes neither unless asked, so the bridge's defaults stand:
 | `--bridge-bitrate-mbps MBPS` | `--bitrate-mbps` | 8 | The most the encoder may use for each track. It starts lower and follows the target LiveKit's congestion control reports, never above this. |
 | `--bridge-idr-period FRAMES` | `--idr-period` | 30 | Frames between keyframes of each track. |
 
+The bridge reads both numbers without checking them, so the launcher takes only what the bridge reads as it is
+written: plain digits, for the bitrate with an optional fraction (`8`, `2.5`), from 0.001 to 4294 Mbit/s, since the
+bridge keeps bits a second in 32 bits; and for the keyframe period a whole number from 1 to 2147483647. Anything
+else (`1_0`, `1e3`, a sign, a space, digits of another script) is refused on the command line.
+
 The keyframe period is counted in frames, so what it means in time follows the frame rate: the default is a
 keyframe a second at 30 fps and two a second at 60 fps. A keyframe costs many times an ordinary frame; at a
 bitrate that is low for the picture, two a second can show as a pulse in quality at the keyframe rate. A longer

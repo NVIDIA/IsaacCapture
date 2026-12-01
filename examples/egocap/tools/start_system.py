@@ -73,6 +73,7 @@ import traceback
 import webbrowser
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, NoReturn, TextIO
 
@@ -162,6 +163,12 @@ HEAD_ROLE = "ego"
 # How many streams one start bridges at most: each fills a station camera role of its own. The sender, the
 # receiver and the bridge each take more streams than that.
 MAX_STREAMS = len(ROLE_INTRINSICS)
+# What the bridge's own flags take, by how the bridge reads them (bridge/main.cpp). Its bitrate maximum becomes
+# bits a second in 32 bits: at least a thousand of them, so that the product is not rounded to none, and whole
+# megabits below the 4294.967295 that 32 bits end at. Its keyframe period is read into a signed 32-bit number.
+BRIDGE_BITRATE_MBPS_MIN = "0.001"
+BRIDGE_BITRATE_MBPS_MAX = "4294"
+BRIDGE_IDR_PERIOD_MAX = 2**31 - 1
 # The LiveKit track a profile's only stream is published as, whatever role it is given.
 HEAD_TRACK = "sensing-head"
 # The track of each stream of a profile that holds several, by the camera role the stream fills.
@@ -568,24 +575,30 @@ def bridge_timing_arguments(
 
 
 def bridge_bitrate(text: str) -> str:
-    """A bitrate ceiling for the bridge as the operator wrote it, once it is a number above zero.
+    """A bitrate ceiling for the bridge as the operator wrote it, once the bridge reads it as written.
 
-    Checked here because the bridge reads its numbers without checking them: a word would become zero there.
+    The bridge reads the text as far as it is a number, multiplies by a million and keeps bits a second in 32
+    bits, checking nothing: ``1_0`` is 1 there, a digit of another script is 0, and too large a value wraps.
+    So only plain digits with an optional fraction are taken, within what 32 bits of bits a second hold.
     """
-    try:
-        value = float(text)
-    except ValueError:
-        value = 0.0
-    # Not-a-number compares false with everything, and infinity is no ceiling.
-    if not 0.0 < value < float("inf"):
-        raise argparse.ArgumentTypeError(f"needs a bitrate above zero, in Mbit/s, got {text!r}")
+    plain = re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", text) is not None
+    # Compared as decimals: the bounds are exact, and so is what was written.
+    if not plain or not Decimal(BRIDGE_BITRATE_MBPS_MIN) <= Decimal(text) <= Decimal(BRIDGE_BITRATE_MBPS_MAX):
+        raise argparse.ArgumentTypeError(
+            f"needs a bitrate in Mbit/s written in plain digits, from {BRIDGE_BITRATE_MBPS_MIN} to "
+            f"{BRIDGE_BITRATE_MBPS_MAX}, got {text!r}"
+        )
     return text
 
 
 def bridge_idr_period(text: str) -> str:
-    """A keyframe period for the bridge as the operator wrote it, once it is a whole number of frames."""
-    if not text.isascii() or not text.isdigit() or int(text) < 1:
-        raise argparse.ArgumentTypeError(f"needs a whole number of frames, at least 1, got {text!r}")
+    """A keyframe period for the bridge as the operator wrote it, once the bridge reads it as written: plain
+    digits, and no more than the whole number the bridge reads them into holds."""
+    if re.fullmatch(r"[0-9]+", text) is None or not 1 <= int(text) <= BRIDGE_IDR_PERIOD_MAX:
+        raise argparse.ArgumentTypeError(
+            f"needs a whole number of frames written in plain digits, from 1 to {BRIDGE_IDR_PERIOD_MAX}, "
+            f"got {text!r}"
+        )
     return text
 
 

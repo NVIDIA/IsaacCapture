@@ -2479,24 +2479,74 @@ def test_either_bridge_setting_can_be_given_alone_and_a_fraction_of_a_megabit_is
     assert ss.bridge_encoder_arguments("2.5", None) == ["--bitrate-mbps", "2.5"]
 
 
+BITRATE_SAID = "needs a bitrate in Mbit/s written in plain digits, from 0.001 to 4294"
+PERIOD_SAID = "needs a whole number of frames written in plain digits, from 1 to 2147483647"
+
+
 @pytest.mark.parametrize(
     ("flag", "value", "said"),
     [
-        ("--bridge-bitrate-mbps", "0", "a bitrate above zero"),
-        ("--bridge-bitrate-mbps", "-4", "a bitrate above zero"),
-        ("--bridge-bitrate-mbps", "fast", "a bitrate above zero"),
-        ("--bridge-bitrate-mbps", "nan", "a bitrate above zero"),
-        ("--bridge-idr-period", "0", "a whole number of frames, at least 1"),
-        ("--bridge-idr-period", "2.5", "a whole number of frames, at least 1"),
-        ("--bridge-idr-period", "often", "a whole number of frames, at least 1"),
+        ("--bridge-bitrate-mbps", "0", BITRATE_SAID),
+        ("--bridge-bitrate-mbps", "-4", BITRATE_SAID),
+        ("--bridge-bitrate-mbps", "fast", BITRATE_SAID),
+        ("--bridge-bitrate-mbps", "nan", BITRATE_SAID),
+        ("--bridge-bitrate-mbps", "inf", BITRATE_SAID),
+        # Each of these is a number to Python and something else to the bridge, which reads as far as it can.
+        ("--bridge-bitrate-mbps", "1_0", BITRATE_SAID),
+        ("--bridge-bitrate-mbps", "\uff11\uff12", BITRATE_SAID),
+        ("--bridge-bitrate-mbps", "1e3", BITRATE_SAID),
+        ("--bridge-bitrate-mbps", "+5", BITRATE_SAID),
+        ("--bridge-bitrate-mbps", " 5", BITRATE_SAID),
+        ("--bridge-bitrate-mbps", "5.", BITRATE_SAID),
+        ("--bridge-bitrate-mbps", ".5", BITRATE_SAID),
+        # Past what the bridge keeps: bits a second in 32 bits, and at least one of them.
+        ("--bridge-bitrate-mbps", "4295", BITRATE_SAID),
+        ("--bridge-bitrate-mbps", "4294.5", BITRATE_SAID),
+        ("--bridge-bitrate-mbps", "0.0000001", BITRATE_SAID),
+        ("--bridge-bitrate-mbps", "0.0009", BITRATE_SAID),
+        ("--bridge-idr-period", "0", PERIOD_SAID),
+        ("--bridge-idr-period", "2.5", PERIOD_SAID),
+        ("--bridge-idr-period", "often", PERIOD_SAID),
+        ("--bridge-idr-period", "1_0", PERIOD_SAID),
+        ("--bridge-idr-period", "\uff11\uff12\uff10", PERIOD_SAID),
+        ("--bridge-idr-period", "+5", PERIOD_SAID),
+        # Past what the bridge reads a whole number into.
+        ("--bridge-idr-period", "2147483648", PERIOD_SAID),
+        ("--bridge-idr-period", "4294967296", PERIOD_SAID),
     ],
 )
 def test_a_bridge_setting_the_bridge_would_misread_is_refused_on_the_command_line(capsys, flag, value, said):
     # The bridge reads its numbers without checking them: a word would become zero there.
     with pytest.raises(SystemExit) as refused:
-        ss.parse_args([flag, value])
+        ss.parse_args([f"{flag}={value}"])
     assert refused.value.code == 2
-    assert said in capsys.readouterr().err
+    assert f"argument {flag}: {said}, got {value!r}" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("value", ["0.001", "0.5", "2.5", "8", "008", "4294", "4294.0"])
+def test_a_bitrate_the_bridge_reads_as_it_is_written_is_passed_as_written(value):
+    assert ss.parse_args(["--bridge-bitrate-mbps", value]).bridge_bitrate_mbps == value
+    # What the bridge makes of it: bits a second, in 32 bits, as its own expression computes them.
+    assert 1 <= int(float(value) * 1e6) <= 2**32 - 1
+
+
+@pytest.mark.parametrize("value", ["1", "30", "007", "2147483647"])
+def test_a_keyframe_period_the_bridge_reads_as_it_is_written_is_passed_as_written(value):
+    assert ss.parse_args(["--bridge-idr-period", value]).bridge_idr_period == value
+
+
+BRIDGE_SOURCE = ss.REPO_ROOT / "examples" / "camera_livekit_bridge" / "bridge" / "main.cpp"
+
+
+@pytest.mark.skipif(not BRIDGE_SOURCE.is_file(), reason="the bridge's source is not in this tree")
+def test_the_bounds_of_the_bridge_settings_are_the_ones_the_bridges_own_reading_has():
+    # The two expressions the bridge reads the flags with: bits a second, and a whole number, each kept in 32
+    # bits. Should the bridge read them otherwise one day, the bounds here are to be looked at again.
+    source = BRIDGE_SOURCE.read_text()
+    assert "defaults.bitrate_bps = static_cast<uint32_t>(std::atof(next().c_str()) * 1e6);" in source
+    assert "defaults.idr_period = static_cast<uint32_t>(std::atoi(next().c_str()));" in source
+    assert (ss.BRIDGE_BITRATE_MBPS_MIN, ss.BRIDGE_BITRATE_MBPS_MAX) == ("0.001", "4294")
+    assert ss.BRIDGE_IDR_PERIOD_MAX == 2**31 - 1
 
 
 # --- every port a start will bind is checked, on the address it is bound on ------------------------------------
