@@ -4,8 +4,8 @@
 Camera Streaming
 ================
 
-``camera_viz`` is the reference camera-streaming sample built on :doc:`Televiz
-</development/televiz>` (``isaaccapture.viz``). It captures frames from one or more cameras
+``camera_viz`` is the reference camera-streaming sample built on the :doc:`visualization
+module </development/visualization>` (``isaaccapture.viz``). It captures frames from one or more cameras
 and streams them to an XR headset — one plane per camera, aspect-fit — either directly or from a
 robot to a workstation over the network (split mode). It can also stream :ref:`recorded camera
 data <recorded-camera-streaming>` — a video file replayed in place of a live camera — and render
@@ -255,7 +255,7 @@ First run — a recording, no camera required
 -------------------------------------------
 
 The recorded-camera source (``type: video``) replays a video file through exactly the same
-source → layer → Televiz path a live camera uses. It is the supported way to stream recorded
+source → layer → compositor path a live camera uses. It is the supported way to stream recorded
 camera data, it needs no extra setup, and it is the quickest end-to-end check. A test clip ships
 with the repo, and :code-file:`configs/replay.yaml <examples/camera_viz/configs/replay.yaml>`
 already points at it. Fetch the clip with Git LFS if your checkout contains only its pointer:
@@ -470,7 +470,7 @@ In XR the controllers retune the view live, without editing the YAML and restart
 Pico report these bindings identically. The right hand changes how the feed looks; the left,
 what surface it is mapped onto:
 
-.. Use concise titles and Televiz branding; name camera_viz in the prose.
+.. Use concise titles; name camera_viz in the prose.
 
 .. figure:: ../_static/camera-viz-controls.png
    :alt: camera_viz XR controller bindings: left controller adjusts surface and shape;
@@ -564,10 +564,11 @@ beyond it they would have to splay outward. ``B`` sets the gap to zero in mono m
 restores it when switching back to stereo.
 
 The gap has no effect on the equirect sphere at its default infinite radius, so the right
-stick pans that shape instead. Televiz also offers ``stereo_convergence_deg``, a rotation-based
-equivalent for curved layers that works at any radius. Live gap adjustment requires
-``Layer.set_stereo_baseline_mm``; when using an older wheel without that method, the binding
-disables itself with a notice while ``A``, ``B``, ``X``, and ``Y`` remain available.
+stick pans that shape instead. The visualization module also offers
+``stereo_convergence_deg``, a rotation-based equivalent for curved layers that works at any
+radius. Live gap adjustment requires ``Layer.set_stereo_baseline_mm``; when using an older wheel
+without that method, the binding disables itself with a notice while ``A``, ``B``, ``X``, and
+``Y`` remain available.
 
 Display surfaces
 ----------------
@@ -603,9 +604,9 @@ pose shift (no effect on the equirect sphere at its default infinite radius).
 Surfaces are composited by the OpenXR runtime, which keeps them sharp under head motion and lets
 CloudXR stream them efficiently (see
 :ref:`OpenXR composition layers <openxr-composition-layers>`). For flat planes only,
-``compositor: televiz`` opts a camera back into Televiz's built-in compositor. On Jetson Orin
-(CloudXR experimental runtime), set ``compositor: televiz`` so the plane is not left black; see
-Troubleshooting below. On the Televiz 2D API the same switch is
+``compositor: televiz`` opts a camera back into the visualization module's built-in compositor.
+On Jetson Orin (CloudXR experimental runtime), set ``compositor: televiz`` so the plane is not
+left black; see Troubleshooting below. On the module's own API the same switch is
 ``openxr_composition = False`` (see :ref:`Jetson Orin, XR <orin-openxr-composition>`).
 
 Aiming an equirect
@@ -935,7 +936,7 @@ How it works
 ------------
 
 The sample is organized so that capture, transport, and visualization are cleanly separated, with
-Televiz as the compositor at the end of the chain:
+the visualization module as the compositor at the end of the chain:
 
 .. code-block:: text
    :class: code-100col
@@ -945,7 +946,7 @@ Televiz as the compositor at the end of the chain:
    ├── configs/               — one YAML per source kind
    ├── test_data/             — sample replay clip (Git LFS)
    ├── python/isaaccapture_examples/camera_viz/
-   │   ├── camera_viz.py      — receiver / viewer (drives a Televiz VizSession)
+   │   ├── camera_viz.py      — receiver / viewer (drives a VizSession)
    │   ├── camera_streamer.py — robot-side RTP sender (per-camera supervisor)
    │   ├── config.py          — YAML parsing and validation
    │   ├── display.py         — VizSession + one layer per surface
@@ -984,7 +985,7 @@ Televiz as the compositor at the end of the chain:
   an RTP H.264 sender on the robot and a receiver on the workstation, with a native NVENC/NVDEC codec
   module (:code-dir:`codec/ <examples/camera_viz/python/isaaccapture_examples/camera_viz/codec>`) or a GStreamer fallback.
 - **Placement** (:code-dir:`placements/ <examples/camera_viz/python/isaaccapture_examples/camera_viz/placements>`) holds the XR lock-mode
-  strategies. Placement is application policy — Televiz only renders a layer at whatever pose the app
+  strategies. Placement is application policy — the visualization module only renders a layer at whatever pose the app
   sets each frame.
 
 Sharing the XR session with TeleopSession
@@ -998,7 +999,7 @@ extensions and forwards the handles through ``TeleopSessionConfig.oxr_handles``:
 .. code-block:: python
 
    cfg.required_extensions = DeviceIOSession.get_required_extensions(trackers)
-   viz_session = televiz.VizSession.create(cfg)
+   viz_session = viz.VizSession.create(cfg)
 
    config = TeleopSessionConfig(
        app_name="MyApp",
@@ -1006,7 +1007,7 @@ extensions and forwards the handles through ``TeleopSessionConfig.oxr_handles``:
        oxr_handles=OpenXRSessionHandles(*viz_session.get_oxr_handles()),
    )
 
-See the *Sharing the XR session* section of :doc:`/development/televiz` for the full pattern
+See the *Sharing the XR session* section of :doc:`/development/visualization` for the full pattern
 (imports, frame loop, and how the two sessions' lifecycles relate), and
 :doc:`/teleop/teleop_session` for the ``TeleopSession`` side.
 
