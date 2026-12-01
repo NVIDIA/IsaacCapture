@@ -69,6 +69,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 import webbrowser
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -1113,8 +1114,9 @@ class _Passed:
     """One of the launcher's output streams while a run log is open: what is written to it goes to the stream
     it stands for and into the log."""
 
-    def __init__(self, log: "RunLog", stream: TextIO) -> None:
-        """Stand for ``stream``, passing what is written on through ``log``."""
+    def __init__(self, log: "RunLog", stream: TextIO | None) -> None:
+        """Stand for ``stream``, passing what is written on through ``log``. A launcher started with that
+        output closed has no stream there: what it prints is then logged and shown nowhere."""
         self._log = log
         self._stream = stream
 
@@ -1188,13 +1190,12 @@ class RunLog:
         this launcher and never a terminal that went away."""
         return {"stdout": self._helper_end, "stderr": self._helper_end}
 
-    def record(self, text: str, stream: TextIO) -> None:
-        """Write ``text`` into the log and on to ``stream``, which is given up on once it refuses a write."""
+    def record(self, text: str, stream: TextIO | None) -> None:
+        """Write ``text`` into the log and on to ``stream``, which is given up on once it refuses a write.
+        None stands for an output the launcher was started without."""
         with self._guard:
-            if self._file is not None:
-                self._file.write(text)
-                self._file.flush()
-            if id(stream) in self._gone:
+            self._keep(text)
+            if stream is None or id(stream) in self._gone:
                 return
             try:
                 stream.write(text)
@@ -1202,6 +1203,18 @@ class RunLog:
             except (OSError, ValueError):
                 # The reader of a pipe ended, or the stream was closed: the stop this may be part of goes on.
                 self._gone.add(id(stream))
+
+    def _keep(self, text: str) -> None:
+        """Write into the file, while it is open; the caller holds the guard."""
+        if self._file is not None:
+            self._file.write(text)
+            self._file.flush()
+
+    def keep(self, text: str) -> None:
+        """Write ``text`` into the log only: for what reaches the terminal by another way, such as the
+        traceback the interpreter prints for an error that ends the program, after this log is closed."""
+        with self._guard:
+            self._keep(text)
 
     def _relay(self, read_end: int) -> None:
         """Pass on what helpers write until every writer has closed the pipe; the reader thread's work."""
@@ -1538,6 +1551,9 @@ def leave(status: int) -> NoReturn:
     # Everything is stopped by now: a Ctrl-C has nothing left to do but spoil the exit.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     for stream in (sys.stdout, sys.stderr):
+        # Started with that output closed: there is no stream to flush.
+        if stream is None:
+            continue
         try:
             stream.flush()
         except (OSError, ValueError):
@@ -2164,6 +2180,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (StartupError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
         print(f"error: {error}", file=sys.stderr)
         status = 1
+    except Exception:
+        # An error nobody expected ends the launcher with its traceback, which the interpreter prints once
+        # this function has let it go and the log is closed. It is written there now, beside the run it ended.
+        log.keep(traceback.format_exc())
+        raise
     finally:
         # First of all: from here the stop's own handlers answer a signal, and none asks for the stop again.
         stop_request.begun()

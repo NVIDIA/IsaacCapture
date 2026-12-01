@@ -275,3 +275,25 @@ def test_two_stop_requests_at_one_instant_are_one_request(launched):
     launched.process.send_signal(signal.SIGINT)
     assert launched.process.wait(timeout=60) == 0, launched.said()
     assert launched.left_alive() == []
+
+
+def test_started_with_its_output_closed_the_launcher_runs_and_stops_as_with_a_terminal(launched):
+    launched.start(closed_output=True)
+    launched.wait_until_up()
+    launched.process.send_signal(signal.SIGINT)
+    assert launched.process.wait(timeout=60) == 0, launched.said()
+    assert launched.left_alive() == []
+    # With nowhere to print, its own log still holds the run from its first line to its last.
+    said = launched.said()
+    assert said.startswith("launcher log: ") and "every program this run started has stopped" in said
+
+
+def test_an_unexpected_error_is_in_the_launchers_log_with_its_traceback_and_everything_is_stopped(launched):
+    launched.start(RAISE_AT="receiver")
+    assert launched.process.wait(timeout=90) == 1, launched.said()
+    assert launched.left_alive() == []
+    said = launched.said()
+    assert "Traceback (most recent call last)" in said
+    assert "RuntimeError: injected failure where receiver would start" in said
+    # Shown once on the terminal too, as any error that ends a program is.
+    assert (launched.work / "output.txt").read_text().count("RuntimeError: injected failure") == 1
