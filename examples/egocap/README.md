@@ -363,7 +363,9 @@ uv run python tools/start_system.py --orin user@orin --deploy-script PATH --live
 ```
 
 It prints the page URL and the recording control token, and writes what it and its helpers print to
-`launcher.log` in its run directory, which its first line names. CaptureServer runs real acquisition, which needs a built
+`launcher.log` in its run directory, which its first line names; its output need not be piped into `tee` or a
+file to be kept, and where it is piped all the same, the stop still runs to its end when the program at the other
+end of the pipe ends first. CaptureServer runs real acquisition, which needs a built
 IsaacCapture checkout (`ISAAC_ROOT`) and tracking hardware, and it opens only the cameras it is given with
 `--capture-camera NAME=DEVICE_ID`. The default station file (`--station-config`) is the shipped example, which
 requests three cameras, so the launcher refuses to start unless each one is given; use a station file whose
@@ -479,7 +481,10 @@ recording admission, recovery and shutdown); until then it is the supported way 
 
 CaptureServer's real mode needs its own Python bindings built in an
 [IsaacCapture](https://github.com/NVIDIA/IsaacCapture) checkout (`ISAAC_ROOT`, the checkout root)
-for tracking, and the `oak` extra plus a camera's device ID for OAK-D cameras. See
+for tracking, and the `oak` extra plus a camera's device ID for OAK-D cameras. The bindings have to be built for
+this example's Python, 3.12: configure the checkout with `-DISAAC_TELEOP_PYTHON_VERSION=3.12`, since its default
+is 3.11 and bindings built for another Python are not found when this example imports them. A build directory
+that was already configured for another Python cannot be switched; remove it and configure again. See
 [`capture_server/README.md`](capture_server/README.md) for exact setup and validated hardware.
 The backend and frontends are unchanged between mock and real mode — CaptureServer is the only
 process that differs.
