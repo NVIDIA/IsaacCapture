@@ -11,7 +11,7 @@
 - A stream that started over, as a looping recording does, is tracked by a
   new tracker from that frame on: the map begins there again.
 
-cuVSLAM is the release that ``fetch_cuvslam`` installs (README, "cuVSLAM").
+cuVSLAM is the release that ``fetch_cuvslam`` installs (the guide, "cuVSLAM").
 """
 
 from __future__ import annotations

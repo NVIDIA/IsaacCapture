@@ -184,6 +184,8 @@ provides them. With the matching NVIDIA repositories configured:
 Use the CUDA toolkit matching your JetPack. ``--jetson`` configures library discovery. A separate ``nvcc`` compiler is needed for CUDA source builds, such as the native
 RTP codec, rather than ordinary CuPy kernel execution.
 
+.. _camera-streaming-oakd-usb:
+
 OAK-D USB permissions
 ^^^^^^^^^^^^^^^^^^^^^
 

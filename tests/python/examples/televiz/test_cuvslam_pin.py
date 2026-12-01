@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""The cuVSLAM release is named in the fetch script and the README, and
-the tracker is built with that release's Python API."""
+"""The cuVSLAM release is named in the fetch script, the guide and the
+README, and the tracker is built with that release's Python API."""
 
 from __future__ import annotations
 
@@ -10,16 +10,19 @@ import sys
 import types
 
 import pytest
-from _app import EXAMPLE_DIR
+from _app import EXAMPLE_DIR, GUIDE
 
 from isaaccapture_examples.televiz import fetch_cuvslam
 from isaaccapture_examples.televiz.pipeline.messages import CameraModel, StereoFrame
 from isaaccapture_examples.televiz.stages import pose_cuvslam
 
 
-def test_the_readme_names_the_release_the_script_fetches():
-    readme = (EXAMPLE_DIR / "README.md").read_text()
-    assert set(re.findall(r"cuVSLAM/\w+/(?:tag/)?v([\d.]+)", readme)) == {
+@pytest.mark.parametrize(
+    "page", [GUIDE, EXAMPLE_DIR / "README.md"], ids=lambda p: p.name
+)
+def test_the_docs_name_the_release_the_script_fetches(page):
+    text = page.read_text(encoding="utf-8")
+    assert set(re.findall(r"cuVSLAM/\w+/(?:tag/)?v([\d.]+)", text)) == {
         fetch_cuvslam.CUVSLAM_VERSION
     }
 

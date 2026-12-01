@@ -83,7 +83,7 @@ def _camera_viz():
     except ImportError as exc:
         raise ConfigError(
             "the camera is opened by the camera_viz example, which is not in "
-            f"this environment: run `{_INSTALL}` (README, 'Setup'): {exc}"
+            f"this environment: run `{_INSTALL}` (the guide's 'Setup'): {exc}"
         ) from exc
     return sources
 

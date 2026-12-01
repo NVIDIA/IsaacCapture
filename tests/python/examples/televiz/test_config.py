@@ -9,7 +9,8 @@ import dataclasses
 import re
 
 import pytest
-from _app import ZED_SOURCE
+import yaml
+from _app import GUIDE, ZED_SOURCE
 
 from isaaccapture_examples.televiz import app as televiz
 from isaaccapture_examples.televiz.pipeline import config as config_module
@@ -167,3 +168,14 @@ def test_a_quoted_flag_is_refused_and_not_read_as_true(tmp_path):
         ConfigError, match=r"render\.stereo takes true or false, got 'false'"
     ):
         AppConfig.load(_write(tmp_path, config))
+
+
+def test_the_guide_lists_every_key_with_its_default():
+    text = GUIDE.read_text(encoding="utf-8")
+    block = text[text.index("   display:\n") : text.index("A camera that is shown as")]
+    listed = yaml.safe_load(block.replace("{...}", "null"))
+    defaults = {
+        section.name: dataclasses.asdict(getattr(AppConfig(), section.name))
+        for section in dataclasses.fields(AppConfig)
+    }
+    assert listed == defaults
