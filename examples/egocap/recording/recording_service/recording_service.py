@@ -241,7 +241,8 @@ def _digest(config: ServiceConfig) -> str:
         "video": [asdict(s) for s in config.video_sources],
         "qc": qc,
         "latency": config.latency,
-        "calibration": [a.name for a in config.calibration_assets],
+        # An asset that only describes a session is left out by its own word, so that naming it strands no take.
+        "calibration": [a.name for a in config.calibration_assets if a.in_configuration],
     }
     return hashlib.sha256(json.dumps(canonical, sort_keys=True).encode()).hexdigest()
 

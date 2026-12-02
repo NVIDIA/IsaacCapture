@@ -311,7 +311,10 @@ ServiceConfig(
   outright (`StateError: ... recorded with a different configuration`); there is no override, only `discard_pending`.
   Resolve every pending take under the prior deployment before rolling out a calibration_assets change -- this is
   explicit deployment sequencing the operator performs; the service leaves existing manifests exactly as written
-  rather than rewriting them to paper over a configuration change.
+  rather than rewriting them to paper over a configuration change. One kind of asset is not covered: an asset
+  declared with `in_configuration=False`, which only describes a session and changes nothing about how its data is
+  laid out or read. Its name is left out of both digests, so adding it strands no pending take; a session written
+  before it existed is reopened as it is and nothing is written into it.
 - `config.yaml` (station identity only -- `{"meta": {"egocap_station_name": ...}}`, NOT a full source
   description) and the session's preserved calibration-asset files are copied into each routed group's root the
   first time that group exists (from the session's own preserved copies, never re-read from live settings); see

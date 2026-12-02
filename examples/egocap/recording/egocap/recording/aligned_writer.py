@@ -44,6 +44,7 @@ from egocap.calibration.camera_lag import CAMERA_LAG_KEY, TRACKING_LATENCY_KEY, 
 from egocap.calibration.files import (
     HEAD_EXTRINSICS,
     ROLE_LENS_INTRINSICS,
+    SESSION_CAMERA_ROLES,
     CalibrationFileError,
     absent,
     pose_source_problem,
@@ -76,7 +77,8 @@ logger = logging.getLogger("isaaccapture.egocap.aligned_writer")
 
 #: Session-level files carried into the aligned session when the raw session has them. A session whose video
 #: was corrected while it was recorded holds, per corrected camera, the lens file its correction was built
-#: from beside the file describing the recorded picture; a reader needs both, so both are carried.
+#: from beside the file describing the recorded picture; a reader needs both, so both are carried. The
+#: session's record of which camera filled each role says whose the role-named files are, and goes with them.
 ALIGNED_SESSION_SIDECARS = (
     "config.yaml",
     "data_check_config.yaml",
@@ -87,6 +89,7 @@ ALIGNED_SESSION_SIDECARS = (
     "right_wrist_camera_intrinsics.json",
     "rectification.json",
     *ROLE_LENS_INTRINSICS.values(),
+    SESSION_CAMERA_ROLES,
 )
 #: The take attribute the recorder writes: per source, the seconds it took off that source's times.
 LATENCY_ATTR = "latency"

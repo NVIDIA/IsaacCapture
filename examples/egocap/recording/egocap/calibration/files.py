@@ -54,6 +54,10 @@ ROLE_LENS_INTRINSICS = {
     "wrist_right": RIGHT_WRIST_LENS_INTRINSICS,
 }
 
+#: The record a session carries of which camera filled each camera role when it was opened. It is no
+#: calibration: it says whose the role-named files beside it are, which they cannot all say themselves.
+SESSION_CAMERA_ROLES = "camera_roles.json"
+
 #: Which tracking the poses behind a head-camera position came from, as that file states it. This project's
 #: head poses are the OpenXR ones. A file made from another source's poses carries the same keys and holds a
 #: transform for other poses.
@@ -154,6 +158,13 @@ def read_json_object(path: Path) -> dict[str, Any]:
     return _json_object(_file_bytes(path), path.name)
 
 
+def read_json_object_with_sha256(path: Path) -> tuple[dict[str, Any], str]:
+    """The JSON object in a calibration file and the SHA-256 of the bytes that hold it, from one read: read
+    twice, a file replaced in between would be described by the hash of other content."""
+    data = _file_bytes(path)
+    return _json_object(data, path.name), hashlib.sha256(data).hexdigest()
+
+
 def _matrix(record: dict[str, Any], key: str, shape: tuple[int, int], name: str) -> np.ndarray:
     """A finite matrix of the given shape from a file's record."""
     try:
@@ -236,6 +247,12 @@ def _showable(value: Any) -> bool:
     except UnicodeEncodeError:
         return False
     return True
+
+
+def camera_stamp(camera: str) -> dict[str, str]:
+    """What a calibration record states to name the camera it was made for: the stamp
+    ``other_camera_problem`` holds a file against."""
+    return {"camera": camera}
 
 
 def other_camera_problem(record: Mapping[str, Any], camera: str | None, name: str) -> str | None:

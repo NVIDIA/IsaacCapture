@@ -26,6 +26,8 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
+from egocap.recording.episode_layout import fsync_dir
+
 from . import provenance
 from .files import (
     HEAD_EXTRINSICS,
@@ -296,13 +298,50 @@ def _keep_replaced(directory: Path, name: str, destination: Path) -> None:
         # Nothing installed yet, or nothing readable to keep.
         return
     if current != _newest_archived(directory, name):
-        # Once the live file is renamed away nothing else holds this content, so it is synced like every
-        # other write here; the archived copy written next syncs the directory entry. Created, never
-        # overwritten: an existing copy is somebody's only one too.
-        with open(destination, "xb") as handle:
-            handle.write(current)
-            handle.flush()
-            os.fsync(handle.fileno())
+        # The archived copy written next syncs the directory entry.
+        _write_kept(destination, current)
+
+
+def _write_kept(destination: Path, content: bytes) -> None:
+    """Write a kept copy's bytes, synced like every other write here: once the live file is gone nothing else
+    holds this content. Created, never overwritten: an existing copy is somebody's only one too."""
+    with open(destination, "xb") as handle:
+        handle.write(content)
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
+@contextmanager
+def holding(directory: Path) -> Iterator[None]:
+    """Hold a station's calibration directory against every install while something other than an install
+    moves, removes or rewrites its files: an install in between would archive or replace half of that."""
+    with _exclusive(Path(directory)):
+        yield
+
+
+def keep_copy(directory: Path, name: str, now: datetime | None = None) -> Path | None:
+    """Keep the installed ``name`` in the history, as an install keeps the file it replaces, before something
+    other than an install removes or rewrites it. Answers with the copy written; None when the history
+    already holds exactly this content as its newest copy.
+
+    Unlike an install, which replaces a file it cannot read all the same, this raises ``OSError`` for a file
+    that cannot be read or kept: its caller is about to remove it. The caller holds the directory (``holding``).
+    """
+    # Only the station's own file names are ever joined to the directory.
+    if name not in CALIBRATION_FILES:
+        raise StationStoreError("that is not a calibration file a station keeps")
+    directory = Path(directory)
+    current = (directory / name).read_bytes()
+    if current == _newest_archived(directory, name):
+        return None
+    moment = now or datetime.now().astimezone()
+    day = directory / HISTORY_DIR / moment.strftime("%Y-%m-%d")
+    day.mkdir(parents=True, exist_ok=True)
+    destination = day / f"{_free_prefix(day, moment.strftime('%H%M%S'), name)}_replaced_{name}"
+    _write_kept(destination, current)
+    # Nothing is written after it here, so the copy's own directory entry is synced now.
+    fsync_dir(day)
+    return destination
 
 
 def _made_at(content: bytes) -> str | None:

@@ -188,6 +188,12 @@ class StreamsState:
     #: Whether the run was started with rectification switched off, which is not the plan asking for none:
     #: started the same way again, such a run applies no saved choice either.
     no_rectify: bool = False
+    #: The sender's capture backend the devices are numbered by (``argus`` or ``sipl``); None when the
+    #: launcher stated none.
+    capture_backend: str | None = None
+    #: Each camera as the sender's profile names it (``cameras[0].device``), as text, by camera name. A camera
+    #: the launcher stated no device for is absent, as every camera of a stand-in sender is.
+    devices: Mapping[str, str] = field(default_factory=dict)
 
     def camera(self, name: str | None) -> CameraStream | None:
         """The stream of the camera ``name``, or None when the launcher reported none for it."""
@@ -315,11 +321,19 @@ def _stream_entry(stream: CameraStream) -> dict[str, Any]:
     }
 
 
-def write_streams_state(path: Path, cameras: Iterable[CameraStream], *, no_rectify: bool) -> None:
+def write_streams_state(
+    path: Path,
+    cameras: Iterable[CameraStream],
+    *,
+    no_rectify: bool,
+    capture_backend: str | None = None,
+    devices: Mapping[str, str] | None = None,
+) -> None:
     """Write what a run publishes each bridged camera as, keyed by the camera's name, atomically.
 
     ``no_rectify`` says the run was started with rectification switched off, which ``StreamsState`` keeps
-    apart from a plan that asked for none.
+    apart from a plan that asked for none. ``devices`` names each camera as the sender's profile does, by
+    camera name, and ``capture_backend`` the sender backend those devices are numbered by.
     """
     record = {
         "version": STREAMS_STATE_VERSION,
@@ -328,6 +342,10 @@ def write_streams_state(path: Path, cameras: Iterable[CameraStream], *, no_recti
         "no_rectify": bool(no_rectify),
         "cameras": {stream.camera: _stream_entry(stream) for stream in cameras},
     }
+    if capture_backend is not None or devices:
+        # Beside the cameras, not among a camera's facts, and only when stated: what a camera is published
+        # as, and the file of a run that states no sender, stay as they were.
+        record["sender"] = {"capture_backend": capture_backend, "devices": dict(devices or {})}
     write_json(Path(path), record)
 
 
@@ -351,11 +369,23 @@ def read_streams_state(path: Path) -> StreamsState:
         applied = entry.get("rectification") if isinstance(entry, dict) else None
         if not isinstance(entry, dict) or not (applied is None or isinstance(applied, dict)):
             raise CalibrationFileError(f"{path.name} does not describe the stream of camera {camera!r}")
+    sender = record.get("sender")
+    backend, devices = (
+        (sender.get("capture_backend"), sender.get("devices")) if isinstance(sender, dict) else (None, {})
+    )
     return StreamsState(
         cameras={camera: _camera_stream(camera, entry) for camera, entry in cameras.items()},
         path=path,
         # Only a real true: a run is not taken for one with rectification switched off on a word that is not one.
         no_rectify=record.get("no_rectify") is True,
+        # Only a name: the page says the device in words made from it.
+        capture_backend=backend if isinstance(backend, str) and backend else None,
+        # Only text stated for a camera of this file is a device.
+        devices={
+            camera: device
+            for camera, device in (devices.items() if isinstance(devices, dict) else ())
+            if camera in cameras and isinstance(device, str) and device
+        },
     )
 
 
