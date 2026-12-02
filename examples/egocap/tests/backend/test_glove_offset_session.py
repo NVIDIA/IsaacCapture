@@ -2073,6 +2073,46 @@ def test_offsets_made_with_another_tracking_source_are_not_started_from_and_the_
     assert (again["start"], again["warnings"]) == ("installed", [])
 
 
+def test_installed_offsets_made_with_another_correction_are_not_started_from_and_the_session_says_so(
+    recorded, station, monkeypatch
+):
+    monkeypatch.setattr(glove_offset_session, "optimize", FakeFits())
+    other = {**offsets_record(near_truth(), n_samples=12), "corr_left_deg": [0.0, 0.0, 0.0]}
+    (station / WRIST_OFFSETS).write_text(json.dumps(other))
+    session = _build(recorded, station)
+    summary = session.summary()
+    # A sound file this software would read as other wrists: nothing of it is taken, and the operator is told
+    # so, and what an install will do to it, before any click.
+    assert summary["start"] == "nominal" and summary["offsets"] == NOMINAL_SHOWN
+    assert summary["warnings"] == [
+        "wrist_calibration_offsets.json was made with another correction between the controller and the wrist "
+        "than this software uses, so the fit starts from the nominal mounting and not from that file. Installing "
+        "replaces it, and the file it replaces is kept in the archive."
+    ]
+    assert summary["install"] == {"allowed": False, "reason": "Fit both hands first"}
+    session.fit([*some_clicks("left", PINNING), *some_clicks("right", PINNING)])
+    assert session.install("alex", station)["installed"] is True
+    # As said: the station's file is this session's, and the one it replaced is in the archive beside it.
+    archived = [json.loads(path.read_text()) for path in (station / HISTORY_DIR).glob(f"*/*_{WRIST_OFFSETS}")]
+    assert len(archived) == 2 and sum(record["corr_left_deg"] == [0.0, 0.0, 0.0] for record in archived) == 1
+    assert json.loads((station / WRIST_OFFSETS).read_text())["corr_left_deg"] == [0.0, -90.0, 0.0]
+
+
+@pytest.mark.parametrize("stated", [[0.0, -89.99999, 0.0], [180.0, -90.0, 180.0]])
+def test_installed_offsets_whose_correction_differs_by_rounding_alone_are_started_from(recorded, station, stated):
+    rounded = {**offsets_record(near_truth(), n_samples=12), "corr_left_deg": stated, "corr_right_deg": stated}
+    (station / WRIST_OFFSETS).write_text(json.dumps(rounded))
+    summary = _build(recorded, station).summary()
+    assert (summary["start"], summary["warnings"]) == ("installed", [])
+
+
+def test_a_damaged_offsets_file_is_no_start_and_is_not_said_to_be_another_tools(recorded, station):
+    damaged = {**offsets_record(near_truth(), n_samples=12), "corr_left_deg": "quarter turn"}
+    (station / WRIST_OFFSETS).write_text(json.dumps(damaged))
+    summary = _build(recorded, station).summary()
+    assert (summary["start"], summary["warnings"]) == ("nominal", [])
+
+
 def test_installed_offsets_of_a_newer_layout_are_not_started_from_and_the_session_says_so_before_any_click(
     recorded, station, monkeypatch
 ):

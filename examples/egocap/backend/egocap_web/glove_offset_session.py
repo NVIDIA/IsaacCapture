@@ -61,6 +61,7 @@ from egocap.calibration.wrist_offset import (
     ClickKey,
     FitResult,
     HandSample,
+    OtherCorrection,
     WristOffset,
     nominal_start,
     offsets_from_record,
@@ -157,6 +158,13 @@ _JPEG_QUALITY = 90
 _NO_OPERATOR = "Enter an operator name before installing"
 #: Said in the session's warnings of installed offsets the fit does not begin from; ``problem`` is why.
 _UNTRUSTED_OFFSETS = "{problem}. The fit does not start from that file, and installing replaces it."
+#: Said of installed offsets that state another correction between controller and wrist than this software's:
+#: a sound file this software would read as other wrists, so nothing of it is taken.
+_OTHER_CORRECTION = (
+    f"{WRIST_OFFSETS} was made with another correction between the controller and the wrist than this software "
+    "uses, so the fit starts from the nominal mounting and not from that file. Installing replaces it, and the "
+    "file it replaces is kept in the archive."
+)
 _UNKEPT_OPERATOR = (
     f"The operator name is longer than {station_store.MAX_OPERATOR_LENGTH} characters or holds a character the "
     "calibration log cannot keep. Enter the name again."
@@ -850,6 +858,10 @@ def _starting_offsets(directory: Path) -> tuple[str, dict[str, WristOffset], str
             logger.info("The wrist-offset fit starts from the nominal mounting: %s", newer)
             return START_NOMINAL, nominal, _UNTRUSTED_OFFSETS.format(problem=newer)
         offsets = offsets_from_record(record)
+    except OtherCorrection as exc:
+        # A calibration the station has and an install here will replace: said before any click.
+        logger.info("The wrist-offset fit starts from the nominal mounting: %s", exc)
+        return START_NOMINAL, nominal, _OTHER_CORRECTION
     except CalibrationFileError as exc:
         # A station that was never fitted has no file, and a damaged file is no better a start than none.
         logger.info("The wrist-offset fit starts from the nominal mounting: %s", exc)

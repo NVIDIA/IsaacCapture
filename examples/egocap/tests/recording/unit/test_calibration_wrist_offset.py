@@ -56,6 +56,7 @@ from egocap.calibration.wrist_offset import (
     TRANSLATION_BOUND_M,
     FitResult,
     HandSample,
+    OtherCorrection,
     WristOffset,
     export_offset,
     fingers_run_outward,
@@ -865,6 +866,30 @@ def test_a_record_that_states_another_correction_than_this_softwares_is_refused(
     with pytest.raises(CalibrationFileError) as refused:
         offsets_from_record(record)
     assert str(refused.value).startswith(f"{WRIST_OFFSETS}: {key} ") and reason in str(refused.value)
+    # Another correction is said as such, apart from a correction that cannot be read at all.
+    assert isinstance(refused.value, OtherCorrection) is (isinstance(stated, list) and len(stated) == 3)
+
+
+@pytest.mark.parametrize("key", ["corr_left_deg", "corr_right_deg"])
+@pytest.mark.parametrize(
+    "stated", [[0.0, -89.99999, 0.0], [1e-5, -90.00001, -1e-5], [180.0, -90.0, 180.0], [0.004, -90.0, 0.0]]
+)
+def test_a_stated_correction_that_differs_by_what_a_written_file_rounds_away_is_this_softwares(key, stated):
+    offsets = {"left": OFFSETS[1], "right": OFFSETS[2]}
+    record = offsets_record(offsets, n_samples=12)
+    record[key] = stated
+    # Read as offsets made with this software's correction, which is what the stated one is.
+    read = offsets_from_record(record)
+    for side in SIDES:
+        assert rotation_apart_deg(read[side], offsets[side]) < 1e-4
+
+
+@pytest.mark.parametrize("stated", [[0.0, -89.9, 0.0], [0.05, -90.0, 0.0], [0.0, -90.0, 1.0]])
+def test_a_stated_correction_a_fit_could_tell_from_this_softwares_is_another_one(stated):
+    record = offsets_record({"left": OFFSETS[1], "right": OFFSETS[2]}, n_samples=12)
+    record["corr_left_deg"] = stated
+    with pytest.raises(OtherCorrection):
+        offsets_from_record(record)
 
 
 def _record_with(side, key, value):

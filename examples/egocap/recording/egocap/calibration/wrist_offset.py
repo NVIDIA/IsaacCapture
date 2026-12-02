@@ -601,6 +601,19 @@ def _numbers(entry: Mapping[str, Any], key: str, shape: tuple[int, ...], name: s
     return values
 
 
+#: How far, in degrees, a file's stated correction may lie from ``CORR_DEG`` and be the same one: more than
+#: rounding in a written file leaves, and far less than a fit could tell.
+_SAME_CORRECTION_DEG = 0.01
+
+
+class OtherCorrection(CalibrationFileError):
+    """A wrist-offset file that states another correction between controller and wrist than ``CORR_DEG``.
+
+    A sound file of another tool or version, unlike a damaged one: its offsets mean another wrist than this
+    module would rebuild from them, so they are not read, and a caller can say that of the file.
+    """
+
+
 def _refuse_other_correction(record: Mapping[str, Any], key: str, name: str) -> None:
     """Refuse a saved file whose correction under ``key`` is stated and is not ``CORR_DEG``."""
     # A file from before the correction was written down, or from a tool that never wrote it, has the one
@@ -609,8 +622,8 @@ def _refuse_other_correction(record: Mapping[str, Any], key: str, name: str) -> 
         return
     stated = _numbers(record, key, (3,), name)
     # Compared as rotations: angles that differ can still be the same turn.
-    if not np.allclose(euler_pose(*stated)[:3, :3], _CORR[:3, :3], atol=1e-9):
-        raise CalibrationFileError(
+    if _rotation_apart_deg(euler_pose(*stated), _CORR) > _SAME_CORRECTION_DEG:
+        raise OtherCorrection(
             f"{name}: {key} is {stated.tolist()}, and this software reads offsets made with {list(CORR_DEG)}"
         )
 

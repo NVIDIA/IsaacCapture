@@ -1876,13 +1876,16 @@ takes").
      with another tracking source or another tool: calibrate again. The fit does not start from that file, and
      installing replaces it.* So does one whose installed offsets are written in a newer layout, with that
      file's refusal in the same band, before any click: the install would replace a file a newer version of the
-     software wrote. Installed offsets that cannot be read are not started from either: *The offsets installed
-     on this station could not be started from, so each hand is first drawn as a controller is usually worn on
-     a glove. The fit does not depend on that.* Among them is a file that states another correction
-     (`corr_left_deg`, `corr_right_deg`) than this software's `[0, -90, 0]`: its rotation and translation are
-     only half of the wrist, and finished with this software's correction they would be another wrist than the
-     file's own readers rebuild. Otherwise *The fit starts from the offsets installed on this
-     station.*
+     software wrote. So does one whose file states another correction (`corr_left_deg`, `corr_right_deg`) than
+     this software's `[0, -90, 0]`: its rotation and translation are only half of the wrist, and finished with
+     this software's correction they would be another wrist than the file's own readers rebuild. The band says
+     so before any click: *wrist_calibration_offsets.json was made with another correction between the
+     controller and the wrist than this software uses, so the fit starts from the nominal mounting and not from
+     that file. Installing replaces it, and the file it replaces is kept in the archive.* A stated correction
+     within a hundredth of a degree of this software's is this software's: a written file rounds. Installed
+     offsets that cannot be read at all are not started from either: *The offsets installed on this station
+     could not be started from, so each hand is first drawn as a controller is usually worn on a glove. The fit
+     does not depend on that.* Otherwise *The fit starts from the offsets installed on this station.*
    - The nominal mounting is one fixed orientation, the same for both hands and for every take
      (`wrist_offset.NOMINAL_START_ROT_DEG`, `[0, 180, 0]`), with the wrist origin at the controller's. It is the
      untouched controller frame turned half a turn about the back-of-hand normal: the controller points back
