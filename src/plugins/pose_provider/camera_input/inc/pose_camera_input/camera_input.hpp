@@ -31,6 +31,7 @@ enum class TimedEvent
     Unknown,
     ExposureStart,
     ExposureMidpoint,
+    ExposureEnd,
     FrameEnd,
 };
 
