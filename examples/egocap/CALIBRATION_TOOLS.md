@@ -1006,6 +1006,34 @@ fingers that are wrong in a way no later step corrects. So at a station with glo
 with the glove plugin, `EGOCAP_CAPTURE_PLUGINS=manus`) the backend keeps capture running with the files of the
 operator in use, and the page can make those files.
 
+### New operator
+
+A new operator does three things, in this order:
+
+1. **Enter your own operator name in the recording panel** (*Operator*, then *Set operator*; *New operator*
+   clears a name that is there). There is no separate calibration name: the glove calibration is saved under the operator
+   name the page has when the calibration starts, and your takes carry the same name, so your data is tied to
+   your own calibration. The tool does not start without a name, and with someone else's name still set it would
+   replace that operator's calibration.
+2. **Complete the glove calibration.** Open Settings, Devices, "Calibration tools", Glove calibration, check that
+   the card is headed with your name, press **Start calibration** and follow each step (see "Making the files: the
+   guided calibration").
+3. **Record your first take.** Pressing Record under your name is what loads your calibration into capture, so
+   have the gloves on and tracking before you press it. The cameras and tracking restart to load it, and Record is
+   refused meanwhile (*capture is restarting to load the operator's glove calibration*): press Record again when
+   they are back. From then on capture runs with your calibration until another operator records.
+
+If capture already ran for you when you calibrated (your name was the one a take was last asked for), there is no
+restart at step 3: capture comes back from the calibration with your new files. The tool says which of the two
+applies on its last screen.
+
+The tool says the same in short: one line over **Start calibration** (*New operator: the calibration is saved
+under the operator name in the recording panel, now Alex. Set your own name there before you calibrate. After the
+calibration, record your first take to apply it.*), the three steps under "Before you start", and on the screen
+that says a calibration was saved, what to do next (*Next: record your first take as Alex to apply it. The first
+press of Record restarts the cameras and tracking to load your calibration; press Record again when they are
+back.*).
+
 ### Whose files, and where they are kept
 
 CaptureServer keeps the files in one folder (`--manus-calibration-dir`), lists the ones it will load, and gives the

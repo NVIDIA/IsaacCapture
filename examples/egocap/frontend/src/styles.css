@@ -4571,6 +4571,19 @@ view count as in view and are fetched. */
   font-size: 15px;
 }
 
+/* What to do next once a calibration is saved: as plain as the line above it, in the text's own colour. */
+.glovecal-next {
+  margin: 0;
+  font-size: 15px;
+}
+
+/* A new operator's steps, numbered, over the notes. */
+.glovecal-new-steps {
+  margin: 0 0 var(--space-3);
+  padding-left: var(--space-5);
+  font-size: 13px;
+}
+
 /* The glove software's instruction under a step the station names itself: smaller than the name, still read from
    where the operator stands. */
 .glovecal-software {

@@ -90,6 +90,29 @@ export const GLOVE_CALIBRATION_NOTES: ReadonlyArray<[string, string]> = [
   ],
 ];
 
+/** What a new operator does, in order, listed before a calibration is started. The name comes first: a calibration
+ * is saved under the operator name the page has when it starts, and the tool starts none without a name. */
+export const NEW_OPERATOR_STEPS_TITLE = "Setting up glove calibration (new operators)";
+export const NEW_OPERATOR_STEPS: readonly string[] = [
+  "Set your own operator name in the recording panel. The calibration is saved under that name.",
+  "Do the glove calibration here: press Start calibration and follow each step.",
+  "Record your first take. This applies the calibration to your gloves: the cameras and tracking restart to load it, then press Record again.",
+];
+
+/** The same in one line, shown over Start with the name a calibration would be saved under now. Only a station
+ * whose capture loads glove calibration files has a take apply one. */
+export function newOperatorHint(operator: string, usesGloves: boolean): string {
+  const first = `New operator: the calibration is saved under the operator name in the recording panel, now ${operator}. Set your own name there before you calibrate.`;
+  return usesGloves ? `${first} After the calibration, record your first take to apply it.` : first;
+}
+
+/** What to do next once a calibration is saved. Capture loads an operator's files when that operator's take is
+ * asked for; for the operator it already runs for, it comes back with the new files by itself. */
+export function savedHint(operator: string, current: boolean): string {
+  if (current) return `Capture runs for ${operator} already, so it comes back with this calibration and your next take is recorded with it.`;
+  return `Next: record your first take as ${operator} to apply it. The first press of Record restarts the cameras and tracking to load your calibration; press Record again when they are back.`;
+}
+
 /** What marks the glove software's instruction where the station's own name leads the step. */
 export const SOFTWARE_SAYS = "The glove software says:";
 
@@ -538,10 +561,13 @@ export function GloveCalibrationDialog({ onClose, controlToken, operatorName, ba
                 {meaning !== null ? `${meaning} ` : ""}
                 {captureAfter(gloves)}
               </p>
+              {/* Said only of a calibration that was saved, at a station whose capture loads such files. */}
+              {last.phase === "saved" && gloves.uses_gloves && <p className="glovecal-next">{savedHint(forOperator, gloves.current)}</p>}
             </div>
           </section>
         )}
         <Card title={`Glove calibration for ${forOperator}`} lead="One pair of calibration files for each operator, chosen by the operator's name. The glove maker's own steps make it, each started only when you press Ready.">
+          <p className="settings-note settings-note--hint glovecal-new-operator">{newOperatorHint(forOperator, gloves.uses_gloves)}</p>
           <dl className="kv-list glovecal-files">
             <div>
               <dt>Files for this operator</dt>
@@ -590,6 +616,12 @@ export function GloveCalibrationDialog({ onClose, controlToken, operatorName, ba
           </div>
         </Card>
         <Card title="Before you start">
+          <h4 className="check-group">{NEW_OPERATOR_STEPS_TITLE}</h4>
+          <ol className="glovecal-new-steps" aria-label={NEW_OPERATOR_STEPS_TITLE}>
+            {NEW_OPERATOR_STEPS.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ol>
           <Notes />
         </Card>
       </>

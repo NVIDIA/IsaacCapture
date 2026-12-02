@@ -5,7 +5,7 @@
 /** The guided glove calibration dialog: the operator's files and whose files are in use, each step as the glove software words it and started on the operator's word, a timed step's progress, cancelling, how a calibration ended and whether capture is back, and never leaving one running behind a closed dialog. */
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { GLOVE_CALIBRATION_NOTES, GLOVE_KEYS_NOTE, GLOVE_REFRESH_MS, GloveCalibrationDialog, REAL_GLOVE_CALIBRATION_BACKEND, SOFTWARE_SAYS, outcomeLines, type GloveCalibrationDialogProps } from "./GloveCalibrationDialog";
+import { GLOVE_CALIBRATION_NOTES, GLOVE_KEYS_NOTE, GLOVE_REFRESH_MS, GloveCalibrationDialog, NEW_OPERATOR_STEPS_TITLE, REAL_GLOVE_CALIBRATION_BACKEND, SOFTWARE_SAYS, newOperatorHint, outcomeLines, savedHint, type GloveCalibrationDialogProps } from "./GloveCalibrationDialog";
 import { cancelGloveCalibration, confirmGloveStep, fetchGloves, lookUpGloveFiles, startGloveCalibration, type GloveState } from "./glovesApi";
 import { CANCELLED, COMING_BACK, GLOVES_ELSEWHERE, GLOVES_LOADED, GLOVES_MISSING, KEPT, NO_PAIR, RESTARTING, RIGHT_REFUSED, SAVED, STALE_STEP, TAKE_FIRST, fakeGloves, refusal, step, withRun, type FakeGloves } from "./glovesTestDoubles";
 import { SettingsHttpError } from "./settingsApi";
@@ -161,6 +161,37 @@ describe("before a calibration", () => {
     expect(GLOVE_CALIBRATION_NOTES[2][1]).toBe(
       "Each step's instruction is shown as the glove software gives it, so it matches the glove maker's manual. Where this station names a step in its own words, that name leads the step and the glove software's instruction is shown under it, marked as the software's.",
     );
+  });
+
+  it("tells a new operator, over Start, whose name a calibration is saved under and what to do after it", async () => {
+    await renderDialog(fakeGloves(GLOVES_ELSEWHERE), { operatorName: "Sam" });
+    const card = within(dialog()).getByRole("region", { name: "Glove calibration for Sam" });
+    expect(card.querySelector(".glovecal-new-operator")?.textContent).toBe(
+      "New operator: the calibration is saved under the operator name in the recording panel, now Sam. Set your own name there before you calibrate. After the calibration, record your first take to apply it.",
+    );
+    expect(newOperatorHint("Sam", true)).toBe(card.querySelector(".glovecal-new-operator")?.textContent);
+    // It comes before the button it is about.
+    const hint = card.querySelector(".glovecal-new-operator") as HTMLElement;
+    expect(hint.compareDocumentPosition(button("Calibrate again")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("promises no take that applies a calibration at a station whose capture loads none", async () => {
+    await renderDialog(fakeGloves({ ...GLOVES_MISSING, uses_gloves: false, in_use: null, current: false, found: null, problem: null }));
+    expect(dialog().querySelector(".glovecal-new-operator")?.textContent).toBe(
+      "New operator: the calibration is saved under the operator name in the recording panel, now Alex. Set your own name there before you calibrate.",
+    );
+  });
+
+  it("lists a new operator's three steps before a calibration is started, the name first", async () => {
+    await renderDialog();
+    const before = within(dialog()).getByRole("region", { name: "Before you start" });
+    expect(NEW_OPERATOR_STEPS_TITLE).toBe("Setting up glove calibration (new operators)");
+    expect(within(before).getByRole("heading", { name: NEW_OPERATOR_STEPS_TITLE })).toBeTruthy();
+    expect(within(within(before).getByRole("list", { name: NEW_OPERATOR_STEPS_TITLE })).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      "Set your own operator name in the recording panel. The calibration is saved under that name.",
+      "Do the glove calibration here: press Start calibration and follow each step.",
+      "Record your first take. This applies the calibration to your gloves: the cameras and tracking restart to load it, then press Record again.",
+    ]);
   });
 
   it("holds Start where the backend could not save the result, and says who can change that", async () => {
@@ -645,6 +676,33 @@ describe("how a calibration ends", () => {
     // Once a capture session runs again, it says so in as many words.
     await becomes(backend, { ...backend.state, capture: null, capture_running: true });
     expect(lines()[1]).toBe("Capture loads it whenever Alex records. The cameras and tracking are back.");
+  });
+
+  /** What the saved screen says to do next; null when it says nothing. */
+  const next = () => last().querySelector(".glovecal-next")?.textContent ?? null;
+
+  it("tells an operator capture does not run for yet to record a first take, which loads the saved calibration", async () => {
+    const SAVED_FOR_SAM = "Sam's glove calibration is saved for both gloves; capture loads it whenever Sam records";
+    const rendered = await renderDialog(fakeGloves(withRun({}, GLOVES_ELSEWHERE)), { operatorName: "Sam" });
+    await becomes(rendered.backend, withRun({ active: false, step: null, capture_back: true, phase: "saved", message: SAVED_FOR_SAM }, GLOVES_ELSEWHERE));
+    expect(lines()[0]).toBe("Sam's glove calibration is saved for both gloves.");
+    expect(next()).toBe("Next: record your first take as Sam to apply it. The first press of Record restarts the cameras and tracking to load your calibration; press Record again when they are back.");
+    expect(savedHint("Sam", false)).toBe(next());
+  });
+
+  it("tells the operator capture already runs for that the next take is recorded with the saved calibration", async () => {
+    await watched({ phase: "saved", message: SAVED }, GLOVES_LOADED);
+    expect(next()).toBe("Capture runs for Alex already, so it comes back with this calibration and your next take is recorded with it.");
+    expect(savedHint("Alex", true)).toBe(next());
+  });
+
+  it("says nothing of a next take after a calibration that was not saved, or at a station whose capture loads none", async () => {
+    await watched({ phase: "cancelled", message: CANCELLED });
+    expect(next()).toBeNull();
+    cleanup();
+    await watched({ phase: "saved", message: SAVED }, { ...GLOVES_LOADED, uses_gloves: false });
+    expect(lines()[0]).toBe("Alex's glove calibration is saved for both gloves.");
+    expect(next()).toBeNull();
   });
 
   it("says the cameras and tracking are back only while a capture session runs", async () => {
