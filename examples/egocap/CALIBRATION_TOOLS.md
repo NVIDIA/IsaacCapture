@@ -69,8 +69,7 @@ calibrate again*:
 A lens file is not asked for the stamp: a lens is the same whatever tracks the headset.
 
 **What each file states of how it came to be.** Beside the keys above, every file these tools write carries two
-more, and no key it had before was renamed, removed or given another value (`wrist_calibration_offsets.json`
-included). The files are written with their keys sorted, so the two take their alphabetical places among the
+more, and no key it had before was renamed, removed or given another value. The files are written with their keys sorted, so the two take their alphabetical places among the
 others; a reader finds every key by its name:
 
 ```json
@@ -99,13 +98,9 @@ others; a reader finds every key by its name:
 - `producer` is what solved the file: the software, its installed version, and the solver (`camera_calibration`,
   for a lens or the head camera's position).
 - `grade` and `install_rule` are the solve's grade and the rule it is held to, in the words the result page uses
-  (see "Grades"). They are in the review copy of a solve under `runs/` as well, installed or not. The wrist
-  offsets are not graded, so their `grade` is `null`; their rule is the one the tool enforces, and `evidence`
-  holds what it was held against: per hand the fit's `rms_px`, `clicks`, `frames` and `at_translation_limit`,
-  or `null` for a hand that kept the offset the station already had. The block is a closed set whatever calls
-  the library: a solver or a grade it does not know is refused, the rule is one line of at most 300 characters,
-  `evidence` keeps only the two hands and these four figures, and a figure that is not a finite number is
-  written as `null`.
+  (see "Grades"). They are in the review copy of a solve under `runs/` as well, installed or not. The block is a
+  closed set whatever calls the library: a solver or a grade it does not know is refused, and the rule is one
+  line of at most 300 characters.
 - `validity` is written by the install: `valid_from` is the moment the file became the station's calibration,
   the same moment the ledger notes, and one moment for every file of one install (the lens and the position of
   a headset calibration say the same time). `supersedes` names the file it replaced by the SHA-256 of its bytes
