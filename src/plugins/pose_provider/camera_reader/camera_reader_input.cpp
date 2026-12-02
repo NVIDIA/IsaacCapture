@@ -433,8 +433,8 @@ bool subscribe(const std::stop_token& stop, const CameraSource& source, Connecti
     isaaccapture::Logger::get(kLoggerName)
         ->info(
             "Subscribed to {}, session {}: left eye '{}', right eye '{}'. Both eyes' common-clock time is the frame "
-            "set's capture time; each eye's device-clock time is its image's camera SDK timestamp. After the first "
-            "frame set, no frame set for {} ms fails the input",
+            "set's capture time; each eye's device-clock time is its image's camera SDK timestamp. From here on, no "
+            "frame set for {} ms fails the input",
             name, out.description.session_id, source.left_stream, source.right_stream, out.stall_limit.count());
     return true;
 }
@@ -662,6 +662,7 @@ std::optional<CameraEvent> CameraReaderInput::take_connection()
     streams_ = connection->streams;
     stall_limit_ = connection->stall_limit;
     watch_reader(true);
+    start_stall_timer(stall_limit_);
     return std::move(connection->description);
 }
 

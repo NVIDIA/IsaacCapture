@@ -701,14 +701,24 @@ TEST_CASE("A source that sends no frame set for its stall limit fails the input,
     TemporaryDirectory directory;
     Plugin plugin(directory.socket_path());
     const std::unique_ptr<ICameraInput> input = make_camera_reader_input(named_source(directory.socket_path()));
-    expect<SourceDescription>(*input);
-    plugin.publish();
-    expect<StereoFrame>(*input);
-    const auto released = std::chrono::steady_clock::now();
+    std::chrono::steady_clock::time_point quiet_from;
+
+    SECTION("after a frame set")
+    {
+        expect<SourceDescription>(*input);
+        plugin.publish();
+        expect<StereoFrame>(*input);
+        quiet_from = std::chrono::steady_clock::now();
+    }
+    SECTION("from its description, before any frame set")
+    {
+        quiet_from = std::chrono::steady_clock::now();
+        expect<SourceDescription>(*input);
+    }
 
     // Ten periods at 60 Hz are under the floor of one second, which therefore applies.
     CHECK(failure(*input) == "camera group 'head' sent no frame set for 1000 ms");
-    CHECK(std::chrono::steady_clock::now() - released >= 1s);
+    CHECK(std::chrono::steady_clock::now() - quiet_from >= 1s);
     idle(*input);
 }
 

@@ -101,8 +101,8 @@ contains `,`, and the group contains no `:`.
   at once. With no camera plugin named, a group that none publishes is waited for until the
   startup timeout, and the log names what is published.
 - **Stop order:** stop Pose Provider first. Before a finish request, a camera plugin that
-  stops, a camera restart, or, after the first frame set, no frame set for ten frame periods
-  of the left stream, within 1 s to 60 s, fails the run with `CameraInput`. A camera plugin
+  stops, a camera restart, or no frame set for ten frame periods of the left stream, within
+  1 s to 60 s, from the subscription on, fails the run with `CameraInput`. A camera plugin
   that stops cleanly looks the same as one that crashed.
 - **Frame numbers:** a frame's number is its left image's capture number, one more for each
   capture: the camera SDK's where it counts that way, otherwise the camera plugin's own count.
