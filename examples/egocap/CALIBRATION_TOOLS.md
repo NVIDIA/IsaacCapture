@@ -1839,13 +1839,17 @@ takes").
      translation limit and whether the clicks have a second answer. After a fit the skeletons are drawn again, so
      page through the frames and check that the fingertips sit on the fingers.
    - A fit searched for from every orientation compares the answers its starts reached. When a wrist turned more
-     than 30 degrees from the chosen one leaves the clicks an error that is as good (no more than half as much
-     again, or within the 1% above), the clicks do not say which of the two the hand is: the fit is shown for
-     review with the sentence above and cannot be installed (*The clicks on the left hand fit the hand turned
-     another way as well. Label more frames that show the hand in other poses, and fit again.*). Clicks on one
-     frame do this, and so do frames that all show one pose. On synthetic takes with clicks three pixels off, a
-     wrist a quarter or a half turn from the start about any axis was fitted to within 2 degrees and 5 mm; a
-     search takes a few tenths of a second a hand.
+     than 30 degrees from the chosen one leaves the clicks an error that is as good, the clicks do not say which
+     of the two the hand is: the fit is shown for review with the sentence above and cannot be installed (*The
+     clicks on the left hand fit the hand turned another way as well. Label more frames that show the hand in
+     other poses, and fit again.*). As good is no more than half as much again as the chosen answer's error, or
+     no more than what a carefully placed click is taken to be off by, 0.4% of the picture's longer side (5 px in
+     a picture 1280 px wide); the 1% above is what a fit is forgiven, and is not the bar here. Clicks on one
+     frame often do this. A hand seen from one side in every frame has a tilted second answer too, a few times
+     the clicks' error off (11 px against 4 px on the mock operator's motion), which enough clicks tell apart
+     and which is not flagged. On synthetic takes with clicks three pixels off, a wrist a quarter or a half turn
+     from the start about any axis was fitted to within 2 degrees and 5 mm; a search takes a few tenths of a
+     second a hand.
    - A station with no offsets installed starts from zero: *No offsets are installed on this station, so the fit
      starts from zero.* So does one whose installed offsets are not stamped with the tracking they were made with,
      and the band of warnings says so: *wrist_calibration_offsets.json was made with another tracking source or

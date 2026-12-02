@@ -246,8 +246,10 @@ def test_a_start_half_a_turn_from_the_answer_is_lost_alone_and_found_with_many_s
     assert together.rms_px < 1.5 and rotation_apart_deg(together.offset, TRUTH["left"]) < 1.0
 
 
-#: The error the labelling session takes for a good fit of a picture this wide: one percent of its longer side.
+#: The error the labelling session takes for a good fit of a picture this wide, one percent of its longer side,
+#: and what it takes a carefully placed click to be off by: four tenths of a percent.
 GOOD_RMS_PX = 0.01 * max(FRAME_WH)
+CLICK_ERROR_PX = 0.004 * max(FRAME_WH)
 
 
 @pytest.mark.parametrize("side", SIDES)
@@ -267,7 +269,12 @@ def test_a_wrist_a_quarter_or_half_turn_from_the_start_about_any_axis_is_fitted_
     samples = make_take(truth=truth).samples(n_samples=8)
     # Clicks as an operator places them: three pixels off, each way, in a picture 1280 across.
     fit = optimize(
-        samples, true_clicks(samples, truth, noise_px=3.0), side, start, multi_start=True, good_rms_px=GOOD_RMS_PX
+        samples,
+        true_clicks(samples, truth, noise_px=3.0),
+        side,
+        start,
+        multi_start=True,
+        click_error_px=CLICK_ERROR_PX,
     )
     assert rotation_apart_deg(fit.offset, truth[side]) < 2.0
     assert translation_apart_m(fit.offset, truth[side]) < 0.005
@@ -275,12 +282,14 @@ def test_a_wrist_a_quarter_or_half_turn_from_the_start_about_any_axis_is_fitted_
     assert fit.rms_px < 0.5 * GOOD_RMS_PX and fit.ambiguous is False and fit.at_translation_limit is False
 
 
-@pytest.mark.parametrize("side", SIDES)
-def test_clicks_on_one_frame_fit_the_hand_turned_another_way_as_well_and_the_fit_says_so(samples, side, caplog):
+@pytest.mark.parametrize(("side", "frame"), [("left", 2), ("right", 1)])
+def test_clicks_on_one_frame_can_fit_the_hand_turned_another_way_as_well_and_the_fit_says_so(
+    samples, side, frame, caplog
+):
     noisy = true_clicks(samples, noise_px=3.0)
-    one_frame = [click for click in noisy if click[0] == 2]
+    one_frame = [click for click in noisy if click[0] == frame]
     with caplog.at_level(logging.WARNING, logger="isaaccapture.egocap.wrist_offset"):
-        fit = optimize(samples, one_frame, side, ZERO, multi_start=True, good_rms_px=GOOD_RMS_PX)
+        fit = optimize(samples, one_frame, side, ZERO, multi_start=True, click_error_px=CLICK_ERROR_PX)
     # An error an operator would be pleased with, and the fit does not know which way round the hand is.
     assert fit.n_clicks == 5 and fit.rms_px < 0.5 * GOOD_RMS_PX and fit.ambiguous is True
     assert caplog.messages == [
@@ -288,8 +297,20 @@ def test_clicks_on_one_frame_fit_the_hand_turned_another_way_as_well_and_the_fit
     ]
     caplog.clear()
     with caplog.at_level(logging.WARNING, logger="isaaccapture.egocap.wrist_offset"):
-        whole = optimize(samples, noisy, side, ZERO, multi_start=True, good_rms_px=GOOD_RMS_PX)
+        whole = optimize(samples, noisy, side, ZERO, multi_start=True, click_error_px=CLICK_ERROR_PX)
     assert whole.ambiguous is False and rotation_apart_deg(whole.offset, TRUTH[side]) < 2.0 and not caplog.messages
+
+
+def test_a_second_answer_further_off_than_clicks_are_is_not_one_however_few_the_clicks(samples):
+    # The right hand's five clicks on this frame leave every other orientation more than the clicks' own error
+    # off. The fit says nothing against them; that five clicks on one frame are too few is the caller's rule.
+    one_frame = [click for click in true_clicks(samples, noise_px=3.0) if click[0] == 2]
+    fit = optimize(samples, one_frame, "right", ZERO, multi_start=True, click_error_px=CLICK_ERROR_PX)
+    assert fit.n_clicks == 5 and fit.ambiguous is False
+    # Held against the error a fit may have and still pass, the same clicks would be called undecided: the bar
+    # is what clicks are off by, not what a fit is forgiven.
+    lax = optimize(samples, one_frame, "right", ZERO, multi_start=True, click_error_px=GOOD_RMS_PX)
+    assert lax.ambiguous is True and lax.offset == fit.offset
 
 
 def test_a_second_answer_is_looked_for_only_among_many_starts_and_held_against_the_error_the_caller_names(
@@ -297,11 +318,13 @@ def test_a_second_answer_is_looked_for_only_among_many_starts_and_held_against_t
 ):
     exact = [click for click in true_clicks(samples) if click[0] == 2]
     # One start has nothing to compare its answer with.
-    assert optimize(samples, exact, "left", ZERO, good_rms_px=GOOD_RMS_PX).ambiguous is False
+    assert optimize(samples, exact, "left", ZERO, click_error_px=CLICK_ERROR_PX).ambiguous is False
     # Clicks placed exactly leave the true answer no error at all, and the other one a few pixels: told
-    # apart by their errors alone, and not once a few pixels count as a good fit.
+    # apart by their errors alone, and not once clicks are taken to be a few pixels off themselves.
     assert optimize(samples, exact, "left", ZERO, multi_start=True).ambiguous is False
-    assert optimize(samples, exact, "left", ZERO, multi_start=True, good_rms_px=GOOD_RMS_PX).ambiguous is True
+    assert (
+        optimize(samples, exact, "left", ZERO, multi_start=True, click_error_px=CLICK_ERROR_PX).ambiguous is True
+    )
 
 
 def test_another_answer_is_a_wrist_turned_well_away_that_leaves_the_clicks_as_good_an_error():
@@ -315,16 +338,16 @@ def test_another_answer_is_a_wrist_turned_well_away_that_leaves_the_clicks_as_go
     error = scored.rms_px(away)
     assert error > 20.0
 
-    def another(reached, chosen_rms_px, good_rms_px=0.0):
-        return wrist_offset._another_answer(scored, chosen, chosen_rms_px, reached, good_rms_px)
+    def another(reached, chosen_rms_px, click_error_px=0.0):
+        return wrist_offset._another_answer(scored, chosen, chosen_rms_px, reached, click_error_px)
 
     # As good an error is one within half as much again of the chosen answer's, or one the caller calls good.
     assert another([away], error / 1.49) is True and another([away], error / 1.51) is False
-    assert another([away], 0.0, good_rms_px=error + 0.01) is True
-    assert another([away], 0.0, good_rms_px=error - 0.01) is False
+    assert another([away], 0.0, click_error_px=error + 0.01) is True
+    assert another([away], 0.0, click_error_px=error - 0.01) is False
     # A start that stopped a little short of the same answer is not another one, however good its error.
-    assert another([near, chosen], 1.0, good_rms_px=1e6) is False
-    assert another([near, away, chosen], 1.0, good_rms_px=1e6) is True and another([], 1.0, 1e6) is False
+    assert another([near, chosen], 1.0, click_error_px=1e6) is False
+    assert another([near, away, chosen], 1.0, click_error_px=1e6) is True and another([], 1.0, 1e6) is False
 
 
 def test_a_warm_start_reaches_an_answer_on_the_other_side_of_a_half_turn():

@@ -464,12 +464,17 @@ def _rotation_apart_deg(first: np.ndarray, second: np.ndarray) -> float:
 
 
 def _another_answer(
-    clicks: _ClickSet, chosen: np.ndarray, chosen_rms_px: float, reached: Sequence[np.ndarray], good_rms_px: float
+    clicks: _ClickSet,
+    chosen: np.ndarray,
+    chosen_rms_px: float,
+    reached: Sequence[np.ndarray],
+    click_error_px: float,
 ) -> bool:
     """Whether one of the wrist poses the other starts reached is another answer to the same clicks: turned
     more than ``_DISTINCT_DEG`` from the chosen one, and leaving the clicks an error that is within
-    ``_INDISTINCT_RATIO`` of the chosen one's or no more than ``good_rms_px``."""
-    as_good = max(good_rms_px, _INDISTINCT_RATIO * chosen_rms_px)
+    ``_INDISTINCT_RATIO`` of the chosen one's or no more than ``click_error_px``, the error that clicks placed
+    with care leave by themselves."""
+    as_good = max(click_error_px, _INDISTINCT_RATIO * chosen_rms_px)
     return any(
         _rotation_apart_deg(chosen, pose) > _DISTINCT_DEG and clicks.rms_px(pose) <= as_good for pose in reached
     )
@@ -483,7 +488,7 @@ def optimize(
     *,
     earlier: Collection[ClickKey] = frozenset(),
     multi_start: bool = False,
-    good_rms_px: float = 0.0,
+    click_error_px: float = 0.0,
 ) -> FitResult | None:
     """Fit one hand's offset to its clicked fingertips, or ``None`` with fewer than three usable clicks.
 
@@ -492,8 +497,11 @@ def optimize(
     answer does not depend on the start: one start, a zero offset or an installed one the controller no
     longer sits at, can be too far from the answer in rotation to reach it. With many starts the fit also
     says when the clicks have a second answer (``ambiguous``): another start reached a wrist turned another
-    way whose error is as good, ``good_rms_px`` being the error the caller takes for a good fit. A fit that
-    the translation bound stopped is returned with ``at_translation_limit`` set.
+    way whose error is as good: within half as much again of the chosen answer's, or within
+    ``click_error_px``, what the caller takes carefully placed clicks to be off by. Do not pass the error of
+    a fit that is merely acceptable there: a hand seen from one side in every frame has a second, tilted
+    answer a few times the clicks' own error off, which enough clicks tell apart. A fit that the translation
+    bound stopped is returned with ``at_translation_limit`` set.
     """
     usable = _usable_clicks(samples, clicks, side, start)
     # Too few clicks leave the offset free to slide; the caller keeps the offset it had.
@@ -515,7 +523,7 @@ def optimize(
         n_clicks=len(usable),
         at_translation_limit=on_bound,
         # A few clicks, or one pose seen in every frame, are matched by the hand turned another way too.
-        ambiguous=_another_answer(scored, pose, rms_px, [fit[1] for fit in fits], good_rms_px),
+        ambiguous=_another_answer(scored, pose, rms_px, [fit[1] for fit in fits], click_error_px),
     )
     _LOG.info("wrist offset fit, %s hand: %d clicks, %.2f px RMS", side, result.n_clicks, result.rms_px)
     # The chosen answer reads like any other, so the log says that it was one of two.

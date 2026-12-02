@@ -286,7 +286,9 @@ class FakeFits:
         self.at_limit = False
         self.ambiguous = False
 
-    def __call__(self, samples, clicks, side, start, *, earlier=frozenset(), multi_start=False, good_rms_px=0.0):
+    def __call__(
+        self, samples, clicks, side, start, *, earlier=frozenset(), multi_start=False, click_error_px=0.0
+    ):
         mine = [click for click in clicks if click[1] == side]
         self.calls.append(
             {
@@ -295,7 +297,7 @@ class FakeFits:
                 "earlier": set(earlier),
                 "multi_start": multi_start,
                 "clicks": mine,
-                "good_rms_px": good_rms_px,
+                "click_error_px": click_error_px,
             }
         )
         if len(mine) < self.enough:
@@ -1448,8 +1450,9 @@ def test_a_fit_whose_clicks_have_a_second_answer_says_so_is_not_installed_and_is
     assert summary["install"] == {"allowed": False, "reason": reason}
     assert refusal_of(lambda: session.install("alex", station)) == (409, reason)
     assert not (station / WRIST_OFFSETS).exists()
-    # What a second answer is held against is the error this session takes for a good fit.
-    assert fits.last("left")["good_rms_px"] == summary["review_above_rms_px"] == 0.01 * max(VIDEO_WH)
+    # What a second answer is held against is what careful clicks are off by: 0.4 percent of the picture's
+    # longer side, well under the 1 percent above which a fit is to be reviewed.
+    assert fits.last("left")["click_error_px"] == 0.004 * max(VIDEO_WH) < summary["review_above_rms_px"]
     # The search did not settle the hand, so the next fit searches again; the right hand's did.
     fits.ambiguous = False
     cleared = session.fit(some_clicks("left", PINNING) + some_clicks("right", PINNING))
@@ -1467,18 +1470,23 @@ def test_clicks_on_one_frame_are_said_to_fit_the_hand_another_way_and_clicks_ove
     session = _build(recorded, station)
     frames = [session.sample(index)["frame_index"] for index in range(10)]
     clicks = true_clicks(frames)
-    one_frame = session.fit([click for click in clicks if click["sample"] == 4])
+    one_frame = session.fit([click for click in clicks if click["sample"] == 0])
     for side in SIDES:
+        fit = one_frame["fits"][side]
         # Nothing wrong with the error: it is what makes this the fit to distrust.
-        assert one_frame["fits"][side]["rms_px"] < 1.0 and one_frame["fits"][side]["ambiguous"] is True
-        assert (one_frame["fits"][side]["grade"], one_frame["fits"][side]["review"]) == (
-            "review",
-            REVIEW_AMBIGUOUS,
+        assert fit["rms_px"] < 1.0 and fit["ambiguous"] is True
+        assert (fit["grade"], fit["review"]) == ("review", REVIEW_AMBIGUOUS)
+    assert one_frame["install"]["allowed"] is False
+    assert "both hands fit the hand turned" in one_frame["install"]["reason"]
+    # Clicks on another single frame have no second answer within what clicks are off by. They are still one
+    # frame's clicks: the count of clicks and frames holds the install, in its own words.
+    session.reset()
+    elsewhere = session.fit([click for click in clicks if click["sample"] == 6])
+    for side in SIDES:
+        assert (
+            elsewhere["fits"][side]["ambiguous"] is False and elsewhere["fits"][side]["review"] == REVIEW_TOO_FEW
         )
-    assert (
-        one_frame["install"]["allowed"] is False
-        and "both hands fit the hand turned" in one_frame["install"]["reason"]
-    )
+    assert elsewhere["install"] == {"allowed": False, "reason": f"Label both hands {LABEL_MORE}"}
     whole_take = session.fit(clicks)
     for side in SIDES:
         assert whole_take["fits"][side]["ambiguous"] is False and whole_take["fits"][side]["grade"] == "pass"

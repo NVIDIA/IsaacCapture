@@ -110,6 +110,13 @@ INSTALL_RULE = (
 #: In the same measurements a fit left on a wrong orientation kept more than this, and a sound one less.
 _POOR_RMS_SHARE = 0.01
 
+#: What a carefully placed click is taken to be off by, as a share of the picture's longer side: about five
+#: pixels in a picture 1280 wide. A second answer to a hand's clicks counts as one when it leaves no more than
+#: this, or no more than half as much again as the chosen answer. On the mock operator's motion, which shows
+#: each hand from one side throughout, the tilted second answer left 11 px against 4 px for the true one, and
+#: is not taken for one; clicks on a single frame left their second answer 3 to 5 px, and are.
+_CLICK_ERROR_SHARE = 0.004
+
 #: The word a hand's fit is shown with beside its error: ``PASS`` for one that can be believed, ``REVIEW`` for
 #: one to look at again. It is a word for the operator; what may be installed is decided apart from it.
 PASS, REVIEW = "pass", "review"
@@ -384,6 +391,7 @@ class GloveOffsetSession:
         self._looking = threading.Lock()
         self._camera_lag_s = camera_lag_s
         self._poor_rms_px = _POOR_RMS_SHARE * max(image_size_wh)
+        self._click_error_px = _CLICK_ERROR_SHARE * max(image_size_wh)
         # Kept as it is, to go back to on a reset.
         self._initial = _Progress(
             dict(start_offsets), {side: None for side in SIDES}, frozenset(), frozenset(), False
@@ -574,7 +582,7 @@ class GloveOffsetSession:
 
         def fitted(many_starts: bool) -> FitResult | None:
             """The library's fit of this hand from where it stands, from one start or from many."""
-            # The error this session takes for a good fit is also what a second answer is held against.
+            # A second answer is held against what clicks are off by, not against the error a fit may have.
             return optimize(
                 self._samples,
                 clicks,
@@ -582,7 +590,7 @@ class GloveOffsetSession:
                 start,
                 earlier=earlier,
                 multi_start=many_starts,
-                good_rms_px=self._poor_rms_px,
+                click_error_px=self._click_error_px,
             )
 
         result = fitted(searched)
