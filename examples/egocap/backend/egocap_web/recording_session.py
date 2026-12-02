@@ -194,8 +194,11 @@ class RecordingSessionCoordinator:
         livekit_source: LiveKitRecordingSource | None = None,
         tracking_latency: dict[str, float] | None = None,
         capture_facts: Callable[[], dict[str, Any] | None] | None = None,
+        manus_sensors: bool = False,
     ) -> None:
         self._config_factory = config_factory
+        # Whether the capture session requested the gloves' raw fingertip sensors, which its glove rows then carry.
+        self._manus_sensors = manus_sensors
         # Reads the capture session's own facts when a take stops; injected because this coordinator must not
         # import the capture client.
         self._capture_facts = capture_facts
@@ -489,7 +492,7 @@ class RecordingSessionCoordinator:
             queue_bytes=self._queue_bytes() if callable(self._queue_bytes) else self._queue_bytes,
             submit=partial(service.submit_sample, episode_id),
             on_failure=lambda message: self._schedule_failure_settlement(service, episode_id, message),
-            convert=partial(convert_raw_item, latency=self._tracking_latency),
+            convert=partial(convert_raw_item, latency=self._tracking_latency, manus_sensors=self._manus_sensors),
         )
         await ingress.start()
         self._current_ingress = ingress

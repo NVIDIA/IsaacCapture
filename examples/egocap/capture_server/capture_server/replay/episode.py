@@ -57,6 +57,8 @@ CONTROLLER_ARRAYS: tuple[str, ...] = (
 )
 #: Per-row arrays a hand table must provide (besides ``capture_time``).
 HAND_ARRAYS: tuple[str, ...] = ("left_hand_pose", "right_hand_pose")
+#: Per-row arrays a hand table has only when the raw fingertip sensors were recorded.
+SENSOR_ARRAYS: tuple[str, ...] = ("left_sensor_pose", "right_sensor_pose")
 _TIME_ARRAY = "capture_time"
 _INTRINSICS_ARRAY = "intrinsics"
 
@@ -129,9 +131,10 @@ def _read_times(group: Any, name: str) -> np.ndarray:
 
 
 def _read_table(
-    group: Any | None, name: str, required: tuple[str, ...]
+    group: Any | None, name: str, required: tuple[str, ...], optional: tuple[str, ...] = ()
 ) -> tuple[np.ndarray, dict[str, np.ndarray]] | None:
-    """A tracking group's absolute times and its required arrays, fully loaded; None when the group is absent.
+    """A tracking group's absolute times, its required arrays and the optional ones it has, fully loaded; None
+    when the group is absent.
 
     Every array must have one row per timestamp -- a row-count mismatch would silently pair samples with the
     wrong time, so it is a format error, not something to truncate past.
@@ -140,8 +143,10 @@ def _read_table(
         return None
     times = _read_times(group, name)
     arrays: dict[str, np.ndarray] = {}
-    for array_name in required:
+    for array_name in (*required, *optional):
         if array_name not in group:
+            if array_name in optional:
+                continue
             raise EpisodeFormatError(f"{name}: no '{array_name}' array")
         values = np.asarray(group[array_name][:])
         if values.shape[:1] != times.shape:
@@ -207,7 +212,7 @@ def load_episode(path: str | Path) -> Episode:
         return root[name] if name in root else None
 
     controllers_raw = _read_table(group(CONTROLLER_GROUP), CONTROLLER_GROUP, CONTROLLER_ARRAYS)
-    hands_raw = _read_table(group(HAND_GROUP), HAND_GROUP, HAND_ARRAYS)
+    hands_raw = _read_table(group(HAND_GROUP), HAND_GROUP, HAND_ARRAYS, SENSOR_ARRAYS)
 
     # Cameras are discovered from the MP4 files; each needs its Zarr group for frame times, since the
     # container's own timestamps are relative to the file, not to the other streams.

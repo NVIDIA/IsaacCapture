@@ -47,6 +47,15 @@ __all__ = ["MANUS_PLUGIN_NAME", "IsaacCaptureAdapter"]
 #: silently, when the plugin is optional. The mock mirrors this constant and a test keeps the two equal.
 MANUS_PLUGIN_NAME = "manus_hand_plugin"
 
+#: The tensor collection the Manus plugin pushes each glove's raw fingertip sensors on, by the prefix of the
+#: wire fields it fills (src/plugins/manus/core/inc/manus/manus_glove_collection.hpp).
+_MANUS_SENSOR_COLLECTIONS = {"manus_left": "manus_sensors_left", "manus_right": "manus_sensors_right"}
+#: The plugin's raw-sensor order, thumb to little finger, as the ``JointName.HAND_RAW_*_TIP`` suffixes.
+_SENSOR_TIPS = ("THUMB", "INDEX", "MIDDLE", "RING", "LITTLE")
+#: A sensor frame unchanged for this long is no longer reported. The tracker keeps returning its last frame
+#: once the plugin stops pushing (schema_tracker.hpp), and the frame carries no time of its own.
+_SENSOR_STALE_AFTER_S = 0.5
+
 
 def _zero_controller_fields(prefix: str) -> dict[str, Any]:
     import numpy as np
@@ -132,6 +141,32 @@ def _hand_fields(prefix: str, group: Any, index: type) -> dict[str, Any]:
     }
 
 
+def _zero_sensor_fields(prefix: str) -> dict[str, Any]:
+    """The placeholder values for a glove whose raw sensors are not reported."""
+    import numpy as np
+
+    return {
+        f"{prefix}.sensor_present": np.uint8(0),
+        f"{prefix}.sensor_positions": np.zeros((5, 3), dtype=np.float32),
+        f"{prefix}.sensor_orientations": np.tile(np.array([0, 0, 0, 1], dtype=np.float32), (5, 1)),
+    }
+
+
+def _sensor_fields(prefix: str, data: Any, joint_name: type) -> dict[str, Any]:
+    """*data* is the Manus plugin's ``JointSe3PoseOutput``, which always carries all five
+    fingertip sensors, keyed by the SDK's ``JointName``."""
+    import numpy as np
+
+    poses = [data.lookup(getattr(joint_name, f"HAND_RAW_{tip}_TIP")).pose for tip in _SENSOR_TIPS]
+    return {
+        f"{prefix}.sensor_present": np.uint8(1),
+        f"{prefix}.sensor_positions": [(pose.position.x, pose.position.y, pose.position.z) for pose in poses],
+        f"{prefix}.sensor_orientations": [
+            (pose.orientation.x, pose.orientation.y, pose.orientation.z, pose.orientation.w) for pose in poses
+        ],
+    }
+
+
 @dataclass(frozen=True)
 class TrackingSelection:
     """Which ic_tracking_v1 groups this session requested -- independent
@@ -153,6 +188,9 @@ class TrackingSelection:
     # silently. Meaningless when manus_enabled is False (no plugin is
     # constructed at all in that case).
     manus_required: bool = False
+    # Whether the request's datasets include the gloves' raw fingertip sensors. Off, the plugin runs with its
+    # default datasets and no sensor is read, sent or recorded.
+    manus_sensors: bool = False
     # Resolved host paths of MCAL files for the Manus plugin (the server turns the client's basenames into these
     # before any hardware starts). Passed to the plugin as its own calibration arguments, so whether the glove
     # accepted a file is still reported by the plugin's per-hand status, not assumed here.
@@ -192,6 +230,10 @@ class IsaacCaptureAdapter:
         self._clock = clock or MonotonicClock()
         self._runner = ThreadRunner()
         self._session: Any = None
+        # One tracker per Manus raw-sensor collection, by wire prefix; empty unless the sensors are requested.
+        self._sensor_trackers: dict[str, Any] = {}
+        # Each glove's last sensor frame and when it last changed, to stop reporting a frame that went stale.
+        self._sensor_changed: dict[str, tuple[Any, float]] = {}
         self._launcher: Any = None
         # Tracks whether each object's own __enter__() actually returned,
         # separately from whether the field itself is set -- close() must
@@ -241,11 +283,20 @@ class IsaacCaptureAdapter:
             if self._selection.manus_enabled
             else []
         )
-        return self._sdk.TeleopSessionConfig(app_name="capture_server", pipeline=pipeline, plugins=plugins)
+        return self._sdk.TeleopSessionConfig(
+            app_name="capture_server",
+            pipeline=pipeline,
+            plugins=plugins,
+            # Registered with the session like any tracker, so step() refreshes them with the sources.
+            trackers=list(self._sensor_trackers.values()),
+        )
 
     def _manus_args(self) -> list[str]:
-        """The Manus plugin's calibration arguments for the files this session selected."""
+        """The Manus plugin's arguments: the calibration files this session selected and, when the raw
+        sensors are requested, the datasets to run. Without that request the plugin keeps its own default."""
         args = []
+        if self._selection.manus_sensors:
+            args.append("--datasets=human,sensors")
         if self._selection.manus_left_calibration is not None:
             args.append(f"--left-calibration={self._selection.manus_left_calibration}")
         if self._selection.manus_right_calibration is not None:
@@ -271,6 +322,11 @@ class IsaacCaptureAdapter:
         try:
             launcher.__enter__()
             self._launcher_entered = True
+            if self._selection.manus_sensors:
+                self._sensor_trackers = {
+                    prefix: self._sdk.JointSe3PoseTracker(collection)
+                    for prefix, collection in _MANUS_SENSOR_COLLECTIONS.items()
+                }
             session = self._session_factory(self._build_config())
             self._session = session
             session.__enter__()
@@ -394,6 +450,28 @@ class IsaacCaptureAdapter:
                 fields.update(_hand_fields(prefix, group, HandInputIndex))
             else:
                 fields.update(_zero_hand_fields(prefix))
+        for prefix in _MANUS_SENSOR_COLLECTIONS:
+            tracker = self._sensor_trackers.get(prefix)
+            # No tracker unless the sensors are requested, and no data until the plugin pushes its first frame.
+            data = tracker.get_data(self._session.deviceio_session) if tracker is not None else None
+            fields.update(self._live_sensor_fields(prefix, data))
+        return fields
+
+    def _live_sensor_fields(self, prefix: str, data: Any) -> dict[str, Any]:
+        """One glove's sensor fields for *data*, reported as absent when there is no frame or the frame has
+        not changed for ``_SENSOR_STALE_AFTER_S``: a glove that stopped reporting must not record its last
+        pose as live."""
+        if data is None:
+            return _zero_sensor_fields(prefix)
+        fields = _sensor_fields(prefix, data, self._sdk.JointName)
+        frame = (fields[f"{prefix}.sensor_positions"], fields[f"{prefix}.sensor_orientations"])
+        now = self._clock.monotonic()
+        last = self._sensor_changed.get(prefix)
+        # A new frame restarts the age; a polled tick between two pushes legitimately repeats one.
+        if last is None or last[0] != frame:
+            self._sensor_changed[prefix] = (frame, now)
+        elif now - last[1] >= _SENSOR_STALE_AFTER_S:
+            return _zero_sensor_fields(prefix)
         return fields
 
     async def status(self, updated_at_ns: int) -> p.StatusSnapshot:
