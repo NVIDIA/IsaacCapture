@@ -65,7 +65,8 @@ Run every command from the repository root.
       uv pip install -e ./examples/televiz --no-sources
 
 3. **CuPy for CUDA 13.** Only on a machine with the CUDA 13 Toolkit: the steps above install CuPy
-   for CUDA 12, so swap it, and again whenever you reinstall the wheel or ``camera_viz``:
+   for CUDA 12, so swap it, and again whenever you reinstall the wheel, ``camera_viz`` or
+   ``televiz``:
 
    .. code-block:: bash
 
@@ -105,7 +106,8 @@ One command runs the example. ``CONFIG`` is a YAML path, such as
      - Replace ``display.mode`` from the config; see :ref:`televiz-display-modes`.
    * - ``--check``
      - Resolve the config and print it and the pipeline, without starting anything. Needs no
-       camera and no headset.
+       camera and no headset. It checks the config; that cuVSLAM and the camera's SDK are
+       installed shows in the first run.
    * - ``--stats S``
      - Print each stage's rate and latency every ``S`` seconds; see
        :ref:`televiz-statistics`.
@@ -256,10 +258,11 @@ captured (unrectified). In ``replay.yaml``, set ``source.camera.path`` to it and
 ``source.calibration`` to its calibration file. A config whose recording is missing, or whose
 calibration file is missing or incomplete, is refused when it is loaded.
 
-:code-file:`configs/calibrations/shw5g_calib.yaml
-<examples/televiz/configs/calibrations/shw5g_calib.yaml>` shows the calibration format: ``K1``,
-``D1``, ``K2``, ``D2``, ``R`` and ``T`` in OpenCV's conventions, ``T`` in metres, and one eye's
-``image_width`` and ``image_height``. Two frame-aligned recordings, one per eye, become one with:
+:code-file:`configs/calibrations/example_stereo_calib.yaml
+<examples/televiz/configs/calibrations/example_stereo_calib.yaml>` shows the calibration format:
+``K1``, ``D1``, ``K2``, ``D2``, ``R`` and ``T`` in OpenCV's conventions, ``T`` in metres, and one
+eye's ``image_width`` and ``image_height``. Its values are one camera pair's and serve as an
+example only. Two frame-aligned recordings, one per eye, become one with:
 
 .. code-block:: bash
 
@@ -320,11 +323,13 @@ you. In every mode but ``head`` the picture turns with the camera:
    * - ``world``
      - The picture stays where it was seated. Lean or walk and you move against it.
    * - ``lazy``
-     - As ``world``, and when you have looked away from the picture it glides back in front of
-       you. That also happens when the camera turns and your head does not: the picture then
-       sits in front of you and no longer where the camera looks, until the next recenter. The
-       knobs are ``look_away_angle_deg``, ``reposition_distance``, ``reposition_delay_s`` and
-       ``transition_duration_s``.
+     - As ``world``, and once the picture is no longer in front of you it glides back there, at
+       the camera's tilt: after you look away or walk, and also after the camera turns and your
+       head does not. It then sits in front of you and no longer where the camera looks, until
+       the next recenter, and turns with the camera from there. "No longer in front of you" is
+       ``look_away_angle_deg`` from where you look, or ``reposition_distance`` from where it
+       would be seated now, for ``reposition_delay_s``; the glide takes
+       ``transition_duration_s``. With the default half metre at 2 m, about 14° is enough.
    * - ``head``
      - The picture stays in front of your eyes and nothing is stabilized, as in camera_viz.
 
@@ -333,6 +338,12 @@ camera's field of view at any distance, so what it shows keeps its true angular 
 ``size: [width, height]`` in metres it is a screen of that size, which looks smaller from
 farther away. A recenter seats the picture anew on the camera's axis.
 
+The stabilization can be switched off while the example runs, with the controller input bound to
+``stabilization`` (:ref:`televiz-controls`). The picture then no longer turns with the camera: it
+is placed from your head alone, in the same four lock modes, as camera_viz places one. The
+tracker keeps running, and a frame is still shown once it has its pose. Switched back on, the
+view recenters, so the picture is in front of you again.
+
 .. _televiz-controls:
 
 Controller bindings
@@ -340,13 +351,14 @@ Controller bindings
 
 In the headset the controllers retune the view live, without editing the YAML and restarting.
 The configs in :code-dir:`configs/ <examples/televiz/configs>` come with the layout of
-:ref:`camera_viz <camera-streaming-controls>` bound. The right hand changes how the picture
-reads; the left, its size and height:
+:ref:`camera_viz <camera-streaming-controls>` bound, with this example's stabilization on the
+button that cycles the shape there. The right hand changes how the picture reads; the left, its
+size and height:
 
 .. figure:: ../_static/televiz-controls.png
    :alt: Televiz XR controller bindings: the left controller sets the picture's size and
-         height and resets the view; the right controller sets depth, lock mode, mono or
-         stereo, and recenters.
+         height, switches the stabilization and resets the view; the right controller sets
+         depth, lock mode, mono or stereo, and recenters.
    :width: 100%
 
    Bindings at a glance. The table below is the same thing in words.
@@ -367,13 +379,20 @@ reads; the left, its size and height:
      - Puts the picture back in front of you.
    * - ``A``
      - ``lock_mode``
-     - Cycles the lock mode: ``world`` → ``head`` → ``gimbal`` → ``lazy``.
+     - Cycles the lock mode: ``world`` → ``head`` → ``gimbal`` → ``lazy``, on from the YAML's.
+       The shipped configs start at ``gimbal``, so the first press gives ``lazy``.
    * - ``B``
      - ``mono_stereo``
      - Shows both eyes the left image, or each eye its own again. Stereo pictures only.
+   * - ``X``
+     - ``stabilization``
+     - Switches the stabilization off, and on again. Off, the picture is placed from your head
+       alone, as in camera_viz, and no longer turns with the camera. Back on, the view
+       recenters.
    * - ``Y``
      - ``reset``
-     - Puts the view back to the YAML's values: lock mode, size, height, gap and stereo.
+     - Puts the view back to the YAML's values: lock mode, size, height, gap and stereo, with
+       the stabilization on.
    * - Left stick ←/→
      - ``size``
      - The picture's size, with its aspect ratio kept.
@@ -381,9 +400,9 @@ reads; the left, its size and height:
      - ``height``
      - The picture's height (``placement.offset_y``).
 
-``X`` is free: it cycles the shape in camera_viz, and this example has one. A change shows in the
-log and on a head-locked panel in the headset that hides again after about 2.5 seconds. Nothing is
-written back to the YAML.
+A change shows in the log and on a head-locked panel in the headset that hides again after about
+2.5 seconds. The runtime composites the panel, so with ``render.composition: builtin`` there is
+none and a change shows in the log only. Nothing is written back to the YAML.
 
 The bindings are the ``bindings`` section. Each line gives one function its input, and the word
 ``none`` takes it away:
@@ -395,13 +414,16 @@ The bindings are the ``bindings`` section. Each line gives one function its inpu
      lock_mode: right_primary         # A
      mono_stereo: right_secondary     # B
      reset: left_secondary            # Y
+     stabilization: left_primary      # X
      size: left_thumbstick_x
      height: left_thumbstick_y
      stereo_gap: right_thumbstick_x
 
 A button is named by role: ``left_`` or ``right_`` followed by ``squeeze``, ``trigger``,
-``primary``, ``secondary`` or ``thumbstick``, and ``left_menu``. A stick axis is ``left_`` or
-``right_`` followed by ``thumbstick_x`` or ``thumbstick_y``.
+``primary``, ``secondary`` or ``thumbstick``, and ``left_menu``. ``primary`` is ``A`` on the right
+and ``X`` on the left on most controllers; some print the letters the other way round. A stick
+axis is ``left_`` or ``right_`` followed by ``thumbstick_x`` or ``thumbstick_y``. An input serves
+one binding, and the ``hold`` input none.
 
 .. note::
 
@@ -424,8 +446,12 @@ Recentering puts the picture back in front of you. Two inputs do it:
 - **The controller input** bound to ``recenter``: a click of the right stick in the shipped
   configs.
 
-The view also recenters by itself onto the first tracked pose, and when the headset's own origin
-jumps, which is what a recenter on the client looks like to the example.
+The view also recenters by itself onto the first tracked pose.
+
+A recenter on the headset itself moves the headset's own origin, and the picture with it; recenter
+the example afterwards. With ``viewpoint.auto_relatch: true`` the example does so by itself when
+that origin jumps. It is off by default: a pose stream that stalls and catches up while you move
+looks the same, and the recenter then moves a picture that its lock mode holds in place.
 
 .. _televiz-cuvslam:
 
@@ -500,14 +526,17 @@ relative path is resolved against the config file's directory.
      size: null                 # [width, height] in metres; null: the
                                 # camera's field of view at that distance
      offset_x: 0.0              # metres to the right of straight ahead
-     offset_y: 0.0              # metres up, both as the camera sees it
-     look_away_angle_deg: 45.0  # lazy: looking this far away from the picture
-     reposition_distance: 0.5   # or moving this many metres from its seat,
+     offset_y: 0.0              # metres up; both as the camera sees it, and
+                                # in head mode as you do
+     look_away_angle_deg: 45.0  # lazy: the picture this far from where you look,
+     reposition_distance: 0.5   # or this many metres from where it would be
+                                # seated now (0: the angle alone decides),
      reposition_delay_s: 0.5    # for this long, brings it back
      transition_duration_s: 0.3 # over this long
      stereo_plane_distance_cm: 0.0
                                 # the gap between the two eyes' planes,
-                                # within -10..10
+                                # within -10..10 and held at nine tenths of
+                                # the distance between your eyes
 
    render:
      stereo: true               # false: both eyes show the same image
@@ -517,7 +546,7 @@ relative path is resolved against the config file's directory.
 
    viewpoint:
      recenter_on_first_pose: true
-     auto_relatch: true         # recenter when the headset's origin jumps
+     auto_relatch: false        # true: recenter when the headset's origin jumps
      auto_recenter_threshold_m: 0.0
                                 # recenter when the head stays farther than
                                 # this from the anchor; 0: off
@@ -533,6 +562,7 @@ relative path is resolved against the config file's directory.
      lock_mode: none
      mono_stereo: none
      reset: none
+     stabilization: none
      size: none
      height: none
      stereo_gap: none
@@ -591,22 +621,29 @@ per stage every ``S`` seconds:
 
 With a display, a third line, ``render:quad``, gives the view; its ``age`` is the end-to-end
 latency. Lines that start with ``└`` add what a stage counts: captures that were replaced before
-being read, frames without a pose, or the runtime's frame-request rate.
+being read, frames without a pose, or the runtime's frame-request rate. The counts are totals
+since the start: one that stays the same from block to block is over, and one that climbs is
+happening now. A live camera's first frames can go without a pose while its exposure settles.
 
 .. _televiz-troubleshooting:
 
 Troubleshooting
 ---------------
 
-- **"the camera is opened by the camera_viz example, which is not in this environment"** —
+- **"the camera is opened by the camera_viz example, which is not in this environment"**, or
+  **"the picture is placed by the camera_viz example, which cannot be imported here"** —
   install ``camera_viz`` into the same environment: step 2 of :ref:`televiz-setup`.
 - **"pose.type cuvslam needs the cuvslam Python package"**, or **"the installed cuvslam ... has a
   different Python API"** — run step 4 of :ref:`televiz-setup`, which installs the release
   this example uses.
 - **"the wheel could not be installed; --build builds the Python package instead"** — rerun the
   command of step 4 with ``--build``.
-- **CuPy cannot load its CUDA libraries on a CUDA 13 machine** — reinstalling the wheel or
-  ``camera_viz`` brings back CuPy for CUDA 12; repeat step 3 of :ref:`televiz-setup`.
+- **CuPy cannot load its CUDA libraries on a CUDA 13 machine** — reinstalling the wheel,
+  ``camera_viz`` or ``televiz`` brings back CuPy for CUDA 12; repeat step 3 of
+  :ref:`televiz-setup`.
+- **"ZedSource requires CuPy + pyzed"** — the ZED SDK's Python API is not in this environment.
+  Install it as under ZED in :ref:`televiz-cameras`, with ``.venv`` active. The
+  ``camera_viz.sh`` that the message names sets up an environment of its own.
 - **"No module named 'isaaccapture_examples'"** — the environment is not active, or the example
   is not installed in it. Activate ``.venv`` and repeat step 2.
 - **The run waits at "waiting for the headset to connect"** — the runtime is up and no headset
@@ -658,7 +695,8 @@ A run is a pipeline of stages, each on its own thread, that hand each other the 
        ├── pipeline/          — config, stage base, mailboxes, statistics, actions
        ├── sources/           — the camera stage and its rectification
        ├── stages/            — the tracker stage and the corrections to its pose
-       └── render/            — the plane, the viewpoint, recenter, the window
+       └── render/            — the plane, its placement and controls, the viewpoint,
+                                recenter, the window
 
 - **The camera stage**
   (:code-file:`sources/stereo_camera.py <examples/televiz/python/isaaccapture_examples/televiz/sources/stereo_camera.py>`)
@@ -675,9 +713,11 @@ A run is a pipeline of stages, each on its own thread, that hand each other the 
   the IMU when there is one, and nothing while tracking is lost.
 - **The view stage**
   (:code-file:`render/quad_stage.py <examples/televiz/python/isaaccapture_examples/televiz/render/quad_stage.py>`)
-  joins each image to the pose of the same timestamp and places one flat plane: its orientation
-  follows the camera and its position follows the head. In the headset the plane is a native
-  OpenXR quad layer on a ``VizSession``; the desktop window draws the same plane itself.
+  joins each image to the pose of the same timestamp and places one flat plane where the lock
+  mode of the ``placement`` section puts it
+  (:code-file:`render/placement.py <examples/televiz/python/isaaccapture_examples/televiz/render/placement.py>`).
+  In the headset the plane is a native OpenXR quad layer on a ``VizSession``; the desktop window
+  draws the same plane itself.
 - **The viewpoint**
   (:code-file:`render/viewpoint.py <examples/televiz/python/isaaccapture_examples/televiz/render/viewpoint.py>`)
   owns the one transform between the tracker's map and the headset's world, which a recenter

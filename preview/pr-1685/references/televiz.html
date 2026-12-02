@@ -534,7 +534,8 @@ uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </s
 </div>
 </li>
 <li><p><strong>CuPy for CUDA 13.</strong> Only on a machine with the CUDA 13 Toolkit: the steps above install CuPy
-for CUDA 12, so swap it, and again whenever you reinstall the wheel or <code class="docutils literal notranslate"><span class="pre">camera_viz</span></code>:</p>
+for CUDA 12, so swap it, and again whenever you reinstall the wheel, <code class="docutils literal notranslate"><span class="pre">camera_viz</span></code> or
+<code class="docutils literal notranslate"><span class="pre">televiz</span></code>:</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>uv<span class="w"> </span>pip<span class="w"> </span>uninstall<span class="w"> </span>cupy-cuda12x
 uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--reinstall-package<span class="w"> </span>cupy-cuda13x<span class="w"> </span>cupy-cuda13x
 </pre></div>
@@ -575,7 +576,8 @@ no camera and no headset.</p></li>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--check</span></code></p></td>
 <td><p>Resolve the config and print it and the pipeline, without starting anything. Needs no
-camera and no headset.</p></td>
+camera and no headset. It checks the config; that cuVSLAM and the camera’s SDK are
+installed shows in the first run.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--stats</span> <span class="pre">S</span></code></p></td>
 <td><p>Print each stage’s rate and latency every <code class="docutils literal notranslate"><span class="pre">S</span></code> seconds; see
@@ -721,9 +723,10 @@ comes with the <code class="docutils literal notranslate"><span class="pre">oakd
 captured (unrectified). In <code class="docutils literal notranslate"><span class="pre">replay.yaml</span></code>, set <code class="docutils literal notranslate"><span class="pre">source.camera.path</span></code> to it and
 <code class="docutils literal notranslate"><span class="pre">source.calibration</span></code> to its calibration file. A config whose recording is missing, or whose
 calibration file is missing or incomplete, is refused when it is loaded.</p>
-<p><a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/televiz/configs/calibrations/shw5g_calib.yaml" rel="noopener noreferrer" target="_blank">configs/calibrations/shw5g_calib.yaml</a> shows the calibration format: <code class="docutils literal notranslate"><span class="pre">K1</span></code>,
-<code class="docutils literal notranslate"><span class="pre">D1</span></code>, <code class="docutils literal notranslate"><span class="pre">K2</span></code>, <code class="docutils literal notranslate"><span class="pre">D2</span></code>, <code class="docutils literal notranslate"><span class="pre">R</span></code> and <code class="docutils literal notranslate"><span class="pre">T</span></code> in OpenCV’s conventions, <code class="docutils literal notranslate"><span class="pre">T</span></code> in metres, and one eye’s
-<code class="docutils literal notranslate"><span class="pre">image_width</span></code> and <code class="docutils literal notranslate"><span class="pre">image_height</span></code>. Two frame-aligned recordings, one per eye, become one with:</p>
+<p><a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/televiz/configs/calibrations/example_stereo_calib.yaml" rel="noopener noreferrer" target="_blank">configs/calibrations/example_stereo_calib.yaml</a> shows the calibration format:
+<code class="docutils literal notranslate"><span class="pre">K1</span></code>, <code class="docutils literal notranslate"><span class="pre">D1</span></code>, <code class="docutils literal notranslate"><span class="pre">K2</span></code>, <code class="docutils literal notranslate"><span class="pre">D2</span></code>, <code class="docutils literal notranslate"><span class="pre">R</span></code> and <code class="docutils literal notranslate"><span class="pre">T</span></code> in OpenCV’s conventions, <code class="docutils literal notranslate"><span class="pre">T</span></code> in metres, and one
+eye’s <code class="docutils literal notranslate"><span class="pre">image_width</span></code> and <code class="docutils literal notranslate"><span class="pre">image_height</span></code>. Its values are one camera pair’s and serve as an
+example only. Two frame-aligned recordings, one per eye, become one with:</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>ffmpeg<span class="w"> </span>-i<span class="w"> </span>left.mp4<span class="w"> </span>-i<span class="w"> </span>right.mp4<span class="w"> </span>-filter_complex<span class="w"> </span>hstack<span class="w"> </span>sbs.mp4
 </pre></div>
 </div>
@@ -791,11 +794,13 @@ lean or walk and it comes with you.</p></td>
 <td><p>The picture stays where it was seated. Lean or walk and you move against it.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">lazy</span></code></p></td>
-<td><p>As <code class="docutils literal notranslate"><span class="pre">world</span></code>, and when you have looked away from the picture it glides back in front of
-you. That also happens when the camera turns and your head does not: the picture then
-sits in front of you and no longer where the camera looks, until the next recenter. The
-knobs are <code class="docutils literal notranslate"><span class="pre">look_away_angle_deg</span></code>, <code class="docutils literal notranslate"><span class="pre">reposition_distance</span></code>, <code class="docutils literal notranslate"><span class="pre">reposition_delay_s</span></code> and
-<code class="docutils literal notranslate"><span class="pre">transition_duration_s</span></code>.</p></td>
+<td><p>As <code class="docutils literal notranslate"><span class="pre">world</span></code>, and once the picture is no longer in front of you it glides back there, at
+the camera’s tilt: after you look away or walk, and also after the camera turns and your
+head does not. It then sits in front of you and no longer where the camera looks, until
+the next recenter, and turns with the camera from there. “No longer in front of you” is
+<code class="docutils literal notranslate"><span class="pre">look_away_angle_deg</span></code> from where you look, or <code class="docutils literal notranslate"><span class="pre">reposition_distance</span></code> from where it
+would be seated now, for <code class="docutils literal notranslate"><span class="pre">reposition_delay_s</span></code>; the glide takes
+<code class="docutils literal notranslate"><span class="pre">transition_duration_s</span></code>. With the default half metre at 2 m, about 14° is enough.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">head</span></code></p></td>
 <td><p>The picture stays in front of your eyes and nothing is stabilized, as in camera_viz.</p></td>
@@ -807,15 +812,21 @@ knobs are <code class="docutils literal notranslate"><span class="pre">look_away
 camera’s field of view at any distance, so what it shows keeps its true angular size. With
 <code class="docutils literal notranslate"><span class="pre">size:</span> <span class="pre">[width,</span> <span class="pre">height]</span></code> in metres it is a screen of that size, which looks smaller from
 farther away. A recenter seats the picture anew on the camera’s axis.</p>
+<p>The stabilization can be switched off while the example runs, with the controller input bound to
+<code class="docutils literal notranslate"><span class="pre">stabilization</span></code> (<a class="reference internal" href="#televiz-controls"><span class="std std-ref">Controller bindings</span></a>). The picture then no longer turns with the camera: it
+is placed from your head alone, in the same four lock modes, as camera_viz places one. The
+tracker keeps running, and a frame is still shown once it has its pose. Switched back on, the
+view recenters, so the picture is in front of you again.</p>
 </section>
 <section id="controller-bindings">
 <span id="televiz-controls"></span><h3><a class="toc-backref" href="#id15" role="doc-backlink">Controller bindings</a><a class="headerlink" href="#controller-bindings" title="Link to this heading">#</a></h3>
 <p>In the headset the controllers retune the view live, without editing the YAML and restarting.
 The configs in <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/examples/televiz/configs" rel="noopener noreferrer" target="_blank">configs/</a> come with the layout of
-<a class="reference internal" href="camera_streaming.html#camera-streaming-controls"><span class="std std-ref">camera_viz</span></a> bound. The right hand changes how the picture
-reads; the left, its size and height:</p>
+<a class="reference internal" href="camera_streaming.html#camera-streaming-controls"><span class="std std-ref">camera_viz</span></a> bound, with this example’s stabilization on the
+button that cycles the shape there. The right hand changes how the picture reads; the left, its
+size and height:</p>
 <figure class="align-default" id="id2">
-<a class="reference internal image-reference" href="../_images/televiz-controls.png"><img alt="Televiz XR controller bindings: the left controller sets the picture's size and height and resets the view; the right controller sets depth, lock mode, mono or stereo, and recenters." src="../_images/televiz-controls.png" style="width: 100%;" />
+<a class="reference internal image-reference" href="../_images/televiz-controls.png"><img alt="Televiz XR controller bindings: the left controller sets the picture's size and height, switches the stabilization and resets the view; the right controller sets depth, lock mode, mono or stereo, and recenters." src="../_images/televiz-controls.png" style="width: 100%;" />
 </a>
 <figcaption>
 <p><span class="caption-text">Bindings at a glance. The table below is the same thing in words.</span><a class="headerlink" href="#id2" title="Link to this image">#</a></p>
@@ -845,30 +856,38 @@ it sets the whole scene farther back. Stereo pictures only.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">A</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">lock_mode</span></code></p></td>
-<td><p>Cycles the lock mode: <code class="docutils literal notranslate"><span class="pre">world</span></code> → <code class="docutils literal notranslate"><span class="pre">head</span></code> → <code class="docutils literal notranslate"><span class="pre">gimbal</span></code> → <code class="docutils literal notranslate"><span class="pre">lazy</span></code>.</p></td>
+<td><p>Cycles the lock mode: <code class="docutils literal notranslate"><span class="pre">world</span></code> → <code class="docutils literal notranslate"><span class="pre">head</span></code> → <code class="docutils literal notranslate"><span class="pre">gimbal</span></code> → <code class="docutils literal notranslate"><span class="pre">lazy</span></code>, on from the YAML’s.
+The shipped configs start at <code class="docutils literal notranslate"><span class="pre">gimbal</span></code>, so the first press gives <code class="docutils literal notranslate"><span class="pre">lazy</span></code>.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">B</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">mono_stereo</span></code></p></td>
 <td><p>Shows both eyes the left image, or each eye its own again. Stereo pictures only.</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">Y</span></code></p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">reset</span></code></p></td>
-<td><p>Puts the view back to the YAML’s values: lock mode, size, height, gap and stereo.</p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">X</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">stabilization</span></code></p></td>
+<td><p>Switches the stabilization off, and on again. Off, the picture is placed from your head
+alone, as in camera_viz, and no longer turns with the camera. Back on, the view
+recenters.</p></td>
 </tr>
-<tr class="row-odd"><td><p>Left stick ←/→</p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">Y</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">reset</span></code></p></td>
+<td><p>Puts the view back to the YAML’s values: lock mode, size, height, gap and stereo, with
+the stabilization on.</p></td>
+</tr>
+<tr class="row-even"><td><p>Left stick ←/→</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">size</span></code></p></td>
 <td><p>The picture’s size, with its aspect ratio kept.</p></td>
 </tr>
-<tr class="row-even"><td><p>Left stick ↑/↓</p></td>
+<tr class="row-odd"><td><p>Left stick ↑/↓</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">height</span></code></p></td>
 <td><p>The picture’s height (<code class="docutils literal notranslate"><span class="pre">placement.offset_y</span></code>).</p></td>
 </tr>
 </tbody>
 </table>
 </div>
-<p><code class="docutils literal notranslate"><span class="pre">X</span></code> is free: it cycles the shape in camera_viz, and this example has one. A change shows in the
-log and on a head-locked panel in the headset that hides again after about 2.5 seconds. Nothing is
-written back to the YAML.</p>
+<p>A change shows in the log and on a head-locked panel in the headset that hides again after about
+2.5 seconds. The runtime composites the panel, so with <code class="docutils literal notranslate"><span class="pre">render.composition:</span> <span class="pre">builtin</span></code> there is
+none and a change shows in the log only. Nothing is written back to the YAML.</p>
 <p>The bindings are the <code class="docutils literal notranslate"><span class="pre">bindings</span></code> section. Each line gives one function its input, and the word
 <code class="docutils literal notranslate"><span class="pre">none</span></code> takes it away:</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">bindings</span><span class="p">:</span>
@@ -876,14 +895,17 @@ written back to the YAML.</p>
 <span class="w">  </span><span class="nt">lock_mode</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">right_primary</span><span class="w">         </span><span class="c1"># A</span>
 <span class="w">  </span><span class="nt">mono_stereo</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">right_secondary</span><span class="w">     </span><span class="c1"># B</span>
 <span class="w">  </span><span class="nt">reset</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">left_secondary</span><span class="w">            </span><span class="c1"># Y</span>
+<span class="w">  </span><span class="nt">stabilization</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">left_primary</span><span class="w">      </span><span class="c1"># X</span>
 <span class="w">  </span><span class="nt">size</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">left_thumbstick_x</span>
 <span class="w">  </span><span class="nt">height</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">left_thumbstick_y</span>
 <span class="w">  </span><span class="nt">stereo_gap</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">right_thumbstick_x</span>
 </pre></div>
 </div>
 <p>A button is named by role: <code class="docutils literal notranslate"><span class="pre">left_</span></code> or <code class="docutils literal notranslate"><span class="pre">right_</span></code> followed by <code class="docutils literal notranslate"><span class="pre">squeeze</span></code>, <code class="docutils literal notranslate"><span class="pre">trigger</span></code>,
-<code class="docutils literal notranslate"><span class="pre">primary</span></code>, <code class="docutils literal notranslate"><span class="pre">secondary</span></code> or <code class="docutils literal notranslate"><span class="pre">thumbstick</span></code>, and <code class="docutils literal notranslate"><span class="pre">left_menu</span></code>. A stick axis is <code class="docutils literal notranslate"><span class="pre">left_</span></code> or
-<code class="docutils literal notranslate"><span class="pre">right_</span></code> followed by <code class="docutils literal notranslate"><span class="pre">thumbstick_x</span></code> or <code class="docutils literal notranslate"><span class="pre">thumbstick_y</span></code>.</p>
+<code class="docutils literal notranslate"><span class="pre">primary</span></code>, <code class="docutils literal notranslate"><span class="pre">secondary</span></code> or <code class="docutils literal notranslate"><span class="pre">thumbstick</span></code>, and <code class="docutils literal notranslate"><span class="pre">left_menu</span></code>. <code class="docutils literal notranslate"><span class="pre">primary</span></code> is <code class="docutils literal notranslate"><span class="pre">A</span></code> on the right
+and <code class="docutils literal notranslate"><span class="pre">X</span></code> on the left on most controllers; some print the letters the other way round. A stick
+axis is <code class="docutils literal notranslate"><span class="pre">left_</span></code> or <code class="docutils literal notranslate"><span class="pre">right_</span></code> followed by <code class="docutils literal notranslate"><span class="pre">thumbstick_x</span></code> or <code class="docutils literal notranslate"><span class="pre">thumbstick_y</span></code>. An input serves
+one binding, and the <code class="docutils literal notranslate"><span class="pre">hold</span></code> input none.</p>
 <div class="admonition note">
 <p class="admonition-title">Note</p>
 <p>Controllers worn for teleoperation already give their buttons and sticks a meaning. In a
@@ -902,8 +924,11 @@ section; <a class="reference internal" href="#televiz-configuration"><span class
 <li><p><strong>The controller input</strong> bound to <code class="docutils literal notranslate"><span class="pre">recenter</span></code>: a click of the right stick in the shipped
 configs.</p></li>
 </ul>
-<p>The view also recenters by itself onto the first tracked pose, and when the headset’s own origin
-jumps, which is what a recenter on the client looks like to the example.</p>
+<p>The view also recenters by itself onto the first tracked pose.</p>
+<p>A recenter on the headset itself moves the headset’s own origin, and the picture with it; recenter
+the example afterwards. With <code class="docutils literal notranslate"><span class="pre">viewpoint.auto_relatch:</span> <span class="pre">true</span></code> the example does so by itself when
+that origin jumps. It is off by default: a pose stream that stalls and catches up while you move
+looks the same, and the recenter then moves a picture that its lock mode holds in place.</p>
 </section>
 </section>
 <section id="cuvslam">
@@ -966,14 +991,17 @@ relative path is resolved against the config file’s directory.</p>
 <span class="w">  </span><span class="nt">size</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">null</span><span class="w">                 </span><span class="c1"># [width, height] in metres; null: the</span>
 <span class="w">                             </span><span class="c1"># camera's field of view at that distance</span>
 <span class="w">  </span><span class="nt">offset_x</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.0</span><span class="w">              </span><span class="c1"># metres to the right of straight ahead</span>
-<span class="w">  </span><span class="nt">offset_y</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.0</span><span class="w">              </span><span class="c1"># metres up, both as the camera sees it</span>
-<span class="w">  </span><span class="nt">look_away_angle_deg</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">45.0</span><span class="w">  </span><span class="c1"># lazy: looking this far away from the picture</span>
-<span class="w">  </span><span class="nt">reposition_distance</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.5</span><span class="w">   </span><span class="c1"># or moving this many metres from its seat,</span>
+<span class="w">  </span><span class="nt">offset_y</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.0</span><span class="w">              </span><span class="c1"># metres up; both as the camera sees it, and</span>
+<span class="w">                             </span><span class="c1"># in head mode as you do</span>
+<span class="w">  </span><span class="nt">look_away_angle_deg</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">45.0</span><span class="w">  </span><span class="c1"># lazy: the picture this far from where you look,</span>
+<span class="w">  </span><span class="nt">reposition_distance</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.5</span><span class="w">   </span><span class="c1"># or this many metres from where it would be</span>
+<span class="w">                             </span><span class="c1"># seated now (0: the angle alone decides),</span>
 <span class="w">  </span><span class="nt">reposition_delay_s</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.5</span><span class="w">    </span><span class="c1"># for this long, brings it back</span>
 <span class="w">  </span><span class="nt">transition_duration_s</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.3</span><span class="w"> </span><span class="c1"># over this long</span>
 <span class="w">  </span><span class="nt">stereo_plane_distance_cm</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.0</span>
 <span class="w">                             </span><span class="l l-Scalar l-Scalar-Plain"># the gap between the two eyes' planes,</span>
-<span class="w">                             </span><span class="l l-Scalar l-Scalar-Plain"># within -10..10</span>
+<span class="w">                             </span><span class="l l-Scalar l-Scalar-Plain"># within -10..10 and held at nine tenths of</span>
+<span class="w">                             </span><span class="l l-Scalar l-Scalar-Plain"># the distance between your eyes</span>
 
 <span class="nt">render</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">stereo</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span><span class="w">               </span><span class="c1"># false: both eyes show the same image</span>
@@ -983,7 +1011,7 @@ relative path is resolved against the config file’s directory.</p>
 
 <span class="nt">viewpoint</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">recenter_on_first_pose</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
-<span class="w">  </span><span class="nt">auto_relatch</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span><span class="w">         </span><span class="c1"># recenter when the headset's origin jumps</span>
+<span class="w">  </span><span class="nt">auto_relatch</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">false</span><span class="w">        </span><span class="c1"># true: recenter when the headset's origin jumps</span>
 <span class="w">  </span><span class="nt">auto_recenter_threshold_m</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.0</span>
 <span class="w">                             </span><span class="l l-Scalar l-Scalar-Plain"># recenter when the head stays farther than</span>
 <span class="w">                             </span><span class="l l-Scalar l-Scalar-Plain"># this from the anchor; 0</span><span class="p p-Indicator">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">off</span>
@@ -999,6 +1027,7 @@ relative path is resolved against the config file’s directory.</p>
 <span class="w">  </span><span class="nt">lock_mode</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">none</span>
 <span class="w">  </span><span class="nt">mono_stereo</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">none</span>
 <span class="w">  </span><span class="nt">reset</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">none</span>
+<span class="w">  </span><span class="nt">stabilization</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">none</span>
 <span class="w">  </span><span class="nt">size</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">none</span>
 <span class="w">  </span><span class="nt">height</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">none</span>
 <span class="w">  </span><span class="nt">stereo_gap</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">none</span>
@@ -1064,20 +1093,27 @@ including this stage.</p></td>
 </div>
 <p>With a display, a third line, <code class="docutils literal notranslate"><span class="pre">render:quad</span></code>, gives the view; its <code class="docutils literal notranslate"><span class="pre">age</span></code> is the end-to-end
 latency. Lines that start with <code class="docutils literal notranslate"><span class="pre">└</span></code> add what a stage counts: captures that were replaced before
-being read, frames without a pose, or the runtime’s frame-request rate.</p>
+being read, frames without a pose, or the runtime’s frame-request rate. The counts are totals
+since the start: one that stays the same from block to block is over, and one that climbs is
+happening now. A live camera’s first frames can go without a pose while its exposure settles.</p>
 </section>
 <section id="troubleshooting">
 <span id="televiz-troubleshooting"></span><h2><a class="toc-backref" href="#id20" role="doc-backlink">Troubleshooting</a><a class="headerlink" href="#troubleshooting" title="Link to this heading">#</a></h2>
 <ul class="simple">
-<li><p><strong>“the camera is opened by the camera_viz example, which is not in this environment”</strong> —
+<li><p><strong>“the camera is opened by the camera_viz example, which is not in this environment”</strong>, or
+<strong>“the picture is placed by the camera_viz example, which cannot be imported here”</strong> —
 install <code class="docutils literal notranslate"><span class="pre">camera_viz</span></code> into the same environment: step 2 of <a class="reference internal" href="#televiz-setup"><span class="std std-ref">Setup</span></a>.</p></li>
 <li><p><strong>“pose.type cuvslam needs the cuvslam Python package”</strong>, or <strong>“the installed cuvslam … has a
 different Python API”</strong> — run step 4 of <a class="reference internal" href="#televiz-setup"><span class="std std-ref">Setup</span></a>, which installs the release
 this example uses.</p></li>
 <li><p><strong>“the wheel could not be installed; –build builds the Python package instead”</strong> — rerun the
 command of step 4 with <code class="docutils literal notranslate"><span class="pre">--build</span></code>.</p></li>
-<li><p><strong>CuPy cannot load its CUDA libraries on a CUDA 13 machine</strong> — reinstalling the wheel or
-<code class="docutils literal notranslate"><span class="pre">camera_viz</span></code> brings back CuPy for CUDA 12; repeat step 3 of <a class="reference internal" href="#televiz-setup"><span class="std std-ref">Setup</span></a>.</p></li>
+<li><p><strong>CuPy cannot load its CUDA libraries on a CUDA 13 machine</strong> — reinstalling the wheel,
+<code class="docutils literal notranslate"><span class="pre">camera_viz</span></code> or <code class="docutils literal notranslate"><span class="pre">televiz</span></code> brings back CuPy for CUDA 12; repeat step 3 of
+<a class="reference internal" href="#televiz-setup"><span class="std std-ref">Setup</span></a>.</p></li>
+<li><p><strong>“ZedSource requires CuPy + pyzed”</strong> — the ZED SDK’s Python API is not in this environment.
+Install it as under ZED in <a class="reference internal" href="#televiz-cameras"><span class="std std-ref">Running with a real camera</span></a>, with <code class="docutils literal notranslate"><span class="pre">.venv</span></code> active. The
+<code class="docutils literal notranslate"><span class="pre">camera_viz.sh</span></code> that the message names sets up an environment of its own.</p></li>
 <li><p><strong>“No module named ‘isaaccapture_examples’”</strong> — the environment is not active, or the example
 is not installed in it. Activate <code class="docutils literal notranslate"><span class="pre">.venv</span></code> and repeat step 2.</p></li>
 <li><p><strong>The run waits at “waiting for the headset to connect”</strong> — the runtime is up and no headset
@@ -1124,7 +1160,8 @@ once at start. The room is still drawn; judge by the rates that follow.</p></li>
     ├── pipeline/          — config, stage base, mailboxes, statistics, actions
     ├── sources/           — the camera stage and its rectification
     ├── stages/            — the tracker stage and the corrections to its pose
-    └── render/            — the plane, the viewpoint, recenter, the window
+    └── render/            — the plane, its placement and controls, the viewpoint,
+                             recenter, the window
 </pre></div>
 </div>
 <ul class="simple">
@@ -1143,9 +1180,11 @@ decide what is published from the tracker’s output: the up direction at start,
 the IMU when there is one, and nothing while tracking is lost.</p></li>
 <li><p><strong>The view stage</strong>
 (<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/televiz/python/isaaccapture_examples/televiz/render/quad_stage.py" rel="noopener noreferrer" target="_blank">render/quad_stage.py</a>)
-joins each image to the pose of the same timestamp and places one flat plane: its orientation
-follows the camera and its position follows the head. In the headset the plane is a native
-OpenXR quad layer on a <code class="docutils literal notranslate"><span class="pre">VizSession</span></code>; the desktop window draws the same plane itself.</p></li>
+joins each image to the pose of the same timestamp and places one flat plane where the lock
+mode of the <code class="docutils literal notranslate"><span class="pre">placement</span></code> section puts it
+(<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/televiz/python/isaaccapture_examples/televiz/render/placement.py" rel="noopener noreferrer" target="_blank">render/placement.py</a>).
+In the headset the plane is a native OpenXR quad layer on a <code class="docutils literal notranslate"><span class="pre">VizSession</span></code>; the desktop window
+draws the same plane itself.</p></li>
 <li><p><strong>The viewpoint</strong>
 (<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/televiz/python/isaaccapture_examples/televiz/render/viewpoint.py" rel="noopener noreferrer" target="_blank">render/viewpoint.py</a>)
 owns the one transform between the tracker’s map and the headset’s world, which a recenter
