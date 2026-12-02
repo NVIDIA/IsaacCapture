@@ -34,7 +34,7 @@ import { NO_CONTROL_TOKEN_REASON, NO_OPERATOR_REASON, computeEligibility, withOp
 import { canMaskText, secretBoxProps } from "./secretBox";
 import { MAX_TASK_DETAILS_CHARS } from "./recordingTypes";
 import { INITIAL_RECORDING_UI_STATE, recordingUiReducer, type CommandPhase, type RecordingPhase } from "./recordingUiReducer";
-import { pressAgainWords, useSecondPress } from "./secondPress";
+import { pressAgainWords, pressTwiceWords, useSecondPress } from "./secondPress";
 import { RecordingCommandUncertainError } from "./useCaptureSession";
 import { useVoiceRecognition, type VoiceRecognitionStatus } from "./useVoiceRecognition";
 import { parseVoicePhrase } from "./voiceCommands";
@@ -890,7 +890,7 @@ export function RecordingPanel({
             disabled={!eligibility.startEpisode.allowed}
             title={eligibility.startEpisode.reason ?? undefined}
           >
-            Record (<kbd>s</kbd> <kbd>s</kbd>)
+            Record (<kbd>s</kbd>)
           </button>
           <button
             type="button"
@@ -911,11 +911,14 @@ export function RecordingPanel({
             Discard (<kbd>a</kbd>)
           </button>
         </div>
-        {/* Said under the three buttons while a first press of S waits for its second, so that nothing moves. */}
-        {startWaits && (
+        {/* Under the three buttons: the key is shown once in Record, so its two presses are said here, and while
+            a first press waits for its second the same line says so, so that nothing moves. */}
+        {startWaits ? (
           <p className="recording-feedback recording-press-again" role="status">
             {pressAgainWords("to start")}
           </p>
+        ) : (
+          <p className="recording-press-twice">{pressTwiceWords("to start")}</p>
         )}
         <div className="recording-actions-divider" />
         <div className="recording-actions recording-actions--secondary">

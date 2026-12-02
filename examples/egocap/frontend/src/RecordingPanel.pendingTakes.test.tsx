@@ -285,7 +285,7 @@ describe("a take whose video encoder did not stop", () => {
     fireEvent.keyDown(window, { key: "r" });
     expect(given.onNewBatch).not.toHaveBeenCalled();
     // Record is held as for any interrupted take, and nothing says to restart.
-    expect(button(/record \(s s\)/i).title).toBe("A take was interrupted -- recover or discard it first");
+    expect(button(/record \(s\)/i).title).toBe("A take was interrupted -- recover or discard it first");
     expect(document.body.textContent).not.toContain("restart");
   });
 
@@ -293,7 +293,7 @@ describe("a take whose video encoder did not stop", () => {
     const given = actions();
     panel({ recordingSnapshot: heldSnapshot(takeHeldByEncoder()), actions: given });
     // A new batch cannot close the session of such a take: the backend would refuse it and fail the session.
-    for (const name of [/record \(s s\)/i, /new batch \(r\)/i]) expect([button(name).disabled, button(name).title]).toEqual([true, RESTART]);
+    for (const name of [/record \(s\)/i, /new batch \(r\)/i]) expect([button(name).disabled, button(name).title]).toEqual([true, RESTART]);
     for (const key of ["s", "s", "r"]) fireEvent.keyDown(window, { key });
     expect(given.onStartEpisode).not.toHaveBeenCalled();
     expect(given.onNewBatch).not.toHaveBeenCalled();
