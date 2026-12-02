@@ -27,6 +27,7 @@ namespace
 {
 constexpr int64_t kStaleNs = 200'000'000;
 constexpr int64_t kMetadataPeriodNs = 1'000'000'000;
+constexpr int64_t kDeviceCheckRetryNs = 1'000'000'000;
 
 std::vector<uint8_t> read_bytes(const std::filesystem::path& path, size_t max_size)
 {
@@ -219,7 +220,7 @@ TactileSource::TactileSource(TactileConfig config, bool is_left, const std::stri
 {
 }
 
-void TactileSource::check_device(omniglove_device_t* device) const
+bool TactileSource::check_device(omniglove_device_t* device) const
 {
     const size_t size = omniglove_device_opaque_token(device, nullptr, 0);
     if (size < 2 || size > 4096 ||
@@ -240,12 +241,19 @@ void TactileSource::check_device(omniglove_device_t* device) const
         omniglove_control_result_t result{};
         result.struct_size = sizeof(result);
         const auto status = omniglove_device_bone_read(device, bone.data(), bone.size(), &length, 2000, &result);
-        if (status != OMNIGLOVE_CONTROL_COMPLETE || result.return_code || result.device_error_code ||
-            length != m_config.bone.size() || !std::equal(bone.begin(), bone.end(), m_config.bone.begin()))
+        if (status != OMNIGLOVE_CONTROL_COMPLETE || result.return_code || result.device_error_code)
         {
-            throw std::runtime_error("tactile BONE snapshot differs or could not be read; rebuild the layout");
+            isaaccapture::Logger::get("isaaccapture.plugins.omniglove.TactileSource")
+                ->warn("{} BONE read failed (status {}, return code {}, device error {}); will retry", m_collection_id,
+                       static_cast<int>(status), result.return_code, result.device_error_code);
+            return false;
+        }
+        if (length != m_config.bone.size() || !std::equal(bone.begin(), bone.end(), m_config.bone.begin()))
+        {
+            throw std::runtime_error("tactile BONE snapshot differs; rebuild the layout");
         }
     }
+    return true;
 }
 
 void TactileSource::on_sample(const omniglove_stream_sample_t& sample)
@@ -332,12 +340,26 @@ void TactileSource::pump(const core::OpenXRSessionHandles& handles, omniglove_de
         if (new_generation)
         {
             stop();
-            check_device(device);
-            now_ns = core::os_monotonic_now_ns();
             m_last_sample_ns = 0;
             m_generation = frame.generation;
             m_have_generation = true;
             m_last_sequence = 0;
+            m_device_verified = false;
+            m_next_device_check_ns = 0;
+        }
+        if (!m_device_verified)
+        {
+            if (now_ns < m_next_device_check_ns)
+            {
+                continue;
+            }
+            m_device_verified = check_device(device);
+            now_ns = core::os_monotonic_now_ns();
+            if (!m_device_verified)
+            {
+                m_next_device_check_ns = now_ns + kDeviceCheckRetryNs;
+                continue;
+            }
         }
         if (frame.sample_ns > now_ns || now_ns - frame.sample_ns >= kStaleNs ||
             (m_last_sample_ns && (frame.sample_ns <= m_last_sample_ns || frame.sequence <= m_last_sequence)))

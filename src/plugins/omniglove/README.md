@@ -18,7 +18,8 @@ The plugin also publishes standard `TactileDataArray` forces and
 `TactileMetadata` layouts for 746 taxels per configured hand. It copies the
 SDK's POSE_DATA tactile regions using the same session as POST_DATA hand
 tracking. Tactile processing and BONE checks run on a separate worker so USB
-control waits do not stall hand updates. Errors propagate to the main loop.
+control waits do not stall hand updates. Failed BONE reads are retried with
+the affected tactile source inactive.
 
 Prepare the SDK's personal hand calibration separately, then export an external
 version-1 layout (ordered 21 joints, segment/taxel bind poses, joint corrections

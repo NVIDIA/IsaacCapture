@@ -183,7 +183,8 @@ def main() -> None:
         or not args.calibration_id
         or not np.isfinite(args.newtons_per_lsb)
         or args.newtons_per_lsb <= 0
-        or args.newtons_per_lsb > np.finfo(np.float32).max / 255
+        or args.newtons_per_lsb > float(np.finfo(np.float32).max) / 255
+        or np.float32(args.newtons_per_lsb) == 0
     ):
         parser.error(
             "nonempty identity/calibration and finite positive float32 force scale required"

@@ -111,8 +111,9 @@ Metadata is published before forces, periodically during streaming, and again
 on recovery. Invalid or 200 ms stale samples withdraw the collections. The
 producer rejects old/future samples and logs malformed frames, queue drops
 and sequence gaps. Recovery rechecks identity and any BONE snapshot before
-publication. Consumers must be tested for correct invalidation and rediscovery
-with the target runtime.
+publication. If the BONE read fails, the affected tactile collection stays
+inactive while the plugin retries. Consumers must be tested for correct
+invalidation and rediscovery with the target runtime.
 
 The common timestamp comes from SDK monotonic sample time. A valid SDK UTC
 clock is preserved in raw nanoseconds; otherwise raw time falls back to common

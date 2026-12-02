@@ -198,7 +198,8 @@ void OmniglovePlugin::start_device_streams()
         }
         if (hand_state.tactile)
         {
-            hand_state.tactile->check_device(device);
+            // The worker retries a failed BONE read before publishing the first sample.
+            (void)hand_state.tactile->check_device(device);
             hand_state.tactile_context = { this, is_left, hand_state.tactile.get() };
             config.kind = OMNIGLOVE_STREAM_POSE_DATA;
             config.pose_components = OMNIGLOVE_POSE_COMPONENT_TACTILE;

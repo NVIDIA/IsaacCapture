@@ -10,12 +10,14 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <limits>
 #include <map>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace plugins::omniglove;
@@ -107,6 +109,7 @@ uintptr_t next_handle = 10;
 std::string device_token = "test-token";
 bool bone_matches = true;
 size_t bone_reads = 0;
+size_t bone_timeouts = 0;
 
 XrResult XRAPI_PTR create_collection(XrSession,
                                      const XrPushTensorCollectionCreateInfoNV* info,
@@ -187,6 +190,11 @@ extern "C" omniglove_control_status_t OMNIGLOVE_CALL omniglove_device_bone_read(
     omniglove_device_t*, uint8_t* out, size_t, size_t* size, uint32_t, omniglove_control_result_t*)
 {
     ++bone_reads;
+    if (bone_timeouts > 0)
+    {
+        --bone_timeouts;
+        return OMNIGLOVE_CONTROL_TIMEOUT;
+    }
     std::fill_n(out, OMNIGLOVE_BONE_MAX_SIZE, bone_matches ? 7 : 8);
     *size = OMNIGLOVE_BONE_MAX_SIZE;
     return OMNIGLOVE_CONTROL_COMPLETE;
@@ -344,6 +352,57 @@ TEST_CASE("invalid samples withdraw collections and reconnect checks BONE", "[un
     device_token = "other-device";
     CHECK_THROWS(source.check_device(device()));
     device_token = "test-token";
+}
+TEST_CASE("a BONE read timeout withholds only the reconnecting tactile source", "[unit][omniglove]")
+{
+    pushed.clear();
+    collections.clear();
+    device_token = "test-token";
+    bone_matches = true;
+    bone_reads = 0;
+    bone_timeouts = 0;
+    auto cfg = config();
+    cfg.bone.assign(OMNIGLOVE_BONE_MAX_SIZE, 7);
+    TactileSource reconnecting(std::move(cfg), true, "/test/reconnecting");
+    TactileSource unaffected(config(), true, "/test/unaffected");
+    Sample input;
+    auto& sample = input.sample;
+    reconnecting.on_sample(sample);
+    reconnecting.pump(handles(), device(), core::os_monotonic_now_ns());
+    REQUIRE(reconnecting.active());
+    REQUIRE(bone_reads == 1);
+
+    ++sample.connection_generation;
+    sample.sample_monotonic_ns = static_cast<uint64_t>(core::os_monotonic_now_ns());
+    bone_timeouts = 1;
+    reconnecting.on_sample(sample);
+    reconnecting.pump(handles(), device(), core::os_monotonic_now_ns());
+    CHECK_FALSE(reconnecting.active());
+    CHECK(collections.empty());
+    CHECK(pushed.size() == 2);
+
+    ++sample.source_sequence;
+    sample.sample_monotonic_ns = static_cast<uint64_t>(core::os_monotonic_now_ns());
+    reconnecting.on_sample(sample);
+    reconnecting.pump(handles(), device(), core::os_monotonic_now_ns());
+    CHECK(bone_reads == 2);
+    unaffected.on_sample(sample);
+    unaffected.pump(handles(), device(), core::os_monotonic_now_ns());
+    REQUIRE(unaffected.active());
+
+    std::this_thread::sleep_for(std::chrono::seconds(1));
+    ++sample.source_sequence;
+    sample.sample_monotonic_ns = static_cast<uint64_t>(core::os_monotonic_now_ns());
+    unaffected.on_sample(sample);
+    unaffected.pump(handles(), device(), core::os_monotonic_now_ns());
+    reconnecting.on_sample(sample);
+    reconnecting.pump(handles(), device(), core::os_monotonic_now_ns());
+    CHECK(bone_reads == 3);
+    CHECK(reconnecting.active());
+    CHECK(unaffected.active());
+    REQUIRE(pushed.size() >= 2);
+    CHECK(pushed[pushed.size() - 2].collection == "/test/reconnecting/metadata");
+    CHECK(pushed.back().collection == "/test/reconnecting");
 }
 TEST_CASE("bounded queues, future frames, metadata refresh and dual collection isolation", "[unit][omniglove]")
 {

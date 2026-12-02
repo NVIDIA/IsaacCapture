@@ -107,9 +107,19 @@ def test_export_requires_explicit_units_and_estimate_acceptance(exporter, tmp_pa
         "synthetic",
     ]
     assert subprocess.run(command, capture_output=True, check=False).returncode != 0
-    command += ["--newtons-per-lsb", "0.00980665"]
-    assert subprocess.run(command, capture_output=True, check=False).returncode != 0
+    scale = ["--newtons-per-lsb", "0.00980665"]
+    assert (
+        subprocess.run(command + scale, capture_output=True, check=False).returncode
+        != 0
+    )
     command += ["--allow-estimated-layout", "--allow-unverified-calibration"]
+    underflow = subprocess.run(
+        command + ["--newtons-per-lsb", "1e-100"], capture_output=True, check=False
+    )
+    assert underflow.returncode != 0
+    assert b"finite positive float32 force scale required" in underflow.stderr
+    assert not output.exists()
+    command += scale
     subprocess.run(command, check=True, capture_output=True)
     config = json.loads((output / "config.json").read_text())
     assert config["hand"] == "right"

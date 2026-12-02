@@ -51,7 +51,8 @@ class TactileSource
 {
 public:
     TactileSource(TactileConfig config, bool is_left, const std::string& collection_id);
-    void check_device(omniglove_device_t* device) const;
+    // Returns false if the BONE read needs a retry. Confirmed mismatches throw.
+    bool check_device(omniglove_device_t* device) const;
     void on_sample(const omniglove_stream_sample_t& sample);
     void pump(const core::OpenXRSessionHandles& handles, omniglove_device_t* device, int64_t now_ns);
     void stop();
@@ -79,7 +80,9 @@ private:
     uint64_t m_last_sequence = 0;
     int64_t m_last_sample_ns = 0;
     int64_t m_last_metadata_ns = 0;
+    int64_t m_next_device_check_ns = 0;
     bool m_have_generation = false;
+    bool m_device_verified = false;
     std::unique_ptr<core::SchemaPusher> m_data_pusher;
     std::unique_ptr<core::SchemaPusher> m_metadata_pusher;
 };
