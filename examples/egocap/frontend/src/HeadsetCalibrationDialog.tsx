@@ -352,7 +352,7 @@ function InstalledFile({ file }: { file: CalibrationFile }) {
       <div className="settings-list-main settings-list-main--stacked">
         <span className="settings-list-name">{file.name}</span>
         <span className="settings-note">{!file.present ? "Not installed" : file.readable === false ? "Installed, but it cannot be read" : facts.length === 0 ? "Installed" : sentence(facts.join(" · "))}</span>
-        {/* The backend's sentence, which leads with the file's name: a position or offsets file made with another
+        {/* The backend's sentence, which leads with the file's name: a position file made with another
             tracking source reads like any other and is wrong here. */}
         {typeof file.problem === "string" && file.problem !== "" && <span className="settings-note tone-warning">{reasonSentence(file.problem.replace(/\.$/, ""))}.</span>}
       </div>
