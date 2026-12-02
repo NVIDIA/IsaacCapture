@@ -3583,6 +3583,18 @@ async def test_an_install_that_failed_after_the_intrinsics_went_in_carries_the_w
     assert raised.value.extra["warning"] == POSITION_UNDER_OTHER_LENS
 
 
+def test_intrinsics_that_did_not_become_the_stations_say_nothing_of_the_position(world):
+    # An install whose intrinsics never reached the station's file replaced no lens calibration under the
+    # position, whatever position is there.
+    world.calibration.mkdir(exist_ok=True)
+    (world.calibration / "head_camera_extrinsics.json").write_text(json.dumps(POSITION))
+    (world.calibration / "head_camera_intrinsics.json").write_text(
+        json.dumps({**good_record(), "rms_calibrate_camera": 0.9})
+    )
+    job = SimpleNamespace(role="ego", records={"intrinsics": good_record()})
+    assert CalibrationService._position_outlived(job, world.calibration) is None
+
+
 async def test_a_position_that_could_not_be_solved_is_reported_beside_the_intrinsics_and_never_installed(
     world, monkeypatch
 ):
