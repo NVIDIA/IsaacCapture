@@ -28,8 +28,8 @@ def build_summary(
 ) -> dict[str, Any]:
     """The summary document for one run.
 
-    ``status`` is ``complete`` only when discovery was complete, nothing was interrupted, every job settled and
-    none failed. Unavailable jobs are counted separately: a missing optional capability is not a failure.
+    ``status`` is ``complete`` only when discovery was complete and unambiguous, nothing was interrupted, every
+    job settled and none failed. Unavailable jobs are counted apart: missing optional evidence is not a failure.
     """
     episodes: dict[str, Any] = {}
     outcomes = {"produced": 0, "reused": 0, "unavailable": 0, "failed": 0, "unsettled": 0}
@@ -66,6 +66,9 @@ def build_summary(
         status = "failed"
     elif incomplete_scan:
         status = "incomplete_discovery"
+    elif scan.get("conflicts"):
+        # Two paths claiming one recorder identity may be copies of one take; the results are not a clean census.
+        status = "conflicting_identities"
     elif outcomes["unsettled"]:
         status = "unsettled"
     else:

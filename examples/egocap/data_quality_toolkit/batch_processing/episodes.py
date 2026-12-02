@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -91,18 +92,22 @@ def _identity(path: Path) -> str | None:
 
 
 def source_revision(path: Path) -> str:
-    """A fingerprint of an episode's source files: names, sizes and modification times, two levels deep.
+    """A fingerprint of every file in an episode: relative name, size and modification time, chunks included.
 
-    Chunk files are not listed, so this is cheap on a large recording. It changes when a file is added, removed
-    or rewritten at the episode or source level, which is what a stale cached result has to notice.
+    It reads no file contents, only directory entries, so it is cheap next to decoding. Editing a sample in a
+    chunk changes that file's time (and usually size), so a result cached under the old revision is not reused.
+    A tool that rewrites a file and then restores both its size and its modification time would not be noticed.
     """
     digest = hashlib.sha256()
-    directories = [path, *(c for c in sorted(path.iterdir()) if c.is_dir())]
-    for directory in directories:
-        for entry in sorted(directory.iterdir(), key=lambda e: e.name):
-            if entry.is_file():
+    pending = [path]
+    while pending:
+        directory = pending.pop()
+        for entry in sorted(os.scandir(directory), key=lambda e: e.name):
+            if entry.is_dir(follow_symlinks=False):
+                pending.append(Path(entry.path))
+            elif entry.is_file():
                 stat = entry.stat()
-                relative = entry.relative_to(path).as_posix()
+                relative = Path(entry.path).relative_to(path).as_posix()
                 digest.update(f"{relative}\0{stat.st_size}\0{stat.st_mtime_ns}\n".encode())
     return digest.hexdigest()[:16]
 
@@ -222,15 +227,16 @@ def _scan_manifest(manifest: Path, result: ScanResult, register: Callable[..., N
 def _flag_conflicts(result: ScanResult) -> None:
     """Flag recorder identities claimed by more than one episode path; both stay in the list."""
     by_identity: dict[str, list[str]] = {}
+    paths: dict[str, list[str]] = {}
     for episode in result.episodes:
+        paths.setdefault(episode.episode_id, []).append(str(episode.path))
         identity = _identity(episode.path)
         if identity is not None:
             by_identity.setdefault(identity, []).append(episode.episode_id)
     result.conflicts = [
-        {"identity": identity, "episodes": ids} for identity, ids in sorted(by_identity.items()) if len(ids) > 1
+        {"identity": identity, "episodes": ids, "paths": [p for i in ids for p in paths[i]]}
+        for identity, ids in sorted(by_identity.items())
+        if len(ids) > 1
     ]
     # Episode ids must also be unique among themselves, whatever the recorder stamped.
-    counts: dict[str, int] = {}
-    for episode in result.episodes:
-        counts[episode.episode_id] = counts.get(episode.episode_id, 0) + 1
-    result.conflicts += [{"episode_id": i, "count": n} for i, n in sorted(counts.items()) if n > 1]
+    result.conflicts += [{"episode_id": i, "paths": p} for i, p in sorted(paths.items()) if len(p) > 1]

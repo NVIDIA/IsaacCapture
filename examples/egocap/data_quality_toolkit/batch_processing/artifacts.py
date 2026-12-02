@@ -19,7 +19,7 @@ import json
 import os
 import shutil
 import uuid
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -57,6 +57,15 @@ def job_key(
     return hashlib.sha256(json.dumps(canonical, sort_keys=True, default=str).encode()).hexdigest()[:20]
 
 
+def _file_digest(path: Path) -> str:
+    """SHA-256 of a file's content, read in blocks so a large video is not held in memory."""
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
 def _write_json(path: Path, data: Any) -> None:
     """Write JSON and flush it to stable storage, so a published manifest is never a torn write."""
     with path.open("w") as handle:
@@ -73,33 +82,60 @@ class ArtifactStore:
         self.root = work_dir / "artifacts"
         self._staging = work_dir / "staging"
         self._locks = work_dir / "locks"
+        # Payload files already verified, as (path, size, mtime, digest), so a lookup need not re-read them.
+        self._verified: set[tuple[str, int, int, str]] = set()
 
     def directory(self, episode_id: str, process: str, key: str) -> Path:
         """Where the product of one job is published."""
         return self.root / safe_name(episode_id) / process / key
 
-    def lookup(self, episode_id: str, process: str, key: str) -> ArtifactHandle | None:
-        """The published product for a key, or None unless its manifest and every payload check out."""
+    def lookup(
+        self, episode_id: str, process: str, key: str, outputs: Sequence[str] = ()
+    ) -> ArtifactHandle | None:
+        """The published product for a key, or None unless it is complete and uncorrupted.
+
+        ``outputs`` are the payload types the process must publish; a product lacking one is not reusable.
+        """
         directory = self.directory(episode_id, process, key)
         try:
             manifest = json.loads((directory / MANIFEST_NAME).read_text())
         except (OSError, ValueError):
             return None
-        if not self._valid(directory, manifest, key):
+        if not self._valid(directory, manifest, key, outputs):
             return None
         return ArtifactHandle(process, key, directory, manifest)
 
-    @staticmethod
-    def _valid(directory: Path, manifest: Any, key: str) -> bool:
-        """A manifest is usable when it names this key and each payload exists with the recorded size."""
+    def _valid(self, directory: Path, manifest: Any, key: str, outputs: Sequence[str]) -> bool:
+        """Usable when the manifest names this key, lists every required output and each payload's digest holds."""
         if not isinstance(manifest, dict) or manifest.get("key") != key:
             return False
-        for payload in manifest.get("payloads", []):
-            try:
-                if (directory / payload["path"]).stat().st_size != payload["bytes"]:
-                    return False
-            except (OSError, KeyError, TypeError):
+        payloads = manifest.get("payloads")
+        # A manifest without a payload list proves nothing about what was published.
+        if not isinstance(payloads, list) or not all(isinstance(p, dict) for p in payloads):
+            return False
+        if not set(outputs) <= {p.get("type") for p in payloads}:
+            return False
+        return all(self._payload_intact(directory, p) for p in payloads)
+
+    def _payload_intact(self, directory: Path, payload: Mapping[str, Any]) -> bool:
+        """Whether a payload file exists with its recorded size and content digest.
+
+        A digest already verified for the same file (path, size and modification time) is not recomputed, so a
+        large product is hashed once per process rather than on every lookup.
+        """
+        try:
+            path = directory / payload["path"]
+            stat = path.stat()
+            if stat.st_size != payload["bytes"]:
                 return False
+            marker = (str(path), stat.st_size, stat.st_mtime_ns, payload["sha256"])
+            if marker in self._verified:
+                return True
+            if _file_digest(path) != payload["sha256"]:
+                return False
+        except (OSError, KeyError, TypeError):
+            return False
+        self._verified.add(marker)
         return True
 
     def stage(self) -> Path:
@@ -127,6 +163,7 @@ class ArtifactStore:
         process: str,
         key: str,
         result: ProcessResult,
+        outputs: Sequence[str] = (),
         details: Mapping[str, Any],
     ) -> ArtifactHandle:
         """Validate the staged payloads, write the manifest and publish the directory atomically.
@@ -135,6 +172,10 @@ class ArtifactStore:
         product is returned. Raises ``ValueError`` for a payload that is missing or escapes the directory.
         """
         entries = [self._payload_entry(staged, payload) for payload in result.payloads]
+        missing = sorted(set(outputs) - {p.type for p in result.payloads})
+        if missing:
+            # A process that skips a declared output has not produced what its consumers rely on.
+            raise ValueError(f"the process did not publish its declared outputs: {', '.join(missing)}")
         manifest = {
             "key": key,
             "process": process,
@@ -147,7 +188,7 @@ class ArtifactStore:
         _write_json(staged / MANIFEST_NAME, manifest)
         final = self.directory(episode_id, process, key)
         with self._key_lock(key):
-            existing = self.lookup(episode_id, process, key)
+            existing = self.lookup(episode_id, process, key, outputs)
             if existing is not None:
                 shutil.rmtree(staged, ignore_errors=True)
                 return existing
@@ -165,7 +206,12 @@ class ArtifactStore:
             raise ValueError(f"payload {payload.path!r} is outside the output directory")
         if not target.is_file():
             raise ValueError(f"payload {payload.path!r} was not written")
-        return {"path": payload.path, "type": payload.type, "bytes": target.stat().st_size}
+        return {
+            "path": payload.path,
+            "type": payload.type,
+            "bytes": target.stat().st_size,
+            "sha256": _file_digest(target),
+        }
 
     def discard(self, staged: Path) -> None:
         """Remove a staging directory that will not be published."""

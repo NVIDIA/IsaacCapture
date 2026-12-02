@@ -30,6 +30,8 @@ class Job:
     #: Keys of the prerequisite products this job consumes, by process name.
     input_keys: Mapping[str, str]
     options: Mapping[str, Any]
+    #: Output types the process must publish; a product lacking one is never reused.
+    outputs: tuple[str, ...] = ()
     #: A reason fixed at planning time that the job cannot run (missing evidence); None when it can.
     unavailable: str | None = None
 
@@ -65,6 +67,11 @@ def build_plan(
     episode is touched, so a bad request fails early.
     """
     overrides = overrides or {}
+    ids = [e.episode_id for e in episodes]
+    duplicated = sorted({i for i in ids if ids.count(i) > 1})
+    if duplicated:
+        # Jobs are keyed by episode id; two episodes sharing one would silently overwrite each other.
+        raise ValueError("ambiguous episode ids: " + ", ".join(duplicated))
     order = registry.order(targets)
     for name in overrides:
         if name not in order:
@@ -75,7 +82,6 @@ def build_plan(
     jobs: dict[str, tuple[Job, ...]] = {}
     for episode in episodes:
         keys: dict[str, str] = {}
-        reasons: dict[str, str | None] = {}
         built: list[Job] = []
         for name in order:
             definition = registry.get(name)
@@ -84,8 +90,18 @@ def build_plan(
                 name, definition.revision, definition.schema, options[name], episode.revision, input_keys
             )
             reason = definition.check_inputs(episode) if definition.check_inputs is not None else None
-            reasons[name] = reason
-            built.append(Job(episode, name, keys[name], definition.requires, input_keys, options[name], reason))
+            built.append(
+                Job(
+                    episode,
+                    name,
+                    keys[name],
+                    definition.requires,
+                    input_keys,
+                    options[name],
+                    definition.outputs,
+                    reason,
+                )
+            )
         jobs[episode.episode_id] = tuple(built)
     return Plan(tuple(targets), tuple(order), options, jobs)
 
@@ -96,7 +112,7 @@ def plan_counts(plan: Plan, store: ArtifactStore) -> dict[str, dict[str, int]]:
     for job in plan.all_jobs():
         if job.unavailable is not None:
             counts[job.process]["missing_inputs"] += 1
-        elif store.lookup(job.episode.episode_id, job.process, job.key) is not None:
+        elif store.lookup(job.episode.episode_id, job.process, job.key, job.outputs) is not None:
             counts[job.process]["cached"] += 1
         else:
             counts[job.process]["ready"] += 1

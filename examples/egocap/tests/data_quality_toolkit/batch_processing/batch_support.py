@@ -96,7 +96,7 @@ def make_registry(recorder: Recorder, revisions: dict[str, str] | None = None) -
             schema=f"{name}-v1",
             run=_body(recorder, name),
             description=f"fake {name}",
-            outputs=(f"{name}.txt",),
+            outputs=("text",),
             **kwargs,
         )
 

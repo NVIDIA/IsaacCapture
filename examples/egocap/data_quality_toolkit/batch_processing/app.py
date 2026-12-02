@@ -88,6 +88,11 @@ def start_run(
             "; ".join(f"{u['path']}: {u['reason']}" for u in found.unreadable) or "no supported episode layout"
         )
         return EXIT_USAGE, f"no episodes found under {source} ({reasons})"
+    ambiguous = [c for c in found.conflicts if "episode_id" in c]
+    if ambiguous:
+        # Two episodes under one id cannot be told apart in jobs, products or the summary: refuse before any work.
+        lines = [f"  {c['episode_id']}: " + " and ".join(c["paths"]) for c in ambiguous]
+        return EXIT_USAGE, "ambiguous episode ids; nothing was run:\n" + "\n".join(lines)
     run_id = run_id or new_run_id()
     directory = run_dir(work_dir, run_id)
     if (directory / RUN_MANIFEST).exists():
@@ -183,7 +188,7 @@ def _replay(
             continue
         outcome = record["outcome"]
         if outcome in ("produced", "reused"):
-            if store.lookup(job.episode.episode_id, job.process, job.key) is None:
+            if store.lookup(job.episode.episode_id, job.process, job.key, job.outputs) is None:
                 continue
         states[job.ident] = JobState(
             outcome,
