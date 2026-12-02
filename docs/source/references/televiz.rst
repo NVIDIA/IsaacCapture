@@ -251,7 +251,8 @@ A recording
 
 The recording is one video with the left and the right eye of each capture side by side, as
 captured (unrectified). In ``replay.yaml``, set ``source.camera.path`` to it and
-``source.calibration`` to its calibration file; a config whose recording is missing is refused.
+``source.calibration`` to its calibration file. A config whose recording is missing, or whose
+calibration file is missing or incomplete, is refused when it is loaded.
 
 :code-file:`configs/calibrations/shw5g_calib.yaml
 <examples/televiz/configs/calibrations/shw5g_calib.yaml>` shows the calibration format: ``K1``,
