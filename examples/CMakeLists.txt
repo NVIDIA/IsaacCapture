@@ -21,7 +21,7 @@ if(BUILD_EXAMPLES)
     add_subdirectory(soma_hand_publisher)
     add_subdirectory(tactile)
     add_subdirectory(haptic_feedback)
-    add_subdirectory(sharpa_avatar)
+    add_subdirectory(devices/sharpa_avatar)
     add_subdirectory(vehicle_teleop)
 elseif(BUILD_EXAMPLE_TELEOP_ROS2)
     # Only the ROS 2 reference integration (e.g. for Docker).
