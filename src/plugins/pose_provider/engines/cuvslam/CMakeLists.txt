@@ -27,21 +27,25 @@ if(POSE_ENGINE_CUVSLAM)
     endif()
     # libcuvslam.so searches only /usr/local/cuda/lib64 and LD_LIBRARY_PATH for these. Linking them into the executable
     # as well, kept by --no-as-needed, puts their directory in its RUNPATH; the loader then reuses them for
-    # libcuvslam.so.
+    # libcuvslam.so. Each is the one soname of its library among libcuvslam.so's strings: their majors can differ.
+    list(GET POSE_ENGINE_CUVSLAM_LIBRARIES 0 cuvslam_library)
+    file(STRINGS "${cuvslam_library}" needed REGEX "^lib(cudart|cublas|cusolver|cusparse)\\.so\\.[0-9]+$")
+    list(REMOVE_DUPLICATES needed)
     set(cuda_libraries "")
     foreach(name cudart cublas cusolver cusparse)
-        set(found "")
-        if(cuda_dir)
-            file(GLOB found "${cuda_dir}/lib${name}.so.*")
-            list(FILTER found INCLUDE REGEX "/lib${name}\\.so\\.[0-9]+$") # The soname, such as libcudart.so.13.
+        set(soname ${needed})
+        list(FILTER soname INCLUDE REGEX "^lib${name}\\.")
+        list(LENGTH soname count)
+        if(NOT count EQUAL 1)
+            message(FATAL_ERROR "POSE_ENGINE_CUVSLAM is ON, but '${cuvslam_library}' names ${count} lib${name}.so.<major> "
+                                "sonames, not one.")
         endif()
-        if(NOT found)
-            message(FATAL_ERROR "POSE_ENGINE_CUVSLAM is ON, but no lib${name}.so.<major> was found in '${cuda_dir}'. "
-                                "Install the CUDA toolkit of the cuVSLAM SDK's CUDA major version, or set "
-                                "CUVSLAM_CUDA_LIBRARY_DIR to a directory holding those libraries.")
+        if(NOT cuda_dir OR NOT EXISTS "${cuda_dir}/${soname}")
+            message(FATAL_ERROR "POSE_ENGINE_CUVSLAM is ON, but ${soname}, which libcuvslam.so names, is not in "
+                                "'${cuda_dir}'. Install a CUDA toolkit that has it, or set CUVSLAM_CUDA_LIBRARY_DIR to "
+                                "a directory holding it.")
         endif()
-        list(GET found 0 library)
-        list(APPEND cuda_libraries "${library}")
+        list(APPEND cuda_libraries "${cuda_dir}/${soname}")
     endforeach()
 
     add_library(pose_engine_cuvslam STATIC

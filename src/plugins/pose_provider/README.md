@@ -310,10 +310,10 @@ checks its SHA-256. The SDK is licensed under the
 February 25, 2026, which includes a restriction to NVIDIA Platforms; `--accept-license` accepts
 it. This adapter's Apache-2.0 license does not apply to the SDK. Read
 [External materials](#external-materials) before running the script. The plugin loads the CUDA runtime, cuBLAS,
-cuSOLVER and cuSPARSE libraries of the SDK's CUDA major version from the CUDA toolkit that CMake
-finds (`CUDAToolkit_ROOT` selects one). Without a toolkit, set `CUVSLAM_CUDA_LIBRARY_DIR` to a
-directory holding those libraries, such as the `nvidia/cu13/lib` directory that NVIDIA's CUDA 13
-Python wheels install. `CUDA_VISIBLE_DEVICES` selects the GPU.
+cuSOLVER and cuSPARSE libraries whose sonames `libcuvslam.so` names, from the CUDA toolkit that
+CMake finds (`CUDAToolkit_ROOT` selects one); their majors can differ. Without a toolkit, set
+`CUVSLAM_CUDA_LIBRARY_DIR` to a directory holding those libraries, such as the `nvidia/cu13/lib`
+directory that NVIDIA's CUDA 13 Python wheels install. `CUDA_VISIBLE_DEVICES` selects the GPU.
 
 With the adapter, the build also has `pose_provider_cuvslam_tests`: unit tests of the adapter's
 trust check and anchoring, and cases that run `PoseProvider` with cuVSLAM on a scripted camera input
