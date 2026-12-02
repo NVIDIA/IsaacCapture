@@ -73,6 +73,7 @@ function alone(anchor: TipAnchor, sizes: TipLayoutSizes): Point {
   const beyond: Point = [anchor.x + sizes.reach * dx, anchor.y + sizes.reach * dy];
   const { bounds, radius } = sizes;
   if (bounds === undefined) return beyond;
+  /** Whether a control with its middle at a point lies wholly inside the box. */
   const inside = ([x, y]: Point) => x >= bounds.left + radius && x <= bounds.right - radius && y >= bounds.top + radius && y <= bounds.bottom - radius;
   if (inside(beyond)) return beyond;
   // The other side of the fingertip keeps the control beside the fingertip and not on it.

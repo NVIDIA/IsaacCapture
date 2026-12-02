@@ -1243,6 +1243,19 @@ describe("seeing the hand under the skeleton", () => {
     expect(skeleton().value).toBe("hidden");
   });
 
+  it("hands the focus to the picture once a choice is made, so the keys are the labelling's again", async () => {
+    renderLabeler();
+    await findTip("Left index");
+    skeleton().focus();
+    // While the list has the focus its keys are its own: the arrows change its choice.
+    fireEvent.keyDown(skeleton(), { key: "3" });
+    expect(pickedNow()).toEqual([]);
+    fireEvent.change(skeleton(), { target: { value: "faint" } });
+    expect(document.activeElement).toBe(picture());
+    fireEvent.keyDown(document.activeElement as Element, { key: "3" });
+    expect(pickedNow()).toEqual(["Pick left middle"]);
+  });
+
   it("keeps the choice while a fingertip is placed and from frame to frame", async () => {
     renderLabeler();
     await findTip("Left index");

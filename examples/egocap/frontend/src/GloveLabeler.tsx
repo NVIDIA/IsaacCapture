@@ -446,6 +446,7 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
     // A picture shown whole has nowhere to go: its press is a click and nothing else.
     if (event.button !== 0 || from.zoom <= 1) return;
     const [startX, startY] = [event.clientX, event.clientY];
+    /** Move the picture with the pointer, once the pointer has gone further than a click's tremor. */
     const onMove = (moved: MouseEvent) => {
       const [dx, dy] = [moved.clientX - startX, moved.clientY - startY];
       if (!dragged.current && Math.hypot(dx, dy) < DRAG_START_PX) return;
@@ -453,6 +454,7 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
       setMoving(true);
       setView(panned(from, dx, dy, roomNow(), [width, height]));
     };
+    /** Let go of the picture where it is. */
     const onUp = () => {
       setMoving(false);
       window.removeEventListener("mousemove", onMove);
@@ -802,7 +804,18 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
                 </button>
                 <label className="settings-check">
                   Skeleton
-                  <select className="settings-input glove-bones" aria-label="Skeleton" title="How the skeleton's lines are drawn (key H)" value={bones} onChange={(event) => setBones(event.target.value as BonesShown)}>
+                  <select
+                    className="settings-input glove-bones"
+                    aria-label="Skeleton"
+                    title="How the skeleton's lines are drawn (key H)"
+                    value={bones}
+                    onChange={(event) => {
+                      setBones(event.target.value as BonesShown);
+                      // A list that keeps the focus keeps the keys too: the arrows would change its choice, and no
+                      // number would pick a fingertip. The focus goes to the picture, where the keys are the labelling's.
+                      pictureRef.current?.focus();
+                    }}
+                  >
                     {BONES_SHOWN.map((shown) => (
                       <option key={shown} value={shown}>
                         {shown}
