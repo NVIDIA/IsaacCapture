@@ -12,13 +12,15 @@
  * reset, an install) are made here so that only one of them is ever on its way.
  *
  * The picture is an image with an SVG laid over it whose view box is the image, so every overlay coordinate is
- * in image pixels whatever size the picture is shown at.
+ * in image pixels whatever size the picture is shown at. The two share a box that `glovePictureView` places in
+ * the room the picture has: fitted whole, or magnified and moved, with the marks drawn over it kept the same
+ * size on screen.
  *
  * Which fingertip is placed next never depends on hitting a mark in the picture: before a hand is fitted its
  * fingertips can be drawn on top of one another. A fingertip is picked with the buttons beside the picture or a
  * number key, and after each click the next fingertip of the same hand is picked, so a hand is five clicks in a row.
  */
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { reasonSentence } from "./calibrationApi";
 import {
   GloveInstallRefusal,
@@ -36,6 +38,7 @@ import {
   type HandTurn,
   type PixelPoint,
 } from "./gloveOffsetApi";
+import { MAX_ZOOM, PAN_STEP, ZOOM_STEP, fittedView, heldView, panned, pictureBox, wheelFactor, zoomWords, zoomedAbout, type Extent, type PictureView } from "./glovePictureView";
 import { layoutTipLabels, type TipAnchor, type TipLabel } from "./gloveTipLayout";
 import { sentence } from "./sentence";
 import { SettingsHttpError } from "./settingsApi";
@@ -129,6 +132,12 @@ const SIDE_LABEL: Record<HandSide, string> = { left: "Left", right: "Right" };
  * five and then the right hand's. None of them is a key of the recording page or of the take recorder.
  */
 export const PICK_KEYS: Record<HandSide, readonly string[]> = { left: ["1", "2", "3", "4", "5"], right: ["6", "7", "8", "9", "0"] };
+/** How the skeleton's lines are drawn: as they are, faint, or not at all, so the real hand under them can be seen. */
+const BONES_SHOWN = ["shown", "faint", "hidden"] as const;
+/** One of the ways the skeleton's lines are drawn. */
+type BonesShown = (typeof BONES_SHOWN)[number];
+/** How far the pointer moves with the button down before it is moving the picture and no longer clicking it, in screen pixels. */
+const DRAG_START_PX = 4;
 /** A fingertip control's radius, the least room between two of them, and how far a lone one sits from its fingertip, in marker units. */
 const TIP_CONTROL = { radius: 9, gap: 2, reach: 18 };
 /** The axes of a drawn frame of reference, each in its own colour. */
@@ -140,7 +149,7 @@ const HAND_TURNS: readonly { about: HandTurn; label: string; does: string }[] = 
 ];
 /** The clicks a hand needs before the backend fits it. */
 const MIN_CLICKS_TO_FIT = 3;
-/** The image width the marker sizes are written for; they scale with the frame so they look alike on screen. */
+/** The width a frame is taken to be shown at while the page has not measured it; the marker sizes are in screen pixels. */
 const REFERENCE_WIDTH_PX = 640;
 
 /**
@@ -234,6 +243,11 @@ function startWords(session: GloveSession, installed: boolean, warned: boolean, 
   return warned ? null : "The offsets installed on this station could not be started from, so the fit starts from zero.";
 }
 
+/** What the keys that change how the picture is shown do: magnify, show less of it, fit it whole, and step through the ways the skeleton is drawn. */
+const VIEW_KEYS: Record<string, "in" | "out" | "fit" | "bones"> = { "+": "in", "=": "in", "-": "out", _: "out", f: "fit", F: "fit", h: "bones", H: "bones" };
+/** How each arrow key, held with Shift, moves a magnified picture: the picture follows the arrow, by a share of its room. */
+const PAN_KEYS: Record<string, [number, number]> = { ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
+
 /** The fingertip a key press picks, by the character it types or, on a layout where a number needs Shift, by the key's place; null for any other key. */
 function pickedByKey(event: KeyboardEvent): Selection | null {
   for (const side of HAND_SIDES) {
@@ -265,11 +279,17 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
   const [width, height] = session.image_size_wh;
   // Never below the first frame, so a session with no sample cannot send the index negative.
   const lastIndex = Math.max(0, session.samples - 1);
-  const unit = width / REFERENCE_WIDTH_PX;
   const { sample: loadSample, frame: loadFrame } = backend;
   const [index, setIndex] = useState(0);
   const [selected, setSelected] = useState<Selection | null>(null);
   const [showAxes, setShowAxes] = useState(true);
+  const [bones, setBones] = useState<BonesShown>("shown");
+  // How the frame is shown in the room it has. Kept from frame to frame: a zoomed look at one hand goes on to the next frame.
+  const [view, setView] = useState<PictureView>(() => fittedView(session.image_size_wh));
+  // The room the picture has on screen, as last measured; null until there is any.
+  const [room, setRoom] = useState<Extent | null>(null);
+  // Whether the pointer is moving the picture, which the cursor shows.
+  const [moving, setMoving] = useState(false);
   // Bumped to read the hands again: the offsets they are computed from changed, or a read of them failed and
   // the operator asked for another.
   const [overlayReads, setOverlayReads] = useState(0);
@@ -299,6 +319,8 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
   const working = fit.busy || turn.busy || reset.busy || install.busy;
   const pictureRef = useRef<HTMLDivElement>(null);
   const overlayRef = useRef<SVGSVGElement>(null);
+  // Set by a drag that moved the picture, so the click the browser sends at its end places nothing.
+  const dragged = useRef(false);
   const resetButton = useRef<HTMLButtonElement>(null);
   const keepButton = useRef<HTMLButtonElement>(null);
   // Whether keyboard focus was last seen on the button that reads a failed frame again.
@@ -367,6 +389,87 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
     };
   }, [loadFrame, controlToken, index, frameReads, sessionId]);
 
+  /** The room the picture has on screen right now; the frame's own size while there is none to measure, as in a test without layout. */
+  const roomNow = (): Extent => {
+    const box = pictureRef.current?.getBoundingClientRect();
+    return box !== undefined && box.width > 0 && box.height > 0 ? { width: box.width, height: box.height } : { width, height };
+  };
+
+  useLayoutEffect(() => {
+    const element = pictureRef.current;
+    if (element === null) return;
+    /** Keep the room's size, so the picture is laid out again when the dialog or the window changes size. */
+    const measure = () => {
+      const box = element.getBoundingClientRect();
+      const next = box.width > 0 && box.height > 0 ? { width: box.width, height: box.height } : null;
+      setRoom((current) => (current?.width === next?.width && current?.height === next?.height ? current : next));
+    };
+    measure();
+    // Not every browser a test runs in has the observer; the window's own resize is listened for either way.
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    observer?.observe(element);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, []);
+
+  /** Magnify the picture, about a place in its room or about the room's middle. */
+  const zoomBy = (factor: number, at?: { x: number; y: number }) => setView((current) => zoomedAbout(current, factor, roomNow(), [width, height], at));
+  /** Show the frame whole again. */
+  const fitPicture = () => setView(fittedView([width, height]));
+  /** Move a magnified picture by a share of its room. */
+  const panBy = (across: number, down: number) => {
+    const { width: roomWidth, height: roomHeight } = roomNow();
+    setView((current) => panned(current, across * roomWidth, down * roomHeight, { width: roomWidth, height: roomHeight }, [width, height]));
+  };
+
+  useEffect(() => {
+    const element = pictureRef.current;
+    if (element === null) return;
+    /** The wheel magnifies about the pointer, and does not scroll the dialog while it is over the picture. */
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      const box = element.getBoundingClientRect();
+      zoomBy(wheelFactor(event.deltaY, event.deltaMode), box.width > 0 && box.height > 0 ? { x: event.clientX - box.left, y: event.clientY - box.top } : undefined);
+    };
+    // Not through React: its wheel listeners are passive, and a passive listener cannot keep the dialog from scrolling.
+    element.addEventListener("wheel", onWheel, { passive: false });
+    return () => element.removeEventListener("wheel", onWheel);
+  });
+
+  /** Follow the pointer with the picture from a press on it, once it has moved far enough to be a drag. */
+  const startDrag = (event: ReactMouseEvent<HTMLDivElement>) => {
+    dragged.current = false;
+    const from = heldView(view, roomNow(), [width, height]);
+    // A picture shown whole has nowhere to go: its press is a click and nothing else.
+    if (event.button !== 0 || from.zoom <= 1) return;
+    const [startX, startY] = [event.clientX, event.clientY];
+    const onMove = (moved: MouseEvent) => {
+      const [dx, dy] = [moved.clientX - startX, moved.clientY - startY];
+      if (!dragged.current && Math.hypot(dx, dy) < DRAG_START_PX) return;
+      dragged.current = true;
+      setMoving(true);
+      setView(panned(from, dx, dy, roomNow(), [width, height]));
+    };
+    const onUp = () => {
+      setMoving(false);
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    // On the window, so the picture keeps following a pointer that leaves it with the button down.
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
+  /** Whether the click now arriving ends a drag of the picture; asked once, by whatever the click would do. */
+  const endsDrag = (): boolean => {
+    const ended = dragged.current;
+    dragged.current = false;
+    return ended;
+  };
+
   const holdsEscape = selected !== null || confirmingReset;
   useEffect(() => {
     onEscapeHeld(holdsEscape);
@@ -418,6 +521,16 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
         return;
       }
       if (event.altKey || event.ctrlKey || event.metaKey || typingIn(event.target)) return;
+      // By the character typed, ahead of the number keys' places: on some keyboards a plus or a minus is typed with a number key.
+      const viewKey = VIEW_KEYS[event.key];
+      if (viewKey !== undefined) {
+        event.preventDefault();
+        if (viewKey === "in") zoomBy(ZOOM_STEP);
+        else if (viewKey === "out") zoomBy(1 / ZOOM_STEP);
+        else if (viewKey === "fit") fitPicture();
+        else setBones((current) => BONES_SHOWN[(BONES_SHOWN.indexOf(current) + 1) % BONES_SHOWN.length]);
+        return;
+      }
       const picked = pickedByKey(event);
       if (picked !== null) {
         // Taken here so the key does nothing else on the page; a hand that is not in the frame has nothing to pick.
@@ -425,7 +538,14 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
         if (trackedHand(hands, picked.side) !== null) setSelected(picked);
         return;
       }
-      if (event.shiftKey) return;
+      if (event.shiftKey) {
+        // With Shift the arrow keys move a magnified picture; without, they change frame.
+        const step = PAN_KEYS[event.key];
+        if (step === undefined) return;
+        event.preventDefault();
+        panBy(step[0] * PAN_STEP, step[1] * PAN_STEP);
+        return;
+      }
       if (event.key === "ArrowLeft") move(-1);
       else if (event.key === "ArrowRight") move(1);
       else if (event.key === "Backspace") {
@@ -439,6 +559,11 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  // Where the frame's box lies in its room, once the room is measured; until then the box is the room.
+  const box = room === null ? null : pictureBox(room, [width, height], view);
+  // How many image pixels one screen pixel covers: every mark's size is a number of these, so it stays the same on screen.
+  const unit = box === null ? width / REFERENCE_WIDTH_PX : width / box.width;
+  const zoom = heldView(view, room ?? { width, height }, [width, height]).zoom;
   const hands = overlay !== null && overlay.index === index ? overlay.sample.overlay : null;
   const frameUrl = frame !== null && frame.index === index ? frame.url : null;
   const clicksHere = clicks.filter((click) => click.sample === index);
@@ -476,10 +601,24 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
   /** Choose the fingertip to place next; choosing the chosen one lets go of it. */
   const select = (side: HandSide, finger: number) => setSelected((current) => (current !== null && current.side === side && current.finger === finger ? null : { side, finger }));
 
+  /**
+   * The frame's box on screen, which a click is measured against: the overlay's own box, which is the box the
+   * frame is drawn in. Where the overlay has none, as in a test without layout, it is worked out from the room
+   * and the view by the function that lays the frame out.
+   */
+  const pictureOnScreen = (drawn: Element): PictureBox => {
+    const own = drawn.getBoundingClientRect();
+    const around = pictureRef.current?.getBoundingClientRect();
+    if ((own.width > 0 && own.height > 0) || around === undefined || around.width <= 0 || around.height <= 0) return own;
+    const placed = pictureBox(around, [width, height], view);
+    return { left: around.left + placed.left, top: around.top + placed.top, width: placed.width, height: placed.height };
+  };
+
   /** Take a click on the picture as the true position of the selected fingertip, and go on to the hand's next one. */
   const place = (event: ReactMouseEvent<SVGSVGElement>) => {
-    if (selected === null) return;
-    const point = imagePointFromClick(event.clientX, event.clientY, event.currentTarget.getBoundingClientRect(), session.image_size_wh);
+    // The click that ends a drag of the picture was never aimed at a fingertip.
+    if (endsDrag() || selected === null) return;
+    const point = imagePointFromClick(event.clientX, event.clientY, pictureOnScreen(event.currentTarget), session.image_size_wh);
     if (point === null) return;
     const { side, finger } = selected;
     // One true position per fingertip and frame: a second click corrects the first, and counts as the latest.
@@ -632,52 +771,97 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
           <p className="glove-instruction" role="status">
             {selected !== null
               ? `Click where the ${selected.side} ${session.fingers[selected.finger]} fingertip really is`
-              : "Pick a fingertip below or with its number key, then click where that fingertip really is. The hand's next fingertip is then picked for you. Escape lets go of a picked fingertip."}
+              : "Pick a fingertip with its button or number key, then click where that fingertip really is. The hand's next fingertip is then picked for you."}
           </p>
-          <FingertipPicker
-            fingers={session.fingers}
-            tracked={(side) => trackedHand(hands, side) !== null}
-            placed={(side, finger) => clicksHere.some((click) => click.side === side && click.finger === finger)}
-            selected={selected}
-            onPick={select}
-          />
-          <div ref={pictureRef} tabIndex={-1} className="glove-picture" style={{ "--glove-aspect": width / height } as CSSProperties}>
-            {frameUrl !== null && <img className="glove-frame" src={frameUrl} alt={`Frame ${index + 1} as recorded`} draggable={false} />}
-            <svg
-              ref={overlayRef}
-              className={`glove-overlay${selected !== null ? " glove-overlay--placing" : ""}`}
-              // From the picture's corner, so a point given in image pixels is drawn on the middle of its pixel.
-              viewBox={`${PICTURE_CORNER_PX} ${PICTURE_CORNER_PX} ${width} ${height}`}
-              // Stretched, not letterboxed: the click conversion relies on each axis mapping linearly.
-              preserveAspectRatio="none"
-              role="group"
-              aria-label="Hands and clicks"
-              onClick={place}
+          {/* The tools stand beside the picture, not above it: the picture gets the height, and the dialog has width to spare. */}
+          <div className="glove-work">
+            <div className="glove-tools">
+              <FingertipPicker
+                fingers={session.fingers}
+                tracked={(side) => trackedHand(hands, side) !== null}
+                placed={(side, finger) => clicksHere.some((click) => click.side === side && click.finger === finger)}
+                selected={selected}
+                onPick={select}
+              />
+              <div className="glove-view" role="group" aria-label="How the picture is shown">
+                <div className="glove-zoom-row">
+                  {/* Held, not disabled, at either end: a disabled button would drop the focus that got the operator there. */}
+                  <button type="button" className="settings-quiet" aria-label="Zoom out" title="Zoom out (key -)" aria-disabled={zoom <= 1} onClick={() => zoomBy(1 / ZOOM_STEP)}>
+                    −
+                  </button>
+                  <span className="glove-zoom" role="status" aria-label="Zoom">
+                    {zoomWords(zoom)}
+                  </span>
+                  <button type="button" className="settings-quiet" aria-label="Zoom in" title="Zoom in (key +)" aria-disabled={zoom >= MAX_ZOOM} onClick={() => zoomBy(ZOOM_STEP)}>
+                    +
+                  </button>
+                </div>
+                {/* Not named Fit: that is the name of what the clicks are for. */}
+                <button type="button" className="settings-quiet" title="Show the whole frame (key F)" aria-disabled={zoom <= 1} onClick={fitPicture}>
+                  Whole frame
+                </button>
+                <label className="settings-check">
+                  Skeleton
+                  <select className="settings-input glove-bones" aria-label="Skeleton" title="How the skeleton's lines are drawn (key H)" value={bones} onChange={(event) => setBones(event.target.value as BonesShown)}>
+                    {BONES_SHOWN.map((shown) => (
+                      <option key={shown} value={shown}>
+                        {shown}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="settings-check">
+                  <input type="checkbox" checked={showAxes} onChange={(event) => setShowAxes(event.target.checked)} />
+                  Show axes
+                </label>
+              </div>
+            </div>
+            <div
+              ref={pictureRef}
+              tabIndex={-1}
+              className={`glove-picture${zoom > 1 ? " glove-picture--zoomed" : ""}${moving ? " glove-picture--moving" : ""}`}
+              onMouseDown={startDrag}
             >
-              {HAND_SIDES.map((side) => {
-                const hand = trackedHand(hands, side);
-                return (
-                  hand !== null && (
-                    <HandLayer
-                      key={side}
-                      side={side}
-                      hand={hand}
-                      session={session}
-                      unit={unit}
-                      showAxes={showAxes}
-                      selected={selected !== null && selected.side === side ? selected.finger : null}
-                      placing={selected !== null}
-                      labels={tipLabels}
-                      onSelect={(finger) => select(side, finger)}
-                    />
-                  )
-                );
-              })}
-              {clicksHere.map((click) => (
-                <ClickMark key={`${click.side}:${click.finger}`} click={click} tip={trackedHand(hands, click.side)?.tips_px[click.finger] ?? null} unit={unit} />
-              ))}
-            </svg>
-            {frameUrl === null && frameFailure === null && <p className="glove-picture-note">Loading the frame…</p>}
+              {/* The frame and the marks over it share one box, placed in the room by the view; the room's own size until it is measured. */}
+              <div className="glove-stage" style={box === null ? undefined : { left: box.left, top: box.top, width: box.width, height: box.height }}>
+                {frameUrl !== null && <img className="glove-frame" src={frameUrl} alt={`Frame ${index + 1} as recorded`} draggable={false} />}
+                <svg
+                  ref={overlayRef}
+                  className={`glove-overlay glove-overlay--bones-${bones}${selected !== null ? " glove-overlay--placing" : ""}`}
+                  // From the picture's corner, so a point given in image pixels is drawn on the middle of its pixel.
+                  viewBox={`${PICTURE_CORNER_PX} ${PICTURE_CORNER_PX} ${width} ${height}`}
+                  // Stretched, not letterboxed: the click conversion relies on each axis mapping linearly.
+                  preserveAspectRatio="none"
+                  role="group"
+                  aria-label="Hands and clicks"
+                  onClick={place}
+                >
+                  {HAND_SIDES.map((side) => {
+                    const hand = trackedHand(hands, side);
+                    return (
+                      hand !== null && (
+                        <HandLayer
+                          key={side}
+                          side={side}
+                          hand={hand}
+                          session={session}
+                          unit={unit}
+                          showAxes={showAxes}
+                          selected={selected !== null && selected.side === side ? selected.finger : null}
+                          placing={selected !== null}
+                          labels={tipLabels}
+                          onSelect={(finger) => !endsDrag() && select(side, finger)}
+                        />
+                      )
+                    );
+                  })}
+                  {clicksHere.map((click) => (
+                    <ClickMark key={`${click.side}:${click.finger}`} click={click} tip={trackedHand(hands, click.side)?.tips_px[click.finger] ?? null} unit={unit} />
+                  ))}
+                </svg>
+              </div>
+              {frameUrl === null && frameFailure === null && <p className="glove-picture-note">Loading the frame…</p>}
+            </div>
           </div>
           {failed && (
             <div className="settings-note tone-warning glove-failure" role="alert">
@@ -717,10 +901,6 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
             <button type="button" className="settings-quiet" aria-disabled={lastHere < 0} onClick={undo}>
               Undo
             </button>
-            <label className="settings-check">
-              <input type="checkbox" checked={showAxes} onChange={(event) => setShowAxes(event.target.checked)} />
-              Show axes
-            </label>
             <span className="settings-note">{labelledFrames === 0 ? "No frame has clicks yet" : `${count(labelledFrames, "frame")} with clicks`}</span>
           </div>
           <p className="settings-note glove-legend">
@@ -741,7 +921,7 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
                 : bold is the wrist as fitted, faint is the controller as tracked
               </span>
             )}
-            <span>Left and right arrow keys change frame; Backspace takes the frame&apos;s last click back</span>
+            <span>Keys: 1 to 5 and 6 to 0 pick a fingertip, Escape lets go of it, Backspace takes the last click back; left and right arrows change frame; + and − or the wheel zoom, F shows the whole frame, a drag or Shift with an arrow moves it; H fades or hides the skeleton</span>
           </p>
         </Card>
       </div>

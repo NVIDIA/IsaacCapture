@@ -5013,10 +5013,10 @@ view count as in view and are fetched. */
 /* Taller than Settings: the picture being labelled is the tool's whole point. One colour per hand, kept apart
 from the red, green and blue the axes take. */
 .glove-modal {
-  --glove-modal-height: min(920px, 94vh);
+  --glove-modal-height: min(1500px, 97vh);
   --glove-left: var(--warning);
   --glove-right: #e879f9;
-  width: min(1280px, 96vw);
+  width: min(1800px, 98vw);
   height: var(--glove-modal-height);
 }
 
@@ -5083,25 +5083,55 @@ from the red, green and blue the axes take. */
   font-weight: 600;
 }
 
-/* The fingertip picker: a row of lettered buttons a hand, in the hand's colour, each with the key that picks it. */
+/* The tools beside the picture: which fingertip the next click places, and how the picture is shown. Beside it
+and not above it, so the picture has the dialog's height; above it where the dialog is too narrow for both. */
+.glove-work {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-3);
+}
+
+.glove-tools {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+@media (max-width: 960px) {
+  .glove-work {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .glove-tools {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+}
+
+/* The fingertip picker: a column of lettered buttons a hand, in the hand's colour, each with the key that picks it. */
 .glove-picker {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-5);
-  margin: 0 0 var(--space-2);
+  gap: var(--space-2);
 }
 
 .glove-pick-hand {
   display: flex;
-  align-items: center;
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: stretch;
   gap: var(--space-1);
   font-size: 13px;
 }
 
+.glove-pick-hand .settings-note {
+  max-width: 70px;
+  margin: 0;
+  font-size: 11px;
+}
+
 .glove-pick-name {
-  margin-right: var(--space-1);
   font-weight: 600;
+  white-space: nowrap;
   color: var(--glove-hand);
 }
 
@@ -5109,9 +5139,9 @@ from the red, green and blue the axes take. */
   position: relative;
   display: inline-flex;
   align-items: baseline;
-  gap: 3px;
-  min-width: 44px;
-  padding: 3px 7px;
+  gap: 4px;
+  min-width: 62px;
+  padding: 4px 8px;
   border: 1px solid var(--border);
   border-radius: var(--radius-chip);
   background: transparent;
@@ -5147,6 +5177,7 @@ from the red, green and blue the axes take. */
 
 .glove-pick-done {
   min-width: 10px;
+  margin-left: auto;
   font-size: 11px;
   color: var(--positive);
 }
@@ -5158,14 +5189,40 @@ from the red, green and blue the axes take. */
   box-shadow: 0 0 0 1px var(--glove-hand);
 }
 
-/* The frame keeps its own proportions, and is no taller than the dialog has room for beside its header, what is
-read before the first click, the lines above the picture and the controls beneath it, so those controls stay in
-view. */
+/* How the picture is shown: the zoom, the skeleton and the axes, under the picker. */
+.glove-view {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  font-size: 13px;
+}
+
+.glove-zoom-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.glove-zoom {
+  min-width: 44px;
+  text-align: center;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.glove-bones {
+  width: auto;
+  padding: 2px 4px;
+}
+
+/* The room the picture is shown in: as wide as its card and as tall as the dialog has left beside its header,
+what is read before the first click, the rows above the picture and the controls beneath it, so those stay in
+view. The frame is fitted whole into it, or magnified and moved inside it; what overhangs is cut off. */
 .glove-picture {
   position: relative;
-  aspect-ratio: var(--glove-aspect);
-  width: min(100%, calc(max(240px, var(--glove-modal-height) - 430px) * var(--glove-aspect)));
-  margin: 0 auto;
+  width: 100%;
+  height: max(300px, calc(var(--glove-modal-height) - 400px));
   background: var(--canvas);
   border: 1px solid var(--border);
   border-radius: var(--radius-chip);
@@ -5175,6 +5232,25 @@ view. */
 .glove-picture:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+}
+
+/* A magnified picture can be dragged; while a fingertip is being placed the crosshair says so instead. */
+.glove-picture--zoomed {
+  cursor: grab;
+}
+
+.glove-picture--moving,
+.glove-picture--moving .glove-overlay--placing {
+  cursor: grabbing;
+}
+
+/* The box the frame and its marks share. Its place and size come from the view; it is the room until that is known. */
+.glove-stage {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
 }
 
 .glove-frame,
@@ -5243,6 +5319,15 @@ view. */
   stroke-width: 2px;
   stroke-linecap: round;
   opacity: 0.85;
+}
+
+/* Faint or gone, so the real fingers under the lines can be judged; the fingertips' marks stay. */
+.glove-overlay--bones-faint .glove-bone {
+  opacity: 0.25;
+}
+
+.glove-overlay--bones-hidden .glove-bone {
+  display: none;
 }
 
 .glove-axis--x {

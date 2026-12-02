@@ -536,7 +536,7 @@ describe("placing clicks", () => {
   it("selects a fingertip, says where to click, and takes the next click on the picture as its true position", async () => {
     const { lists } = renderLabeler();
     await findTip("Left index");
-    expect(instruction()).toMatch(/^Pick a fingertip below or with its number key/);
+    expect(instruction()).toMatch(/^Pick a fingertip with its button or number key/);
     fireEvent.click(tip("Left index"));
     expect(tip("Left index").getAttribute("aria-pressed")).toBe("true");
     expect(tip("Right index").getAttribute("aria-pressed")).toBe("false");
@@ -602,7 +602,7 @@ describe("placing clicks", () => {
     fireEvent.keyDown(tip("Right little"), { key: " " });
     expect(instruction()).toBe("Click where the right little fingertip really is");
     fireEvent.keyDown(tip("Right little"), { key: " " });
-    expect(instruction()).toMatch(/^Pick a fingertip below/);
+    expect(instruction()).toMatch(/^Pick a fingertip with its button or number key/);
     fireEvent.keyDown(marker, { key: "a" });
     expect(marker.getAttribute("aria-pressed")).toBe("false");
   });
@@ -770,7 +770,7 @@ describe("picking the fingertip to place", () => {
     // The hand is done: a further click places nothing.
     clickPicture(10, 10);
     expect(lists).toHaveLength(5);
-    expect(instruction()).toMatch(/^Pick a fingertip below/);
+    expect(instruction()).toMatch(/^Pick a fingertip with its button or number key/);
   });
 
   it("skips the fingertips that have a click on the frame, going round from the one placed", async () => {
@@ -940,6 +940,321 @@ describe("the fingertip to place after one was placed", () => {
   });
 });
 
+describe("zooming and moving the picture", () => {
+  /** The room the picture is given on screen: wider than the frame's shape, so a fitted frame has bars at its sides. */
+  const ROOM = { left: 40, top: 30, width: 1000, height: 600 };
+  let room = ROOM;
+
+  beforeEach(() => {
+    room = ROOM;
+    // jsdom lays nothing out. Only the picture's room is given a box: the overlay has none, so a click is measured
+    // against the box the view gives the frame, which is the box the frame is laid out in.
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const box = this.classList.contains("glove-picture") ? room : { left: 0, top: 0, width: 0, height: 0 };
+      return { ...box, right: box.left + box.width, bottom: box.top + box.height, x: box.left, y: box.top, toJSON: () => ({}) } as DOMRect;
+    });
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  const stage = () => document.querySelector(".glove-stage") as HTMLElement;
+  /** Where the frame is laid out in its room, read back from the page. */
+  const laidOut = () => ({ left: parseFloat(stage().style.left), top: parseFloat(stage().style.top), width: parseFloat(stage().style.width), height: parseFloat(stage().style.height) });
+  /** Where the middle of an image pixel is on screen, by where the frame is laid out. */
+  const screenOf = (u: number, v: number) => {
+    const box = laidOut();
+    return { clientX: room.left + box.left + ((u + 0.5) / 640) * box.width, clientY: room.top + box.top + ((v + 0.5) / 480) * box.height };
+  };
+  /** The image pixel drawn under a place on screen, by where the frame is laid out. */
+  const pixelUnder = (clientX: number, clientY: number) => {
+    const box = laidOut();
+    return [((clientX - room.left - box.left) / box.width) * 640 - 0.5, ((clientY - room.top - box.top) / box.height) * 480 - 0.5];
+  };
+  const zoomSaid = () => screen.getByRole("status", { name: "Zoom" }).textContent;
+  const svg = () => screen.getByRole("group", { name: "Hands and clicks" });
+  const viewport = () => picture() as HTMLElement;
+
+  it("shows the frame whole in the room it has, with bars where the room is wider, and says 100%", async () => {
+    renderLabeler();
+    await findTip("Left index");
+    expect(laidOut()).toEqual({ left: 100, top: 0, width: 800, height: 600 });
+    expect(zoomSaid()).toBe("100%");
+    // Nothing to show less of: held, not disabled, so focus stays where it is.
+    expect([held(button("Zoom out")), held(button("Whole frame")), held(button("Zoom in"))]).toEqual([true, true, false]);
+    expect(viewport().className).toBe("glove-picture");
+  });
+
+  it("zooms with the buttons and with the + and - keys about the middle, and shows the whole frame again with its button or F", async () => {
+    renderLabeler();
+    await findTip("Left index");
+    fireEvent.click(button("Zoom in"));
+    expect(zoomSaid()).toBe("150%");
+    expect(laidOut()).toEqual({ left: -100, top: -150, width: 1200, height: 900 });
+    expect(viewport().className).toBe("glove-picture glove-picture--zoomed");
+    expect(fireEvent.keyDown(window, { key: "+", shiftKey: true })).toBe(false);
+    expect(zoomSaid()).toBe("225%");
+    fireEvent.keyDown(window, { key: "=" });
+    expect(zoomSaid()).toBe("338%");
+    fireEvent.keyDown(window, { key: "-" });
+    fireEvent.click(button("Zoom out"));
+    expect(zoomSaid()).toBe("150%");
+    fireEvent.keyDown(window, { key: "f" });
+    expect(zoomSaid()).toBe("100%");
+    expect(laidOut()).toEqual({ left: 100, top: 0, width: 800, height: 600 });
+    fireEvent.click(button("Zoom in"));
+    fireEvent.click(button("Whole frame"));
+    expect(zoomSaid()).toBe("100%");
+    // No further than eight times: the button is held there.
+    for (let press = 0; press < 8; press++) fireEvent.click(button("Zoom in"));
+    expect(zoomSaid()).toBe("800%");
+    expect(held(button("Zoom in"))).toBe(true);
+  });
+
+  it("leaves the zoom keys alone with Ctrl or the command key, which are the browser's own zoom, and in a field", async () => {
+    renderLabeler();
+    await findTip("Left index");
+    for (const modifier of ["ctrlKey", "metaKey", "altKey"]) expect(fireEvent.keyDown(window, { key: "+", [modifier]: true })).toBe(true);
+    const field = document.createElement("input");
+    document.body.append(field);
+    fireEvent.keyDown(field, { key: "-" });
+    fireEvent.keyDown(field, { key: "f" });
+    field.remove();
+    expect(zoomSaid()).toBe("100%");
+  });
+
+  it("zooms with the wheel about the pointer, which stays on the pixel it was on, and keeps the wheel from scrolling the dialog", async () => {
+    renderLabeler();
+    await findTip("Left index");
+    const pointer = screenOf(400, 300);
+    for (const deltaY of [-240, -240, 120, -600]) {
+      expect(fireEvent.wheel(viewport(), { deltaY, ...pointer })).toBe(false);
+      const [u, v] = pixelUnder(pointer.clientX, pointer.clientY);
+      expect(u).toBeCloseTo(400, 6);
+      expect(v).toBeCloseTo(300, 6);
+    }
+    expect(zoomSaid()).toBe("422%");
+    // Turned back past fitted, the frame is whole again.
+    fireEvent.wheel(viewport(), { deltaY: 5000, ...pointer });
+    expect(laidOut()).toEqual({ left: 100, top: 0, width: 800, height: 600 });
+  });
+
+  it("takes a click as the pixel under it at every zoom and wherever the picture was moved to, bars beside it or not", async () => {
+    const { lists } = renderLabeler();
+    await findTip("Left index");
+    const placed: Array<[number, number]> = [];
+    /** Pick the left thumb again and click the middle of a pixel, wherever it is on screen now. */
+    const clickPixel = (u: number, v: number) => {
+      fireEvent.keyDown(window, { key: "1" });
+      fireEvent.click(svg(), screenOf(u, v));
+      const last = lists[lists.length - 1].find((made) => made.side === "left" && made.finger === 0) as GloveClick;
+      placed.push([last.u, last.v]);
+    };
+    // Fitted, with bars at the sides: the frame starts 100 into the room.
+    clickPixel(0, 0);
+    clickPixel(639, 479);
+    clickPixel(123, 45);
+    // Magnified about the middle, then about a point, then moved.
+    fireEvent.click(button("Zoom in"));
+    clickPixel(300, 200);
+    fireEvent.wheel(viewport(), { deltaY: -700, ...screenOf(500, 100) });
+    clickPixel(500, 100);
+    clickPixel(471, 77);
+    fireEvent.keyDown(window, { key: "ArrowRight", shiftKey: true });
+    fireEvent.keyDown(window, { key: "ArrowDown", shiftKey: true });
+    clickPixel(560, 160);
+    for (let press = 0; press < 8; press++) fireEvent.click(button("Zoom in"));
+    expect(zoomSaid()).toBe("800%");
+    clickPixel(555, 155);
+    // In a room taller than the frame's shape, with the bars above and below.
+    room = { left: 7, top: 11, width: 400, height: 900 };
+    fireEvent(window, new Event("resize"));
+    fireEvent.keyDown(window, { key: "f" });
+    expect(laidOut()).toEqual({ left: 0, top: 300, width: 400, height: 300 });
+    clickPixel(17, 401);
+    fireEvent.click(button("Zoom in"));
+    fireEvent.click(button("Zoom in"));
+    clickPixel(318, 239);
+    expect(placed).toEqual([
+      [0, 0],
+      [639, 479],
+      [123, 45],
+      [300, 200],
+      [500, 100],
+      [471, 77],
+      [560, 160],
+      [555, 155],
+      [17, 401],
+      [318, 239],
+    ]);
+  });
+
+  it("moves a zoomed picture with a drag, which places nothing, and takes the next click as a click", async () => {
+    const { lists } = renderLabeler();
+    await findTip("Left index");
+    fireEvent.click(button("Zoom in"));
+    fireEvent.click(button("Zoom in"));
+    const before = laidOut();
+    fireEvent.keyDown(window, { key: "1" });
+    fireEvent.mouseDown(svg(), { button: 0, clientX: 500, clientY: 300 });
+    // A pointer that has barely moved is still clicking.
+    fireEvent.mouseMove(window, { clientX: 502, clientY: 301 });
+    expect(laidOut()).toEqual(before);
+    fireEvent.mouseMove(window, { clientX: 440, clientY: 350 });
+    expect(viewport().className).toContain("glove-picture--moving");
+    expect(laidOut().left).toBeCloseTo(before.left - 60);
+    expect(laidOut().top).toBeCloseTo(before.top + 50);
+    fireEvent.mouseUp(window, { clientX: 440, clientY: 350 });
+    expect(viewport().className).not.toContain("glove-picture--moving");
+    // The browser sends a click where the drag ended: it places nothing, and the thumb is still picked.
+    fireEvent.click(svg(), { clientX: 440, clientY: 350 });
+    expect(lists).toEqual([]);
+    expect(pickedNow()).toEqual(["Pick left thumb"]);
+    // After the button is up the pointer moves the picture no more.
+    fireEvent.mouseMove(window, { clientX: 100, clientY: 100 });
+    expect(laidOut().left).toBeCloseTo(before.left - 60);
+    fireEvent.click(svg(), screenOf(222, 111));
+    expect(lists).toEqual([[click(0, "left", 0, 222, 111)]]);
+  });
+
+  it("does not take a drag that ends on a fingertip's control for a pick, nor a press with another button for a drag", async () => {
+    renderLabeler();
+    await findTip("Left index");
+    fireEvent.click(button("Zoom in"));
+    const before = laidOut();
+    fireEvent.mouseDown(svg(), { button: 0, clientX: 500, clientY: 300 });
+    fireEvent.mouseMove(window, { clientX: 520, clientY: 330 });
+    fireEvent.mouseUp(window);
+    fireEvent.click(tip("Left ring"));
+    expect(pickedNow()).toEqual([]);
+    fireEvent.click(tip("Left ring"));
+    expect(pickedNow()).toEqual(["Pick left ring"]);
+    const moved = laidOut();
+    expect(moved.left).toBeCloseTo(before.left + 20);
+    fireEvent.mouseDown(svg(), { button: 2, clientX: 500, clientY: 300 });
+    fireEvent.mouseMove(window, { clientX: 300, clientY: 100 });
+    expect(laidOut()).toEqual(moved);
+  });
+
+  it("takes a press and a shaky release on a frame shown whole for a click, since it has nowhere to move to", async () => {
+    const { lists } = renderLabeler();
+    await findTip("Left index");
+    fireEvent.keyDown(window, { key: "1" });
+    const at = screenOf(150, 190);
+    fireEvent.mouseDown(svg(), { button: 0, ...at });
+    fireEvent.mouseMove(window, { clientX: at.clientX + 9, clientY: at.clientY + 9 });
+    fireEvent.mouseUp(window);
+    fireEvent.click(svg(), at);
+    expect(lists).toEqual([[click(0, "left", 0, 150, 190)]]);
+    expect(laidOut()).toEqual({ left: 100, top: 0, width: 800, height: 600 });
+  });
+
+  it("moves a zoomed picture with Shift and an arrow key, the picture following the arrow, and changes frame without Shift", async () => {
+    renderLabeler();
+    await findTip("Left index");
+    fireEvent.click(button("Zoom in"));
+    fireEvent.click(button("Zoom in"));
+    const before = laidOut();
+    expect(fireEvent.keyDown(window, { key: "ArrowLeft", shiftKey: true })).toBe(false);
+    expect(laidOut().left).toBeCloseTo(before.left + 200);
+    fireEvent.keyDown(window, { key: "ArrowUp", shiftKey: true });
+    expect(laidOut().top).toBeCloseTo(before.top + 120);
+    fireEvent.keyDown(window, { key: "ArrowRight", shiftKey: true });
+    fireEvent.keyDown(window, { key: "ArrowDown", shiftKey: true });
+    expect(laidOut().left).toBeCloseTo(before.left);
+    expect(laidOut().top).toBeCloseTo(before.top);
+    expect(screen.getByText("Frame 1 of 40")).toBeTruthy();
+    // Another key with Shift is left to the page.
+    expect(fireEvent.keyDown(window, { key: "Home", shiftKey: true })).toBe(true);
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(screen.getByText("Frame 2 of 40")).toBeTruthy();
+  });
+
+  it("keeps the zoom and the place from frame to frame", async () => {
+    renderLabeler();
+    await findTip("Left index");
+    fireEvent.wheel(viewport(), { deltaY: -500, ...screenOf(480, 120) });
+    const before = laidOut();
+    fireEvent.click(button("Next"));
+    await findTip("Left index");
+    expect(screen.getByText("Frame 2 of 40")).toBeTruthy();
+    expect(laidOut()).toEqual(before);
+    expect(zoomSaid()).toBe("212%");
+  });
+
+  it("draws the marks over the picture the same size on screen at every zoom", async () => {
+    renderLabeler();
+    await findTip("Left index");
+    /** A size of the left index fingertip's marker, in screen pixels. */
+    const onScreen = (selector: string, attribute: string) => Number(tip("Left index").querySelector(selector)?.getAttribute(attribute)) * (laidOut().width / 640);
+    const sizes = () => [onScreen(".glove-tip-ring", "r"), onScreen(".glove-tip-badge", "r"), onScreen("text", "font-size")].map((size) => Math.round(size * 1e6) / 1e6);
+    expect(sizes()).toEqual([6, 9, 11]);
+    for (const deltaY of [-300, -900, -2000]) {
+      fireEvent.wheel(viewport(), { deltaY, ...screenOf(170, 180) });
+      expect(sizes()).toEqual([6, 9, 11]);
+    }
+    expect(zoomSaid()).toBe("800%");
+    // The control stays 18 screen pixels from its fingertip, so it does not drift away as the picture grows.
+    const badge = tip("Left index").querySelector(".glove-tip-badge") as SVGCircleElement;
+    expect(Math.hypot(Number(badge.getAttribute("cx")), Number(badge.getAttribute("cy"))) * (laidOut().width / 640)).toBeCloseTo(18, 6);
+    // The lines keep their width by their style, whatever the picture's size.
+    expect(overlay().querySelector(".glove-bone")).not.toBeNull();
+  });
+
+  it("lays the frame out again when its room changes size", async () => {
+    renderLabeler();
+    await findTip("Left index");
+    room = { left: 0, top: 0, width: 640, height: 600 };
+    fireEvent(window, new Event("resize"));
+    expect(laidOut()).toEqual({ left: 0, top: 60, width: 640, height: 480 });
+  });
+
+  it("zooms without a measured room too, as fitted into the frame's own size", async () => {
+    room = { left: 0, top: 0, width: 0, height: 0 };
+    renderLabeler();
+    await findTip("Left index");
+    expect(stage().style.width).toBe("");
+    fireEvent.click(button("Zoom in"));
+    fireEvent.wheel(viewport(), { deltaY: -100, clientX: 10, clientY: 10 });
+    fireEvent.keyDown(window, { key: "ArrowLeft", shiftKey: true });
+    expect(zoomSaid()).toBe("174%");
+    expect(stage().style.width).toBe("");
+  });
+});
+
+describe("seeing the hand under the skeleton", () => {
+  const overlayClass = () => screen.getByRole("group", { name: "Hands and clicks" }).getAttribute("class");
+  const skeleton = () => screen.getByRole("combobox", { name: "Skeleton" }) as HTMLSelectElement;
+
+  it("draws the skeleton's lines as they are, faint or not at all, by the choice or with H, and keeps the fingertips' marks", async () => {
+    renderLabeler();
+    await findTip("Left index");
+    expect(skeleton().value).toBe("shown");
+    expect(Array.from(skeleton().options).map((option) => option.textContent)).toEqual(["shown", "faint", "hidden"]);
+    expect(overlayClass()).toBe("glove-overlay glove-overlay--bones-shown");
+    fireEvent.change(skeleton(), { target: { value: "hidden" } });
+    expect(overlayClass()).toBe("glove-overlay glove-overlay--bones-hidden");
+    // The style takes the lines away; the fingertips are still there to pick and to compare with the hand.
+    expect(screen.getAllByRole("button", { name: /fingertip$/ })).toHaveLength(10);
+    expect(fireEvent.keyDown(window, { key: "h" })).toBe(false);
+    expect(skeleton().value).toBe("shown");
+    fireEvent.keyDown(window, { key: "H", shiftKey: true });
+    expect(skeleton().value).toBe("faint");
+    expect(overlayClass()).toBe("glove-overlay glove-overlay--bones-faint");
+    fireEvent.keyDown(window, { key: "h" });
+    expect(skeleton().value).toBe("hidden");
+  });
+
+  it("keeps the choice while a fingertip is placed and from frame to frame", async () => {
+    renderLabeler();
+    await findTip("Left index");
+    fireEvent.keyDown(window, { key: "h" });
+    fireEvent.keyDown(window, { key: "2" });
+    expect(overlayClass()).toBe("glove-overlay glove-overlay--bones-faint glove-overlay--placing");
+    fireEvent.click(button("Next"));
+    await findTip("Left index");
+    expect(skeleton().value).toBe("faint");
+  });
+});
+
 describe("moving between frames", () => {
   it("moves with Previous and Next, says which frame is shown, and holds the buttons at either end", async () => {
     const { backend } = renderLabeler({ session: { ...GLOVE_SESSION_FIXTURE, samples: 3 } });
@@ -1018,7 +1333,7 @@ describe("moving between frames", () => {
     await findTip("Left index");
     fireEvent.click(tip("Left index"));
     fireEvent.keyDown(window, { key: "ArrowRight" });
-    expect(instruction()).toMatch(/^Pick a fingertip below/);
+    expect(instruction()).toMatch(/^Pick a fingertip with its button or number key/);
     expect(escapeHeld).toHaveBeenLastCalledWith(false);
     await findTip("Left index");
     clickPicture(100, 100);

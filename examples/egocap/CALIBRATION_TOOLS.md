@@ -1773,6 +1773,10 @@ takes").
    letters T I M R L (thumb, index, middle, ring, little), the calibrated wrist axes and the raw controller axes.
    The axes can be switched off.
 
+   A click is sent, and every mark is drawn, in the library's pixel coordinates: a whole number is the middle
+   of a pixel, so the picture runs from -0.5 to its width less 0.5 (`camera_model`'s convention, which the page
+   names `PICTURE_CORNER_PX`).
+
    Before any click, a band across the top of the labelling surface shows what the session warns of
    (`warnings`), then what to check first: *Before the first click, go through a few frames with the axes shown
    and check that the faint controller axes sit on the real controllers and move with them. If they do not, the
@@ -1801,6 +1805,15 @@ takes").
      click on the frame and picks its fingertip again. Escape lets go of a picked fingertip; it does not close
      the tool.
    - Previous and Next, or the left and right arrow keys, change frame. A picked fingertip is let go of.
+   - The picture has the room the dialog can give it, with the picker and the view's controls in a strip beside
+     it; a frame of another shape than that room is shown whole with bars beside it. **Zoom** with the wheel
+     (about the pointer), the − and + buttons or the − and + keys, up to eight times; *Whole frame*, or F, shows
+     the frame whole again. A zoomed picture is moved by dragging it, or with Shift and an arrow key. The zoom
+     and the place are kept from frame to frame. A drag never places a click, and a click lands on the pixel
+     under the pointer at every zoom.
+   - The marks drawn over the picture (lines, rings, letters, axes) keep their size on screen at every zoom.
+     *Skeleton* draws the skeleton's lines as they are, faint, or not at all, so the real fingers under them can
+     be seen; H steps through the three. The fingertips' rings and controls stay.
    - Spread the clicks over several frames, both hands and several fingers.
 3. **Fit.** Fit is offered once a hand has three clicks. Each hand with at least three usable clicks is fitted; a
    hand with fewer keeps the offsets it had.
