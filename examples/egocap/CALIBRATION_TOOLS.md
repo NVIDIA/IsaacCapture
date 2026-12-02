@@ -1088,7 +1088,8 @@ under the operator name in the recording panel, now Alex. Set your own name ther
 calibration, record your first take to apply it.*), the three steps under "Before you start", and on the screen
 that says a calibration was saved, what to do next (*Next: record your first take as Alex to apply it. The first
 press of Record restarts the cameras and tracking to load your calibration; press Record again when they are
-back.*).
+back.*). At a station whose capture loads no glove calibration the tool says nothing of a take that applies
+one: the steps end with the calibration.
 
 ### Whose files, and where they are kept
 

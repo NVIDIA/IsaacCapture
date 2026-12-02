@@ -96,11 +96,18 @@ export const GLOVE_CALIBRATION_NOTES: ReadonlyArray<[string, string]> = [
 /** What a new operator does, in order, listed before a calibration is started. The name comes first: a calibration
  * is saved under the operator name the page has when it starts, and the tool starts none without a name. */
 export const NEW_OPERATOR_STEPS_TITLE = "Setting up glove calibration (new operators)";
-export const NEW_OPERATOR_STEPS: readonly string[] = [
+const NEW_OPERATOR_STEPS: readonly string[] = [
   "Set your own operator name in the recording panel. The calibration is saved under that name.",
   "Do the glove calibration here: press Start calibration and follow each step.",
-  "Record your first take. This applies the calibration to your gloves: the cameras and tracking restart to load it, then press Record again.",
 ];
+/** The step after them, true only where capture loads glove calibration files: there a take applies the calibration. */
+const FIRST_TAKE_STEP = "Record your first take. This applies the calibration to your gloves: the cameras and tracking restart to load it, then press Record again.";
+
+/** A new operator's steps at this station. One whose capture loads no glove calibration is told of no take that
+ * applies one: its steps end with the calibration. */
+export function newOperatorSteps(usesGloves: boolean): readonly string[] {
+  return usesGloves ? [...NEW_OPERATOR_STEPS, FIRST_TAKE_STEP] : NEW_OPERATOR_STEPS;
+}
 
 /** The same in one line, shown over Start with the name a calibration would be saved under now. Only a station
  * whose capture loads glove calibration files has a take apply one. */
@@ -646,7 +653,7 @@ export function GloveCalibrationDialog({ onClose, controlToken, operatorName, ba
         <Card title="Before you start">
           <h4 className="check-group">{NEW_OPERATOR_STEPS_TITLE}</h4>
           <ol className="glovecal-new-steps" aria-label={NEW_OPERATOR_STEPS_TITLE}>
-            {NEW_OPERATOR_STEPS.map((line) => (
+            {newOperatorSteps(gloves.uses_gloves).map((line) => (
               <li key={line}>{line}</li>
             ))}
           </ol>

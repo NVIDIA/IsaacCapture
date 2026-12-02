@@ -362,7 +362,8 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
     calibration it started, then cancels it, and cancels it too when the page itself goes away (`pagehide`, with
     `keepalive`). Focus is handed to Ready when a step waits and focus rests on the dialog, never to Start or
     Cancel. For a new operator the tool says, over Start, whose name a calibration is saved under
-    (`newOperatorHint`), lists the three steps under "Before you start" (`NEW_OPERATOR_STEPS`), and on the
+    (`newOperatorHint`), lists the steps under "Before you start" (`newOperatorSteps`: the first take only where capture loads glove
+    calibration), and on the
     saved screen says what to do next (`savedHint`): record a first take, which loads the calibration, or
     nothing more where capture already runs for that operator. `s` presses Ready, and on the first screen of an
     opening that has followed no calibration the button that starts one, and `a` presses Cancel, through

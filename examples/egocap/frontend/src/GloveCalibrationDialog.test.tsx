@@ -196,6 +196,17 @@ describe("before a calibration", () => {
     ]);
   });
 
+  it("lists no take that applies a calibration at a station whose capture loads none: the steps end with the calibration", async () => {
+    await renderDialog(fakeGloves({ ...GLOVES_MISSING, uses_gloves: false, in_use: null, current: false, found: null, problem: null }));
+    expect(within(dialog()).getByText(/does not run the glove plugin, so it loads no glove calibration/)).toBeTruthy();
+    const listed = within(within(dialog()).getByRole("list", { name: NEW_OPERATOR_STEPS_TITLE })).getAllByRole("listitem").map((item) => item.textContent);
+    expect(listed).toEqual([
+      "Set your own operator name in the recording panel. The calibration is saved under that name.",
+      "Do the glove calibration here: press Start calibration and follow each step.",
+    ]);
+    expect(dialog().textContent).not.toMatch(/Record your first take|applies the calibration/);
+  });
+
   it("holds Start where the backend could not save the result, and says who can change that", async () => {
     const { backend } = await renderDialog(fakeGloves({ ...GLOVES_MISSING, can_save: false }));
     expect(held(button("Start calibration"))).toBe(true);
