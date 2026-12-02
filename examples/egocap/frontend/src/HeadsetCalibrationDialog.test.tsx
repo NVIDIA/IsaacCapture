@@ -1167,8 +1167,8 @@ describe("Result", () => {
   it("installs nothing when the backend holds another solve than the one shown, and shows that one uninstalled", async () => {
     const { backend } = await renderResult();
     const dialog = screen.getByRole("dialog", { name: "Headset calibration" });
-    // Another browser had the left wrist camera solved since this result was read.
-    const other = doneJob({ extrinsics: null, grade: { overall: "excellent", intrinsics: "excellent", extrinsics: null, field_of_view: "Corners seen out to 37 degrees from the axis.", feedback: [] } }, { role: "wrist_left", mode: "intrinsic", take: NEW_TAKE });
+    // Another browser had another take of the head camera solved since this result was read.
+    const other = doneJob({ extrinsics: null, grade: { overall: "excellent", intrinsics: "excellent", extrinsics: null, field_of_view: "Corners seen out to 37 degrees from the axis.", feedback: [] } }, { mode: "intrinsic", take: NEW_TAKE });
     backend.job = other;
     const install = button("Install intrinsics");
     install.focus();
@@ -1178,7 +1178,7 @@ describe("Result", () => {
     expect(backend.install).not.toHaveBeenCalled();
     expect(screen.getByRole("alert").textContent).toBe("Nothing was installed: the backend no longer holds the solve that was shown here, because another was started since. What it holds now is shown instead.");
     // The other solve's result, with nothing on it marked as installed and no file reported as written.
-    expect(within(region("Result")).getByText(`Left wrist · ${STANDARD} · ${NEW_TAKE}`)).toBeTruthy();
+    expect(within(region("Result")).getByText(`Ego (head) · ${STANDARD} · ${NEW_TAKE}`)).toBeTruthy();
     expect(within(region("Intrinsics")).getByRole("button").textContent).toBe("Install intrinsics");
     expect(screen.queryByRole("region", { name: "Position on the headset" })).toBeNull();
     expect(within(region("Result")).queryByRole("status")).toBeNull();
@@ -1246,13 +1246,13 @@ describe("Result", () => {
     const { backend } = await renderResult();
     const reads = backend.loadOverview.mock.calls.length;
     // The backend still held this solve when asked, and another by the time the install arrived.
-    const other = doneJob({ extrinsics: null, grade: { overall: "excellent", intrinsics: "excellent", extrinsics: null, field_of_view: "Corners seen out to 37 degrees from the axis.", feedback: [] } }, { role: "wrist_left", mode: "intrinsic", take: NEW_TAKE, installed: ["left_wrist_camera_intrinsics.json"] });
+    const other = doneJob({ extrinsics: null, grade: { overall: "excellent", intrinsics: "excellent", extrinsics: null, field_of_view: "Corners seen out to 37 degrees from the axis.", feedback: [] } }, { mode: "intrinsic", take: NEW_TAKE, installed: ["head_camera_intrinsics.json"] });
     backend.install.mockResolvedValueOnce(other);
     fireEvent.click(button("Install intrinsics"));
     await settle();
     expect(screen.getByRole("alert").textContent).toBe("The solve that was shown here was replaced just before it was installed: what was installed is from the solve shown now.");
-    expect(within(region("Result")).getByText(`Left wrist · ${STANDARD} · ${NEW_TAKE}`)).toBeTruthy();
-    expect(within(region("Result")).getByRole("status").textContent).toBe("Installed on this station from this solve: left_wrist_camera_intrinsics.json.");
+    expect(within(region("Result")).getByText(`Ego (head) · ${STANDARD} · ${NEW_TAKE}`)).toBeTruthy();
+    expect(within(region("Result")).getByRole("status").textContent).toBe("Installed on this station from this solve: head_camera_intrinsics.json.");
     // Something was installed, so Set up's list is read again.
     expect(backend.loadOverview).toHaveBeenCalledTimes(reads + 1);
   });
@@ -1262,7 +1262,7 @@ describe("Result", () => {
     const reads = backend.loadOverview.mock.calls.length;
     // The backend wrote the files from the solve it held when asked. By the time it answered, another browser had
     // started a solve, and the answer describes that one: nothing is installed from it.
-    const started: CameraJob = { ...JOB_RUNNING_FIXTURE, role: "wrist_left", mode: "intrinsic", take: NEW_TAKE };
+    const started: CameraJob = { ...JOB_RUNNING_FIXTURE, mode: "intrinsic", take: NEW_TAKE };
     const needed = "The batch that is open does not carry this calibration: start a new batch on the recording page, and the takes after it will.";
     backend.install.mockImplementationOnce(async () => {
       backend.job = started;
@@ -1280,8 +1280,8 @@ describe("Result", () => {
     // Something was installed, so Set up's list is read again; the other solve is followed from here on.
     expect(backend.loadOverview).toHaveBeenCalledTimes(reads + 1);
     expect(currentStep()).toBe("Solve");
-    expect(within(region("Solving")).getByText(`Left wrist · ${STANDARD} · ${NEW_TAKE}`)).toBeTruthy();
-    backend.job = doneJob({ extrinsics: null, grade: { overall: "excellent", intrinsics: "excellent", extrinsics: null, field_of_view: "Corners seen out to 37 degrees from the axis.", feedback: [] } }, { role: "wrist_left", mode: "intrinsic", take: NEW_TAKE });
+    expect(within(region("Solving")).getByText(`Ego (head) · ${STANDARD} · ${NEW_TAKE}`)).toBeTruthy();
+    backend.job = doneJob({ extrinsics: null, grade: { overall: "excellent", intrinsics: "excellent", extrinsics: null, field_of_view: "Corners seen out to 37 degrees from the axis.", feedback: [] } }, { mode: "intrinsic", take: NEW_TAKE });
     await settle(SOLVE_POLL_MS);
     // Its result comes up with nothing marked or reported as installed, under the same notice.
     expect(within(region("Intrinsics")).getByRole("button").textContent).toBe("Install intrinsics");
@@ -2068,6 +2068,57 @@ describe("the two names the tool is opened under", () => {
     expect(currentStep()).toBe("Set up");
     expect(screen.queryByRole("button", { name: /^Solve the last take/ })).toBeNull();
     expect(select("Camera").value).toBe("wrist_left");
+  });
+
+  it("never shows a solve of the other name's cameras that the station comes to hold while it is open, nor its install buttons", async () => {
+    const installs = () => screen.queryAllByRole("button", { name: /^Install / }).map((each) => each.textContent);
+    // The wrist tool follows its own running solve; another browser's Headset calibration then solves the head camera.
+    const wrist = fakeHeadsetBackend({ cameras: BOTH_WRISTS, camera_job: { ...JOB_RUNNING_FIXTURE, role: "wrist_left", mode: "intrinsic" } });
+    await renderDialog({ subject: "wrist" }, wrist);
+    expect(region("Solving")).toBeTruthy();
+    wrist.job = JOB_DONE_FIXTURE;
+    await settle(SOLVE_POLL_MS);
+    expect(installs()).toEqual([]);
+    expect(screen.queryByRole("region", { name: "Result" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Position on the headset" })).toBeNull();
+    expect(screen.getByRole("alert").textContent).toBe(
+      "The backend no longer holds this tool's solve: a solve started from Headset calibration has taken its place, and is shown there. Record again or go back to set up to solve here.",
+    );
+    expect(currentStep()).toBe("Solve");
+    // The way on is the tool's own: record again, or go back to set up.
+    expect(button("Record again")).toBeTruthy();
+    cleanup();
+    // And the reverse: the headset tool never offers to install a wrist camera's solve.
+    const head = fakeHeadsetBackend({ camera_job: JOB_RUNNING_FIXTURE });
+    await renderDialog({}, head);
+    head.job = { ...JOB_DONE_FIXTURE, role: "wrist_left", mode: "intrinsic", take: OLD_TAKE };
+    await settle(SOLVE_POLL_MS);
+    expect(installs()).toEqual([]);
+    expect(screen.getByRole("alert").textContent).toMatch(/^The backend no longer holds this tool's solve: a solve started from Wrist camera calibration has taken its place/);
+  });
+
+  it("goes on showing its own solve as the station's solve changes from running to done", async () => {
+    const backend = fakeHeadsetBackend({ cameras: BOTH_WRISTS, camera_job: { ...JOB_RUNNING_FIXTURE, role: "wrist_left", mode: "intrinsic" } });
+    await renderDialog({ subject: "wrist" }, backend);
+    backend.job = doneJob({ extrinsics: null }, { role: "wrist_left", mode: "intrinsic" });
+    await settle(SOLVE_POLL_MS);
+    expect(currentStep()).toBe("Result");
+    expect(screen.getAllByRole("button", { name: /^Install / }).map((each) => each.textContent)).toEqual(["Install intrinsics"]);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("says nothing of a solve shown instead when an install found the other name's solve in place of its own", async () => {
+    // The head tool shows its finished solve; before Install is pressed the station's solve becomes a wrist camera's.
+    const backend = fakeHeadsetBackend({ camera_job: JOB_DONE_FIXTURE });
+    await renderDialog({}, backend);
+    backend.job = { ...JOB_DONE_FIXTURE, role: "wrist_left", mode: "intrinsic", take: OLD_TAKE };
+    fireEvent.click(button("Install intrinsics"));
+    await settle();
+    expect(backend.install).not.toHaveBeenCalled();
+    const said = screen.getAllByRole("alert").map((each) => each.textContent);
+    expect(said[0]).toBe("Nothing was installed: the backend no longer holds the solve that was shown here, because another was started since.");
+    expect(said[1]).toMatch(/a solve started from Wrist camera calibration has taken its place, and is shown there/);
+    expect(screen.queryAllByRole("button", { name: /^Install / })).toEqual([]);
   });
 
   it("opens on its own solve, as before", async () => {

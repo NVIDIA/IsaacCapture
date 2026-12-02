@@ -866,6 +866,13 @@ const REPLACED_WORDS: Record<ReplacedInstall, string> = {
   shown: "Installed from the solve that was shown here. Another solve was started while it was being installed and is shown now: nothing is installed from that one.",
 };
 
+/** The same, where the solve that took its place is of the other name's cameras and so is not shown here. */
+const REPLACED_ELSEWHERE_WORDS: Record<ReplacedInstall, string> = {
+  nothing: "Nothing was installed: the backend no longer holds the solve that was shown here, because another was started since.",
+  replacement: "The solve that was shown here was replaced just before it was installed: what was installed is from the solve that took its place.",
+  shown: "Installed from the solve that was shown here. Another solve was started while it was being installed: nothing is installed from that one.",
+};
+
 /** Result: the grades, each part's figures and install, the advice, and the frames the solve picked. */
 function ResultStep({
   job,
@@ -1054,6 +1061,22 @@ export function HeadsetCalibrationDialog({ onClose, controlToken, operatorName, 
   const [job, setJob] = useState<CameraJob | null>(null);
   const [solveStart, runSolveStart] = useAction();
   const [jobFailure, setJobFailure] = useState<string | null>(null);
+  // The other name of this tool whose solve the station was last found to hold in place of one of this
+  // opening's cameras; null while the solve it holds is this opening's own, or it holds none.
+  const [solveElsewhere, setSolveElsewhere] = useState<CameraSubject | null>(null);
+  /**
+   * Take a solve the backend answered with. The station holds one solve, whichever tool or browser started it:
+   * one of the other name's cameras is never shown here, with its figures and its install buttons, but said to
+   * have taken the place of this opening's.
+   */
+  const takeJob = useCallback(
+    (next: CameraJob) => {
+      const own = ownJob(next, subject);
+      setSolveElsewhere(own === next ? null : subjectOfRole(next.role));
+      setJob(own);
+    },
+    [subject],
+  );
   // What became of an install that found another solve in place of the one on screen, and what it meant for the
   // takes recorded next; null otherwise.
   const [replaced, setReplaced] = useState<{ words: string; batch: BatchWord | null } | null>(null);
@@ -1157,7 +1180,7 @@ export function HeadsetCalibrationDialog({ onClose, controlToken, operatorName, 
         (next) => {
           if (controller.signal.aborted) return;
           setJobFailure(null);
-          setJob(next);
+          takeJob(next);
           if (next.state === "running") timer = setTimeout(read, SOLVE_POLL_MS);
         },
         (error: unknown) => {
@@ -1173,7 +1196,7 @@ export function HeadsetCalibrationDialog({ onClose, controlToken, operatorName, 
       controller.abort();
       clearTimeout(timer);
     };
-  }, [solving, controlToken, loadJob]);
+  }, [solving, controlToken, loadJob, takeJob]);
 
   // A kept take that the solve the dialog knows of is not of has not been solved.
   const waiting = kept !== null && kept.take !== job?.take ? kept : null;
@@ -1203,12 +1226,13 @@ export function HeadsetCalibrationDialog({ onClose, controlToken, operatorName, 
     const request: CameraSolveRequest = { role: form.role, mode: modeOf(form, overview.value), take, camera_latency_ms: null, board, model: modelOf(form, overview.value) };
     lastTake.current = take;
     setJob(null);
+    setSolveElsewhere(null);
     setJobFailure(null);
     setReplaced(null);
     setStep("solve");
     runSolveStart(async () => {
       const started = await backend.solve(controlToken, request);
-      setJob(started);
+      takeJob(started);
       // Asked for no take in particular, the backend solves the camera take it kept last, and its answer names it.
       if (take === null && typeof started.take === "string") setKept({ take: started.take });
     });
@@ -1237,7 +1261,7 @@ export function HeadsetCalibrationDialog({ onClose, controlToken, operatorName, 
 
   /** Take the job an install answered with, and read the overview again: Set up lists what is installed. */
   const installedJob = (next: CameraJob) => {
-    setJob(next);
+    takeJob(next);
     // What an earlier install came to is no longer the last word on this solve.
     setReplaced(null);
     readAgain();
@@ -1245,9 +1269,10 @@ export function HeadsetCalibrationDialog({ onClose, controlToken, operatorName, 
 
   /** Show what the backend holds in place of the solve that was on screen, and say what became of the install. */
   const replacedJob = (next: CameraJob, install: ReplacedInstall) => {
-    setJob(next);
+    takeJob(next);
     // An install that went through says what it meant for the takes recorded next, whichever solve it was from.
-    setReplaced({ words: REPLACED_WORDS[install], batch: batchWordOf(next) });
+    const words = ownJob(next, subject) === next ? REPLACED_WORDS : REPLACED_ELSEWHERE_WORDS;
+    setReplaced({ words: words[install], batch: batchWordOf(next) });
     // Set up lists what is installed, and something was.
     if (install !== "nothing") readAgain();
   };
@@ -1407,7 +1432,15 @@ export function HeadsetCalibrationDialog({ onClose, controlToken, operatorName, 
             </p>
           </>
         )}
-        {job?.state === "idle" && <p className="settings-note tone-warning">No solve is running or finished on the backend any more.</p>}
+        {job?.state === "idle" &&
+          (solveElsewhere === null ? (
+            <p className="settings-note tone-warning">No solve is running or finished on the backend any more.</p>
+          ) : (
+            // The station holds one solve. It is shown, and installed from, in the tool whose cameras it is of.
+            <p className="settings-note tone-warning" role="alert">
+              The backend no longer holds this tool's solve: a solve started from {SUBJECT_WORDS[solveElsewhere].title} has taken its place, and is shown there. Record again or go back to set up to solve here.
+            </p>
+          ))}
         {job !== null && result !== undefined && (
           // Keyed by the solve, so nothing a part's install left on screen is carried over to another solve's result.
           <ResultStep key={solveKey(job)} job={job} result={result} controlToken={controlToken} operatorName={operatorName} backend={backend} onJob={installedJob} onReplaced={replacedJob} />
