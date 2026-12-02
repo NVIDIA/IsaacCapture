@@ -65,7 +65,8 @@ Run every command from the repository root.
       uv pip install -e ./examples/televiz --no-sources
 
 3. **CuPy for CUDA 13.** Only on a machine with the CUDA 13 Toolkit: the steps above install CuPy
-   for CUDA 12, so swap it, and again whenever you reinstall the wheel or ``camera_viz``:
+   for CUDA 12, so swap it, and again whenever you reinstall the wheel, ``camera_viz`` or
+   ``televiz``:
 
    .. code-block:: bash
 
@@ -105,7 +106,8 @@ One command runs the example. ``CONFIG`` is a YAML path, such as
      - Replace ``display.mode`` from the config; see :ref:`televiz-display-modes`.
    * - ``--check``
      - Resolve the config and print it and the pipeline, without starting anything. Needs no
-       camera and no headset.
+       camera and no headset. It checks the config; that cuVSLAM and the camera's SDK are
+       installed shows in the first run.
    * - ``--stats S``
      - Print each stage's rate and latency every ``S`` seconds; see
        :ref:`televiz-statistics`.
@@ -483,8 +485,12 @@ Troubleshooting
   this example uses.
 - **"the wheel could not be installed; --build builds the Python package instead"** — rerun the
   command of step 4 with ``--build``.
-- **CuPy cannot load its CUDA libraries on a CUDA 13 machine** — reinstalling the wheel or
-  ``camera_viz`` brings back CuPy for CUDA 12; repeat step 3 of :ref:`televiz-setup`.
+- **CuPy cannot load its CUDA libraries on a CUDA 13 machine** — reinstalling the wheel,
+  ``camera_viz`` or ``televiz`` brings back CuPy for CUDA 12; repeat step 3 of
+  :ref:`televiz-setup`.
+- **"ZedSource requires CuPy + pyzed"** — the ZED SDK's Python API is not in this environment.
+  Install it as under ZED in :ref:`televiz-cameras`, with ``.venv`` active. The
+  ``camera_viz.sh`` that the message names sets up an environment of its own.
 - **"No module named 'isaaccapture_examples'"** — the environment is not active, or the example
   is not installed in it. Activate ``.venv`` and repeat step 2.
 - **The run waits at "waiting for the headset to connect"** — the runtime is up and no headset

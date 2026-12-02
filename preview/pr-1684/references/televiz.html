@@ -532,7 +532,8 @@ uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </s
 </div>
 </li>
 <li><p><strong>CuPy for CUDA 13.</strong> Only on a machine with the CUDA 13 Toolkit: the steps above install CuPy
-for CUDA 12, so swap it, and again whenever you reinstall the wheel or <code class="docutils literal notranslate"><span class="pre">camera_viz</span></code>:</p>
+for CUDA 12, so swap it, and again whenever you reinstall the wheel, <code class="docutils literal notranslate"><span class="pre">camera_viz</span></code> or
+<code class="docutils literal notranslate"><span class="pre">televiz</span></code>:</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>uv<span class="w"> </span>pip<span class="w"> </span>uninstall<span class="w"> </span>cupy-cuda12x
 uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--reinstall-package<span class="w"> </span>cupy-cuda13x<span class="w"> </span>cupy-cuda13x
 </pre></div>
@@ -573,7 +574,8 @@ no camera and no headset.</p></li>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--check</span></code></p></td>
 <td><p>Resolve the config and print it and the pipeline, without starting anything. Needs no
-camera and no headset.</p></td>
+camera and no headset. It checks the config; that cuVSLAM and the camera’s SDK are
+installed shows in the first run.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--stats</span> <span class="pre">S</span></code></p></td>
 <td><p>Print each stage’s rate and latency every <code class="docutils literal notranslate"><span class="pre">S</span></code> seconds; see
@@ -937,8 +939,12 @@ different Python API”</strong> — run step 4 of <a class="reference internal"
 this example uses.</p></li>
 <li><p><strong>“the wheel could not be installed; –build builds the Python package instead”</strong> — rerun the
 command of step 4 with <code class="docutils literal notranslate"><span class="pre">--build</span></code>.</p></li>
-<li><p><strong>CuPy cannot load its CUDA libraries on a CUDA 13 machine</strong> — reinstalling the wheel or
-<code class="docutils literal notranslate"><span class="pre">camera_viz</span></code> brings back CuPy for CUDA 12; repeat step 3 of <a class="reference internal" href="#televiz-setup"><span class="std std-ref">Setup</span></a>.</p></li>
+<li><p><strong>CuPy cannot load its CUDA libraries on a CUDA 13 machine</strong> — reinstalling the wheel,
+<code class="docutils literal notranslate"><span class="pre">camera_viz</span></code> or <code class="docutils literal notranslate"><span class="pre">televiz</span></code> brings back CuPy for CUDA 12; repeat step 3 of
+<a class="reference internal" href="#televiz-setup"><span class="std std-ref">Setup</span></a>.</p></li>
+<li><p><strong>“ZedSource requires CuPy + pyzed”</strong> — the ZED SDK’s Python API is not in this environment.
+Install it as under ZED in <a class="reference internal" href="#televiz-cameras"><span class="std std-ref">Running with a real camera</span></a>, with <code class="docutils literal notranslate"><span class="pre">.venv</span></code> active. The
+<code class="docutils literal notranslate"><span class="pre">camera_viz.sh</span></code> that the message names sets up an environment of its own.</p></li>
 <li><p><strong>“No module named ‘isaaccapture_examples’”</strong> — the environment is not active, or the example
 is not installed in it. Activate <code class="docutils literal notranslate"><span class="pre">.venv</span></code> and repeat step 2.</p></li>
 <li><p><strong>The run waits at “waiting for the headset to connect”</strong> — the runtime is up and no headset
