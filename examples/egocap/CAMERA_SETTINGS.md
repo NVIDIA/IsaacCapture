@@ -37,7 +37,12 @@ launcher takes a profile of mono streams, one for each station camera and at mos
 becomes one receiver stream and one LiveKit track named `sensing-<id>`, so the default profile's `head` stream
 is on `sensing-head` and a stream with another id is on another track.
 
-`tools/start_system.py` loads this file by default. Command-line overrides (`--fps`, `--bitrate-mbps`,
+`configs/s56c-shf3l-camera-settings.yaml` is a profile for an S56C stereo head camera with two SHF3L wrist
+cameras, each stream declaring its own output size. Assign one head stream to `ego` and the wrists to
+`wrist_left` and `wrist_right` in the station's saved roles; the other head stream is still published and
+recorded without a role. See [Which camera is which](#which-camera-is-which) for assignment and first-start flags.
+
+`tools/start_system.py` loads `configs/default-camera-settings.yaml` by default. Command-line overrides (`--fps`, `--bitrate-mbps`,
 `--sender-port`) are applied to the loaded mapping, the first two to every stream of it, and the result is what is
 uploaded. The same values feed the bridge and the CaptureServer descriptor, so they cannot disagree.
 

@@ -182,41 +182,7 @@ std::vector<uint8_t> loadNito(const std::string& dir, const std::string& module)
     return blob;
 }
 
-// module -> variant -> sensorConfigs -> variant; `id` is the pipeline index SetPipelineCfg wants.
-std::vector<CameraDescriptor> flatten(const nvsipl::sensorconfig::SensorSystemConfig& config)
-{
-    std::vector<CameraDescriptor> out;
-    for (const auto& module : config.modules)
-    {
-        std::visit(
-            [&](const auto& moduleType)
-            {
-                for (const auto& sensorVariant : moduleType.sensorConfigs)
-                {
-                    std::visit(
-                        [&](const auto& sensor)
-                        {
-                            CameraDescriptor info;
-                            info.id = sensor.id;
-                            info.name = module.name;
-                            if (!sensor.vcInfoList.empty())
-                            {
-                                const auto& vc = sensor.vcInfoList.front();
-                                info.width = vc.resolution.width;
-                                info.height = vc.resolution.height;
-                                info.fps = static_cast<double>(vc.fps);
-                            }
-                            out.push_back(std::move(info));
-                        },
-                        sensorVariant);
-                }
-            },
-            module.moduleType);
-    }
-    return out;
-}
-
-// Calls fn(module, sensor) for every sensor of the configuration; the nesting is the one `flatten` walks.
+// Calls fn(module, sensor) for every sensor of the configuration: module -> variant -> sensorConfigs -> variant.
 template <typename Config, typename Fn>
 void forEachSensor(Config& config, Fn fn)
 {
@@ -232,17 +198,41 @@ void forEachSensor(Config& config, Fn fn)
     }
 }
 
+// `id` is the pipeline index SetPipelineCfg wants.
+std::vector<CameraDescriptor> flatten(const nvsipl::sensorconfig::SensorSystemConfig& config)
+{
+    std::vector<CameraDescriptor> out;
+    forEachSensor(config,
+                  [&](const auto& module, const auto& sensor)
+                  {
+                      CameraDescriptor info;
+                      info.id = sensor.id;
+                      info.name = module.name;
+                      if (!sensor.vcInfoList.empty())
+                      {
+                          const auto& vc = sensor.vcInfoList.front();
+                          info.width = vc.resolution.width;
+                          info.height = vc.resolution.height;
+                          info.fps = static_cast<double>(vc.fps);
+                      }
+                      out.push_back(std::move(info));
+                  });
+    return out;
+}
+
 // Sensors of one module that share a sensor group (a stereo pair) run as one SIPL pipeline group: the one with the
 // lowest device index is the primary, and the others take its ISP program and auto control. Group numbers repeat
-// across modules, and independent cameras all leave theirs at 0. Returns each grouped sensor's id and whether it is
-// the primary.
+// across modules; independent cameras all leave theirs at 0, which is never a group. Returns each grouped sensor's id
+// and whether it is the primary.
 std::map<uint32_t, bool> groupedSensors(const nvsipl::sensorconfig::SensorSystemConfig& config)
 {
     // (module, sensor group) -> device index -> sensor id
     std::map<std::pair<const void*, uint32_t>, std::map<uint32_t, uint32_t>> groups;
     forEachSensor(config,
-                  [&](const auto& module, const auto& sensor) {
-                      groups[{ &module, sensor.sensorGroup }][sensor.deviceIndex] = sensor.id;
+                  [&](const auto& module, const auto& sensor)
+                  {
+                      if (sensor.sensorGroup > 0)
+                          groups[{ &module, sensor.sensorGroup }][sensor.deviceIndex] = sensor.id;
                   });
     std::map<uint32_t, bool> out;
     for (const auto& group : groups)
@@ -331,7 +321,8 @@ struct SiplCapture::Impl
     struct Nv12Out
     {
         NvBufSurface* surface = nullptr;
-        bool inUse = false;
+        // Set by the sensor's frame thread, cleared by whichever thread drops the lease.
+        std::atomic<bool> inUse{ false };
     };
 
     // The newest frame the consumer has not taken. A frame replaced before it is taken goes straight back to its
@@ -449,7 +440,7 @@ struct SiplCapture::Impl
         throw std::runtime_error(failureMessage.empty() ? "SIPL capture failed" : failureMessage);
     }
 
-    // sensor.mutex held by the caller.
+    // Returns a frame to its owner. For sensor.pending, sensor.mutex is held by the caller.
     static void releasePending(Pending& pending)
     {
         if (pending.buffer)
@@ -696,7 +687,7 @@ void SiplCapture::Impl::allocateYuvBuffers(Sensor& sensor)
 
     // Block-linear NV12 like the ISP0 path. The _709_ER tag has the VIC expand the camera's limited range, so every
     // stream of a SIPL profile is BT.709 full range as the consumers are told.
-    sensor.nv12Pool.resize(config.isp0Buffers);
+    sensor.nv12Pool = std::vector<Nv12Out>(config.isp0Buffers);
     for (Nv12Out& out : sensor.nv12Pool)
     {
         NvBufSurfaceAllocateParams alloc{};
@@ -790,6 +781,16 @@ void SiplCapture::Impl::frameLoop(Sensor& sensor)
             if (NvBufSurfTransformSetSessionParams(&session) != NvBufSurfTransformError_Success)
                 throw std::runtime_error("NvBufSurfTransformSetSessionParams failed");
         }
+        // A YUV camera's conversions since its last summary.
+        struct
+        {
+            uint64_t frames = 0;
+            uint64_t totalNs = 0;
+            uint64_t maxNs = 0;
+            uint64_t dropped = 0;
+        } conversion;
+        const uint64_t summaryNs = config.logIntervalSeconds * 1000000000ULL;
+        uint64_t summaryAtNs = monotonicNs() + summaryNs;
         while (running.load())
         {
             INvSIPLClient::INvSIPLBuffer* buffer = nullptr;
@@ -836,17 +837,26 @@ void SiplCapture::Impl::frameLoop(Sensor& sensor)
             next.surface = slot->surface;
             if (sensor.yuvPassthrough)
             {
-                Nv12Out* out = nullptr;
+                if (summaryNs > 0 && monotonicNs() >= summaryAtNs)
                 {
-                    std::lock_guard<std::mutex> guard(sensor.mutex);
-                    for (Nv12Out& candidate : sensor.nv12Pool)
+                    std::fprintf(stderr,
+                                 "[sipl] sensor %u: UYVY to NV12 %.2f ms mean, %.2f ms max over %llu frame(s), %llu "
+                                 "dropped with no free NV12 picture\n",
+                                 sensor.info.id, conversion.frames ? conversion.totalNs / 1e6 / conversion.frames : 0.0,
+                                 conversion.maxNs / 1e6, static_cast<unsigned long long>(conversion.frames),
+                                 static_cast<unsigned long long>(conversion.dropped));
+                    conversion = {};
+                    summaryAtNs += summaryNs;
+                }
+                // Only this thread takes a picture from the pool; a lease gives one back from any thread.
+                Nv12Out* out = nullptr;
+                for (Nv12Out& candidate : sensor.nv12Pool)
+                {
+                    if (!candidate.inUse)
                     {
-                        if (!candidate.inUse)
-                        {
-                            candidate.inUse = true;
-                            out = &candidate;
-                            break;
-                        }
+                        candidate.inUse = true;
+                        out = &candidate;
+                        break;
                     }
                 }
                 // Every NV12 picture pending or with the encoder: this capture goes back to SIPL unconverted.
@@ -854,15 +864,23 @@ void SiplCapture::Impl::frameLoop(Sensor& sensor)
                     std::fprintf(stderr, "[sipl] sensor %u: no free NV12 picture, dropping\n", sensor.info.id);
                 sensor.nv12Starved = !out;
                 if (!out)
+                {
+                    ++conversion.dropped;
                     continue;
+                }
                 // Same size, whole picture: a format conversion only. The call returns when the VIC has written.
                 NvBufSurfTransformParams transform{};
+                const uint64_t began = monotonicNs();
                 if (NvBufSurfTransform(slot->surface, out->surface, &transform) != NvBufSurfTransformError_Success)
                 {
-                    std::lock_guard<std::mutex> guard(sensor.mutex);
                     out->inUse = false;
                     throw std::runtime_error("NvBufSurfTransform UYVY to NV12 failed");
                 }
+                const uint64_t took = monotonicNs() - began;
+                ++conversion.frames;
+                conversion.totalNs += took;
+                if (took > conversion.maxNs)
+                    conversion.maxNs = took;
                 // The consumer gets the NV12 picture; `owned` returns the capture buffer to SIPL.
                 next.buffer = nullptr;
                 next.nv12 = out;
@@ -1161,13 +1179,8 @@ bool SiplCapture::acquireLatest(uint32_t cameraId, CaptureFrame* frame)
     out.surface.blockLinear = params.layout == NVBUF_LAYOUT_BLOCK_LINEAR;
     // ISP0 writes BT.709 extended range; a YUV camera's picture is converted to the same by the VIC.
     out.surface.colorRange = COLOR_RANGE_FULL;
-    Impl::Pending held = taken;
-    out.lease = FrameLease(
-        [sensor, held]() mutable
-        {
-            std::lock_guard<std::mutex> guard(sensor->mutex);
-            Impl::releasePending(held);
-        });
+    // The lease holds the frame alone, not its Sensor.
+    out.lease = FrameLease([taken]() mutable { Impl::releasePending(taken); });
     *frame = std::move(out);
     return true;
 }

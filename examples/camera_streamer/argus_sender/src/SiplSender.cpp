@@ -32,6 +32,7 @@ bool runSiplSender(const AppConfig& config, bool* receiverDisconnected, bool app
     siplConfig.nitoDir = config.sipl.nitoDir;
     siplConfig.isp0Buffers = config.sipl.isp0Buffers;
     siplConfig.yuvCameras = config.sipl.yuvCameras;
+    siplConfig.logIntervalSeconds = config.runtime.kpi ? config.runtime.logIntervalSeconds : 0;
     const uint64_t sessionId = createCaptureSessionId();
     siplConfig.sessionEpoch = sessionId;
 
