@@ -136,14 +136,28 @@ As for every camera plugin
   fetch a crash report. Both hold the device just when the plugin wants it back, so the
   plugin turns them off: it sets `DEPTHAI_CRASHDUMP_TIMEOUT=0` in its own process unless
   that variable is set already.
-- Measured with USB resets of an OAK-D W, which make the device leave the bus and return
-  while it keeps its power: frames reach the readers again seven to ten seconds after a
-  reset in three runs of four, and about twenty seconds after it in the others, where DepthAI
-  takes ten seconds to close the device that is gone. The readers stay connected throughout.
-  With DepthAI's own log at debug (`DEPTHAI_LEVEL=debug`) that close did not return in two
-  runs of four, and the plugin had to be killed; without it, in none. A plugin that was
-  stopped after it had lost and regained its device ended in a segmentation fault inside
-  DepthAI in one run of 25, after it had served its readers to the end.
+- The plugin closes the connection to a device that is gone before it closes the device.
+  Closing the connection resets the link: a device that still listens restarts at once,
+  and DepthAI ends the two threads it has for the link and lets go of the USB device.
+  DepthAI then logs "Device crashed. Crash dump retrieval disabled." for the device.
+- Measured with USB resets of an OAK-D W on DepthAI 3.1.0 (December 2026), two cameras and
+  the inertial sensor of one device with a reader on each camera. A reset fails the transfer
+  in flight and leaves the device on the bus: DepthAI gives up every read that was waiting
+  for it, so some streams of the device stop while it goes on sending. Frames reached the
+  readers again 6.0 to 7.7 seconds after a reset in 70 runs of one reset each, and 5.4 to
+  8.3 seconds after it in four runs of six resets. The readers stayed connected, the
+  plugin had the threads after each return that it had before the reset, and every plugin
+  stopped cleanly; the same in eight runs with DepthAI's own log at debug
+  (`DEPTHAI_LEVEL=debug`). Two more resets stopped no stream: the pair lost three images
+  and went on.
+- What the order and the reset are for, measured on the same device and day. Closed without
+  the reset, the device runs on until its own watchdog restarts it, and frames are back 5 to
+  20 seconds after a USB reset. After 22 of 41 losses a thread of DepthAI stayed, looping on
+  a read that fails and keeping a processor busy: up to five of them in a plugin that had
+  lost the device six times, and each of the three such plugins crashed when it was
+  stopped. With DepthAI's log at debug the close did not return in four runs of eight.
+  Closed with the reset but the device before its connection, three plugins of 24 crashed
+  in the close.
 - A camera that names no `device` is opened again on the device it was first opened on.
   Another device that is free meanwhile is not taken for it: its readers have the first
   one's parameters. To put another device in its place, start the plugin again.

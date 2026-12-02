@@ -264,16 +264,9 @@ public:
         // The SDK would connect again by itself to a device that went away, on a thread of
         // its own, while the plugin lets go of the device and connects to it again. Only the
         // plugin does: a device that is gone stays closed, and the SDK says here that it is.
-        // The SDK can then close the device itself, before the plugin does. What the
-        // callback holds is shared with the SDK's thread, which may still run while this
-        // object goes.
-        m_device->setMaxReconnectionAttempts(
-            0,
-            [lost = m_lost, connection = m_device->getConnection()](dai::Device::ReconnectionStatus)
-            {
-                connection->setRebootOnDestruction(false);
-                *lost = true;
-            });
+        // What the callback holds is shared with the SDK's thread, which may still run while
+        // this object goes.
+        m_device->setMaxReconnectionAttempts(0, [lost = m_lost](dai::Device::ReconnectionStatus) { *lost = true; });
     }
 
     // The device stops sending when the last of its cameras is gone.
@@ -281,10 +274,15 @@ public:
     {
         try
         {
-            // A device that is gone is closed first: its pipeline's threads then give up at
-            // once, where they otherwise wait many seconds for it.
+            // A device that is gone has its connection closed first, with the reset that
+            // closing does: only that ends the link's two threads and lets go of the USB
+            // device. Closing the device first asks it whether it shut down and waits ten
+            // seconds for an answer; the link keeps the request of a wait that timed out,
+            // and writes its result to where that wait's stack was. With the device closed
+            // the pipeline's threads give up at once.
             if (*m_lost)
             {
+                m_device->getConnection()->close();
                 m_device->close();
             }
             m_pipeline.stop();
@@ -320,13 +318,9 @@ public:
         return *m_lost;
     }
 
-    // From here on the device is not told to restart when its connection is closed, by the
-    // plugin or by the SDK: its link is down, and the SDK's reset of a link that is going
-    // down calls through a null pointer now and then, and waits seconds for the device to
-    // return when it does not.
+    // Said by the camera that finds out, for all the cameras of the device.
     void mark_lost()
     {
-        m_device->getConnection()->setRebootOnDestruction(false);
         *m_lost = true;
     }
 
