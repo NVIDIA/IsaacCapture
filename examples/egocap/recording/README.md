@@ -157,9 +157,9 @@ the example's [`README.md`](../README.md#capture-checks) for what an operator se
 ## Calibration — `egocap/calibration/`
 
 Camera intrinsics under OpenCV's radial-tangential (`pinhole`) or `fisheye` lens model, the head
-camera's position on the headset, and installing the results
-into the station's calibration directory; the rule for a stored camera lag, which the time aligner
-applies; and rectification: the gates on a calibration, the plan of a corrected
+camera's position on the headset, the controller-to-glove wrist offset, and installing the results
+into the station's calibration directory; the rule for a stored camera lag, which the glove tool
+and the time aligner share; and rectification: the gates on a calibration, the plan of a corrected
 picture from an explicit geometry and oversample, the remap table file the camera bridge's GPU step
 loads, and the offline corrected copy of a take. The backend's calibration tools,
 `tools/calibrate_station.py` and the launcher (`../tools/start_system.py`) are built on it. What each
@@ -327,7 +327,8 @@ hardware (see `capture_server/README.md`'s "implemented but not exercised on har
 
 Calibration assets are copied into every session under their established filenames when
 available: head camera intrinsics and extrinsics, left/right wrist camera intrinsics (wrist
-cameras have no separate extrinsics file), and the wrist-to-hand `wrist_calibration_offsets.json`;
+cameras have no separate extrinsics file), and the controller-to-glove wrist offsets,
+`wrist_calibration_offsets.json`;
 a session recorded without calibration present still produces valid video/tracking data, just
 without those sidecar files. A session's intrinsics file describes the video the session holds. For
 a camera recorded as received that is the station's lens calibration. For a camera listed in the
