@@ -49,9 +49,8 @@ WRISTS = ["--stream-role", "left_wrist=wrist_left", "--stream-role", "right_wris
 #: Steps of a move as the page's engine plans them: a lens file that follows its camera, and one set aside.
 LEFT_TO_RIGHT = calibration_moves.MoveStep(LEFT_WRIST_INTRINSICS, "right_wrist", RIGHT_WRIST_INTRINSICS)
 RIGHT_ASIDE = calibration_moves.MoveStep(RIGHT_WRIST_INTRINSICS, "elsewhere", None)
-#: Steps that record a file that names no camera as a camera's, which the page plans before a role changes hands.
-LEFT_RECORDED = calibration_moves.MoveStep(LEFT_WRIST_INTRINSICS, "left_wrist", LEFT_WRIST_INTRINSICS, stamps=True)
-POSITION_RECORDED = calibration_moves.MoveStep(HEAD_EXTRINSICS, "head", HEAD_EXTRINSICS, stamps=True)
+#: What the page's engine says of a file that names no camera and is not answered for: it stays, and is no step.
+LEFT_STAYS = f"{LEFT_WRIST_INTRINSICS} names no camera: it stays under the left wrist role"
 
 
 def _station_in_use(settings: Path, roles: dict) -> str:
@@ -203,11 +202,6 @@ def _a_seed_that_would_move_a_lens_file(case):
     return ["--no-rectify"], f"saving that would move a lens file ({LEFT_WRIST_INTRINSICS})"
 
 
-def _a_seed_that_would_have_a_camera_recorded_in_a_file_that_names_none(case):
-    case.monkeypatch.setattr(ss, "plan_moves", _moves(steps=(POSITION_RECORDED,)))
-    return ["--no-rectify"], f"that names none ({HEAD_EXTRINSICS}), which only the page does"
-
-
 def _a_seed_whose_move_the_page_would_refuse(case):
     refusal = f"{RIGHT_WRIST_INTRINSICS} names no camera, so it cannot make way for the lens of 'left_wrist'"
     case.monkeypatch.setattr(ss, "plan_moves", _moves(refusal=refusal))
@@ -228,7 +222,6 @@ REFUSALS = [
     _a_role_given_twice,
     _a_move_that_stands_unfinished,
     _a_seed_that_would_move_a_lens_file,
-    _a_seed_that_would_have_a_camera_recorded_in_a_file_that_names_none,
     _a_seed_whose_move_the_page_would_refuse,
 ]
 
@@ -412,16 +405,43 @@ def test_a_seed_that_would_move_a_lens_file_is_refused_and_says_which_files_and_
     )
 
 
-def test_a_seed_whose_plan_records_a_camera_in_a_file_is_refused_and_sent_to_the_page_with_each_file_named_once(
+def test_the_launcher_answers_for_no_file_that_names_no_camera_when_it_asks_what_its_seed_would_do(
+    recorded_main, station_calibration, saved_roles_file, tmp_path: Path, monkeypatch
+):
+    # "follow" is an operator's answer on the page. The launcher gives the engine the roles and nothing else.
+    three._calibrate_all(station_calibration, **three._unstamped())
+    given: list[tuple[tuple, dict]] = []
+    engine = calibration_moves.plan_moves
+
+    def noting(directory, was, will_be, *more, **named):
+        given.append((more, named))
+        return engine(directory, was, will_be, *more, **named)
+
+    monkeypatch.setattr(ss, "plan_moves", noting)
+    assert ss.main([*_argv(tmp_path), *three.ROLE_ARGS, "--no-rectify"]) == 0
+    assert given == [((), {})]
+
+
+def test_a_seed_whose_plan_only_says_that_a_file_that_names_no_camera_stays_is_saved(
+    recorded_main, station_calibration, saved_roles_file, tmp_path: Path, capsys, monkeypatch
+):
+    # What stays is said by the page's engine and is no step: nothing of the file would change with the roles.
+    monkeypatch.setattr(ss, "plan_moves", _moves(will=(LEFT_STAYS,)))
+    assert ss.main([*_argv(tmp_path), *WRISTS, "--no-rectify"]) == 0
+    assert capsys.readouterr().out.count(SEED_SAVED) == 1
+
+
+def test_any_step_of_a_seeds_plan_refuses_it_in_the_one_sentence_of_a_move(
     recorded_main, saved_roles_file, tmp_path: Path, capsys, monkeypatch
 ):
-    # A file recorded as a camera's and then moved is two steps of the page's plan and one file to name.
-    monkeypatch.setattr(ss, "plan_moves", _moves(steps=(POSITION_RECORDED, LEFT_RECORDED, LEFT_TO_RIGHT)))
+    # A plan made with no answer holds no step that names a file; were one there, it is refused like any other.
+    recorded = calibration_moves.MoveStep(LEFT_WRIST_INTRINSICS, "left_wrist", LEFT_WRIST_INTRINSICS, stamps=True)
+    monkeypatch.setattr(ss, "plan_moves", _moves(steps=(recorded,)))
     assert three._refused(recorded_main, capsys, _argv(tmp_path, *WRISTS, "--no-rectify")) == (
         "error: --stream-role says 'left_wrist' as wrist_left, 'right_wrist' as wrist_right, and saving that "
-        f"would record a camera in a calibration file that names none ({HEAD_EXTRINSICS}, "
-        f"{LEFT_WRIST_INTRINSICS}), which only the page does; start without --stream-role and assign the cameras "
-        f"on {ON_THE_PAGE}, which says what becomes of each file before it saves\n"
+        f"would move a lens file ({LEFT_WRIST_INTRINSICS}), which only the page does; start without "
+        f"--stream-role and assign the cameras on {ON_THE_PAGE}, which says what becomes of each file before it "
+        "saves\n"
     )
     assert not saved_roles_file.parent.exists()
 
@@ -445,13 +465,12 @@ def _assignments(cameras: tuple[str, ...]) -> list[dict[str, str | None]]:
     ]
 
 
-def test_no_seed_takes_a_role_from_a_camera_so_none_can_need_a_lens_file_that_names_no_camera_recorded_as_one(
+def test_no_seed_takes_a_role_from_a_camera_and_none_is_refused_or_asked_about_a_file_that_names_no_camera(
     station_calibration, saved_roles_file, monkeypatch
 ):
-    # The page records a file that names no camera as the lens of the camera that HAD its role, when the role
-    # changes hands. Every seed the launcher accepts is held here against every saved assignment: none takes a
-    # role from a camera or gives a camera another role, and over lens files and a head position that name no
-    # camera the page's own engine plans nothing for any of them. So a seed never has such a file recorded.
+    # Every seed the launcher accepts is held here against every saved assignment: none takes a role from a
+    # camera or gives a camera another role, and over lens files and a head position that name no camera the
+    # page's own engine plans nothing and asks nothing for any of them. No file is written.
     three._calibrate_all(station_calibration, **three._unstamped())
     position = {"T_headset_camera": [[1.0, 0.0, 0.0, 0.0]] * 4, "pose_source": "openxr"}
     (station_calibration / HEAD_EXTRINSICS).write_text(json.dumps(position))
@@ -714,7 +733,21 @@ def _the_page(settings: Path, calibration: Path) -> StationService:
         renamed=lambda previous, name: None,
     )
     store = StationStore(station_store_path(settings))
-    return StationService(store, session, "Deployment", calibration_dir=lambda: calibration)
+    setup = OperatorSettingsStore(settings)
+    return StationService(
+        store, session, "Deployment", calibration_dir=lambda: calibration, camera_setup=setup.current
+    )
+
+
+def _the_page_assigns(settings: Path, calibration: Path, roles: dict) -> tuple[str, ...]:
+    """The roles in effect changed on the page with no answer given for any file: the station in use saved,
+    or with none in use the Camera setup. Answers with what the page says the change did."""
+    page = _the_page(settings, calibration)
+    in_use = page.registry.selected_id
+    if in_use is not None:
+        return asyncio.run(page.update(in_use, {"camera_roles": roles}))
+    saving = page.save_camera_setup(OperatorSettingsStore(settings), {"camera_roles": roles}, None, None)
+    return asyncio.run(saving)[1]
 
 
 def test_a_start_after_the_page_swapped_stamped_wrists_corrects_each_camera_with_its_own_lens_under_its_new_role(
@@ -746,11 +779,37 @@ def test_a_start_after_the_page_swapped_stamped_wrists_corrects_each_camera_with
     assert set(recorded_main.tables) == {f"rectify_{role}.icrmap" for role in ROLES}
 
 
-def test_a_start_after_the_page_swapped_wrists_whose_lens_files_named_no_camera_corrects_each_with_the_lens_it_had(
+def test_a_start_after_the_page_swapped_wrists_over_lens_files_that_name_no_camera_finds_every_file_as_it_was(
     recorded_main, station_calibration, saved_roles_file, tmp_path: Path, capsys
 ):
-    # No file says whose it is, which only warns. The page's change of hands is what keeps the lenses right: it
-    # records each wrist's file as the lens of the camera that had the role, and the files then follow.
+    # No file says whose it is, and the page's change of hands, given no answer, writes a camera into none:
+    # each file stays under its role, and the start warns of each as it did before the change.
+    three._calibrate_all(station_calibration, **three._unstamped())
+    three._save_plan(station_calibration, three.SAME_VIEW)
+    _station_in_use(saved_roles_file, ROLES)
+    before = _files(station_calibration)
+    did = _the_page_assigns(saved_roles_file, station_calibration, SWAPPED)
+    assert sum(" stayed under the " in sentence for sentence in did) == 2
+    assert not any(" recorded as " in sentence for sentence in did)
+    assert read_assignment(saved_roles_file).roles == SWAPPED and _files(station_calibration) == before
+    assert ss.main(_argv(tmp_path, mutate=three._same_size)) == 0
+    assert three._warned(capsys) == [
+        three.unstamped_lens("head", HEAD_INTRINSICS),
+        three.unstamped_lens("left_wrist", RIGHT_WRIST_INTRINSICS),
+        three.unstamped_lens("right_wrist", LEFT_WRIST_INTRINSICS),
+    ]
+    cameras = _state(recorded_main).cameras
+    for role, camera in SWAPPED.items():
+        assert cameras[camera].role == role
+        assert cameras[camera].rectification["calibration"]["file"] == ROLE_INTRINSICS[role]
+    assert _files(station_calibration) == before
+
+
+def test_a_start_after_the_page_swapped_wrists_whose_unnamed_lens_files_were_answered_to_follow_finds_each_moved(
+    recorded_main, station_calibration, saved_roles_file, tmp_path: Path, capsys
+):
+    # The operator's answer on the page, and nothing of the launcher's, names each wrist's file for the camera
+    # that had the role; the files then follow their cameras.
     three._calibrate_all(station_calibration, **three._unstamped())
     three._save_plan(station_calibration, three.SAME_VIEW)
     station_id = _station_in_use(saved_roles_file, ROLES)
@@ -759,8 +818,11 @@ def test_a_start_after_the_page_swapped_wrists_whose_lens_files_named_no_camera_
         for role, camera in ROLES.items()
     }
     assert len({json.dumps(matrix) for matrix in lens_of.values()}) == 3
+    follow = {LEFT_WRIST_INTRINSICS: "follow", RIGHT_WRIST_INTRINSICS: "follow"}
     moved = asyncio.run(
-        _the_page(saved_roles_file, station_calibration).update(station_id, {"camera_roles": SWAPPED})
+        _the_page(saved_roles_file, station_calibration).update(
+            station_id, {"camera_roles": SWAPPED, "unnamed": follow}
+        )
     )
     assert sum(" recorded as the lens of " in sentence for sentence in moved) == 2
     assert not (station_calibration / calibration_moves.JOURNAL_NAME).exists()
@@ -775,6 +837,41 @@ def test_a_start_after_the_page_swapped_wrists_whose_lens_files_named_no_camera_
         corrected = cameras[camera].rectification["calibration"]
         assert cameras[camera].role == role and corrected["file"] == ROLE_INTRINSICS[role]
         assert corrected["sha256"] == hashlib.sha256(installed.read_bytes()).hexdigest()
+
+
+@pytest.mark.parametrize("saved_before", SAVED_BEFORE[:2], ids=lambda arrange: arrange.__name__.strip("_"))
+def test_wrists_seeded_crossed_over_lens_files_that_name_no_camera_and_put_right_on_the_page_leave_no_file_stamped(
+    recorded_main, station_calibration, saved_roles_file, tmp_path: Path, capsys, saved_before
+):
+    # Each file is right for the camera of its role, and names none. A first start is told the wrists the wrong
+    # way round; the page then exchanges them with no answer given; a start follows.
+    saved_before(saved_roles_file)
+    three._calibrate_all(station_calibration, **three._unstamped())
+    three._save_plan(station_calibration, three.SAME_VIEW)
+    before = _files(station_calibration)
+    crossed = ["head=ego", "left_wrist=wrist_right", "right_wrist=wrist_left"]
+    seed = [arg for pair in crossed for arg in ("--stream-role", pair)]
+    assert ss.main(_argv(tmp_path, *seed, mutate=three._same_size)) == 0
+    out = capsys.readouterr().out
+    assert out.count(SEED_SAVED) == 1 and out.count(" is not stamped for a camera") == 3
+    assert read_assignment(saved_roles_file).roles == SWAPPED and _files(station_calibration) == before
+    # The flags put right are the page's word against the flag's, so the page is where the wrists are exchanged.
+    assert ss.main(_argv(tmp_path, *three.ROLE_ARGS, mutate=three._same_size)) == 1
+    assert ", or change them on the page's Settings, Station tab\n" in capsys.readouterr().err
+    did = _the_page_assigns(saved_roles_file, station_calibration, ROLES)
+    assert sum(" stayed under the " in sentence for sentence in did) == 2
+    assert not any(" recorded as " in sentence for sentence in did)
+    assert read_assignment(saved_roles_file).roles == ROLES and _files(station_calibration) == before
+    assert ss.main(_argv(tmp_path, mutate=three._same_size)) == 0
+    # Every camera is corrected with the file of its true role, no file names a camera, and each is warned of.
+    assert three._warned(capsys) == [
+        three.unstamped_lens("head", HEAD_INTRINSICS),
+        three.unstamped_lens("left_wrist", LEFT_WRIST_INTRINSICS),
+        three.unstamped_lens("right_wrist", RIGHT_WRIST_INTRINSICS),
+    ]
+    assert _files(station_calibration) == before
+    lenses = station_calibration.glob("*_intrinsics.json")
+    assert not any("camera" in json.loads(path.read_text()) for path in lenses)
 
 
 def test_lens_files_left_under_the_wrong_roles_without_a_move_are_still_refused_by_their_stamps(

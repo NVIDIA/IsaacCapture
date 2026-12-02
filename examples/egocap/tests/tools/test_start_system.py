@@ -1900,18 +1900,27 @@ def test_the_other_camera_is_said_before_a_size_that_does_not_fit_either(
 def unstamped_lens(stream: str, file: str) -> str:
     return (
         f"WARNING: stream {stream!r}: {file} is not stamped for a camera, so it cannot be checked against the "
-        "camera in this role, and is applied as it is; confirm on the page's Settings, Station tab that it is "
-        "this camera's lens (the tab asks where the camera's role is saved), or calibrate this camera's lens "
-        "from the page\n"
+        "camera in this role, and is applied as it is; if it was made with this camera, confirm that on the "
+        "page's Settings, Station tab (the tab asks where the camera's role is saved); if the cameras' roles are "
+        "the wrong way round, change them there, which leaves the file under its role unless you answer that it "
+        "follows its camera; or calibrate this camera's lens from the page\n"
     )
 
 
 UNSTAMPED_LENS = unstamped_lens("head", HEAD_INTRINSICS)
+#: The same of a file whose "camera" entry is no camera's name, which the page neither confirms nor records in.
+ODD_STAMP_LENS = (
+    f"WARNING: stream 'head': {HEAD_INTRINSICS} is not stamped for a camera, so it cannot be checked against the "
+    'camera in this role, and is applied as it is; its "camera" entry is not a camera\'s name, which the page '
+    "does not confirm or change: calibrate this camera's lens from the page to replace the file\n"
+)
 
 
-@pytest.mark.parametrize("stamp", ["head", None, 7])
+@pytest.mark.parametrize(
+    ("stamp", "said"), [("head", []), (None, [UNSTAMPED_LENS]), (7, [ODD_STAMP_LENS]), ([], [ODD_STAMP_LENS])]
+)
 def test_a_calibration_stamped_for_the_streams_own_camera_or_for_none_is_applied(
-    recorded_main, station_calibration, stamp, capsys
+    recorded_main, station_calibration, stamp, said, capsys
 ):
     # The stream is reported to the backend under its name, which is the name a solve stamps.
     _calibrate(station_calibration, camera=stamp)
@@ -1919,10 +1928,11 @@ def test_a_calibration_stamped_for_the_streams_own_camera_or_for_none_is_applied
     assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR]) == 0
     assert _state(recorded_main)["cameras"]["head"]["rectification"] is not None
     assert _state(recorded_main)["cameras"]["head"]["role"] == "ego"
-    # A file that names no camera, as another tool's does, is applied and said to be unchecked; one that names
+    # A file that names no camera, as another tool's does, is applied and said to be unchecked, with what the
+    # page offers for it: a confirmation, or for an entry that is no name only a new calibration. One that names
     # this stream's camera is applied without a word.
     warned = [line + "\n" for line in capsys.readouterr().out.splitlines() if line.startswith("WARNING: ")]
-    assert warned == ([] if stamp == "head" else [UNSTAMPED_LENS])
+    assert warned == said
 
 
 def test_a_lens_file_that_names_no_camera_is_said_after_the_planners_own_warnings(

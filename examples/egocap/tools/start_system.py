@@ -37,9 +37,9 @@ seeds an assignment that has none yet, and a start is refused when it contradict
 saved once every check of the start has passed, so a refused start leaves the saved roles as they were. A lens
 file follows its camera when the roles change, and the page's backend is what moves it
 (``egocap_web.calibration_moves``): the launcher moves no file and writes a camera's name into none, refuses a
-seed that would need either, and refuses to start while such a move stands unfinished, with the backend's
+seed that would need a move, and refuses to start while such a move stands unfinished, with the backend's
 sentence of what ends it. A lens file that names another camera than its stream stops the start; one that names
-no camera is applied, with a warning.
+no camera is applied, with a warning, and stays as it is whatever is seeded.
 
 A bridged stream whose camera role the station's rectification plan switches on is corrected by the bridge: the
 launcher plans it for the picture the bridge receives, from that role's own calibration, writes the remap table
@@ -126,7 +126,7 @@ from egocap.core.data_root import (
     GLOVE_CALIBRATION_SUBDIR,
     calibration_dir,
 )
-from egocap_web.calibration_moves import JOURNAL_NAME, plan_moves, standing_move
+from egocap_web.calibration_moves import JOURNAL_NAME, odd_stamp, plan_moves, standing_move
 from egocap_web.camera_assignment import (
     AssignmentUnreadable,
     StoredAssignment,
@@ -214,11 +214,21 @@ REMAP_TABLE_SUFFIX = ".icrmap"
 _NO_RECTIFY_HINT = "pass --no-rectify to publish the video as received"
 _PLAN_WAY_OUT = f"save it again from the Rectification tool, or {_NO_RECTIFY_HINT}"
 # What is said after the library's sentence of a lens file that names no camera: it is used, and where its camera
-# is settled. The Station tab asks of the files of saved roles only, and the head role a profile's only stream
-# takes by default is not saved: hence the words in brackets.
+# is settled. Confirming is right only where the file was made with this camera; where the roles are crossed, the
+# page's change of them leaves such a file under its role unless the operator answers that it follows its camera.
+# The Station tab asks of the files of saved roles only, and the head role a profile's only stream takes by
+# default is not saved: hence the words in brackets.
 _UNNAMED_LENS_APPLIED = (
-    f"and is applied as it is; confirm on {_ASSIGN_ON_THE_PAGE} that it is this camera's lens (the tab asks "
-    "where the camera's role is saved), or calibrate this camera's lens from the page"
+    f"and is applied as it is; if it was made with this camera, confirm that on {_ASSIGN_ON_THE_PAGE} (the tab "
+    "asks where the camera's role is saved); if the cameras' roles are the wrong way round, change them there, "
+    "which leaves the file under its role unless you answer that it follows its camera; or calibrate this "
+    "camera's lens from the page"
+)
+# The same of a lens file whose "camera" entry is not a camera's name: the page records nothing in such a file
+# and does not offer it for confirming, so a new calibration is the one way to end the warning.
+_UNREADABLE_STAMP_APPLIED = (
+    'and is applied as it is; its "camera" entry is not a camera\'s name, which the page does not confirm or '
+    "change: calibrate this camera's lens from the page to replace the file"
 )
 
 
@@ -858,20 +868,15 @@ def assigned_roles(
         return launch_roles(saved.roles, streams), dict(saved.labels), None
     seeded = {**saved.roles, **{role: stream for stream, role in fresh.items()}}
     # A lens file stamped for a camera follows it to the role it is given, and only the page's backend moves
-    # one, with its journal and its history. The same question the page asks before a save, answered by reading.
+    # one, with its journal and its history. The same question the page asks before a save, answered by reading
+    # and asked with no answer for a file that names no camera: such a file then stays as it is and gives no
+    # step, so every step is a file that names its camera and would have to move or be set aside.
     moves = plan_moves(calibration, saved.roles, seeded)
     if moves.steps or moves.refusal:
-        # The files the page would touch, each named once, or the page's own reason why it could not.
-        which = moves.refusal or ", ".join(dict.fromkeys(step.source for step in moves.steps))
-        # Any step refuses the seed. One that writes a camera's name into a file is said as that: a seed fills
-        # free roles only, so the page's rule plans none for it, and the launcher writes none whatever is planned.
-        would = (
-            "record a camera in a calibration file that names none"
-            if any(step.stamps for step in moves.steps)
-            else "move a lens file"
-        )
+        # The files the page would move, or the page's own reason why it could not.
+        which = moves.refusal or ", ".join(step.source for step in moves.steps)
         raise StartupError(
-            f"--stream-role says {_said_roles(told)}, and saving that would {would} ({which}), which "
+            f"--stream-role says {_said_roles(told)}, and saving that would move a lens file ({which}), which "
             f"only the page does; start without --stream-role and assign the cameras on {_ASSIGN_ON_THE_PAGE}, "
             "which says what becomes of each file before it saves"
         )
@@ -975,9 +980,11 @@ def plan_stream_rectification(
         if elsewhere is not None:
             raise StartupError(f"{what}: {elsewhere}, or {_NO_RECTIFY_HINT}")
         # A file that names no camera, as another tool's or one placed by hand, gave the check above nothing
-        # to compare. That alone stops no start: the page records whose such a file is before a role changes
-        # hands, so it is used, and the operator is told that the correction rests on it being this camera's.
+        # to compare. That alone stops no start, and nothing but the operator's own word on the page names
+        # such a file: it is used, and the operator is told that the correction rests on it being this camera's.
         unnamed = camera_stamp_note(intrinsics.record, calibration)
+        # What the page does with the file decides what the operator is told to do about it.
+        settled = _UNREADABLE_STAMP_APPLIED if odd_stamp(intrinsics.record) else _UNNAMED_LENS_APPLIED
         # A lens solved on a stream the bridge had shrunk says by how much in its stream stamp. The planner takes
         # that number, or an exact match of the sizes, and guesses no other relation between them.
         plan = plan_rectification(
@@ -1012,7 +1019,7 @@ def plan_stream_rectification(
         )
     record = {**plan.metadata(calibration_file=calibration, calibration_sha256=digest), "table": facts}
     # Said after the planner's own warnings, with where the file's camera is settled.
-    warnings = plan.warnings if unnamed is None else (*plan.warnings, f"{unnamed}, {_UNNAMED_LENS_APPLIED}")
+    warnings = plan.warnings if unnamed is None else (*plan.warnings, f"{unnamed}, {settled}")
     return StreamRectification(table, plan.size_wh, plan.geometry.oversample, record, warnings)
 
 
