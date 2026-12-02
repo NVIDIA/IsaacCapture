@@ -50,6 +50,17 @@ std::optional<std::string_view> flag_value(std::string_view arg, std::string_vie
     return std::nullopt;
 }
 
+// The value of a flag that names something. Given without one, the flag is a mistake, not a
+// flag that was left out.
+std::string named_by(std::string_view flag, std::string_view value)
+{
+    if (value.empty())
+    {
+        throw std::invalid_argument(std::string(flag) + " is given without a value");
+    }
+    return std::string(value);
+}
+
 std::uint32_t number_of(std::string_view flag, std::string_view text)
 {
     std::uint32_t value = 0;
@@ -88,15 +99,15 @@ Arguments parse(int argc, char** argv)
         }
         else if (const auto endpoint = flag_value(arg, "--endpoint"))
         {
-            arguments.plugin.endpoint = *endpoint;
+            arguments.plugin.endpoint = named_by("--endpoint", *endpoint);
         }
         else if (const auto instance = flag_value(arg, "--instance"))
         {
-            arguments.plugin.instance = *instance;
+            arguments.plugin.instance = named_by("--instance", *instance);
         }
         else if (const auto group = flag_value(arg, "--group"))
         {
-            arguments.group = *group;
+            arguments.group = named_by("--group", *group);
         }
         else if (const auto frames = flag_value(arg, "--frames"))
         {
@@ -142,6 +153,54 @@ const char* name_of(const StreamDescription& stream)
     return "unknown";
 }
 
+const char* name_of(core::camera::DistortionModel model)
+{
+    switch (model)
+    {
+    case core::camera::DistortionModel::NONE:
+        return "no distortion";
+    case core::camera::DistortionModel::OPENCV:
+        return "OpenCV distortion";
+    case core::camera::DistortionModel::FISHEYE:
+        return "fisheye distortion";
+    case core::camera::DistortionModel::UNKNOWN:
+        break;
+    }
+    return "a distortion this build does not know";
+}
+
+const char* name_of(core::camera::Shutter shutter)
+{
+    switch (shutter)
+    {
+    case core::camera::Shutter::GLOBAL:
+        return "global";
+    case core::camera::Shutter::ROLLING:
+        return "rolling";
+    case core::camera::Shutter::UNKNOWN:
+        break;
+    }
+    return "unknown";
+}
+
+const char* name_of(core::camera::CaptureMoment moment)
+{
+    switch (moment)
+    {
+    case core::camera::CaptureMoment::EXPOSURE_START:
+        return "the start of exposure";
+    case core::camera::CaptureMoment::EXPOSURE_MIDDLE:
+        return "the middle of exposure";
+    case core::camera::CaptureMoment::EXPOSURE_END:
+        return "the end of exposure";
+    case core::camera::CaptureMoment::READOUT_END:
+        return "the end of readout";
+    case core::camera::CaptureMoment::UNKNOWN:
+        break;
+    }
+    return "an unknown moment";
+}
+
 // `endpoint` is the socket path of the plugin that publishes the group, when it is to be shown.
 void print_group(const GroupDescription& group, const std::string& endpoint = {})
 {
@@ -155,6 +214,28 @@ void print_group(const GroupDescription& group, const std::string& endpoint = {}
             stream.memory == core::camera::MemoryKind::CUDA ? ", CUDA memory on " : "",
             stream.memory == core::camera::MemoryKind::CUDA ? core::camera::cuda_device_name(stream.cuda_device).c_str() :
                                                               "");
+        if (stream.intrinsics)
+        {
+            const core::camera::Intrinsics& lens = *stream.intrinsics;
+            std::printf("  %-24s lens fx %.2f fy %.2f cx %.2f cy %.2f, %s\n", "", lens.fx, lens.fy, lens.cx, lens.cy,
+                        name_of(lens.distortion_model));
+        }
+        if (stream.pose)
+        {
+            std::printf("  %-24s at %.4f %.4f %.4f m\n", "", stream.pose->position[0], stream.pose->position[1],
+                        stream.pose->position[2]);
+        }
+        if (stream.shutter != core::camera::Shutter::UNKNOWN ||
+            stream.capture_moment != core::camera::CaptureMoment::UNKNOWN)
+        {
+            std::printf("  %-24s %s shutter, capture time at %s\n", "", name_of(stream.shutter),
+                        name_of(stream.capture_moment));
+        }
+    }
+    if (group.imu)
+    {
+        std::printf(
+            "  %-24s %.0f samples per second, %u kept\n", "inertial sensor", group.imu->rate, group.imu->capacity);
     }
 }
 
@@ -245,6 +326,8 @@ int run(const Arguments& arguments)
                                       { "capture -> reader", {} } } };
     std::uint64_t skipped = 0;
     std::uint64_t corrupt = 0;
+    std::uint64_t samples = 0; // of the inertial sensor: the ones that came with the frame sets
+    std::uint64_t samples_lost = 0;
     std::vector<std::byte> scratch;
     const std::int64_t started = now_ns();
     for (std::uint32_t i = 0; i < arguments.frames; ++i)
@@ -264,6 +347,9 @@ int run(const Arguments& arguments)
         stages[3].add(timeline.sent_ns, received);
         stages[4].add(timeline.capture_ns, received);
         skipped += frames->skipped();
+        const std::size_t came = frames->imu().size();
+        samples += came;
+        samples_lost += frames->imu_count() - came;
         if (arguments.check_synthetic)
         {
             for (std::size_t stream = 0; stream < frames->image_count(); ++stream)
@@ -280,6 +366,11 @@ int run(const Arguments& arguments)
     for (Stage& stage : stages)
     {
         stage.print();
+    }
+    if (reader.group().imu)
+    {
+        std::printf("inertial sensor: %llu samples with the frame sets, %llu lost\n",
+                    static_cast<unsigned long long>(samples), static_cast<unsigned long long>(samples_lost));
     }
     if (arguments.check_synthetic)
     {

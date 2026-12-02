@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+name: camera_oak
+description: "Luxonis OAK cameras through DepthAI, served to readers in other processes"
+command: "./camera_oak_plugin"
+version: "0.1.0"
+devices:
+  - path: "/camera"
+    type: "camera"
+    description: "OAK camera frames"

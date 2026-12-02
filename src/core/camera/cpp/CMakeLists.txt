@@ -17,6 +17,7 @@ add_library(camera STATIC
     endpoint.cpp
     endpoint_path.cpp
     host_pool.cpp
+    imu_ring.cpp
     message_socket.cpp
     options.cpp
     publisher.cpp
@@ -29,6 +30,7 @@ add_library(camera STATIC
     inc/camera/endpoint.hpp
     inc/camera/endpoint_path.hpp
     inc/camera/host_pool.hpp
+    inc/camera/imu_ring.hpp
     inc/camera/message_socket.hpp
     inc/camera/messages.hpp
     inc/camera/options.hpp

@@ -100,7 +100,7 @@ def plugin(short_directory, start_plugin):
     process = start_plugin(
         f"--endpoint={endpoint}",
         "--camera=head:width=160,height=120,fps=120",
-        "--camera=wrist:width=64,height=48,streams=1,format=gray8,fps=120",
+        "--camera=wrist:width=64,height=48,streams=1,format=gray8,fps=120,imu=500",
         "--camera=sky:width=64,height=48,streams=1,format=nv12,fps=120",
         "--camera=slow:width=64,height=48,streams=1,format=gray8,fps=1",
     )
@@ -506,6 +506,75 @@ def test_a_reader_is_read_from_an_event_loop(plugin, order):
         # Each reading asked for the next frame set, so the loop kept being woken.
         assert len(sequences) >= 20
         assert sequences == sorted(set(sequences))
+
+
+def test_a_camera_says_what_it_knows_of_its_lenses(plugin):
+    endpoint, _ = plugin
+    with CameraReader.open("head", endpoint=endpoint) as reader:
+        left, right = reader.group.streams
+        lens = left.intrinsics
+        # The synthetic camera's lens is an ideal one over the middle of its image.
+        assert (lens.fx, lens.fy, lens.cx, lens.cy) == (160.0, 160.0, 79.5, 59.5)
+        assert lens.distortion_model == "none"
+        assert lens.distortion == []
+        assert np.array_equal(lens.matrix, [[160, 0, 79.5], [0, 160, 59.5], [0, 0, 1]])
+        # And its sensors are side by side.
+        assert left.pose.position == [0.0, 0.0, 0.0]
+        assert right.pose.position == [0.06, 0.0, 0.0]
+        assert right.pose.orientation == [0.0, 0.0, 0.0, 1.0]
+        # And of its sensors: how they expose, and what the capture time marks.
+        assert (left.shutter, left.capture_moment) == ("global", "exposure_end")
+
+        # A camera without an inertial sensor has no samples.
+        assert reader.group.imu is None
+        with reader.next(2.0) as frames:
+            assert len(frames.imu) == 0
+            assert frames.imu_count == 0
+        assert len(reader.imu(0)) == 0
+
+
+def test_a_frame_set_comes_with_the_samples_of_the_inertial_sensor(plugin):
+    endpoint, _ = plugin
+    with CameraReader.open(
+        "wrist", endpoint=endpoint, window=2, order="in_order"
+    ) as reader:
+        imu = reader.group.imu
+        assert imu.rate == 500.0
+        assert imu.capacity == 1000  # two seconds of samples
+        assert imu.pose.position == [0.0, 0.0, 0.0]
+
+        batches = []
+        for _ in range(30):
+            frames = reader.next(2.0)
+            samples = frames.imu
+            assert len(samples) == frames.imu_count
+            batches.append(samples)
+            frames.release()
+        every = np.concatenate(batches)
+        assert every.dtype.names == (
+            "time_ns",
+            "device_time_ns",
+            "acceleration",
+            "angular_velocity",
+        )
+        assert every["acceleration"].shape == (len(every), 3)
+        assert len(every) > 50
+        # One after the other without a gap, two milliseconds apart: the sensor's own time
+        # says which sample each is, and its turning says so too.
+        assert np.all(np.diff(every["device_time_ns"]) == 2_000_000)
+        assert np.all(np.diff(every["time_ns"]) == 2_000_000)
+        assert np.allclose(every["acceleration"], [0.0, -9.80665, 0.0])
+        numbers = every["device_time_ns"] // 2_000_000
+        assert np.allclose(every["angular_velocity"][:, 2], (numbers % 1000) * 0.001)
+
+        # Between frame sets a reader reads on from the end of its last one.
+        frames = reader.next(2.0)
+        end = frames.imu_end
+        frames.release()
+        with pytest.raises(RuntimeError, match="given back"):
+            len(frames.imu)
+        assert wait_until(lambda: len(reader.imu(end)) > 0)
+        assert reader.imu(end)["device_time_ns"][0] == end * 2_000_000
 
 
 def test_a_reader_says_why_it_could_not_be_opened(plugin, short_directory):

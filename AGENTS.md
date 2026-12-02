@@ -253,6 +253,9 @@ pre-commit install --hook-type commit-msg
 
 ## Pre-commit — match CI before you stop
 
+- Install Git hooks from a persistent tool environment, not a temporary directory.
+  If the recorded interpreter loses `pre_commit`, reinstall both hook types
+  from the persistent environment as shown in `CONTRIBUTING.md`.
 - From the **IsaacCapture repo root** (this directory), run pre-commit and **fix all failures** before you treat a change as finished (do not only rely on “should pass” reasoning).
 - **Use the same hook set as GitHub Actions:** `.github/workflows/pre-commit.yaml` runs pre-commit with **`SKIP=check-copyright-year`**. Mirror that locally:
 
