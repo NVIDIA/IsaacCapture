@@ -257,3 +257,56 @@ TEST_CASE("TcpSocket::accept keeps its timeout when signals interrupt the wait",
     CHECK_FALSE(valid);
     CHECK(elapsed < std::chrono::milliseconds{ 300 });
 }
+
+TEST_CASE("TcpSocket::send_all gives up on a peer that stops reading within one send timeout", "[transport_tcp][unit]")
+{
+    TcpSocket listener = TcpSocket::listen(Endpoint{ "127.0.0.1", 0 }, 1);
+    TcpSocket client = TcpSocket::connect(Endpoint{ "127.0.0.1", listener.local_port() }, kWait);
+    TcpSocket server = listener.accept(kWait); // never reads
+    REQUIRE(server.valid());
+
+    // More than both socket buffers hold, so the kernel keeps taking partial writes as the receive window grows.
+    const std::vector<uint8_t> data(64u * 1024u * 1024u, 0x55);
+    bool sent = true;
+    std::chrono::steady_clock::duration elapsed{};
+    {
+        // Ends a send that never gives up (the bug) so the test fails instead of hanging; SIGALRM stays blocked on it.
+        std::mutex mutex;
+        std::condition_variable cv;
+        bool done = false;
+        sigset_t alarm;
+        sigemptyset(&alarm);
+        sigaddset(&alarm, SIGALRM);
+        sigset_t previous_mask;
+        REQUIRE(pthread_sigmask(SIG_BLOCK, &alarm, &previous_mask) == 0);
+        std::thread watchdog(
+            [&]
+            {
+                std::unique_lock<std::mutex> lock(mutex);
+                if (!cv.wait_for(lock, std::chrono::seconds{ 15 }, [&] { return done; }))
+                {
+                    client.shutdown();
+                }
+            });
+        REQUIRE(pthread_sigmask(SIG_SETMASK, &previous_mask, nullptr) == 0);
+        {
+            const PeriodicAlarm alarm_timer(std::chrono::milliseconds{ 1000 }, std::chrono::milliseconds{ 15000 });
+            CHECK(alarm_timer.armed());
+            const auto start = std::chrono::steady_clock::now();
+            sent = client.send_all(data.data(), data.size());
+            elapsed = std::chrono::steady_clock::now() - start;
+        }
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            done = true;
+        }
+        cv.notify_one();
+        watchdog.join();
+    }
+
+    INFO("elapsed " << std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count() << " ms, "
+                    << g_alarm_ticks << " signals");
+    CHECK_FALSE(sent);
+    CHECK(elapsed >= core::kMidReadStall - std::chrono::milliseconds{ 100 });
+    CHECK(elapsed < core::kMidReadStall + std::chrono::milliseconds{ 1000 });
+}

@@ -61,10 +61,6 @@ void set_option(int fd, int level, int name, const T& value, const char* what)
 void configure_stream(int fd)
 {
     set_option(fd, IPPROTO_TCP, TCP_NODELAY, 1, "setsockopt(TCP_NODELAY)");
-    timeval send_timeout{};
-    send_timeout.tv_sec = static_cast<time_t>(kSendTimeout.count() / 1000);
-    send_timeout.tv_usec = static_cast<suseconds_t>((kSendTimeout.count() % 1000) * 1000);
-    set_option(fd, SOL_SOCKET, SO_SNDTIMEO, send_timeout, "setsockopt(SO_SNDTIMEO)");
     // Buffer sizes are a hint the kernel may clamp; a refusal is not an error.
     setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &kSocketBufferBytes, sizeof(kSocketBufferBytes));
     setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &kSocketBufferBytes, sizeof(kSocketBufferBytes));
@@ -308,21 +304,23 @@ std::string TcpSocket::peer_name() const
 bool TcpSocket::send_all(const uint8_t* data, size_t size)
 {
     size_t sent = 0;
-    // SO_SNDTIMEO starts over with every send(), so an interrupted send waits out the rest of the stall in poll().
-    auto stall_deadline = std::chrono::steady_clock::now() + kSendTimeout;
+    // One deadline for the whole buffer. SO_SNDTIMEO would start over with every send(), after each partial write and
+    // each interrupted call, so sends do not block and the wait for room happens in poll().
+    const auto deadline = std::chrono::steady_clock::now() + kSendTimeout;
     while (sent < size)
     {
-        const ssize_t n = ::send(m_fd, data + sent, size - sent, MSG_NOSIGNAL);
+        const ssize_t n = ::send(m_fd, data + sent, size - sent, MSG_NOSIGNAL | MSG_DONTWAIT);
         if (n < 0)
         {
-            if (errno == EINTR && poll_until(m_fd, POLLOUT, stall_deadline) > 0)
+            // Past the deadline poll_until still reports room that opened up, so the clock is checked here too.
+            if ((errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) &&
+                std::chrono::steady_clock::now() < deadline && poll_until(m_fd, POLLOUT, deadline) > 0)
             {
                 continue;
             }
             return false;
         }
         sent += static_cast<size_t>(n);
-        stall_deadline = std::chrono::steady_clock::now() + kSendTimeout;
     }
     return true;
 }

@@ -51,7 +51,7 @@ public:
     bool valid() const;
     uint16_t local_port() const;
 
-    //! False when the peer closed or the send stalled past the socket send timeout.
+    //! False when the peer closed or the whole buffer was not sent within kMidReadStall.
     bool send_all(const uint8_t* data, size_t size);
     //! Reads exactly `size` bytes. Timeout applies to the wait for the first byte; a stall mid-read reports Closed.
     RecvResult recv_all(uint8_t* data, size_t size, std::chrono::milliseconds timeout);
