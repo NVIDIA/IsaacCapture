@@ -17,9 +17,10 @@ is recorded.
 
 Every way those roles can change goes through this service, under one lock: an edit of the station in use,
 putting another station or none in use, deleting the station in use, and a save of the camera setup while no
-station is in use. The lens files follow their camera with the change, and a file that names no camera is first
-recorded as the camera's that fills its role (calibration_moves.py), all or nothing; a change the files cannot
-follow is refused with nothing saved, and the recording batch ends with every change of the roles in effect, so
+station is in use. The lens files follow their camera with the change, all or nothing (calibration_moves.py).
+A file that names no camera under a role that changes hands is asked about and stays as it is unless the
+change carries the answer that it follows its camera (``unnamed``); a change the files cannot follow is refused
+with nothing saved, and the recording batch ends with every change of the roles in effect, so
 the next session carries the files and the roles as they then are. A calibration install holds the same lock
 (``roles_held``), so the role it installs for cannot change hands under it.
 """
@@ -37,7 +38,15 @@ from typing import Any, Protocol
 from egocap.calibration.files import HEAD_EXTRINSICS, ROLE_INTRINSICS
 from egocap.calibration.rectification_files import StreamsState
 
-from .calibration_moves import MovePlan, MoveRefused, MoveUnfinished, apply_moves, confirm_lens, move_in_progress
+from .calibration_moves import (
+    MovePlan,
+    MoveRefused,
+    MoveUnfinished,
+    apply_moves,
+    confirm_lens,
+    move_in_progress,
+    refuse_answers,
+)
 from .calibration_moves import plan_moves as plan_lens_moves
 from .camera_assignment import LensState, device_words, lens_state, restart_note
 from .operator_settings import (
@@ -64,6 +73,16 @@ NOT_WAITING = (
 )
 #: The calibration files the listing reads: each role's lens and the head camera's position.
 _READ_FILES = (*ROLE_INTRINSICS.values(), HEAD_EXTRINSICS)
+#: The field of a change that answers what becomes of the files that name no camera; it is no field of a
+#: station or of the settings, and is never stored.
+ANSWERS_FIELD = "unnamed"
+
+
+def split_answers(changes: Any) -> tuple[Any, Any]:
+    """A change's own fields, and the answers it carries for the files that name no camera (None for none)."""
+    if not isinstance(changes, dict) or ANSWERS_FIELD not in changes:
+        return changes, None
+    return {key: value for key, value in changes.items() if key != ANSWERS_FIELD}, changes[ANSWERS_FIELD]
 
 
 class MoveHalfDone(StationError):
@@ -426,18 +445,23 @@ class StationService:
             return after.stations[-1]
 
     async def update(self, station_id: str, changes: Any) -> tuple[str, ...]:
-        """Change one station; changing the station in use is refused while a take is recorded. Answers with
-        what the change did to the lens files, which is nothing for a station that is not in use."""
+        """Change one station; changing the station in use is refused while a take is recorded. ``changes``
+        may carry ``unnamed``, the answers for the files that name no camera. Answers with what the change
+        did to the lens files, which is nothing for a station that is not in use."""
+        fields, unnamed = split_answers(changes)
         async with self._changing:
             in_use = self._registry.selected_id == station_id
             _after, moved = await self._persist(
-                lambda registry: registry.updated(station_id, changes), touches_station_in_use=in_use
+                lambda registry: registry.updated(station_id, fields),
+                touches_station_in_use=in_use,
+                unnamed=unnamed,
             )
             return moved
 
     async def remove(self, station_id: str) -> tuple[str, ...]:
         """Delete one station; deleting the station in use leaves nothing selected, and the camera setup's
-        roles in effect. Answers with what that did to the lens files."""
+        roles in effect. Answers with what that did to the lens files. A delete carries no answers: every
+        file that names no camera stays as it is."""
         async with self._changing:
             in_use = self._registry.selected_id == station_id
             _after, moved = await self._persist(
@@ -445,12 +469,13 @@ class StationService:
             )
             return moved
 
-    async def select(self, station_id: str | None) -> tuple[str, ...]:
+    async def select(self, station_id: str | None, unnamed: Any = None) -> tuple[str, ...]:
         """Put a station in use, or none for None. Answers with what that did to the lens files: every
-        station of this registry shares the one calibration directory, so they follow the roles then in effect."""
+        station of this registry shares the one calibration directory, so they follow the roles then in
+        effect. ``unnamed`` answers for the files that name no camera."""
         async with self._changing:
             _after, moved = await self._persist(
-                lambda registry: registry.selecting(station_id), touches_station_in_use=True
+                lambda registry: registry.selecting(station_id), touches_station_in_use=True, unnamed=unnamed
             )
             return moved
 
@@ -481,8 +506,10 @@ class StationService:
 
         The camera setup's roles are the ones in effect then, so a change of them goes by the rules of a
         change of the station in use: refused while a take is recorded, the lens files follow, and the batch
-        ends. Labels alone are saved as they always were.
+        ends. Labels alone are saved as they always were. ``changes`` may carry ``unnamed``, the answers for
+        the files that name no camera.
         """
+        changes, unnamed = split_answers(changes)
         async with self._changing:
             if self._registry.selected is not None:
                 raise StationError(SETUP_HELD_BY_STATION)
@@ -494,7 +521,7 @@ class StationService:
             setup = {key: changes[key] for key in ("camera_roles", "camera_labels") if key in changes}
             candidate = self._setup.updated(setup)
             before, after = dict(self._setup.camera_roles), dict(candidate.camera_roles)
-            plan = await self._planned(before, after, candidate.camera_labels)
+            plan = await self._planned(before, after, candidate.camera_labels, unnamed)
             if plan.refusal is not None:
                 raise StationError(plan.refusal)
 
@@ -568,11 +595,14 @@ class StationService:
                 raise StationError(str(refused)) from None
         return tuple(said)
 
-    async def preview(self, station_id: str | None, roles: Any, *, selecting: bool = False) -> dict[str, Any]:
+    async def preview(
+        self, station_id: str | None, roles: Any, *, selecting: bool = False, unnamed: Any = None
+    ) -> dict[str, Any]:
         """What saving ``roles`` for a station (the camera setup for None) would do to the calibration files,
         and why it would be refused, without changing anything. With ``selecting`` the question is what
         putting that station, or none, in use would do. A station that is not in use changes no file when it
-        is edited."""
+        is edited. ``asks`` is each file that names no camera the change asks about, and ``will`` is said for
+        the answers given in ``unnamed``: a file with none stays as it is."""
         before = self.roles_in_effect()
         if selecting:
             candidate, setup, touches = self._registry.selecting(station_id), self._setup, True
@@ -580,32 +610,45 @@ class StationService:
             candidate = self._registry.updated(station_id, {"camera_roles": roles})
             setup, touches = self._setup, station_id == self._registry.selected_id
         elif self._registry.selected is not None:
-            return {"will": [], "refusal": SETUP_HELD_BY_STATION}
+            return {"will": [], "refusal": SETUP_HELD_BY_STATION, "asks": []}
         else:
             candidate, setup, touches = self._registry, self._setup.updated({"camera_roles": roles}), True
         blocked = self._session.change_blocked() if touches else None
         if blocked is not None:
-            return {"will": [], "refusal": blocked}
-        plan = await self._planned(before, _effective_roles(candidate, setup), _effective_labels(candidate, setup))
-        return {"will": list(plan.will), "refusal": plan.refusal}
+            return {"will": [], "refusal": blocked, "asks": []}
+        after, labels = _effective_roles(candidate, setup), _effective_labels(candidate, setup)
+        plan = await self._planned(before, after, labels, unnamed)
+        return {"will": list(plan.will), "refusal": plan.refusal, "asks": [ask.to_json() for ask in plan.asks]}
 
     async def _planned(
-        self, before: Mapping[str, str | None], after: Mapping[str, str | None], labels: Mapping[str, str]
+        self,
+        before: Mapping[str, str | None],
+        after: Mapping[str, str | None],
+        labels: Mapping[str, str],
+        unnamed: Any = None,
     ) -> MovePlan:
-        """What changing the roles in effect from ``before`` to ``after`` does to the lens files; the files
-        are read in a thread. A change that leaves the roles as they are plans nothing, and neither does a
-        service with no calibration directory; while a move is half-done every other one is refused."""
-        if self._calibration_dir is None or dict(before) == dict(after):
-            return MovePlan()
-        if self._half_done is not None:
-            return MovePlan(refusal=self._half_done)
-        return await asyncio.to_thread(plan_lens_moves, self._calibration_dir(), before, after, labels)
+        """What changing the roles in effect from ``before`` to ``after`` does to the lens files, with the
+        answers ``unnamed`` gives for the files that name no camera; the files are read in a thread. A change
+        that leaves the roles as they are plans nothing, and neither does a service with no calibration
+        directory; while a move is half-done every other one is refused. ``StationError`` for answers of a
+        wrong shape, and for an answer to a file the change does not ask about."""
+        try:
+            if self._calibration_dir is None or dict(before) == dict(after):
+                # No file is read, so none is asked about: an answer was given to another change.
+                refuse_answers(unnamed)
+                return MovePlan()
+            if self._half_done is not None:
+                return MovePlan(refusal=self._half_done)
+            directory = self._calibration_dir()
+            return await asyncio.to_thread(plan_lens_moves, directory, before, after, labels, unnamed)
+        except MoveRefused as refused:
+            raise StationError(str(refused)) from None
 
     def _moved(self, plan: MovePlan, save: Callable[[], None], journal: Mapping[str, Any]) -> None:
-        """Carry out the plan (files recorded as their camera's, lens files moved) and save the roles as the
-        last step of it, or only save where the plan has no step; file work, for a worker thread. A move that
-        fails before its commit point is a refusal with nothing changed; one that stops after it holds
-        recording until a start ends it."""
+        """Carry out the plan (files answered to follow recorded as their camera's, lens files moved) and save
+        the roles as the last step of it, or only save where the plan has no step; file work, for a worker
+        thread. A move that fails before its commit point is a refusal with nothing changed; one that stops
+        after it holds recording until a start ends it."""
         if not plan.steps:
             save()
             return
@@ -618,10 +661,15 @@ class StationService:
             raise MoveHalfDone(str(unfinished)) from None
 
     async def _persist(
-        self, apply: Callable[[StationRegistry], StationRegistry], *, touches_station_in_use: bool
+        self,
+        apply: Callable[[StationRegistry], StationRegistry],
+        *,
+        touches_station_in_use: bool,
+        unnamed: Any = None,
     ) -> tuple[StationRegistry, tuple[str, ...]]:
         """Persist one change and apply its effect on the live session; the caller holds the change lock.
-        Answers with the registry saved and what the change did to the lens files."""
+        ``unnamed`` answers for the files that name no camera. Answers with the registry saved and what the
+        change did to the lens files."""
         # Refused before anything is written, so a blocked change leaves the file as it was.
         if touches_station_in_use:
             blocked = self._session.change_blocked()
@@ -635,7 +683,7 @@ class StationService:
         # files follow them, and a change they cannot follow is refused here, before anything is touched.
         before, after = self.roles_in_effect(), _effective_roles(candidate, self._setup)
         follows = before != after
-        plan = await self._planned(before, after, _effective_labels(candidate, self._setup))
+        plan = await self._planned(before, after, _effective_labels(candidate, self._setup), unnamed)
         if plan.refusal is not None:
             raise StationError(plan.refusal)
         # A station that keeps its place in the registry under another name was renamed, whether or not it is

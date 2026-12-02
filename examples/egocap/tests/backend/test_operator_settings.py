@@ -460,3 +460,24 @@ def test_the_calibration_requirement_is_saved_while_a_station_is_in_use(tmp_path
     assert saved.status_code == 200 and saved.json()["require_calibration"] is True
     # The camera setup still belongs to the station.
     assert client.put("/api/operator-settings", json={"camera_type": "oak_d"}, headers=AUTH).status_code == 400
+
+
+def test_an_answer_about_a_calibration_file_is_refused_where_nothing_asks_about_one(tmp_path):
+    # An application built without the station service changes no camera role in effect, so it asks nothing.
+    client = _client(tmp_path)
+    refused = client.put(
+        "/api/operator-settings",
+        json={"camera_type": "oak_d", "unnamed": {"left_wrist_camera_intrinsics.json": "follow"}},
+        headers={"X-Control-Token": TOKEN},
+    )
+    assert (refused.status_code, refused.json()) == (
+        400,
+        {"detail": "unnamed answers a change of the camera roles, and none is made here"},
+    )
+    assert client.get("/api/operator-settings").json()["camera_type"] is None
+    # No answer is no answer, and is not a setting to store.
+    saved = client.put(
+        "/api/operator-settings", json={"camera_type": "oak_d", "unnamed": {}}, headers={"X-Control-Token": TOKEN}
+    )
+    assert saved.status_code == 200 and "unnamed" not in saved.json()
+    assert "unnamed" not in json.loads((tmp_path / "operator_settings.json").read_text())

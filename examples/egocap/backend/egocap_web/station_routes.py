@@ -110,21 +110,25 @@ async def add_station(request: Request) -> JSONResponse:
 
 @router.post("/api/stations/select")
 async def select_station(request: Request) -> JSONResponse:
-    """Put one station in use, or none for ``{"id": null}``; refused while a take is being recorded."""
+    """Put one station in use, or none for ``{"id": null}``; refused while a take is being recorded.
+    ``unnamed`` answers for the files that name no camera, as on a change of the station in use."""
 
     async def select(service: Any, body: dict[str, Any]) -> tuple[str, ...]:
         """Validate the id's shape here; whether it names a station is the registry's rule."""
         station_id = body.get("id")
         if station_id is not None and not isinstance(station_id, str):
             raise StationError("id must be a station id or null")
-        return await service.select(station_id)
+        return await service.select(station_id, body.get("unnamed"))
 
     return await _change(request, select)
 
 
 @router.put("/api/stations/{station_id}")
 async def update_station(request: Request, station_id: str) -> JSONResponse:
-    """Change the named fields of one station."""
+    """Change the named fields of one station. A change of the roles in effect may carry ``unnamed``, file
+    name to "stay" or "follow": what becomes of each file that names no camera under a role that changes
+    hands. A file with no answer stays as it is, and an answer for a file the change does not ask about
+    refuses it."""
     return await _change(request, lambda service, body: service.update(station_id, body))
 
 
@@ -151,7 +155,9 @@ async def delete_station(request: Request, station_id: str) -> JSONResponse:
 async def preview_camera_roles(request: Request) -> JSONResponse:
     """What saving the given camera roles would do to the lens files, and why it would be refused; nothing
     is changed. ``station`` names the station the roles are for, null for the camera setup; with
-    ``selecting`` true the question is what putting that station, or none, in use would do."""
+    ``selecting`` true the question is what putting that station, or none, in use would do. ``asks`` lists
+    each file that names no camera the change asks about, and ``will`` is said for the answers the request
+    gives in ``unnamed``."""
     state = _state(request)
     if state is None:
         return _unavailable()
@@ -165,7 +171,10 @@ async def preview_camera_roles(request: Request) -> JSONResponse:
     if not isinstance(selecting, bool):
         return _reply({"detail": "selecting must be true or false"}, 400)
     try:
-        return _reply(await service.preview(station, body.get("camera_roles"), selecting=selecting))
+        forecast = await service.preview(
+            station, body.get("camera_roles"), selecting=selecting, unnamed=body.get("unnamed")
+        )
+        return _reply(forecast)
     except StationError as exc:
         return _refusal(exc)
     except OperatorSettingsError as exc:

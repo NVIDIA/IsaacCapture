@@ -450,7 +450,8 @@ async def write_operator_settings(request: Request) -> JSONResponse:
 
     A change of the camera roles is a change of the roles in effect while no station is in use, so it goes
     through the station service, the one authority for that: refused during a take, the lens files follow
-    their camera, and the reply's ``moved`` says what that did to them.
+    their camera, and the reply's ``moved`` says what that did to them. ``unnamed`` answers for the files
+    that name no camera, as on a change of the station in use; it is not a setting and is not stored.
     """
     store = _store(request)
     recording_context = getattr(request.app.state, "recording_context", None)
@@ -477,13 +478,16 @@ async def write_operator_settings(request: Request) -> JSONResponse:
         getattr(request.app.state, "imported_task_file_root", None),
     )
     # An application built without the whole station service (a small one for a test) saves as it always did.
-    named = any(key in body for key in ("camera_roles", "camera_labels"))
+    named = any(key in body for key in ("camera_roles", "camera_labels", "unnamed"))
     through_roles = getattr(service, "save_camera_setup", None) if named else None
     moved: tuple[str, ...] = ()
     try:
         if through_roles is not None:
             settings, moved = await through_roles(store, body, *roots)
         else:
+            # Only the station service asks about a file, so an answer here was given to nothing.
+            if body.get("unnamed"):
+                raise OperatorSettingsError("unnamed answers a change of the camera roles, and none is made here")
             settings = await asyncio.to_thread(store.update, body, *roots)
     except OperatorSettingsError as exc:
         # A move that stopped half-way is no refusal of what was sent: the files are being held.

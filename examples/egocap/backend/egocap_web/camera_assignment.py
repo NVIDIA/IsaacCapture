@@ -11,10 +11,10 @@ which role each bridged stream gets at a start (``launch_roles``), whether a new
 that is up (``restart_note``), and whether a role's calibration is the camera's that now fills it
 (``lens_state``).
 
-A lens file follows its camera when the roles change, and a file that names no camera is recorded as its
-camera's when its role changes hands; only the running backend does either (calibration_moves.py). The
-launcher's seed therefore never causes one: ``write_assignment`` refuses roles that would change a calibration
-file. A file that names no camera only warns; one that names another camera than the one in its role holds a take.
+A lens file follows its camera when the roles change, and only the running backend moves one
+(calibration_moves.py). The launcher's seed therefore never causes a move: ``write_assignment`` refuses roles
+that would change a calibration file. A file that names no camera only warns, and is given a camera's name by
+nothing but an operator's answer on the page; one that names another camera than the one in its role holds a take.
 
 A camera is known by its stream's name. What is printed beside its connector is never known to software: a
 station states that label itself (``Station.camera_labels``).
@@ -38,10 +38,12 @@ from egocap.calibration.files import (
 from egocap.core.data_root import calibration_dir
 
 from .calibration_moves import (
+    ODD_STAMP,
     ROLE_WORDS,
     file_words,
     head_position_words,
     move_in_progress,
+    odd_stamp,
     plan_moves,
     quoted,
 )
@@ -127,8 +129,7 @@ def read_assignment(settings_file: Path) -> StoredAssignment:
     return StoredAssignment(dict(settings.camera_roles), "the camera setup", labels=dict(settings.camera_labels))
 
 
-#: Why a start's roles are not saved when a calibration file would have to follow them, or be recorded as
-#: its camera's first.
+#: Why a start's roles are not saved when a calibration file would have to follow them.
 SEED_WOULD_MOVE = (
     "the camera roles cannot be saved (a calibration file would have to change with them, which only a save on "
     "the page does)"
@@ -142,8 +143,9 @@ def write_assignment(
     with what is then saved. For a start that was told the roles while none were saved; the page saves its own.
 
     A start never changes a calibration file: roles that a file in ``calibration`` (the station's
-    calibration directory when none is given) would have to follow, or be recorded for, are refused, as is
-    any save while a move is half-done.
+    calibration directory when none is given) would have to follow are refused, as is any save while a move
+    is half-done. A file that names no camera is no reason to refuse: no answer is given for it here, so it
+    stays as it is, with its warning.
     """
     whole = {role: roles.get(role) for role in CAMERA_ROLES}
     directory = Path(calibration) if calibration is not None else calibration_dir()
@@ -155,7 +157,7 @@ def write_assignment(
         selected = store.load().selected
         saved = selected.camera_roles if selected is not None else settings.current().camera_roles
         # The same question the page asks before a save; here any answer but "no file changes" is a refusal.
-        # A file that would be recorded as its camera's is a step of the plan too.
+        # Asked with no answer for a file that names no camera: a start never says that one follows.
         plan = plan_moves(directory, saved, parse_camera_roles(whole))
         if plan.steps or plan.refusal is not None:
             raise AssignmentUnreadable(SEED_WOULD_MOVE)
@@ -249,19 +251,34 @@ class UnconfirmedLens:
         return {"file": self.file, "role": self.role, "camera": self.camera, "ask": self.ask, "kind": self.kind}
 
 
+def odd_stamp_note(file: str) -> str:
+    """What is said of a file of an assigned role whose ``camera`` entry is not a camera's name. It cannot
+    be confirmed: nothing writes over the entry, so the file is replaced by calibrating again."""
+    if file == HEAD_EXTRINSICS:
+        against, cure = "the camera in the head role", "run the headset calibration again"
+    else:
+        against, cure = "the camera in this role", "calibrate that camera's lens"
+    return (
+        f"{file} {ODD_STAMP}, so it cannot be checked against {against} and nothing is recorded in it; "
+        f"{cure} to replace it"
+    )
+
+
 @dataclass(frozen=True)
 class LensState:
     """What the calibration files say of the cameras now in the roles."""
 
     #: A sentence for each file solved for another camera than the one in its role: each holds a take.
     problems: tuple[str, ...] = ()
-    #: Each file that names no camera: each only warns.
+    #: Each file that names no camera and can be confirmed: each only warns.
     unconfirmed: tuple[UnconfirmedLens, ...] = ()
+    #: A sentence for each file whose ``camera`` entry is no name: each only warns, and none is confirmed.
+    odd: tuple[str, ...] = ()
 
     @property
     def warnings(self) -> list[str]:
         """A sentence for each file that names no camera."""
-        return [lens.sentence for lens in self.unconfirmed]
+        return [*(lens.sentence for lens in self.unconfirmed), *self.odd]
 
     @property
     def notes(self) -> list[str]:
@@ -298,10 +315,11 @@ def lens_state(
     the moment the head role changes hands until the headset calibration is run again. Neither is ever used
     for the camera in the role: a take is held and a correction refused. A file that names no camera is not
     held: it warns, with however many cameras assigned, until it is confirmed or replaced, and a change of
-    hands records it as the camera's that fills its role then (calibration_moves.py).
+    hands asks about it and leaves it as it is unless told that it follows its camera (calibration_moves.py).
     """
     problems: list[str] = []
     unconfirmed: list[UnconfirmedLens] = []
+    odd: list[str] = []
     for role, camera, file, record in _records(directory, roles):
         elsewhere = other_camera_problem(record, camera, file)
         if elsewhere is not None:
@@ -310,9 +328,11 @@ def lens_state(
                 position = head_position_words(record["camera"], camera, labels)
                 elsewhere = f"{file} stays: {position}; takes are held until then"
             problems.append(elsewhere)
+        elif odd_stamp(record):
+            odd.append(odd_stamp_note(file))
         elif camera_stamp_note(record, file) is not None:
             unconfirmed.append(UnconfirmedLens(file, role, camera))
-    return LensState(tuple(problems), tuple(unconfirmed))
+    return LensState(tuple(problems), tuple(unconfirmed), tuple(odd))
 
 
 def lens_problems(directory: Path, roles: Mapping[str, str | None]) -> list[str]:

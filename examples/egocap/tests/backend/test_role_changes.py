@@ -246,14 +246,12 @@ def test_a_change_the_files_cannot_follow_is_refused_with_nothing_saved_moved_or
     assert (refused.status_code, refused.json()) == (400, {"detail": refusal})
     # The forecast says the same, and neither wrote anything.
     asked = client.post("/api/camera-roles/preview", json={"station": station_id, **change}, headers=AUTH)
-    assert asked.json() == {"will": [], "refusal": refusal}
+    assert asked.json() == {"will": [], "refusal": refusal, "asks": []}
     assert _hashes(rig.calibration) == before and rig.stations.path.read_bytes() == registry
     assert rig.rotations == rotations and client.get("/api/stations").json()["stations"][0]["camera_roles"] == two
 
 
-def test_a_role_that_changes_hands_has_its_unnamed_files_recorded_by_the_same_save_and_the_forecast_says_so(
-    tmp_path,
-):
+def test_files_that_name_no_camera_are_recorded_only_by_a_save_that_answers_that_they_follow(tmp_path):
     rig = Rig(tmp_path, streams=_run(THREE))
     rig.lens(LEFT, None)
     rig.lens(RIGHT, None)
@@ -264,10 +262,29 @@ def test_a_role_that_changes_hands_has_its_unnamed_files_recorded_by_the_same_sa
     listing = client.get("/api/stations").json()["assignment"]
     assert [lens["file"] for lens in listing["unconfirmed"]] == [HEAD_EXTRINSICS, LEFT, RIGHT]
     assert client.app.state.station_service.block_reason() is None
-    before = _hashes(rig.calibration)
+    before, registry = _hashes(rig.calibration), rig.stations.path.read_bytes()
     change = {"camera_roles": {"ego": "cam_b", "wrist_left": "cam_a", "wrist_right": "cam_c"}}
+    # Unanswered, each file stays: the head lens names cam_a and cannot move over the left wrist's file, so
+    # the change is refused, by the dry run and by the save alike, and the dry run still states its questions.
+    stays = (
+        "left_wrist_camera_intrinsics.json names no camera and stays where it is, so the lens of 'cam_a' cannot "
+        "move to its name; either answer that left_wrist_camera_intrinsics.json was made with 'cam_b' and let it "
+        "follow that camera, or confirm on Settings, Station whose lens it is, and then make this change"
+    )
+    unanswered = client.post("/api/camera-roles/preview", json={"station": station_id, **change}, headers=AUTH)
+    assert (unanswered.json()["will"], unanswered.json()["refusal"]) == ([], stays)
+    assert [(ask["file"], ask["camera"], ask["kind"], ask["answer"]) for ask in unanswered.json()["asks"]] == [
+        (LEFT, "cam_b", "lens", "stay"),
+        (HEAD_EXTRINSICS, "cam_a", "head_position", "stay"),
+    ]
+    refused = client.put(f"/api/stations/{station_id}", json=change, headers=AUTH)
+    assert (refused.status_code, refused.json()) == (400, {"detail": stays})
+    assert _hashes(rig.calibration) == before and rig.stations.path.read_bytes() == registry
+    # Answered that both were made with the cameras that had the roles: recorded, and then as any stamped file.
+    change["unnamed"] = {LEFT: "follow", HEAD_EXTRINSICS: "follow"}
     asked = client.post("/api/camera-roles/preview", json={"station": station_id, **change}, headers=AUTH)
     will = asked.json()["will"]
+    assert [ask["answer"] for ask in asked.json()["asks"]] == ["follow", "follow"]
     assert asked.json()["refusal"] is None and will == [
         "left_wrist_camera_intrinsics.json names no camera: it is recorded as the lens of 'cam_b', which fills "
         "the left wrist role now",
@@ -294,6 +311,8 @@ def test_a_role_that_changes_hands_has_its_unnamed_files_recorded_by_the_same_sa
     ]
     # Each lens is under its camera's role; the right wrist kept its camera, and its file still only warns;
     # the head camera's position names the camera it was made with, which is what holds a take from here on.
+    # The answers were the change's and are no field of the station.
+    assert "unnamed" not in json.loads(rig.stations.path.read_text())["stations"][0]
     assert rig.stamps() == {"ego": "cam_b", "wrist_left": "cam_a", "wrist_right": None}
     assert rig.stamp(HEAD_EXTRINSICS) == "cam_a"
     assert [lens["file"] for lens in assignment["unconfirmed"]] == [RIGHT]
@@ -563,7 +582,7 @@ def test_every_way_of_changing_the_roles_in_effect_is_refused_during_a_take_and_
     asked = client.post(
         "/api/camera-roles/preview", json={"station": station_id, "camera_roles": SWAP}, headers=AUTH
     )
-    assert asked.json() == {"will": [], "refusal": TAKE_IN_PROGRESS}
+    assert asked.json() == {"will": [], "refusal": TAKE_IN_PROGRESS, "asks": []}
     assert _hashes(rig.calibration) == before and rig.stations.path.read_bytes() == registry
 
 
@@ -579,7 +598,7 @@ def test_the_camera_setups_roles_are_not_saved_during_a_take_either(tmp_path):
     assert (refused.status_code, refused.json()) == (400, {"detail": TAKE_IN_PROGRESS})
     assert _hashes(rig.calibration) == before and rig.settings.path.read_bytes() == settings
     asked = client.post("/api/camera-roles/preview", json={"station": None, "camera_roles": SWAP}, headers=AUTH)
-    assert asked.json() == {"will": [], "refusal": TAKE_IN_PROGRESS}
+    assert asked.json() == {"will": [], "refusal": TAKE_IN_PROGRESS, "asks": []}
     # Every other setting is still saved during a take, as before.
     other = client.put("/api/operator-settings", json={"require_calibration": True}, headers=AUTH)
     assert other.status_code == 200 and other.json()["require_calibration"] is True
@@ -658,7 +677,7 @@ def test_a_move_that_stops_after_its_journal_holds_every_take_and_every_change_u
     asked = client.post(
         "/api/camera-roles/preview", json={"station": station_id, "camera_roles": SWAP}, headers=AUTH
     )
-    assert asked.json() == {"will": [], "refusal": cm.HALF_DONE}
+    assert asked.json() == {"will": [], "refusal": cm.HALF_DONE, "asks": []}
     # A change that leaves the roles in effect alone is still saved.
     assert (
         client.put(
@@ -867,24 +886,24 @@ def test_a_page_is_told_what_a_save_would_do_to_the_files_before_it_saves_and_no
         return answer.status_code, answer.json()
 
     will = [sentence.replace(" moved to ", " moves to ") for sentence in SWAPPED]
-    assert ask({"station": station_id, "camera_roles": SWAP}) == (200, {"will": will, "refusal": None})
+    assert ask({"station": station_id, "camera_roles": SWAP}) == (200, {"will": will, "refusal": None, "asks": []})
     # Only the roles named change, as in a save.
     assert ask({"station": station_id, "camera_roles": {"wrist_right": None}}) == (
         200,
-        {"will": [], "refusal": None},
+        {"will": [], "refusal": None, "asks": []},
     )
-    assert ask({"station": station_id, "camera_roles": {}}) == (200, {"will": [], "refusal": None})
+    assert ask({"station": station_id, "camera_roles": {}}) == (200, {"will": [], "refusal": None, "asks": []})
     # A station that is not in use moves nothing when it is edited, and the files when it is put in use.
-    assert ask({"station": cart_id, "camera_roles": ROTATION}) == (200, {"will": [], "refusal": None})
+    assert ask({"station": cart_id, "camera_roles": ROTATION}) == (200, {"will": [], "refusal": None, "asks": []})
     assert ask({"station": cart_id, "camera_roles": {}, "selecting": True}) == (
         200,
-        {"will": will, "refusal": None},
+        {"will": will, "refusal": None, "asks": []},
     )
-    assert ask({"station": None, "selecting": True}) == (200, {"will": [], "refusal": None})
+    assert ask({"station": None, "selecting": True}) == (200, {"will": [], "refusal": None, "asks": []})
     # The camera setup belongs to the station in use.
     assert ask({"station": None, "camera_roles": SWAP}) == (
         200,
-        {"will": [], "refusal": "the station in use holds the camera setup; change it on the station"},
+        {"will": [], "refusal": "the station in use holds the camera setup; change it on the station", "asks": []},
     )
     for body, status, detail in (
         ({"station": "st_nobody", "camera_roles": SWAP}, 404, "no such station"),
@@ -1001,6 +1020,290 @@ async def test_the_roles_are_held_against_every_change_while_a_calibration_is_in
         assert half_done == cm.JOURNAL_UNREADABLE == stuck.half_done
 
 
+# --- a file that names no camera is asked about, and stays unless told to follow ------------------------------
+
+CROSSED = SWAP
+STAYED = [
+    "left_wrist_camera_intrinsics.json named no camera: it stayed under the left wrist role, with no camera "
+    "recorded in it, and keeps its warning",
+    "right_wrist_camera_intrinsics.json named no camera: it stayed under the right wrist role, with no camera "
+    "recorded in it, and keeps its warning",
+]
+NOT_ASKED = (
+    " is not asked about by this change, so the answer given for it does not apply; nothing was changed. Look "
+    "again at what the change does"
+)
+MALFORMED = 'unnamed must be an object of calibration file name to "stay" or "follow"'
+
+
+def _unnamed_rig(tmp_path: Path) -> Rig:
+    """A station none of whose four camera files names a camera."""
+    rig = Rig(tmp_path, streams=_run(THREE))
+    for name in (HEAD, LEFT, RIGHT):
+        rig.lens(name, None)
+    rig.lens(HEAD_EXTRINSICS, None, pose_source="openxr")
+    return rig
+
+
+def test_a_wrong_first_assignment_put_right_over_unnamed_files_stamps_nothing_and_every_warning_stands(tmp_path):
+    rig = _unnamed_rig(tmp_path)
+    client = rig.client()
+    before = _hashes(rig.calibration)
+    # The first assignment, with the wrists crossed by mistake: no role changes hands, nothing is asked.
+    station_id = _station_in_use(client, CROSSED)
+    assert _hashes(rig.calibration) == before
+    # The operator sees it and exchanges the wrists. The forecast asks, and unanswered leaves each file.
+    right = {"station": station_id, "camera_roles": THREE}
+    asked = client.post("/api/camera-roles/preview", json=right, headers=AUTH).json()
+    assert asked["refusal"] is None and asked["will"] == [
+        line.replace("named", "names").replace("stayed", "stays") for line in STAYED
+    ]
+    assert [(ask["file"], ask["role"], ask["camera"], ask["answer"]) for ask in asked["asks"]] == [
+        (LEFT, "wrist_left", "cam_c", "stay"),
+        (RIGHT, "wrist_right", "cam_b", "stay"),
+    ]
+    assert asked["asks"][0]["question"].startswith(
+        "Was left_wrist_camera_intrinsics.json made with 'cam_c', the camera in the left wrist role until now?"
+    )
+    saved = client.put(f"/api/stations/{station_id}", json={"camera_roles": THREE}, headers=AUTH)
+    assignment = saved.json()["assignment"]
+    assert saved.status_code == 200 and assignment["moved"] == STAYED and rig.saved_roles() == THREE
+    # Not a byte of the calibration directory differs: no stamp, no move, no history, no journal.
+    assert _hashes(rig.calibration) == before
+    # Every warning stands, each file now waiting for the camera that fills its role.
+    assert [(lens["file"], lens["camera"]) for lens in assignment["unconfirmed"]] == [
+        (HEAD, "cam_a"),
+        (HEAD_EXTRINSICS, "cam_a"),
+        (LEFT, "cam_b"),
+        (RIGHT, "cam_c"),
+    ]
+    assert len(assignment["lens_notes"]) == 4 and assignment["half_done"] is None
+    # The batch still ended: the next session carries the roles as they now are.
+    assert rig.rotations == 2
+
+
+def test_every_way_of_changing_the_roles_in_effect_leaves_unnamed_files_as_they_are_when_nothing_is_answered(
+    tmp_path,
+):
+    rig = _unnamed_rig(tmp_path)
+    client = rig.client()
+    before = _hashes(rig.calibration)
+    bench = _station_in_use(client, THREE)
+    added = client.post("/api/stations", json={"name": "Cart", "camera_roles": ROTATION}, headers=AUTH)
+    cart = added.json()["stations"][-1]["id"]
+    ways = [
+        lambda: client.put(f"/api/stations/{bench}", json={"camera_roles": SWAP}, headers=AUTH),
+        lambda: client.post("/api/stations/select", json={"id": cart}, headers=AUTH),
+        lambda: client.post("/api/stations/select", json={"id": None}, headers=AUTH),
+        lambda: client.put("/api/operator-settings", json={"camera_roles": THREE}, headers=AUTH),
+        lambda: client.put("/api/operator-settings", json={"camera_roles": ROTATION}, headers=AUTH),
+        lambda: client.post("/api/stations/select", json={"id": bench}, headers=AUTH),
+        lambda: client.delete(f"/api/stations/{bench}", headers=AUTH),
+    ]
+    for change in ways:
+        answer = change()
+        assert answer.status_code == 200, answer.json()
+        assert _hashes(rig.calibration) == before
+    # Deleting the station in use left the camera setup's roles in effect, and said what stayed: the files
+    # of the head and the left wrist, which changed hands, and the head camera's position.
+    assert rig.saved_roles() == ROTATION and len(answer.json()["assignment"]["moved"]) == 3
+    assert all(" stayed " in line for line in answer.json()["assignment"]["moved"])
+
+
+def test_putting_a_station_in_use_and_saving_the_camera_setup_carry_the_answers_too(tmp_path):
+    rig = _unnamed_rig(tmp_path)
+    client = rig.client()
+    _station_in_use(client, THREE)
+    added = client.post("/api/stations", json={"name": "Cart", "camera_roles": SWAP}, headers=AUTH)
+    cart = added.json()["stations"][-1]["id"]
+    # The dry run of putting the other station in use asks, and says what the answers given would do.
+    answers = {LEFT: "follow", RIGHT: "follow"}
+    asked = client.post(
+        "/api/camera-roles/preview", json={"station": cart, "selecting": True, "unnamed": answers}, headers=AUTH
+    ).json()
+    assert [ask["answer"] for ask in asked["asks"]] == ["follow", "follow"] and len(asked["will"]) == 4
+    selected = client.post("/api/stations/select", json={"id": cart, "unnamed": answers}, headers=AUTH)
+    assert selected.status_code == 200 and len(selected.json()["assignment"]["moved"]) == 4
+    # Each wrist's file was recorded for the camera that had the role and followed it; the head's is as it was.
+    assert rig.stamps() == {"ego": None, "wrist_left": "cam_c", "wrist_right": "cam_b"}
+    # With no station in use the camera setup's save carries them the same way, and stores none of them.
+    assert client.post("/api/stations/select", json={"id": None}, headers=AUTH).status_code == 200
+    client.put("/api/operator-settings", json={"camera_roles": {"ego": "cam_a"}}, headers=AUTH)
+    setup = client.put(
+        "/api/operator-settings",
+        json={"camera_roles": {"ego": None}, "unnamed": {HEAD: "follow", HEAD_EXTRINSICS: "stay"}},
+        headers=AUTH,
+    )
+    assert setup.status_code == 200 and setup.json()["moved"] == [
+        "head_camera_intrinsics.json named no camera: it was recorded as the lens of 'cam_a', which filled the "
+        "head role until this change",
+        "head_camera_extrinsics.json named no camera: it stayed where it is, with no camera recorded in it",
+    ]
+    assert rig.stamp(HEAD) == "cam_a" and rig.stamp(HEAD_EXTRINSICS) is None
+    assert "unnamed" not in setup.json() and "unnamed" not in json.loads(rig.settings.path.read_text())
+
+
+def test_an_answer_for_a_file_that_is_not_asked_about_or_of_another_shape_refuses_every_kind_of_change(tmp_path):
+    rig = _unnamed_rig(tmp_path)
+    rig.lens(RIGHT, "cam_c")
+    client = rig.client()
+    bench = _station_in_use(client, THREE)
+    added = client.post("/api/stations", json={"name": "Cart", "camera_roles": SWAP}, headers=AUTH)
+    cart = added.json()["stations"][-1]["id"]
+    before, registry = _hashes(rig.calibration), rig.stations.path.read_bytes()
+    stamped, kept = {RIGHT: "follow"}, {HEAD: "stay"}
+    refused = [
+        # The file names its camera; its role keeps its camera; the station edited is not the one in use; the
+        # change is no change of the roles; the name is no calibration file's.
+        (
+            client.put(f"/api/stations/{bench}", json={"camera_roles": SWAP, "unnamed": stamped}, headers=AUTH),
+            RIGHT,
+        ),
+        (client.put(f"/api/stations/{bench}", json={"camera_roles": SWAP, "unnamed": kept}, headers=AUTH), HEAD),
+        (
+            client.put(
+                f"/api/stations/{cart}", json={"camera_roles": THREE, "unnamed": {LEFT: "stay"}}, headers=AUTH
+            ),
+            LEFT,
+        ),
+        (
+            client.put(
+                f"/api/stations/{bench}", json={"name": "Bench B", "unnamed": {LEFT: "follow"}}, headers=AUTH
+            ),
+            LEFT,
+        ),
+        (client.post("/api/stations/select", json={"id": cart, "unnamed": stamped}, headers=AUTH), RIGHT),
+        (client.post("/api/stations/select", json={"id": bench, "unnamed": {LEFT: "follow"}}, headers=AUTH), LEFT),
+        (
+            client.put(
+                f"/api/stations/{bench}", json={"camera_roles": SWAP, "unnamed": {"x.json": "stay"}}, headers=AUTH
+            ),
+            "that file",
+        ),
+        # The dry run answers the same way, as a bad request and not as a forecast.
+        (
+            client.post(
+                "/api/camera-roles/preview",
+                json={"station": bench, "camera_roles": SWAP, "unnamed": stamped},
+                headers=AUTH,
+            ),
+            RIGHT,
+        ),
+        (
+            client.post(
+                "/api/camera-roles/preview",
+                json={"station": cart, "camera_roles": THREE, "unnamed": kept},
+                headers=AUTH,
+            ),
+            HEAD,
+        ),
+    ]
+    for answer, file in refused:
+        assert (answer.status_code, answer.json()) == (400, {"detail": file + NOT_ASKED})
+    for unnamed in ([LEFT], "follow", {LEFT: "maybe"}, {LEFT: None}):
+        shaped = [
+            client.put(f"/api/stations/{bench}", json={"camera_roles": SWAP, "unnamed": unnamed}, headers=AUTH),
+            client.post("/api/stations/select", json={"id": cart, "unnamed": unnamed}, headers=AUTH),
+            client.post(
+                "/api/camera-roles/preview",
+                json={"station": bench, "camera_roles": SWAP, "unnamed": unnamed},
+                headers=AUTH,
+            ),
+        ]
+        for answer in shaped:
+            assert (answer.status_code, answer.json()) == (400, {"detail": MALFORMED})
+    assert _hashes(rig.calibration) == before and rig.stations.path.read_bytes() == registry and rig.rotations == 1
+    # No answer at all, said as null or as an empty object, is no answer.
+    for unnamed in (None, {}):
+        asked = client.post(
+            "/api/camera-roles/preview",
+            json={"station": bench, "camera_roles": SWAP, "unnamed": unnamed},
+            headers=AUTH,
+        )
+        assert asked.status_code == 200 and [ask["file"] for ask in asked.json()["asks"]] == [LEFT]
+    # The camera setup's save refuses the same, with no station in use.
+    client.post("/api/stations/select", json={"id": None}, headers=AUTH)
+    client.put("/api/operator-settings", json={"camera_roles": THREE}, headers=AUTH)
+    settings = rig.settings.path.read_bytes()
+    for body, said in (
+        ({"camera_roles": SWAP, "unnamed": stamped}, RIGHT + NOT_ASKED),
+        ({"camera_labels": {"cam_a": "J1"}, "unnamed": {LEFT: "follow"}}, LEFT + NOT_ASKED),
+        ({"unnamed": {LEFT: "follow"}}, LEFT + NOT_ASKED),
+        ({"require_calibration": True, "unnamed": [LEFT]}, MALFORMED),
+        ({"camera_roles": SWAP, "unnamed": "follow"}, MALFORMED),
+    ):
+        answer = client.put("/api/operator-settings", json=body, headers=AUTH)
+        assert (answer.status_code, answer.json()) == (400, {"detail": said})
+    assert rig.settings.path.read_bytes() == settings and _hashes(rig.calibration) == before
+
+
+async def test_a_service_with_no_calibration_directory_asks_about_no_file_and_refuses_an_answer(tmp_path):
+    rig = Rig(tmp_path)
+    service = StationService(
+        rig.stations,
+        session_adapter(
+            offered_cameras=lambda: rig.offered,
+            change_blocked=lambda: None,
+            show_label=lambda label: None,
+            rotate_batch=rig._rotate,
+            renamed=lambda previous, name: None,
+        ),
+        "Deployment",
+    )
+    station = await service.add({"name": "Bench A", "camera_roles": THREE})
+    await service.select(station.station_id)
+    assert await service.preview(station.station_id, SWAP) == {"will": [], "refusal": None, "asks": []}
+    with pytest.raises(StationError) as refused:
+        await service.update(station.station_id, {"camera_roles": SWAP, "unnamed": {LEFT: "follow"}})
+    assert refused.value.public_message == LEFT + NOT_ASKED
+    assert await service.update(station.station_id, {"camera_roles": SWAP, "unnamed": {}}) == ()
+    # A change that is no object is the registry's to refuse, whatever it carries.
+    with pytest.raises(StationError, match="a station change must be an object"):
+        await service.update(station.station_id, ["unnamed"])
+
+
+def test_a_camera_entry_that_is_no_name_warns_in_words_of_its_own_and_is_not_offered_for_confirming(tmp_path):
+    rig = Rig(tmp_path)
+    (rig.calibration / LEFT).write_text(json.dumps({"made_as": LEFT, "camera": 7}))
+    (rig.calibration / HEAD_EXTRINSICS).write_text(json.dumps({"pose_source": "openxr", "camera": None}))
+    client = rig.client()
+    station_id = _station_in_use(client)
+    assignment = client.get("/api/stations", headers=AUTH).json()["assignment"]
+    assert assignment["unconfirmed"] == [] and assignment["lens_notes"] == [
+        'head_camera_extrinsics.json has a "camera" entry that is not a camera\'s name, so it cannot be checked '
+        "against the camera in the head role and nothing is recorded in it; run the headset calibration again to "
+        "replace it",
+        'left_wrist_camera_intrinsics.json has a "camera" entry that is not a camera\'s name, so it cannot be '
+        "checked against the camera in this role and nothing is recorded in it; calibrate that camera's lens to "
+        "replace it",
+    ]
+    before = _hashes(rig.calibration)
+    # A press that names it all the same confirms nothing, and a change of hands does not ask about it.
+    press = client.post(
+        "/api/camera-roles/confirm-lens", json={"files": [{"file": LEFT, "camera": "cam_b"}]}, headers=AUTH
+    )
+    assert press.status_code == 400 and "wait to be confirmed" in press.json()["detail"]
+    change = {"station": station_id, "camera_roles": {"wrist_left": None}}
+    asked = client.post("/api/camera-roles/preview", json=change, headers=AUTH).json()
+    assert asked == {
+        "will": [
+            'left_wrist_camera_intrinsics.json has a "camera" entry that is not a camera\'s name: it stays under '
+            "the left wrist role, unchanged"
+        ],
+        "refusal": None,
+        "asks": [],
+    }
+    assert (
+        client.put(
+            f"/api/stations/{station_id}",
+            json=change["camera_roles"] and {"camera_roles": change["camera_roles"]},
+            headers=AUTH,
+        ).status_code
+        == 200
+    )
+    assert _hashes(rig.calibration) == before
+
+
 # --- the launcher's seed never moves a file --------------------------------------------------------------------
 
 
@@ -1017,18 +1320,19 @@ def test_a_seed_that_a_lens_file_would_have_to_follow_is_refused_and_writes_noth
     assert not settings.exists() and rig.stamps() == THREE
     # A seed the files already agree with is saved, into the camera setup or the station in use.
     assert camera_assignment.write_assignment(settings, THREE, rig.calibration).roles == THREE
-    # A file that names no camera under a role the seed would take from its camera would have to be recorded
-    # as that camera's first, which a start never does: refused, though no file would move.
+    # A stamped lens that would have to arrive where a file that names no camera stays is refused too: a seed
+    # answers no question, so the file in the way stays.
     rig.lens(RIGHT, None)
     before = _hashes(rig.calibration)
-    for seed in ({"ego": "cam_a", "wrist_left": "cam_b"}, {"ego": "cam_a", "wrist_right": "cam_b"}):
-        with pytest.raises(
-            camera_assignment.AssignmentUnreadable, match="a calibration file would have to change"
-        ):
-            camera_assignment.write_assignment(settings, seed, rig.calibration)
+    with pytest.raises(camera_assignment.AssignmentUnreadable, match="a calibration file would have to change"):
+        camera_assignment.write_assignment(settings, {"ego": "cam_a", "wrist_right": "cam_b"}, rig.calibration)
     assert _hashes(rig.calibration) == before and rig.settings.load().camera_roles == THREE
-    # A destination that names no camera under a role nobody fills refuses it too.
-    camera_assignment.write_assignment(settings, {"ego": "cam_a", "wrist_left": "cam_b"}, rig.calibration.parent)
+    # A seed that only takes a role from the camera over such a file is saved: the file stays, byte for byte,
+    # and no start ever writes a camera's name into it.
+    two = {"ego": "cam_a", "wrist_left": "cam_b"}
+    assert camera_assignment.write_assignment(settings, two, rig.calibration).roles == {**two, "wrist_right": None}
+    assert _hashes(rig.calibration) == before
+    # A destination that names no camera under a role nobody fills refuses a seed as before.
     with pytest.raises(camera_assignment.AssignmentUnreadable, match="a calibration file would have to change"):
         camera_assignment.write_assignment(settings, {"ego": "cam_a", "wrist_right": "cam_b"}, rig.calibration)
     # And so does a move that is half-done, in the sentence that says how it stands.

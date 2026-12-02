@@ -36,9 +36,9 @@ glove calibration or a guided glove calibration makes it do.
 | `GET /stream{id}` | MJPEG camera preview, bound to the backend/session identity advertised in the `/api/session` snapshot. |
 | `GET /api/capture-status` | Thin HTTP inspection endpoint mirroring the latest snapshot; the frontend does not poll this during normal operation. It needs no token either, and names no glove calibration file: a file's name in CaptureServer's own words reads `(a glove calibration file)`. |
 | `GET /api/settings` | The backend's effective configuration (CaptureServer URL, sources, station file, recording root, capture-check thresholds, 3D view, origin policy), read-only and gated by the `X-Control-Token` header; the page's Advanced settings tab shows it. `quality_checks` holds the thresholds in force (`effective`), the defaults file's base name and SHA-256, what the station's `data_check` section changed (`station_overrides`), `notices` (a sentence for each way the station runs the checks or the camera rate rule switched off or loosened; empty otherwise), or `error` when they could not be read. Secrets are reported as present or absent, never by value. |
-| `GET`/`PUT /api/operator-settings` | The operator's station setup: the camera type (`sensing_gmsl` or `oak_d`), camera roles (`ego`, `wrist_left`, `wrist_right`), the port label stated for a camera (`camera_labels`, by camera, by the rules of a station's labels; stored only when there are any), the task catalog the recording panel's picker offers (`task_file`), the task it preselects (`preselected_task`) and whether calibration files are required before recording (`require_calibration`, a boolean, `false` by default; see [Start-of-day flow](#start-of-day-flow)). Kept in `.egocap/operator_settings.json` under the recording output (hidden from the recordings browser) (`EGOCAP_OPERATOR_SETTINGS_FILE` overrides the path) so every browser sees the same values. `PUT` names only the fields it changes and uses `X-Control-Token`; legacy JSON `control_token` remains accepted. A wrong token is 403 and bodies above 16 KiB are rejected with 413 before parsing. With no station in use the camera roles saved here are the roles in effect, so a `PUT` that names `camera_roles` goes by the rules of a change of the station in use: refused while a take is being written (`finish or discard the current take before changing the station in use`), the lens files follow their camera, and the reply's `moved` lists what that did to them (empty when nothing moved; see [Stations](#stations)). |
+| `GET`/`PUT /api/operator-settings` | The operator's station setup: the camera type (`sensing_gmsl` or `oak_d`), camera roles (`ego`, `wrist_left`, `wrist_right`), the port label stated for a camera (`camera_labels`, by camera, by the rules of a station's labels; stored only when there are any), the task catalog the recording panel's picker offers (`task_file`), the task it preselects (`preselected_task`) and whether calibration files are required before recording (`require_calibration`, a boolean, `false` by default; see [Start-of-day flow](#start-of-day-flow)). Kept in `.egocap/operator_settings.json` under the recording output (hidden from the recordings browser) (`EGOCAP_OPERATOR_SETTINGS_FILE` overrides the path) so every browser sees the same values. `PUT` names only the fields it changes and uses `X-Control-Token`; legacy JSON `control_token` remains accepted. A wrong token is 403 and bodies above 16 KiB are rejected with 413 before parsing. With no station in use the camera roles saved here are the roles in effect, so a `PUT` that names `camera_roles` goes by the rules of a change of the station in use: refused while a take is being written (`finish or discard the current take before changing the station in use`), the lens files follow their camera, and the reply's `moved` lists what that did to them, a file that names no camera and stayed as it is included (empty when the roles in effect did not change; see [Stations](#stations)); `unnamed` beside `camera_roles` answers for such files, as on a station change. |
 | `GET`/`POST /api/stations`, `PUT`/`DELETE /api/stations/{id}`, `POST /api/stations/select` | The station registry: the stations an operator chooses between and the one in use. A station is a name, a camera type, the camera filling each role, the tracking devices it requires (`required_devices`) and the capture host address last given to its headset. Kept in `stations.json` beside the operator settings. Every change uses `X-Control-Token` and answers with the new listing; a refusal is a 400 with the specific reason (a duplicate name, a camera in two roles, an unknown field), and an unknown id is 404. The station in use cannot be selected, edited or deleted while a take is being written, and a change that would start a new batch (selecting another station or none, renaming or deleting the station in use, changing its camera roles) is refused with `recover or discard the interrupted take first` while an interrupted take waits. A station's headset address is listed only when the `GET` carries the token. See [Stations](#stations). |
-| `POST /api/camera-roles/preview`, `POST /api/camera-roles/confirm-lens` | The lens files and a change of the camera roles, both with `X-Control-Token` and a body bounded like a station change's. `preview` (`{"station": "<id>" \| null, "camera_roles": {role: camera \| null}}`, null for the camera setup; with `"selecting": true` the question is what putting that station, or none, in use would do) reads only, and answers `{"will": [sentence], "refusal": sentence \| null}`: what a save would do to the calibration files (a file that names no camera recorded as its camera's, a lens file moved or set aside), empty when it would change none, and why it would be refused (a file in the way that names no camera under a role no camera fills, a take being written, a move that is not ended). `confirm-lens` (`{"files": [{"file": name, "camera": camera}]}`) says that each named file, which names no camera, was made with the camera named beside it, which is the camera the page showed: the file as it was goes into the calibration history, the same record is written with that camera's stamp, the batch ends, and the reply is the station listing with what was confirmed in `assignment.moved`. A role's lens file and `head_camera_extrinsics.json` are confirmed alike. It is refused with 400 and a sentence while a take is being written, for anything that is not a list of such pairs naming files listed in `assignment.unconfirmed`, each once (`files must name calibration files that wait to be confirmed, each with the camera it is confirmed for`), and when a pair's camera is not the one now in the file's role (`<file> was shown as the lens of 'a', and 'b' fills the left wrist role now; nothing was confirmed`); one wrong entry confirms none. See [Stations](#stations). |
+| `POST /api/camera-roles/preview`, `POST /api/camera-roles/confirm-lens` | The lens files and a change of the camera roles, both with `X-Control-Token` and a body bounded like a station change's. `preview` (`{"station": "<id>" \| null, "camera_roles": {role: camera \| null}, "unnamed": {file: "stay" \| "follow"}}`, null for the camera setup; with `"selecting": true` the question is what putting that station, or none, in use would do) reads only, and answers `{"will": [sentence], "refusal": sentence \| null, "asks": [{"file", "role", "camera", "kind", "answer", "question"}]}`: what a save with those answers would do to the calibration files (a lens file moved or set aside; a file that names no camera left as it is, or recorded as its camera's where the answer is `follow`), why it would be refused (a file in the way that names no camera, a take being written, a move that is not ended), and each file that names no camera the change asks about, also when the files refuse it. An answer of another shape, or for a file the change does not ask about, is a 400. `confirm-lens` (`{"files": [{"file": name, "camera": camera}]}`) says that each named file, which names no camera, was made with the camera named beside it, which is the camera the page showed: the file as it was goes into the calibration history, the same record is written with that camera's stamp, the batch ends, and the reply is the station listing with what was confirmed in `assignment.moved`. A role's lens file and `head_camera_extrinsics.json` are confirmed alike. It is refused with 400 and a sentence while a take is being written, for anything that is not a list of such pairs naming files listed in `assignment.unconfirmed`, each once (`files must name calibration files that wait to be confirmed, each with the camera it is confirmed for`), and when a pair's camera is not the one now in the file's role (`<file> was shown as the lens of 'a', and 'b' fills the left wrist role now; nothing was confirmed`); one wrong entry confirms none. See [Stations](#stations). |
 | `GET`/`POST /api/station-uptime` | What the station in use is doing now (`ready`, `recording`, or `down` with the reason) and its active and down time between today's first and last take, with each down period as a blocker (`end` is `null` for one that has not ended). It is observed by the backend, never set: `POST` (`X-Control-Token`) only saves the day's notes, with the body `{"station": <the station the notes were written for>, "notes": <text>}`; when that is no longer the station in use the reply is a 409 and nothing is written. `GET` is open, and returns `notes` as an empty string unless it carries `X-Control-Token`: the notes are the operator's free text, and the end-of-day report, which needs the token, is where the page reads them. See [Stations](#stations). |
 | `GET /api/setup` | The start-of-day flow: the four steps' states, the live station checklist (`checks`, each with a `status` of `pass`, `fail`, `warn` or `skip`, and a tracking device's also with `reported_as`, the capture session's own name for it), `enforced` (whether the checklist gates recording or only advises), `blocked_reason` (why station setup holds a take; only a failed item does) and, when the request carries `X-Control-Token`, `headset`: the capture host address to enter in the headset, the one remembered for the station in use, and whether that one stopped being valid. Everything in one reply describes one station: if the station in use keeps changing while it is gathered the reply is a 503 (`the station in use is changing; try again`). Read-only. See [Start-of-day flow](#start-of-day-flow). |
 | `POST /api/setup/livekit-preview` | What the caller's preview receives of each LiveKit camera: `{"page": "<id>", "streams": {"<stream name>": "receiving" \| "silent" \| "no_track" \| "not_connected"}}`. Needs `X-Control-Token`; bodies above 8 KiB are refused with 413, a malformed one with 400 and the reason. Kept in memory per page for six seconds and read by the station checklist, which passes a LiveKit camera only while a report says its frames arrive; it holds no take. See [`../LIVEKIT_PREVIEW.md`](../LIVEKIT_PREVIEW.md#checked-before-a-take). |
@@ -132,13 +132,18 @@ A site usually has several stations, and an operator picks the one they are at. 
     camera in this role, or calibrate that camera's lens`; `head_camera_extrinsics.json names no camera;
     confirm on Settings, Station that it is where the camera in the head role sits on the headset, or run the
     headset calibration again`).
-  - `moved`, what the change this listing answers did to the calibration files (empty on a read), and
+  - `moved`, what the change this listing answers did to the calibration files (empty on a read), which
+    includes a sentence for each file that names no camera and stayed as it is, so a line there does not
+    mean a file changed, and
     `half_done`, the sentence that holds every take while a move is not ended, else null. What a start did to
     end a move an earlier run left (below) is given in `moved` once, to the first listing asked for with the
     control token; a listing without the token is not told, and does not use the telling up.
 
   `PUT /api/stations/{id}` takes `camera_labels` as a partial map (null or an empty label removes one; at most
-  24 characters).
+  24 characters). A file whose `camera` entry is there and is no camera's name (a number, null, a list) is not
+  in `unconfirmed`: nothing writes over the entry, so it has a note of its own (`<file> has a "camera" entry
+  that is not a camera's name, so it cannot be checked against the camera in this role and nothing is recorded
+  in it; calibrate that camera's lens to replace it`).
 - **The lens files follow their camera** ([`calibration_moves.py`](egocap_web/calibration_moves.py)). A solve
   stamps a lens (intrinsics) file with the camera it was made for. When the roles in effect change, each
   stamped lens file ends under the name of the role its camera now fills. One whose camera fills no role any
@@ -147,23 +152,47 @@ A site usually has several stations, and an operator picks the one they are at. 
   its lens: the sentence then reads `... is set aside in the calibration history: 'a' has its lens under
   <file>`. Every file taken from a role's name is first kept in `history/<date>/` the way an install keeps
   a file it replaces.
-  **A file that names no camera** only warns while its role keeps its camera. When the role changes hands (its
-  camera becomes another camera or none), the change first records the file as the camera's that fills the
-  role now, before the change: the role's lens file, and for the head role `head_camera_extrinsics.json`. The
-  file as it was goes into the history, the same record is written with that camera's stamp (what a
-  confirmation writes), inside the same journalled move, and from there it is a stamped file: a lens follows
-  its camera, is set aside, or stays under a role left empty; the head camera's position stays and holds takes
-  until the headset calibration is run again for the new head camera. The forecast and the reply say so
-  before what then becomes of the file (`<file> names no camera: it is recorded as the lens of 'a', which
-  fills the left wrist role now`, afterwards `<file> named no camera: it was recorded as the lens of 'a',
-  which filled the left wrist role until this change`; `the head position of 'a'` for the position). A role
-  that had no camera records nothing: its file stays and warns. A file that names no camera under such a role
-  never moves, and a change that would have to move one out of the way is refused, in a sentence naming the
-  file, with nothing saved (`<file> names no camera and no camera fills its role, so it cannot make way for
-  the lens of 'b'; first give the right wrist role to the camera that file was made with and save, then make
-  this change`); so is one where the file stands under a role whose own camera keeps it while another file
-  stamped for that camera would move there (`... confirm whose lens that file is on Settings, Station, or
-  calibrate the lens of the camera now in its role, then save again`). Three things are
+  **A file that names no camera is never given one as a side effect.** It only warns while its role keeps its
+  camera. When the role changes hands (its camera becomes another camera or none), two stories fit a file with
+  no name in it, and no program can tell them apart: the camera moved, and the file is the old camera's; or the
+  assignment was wrong, and the file was right for the role all along. Recorded as the old camera's on a guess,
+  a wrong first assignment that is then put right would leave lens files that name the wrong cameras, with
+  every warning gone quiet. So the change **asks** (`asks` in the forecast; the role's lens file, and for the head
+  role `head_camera_extrinsics.json`), and the save carries the answer in `unnamed`, file name to answer:
+  - **`stay`**, which is what applies where no answer is given (a save without `unnamed`, Delete of the station
+    in use, the launcher's seed): no byte of the file changes. It stays under its role's name, and keeps its
+    warning wherever its role has a camera afterwards (`<file> names no camera: it stays under the left wrist
+    role, with no camera recorded in it, and keeps its warning`; afterwards `... named ... stayed ...`). No
+    step, no journal, no history copy.
+  - **`follow`**: the operator says the file was made with the camera that had the role. The file as it was
+    goes into the history, the same record is written with that camera's stamp (what a confirmation writes),
+    inside the same journalled move, and from there it is a stamped file: a lens follows its camera, is set
+    aside, or stays under a role left empty; the head camera's position stays and holds takes until the
+    headset calibration is run again for the new head camera (`<file> names no camera: it is recorded as the
+    lens of 'a', which fills the left wrist role now`, afterwards `<file> named no camera: it was recorded as
+    the lens of 'a', which filled the left wrist role until this change`; `the head position of 'a'` for the
+    position).
+
+  Only `follow` and a confirmation (`POST /api/camera-roles/confirm-lens`) ever write a camera's name into a
+  file. An answer for a file the change does not ask about is refused with nothing changed (`<file> is not
+  asked about by this change, so the answer given for it does not apply; nothing was changed. Look again at
+  what the change does`): it was given for another state of the files or the roles, which is what a save gets
+  when either changed after the dry run. `unnamed` is a field of the change, on `PUT /api/stations/{id}`,
+  `POST /api/stations/select`, `PUT /api/operator-settings` and the preview; it is never stored. A `camera`
+  entry that is no camera's name is not asked about and is never written over, by `follow` or by a
+  confirmation: the file stays, and is replaced by calibrating again.
+
+  A role that had no camera asks nothing: its file stays and warns. A file that names no camera never moves,
+  and a change that would have to move one out of the way is refused, in a sentence naming the file, with
+  nothing saved. Where the file stays under a role that changes hands, the sentence names the two ways out
+  (`<file> names no camera and stays where it is, so the lens of 'b' cannot move to its name; either answer
+  that <file> was made with 'c' and let it follow that camera, or confirm on Settings, Station whose lens it
+  is, and then make this change`); under a role no camera fills it reads `<file> names no camera and no camera
+  fills its role, so it cannot make way for the lens of 'b'; first give the right wrist role to the camera
+  that file was made with and save, then make this change`; and under a role whose own camera keeps it while
+  another file stamped for that camera would move there, `... confirm whose lens that file is on Settings,
+  Station, or calibrate the lens of the camera now in its role, then save again`. The head camera's position
+  refuses no change: it never moves. Three things are
   not a lens and never move: `rectification/plan.json` (the view wanted of a role), `head_camera_extrinsics.json`
   (where that camera sits on the headset: while another camera fills the head role the checklist fails with
   `head_camera_extrinsics.json stays: it is where camera 'a' sits on the headset. Run the headset calibration
@@ -175,12 +204,13 @@ A site usually has several stations, and an operator picks the one they are at. 
     being written, and end the recording batch. Every station of a registry shares this backend's one
     calibration directory, and a camera is its stream id on this computer's sender: selecting a station moves
     the lens files to that station's roles. Editing a station that is not in use moves nothing. The launcher's
-    `--stream-role` seed never changes a file: `camera_assignment.write_assignment` refuses roles whose plan
-    has any step, a file that would be recorded as its camera's included (`MoveStep.stamps`).
+    `--stream-role` seed never changes a file: `camera_assignment.write_assignment` gives no answer, so every
+    file that names no camera stays, and it refuses roles whose plan has any step or a refusal. A step that
+    records a file (`MoveStep.stamps`) is planned only for the answer `follow`.
   - **All or nothing.** The move is planned by reading (`plan_moves`, which is also what
     `POST /api/camera-roles/preview` and the launcher ask). Then what each step will put in place is written
-    beside its destination under a hidden temporary name (a moving file's bytes; a file that names no camera
-    with its camera recorded); `role_change_journal.json` is written into the calibration directory in one
+    beside its destination under a hidden temporary name (a moving file's bytes; a file answered to follow
+    its camera with that camera recorded); `role_change_journal.json` is written into the calibration directory in one
     rename, which is the commit point; each file to be recorded is kept in the history and replaced by its
     prepared copy; every role file that leaves is kept in the history and removed from its role's name, so
     that for a moment those roles hold no lens file and never another camera's; each temporary is renamed

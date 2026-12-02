@@ -9,19 +9,22 @@ camera it was made for. When the roles change, a stamped lens file moves to the 
 fills; one whose camera fills no role makes way for the role's new camera by going into the calibration history.
 The head camera's position and the wrist offsets are never moved: they are not a lens.
 
-A file that names no camera only warns while its role keeps its camera. When the role changes hands (its camera
-becomes another camera or none) the change first records the file as the camera's that fills the role now, the
-role's lens file and for the head role the head camera's position too, and then treats it as any stamped file.
-A role that had no camera records nothing, and a file that names no camera under such a role never moves: a
-change that would have to move one out of the way is refused.
+A file that names no camera is never given one as a side effect. When its role changes hands (its camera
+becomes another camera or none) nothing can tell whether the camera moved or the assignment was wrong, so the
+plan asks (``MovePlan.asks``), about the role's lens file and for the head role the head camera's position too.
+Left unanswered the file stays: under its role's name, byte for byte, with its warning. Answered "follow" it is
+recorded as the camera's that had the role and is from there a stamped file like any other. A role that had no
+camera asks nothing, and a file that names no camera never moves: a change that would have to move one out of
+the way is refused. A ``camera`` entry that is not a camera's name is never written over: such a file is not
+asked about, and stays.
 
 A change is all or nothing. ``plan_moves`` only reads and says what would happen; ``apply_moves`` stages every
 file it will put in place under a temporary name, writes a journal (the commit point), records the files that
-name no camera, archives and removes the role files that leave, renames the staged ones into place, saves the
-roles and removes the journal. ``recover`` ends a journalled move at the next backend start: it finishes it, or
-drops it when it can no longer be finished and had changed no file, and otherwise leaves the journal with a
-sentence that says what to do (``standing_move``). While the journal exists no take is recorded and the launcher
-does not start. backend/README.md states the whole rule.
+are to follow their camera, archives and removes the role files that leave, renames the staged ones into place,
+saves the roles and removes the journal. ``recover`` ends a journalled move at the next backend start: it
+finishes it, or drops it when it can no longer be finished and had changed no file, and otherwise leaves the
+journal with a sentence that says what to do (``standing_move``). While the journal exists no take is recorded
+and the launcher does not start. backend/README.md states the whole rule.
 
 Nothing here knows the station registry: the roles are saved through the callable it is given, and no file
 outside the calibration directory is touched.
@@ -116,8 +119,15 @@ ROLES_NOT_SAVED = (
 _HEAD_ROLE = "ego"
 #: Each role in the words of a sentence: "the left wrist role".
 ROLE_WORDS = {"ego": "head", "wrist_left": "left wrist", "wrist_right": "right wrist"}
-#: The files that name the camera they were made for, which a change of hands or a confirmation can record.
+#: The files that name the camera they were made for, which a "follow" or a confirmation can record.
 STAMPED_FILES = (*ROLE_INTRINSICS.values(), HEAD_EXTRINSICS)
+#: The two answers to what becomes of a file that names no camera when its role changes hands. To stay is
+#: what applies where no answer is given: no caller records a camera in a file without saying so.
+STAY, FOLLOW = "stay", "follow"
+#: Why answers of another shape are refused.
+ANSWERS_MALFORMED = 'unnamed must be an object of calibration file name to "stay" or "follow"'
+#: How a file is spoken of whose ``camera`` entry is there and is no name: nothing ever writes over it.
+ODD_STAMP = 'has a "camera" entry that is not a camera\'s name'
 #: What ends the name of a staged copy; only this module writes such a name.
 _STAGED_SUFFIX = ".role_change"
 #: A staged copy's name: hidden, beside its destination, and never taken for a calibration file.
@@ -169,17 +179,48 @@ class MoveStep:
 
 
 @dataclass(frozen=True)
+class Ask:
+    """What a change of roles asks of a file that names no camera under a role that changes hands: whether
+    it was made with the camera that had the role, and so follows it, or stays where it is."""
+
+    file: str
+    role: str
+    #: The camera that had the role until this change: the one "follow" records the file for.
+    camera: str
+    #: The question, as one sentence for an operator, with both cases in it.
+    question: str
+    #: The answer the plan was made with.
+    answer: str = STAY
+
+    def to_json(self) -> dict[str, str]:
+        """The wire form; ``kind`` is ``lens`` or ``head_position``, as the Station tab's listing has it."""
+        kind = "head_position" if self.file == HEAD_EXTRINSICS else "lens"
+        return {
+            "file": self.file,
+            "role": self.role,
+            "camera": self.camera,
+            "kind": kind,
+            "answer": self.answer,
+            "question": self.question,
+        }
+
+
+@dataclass(frozen=True)
 class MovePlan:
     """What a change of the camera roles does to the calibration files, decided before anything is touched."""
 
-    #: Empty when nothing is recorded or moved. The steps that record a file come first.
+    #: Empty when no file is changed. The steps that record a file come first.
     steps: tuple[MoveStep, ...] = ()
     #: Why the change cannot be made; nothing is done then.
     refusal: str | None = None
-    #: Sentences for before the save, in order; empty when there is no step.
+    #: Sentences for before the save, in order. A file that stays is spoken of too, so a plan with no step
+    #: can have some.
     will: tuple[str, ...] = ()
     #: The same in the past tense, for after the save.
     did: tuple[str, ...] = ()
+    #: Each file the change asks about, with the answer this plan was made with; stated for a refused plan
+    #: too, since another answer may clear the refusal.
+    asks: tuple[Ask, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -205,9 +246,14 @@ class _Lens:
     record: Mapping[str, Any] | None = None
 
     @property
+    def odd(self) -> bool:
+        """Whether the file can be read and has a ``camera`` entry that is no name: it is never written over."""
+        return self.camera is None and self.record is not None and "camera" in self.record
+
+    @property
     def waits(self) -> bool:
-        """Whether the file can be read and names no camera: a change of hands records it."""
-        return self.camera is None and self.record is not None
+        """Whether the file can be read and has no ``camera`` entry: a change of hands asks about it."""
+        return self.camera is None and self.record is not None and "camera" not in self.record
 
 
 def _whole(roles: Mapping[str, str | None]) -> dict[str, str | None]:
@@ -230,7 +276,7 @@ def _lens(path: Path) -> _Lens | None:
 
 def _stamped_bytes(record: Mapping[str, Any], camera: str) -> bytes:
     """A calibration record with the one key a solve names its camera with, as the bytes of its file: the form
-    ``write_json`` gives every calibration file. A confirmation and a change of hands both write these."""
+    ``write_json`` gives every calibration file. A confirmation and a file told to follow both get these."""
     return json.dumps({**record, **camera_stamp(camera)}, indent=2, sort_keys=True).encode("utf-8")
 
 
@@ -272,9 +318,80 @@ def head_position_words(stamped_for: str, head: str, labels: Mapping[str, str] |
     )
 
 
+def odd_stamp(record: Mapping[str, Any]) -> bool:
+    """Whether a calibration record has a ``camera`` entry that is not a camera's name. It counts as naming
+    no camera wherever a file is held against one, and unlike a file with no entry it is never recorded for a
+    camera: what stands there is not known to be nothing."""
+    return "camera" in record and camera_stamp_note(record, "") is not None
+
+
+def not_asked(file: Any) -> str:
+    """Why an answer given for ``file`` refuses the change it came with: the change does not ask about it.
+    A name that is no calibration file's is not repeated."""
+    name = file if file in STAMPED_FILES else "that file"
+    return (
+        f"{name} is not asked about by this change, so the answer given for it does not apply; nothing was "
+        "changed. Look again at what the change does"
+    )
+
+
+def refuse_answers(unnamed: Any) -> None:
+    """``MoveRefused`` unless ``unnamed`` answers nothing: for a change that reads no file and so asks about
+    none, where an answer can only have been given to another change."""
+    _asks((), {}, {}, None, _answers(unnamed))
+
+
+def _answers(unnamed: Any) -> dict[str, str]:
+    """The answers a caller gave, by file; ``MoveRefused`` for anything but file names to the two answers."""
+    if unnamed is None:
+        return {}
+    if not isinstance(unnamed, Mapping) or any(answer not in (STAY, FOLLOW) for answer in unnamed.values()):
+        raise MoveRefused(ANSWERS_MALFORMED)
+    return dict(unnamed)
+
+
+def _question(name: str, role: str, camera: str, labels: Mapping[str, str] | None, successor: bool) -> str:
+    """What is asked of the file ``name``, which names no camera, when ``role`` passes from ``camera``:
+    both stories that fit a file with no name in it, and what each answer does. ``successor`` is whether
+    another camera takes the role."""
+    words = ROLE_WORDS[role]
+    opening = f"Was {name} made with {_labelled(camera, labels)}, the camera in the {words} role until now?"
+    wrong_way = (
+        f"If the cameras were only assigned the wrong way round and the file was right for the {words} role"
+    )
+    if name == HEAD_EXTRINSICS:
+        # A recorded head position holds takes once another camera is the head; with none it holds nothing.
+        held = ", and takes are held until the headset calibration is run again for the new head camera"
+        return (
+            f"{opening} Then let it follow that camera: it is recorded as where that camera sits on the "
+            f"headset{held if successor else ''}. {wrong_way} all along, leave it as it is"
+        )
+    return (
+        f"{opening} Then let it follow that camera: it is recorded as that camera's lens and goes where the "
+        f"camera goes. {wrong_way} all along, leave it where it is"
+    )
+
+
+def _stays_words(name: str, role: str, odd: bool, warned: bool) -> tuple[str, str]:
+    """What a plan says of a file that names no camera and is left as it is while its role changes hands,
+    before the save and after it. ``warned`` is whether the role has a camera afterwards: only a file of an
+    assigned role is listed with a warning."""
+    where = "where it is" if name == HEAD_EXTRINSICS else f"under the {ROLE_WORDS[role]} role"
+    tail = ", and keeps its warning" if warned else ""
+    if odd:
+        return (
+            f"{name} {ODD_STAMP}: it stays {where}, unchanged{tail}",
+            f"{name} {ODD_STAMP}: it stayed {where}, unchanged{tail}",
+        )
+    return (
+        f"{name} names no camera: it stays {where}, with no camera recorded in it{tail}",
+        f"{name} named no camera: it stayed {where}, with no camera recorded in it{tail}",
+    )
+
+
 def _recorded_words(name: str, camera: str, role: str, labels: Mapping[str, str] | None) -> tuple[str, str]:
-    """What a plan says of a file that names no camera under a role that changes hands, before the save and
-    after it: whose it is recorded as. What then becomes of the file is said after this."""
+    """What a plan says of a file that names no camera and is to follow the camera its role passes from,
+    before the save and after it: whose it is recorded as. What then becomes of the file is said after this."""
     whose = f"the {file_words(name)} of {_labelled(camera, labels)}"
     words = ROLE_WORDS[role]
     return (
@@ -312,7 +429,14 @@ def _targets(lenses: Mapping[str, _Lens | None], will_be: Mapping[str, str | Non
     return targets
 
 
-def _in_the_way(name: str, there: _Lens, camera: str, role: str, has_camera: bool) -> str:
+def _in_the_way(
+    name: str,
+    there: _Lens,
+    camera: str,
+    role: str,
+    was: Mapping[str, str | None],
+    will_be: Mapping[str, str | None],
+) -> str:
     """Why the file ``name``, which names no camera and stands where the lens of ``camera`` would move to,
     refuses the change, with what clears it."""
     if there.sha256 is None:
@@ -320,7 +444,20 @@ def _in_the_way(name: str, there: _Lens, camera: str, role: str, has_camera: boo
             f"{name} cannot be read, so it cannot make way for the lens of {camera}; calibrate the lens of "
             "the camera now in its role, then save again"
         )
-    if not has_camera:
+    if there.odd:
+        return (
+            f"{name} {ODD_STAMP}, so it cannot make way for the lens of {camera}; calibrate the lens of the "
+            "camera now in its role to replace it, then save again"
+        )
+    if _changes_hands(role, was, will_be):
+        # Asked about, and it stays: the lens that would arrive is not put over it, and it is not set aside
+        # on a guess. Either way out records it by the operator's word.
+        return (
+            f"{name} names no camera and stays where it is, so the lens of {camera} cannot move to its name; "
+            f"either answer that {name} was made with {quoted(was[role])} and let it follow that camera, or "
+            "confirm on Settings, Station whose lens it is, and then make this change"
+        )
+    if was[role] is None:
         # Nobody can confirm a file under a role no camera fills, and nothing says whose it is.
         return (
             f"{name} names no camera and no camera fills its role, so it cannot make way for the lens of "
@@ -337,6 +474,7 @@ def _refusal(
     lenses: Mapping[str, _Lens | None],
     targets: Mapping[str, str | None],
     was: Mapping[str, str | None],
+    will_be: Mapping[str, str | None],
     recorded: Sequence[str],
 ) -> str | None:
     """Why the files cannot follow the change, in a sentence naming the file in the way; None when they can.
@@ -363,7 +501,7 @@ def _refusal(
         # A stamped file at the destination leaves it by the same plan; one that still names no camera stays.
         if there is None or there.camera is not None:
             continue
-        return _in_the_way(ROLE_INTRINSICS[target], there, camera, target, was[target] is not None)
+        return _in_the_way(ROLE_INTRINSICS[target], there, camera, target, was, will_be)
     return None
 
 
@@ -386,44 +524,86 @@ class _Sentences:
         self.did.append(did)
 
 
+def _asks(
+    files: Sequence[tuple[str, str, _Lens | None]],
+    was: Mapping[str, str | None],
+    will_be: Mapping[str, str | None],
+    labels: Mapping[str, str] | None,
+    answers: Mapping[str, str],
+) -> tuple[Ask, ...]:
+    """The question for each file (name, role, what was read) that names no camera under a role that changes
+    hands, with the answer given for it. ``MoveRefused`` for an answer to anything else: it was given for
+    another state of the files or the roles than the one the change finds."""
+    asks = tuple(
+        Ask(name, role, was[role], _question(name, role, was[role], labels, will_be[role] is not None))
+        for name, role, lens in files
+        if lens is not None and lens.waits and _changes_hands(role, was, will_be)
+    )
+    asked = {ask.file for ask in asks}
+    for file in answers:
+        if file not in asked:
+            raise MoveRefused(not_asked(file))
+    return tuple(Ask(ask.file, ask.role, ask.camera, ask.question, answers.get(ask.file, STAY)) for ask in asks)
+
+
+def _follows(
+    name: str,
+    role: str,
+    lens: _Lens | None,
+    was: Mapping[str, str | None],
+    will_be: Mapping[str, str | None],
+    labels: Mapping[str, str] | None,
+    said: _Sentences,
+    followed: frozenset[str],
+) -> bool:
+    """Whether the file ``name`` is recorded as the camera's its role passes from, saying so; a file that
+    names no camera and is left as it is under a role that changes hands is said to stay."""
+    if lens is None or not (lens.waits or lens.odd) or not _changes_hands(role, was, will_be):
+        return False
+    if name in followed:
+        said.say(*_recorded_words(name, was[role], role, labels))
+        return True
+    said.say(*_stays_words(name, role, lens.odd, will_be[role] is not None))
+    return False
+
+
 def _record_steps(
     found: Mapping[str, _Lens | None],
     was: Mapping[str, str | None],
     will_be: Mapping[str, str | None],
     labels: Mapping[str, str] | None,
     said: _Sentences,
+    followed: frozenset[str],
 ) -> tuple[list[MoveStep], dict[str, _Lens]]:
-    """The steps that record each lens file that names no camera, under a role that changes hands, as the
-    lens of the camera that fills the role now; with each such file as it stands once recorded, by role."""
+    """The steps that record each lens file answered to follow its camera as the lens of the camera its role
+    passes from; with each such file as it stands once recorded, by role."""
     steps: list[MoveStep] = []
     recorded: dict[str, _Lens] = {}
     for role, lens in found.items():
-        if lens is None or not lens.waits or not _changes_hands(role, was, will_be):
-            continue
         name = ROLE_INTRINSICS[role]
+        if not _follows(name, role, lens, was, will_be, labels, said, followed):
+            continue
         steps.append(MoveStep(name, was[role], name, lens.sha256, stamps=True))
         recorded[role] = _recorded(lens, was[role])
-        said.say(*_recorded_words(name, was[role], role, labels))
     return steps, recorded
 
 
 def _head_position_steps(
-    directory: Path,
+    position: _Lens | None,
     was: Mapping[str, str | None],
     will_be: Mapping[str, str | None],
     labels: Mapping[str, str] | None,
     said: _Sentences,
+    followed: frozenset[str],
 ) -> tuple[list[MoveStep], str | None]:
-    """The step that records a head camera's position that names no camera as the position of the camera the
-    head role loses, and the camera the file names once that is done (None for a file that is not there,
-    cannot be read, or still names none). The file never moves. Reads it."""
-    position = _lens(directory / HEAD_EXTRINSICS)
+    """The step that records a head camera's position answered to follow its camera as the position of the
+    camera the head role loses, and the camera the file names once that is done (None for a file that is not
+    there, cannot be read, or still names none). The file never moves."""
     if position is None:
         return [], None
-    if not position.waits or not _changes_hands(_HEAD_ROLE, was, will_be):
+    if not _follows(HEAD_EXTRINSICS, _HEAD_ROLE, position, was, will_be, labels, said, followed):
         return [], position.camera
     camera = was[_HEAD_ROLE]
-    said.say(*_recorded_words(HEAD_EXTRINSICS, camera, _HEAD_ROLE, labels))
     return [MoveStep(HEAD_EXTRINSICS, camera, HEAD_EXTRINSICS, position.sha256, stamps=True)], camera
 
 
@@ -460,31 +640,42 @@ def plan_moves(
     before: Mapping[str, str | None],
     after: Mapping[str, str | None],
     labels: Mapping[str, str] | None = None,
+    unnamed: Any = None,
 ) -> MovePlan:
     """Decide, reading only, what changing the roles in effect from ``before`` to ``after`` does to the
     calibration files in ``directory``. ``labels`` are the port labels a station states, by camera, for the
-    sentences.
+    sentences. ``unnamed`` answers the plan's questions, by file: "follow" or "stay"; a file with no answer
+    stays, so a caller that gives none records a camera in no file.
 
     The same roles plan nothing, whatever the files say: only a change of roles records or moves a file.
+    ``MoveRefused`` for answers of another shape, and for an answer to a file the change does not ask about.
     """
+    answers = _answers(unnamed)
     was, will_be = _whole(before), _whole(after)
     if was == will_be:
+        # Nothing is asked, so whatever was answered was answered to another change.
+        refuse_answers(answers)
         return MovePlan()
     directory = Path(directory)
     found = {role: _lens(directory / name) for role, name in ROLE_INTRINSICS.items()}
+    position = _lens(directory / HEAD_EXTRINSICS)
+    files = [*((ROLE_INTRINSICS[role], role, lens) for role, lens in found.items())]
+    files.append((HEAD_EXTRINSICS, _HEAD_ROLE, position))
+    asks = _asks(files, was, will_be, labels, answers)
+    followed = frozenset(ask.file for ask in asks if ask.answer == FOLLOW)
     said = _Sentences()
-    # First each file that names no camera under a role that changes hands becomes its camera's; from there
-    # on it is a stamped file like any other.
-    steps, recorded = _record_steps(found, was, will_be, labels, said)
+    # A file answered to follow its camera becomes that camera's first; from there on it is a stamped file
+    # like any other. One that stays is as it was: it names no camera, and nothing moves over it.
+    steps, recorded = _record_steps(found, was, will_be, labels, said, followed)
     lenses = {**found, **recorded}
     targets = _targets(lenses, will_be)
-    refusal = _refusal(lenses, targets, was, list(recorded))
+    refusal = _refusal(lenses, targets, was, will_be, list(recorded))
     if refusal is not None:
-        return MovePlan(refusal=refusal)
-    position_steps, position_camera = _head_position_steps(directory, was, will_be, labels, said)
+        return MovePlan(refusal=refusal, asks=asks)
+    position_steps, position_camera = _head_position_steps(position, was, will_be, labels, said, followed)
     steps += position_steps
     steps += _move_steps(lenses, targets, will_be, labels, said)
-    if not steps:
+    if not said.will:
         return MovePlan()
     # A role that changes hands and ends with no lens file under its name: said, so nobody takes it for moved.
     arrivals = {target for target in targets.values() if target is not None}
@@ -496,9 +687,9 @@ def plan_moves(
     # The head camera's position stays where it is, and is another camera's once the head role has a new one.
     head = will_be[_HEAD_ROLE]
     if head is not None and head != was[_HEAD_ROLE] and position_camera not in (None, head):
-        position = head_position_words(position_camera, head, labels)
-        said.say(f"{HEAD_EXTRINSICS} stays: {position}", f"{HEAD_EXTRINSICS} stayed: {position}")
-    return MovePlan(tuple(steps), None, tuple(said.will), tuple(said.did))
+        position_words = head_position_words(position_camera, head, labels)
+        said.say(f"{HEAD_EXTRINSICS} stays: {position_words}", f"{HEAD_EXTRINSICS} stayed: {position_words}")
+    return MovePlan(tuple(steps), None, tuple(said.will), tuple(said.did), asks)
 
 
 def _sha256(path: Path) -> str:
@@ -909,14 +1100,14 @@ def confirm_lens(
     *,
     now: datetime | None = None,
 ) -> str:
-    """Record the calibration file ``file``, which names no camera, as ``camera``'s, the one now in its role,
-    and answer with the sentence of what was done. A role's lens file and the head camera's position are
+    """Record the calibration file ``file``, which has no ``camera`` entry, as ``camera``'s, the one now in
+    its role, and answer with the sentence of what was done. A role's lens file and the head camera's position are
     confirmed alike.
 
     The file as it was goes into the calibration history first; what takes its place is the same record with
-    the one key a solve stamps a camera with, staged and renamed as a change of hands records a file.
-    ``MoveRefused`` for a name that is no such file, a file that cannot be read or already names a camera, and
-    a copy that cannot be written: nothing is changed then.
+    the one key a solve stamps a camera with, staged and renamed as a file told to follow is recorded.
+    ``MoveRefused`` for a name that is no such file, a file that cannot be read, already names a camera or has
+    a ``camera`` entry that is no name, and a copy that cannot be written: nothing is changed then.
     """
     # Reachable from a web route: only the station's own file names are ever joined to the directory.
     if file not in STAMPED_FILES:
@@ -935,6 +1126,11 @@ def confirm_lens(
             raise MoveRefused(str(unreadable)) from None
         if camera_stamp_note(record, file) is None:
             raise MoveRefused(f"{file} already names camera {quoted(record['camera'])}")
+        if odd_stamp(record):
+            # What stands there is not known to be nothing, so a confirmation does not write over it.
+            raise MoveRefused(
+                f"{file} {ODD_STAMP}; nothing was recorded in it. Calibrate again to replace the file"
+            )
         staged = directory / _staged_name(file)
         try:
             _write_staged(staged, _stamped_bytes(record, camera))

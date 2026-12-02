@@ -103,17 +103,27 @@ def _sha(content: bytes) -> str:
     return hashlib.sha256(content).hexdigest()
 
 
-def _expected(directory: Path, states: dict[str, str], after: dict) -> tuple[dict[str, str], set, set[str]]:
+def _following(directory: Path, before: dict, after: dict, labels: dict | None = None) -> cm.MovePlan:
+    """The plan of a change whose every question is answered "follow": the operator says each file that names
+    no camera was made with the camera that had its role."""
+    asked = cm.plan_moves(directory, before, after, labels).asks
+    return cm.plan_moves(directory, before, after, labels, {ask.file: "follow" for ask in asked})
+
+
+def _expected(directory: Path, states: dict[str, str], after: dict, follow: frozenset[str]):
     """The rule, stated a second time, for files that each lie under the role of the camera they were made
-    with: what each role's file name holds afterwards, the steps by source and destination, and what the
-    history holds. A file that names no camera is first recorded as its role's camera's where the role changes
-    hands; from there every file that names a camera follows it, is set aside, or stays."""
+    with: what each role's file name holds afterwards, the steps by source and destination, what the history
+    holds, and the file in whose way the change is refused (None when it is made). A file that names no camera
+    is recorded as its role's camera's only where the role changes hands and ``follow`` names the file; from
+    there every file that names a camera follows it, is set aside, or stays, and none moves over a file that
+    names none."""
     content = {role: (directory / ROLE_INTRINSICS[role]).read_bytes() for role in ROLES if states[role] != MISSING}
+    untouched = {ROLE_INTRINSICS[role]: _sha(held) for role, held in content.items()}
     steps, history, names = set(), set(), {}
     for role in content:
         if states[role] == STAMPED:
             names[role] = BEFORE[role]
-        elif after[role] != BEFORE[role]:
+        elif after[role] != BEFORE[role] and ROLE_INTRINSICS[role] in follow:
             history.add(_sha(content[role]))
             content[role] = _recorded_bytes(content[role], BEFORE[role])
             names[role] = BEFORE[role]
@@ -125,13 +135,16 @@ def _expected(directory: Path, states: dict[str, str], after: dict) -> tuple[dic
         target = role_after.get(camera)
         if target == role or (target is None and after[role] is None):
             continue
+        if target is not None and target in content and target not in names:
+            # A file that names no camera stands where this lens would arrive, and stays: nothing is done.
+            return untouched, set(), set(), ROLE_INTRINSICS[target]
         history.add(_sha(content[role]))
         steps.add((ROLE_INTRINSICS[role], None if target is None else ROLE_INTRINSICS[target]))
         del final[role]
         if target is not None:
             arrivals[target] = content[role]
     final.update(arrivals)
-    return {ROLE_INTRINSICS[role]: _sha(held) for role, held in final.items()}, steps, history
+    return {ROLE_INTRINSICS[role]: _sha(held) for role, held in final.items()}, steps, history, None
 
 
 CHANGES = [
@@ -145,44 +158,104 @@ CHANGES = [
 ]
 
 
+def _subsets(names: list[str]):
+    """Every choice of files to answer "follow" for; the first is none of them, the default."""
+    for size in range(len(names) + 1):
+        yield from (frozenset(chosen) for chosen in itertools.combinations(names, size))
+
+
 @pytest.mark.parametrize(("states", "after"), CHANGES)
-def test_every_change_of_three_cameras_leaves_each_file_under_its_cameras_role_or_in_the_history(
+def test_every_change_of_three_cameras_with_every_answer_stamps_no_file_but_one_answered_to_follow(
     tmp_path, states, after
 ):
-    directory = _station(tmp_path, states)
-    before_all, before_live = _hashes(tmp_path), _live(directory)
-    final, steps, history = _expected(directory, states, after)
-    plan = cm.plan_moves(directory, BEFORE, after)
-    # Planning reads: nothing on disk differs for it.
-    assert _hashes(tmp_path) == before_all
-    saved = Saved()
-    # Every role here has a camera, so a file in the way of a move is first recorded and then makes way.
-    assert plan.refusal is None
-    assert {(step.source, step.destination) for step in plan.steps} == steps
-    # A file is recorded before anything is said or done about where it then goes.
-    kinds = [step.stamps for step in plan.steps]
-    assert kinds == sorted(kinds, reverse=True)
-    assert len(plan.will) == len(plan.did) and bool(plan.will) == bool(plan.steps)
-    cm.apply_moves(directory, plan, saved, {"roles": after}, now=NOON)
-    assert saved.times == 1
-    live = _live(directory)
-    # Each file that names a camera is under the role of its camera or gone from the role names; one that
-    # names none is where it was, under a role that kept its camera; the head camera's position and the wrist
-    # offsets are where and what they were; nothing else is there.
-    others = {name: digest for name, digest in before_live.items() if name not in ROLE_INTRINSICS.values()}
-    assert live == {**others, **final}
-    # Every file removed from or replaced under a role's name is in the history, byte for byte, and so is each
-    # file as it was before it named a camera.
-    assert _kept(directory) == history
-    for role, camera in after.items():
-        name = ROLE_INTRINSICS[role]
-        named = json.loads((directory / name).read_text()).get("camera") if name in live else None
-        # No role holds another camera's file, and no role that changed hands holds one that names none.
-        assert named is None or camera is None or named == camera
-        assert name not in live or named is not None or camera == BEFORE[role]
-    # Nothing outside the calibration directory is touched: no session, no file beside it.
-    outside = {name: digest for name, digest in _hashes(tmp_path).items() if not name.startswith("calibration/")}
-    assert outside == {name: digest for name, digest in before_all.items() if not name.startswith("calibration/")}
+    asked = [ROLE_INTRINSICS[role] for role in ROLES if states[role] == UNSTAMPED and after[role] != BEFORE[role]]
+    for number, follow in enumerate(_subsets(asked)):
+        root = tmp_path / str(number)
+        directory = _station(root, states)
+        before_all, before_live = _hashes(root), _live(directory)
+        final, steps, history, in_the_way = _expected(directory, states, after, follow)
+        answers = {name: "follow" if name in follow else "stay" for name in asked}
+        # No answer at all is the answer "stay" for every file.
+        plan = cm.plan_moves(directory, BEFORE, after, None, answers if follow else None)
+        # Planning reads: nothing on disk differs for it.
+        assert _hashes(root) == before_all
+        # Each file that names no camera under a role that changes hands is asked about, and no other.
+        assert [(ask.file, ask.camera, ask.answer) for ask in plan.asks] == [
+            (name, BEFORE[cm._role_of_file(name)], answers[name]) for name in asked
+        ]
+        saved = Saved()
+        if in_the_way is not None:
+            # A stamped lens would have to arrive where a file that names none stays: refused, nothing done.
+            assert plan.refusal.startswith(f"{in_the_way} names no camera and stays where it is")
+            assert plan.steps == () and plan.will == ()
+            with pytest.raises(cm.MoveRefused):
+                cm.apply_moves(directory, plan, saved, {"roles": after}, now=NOON)
+            assert saved.times == 0 and _hashes(root) == before_all
+            continue
+        assert plan.refusal is None
+        assert {(step.source, step.destination) for step in plan.steps} == steps
+        # A file is recorded only by the answer "follow", and before anything is done about where it then goes.
+        assert {step.source for step in plan.steps if step.stamps} == set(follow)
+        kinds = [step.stamps for step in plan.steps]
+        assert kinds == sorted(kinds, reverse=True)
+        # Every step and every file asked about is spoken of.
+        assert len(plan.will) == len(plan.did) and bool(plan.will) == bool(plan.steps or asked)
+        cm.apply_moves(directory, plan, saved, {"roles": after}, now=NOON)
+        assert saved.times == 1
+        live = _live(directory)
+        # Each file that names a camera is under the role of its camera or gone from the role names; one that
+        # names none is where it was; the head camera's position and the wrist offsets are where and what they
+        # were; nothing else is there.
+        others = {name: digest for name, digest in before_live.items() if name not in ROLE_INTRINSICS.values()}
+        assert live == {**others, **final}
+        # Every file removed from or replaced under a role's name is in the history, byte for byte, and so is
+        # each file as it was before it named a camera.
+        assert _kept(directory) == history
+        for role, camera in after.items():
+            name = ROLE_INTRINSICS[role]
+            if states[role] == UNSTAMPED and name not in follow:
+                # Not answered to follow: the same bytes under the same name, and no copy in the history.
+                assert live[name] == before_live[name] and before_live[name] not in _kept(directory)
+            named = json.loads((directory / name).read_text()).get("camera") if name in live else None
+            # No role holds another camera's file.
+            assert named is None or camera is None or named == camera
+        # No file anywhere holds a camera's name it did not hold before, but one answered to follow.
+        stamped_now = {
+            digest for digest in (*live.values(), *_kept(directory)) if digest not in before_all.values()
+        }
+        assert len(stamped_now) <= len(follow)
+        # Nothing outside the calibration directory is touched: no session, no file beside it.
+        outside = {name: digest for name, digest in _hashes(root).items() if not name.startswith("calibration/")}
+        assert outside == {
+            name: digest for name, digest in before_all.items() if not name.startswith("calibration/")
+        }
+
+
+@pytest.mark.parametrize("after", list(_assignments()), ids=lambda after: "-".join(map(str, after.values())))
+def test_a_head_position_that_names_no_camera_is_recorded_by_no_change_but_one_answered_to_follow(tmp_path, after):
+    for number, (state, follow) in enumerate(itertools.product((STAMPED, UNSTAMPED), (False, True))):
+        root = tmp_path / str(number)
+        directory = _station(root, dict.fromkeys(ROLES, state))
+        position = _unstamp_position(directory)
+        lenses = {name: (directory / name).read_bytes() for name in ROLE_INTRINSICS.values()}
+        asked = after["ego"] != BEFORE["ego"]
+        plan = cm.plan_moves(
+            directory, BEFORE, after, None, {HEAD_EXTRINSICS: "follow"} if follow and asked else None
+        )
+        # Asked about exactly when the head role changes hands; it never refuses a change, since it never moves.
+        assert (HEAD_EXTRINSICS in [ask.file for ask in plan.asks]) == asked and plan.refusal is None
+        cm.apply_moves(directory, plan, Saved(), {"roles": after}, now=NOON)
+        if follow and asked:
+            assert (directory / HEAD_EXTRINSICS).read_bytes() == _recorded_bytes(position, "cam_a")
+            assert _sha(position) in _kept(directory)
+        else:
+            # The same bytes, and no copy of it anywhere: nothing was recorded in it.
+            assert (directory / HEAD_EXTRINSICS).read_bytes() == position and _sha(position) not in _kept(
+                directory
+            )
+        if state == UNSTAMPED:
+            # Lens files that name no camera, with no answer given for them, are as they were.
+            assert {name: (directory / name).read_bytes() for name in lenses} == lenses
 
 
 # --- the sentences ---------------------------------------------------------------------------------------------
@@ -265,10 +338,11 @@ def _unstamp_position(directory: Path) -> bytes:
     return (directory / HEAD_EXTRINSICS).read_bytes()
 
 
-def test_a_swap_first_records_each_lens_file_that_names_no_camera_and_says_so_before_it_moves(tmp_path):
+def test_a_swap_answered_to_follow_first_records_each_unnamed_lens_file_and_says_so_before_it_moves(tmp_path):
     directory = _station(tmp_path, {"wrist_left": UNSTAMPED, "wrist_right": UNSTAMPED})
     left, right = (directory / LEFT).read_bytes(), (directory / RIGHT).read_bytes()
-    plan = cm.plan_moves(directory, BEFORE, SWAP, {"cam_c": "J3"})
+    plan = cm.plan_moves(directory, BEFORE, SWAP, {"cam_c": "J3"}, {LEFT: "follow", RIGHT: "follow"})
+    assert [(ask.file, ask.answer) for ask in plan.asks] == [(LEFT, "follow"), (RIGHT, "follow")]
     assert plan.will == (
         "left_wrist_camera_intrinsics.json names no camera: it is recorded as the lens of 'cam_b', which fills "
         "the left wrist role now",
@@ -306,10 +380,10 @@ def test_a_swap_first_records_each_lens_file_that_names_no_camera_and_says_so_be
     }
 
 
-def test_a_role_that_loses_its_camera_has_its_unnamed_lens_recorded_and_the_file_stays(tmp_path):
+def test_a_role_that_loses_its_camera_has_its_unnamed_lens_recorded_on_follow_and_the_file_stays(tmp_path):
     directory = _station(tmp_path, {"wrist_left": UNSTAMPED})
     left = (directory / LEFT).read_bytes()
-    plan = cm.plan_moves(directory, BEFORE, {**BEFORE, "wrist_left": None})
+    plan = cm.plan_moves(directory, BEFORE, {**BEFORE, "wrist_left": None}, None, {LEFT: "follow"})
     assert plan.will == (
         "left_wrist_camera_intrinsics.json names no camera: it is recorded as the lens of 'cam_b', which fills "
         "the left wrist role now",
@@ -317,8 +391,7 @@ def test_a_role_that_loses_its_camera_has_its_unnamed_lens_recorded_and_the_file
     assert [(step.source, step.destination, step.stamps) for step in plan.steps] == [(LEFT, LEFT, True)]
     cm.apply_moves(directory, plan, Saved(), {}, now=NOON)
     assert (directory / LEFT).read_bytes() == _recorded_bytes(left, "cam_b") and _kept(directory) == {_sha(left)}
-    # Cleared, then given to another camera: the file is cam_b's by now and makes way, where two silent steps
-    # would have left it under the other camera.
+    # Cleared, then given to another camera: the file is cam_b's by now and makes way.
     later = cm.plan_moves(directory, {**BEFORE, "wrist_left": None}, {**BEFORE, "wrist_left": "cam_d"})
     assert later.will == (
         "left_wrist_camera_intrinsics.json (camera 'cam_b') is set aside in the calibration history: 'cam_b' "
@@ -327,10 +400,10 @@ def test_a_role_that_loses_its_camera_has_its_unnamed_lens_recorded_and_the_file
     )
 
 
-def test_an_unnamed_lens_whose_camera_leaves_every_role_is_recorded_then_set_aside(tmp_path):
+def test_an_unnamed_lens_answered_to_follow_a_camera_that_leaves_every_role_is_recorded_then_set_aside(tmp_path):
     directory = _station(tmp_path, {"wrist_left": UNSTAMPED})
     left = (directory / LEFT).read_bytes()
-    plan = cm.plan_moves(directory, BEFORE, {**BEFORE, "wrist_left": "cam_d"})
+    plan = cm.plan_moves(directory, BEFORE, {**BEFORE, "wrist_left": "cam_d"}, None, {LEFT: "follow"})
     assert plan.did == (
         "left_wrist_camera_intrinsics.json named no camera: it was recorded as the lens of 'cam_b', which filled "
         "the left wrist role until this change",
@@ -344,6 +417,289 @@ def test_an_unnamed_lens_whose_camera_leaves_every_role_is_recorded_then_set_asi
     assert _kept(directory) == {_sha(left), _sha(_recorded_bytes(left, "cam_b"))}
 
 
+def test_a_swap_over_lens_files_that_name_no_camera_asks_and_unanswered_changes_no_file(tmp_path):
+    directory = _station(tmp_path, {"wrist_left": UNSTAMPED, "wrist_right": UNSTAMPED})
+    before = _hashes(tmp_path)
+    plan = cm.plan_moves(directory, BEFORE, SWAP, {"cam_c": "J3"})
+    assert [ask.to_json() for ask in plan.asks] == [
+        {
+            "file": LEFT,
+            "role": "wrist_left",
+            "camera": "cam_b",
+            "kind": "lens",
+            "answer": "stay",
+            "question": (
+                "Was left_wrist_camera_intrinsics.json made with 'cam_b', the camera in the left wrist role "
+                "until now? Then let it follow that camera: it is recorded as that camera's lens and goes where "
+                "the camera goes. If the cameras were only assigned the wrong way round and the file was right "
+                "for the left wrist role all along, leave it where it is"
+            ),
+        },
+        {
+            "file": RIGHT,
+            "role": "wrist_right",
+            "camera": "cam_c",
+            "kind": "lens",
+            "answer": "stay",
+            "question": (
+                "Was right_wrist_camera_intrinsics.json made with 'cam_c' (port label 'J3'), the camera in the "
+                "right wrist role until now? Then let it follow that camera: it is recorded as that camera's "
+                "lens and goes where the camera goes. If the cameras were only assigned the wrong way round and "
+                "the file was right for the right wrist role all along, leave it where it is"
+            ),
+        },
+    ]
+    assert plan.will == (
+        "left_wrist_camera_intrinsics.json names no camera: it stays under the left wrist role, with no camera "
+        "recorded in it, and keeps its warning",
+        "right_wrist_camera_intrinsics.json names no camera: it stays under the right wrist role, with no "
+        "camera recorded in it, and keeps its warning",
+    )
+    assert plan.did == (
+        "left_wrist_camera_intrinsics.json named no camera: it stayed under the left wrist role, with no camera "
+        "recorded in it, and keeps its warning",
+        "right_wrist_camera_intrinsics.json named no camera: it stayed under the right wrist role, with no "
+        "camera recorded in it, and keeps its warning",
+    )
+    assert plan.steps == () and plan.refusal is None
+    # The answer "stay", said aloud, is the same plan.
+    assert cm.plan_moves(directory, BEFORE, SWAP, {"cam_c": "J3"}, {LEFT: "stay", RIGHT: "stay"}) == plan
+    assert cm.plan_moves(directory, BEFORE, SWAP, {"cam_c": "J3"}, {}) == plan
+    saved = Saved()
+    cm.apply_moves(directory, plan, saved, {"roles": SWAP}, now=NOON)
+    # Saved, and not a byte of the directory differs: no stamp, no move, no journal, no history.
+    assert saved.times == 1 and _hashes(tmp_path) == before
+
+
+def test_one_file_may_follow_while_the_other_stays_only_where_no_lens_must_arrive_over_it(tmp_path):
+    directory = _station(tmp_path, {"wrist_left": UNSTAMPED, "wrist_right": UNSTAMPED})
+    left = (directory / LEFT).read_bytes()
+    # The left file follows cam_b to the right wrist, where the right file stays: nothing may go over it.
+    plan = cm.plan_moves(directory, BEFORE, SWAP, None, {LEFT: "follow"})
+    assert plan.refusal == (
+        "right_wrist_camera_intrinsics.json names no camera and stays where it is, so the lens of 'cam_b' cannot "
+        "move to its name; either answer that right_wrist_camera_intrinsics.json was made with 'cam_c' and let "
+        "it follow that camera, or confirm on Settings, Station whose lens it is, and then make this change"
+    )
+    # A refused plan still states its questions, with the answers given: another answer clears the refusal.
+    assert [(ask.file, ask.answer) for ask in plan.asks] == [(LEFT, "follow"), (RIGHT, "stay")]
+    assert plan.steps == () and plan.will == ()
+    # Where cam_b leaves every role nothing arrives at the right wrist: the one follows, the other stays.
+    apart = {"ego": "cam_a", "wrist_left": "cam_c", "wrist_right": "cam_d"}
+    mixed = cm.plan_moves(directory, BEFORE, apart, None, {LEFT: "follow"})
+    assert mixed.will == (
+        "left_wrist_camera_intrinsics.json names no camera: it is recorded as the lens of 'cam_b', which fills "
+        "the left wrist role now",
+        "right_wrist_camera_intrinsics.json names no camera: it stays under the right wrist role, with no "
+        "camera recorded in it, and keeps its warning",
+        "left_wrist_camera_intrinsics.json (camera 'cam_b') is set aside in the calibration history: 'cam_b' "
+        "fills no role",
+        "the left wrist role will have no lens file: calibrate the lens of 'cam_c'",
+    )
+    right = (directory / RIGHT).read_bytes()
+    cm.apply_moves(directory, mixed, Saved(), {}, now=NOON)
+    assert (directory / RIGHT).read_bytes() == right and not (directory / LEFT).exists()
+    assert _kept(directory) == {_sha(left), _sha(_recorded_bytes(left, "cam_b"))}
+
+
+def test_a_stamped_lens_that_must_arrive_where_an_unnamed_file_stays_is_refused_until_it_follows(tmp_path):
+    directory = _station(tmp_path, {"wrist_right": UNSTAMPED})
+    before = _hashes(tmp_path)
+    plan = cm.plan_moves(directory, BEFORE, SWAP)
+    assert plan.refusal.startswith(
+        "right_wrist_camera_intrinsics.json names no camera and stays where it is, so the lens of 'cam_b' cannot "
+        "move to its name; either answer that right_wrist_camera_intrinsics.json was made with 'cam_c'"
+    )
+    assert [ask.file for ask in plan.asks] == [RIGHT]
+    with pytest.raises(cm.MoveRefused):
+        cm.apply_moves(directory, plan, Saved(), {}, now=NOON)
+    assert _hashes(tmp_path) == before
+    followed = cm.plan_moves(directory, BEFORE, SWAP, None, {RIGHT: "follow"})
+    assert followed.refusal is None and [step.stamps for step in followed.steps] == [True, False, False]
+
+
+def test_a_role_left_empty_over_an_unnamed_file_says_it_stays_and_promises_no_warning(tmp_path):
+    directory = _station(tmp_path, {"wrist_left": UNSTAMPED})
+    plan = cm.plan_moves(directory, BEFORE, {**BEFORE, "wrist_left": None})
+    assert plan.will == (
+        "left_wrist_camera_intrinsics.json names no camera: it stays under the left wrist role, with no camera "
+        "recorded in it",
+    )
+    assert plan.did == (
+        "left_wrist_camera_intrinsics.json named no camera: it stayed under the left wrist role, with no camera "
+        "recorded in it",
+    )
+    assert plan.steps == () and [ask.camera for ask in plan.asks] == ["cam_b"]
+
+
+def test_a_head_position_that_names_no_camera_is_asked_about_and_unanswered_stays_as_it_is(tmp_path):
+    directory = _station(tmp_path)
+    position = _unstamp_position(directory)
+    plan = cm.plan_moves(directory, BEFORE, HEAD_GOES, {"cam_a": "J1"})
+    assert [ask.to_json() for ask in plan.asks] == [
+        {
+            "file": HEAD_EXTRINSICS,
+            "role": "ego",
+            "camera": "cam_a",
+            "kind": "head_position",
+            "answer": "stay",
+            "question": (
+                "Was head_camera_extrinsics.json made with 'cam_a' (port label 'J1'), the camera in the head "
+                "role until now? Then let it follow that camera: it is recorded as where that camera sits on "
+                "the headset, and takes are held until the headset calibration is run again for the new head "
+                "camera. If the cameras were only assigned the wrong way round and the file was right for the "
+                "head role all along, leave it as it is"
+            ),
+        }
+    ]
+    # The lens files name their cameras and move; the position is not recorded, and is not said to be cam_a's.
+    assert plan.will == (
+        "head_camera_extrinsics.json names no camera: it stays where it is, with no camera recorded in it, and "
+        "keeps its warning",
+        "head_camera_intrinsics.json (camera 'cam_a', port label 'J1') moves to "
+        "right_wrist_camera_intrinsics.json",
+        "right_wrist_camera_intrinsics.json (camera 'cam_c') moves to head_camera_intrinsics.json",
+    )
+    assert plan.did[0] == (
+        "head_camera_extrinsics.json named no camera: it stayed where it is, with no camera recorded in it, and "
+        "keeps its warning"
+    )
+    assert not any(step.stamps for step in plan.steps)
+    cm.apply_moves(directory, plan, Saved(), {}, now=NOON)
+    assert (directory / HEAD_EXTRINSICS).read_bytes() == position and _sha(position) not in _kept(directory)
+    # A head role left with no camera: the question promises no hold, and the sentence no warning.
+    _station(tmp_path / "emptied")
+    emptied = tmp_path / "emptied" / "calibration"
+    _unstamp_position(emptied)
+    left_empty = cm.plan_moves(emptied, BEFORE, {**BEFORE, "ego": None})
+    assert left_empty.asks[0].question == (
+        "Was head_camera_extrinsics.json made with 'cam_a', the camera in the head role until now? Then let it "
+        "follow that camera: it is recorded as where that camera sits on the headset. If the cameras were only "
+        "assigned the wrong way round and the file was right for the head role all along, leave it as it is"
+    )
+    assert left_empty.will == (
+        "head_camera_extrinsics.json names no camera: it stays where it is, with no camera recorded in it",
+    )
+    assert left_empty.steps == ()
+
+
+def test_a_change_that_only_leaves_files_as_they_are_still_says_what_the_new_cameras_need(tmp_path):
+    directory = _station(tmp_path, {"ego": UNSTAMPED, "wrist_right": MISSING})
+    plan = cm.plan_moves(directory, BEFORE, {"ego": "cam_c", "wrist_left": "cam_b", "wrist_right": "cam_a"})
+    assert plan.steps == ()
+    assert plan.will == (
+        "head_camera_intrinsics.json names no camera: it stays under the head role, with no camera recorded in "
+        "it, and keeps its warning",
+        "the right wrist role will have no lens file: calibrate the lens of 'cam_a'",
+        "head_camera_extrinsics.json stays: it is where camera 'cam_a' sits on the headset. Run the headset "
+        "calibration again for 'cam_c' before recording",
+    )
+
+
+@pytest.mark.parametrize("unnamed", [[LEFT], "follow", {LEFT: "maybe"}, {LEFT: None}, {LEFT: ["follow"]}, 7])
+def test_answers_of_another_shape_refuse_the_change(tmp_path, unnamed):
+    directory = _station(tmp_path, {"wrist_left": UNSTAMPED})
+    with pytest.raises(cm.MoveRefused) as refused:
+        cm.plan_moves(directory, BEFORE, SWAP, None, unnamed)
+    assert str(refused.value) == 'unnamed must be an object of calibration file name to "stay" or "follow"'
+    with pytest.raises(cm.MoveRefused):
+        cm.refuse_answers(unnamed)
+
+
+@pytest.mark.parametrize("answer", ["follow", "stay"])
+def test_an_answer_for_a_file_the_change_does_not_ask_about_refuses_it(tmp_path, answer):
+    directory = _station(tmp_path, {"wrist_left": UNSTAMPED, "ego": UNSTAMPED})
+
+    def refusal(after: dict, file: str) -> str:
+        with pytest.raises(cm.MoveRefused) as refused:
+            cm.plan_moves(directory, BEFORE, after, None, {file: answer})
+        return str(refused.value)
+
+    said = (
+        " is not asked about by this change, so the answer given for it does not apply; nothing was changed. "
+        "Look again at what the change does"
+    )
+    # A file that names its camera, one whose role keeps its camera, any file while the roles stay as they are,
+    # the file that is no lens, and a name that is no calibration file's, which is not repeated.
+    assert refusal(SWAP, RIGHT) == RIGHT + said
+    assert refusal(SWAP, HEAD) == HEAD + said
+    assert refusal(dict(BEFORE), LEFT) == LEFT + said
+    assert refusal(SWAP, HEAD_EXTRINSICS) == HEAD_EXTRINSICS + said
+    assert refusal(SWAP, "../../etc/passwd") == "that file" + said
+    assert refusal(SWAP, WRIST_OFFSETS) == "that file" + said
+    # No answer, and an empty one, ask nothing of a change that asks nothing.
+    cm.refuse_answers(None)
+    cm.refuse_answers({})
+
+
+# --- a "camera" entry that is not a camera's name ---------------------------------------------------------------
+
+ODD = pytest.mark.parametrize("entry", [7, None, ["cam_b"], {"name": "cam_b"}, "\ud800"])
+
+
+def _odd(directory: Path, name: str, entry) -> bytes:
+    (directory / name).write_text(json.dumps({"K": [[1, 0, 0]], "camera": entry}))
+    return (directory / name).read_bytes()
+
+
+@ODD
+def test_a_camera_entry_that_is_no_name_is_never_asked_about_and_never_written_over(tmp_path, entry):
+    directory = _station(tmp_path)
+    left = _odd(directory, LEFT, entry)
+    apart = {**BEFORE, "wrist_left": "cam_d"}
+    plan = cm.plan_moves(directory, BEFORE, apart)
+    assert plan.asks == () and plan.steps == () and plan.refusal is None
+    assert plan.will == (
+        'left_wrist_camera_intrinsics.json has a "camera" entry that is not a camera\'s name: it stays under the '
+        "left wrist role, unchanged, and keeps its warning",
+    )
+    assert plan.did == (
+        'left_wrist_camera_intrinsics.json has a "camera" entry that is not a camera\'s name: it stayed under '
+        "the left wrist role, unchanged, and keeps its warning",
+    )
+    # "follow" cannot be said for it: it is not asked about.
+    with pytest.raises(cm.MoveRefused, match="left_wrist_camera_intrinsics.json is not asked about"):
+        cm.plan_moves(directory, BEFORE, apart, None, {LEFT: "follow"})
+    cm.apply_moves(directory, plan, Saved(), {}, now=NOON)
+    assert (directory / LEFT).read_bytes() == left and _kept(directory) == set()
+    # Nor does a confirmation write over it.
+    before = _hashes(tmp_path)
+    with pytest.raises(cm.MoveRefused) as refused:
+        cm.confirm_lens(directory, LEFT, "cam_b", now=NOON)
+    assert str(refused.value) == (
+        'left_wrist_camera_intrinsics.json has a "camera" entry that is not a camera\'s name; nothing was '
+        "recorded in it. Calibrate again to replace the file"
+    )
+    assert _hashes(tmp_path) == before
+
+
+@ODD
+def test_a_camera_entry_that_is_no_name_in_the_way_of_a_lens_refuses_the_change(tmp_path, entry):
+    directory = _station(tmp_path)
+    _odd(directory, RIGHT, entry)
+    plan = cm.plan_moves(directory, BEFORE, SWAP)
+    assert plan.refusal == (
+        'right_wrist_camera_intrinsics.json has a "camera" entry that is not a camera\'s name, so it cannot make '
+        "way for the lens of 'cam_b'; calibrate the lens of the camera now in its role to replace it, then save "
+        "again"
+    )
+    assert plan.asks == ()
+
+
+def test_a_head_position_whose_camera_entry_is_no_name_stays_and_is_not_asked_about(tmp_path):
+    directory = _station(tmp_path, {"ego": MISSING})
+    position = _odd(directory, HEAD_EXTRINSICS, 7)
+    plan = cm.plan_moves(directory, BEFORE, {**BEFORE, "ego": None})
+    assert plan.asks == () and plan.steps == ()
+    assert plan.will == (
+        'head_camera_extrinsics.json has a "camera" entry that is not a camera\'s name: it stays where it is, '
+        "unchanged",
+    )
+    with pytest.raises(cm.MoveRefused, match='has a "camera" entry that is not a camera\'s name; nothing was'):
+        cm.confirm_lens(directory, HEAD_EXTRINSICS, "cam_a")
+    assert (directory / HEAD_EXTRINSICS).read_bytes() == position
+
+
 def test_a_role_that_had_no_camera_records_nothing_and_its_unnamed_file_stays_as_it_is(tmp_path):
     before = {**BEFORE, "wrist_left": None}
     directory = _station(tmp_path)
@@ -354,10 +710,10 @@ def test_a_role_that_had_no_camera_records_nothing_and_its_unnamed_file_stays_as
     assert kept == cm.MovePlan()
 
 
-def test_a_head_position_that_names_no_camera_is_recorded_when_the_head_role_changes_hands(tmp_path):
+def test_a_head_position_that_names_no_camera_is_recorded_on_follow_when_the_head_role_changes_hands(tmp_path):
     directory = _station(tmp_path)
     position = _unstamp_position(directory)
-    plan = cm.plan_moves(directory, BEFORE, HEAD_GOES, {"cam_a": "J1"})
+    plan = cm.plan_moves(directory, BEFORE, HEAD_GOES, {"cam_a": "J1"}, {HEAD_EXTRINSICS: "follow"})
     assert plan.will == (
         "head_camera_extrinsics.json names no camera: it is recorded as the head position of 'cam_a' (port label "
         "'J1'), which fills the head role now",
@@ -383,10 +739,10 @@ def test_a_head_position_that_names_no_camera_is_recorded_when_the_head_role_cha
     assert _sha(position) in _kept(directory)
 
 
-def test_a_head_role_left_empty_records_the_position_and_says_nothing_more_of_it(tmp_path):
+def test_a_head_role_left_empty_records_the_position_on_follow_and_says_nothing_more_of_it(tmp_path):
     directory = _station(tmp_path, {"ego": MISSING})
     position = _unstamp_position(directory)
-    plan = cm.plan_moves(directory, BEFORE, {**BEFORE, "ego": None})
+    plan = cm.plan_moves(directory, BEFORE, {**BEFORE, "ego": None}, None, {HEAD_EXTRINSICS: "follow"})
     assert plan.will == (
         "head_camera_extrinsics.json names no camera: it is recorded as the head position of 'cam_a', which "
         "fills the head role now",
@@ -406,8 +762,6 @@ def test_a_file_is_recorded_in_the_form_every_calibration_file_is_written_in(tmp
     record = {"b": [1.5, 2], "a": "é", "K": [[1, 0, 0]]}
     write_json(tmp_path / "written.json", {**record, "camera": "cam_b"})
     assert cm._stamped_bytes(record, "cam_b") == (tmp_path / "written.json").read_bytes()
-    # A key of the wrong type is no stamp: the camera takes its place.
-    assert json.loads(cm._stamped_bytes({"camera": 5}, "cam_b")) == {"camera": "cam_b"}
 
 
 def test_a_role_given_to_a_camera_with_no_lens_file_while_nothing_is_in_the_way_plans_nothing(tmp_path):
@@ -452,7 +806,8 @@ def test_a_file_that_would_be_recorded_for_a_camera_another_file_already_names_r
     # The left wrist's file names no camera and cam_b fills that role; the right wrist's file names cam_b.
     directory = _station(tmp_path, {"wrist_left": UNSTAMPED})
     _put(directory, RIGHT, "cam_b")
-    plan = cm.plan_moves(directory, BEFORE, {"ego": "cam_b", "wrist_left": None, "wrist_right": None})
+    both_leave = {"ego": "cam_b", "wrist_left": None, "wrist_right": None}
+    plan = cm.plan_moves(directory, BEFORE, both_leave, None, {LEFT: "follow"})
     assert plan.refusal == (
         "left_wrist_camera_intrinsics.json names no camera and would be recorded as the lens of 'cam_b', which "
         "right_wrist_camera_intrinsics.json already names, so neither can follow it; calibrate the lens of the "
@@ -461,7 +816,7 @@ def test_a_file_that_would_be_recorded_for_a_camera_another_file_already_names_r
     # The same with the files the other way round.
     _put(directory, LEFT, "cam_c")
     _put(directory, RIGHT, None)
-    other = cm.plan_moves(directory, BEFORE, {"ego": "cam_c", "wrist_left": None, "wrist_right": None})
+    other = _following(directory, BEFORE, {"ego": "cam_c", "wrist_left": None, "wrist_right": None})
     assert other.refusal.startswith(
         "right_wrist_camera_intrinsics.json names no camera and would be recorded as the lens of 'cam_c', which "
         "left_wrist_camera_intrinsics.json already names"
@@ -750,7 +1105,7 @@ def _undisturbed(tmp_path: Path, scene: str) -> tuple[int, dict[str, str], set[s
     patch = pytest.MonkeyPatch()
     try:
         save, done = _kill_at(patch, 10**9, Saved())
-        cm.apply_moves(directory, cm.plan_moves(directory, BEFORE, after), save, {}, now=NOON)
+        cm.apply_moves(directory, _following(directory, BEFORE, after), save, {}, now=NOON)
     finally:
         patch.undo()
     return done[0], _files(directory), _kept(directory)
@@ -775,7 +1130,7 @@ def test_stopped_between_any_two_file_operations_the_next_start_leaves_all_befor
         root = tmp_path / f"stop-{count}"
         directory, after = _scene(root, scene)
         before_live, before_outside = _files(directory), _hashes(root / "recordings")
-        plan = cm.plan_moves(directory, BEFORE, after)
+        plan = _following(directory, BEFORE, after)
         recorded = _recorded_digests(directory, plan)
         saved = Saved()
         patch = pytest.MonkeyPatch()
@@ -835,7 +1190,7 @@ def test_a_start_that_is_itself_stopped_while_finishing_a_move_is_finished_by_th
         for second in range(1, total + 1):
             root = tmp_path / f"stop-{first}-{second}"
             directory, after = _scene(root, scene)
-            plan = cm.plan_moves(directory, BEFORE, after)
+            plan = _following(directory, BEFORE, after)
             saved = Saved()
             patch = pytest.MonkeyPatch()
             try:
@@ -911,7 +1266,7 @@ def _half_done(tmp_path: Path, monkeypatch, stop_at: str = "_rename") -> tuple[P
 def _journalled(tmp_path: Path, states: dict[str, str] | None = None, after: dict | None = None):
     """A change stopped right after its journal was written: every copy is prepared and no file is touched."""
     directory = _station(tmp_path, states)
-    plan = cm.plan_moves(directory, BEFORE, after or SWAP)
+    plan = _following(directory, BEFORE, after or SWAP)
     saved = Saved()
     patch = pytest.MonkeyPatch()
     try:
@@ -1050,7 +1405,7 @@ def test_a_move_that_lost_a_prepared_copy_before_any_file_changed_is_dropped_by_
     assert _live(directory) == before_live and saved.times == 0
     assert cm.standing_move(directory) is None
     # The change can be made again.
-    plan = cm.plan_moves(directory, BEFORE, SWAP)
+    plan = _following(directory, BEFORE, SWAP)
     cm.apply_moves(directory, plan, saved, {"roles": SWAP}, now=NOON)
     assert json.loads((directory / RIGHT).read_text())["camera"] == "cam_b"
 
@@ -1058,7 +1413,7 @@ def test_a_move_that_lost_a_prepared_copy_before_any_file_changed_is_dropped_by_
 def test_a_move_stopped_after_a_file_was_recorded_in_place_is_finished_by_the_next_start(tmp_path):
     # Stopped after the unnamed file was recorded in place and before the lenses left their names.
     directory = _station(tmp_path, {"wrist_left": UNSTAMPED})
-    plan = cm.plan_moves(directory, BEFORE, SWAP)
+    plan = _following(directory, BEFORE, SWAP)
     saved = Saved()
     patch = pytest.MonkeyPatch()
     try:

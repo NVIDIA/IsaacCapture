@@ -304,16 +304,21 @@ def test_a_confirmation_pressed_after_the_wrists_were_exchanged_cannot_stamp_the
     client.put(f"/api/stations/{station_id}", json={"camera_roles": THREE}, headers=AUTH)
     looked = client.get("/api/stations", headers=AUTH).json()["assignment"]["unconfirmed"]
     assert [(lens["file"], lens["camera"]) for lens in looked] == [(LEFT, "cam_b"), (RIGHT, "cam_c")]
-    # Another page exchanges the wrists: each file is recorded as the lens of the camera that filled its role
-    # and follows it, so nothing waits any more, and the stale press names a file that does not wait.
-    swapped = client.put(f"/api/stations/{station_id}", json={"camera_roles": SWAP}, headers=AUTH)
-    assert swapped.status_code == 200 and rig.stamps() == {
-        "ego": "cam_a",
-        **{k: SWAP[k] for k in SWAP if k != "ego"},
-    }
     before = _hashes(rig.calibration)
+    # Another page exchanges the wrists and answers nothing: each file stays as it is, with no camera in it,
+    # and now waits for the other camera. The stale press was shown the first one, and stamps nothing.
+    swapped = client.put(f"/api/stations/{station_id}", json={"camera_roles": SWAP}, headers=AUTH)
+    assert swapped.status_code == 200 and _hashes(rig.calibration) == before
+    waiting = swapped.json()["assignment"]["unconfirmed"]
+    assert [(lens["file"], lens["camera"]) for lens in waiting] == [(LEFT, "cam_c"), (RIGHT, "cam_b")]
     press = client.post("/api/camera-roles/confirm-lens", json=_pairs((LEFT, "cam_b")), headers=AUTH)
-    assert (press.status_code, press.json()) == (400, {"detail": NOT_WAITING})
+    assert (press.status_code, press.json()) == (
+        400,
+        {
+            "detail": "left_wrist_camera_intrinsics.json was shown as the lens of 'cam_b', and 'cam_c' fills the "
+            "left wrist role now; nothing was confirmed"
+        },
+    )
     assert _hashes(rig.calibration) == before
 
 
