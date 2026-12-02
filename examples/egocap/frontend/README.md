@@ -158,7 +158,11 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
   open: a tool passes no handlers while it asks one of its own in its header (`keysHeld` of the recorder), and
   the hook itself stands aside while another dialog is open over the tool's (`coveredByDialog`). A calibration tool takes Settings' place, and closing it returns to Settings on the Devices tab. Each dialog
   holds keyboard focus and returns it to the control that opened it; the discard question can open over End of
-  day, and then only the question holds focus and answers Escape (`useModalFocus` in `settingsParts.tsx`).
+  day, and then only the question holds focus and answers Escape (`useModalFocus` in `settingsParts.tsx`). When
+  focus sits on something that is no control of the dialog (a step's heading, a panel given focus by script), Tab
+  and Shift+Tab go to the next or previous control in the document's order. A step that must be backed out of
+  before its dialog may close (the identify flow, a calibration file's confirmation, the question before the
+  station in use changes) takes Escape first with `useEscapeClaim`, wherever focus is.
 - **Header.** Beside the capture mode and the feed's health stands upload's one line (`UploadHeaderLine` in
   `App.tsx`): a shape and a few words, both as the backend sent them in `line` of `GET /api/upload`, and a
   button that opens Settings on its Upload tab. It is read with the control token, every five seconds, every
@@ -168,8 +172,8 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
 - **Settings (dialog).** Tabs: Station, Devices, Tasks, Upload, Display, Advanced (`SettingsPanel.tsx`).
   - *Station* is the Stations card (`StationsCard.tsx`): each station with a radio that puts it in use, the camera
     filling each role, the tracking devices it requires, and why it cannot record yet. *Edit* opens the row's inline
-    editor for its name, camera type, the camera per role and *Required tracking devices* (a box per device the
-    backend lists), saved together. The help line under the boxes says what a tick asks: recording is held
+    editor for its name, camera type, the camera per role (see *The camera list* below) and *Required tracking
+    devices* (a box per device the backend lists), saved together. The help line under the boxes says what a tick asks: recording is held
     while a ticked device is not delivering its data (switched off, not found, not started yet, switched off in
     the capture configuration, or connected with nothing to send), and one that still delivers with a problem of
     its own, such as a rejected calibration file, only warns, as an unticked one does. A requirement the registry holds under a name this build does not know keeps a box of its
@@ -182,11 +186,113 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
     headset was given it. While a take is being recorded the station in use cannot be replaced, edited or deleted, and
     while an interrupted take waits for recovery the backend refuses a change of the station in use; the card shows
     its reason.
-  - While the site has no stations, a second card, *Camera setup* (`CameraSetupCard.tsx`), edits the camera type and
-    the camera per role with the same fields and *Swap wrists*, saved with the operator settings
-    (`PUT /api/operator-settings`). Adding a station moves that setup onto the station, and the card goes away.
-    Until the operator changes a field the card follows the saved setup, so after the last station is deleted it
-    shows what the settings hold, not what that station held.
+    - *The camera list.* When the listing's `cameras` holds a camera the run bridges, the editor lists the cameras
+      in place of the role dropdowns (`CameraAssignment.tsx`): a row per camera with its live picture, the port
+      label the station typed for it, its stream id and device, the role it fills, and the role the run was
+      started with where the draft differs (said of a bridged camera only). A station of capture-session cameras
+      alone, and a backend that lists none, keep the dropdowns. The role is chosen per camera; giving a role
+      another camera holds moves it. A *Port label* is at most 24 characters and is saved with the station
+      (`camera_labels`; an emptied one is removed). Enter in a label box saves nothing: labels are typed one camera
+      after another and a save can move calibration files, so a save is the *Save* button's (and the name field's
+      Enter, as before).
+    - *Live pictures.* The list and the flow draw each camera from a second connection to the video room
+      (`LiveKitPictures.tsx`), joined once while they are shown and left when the editor closes. It is not joined
+      by an editor that lists no camera or whose pictures a stand-in draws (`renderPicture`). It receives video
+      and sends nothing: `useLiveKitPreview` is told to leave out the clock exchange the recording screen measures
+      latency with. When the room cannot be joined each picture says only "Disconnected", and the reason is
+      said once as "Live pictures unavailable: …": between the fields and the camera list, and in the identify
+      flow under each step's heading, inside the step, so that it is brought into view with the step and counts in
+      the room the step is fitted into.
+    - *Identify cameras* opens the identify flow in place of the editor's fields (`CameraIdentify.tsx`): one
+      bridged camera at a time, large, with a button per role, *Not one of these*, *Back* and *Cancel*, then a last
+      check of every picture with its role and *Redo* per camera. It steps through the cameras as they were when it
+      was opened; when the listed cameras differ by the time of the check, the check says which left and which
+      joined, and only cameras still listed are given a role. A camera answered again (after *Back* or *Redo*)
+      gives the role it had taken back to the camera it was taken from, unless another camera was given that role
+      since or that camera was answered again; every camera that lost a role says so on the check ("Left wrist was
+      given to J2 · cam_b instead.", or "Had Left wrist; it has none now."). *Use these roles* fills the editor's
+      draft; nothing is stored until *Save*. Each step's heading takes keyboard focus, Tab goes on from it to the
+      step's buttons, and Escape cancels the flow alone wherever in the dialog focus is (`useEscapeClaim`); the
+      next Escape is the editor's. One camera's step is kept whole on screen: the flow measures what the dialog's
+      body shows at once and states it to the stylesheet (`--identify-room`), which lets the picture alone give
+      way, so the heading and the role buttons stay in view whatever lines stand between them. Below 400 px of
+      room nothing is stated and the step scrolls.
+    - *What a save will do.* A lens file follows its camera when roles change, so while the roles of the station in
+      use differ from the saved ones the editor asks the backend's dry run (`POST /api/camera-roles/preview`, a
+      quarter of a second after the last change; only the answer to the roles on screen is shown) and says it above
+      *Save* in a live region (`SaveForecast.tsx`): "Saving will:" and the backend's sentences as sent, "Saving will
+      move no calibration file." when it names none, and "Checking what saving will do to the calibration files…"
+      meanwhile. *Save* waits for the answer: from the change of roles on, the quarter of a second before the
+      question is sent included, it is disabled and the region says "Save waits for this answer." (Enter in the
+      name field is held with it). A refusal is shown as a warning, *Save* is disabled and a line says why. When
+      the dry run cannot be had the editor says so and *Save* stays usable: the backend checks the save itself; a
+      dry run refused for its control token (403) says that the token was not accepted. When *Save* is disabled
+      while the keyboard is on it, focus goes to the region that says why, so that Escape still closes the editor
+      and not the dialog. The question is asked again, and the answer on screen dropped, whenever what it rests on
+      may have changed under the open editor: after any change the card tried, whether it succeeded or failed (a
+      file confirmed, a save the backend refused) and when a listing arrives that says something else of the files
+      or of the stations' roles and labels (`forecastBasis`). A station that is not in use asks nothing, since no
+      file follows its roles until it is. The backend's sentences are shown as sent, the new ones included: a
+      file that names no camera under a role that changes hands is first recorded as the lens, or head position,
+      of the camera that fills the role now ("... names no camera: it is recorded as the lens of 'cam_b', which
+      fills the left wrist role now"), and what then becomes of it follows. After a change the card says "Done:"
+      with what the reply's `assignment.moved` holds, and keeps it through later reads of the listing
+      (`CameraRolesStatus.tsx`). While a confirmation is on its way the editor's *Save* is held: one change is in
+      flight at a time.
+    - *Before the station in use changes.* The files follow the roles in effect, so another station put in use,
+      *No station*, and the station in use deleted move them as a save does. Each asks the backend's dry run first
+      (`POST /api/camera-roles/preview` with `selecting: true` and the station's id, `null` for no station and for
+      deleting the station in use, which leaves none; `StationInUseQuestion.tsx`) and says "Checking what putting
+      Cart B in use will do to the calibration files…" in the row. Putting a station or none in use goes straight
+      ahead when the answer names nothing and refuses nothing. Otherwise the row shows "Putting Cart B in use
+      will:" with the backend's sentences and *Confirm* and *Cancel*; a deletion always asks, with "Deleting Bench
+      A leaves no station in use, which will:" (or "... which will move no calibration file.") above *Delete
+      Bench A* and *Keep*. Focus moves to the button that makes the change, which is disabled on a refusal with a
+      line that says why ("Confirm is disabled: this change would be refused. ..."), focus then being on the other
+      one. *Cancel*, *Keep* and Escape change nothing and return focus to the radio or the *Delete* button that
+      asked; the button stays in place, busy and focused, while the change is on its way, and focus then returns
+      to that radio (after a deletion, to the radio of no station). A dry run that failed says so and leaves the
+      button usable: the backend checks the change itself. A listing that says something else of the files while
+      the question is open has it asked again; a question whose station is gone is closed. A station that is not
+      in use is deleted on *Delete* and *Keep* alone, with no dry run, and where a backend stand-in answers no such
+      dry run every change of the station in use is made at the press.
+    - *A change that fails.* After a save, a change of the station in use, a deletion or a confirmation that
+      failed, the dialog reads the listing again (`onReload`), since a failed change can still have changed what
+      the backend says. A refusal reads "Not saved: ..." (a confirmation: "Not confirmed: ..."). A 503 does not:
+      the backend had begun to move the files and could not finish, and its next start may still carry the change
+      out, so its sentence is shown as it is (`roleChangeFailure.ts`), and the listing read again brings the
+      standing warning (`assignment.half_done`) under the list. Under the card that sentence is said once: the
+      card's own line is left out when the standing warning says the same.
+    - *A file that names no camera.* Such a file is a warning and holds nothing: no take is held for it, with one
+      camera assigned or several. For each entry of `assignment.unconfirmed` (a role's lens file, or, with `kind:
+      "head_position"`, where the head camera sits on the headset) the card shows the backend's own note for that
+      file (the entry of `assignment.lens_notes` that starts with the file's name; it is then left out of the
+      notes of the row and the editor, so it is said once) and under it a button "This is J2 · cam_b's lens" (the
+      port label only where one is stated; for the head position file "This is J1 · cam_a's position on the
+      headset"). The press only asks: the entry's `ask` sentence appears with "Confirm records it as the lens of
+      J2 · cam_b." and *Confirm* and *Cancel*. *Confirm* sends `POST /api/camera-roles/confirm-lens` with `{files:
+      [{file, camera}]}`, the camera being the one the question showed, and *Cancel* or Escape backs out with focus
+      back on the button. With several files, *Confirm all of these files* shows one sentence that lists each file
+      with the camera it was opened for before *Confirm all*. The question keeps its camera: when a listing gives
+      the role another camera, or says the file no longer waits, the question is closed with nothing sent and a
+      line says so ("Nothing was confirmed: the camera in the Left wrist role is now J3 · cam_c, not J2 · cam_b."),
+      focus going to the block that says it. The backend refuses a confirmation whose camera no longer fills the
+      role; its sentence is shown as text. The buttons are disabled without the control token, while a take locks
+      the station and while another change is on its way. `assignment.half_done` (a move of the files that is not
+      finished) is shown as a warning, in the backend's words, which say what to do when no start can finish it.
+  - While the site has no stations, a second card, *Camera setup* (`CameraSetupCard.tsx`), edits the camera type,
+    the camera per role and the port labels with the station editor's own body (`CameraEditorBody` in
+    `StationsCard.tsx`) and *Swap wrists*, saved with the operator settings (`PUT /api/operator-settings`, the
+    labels as `camera_labels`). With a bridged camera in the listing it is the camera list, the pictures and the
+    identify flow; otherwise the role dropdowns. Its roles are the ones in effect while no station is in use, so
+    the card also asks the dry run for them (with no station id), holds *Save camera setup* until it has
+    answered, says "Done:" from the save's `moved`, shows the listing's restart and lens notes and lets a file
+    that names no camera be confirmed; the Stations card then leaves those to it. After a save of roles, and
+    after a save or a confirmation that failed, the listing is read again; a 503 is worded as in a station's
+    editor (`saveOperatorSettings` keeps the status for that). Adding a station moves the setup,
+    its port labels included, onto the station, and the card goes away. Until the operator changes a field the
+    card follows the saved setup, so after the last station is deleted it shows what the settings hold, not what
+    that station held.
   - *Devices* is a live checklist (`DevicesTab.tsx`): the tracking devices and cameras the station needs, its
     calibration files and the free disk space, each passed (`✓`), failed with the reason (`✗`), advisory (`!`, a
     finding that does not hold recording, which the row says in view: "Advisory: does not hold recording.") or not
@@ -554,6 +660,11 @@ server only:
   page. No real camera, board or headset was used. For a camera in the video room, the card's sentence and the
   lines it shows while the backend joins were seen with the backend's answers replayed: no room was run.
 - The *Picture size changed* note, against the mock's one picture size.
+- The Station tab's questions before the station in use changes, a confirmation sent with its camera, the
+  replies of a change the backend could not finish and the forecast's sentences for a file that names no camera:
+  seen in this page's tests over an in-memory registry (`settingsTestDoubles.ts`) that answers by the backend's
+  rule and in its sentences, and over the page's real request code with `fetch` recorded. They were not seen
+  against a running backend, and no real station's files were moved.
 - **The Rectification tool's take screens** were driven in a browser against the backend over the mock
   CaptureServer, on synthetic takes: a drawn scene through the test suite's synthetic fisheye. No take a station
   recorded was looked through or copied from the page, so how the three views read on real pictures, and how a

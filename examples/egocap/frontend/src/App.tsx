@@ -718,6 +718,8 @@ export default function App() {
         onHandViewShown={showHandView}
         controlToken={controlToken}
         cameraSources={cameraSources}
+        // The Station tab shows the run's cameras live, from the streams the session offers the recording screen too.
+        liveKitStreams={liveKitStreams(snapshot?.started)}
         setup={setup}
         onOpenTool={openTool}
       />

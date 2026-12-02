@@ -669,3 +669,61 @@ describe("the headset address in the Stations card", () => {
     expect(screen.queryByText(/Headset connects to/)).toBeNull();
   });
 });
+
+describe("a backend that lists the run's cameras", () => {
+  const CAMERAS = ["cam_head", "cam_left", "cam_right"].map((name, index) => ({ name, bridged: true, offered: true, device: `Argus device ${index}`, launched_role: null }));
+  const LISTED: StationListing = { ...TWO_STATIONS, cameras: CAMERAS, assignment: { restart_needed: false, restart_note: null, lens_notes: [] } };
+
+  it("shows the camera list in the editor in place of the role dropdowns when a camera is bridged", () => {
+    renderCard(LISTED);
+    edit(0);
+    expect(within(editor("Bench A")).getByRole("list", { name: "Cameras" })).toBeTruthy();
+    expect(within(editor("Bench A")).queryByLabelText("Ego (head)")).toBeNull();
+    expect(field("Bench A", "Camera type").value).toBe("oak_d");
+    expect(field("Bench A", "Role of cam_head").value).toBe("ego");
+    expect(field("Bench A", "Role of cam_right").value).toBe("");
+    expect(Array.from(editor("Bench A").querySelectorAll(".camera-assign-name")).map((line) => line.textContent)).toEqual(["cam_head · Argus device 0", "cam_left · Argus device 1", "cam_right · Argus device 2"]);
+    // With no video to show here, each picture's place says so in words.
+    expect(within(editor("Bench A")).getAllByText("No live picture here")).toHaveLength(3);
+    expect(button("Identify cameras").disabled).toBe(false);
+  });
+
+  it("saves a role chosen in the list with the editor's Save, as one request", async () => {
+    const { backend } = renderCard(LISTED);
+    edit(0);
+    fireEvent.change(field("Bench A", "Role of cam_right"), { target: { value: "wrist_left" } });
+    expect(field("Bench A", "Role of cam_left").value).toBe("");
+    fireEvent.click(button("Save"));
+    await waitFor(() => expect(screen.queryByRole("group")).toBeNull());
+    expect(backend.updateStation).toHaveBeenCalledTimes(1);
+    expect(backend.updateStation).toHaveBeenCalledWith("tok", "st_1", { camera_roles: { ego: "cam_head", wrist_left: "cam_right", wrist_right: null } });
+  });
+
+  it("keeps the role dropdowns when none of the listed cameras is bridged", () => {
+    renderCard({ ...LISTED, cameras: CAMERAS.map((camera) => ({ ...camera, bridged: false, device: null })) });
+    edit(0);
+    expect(field("Bench A", "Ego (head)").value).toBe("cam_head");
+    expect(within(editor("Bench A")).queryByRole("list", { name: "Cameras" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Identify cameras" })).toBeNull();
+  });
+
+  it("keeps to the role dropdowns and the plain role line for a listing without cameras", () => {
+    renderCard(TWO_STATIONS);
+    expect(rows()[0].textContent).toContain("Ego (head): cam_head · Left wrist: cam_left · Right wrist: —");
+    edit(0);
+    expect(field("Bench A", "Ego (head)").value).toBe("cam_head");
+    expect(screen.queryByRole("list", { name: "Cameras" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Identify cameras" })).toBeNull();
+    expect(screen.queryByLabelText(/Port label/)).toBeNull();
+    expect(screen.queryByText("No live picture here")).toBeNull();
+    expect(Array.from(editor("Bench A").children).map((child) => child.className)).toEqual(["settings-fields", "station-required", "settings-actions"]);
+  });
+
+  it("shows the backend's sentence for roles changed under a running capture stack, in the row of the station in use", () => {
+    const note = "The camera roles were changed after the capture stack started; start it again to record with them.";
+    renderCard({ ...LISTED, assignment: { restart_needed: true, restart_note: note, lens_notes: [] } });
+    const shown = within(rows()[0]).getByText(note);
+    expect(shown.className).toContain("settings-note tone-warning");
+    expect(within(rows()[1]).queryByText(note)).toBeNull();
+  });
+});

@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The station registry (`/api/stations`) and the station's uptime for today (`/api/station-uptime`).
+ * The station registry (`/api/stations`), the calibration files that follow its camera roles
+ * (`/api/camera-roles`), and the station's uptime for today (`/api/station-uptime`).
  *
  * Reading either needs nothing, though the uptime's notes are left empty for a read without the run's control
  * token; every change carries that token, as recording commands do.
@@ -26,6 +27,73 @@ export interface StationRecord {
   /** The required devices the capture session here does not report, and so cannot be connected here; absent from a
    * backend that does not say, empty while the capture session has reported no devices yet. */
   unreported_devices?: string[];
+  /** The port label the station stated for a camera, by camera name; absent from a backend that keeps none. */
+  camera_labels?: Record<string, string>;
+}
+
+/** One camera of the run or the session, as the Station tab lists it. */
+export interface StationCamera {
+  /** The stream id, which is also the capture session's name for the camera: what a role's assignment names. */
+  name: string;
+  /** Whether the launcher bridges it, so that its picture reaches the page as live video. */
+  bridged: boolean;
+  /** Whether the capture session offers it now. */
+  offered: boolean;
+  /** The device as the sender knows it, such as "Argus device 0"; null when that is not known. */
+  device: string | null;
+  /** The role this run was started with for it; null for none. */
+  launched_role: string | null;
+}
+
+/** What the backend says of the roles against the run that is up and against the lens files. */
+export interface CameraAssignmentState {
+  /** Whether the roles were changed after the capture stack started, so that a new start would differ. */
+  restart_needed: boolean;
+  /** The backend's sentence for that, shown as it is; null when no restart is needed. */
+  restart_note: string | null;
+  /** The backend's sentences about a role's lens file and the camera now in the role, shown as they are. */
+  lens_notes: string[];
+  /** What the change this listing answers did to the calibration files, one backend sentence each; empty in a
+   * plain read, absent from a backend that moves none. */
+  moved?: string[];
+  /** The lens files of assigned roles, and the head position file, that name no camera, each waiting to be
+   * confirmed; absent from a backend that asks for none. */
+  unconfirmed?: UnconfirmedLens[];
+  /** The backend's sentence while a move of the lens files is not finished; null or absent otherwise. */
+  half_done?: string | null;
+}
+
+/** A lens file, or the head position file, that names no camera, under a role a camera fills. It is a warning and
+ * holds nothing; the operator confirms it as that camera's here, or calibrates again. */
+export interface UnconfirmedLens {
+  /** The file's name, which a confirmation names. */
+  file: string;
+  /** The role the file belongs to. */
+  role: string;
+  /** The camera now in that role, by stream id: confirming stamps the file for it. */
+  camera: string;
+  /** The backend's sentence for what confirming says, shown as it is. */
+  ask: string;
+  /** Which file it is: a role's lens file, or where the head camera sits on the headset. Absent from a backend
+   * that lists lens files only. */
+  kind?: "lens" | "head_position";
+}
+
+/** One file's confirmation as it is sent: the file, and the camera the page showed as the one in its role. The
+ * backend refuses it when another camera fills that role by then. */
+export interface LensConfirmation {
+  /** The file's name. */
+  file: string;
+  /** The stream id of the camera the operator confirmed the file for. */
+  camera: string;
+}
+
+/** The reply to the dry run of a change of camera roles: what saving it would do to the calibration files. */
+export interface RolesPreview {
+  /** One backend sentence for each thing the save would do, in order; empty when it would move nothing. */
+  will: string[];
+  /** Why the backend would refuse the save, as its sentence; null when it would not. */
+  refusal: string | null;
 }
 
 /** A tracking device a station can require. */
@@ -51,6 +119,11 @@ export interface StationListing {
   locked_reason: string | null;
   /** Set when the saved registry could not be read. */
   warning?: string;
+  /** Every camera the run bridges, then every other one the session offers or a station names; absent from a
+   * backend that lists none. */
+  cameras?: StationCamera[];
+  /** What a change of the roles means for the run that is up; absent from a backend that does not say. */
+  assignment?: CameraAssignmentState;
 }
 
 /** The fields a station can be created or changed with; a role change may name only some roles. */
@@ -60,6 +133,8 @@ export interface StationChange {
   camera_roles?: Record<string, string | null>;
   /** Every tracking device the station requires, by id: the list replaces the saved one, and an empty list requires none. */
   required_devices?: string[];
+  /** Port labels by camera name; only the cameras named are changed, and null or an empty text removes a label. */
+  camera_labels?: Record<string, string | null>;
 }
 
 /** The backend's public reason for a refusal, or the HTTP status when it gave none. */
@@ -94,6 +169,14 @@ function listingFrom(path: string, init: RequestInit): Promise<StationListing> {
   });
 }
 
+/** Checks the dry run's answer in full: its sentences are all the page shows of it. */
+function parsePreview(value: unknown): RolesPreview {
+  const record = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
+  const sentences = Array.isArray(record.will) && record.will.every((line) => typeof line === "string");
+  if (!sentences || (record.refusal !== null && typeof record.refusal !== "string")) throw new SettingsParseError("the preview of a role change is malformed");
+  return { will: record.will as string[], refusal: record.refusal as string | null };
+}
+
 /** The headers of a change: the credential, and the JSON type when a body follows. */
 function changeHeaders(controlToken: string, withBody: boolean): Record<string, string> {
   return withBody ? { "content-type": "application/json", "X-Control-Token": controlToken } : { "X-Control-Token": controlToken };
@@ -122,6 +205,36 @@ export function deleteStation(controlToken: string, id: string): Promise<Station
 /** Put a station in use, or none for null. */
 export function selectStation(controlToken: string, id: string | null): Promise<StationListing> {
   return listingFrom("/api/stations/select", { method: "POST", headers: changeHeaders(controlToken, true), body: JSON.stringify({ id }) });
+}
+
+/** Ask what saving these roles would do to the calibration files, for a station by its id or for the Camera setup
+ * with null. Nothing is changed by asking. The caller's signal abandons a question whose roles were edited again. */
+export function previewCameraRoles(controlToken: string, station: string | null, cameraRoles: Record<string, string | null>, signal?: AbortSignal): Promise<RolesPreview> {
+  return withTimeout(signal, READ_TIMEOUT_MS, async (bounded) => {
+    const response = await fetch("/api/camera-roles/preview", { signal: bounded, method: "POST", headers: changeHeaders(controlToken, true), body: JSON.stringify({ station, camera_roles: cameraRoles }) });
+    if (!response.ok) throw await failureOf(response);
+    return parsePreview(await response.json());
+  });
+}
+
+/** Ask what putting a station in use, or none for null, would do to the calibration files: its roles, or the
+ * Camera setup's, would then be the ones in effect. Deleting the station in use is asked about with null, since it
+ * leaves none in use. Nothing is changed by asking. */
+export function previewStationInUse(controlToken: string, station: string | null, signal?: AbortSignal): Promise<RolesPreview> {
+  return withTimeout(signal, READ_TIMEOUT_MS, async (bounded) => {
+    const response = await fetch("/api/camera-roles/preview", { signal: bounded, method: "POST", headers: changeHeaders(controlToken, true), body: JSON.stringify({ station, selecting: true }) });
+    if (!response.ok) throw await failureOf(response);
+    return parsePreview(await response.json());
+  });
+}
+
+/** Say that each named file, which names no camera, was made with the camera named beside it, the one the page
+ * showed in its role; the backend stamps the files and answers with the listing, or refuses them all when one of
+ * those cameras no longer fills its file's role. */
+export function confirmLensFiles(controlToken: string, files: readonly LensConfirmation[]): Promise<StationListing> {
+  // Only the two fields of the contract are sent, whatever else the entries the page holds carry.
+  const pairs = files.map(({ file, camera }) => ({ file, camera }));
+  return listingFrom("/api/camera-roles/confirm-lens", { method: "POST", headers: changeHeaders(controlToken, true), body: JSON.stringify({ files: pairs }) });
 }
 
 export type UptimeState = "ready" | "recording" | "down";

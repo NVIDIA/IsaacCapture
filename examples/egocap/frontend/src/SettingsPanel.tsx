@@ -17,7 +17,9 @@
  * launched.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { RenderPicture } from "./CameraAssignment";
 import { CameraSetupCard } from "./CameraSetupCard";
+import type { LiveKitStreamDescriptor } from "./captureProtocol";
 import { DevicesTab } from "./DevicesTab";
 import { OutcomeIcon } from "./outcomeMarks";
 import { Card, LoadState, TokenHint, errorMessage, useAction, useEscapeToClose, useModalFocus, type Loaded } from "./settingsParts";
@@ -25,7 +27,20 @@ import { StationsCard } from "./StationsCard";
 import type { UploadBackend } from "./uploadApi";
 import { UploadTab } from "./UploadTab";
 import { fetchSetup, type SetupStatus } from "./setupApi";
-import { addStation, deleteStation, fetchStations, selectStation, updateStation, type StationChange, type StationListing } from "./stationsApi";
+import {
+  addStation,
+  confirmLensFiles,
+  deleteStation,
+  fetchStations,
+  previewCameraRoles,
+  previewStationInUse,
+  selectStation,
+  updateStation,
+  type LensConfirmation,
+  type RolesPreview,
+  type StationChange,
+  type StationListing,
+} from "./stationsApi";
 import {
   fetchOperatorSettings,
   fetchSettings,
@@ -65,6 +80,15 @@ export interface SettingsBackend {
   updateStation: (controlToken: string, id: string, changes: StationChange) => Promise<StationListing>;
   deleteStation: (controlToken: string, id: string) => Promise<StationListing>;
   selectStation: (controlToken: string, id: string | null) => Promise<StationListing>;
+  /** What saving a change of camera roles would do to the calibration files, for a station by its id or for the
+   * Camera setup with null. Absent from a backend stand-in that answers no dry run. */
+  previewRoles?: (controlToken: string, station: string | null, cameraRoles: Record<string, string | null>) => Promise<RolesPreview>;
+  /** What putting a station in use, or none with null, would do to the calibration files; nothing is changed.
+   * Absent from a backend stand-in that answers no such dry run: the station in use then changes at the press. */
+  previewSelect?: (controlToken: string, station: string | null) => Promise<RolesPreview>;
+  /** Confirms files that name no camera, each as the file of the camera named with it, the one the page showed in
+   * its role. Absent from a stand-in that takes none. */
+  confirmLens?: (controlToken: string, files: LensConfirmation[]) => Promise<StationListing>;
   /** The start-of-day flow, which the Devices tab reads on its own, faster timer. */
   loadSetup: (signal: AbortSignal, controlToken?: string | null) => Promise<SetupStatus>;
 }
@@ -88,6 +112,9 @@ export const REAL_SETTINGS_BACKEND: SettingsBackend = {
   updateStation,
   deleteStation,
   selectStation,
+  previewRoles: previewCameraRoles,
+  previewSelect: previewStationInUse,
+  confirmLens: confirmLensFiles,
   loadSetup: fetchSetup,
 };
 
@@ -121,6 +148,10 @@ export interface SettingsPanelProps {
   controlToken: string | null;
   /** The cameras the current session offers, by name. */
   cameraSources?: string[];
+  /** The LiveKit streams the current session offers, which a station's editor shows as its cameras' live pictures; none by default. */
+  liveKitStreams?: LiveKitStreamDescriptor[];
+  /** Draws a camera's picture in place of the live one, for a test or a harness without video. */
+  renderPicture?: RenderPicture;
   /** The start-of-day flow as the page last read it; null while it could not be read. */
   setup?: SetupStatus | null;
   /** Asked for when the operator opens a calibration tool from the Devices tab, by the tool's id. The page shows
@@ -187,13 +218,15 @@ function Row({ label, value, mono = false }: { label: string; value: string; mon
 // --- Station ---------------------------------------------------------------------------------------------------
 
 /** The stations and the one in use; each station's cameras are edited in its own row. While there are no
- * stations the camera setup is edited here instead, since no station holds it yet. */
+ * stations the camera setup is edited here instead, since no station holds it yet, with the same camera list. */
 function StationTab({
   stationSetup,
   setup,
   controlToken,
   backend,
   cameraSources,
+  liveKitStreams,
+  renderPicture,
   setupUnread,
   onReload,
   onStations,
@@ -204,6 +237,10 @@ function StationTab({
   controlToken: string | null;
   backend: SettingsBackend;
   cameraSources: string[];
+  /** The LiveKit streams the session offers, for the live pictures of a station's editor; undefined for none. */
+  liveKitStreams: LiveKitStreamDescriptor[] | undefined;
+  /** Draws a camera's picture in place of the live one; undefined for the live pictures. */
+  renderPicture: RenderPicture | undefined;
   /** Whether the station setup could not be read again after the registry changed, so the camera setup on screen may be a deleted station's. */
   setupUnread: boolean;
   onReload: () => void;
@@ -217,15 +254,25 @@ function StationTab({
   const empty = stations.stations.length === 0;
   // With no station the camera setup on screen is what the first one inherits, so it must be the saved one.
   const unknownSetup = empty && setupUnread;
-  /** Save the camera setup, holding the first station's creation until the save has answered. */
-  const saveCameras = (changes: OperatorSettingsChange): Promise<void> => {
-    if (controlToken === null) return Promise.resolve();
+  /** Save the camera setup, holding the first station's creation until the save has answered; resolves to what the
+   * backend says the save did to the calibration files. */
+  const saveCameras = (changes: OperatorSettingsChange): Promise<readonly string[]> => {
+    if (controlToken === null) return Promise.resolve([]);
     setSavingCameras(true);
     return backend
       .saveOperator(controlToken, changes)
-      .then((saved) => onSetup((value) => ({ ...value, operator: saved })))
+      .then((saved) => {
+        onSetup((value) => ({ ...value, operator: saved }));
+        // With no station in use these roles are the ones the run goes by: the listing is read again for what it
+        // now says of them (a restart that is needed, lens files that wait to be confirmed).
+        if (changes.camera_roles !== undefined) onReload();
+        return saved.moved ?? [];
+      })
       .finally(() => setSavingCameras(false));
   };
+  // The port labels belong to the camera setup as the type and the roles do, and go with them to the first station.
+  const setupLabels = operator.camera_labels ?? {};
+  const cameraSetupShown = empty && !unknownSetup;
   return (
     <>
       <StationsCard
@@ -233,11 +280,17 @@ function StationTab({
         controlToken={controlToken}
         backend={backend}
         // The first station takes over the camera setup saved before any station existed.
-        inherited={{ camera_type: operator.camera_type, camera_roles: operator.camera_roles }}
+        inherited={{ camera_type: operator.camera_type, camera_roles: operator.camera_roles, ...(Object.keys(setupLabels).length > 0 ? { camera_labels: setupLabels } : {}) }}
         held={savingCameras || unknownSetup}
         cameraSources={cameraSources}
         headset={setup?.headset ?? null}
+        liveKitStreams={liveKitStreams}
+        renderPicture={renderPicture}
+        // The Camera setup card holds the roles in effect while there is no station, and says what they mean.
+        rolesSaidBelow={cameraSetupShown}
         onListing={onStations}
+        // A change that failed may still have changed what the listing says: it is read again.
+        onReload={onReload}
       />
       {unknownSetup && (
         <p className="settings-note tone-warning">
@@ -247,7 +300,9 @@ function StationTab({
           </button>
         </p>
       )}
-      {empty && !unknownSetup && <CameraSetupCard operator={operator} cameraSources={cameraSources} controlToken={controlToken} save={saveCameras} />}
+      {cameraSetupShown && (
+        <CameraSetupCard operator={operator} cameraSources={cameraSources} controlToken={controlToken} save={saveCameras} listing={stations} liveKitStreams={liveKitStreams} renderPicture={renderPicture} backend={backend} onListing={onStations} onReload={onReload} />
+      )}
     </>
   );
 }
@@ -707,6 +762,8 @@ export function SettingsPanel({
   onHandViewShown,
   controlToken,
   cameraSources = [],
+  liveKitStreams,
+  renderPicture,
   setup = null,
   onOpenTool,
   initialTab = "station",
@@ -755,7 +812,7 @@ export function SettingsPanel({
         setSetupUnread(false);
       },
       () => {
-        // The change itself succeeded; what could not be read is the setup that goes with it.
+        // Whatever the change did, what could not be read is the setup that goes with it.
         if (settled()) setSetupUnread(true);
       },
     );
@@ -806,7 +863,7 @@ export function SettingsPanel({
           </header>
           <div className="settings-content-body">
             {stationSetup.kind === "loaded" && stationSetup.value.operator.warning && <p className="settings-note tone-warning">{stationSetup.value.operator.warning}</p>}
-            {tab === "station" && <StationTab stationSetup={stationSetup} setup={setup} controlToken={controlToken} backend={backend} cameraSources={cameraSources} setupUnread={setupUnread} onReload={reloadStationSetup} onStations={setStations} onSetup={updateStationSetup} />}
+            {tab === "station" && <StationTab stationSetup={stationSetup} setup={setup} controlToken={controlToken} backend={backend} cameraSources={cameraSources} liveKitStreams={liveKitStreams} renderPicture={renderPicture} setupUnread={setupUnread} onReload={reloadStationSetup} onStations={setStations} onSetup={updateStationSetup} />}
             {tab === "devices" && <DevicesTab setup={setup} controlToken={controlToken} loadSetup={backend.loadSetup} stationSetup={stationSetup} saveRequireCalibration={saveRequireCalibration} onOpenTool={onOpenTool} focusTool={focusTool} />}
             {tab === "tasks" && <TasksTab stationSetup={stationSetup} controlToken={controlToken} backend={backend} onSetup={updateStationSetup} />}
             {tab === "upload" && <UploadTab controlToken={controlToken} operatorName={operatorName} onQuestionChange={setQuestionOpen} backend={uploadBackend} />}

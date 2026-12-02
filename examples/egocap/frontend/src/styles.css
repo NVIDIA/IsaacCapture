@@ -386,6 +386,17 @@ width, so a long line wraps inside it instead of pushing the row's buttons onto 
   border-top: 1px solid var(--border);
 }
 
+/* What changing the station in use will do to the calibration files, with its two buttons: under the row it was
+asked from, across the full width, as the editor is. */
+.station-question {
+  flex: 1 0 100%;
+  min-width: 0;
+}
+
+.station-question .save-forecast:not(:empty) {
+  margin-top: var(--space-1);
+}
+
 /* The tracking devices a station requires: a group of boxes under the editor's fields, named by its legend. */
 .station-required {
   margin: var(--space-3) 0 0;
@@ -491,6 +502,347 @@ width, so a long line wraps inside it instead of pushing the row's buttons onto 
   align-items: center;
   gap: var(--space-2);
   font-size: 13px;
+}
+
+/* Why the live pictures cannot be had, said once above the camera list: set apart from the fields over it. Inside
+   the identify flow it is one of the step's lines, spaced as they are. */
+.camera-pictures-note {
+  margin: var(--space-3) 0 0;
+}
+
+/* The cameras of a station's editor: a row per camera, its picture beside its name, its role and its port label. */
+.camera-assign {
+  margin-top: var(--space-3);
+}
+
+.camera-assign-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.camera-assign-head .settings-note {
+  margin: 0;
+}
+
+.camera-assign-head .settings-quiet {
+  flex: none;
+}
+
+.camera-assign-list,
+.camera-identify-check {
+  list-style: none;
+  margin: var(--space-2) 0 0;
+  padding: 0;
+}
+
+.camera-assign-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+/* A camera's row: its picture beside its name and controls, in a frame of its own. The whole layout is stated here,
+   so that the row looks the same in a station's editor (inside a row of the stations list, whose own layout it
+   must not take over) and in the Camera setup card (inside no list at all). */
+.camera-assign-list > .camera-assign-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
+  font-size: 13px;
+}
+
+.camera-assign-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.camera-assign-body .settings-note {
+  margin: 0;
+}
+
+/* The line a camera is known by. Its first part, the port label or else the stream id, is what the operator
+looks for on the board, so it is larger and brighter than the parts after it. */
+.camera-assign-name {
+  font-size: 13px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.camera-assign-name strong {
+  font-size: 15px;
+  color: var(--text-main);
+}
+
+.camera-assign-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  margin-top: var(--space-1);
+}
+
+.camera-assign-controls label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.camera-assign-controls input.settings-input {
+  width: 14em;
+}
+
+/* A camera's picture: small beside its row, large for the one camera being identified. The tile inside is the
+recording screen's, whose caption is dropped from the small one because the row beside it names the camera. */
+.camera-picture {
+  flex: none;
+  width: 176px;
+}
+
+.camera-picture--large {
+  width: 100%;
+  max-width: 760px;
+}
+
+.camera-picture .camera-tile {
+  border-radius: var(--radius-chip);
+  background: #000;
+}
+
+.camera-picture .camera-placeholder {
+  height: 99px;
+}
+
+.camera-picture:not(.camera-picture--large) figcaption {
+  display: none;
+}
+
+/* The large picture is at most this tall. In the identify flow it gives way further when its step has more to say:
+see `.camera-identify--step`. */
+.camera-picture--large {
+  --large-picture-height: clamp(160px, calc(92vh - 300px), 420px);
+}
+
+.camera-picture--large .camera-placeholder {
+  height: var(--large-picture-height);
+}
+
+.camera-picture--large video {
+  max-height: var(--large-picture-height);
+  object-fit: contain;
+}
+
+/* Where no picture can be shown, the same frame holds the words that say so. */
+.camera-picture-none {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: var(--space-2);
+  aspect-ratio: 16 / 9;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-chip);
+  color: var(--text-secondary);
+  font-size: 12px;
+  text-align: center;
+}
+
+.camera-picture--large .camera-picture-none {
+  max-height: var(--large-picture-height);
+  width: 100%;
+}
+
+/* The identify flow, drawn in place of the editor's fields. */
+.camera-identify {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  /* Each step is brought to the top of the dialog's scrolling body, clear of its edge. */
+  scroll-margin-top: var(--space-3);
+}
+
+/* The panel takes focus only so that a press on its background keeps the keyboard inside it; it is not a control. */
+.camera-identify:focus {
+  outline: none;
+}
+
+.camera-identify-heading {
+  align-self: flex-start;
+  margin: 0;
+  font-size: 16px;
+}
+
+.camera-identify-heading:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.camera-identify-camera,
+.camera-identify .settings-note {
+  margin: 0;
+}
+
+.camera-identify .settings-actions {
+  margin-top: var(--space-1);
+}
+
+/* One camera's step is a column no taller than the dialog's body shows at once (the flow measures that room and
+   states it as --identify-room), and the picture is the only part of it that gives way: the heading above the
+   picture and the role buttons under it stay on screen together, whatever lines are shown between them. */
+.camera-identify--step {
+  max-height: var(--identify-room, none);
+}
+
+.camera-identify--step > * {
+  flex: none;
+}
+
+.camera-identify--step > .camera-picture--large {
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  min-height: 96px;
+}
+
+/* What draws the picture shrinks with its frame: the live tile and its video, or the words that stand in for one. */
+.camera-identify--step > .camera-picture--large > *,
+.camera-identify--step .camera-tile video {
+  flex: 0 1 auto;
+  min-height: 0;
+}
+
+.camera-identify--step .camera-tile {
+  display: flex;
+  flex-direction: column;
+}
+
+.camera-identify--step .camera-tile figcaption {
+  flex: none;
+}
+
+/* The last check: every camera's picture over its role, side by side while there is room. */
+.camera-identify-check {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: var(--space-3);
+}
+
+/* One camera of the check, in a frame of its own: picture, role, name, what it lost, Redo. The whole layout is
+   stated here, as for a camera's row, so that it is the same in a station's editor and in the Camera setup card. */
+.camera-identify-check > li {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
+  font-size: 13px;
+}
+
+.camera-identify-check .camera-picture {
+  width: 100%;
+}
+
+/* Redo sits at the foot of its camera, level with the others whatever is said above it. */
+.camera-identify-check .settings-quiet {
+  align-self: flex-start;
+  margin-top: auto;
+}
+
+.camera-identify-role {
+  font-size: 15px;
+}
+
+@media (max-width: 720px) {
+  .camera-assign-list > .camera-assign-row {
+    flex-wrap: wrap;
+  }
+}
+
+/* What a save of changed camera roles will do to the calibration files, above Save, and what the last change did.
+   Both regions are always drawn, so that what appears in them is announced; they take room only while they say
+   something. */
+.save-forecast:not(:empty),
+.role-files > [role="status"]:not(:empty) {
+  margin-top: var(--space-3);
+}
+
+/* The backend's sentences, one to a line. A station's editor sits inside a row of the stations list, whose own
+   look must not reach them. */
+ul.settings-sentences {
+  list-style: disc;
+  margin: var(--space-1) 0 0;
+  padding: 0 0 0 var(--space-5);
+}
+
+ul.settings-sentences > li {
+  display: list-item;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  font-size: 12px;
+  color: var(--text-main);
+  overflow-wrap: anywhere;
+}
+
+/* The block takes focus after a confirmation only so that the keyboard is not left on nothing; it is not a control.
+   So does the region that says why Save is held, when Save is taken away under the keyboard. */
+.role-files:focus,
+.save-forecast:focus {
+  outline: none;
+}
+
+.role-files:focus-visible,
+.save-forecast:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* The lens files that name no camera, each to be confirmed as its camera's. */
+.role-files-unconfirmed {
+  margin-top: var(--space-3);
+}
+
+.role-files-unconfirmed ul.settings-sentences {
+  list-style: none;
+  padding-left: 0;
+}
+
+/* The file's note, then under it the button that asks, or what confirming says with its two answers. */
+.role-files-unconfirmed ul.settings-sentences > li {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+.role-files-unconfirmed .settings-actions {
+  margin-top: 0;
+}
+
+/* The step that confirms all of them stands apart from the last file's note. */
+.role-files-unconfirmed > .settings-actions {
+  margin-top: var(--space-3);
+}
+
+.role-files-unconfirmed .settings-note {
+  margin: 0;
+}
+
+.role-files-unconfirmed > .settings-quiet {
+  margin-top: var(--space-2);
 }
 
 /* The role a camera fills, shown in the tile caption beside its name. */

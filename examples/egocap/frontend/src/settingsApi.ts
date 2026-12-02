@@ -107,7 +107,8 @@ export interface EffectiveSettings {
 
 /** The backend answered, but not with 200: `message` carries its `detail` or the HTTP status. */
 export class SettingsHttpError extends Error {
-  /** The HTTP status, kept only where a caller treats one refusal differently from the rest: the station routes' 409. */
+  /** The HTTP status, kept where a caller treats one refusal differently from the rest: the station routes' 409, a
+   * dry run's 403, and the 503 of a change of camera roles the backend began and could not finish. */
   readonly status?: number;
 
   /** Keep the public reason and, when given, the status it came with. */
@@ -165,6 +166,11 @@ export interface OperatorSettings {
   preselected_task: string | null;
   /** Whether a missing calibration file holds recording; when false it is only a warning on the checklist. */
   require_calibration: boolean;
+  /** The port label stated for a camera of the Camera setup, by camera name; absent from a backend that keeps none. */
+  camera_labels?: Record<string, string>;
+  /** In the reply to a save: what it did to the calibration files, one backend sentence each. Absent from a read
+   * and from a backend that moves none. */
+  moved?: string[];
 }
 
 /** Operator-facing names for the camera types the backend accepts; an unknown value shows its raw name. */
@@ -187,8 +193,9 @@ export interface ToolInfo {
   unavailable_reason: string | null;
 }
 
-/** Extract an intentionally public API error, falling back to the HTTP status. */
-async function failureOf(response: Response): Promise<SettingsHttpError> {
+/** Extract an intentionally public API error, falling back to the HTTP status. `withStatus` keeps the status on
+ * the error, for the one call whose caller words a 503 otherwise than a refusal. */
+async function failureOf(response: Response, withStatus = false): Promise<SettingsHttpError> {
   let detail = `HTTP ${response.status}`;
   try {
     const body = (await response.json()) as { detail?: unknown };
@@ -196,7 +203,7 @@ async function failureOf(response: Response): Promise<SettingsHttpError> {
   } catch {
     // A non-JSON error body keeps the status-code message.
   }
-  return new SettingsHttpError(detail);
+  return withStatus ? new SettingsHttpError(detail, response.status) : new SettingsHttpError(detail);
 }
 
 /** Check the station setup fields required by the settings controls. */
@@ -211,6 +218,10 @@ function parseOperatorSettings(value: unknown): OperatorSettings {
     throw new SettingsParseError("operator settings camera_roles/roles are missing");
   }
   if (typeof record.require_calibration !== "boolean") throw new SettingsParseError("operator settings require_calibration must be a boolean");
+  // Both are shown as sent, so their shape is checked where the backend sends them at all.
+  const labels = record.camera_labels;
+  if (labels !== undefined && (typeof labels !== "object" || labels === null || Array.isArray(labels))) throw new SettingsParseError("operator settings camera_labels must be an object");
+  if (record.moved !== undefined && !Array.isArray(record.moved)) throw new SettingsParseError("operator settings moved must be a list");
   return value as OperatorSettings;
 }
 
@@ -229,9 +240,12 @@ export const ROLE_LABELS: Record<string, string> = {
 };
 
 /** The fields the page may `PUT`; the backend keeps the stored value of every field left out, and of every role
- * a `camera_roles` change does not name. The camera type and roles are accepted only while no station is in use:
- * a station in use holds its own, changed through the station routes. */
-export type OperatorSettingsChange = Partial<Pick<OperatorSettings, "task_file" | "preselected_task" | "camera_type" | "camera_roles" | "require_calibration">>;
+ * a `camera_roles` change does not name. The camera type, roles and port labels are accepted only while no station
+ * is in use: a station in use holds its own, changed through the station routes. */
+export type OperatorSettingsChange = Partial<Pick<OperatorSettings, "task_file" | "preselected_task" | "camera_type" | "camera_roles" | "require_calibration">> & {
+  /** Port labels of the Camera setup by camera name; only the cameras named are changed, and null or an empty text removes a label. */
+  camera_labels?: Record<string, string | null>;
+};
 
 /** Persist a partial setup change using header authentication. */
 export async function saveOperatorSettings(controlToken: string, changes: OperatorSettingsChange): Promise<OperatorSettings> {
@@ -240,7 +254,9 @@ export async function saveOperatorSettings(controlToken: string, changes: Operat
     headers: { "content-type": "application/json", "X-Control-Token": controlToken },
     body: JSON.stringify(changes),
   });
-  if (!response.ok) throw await failureOf(response);
+  // A save of the camera setup moves calibration files: a 503 says the backend began and could not finish, which
+  // the Camera setup card must be able to tell from a refusal.
+  if (!response.ok) throw await failureOf(response, true);
   return parseOperatorSettings(await response.json());
 }
 

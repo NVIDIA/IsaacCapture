@@ -4,8 +4,9 @@
 
 /** Settings bodies for tests, as the backend sends them: a development default with one camera, its operator
  * settings, task files, calibration tools, and an in-memory station registry. */
-import type { EffectiveSettings, OperatorSettings, TaskFileContents, TaskFileListing, ToolInfo } from "./settingsApi";
-import type { StationChange, StationListing, StationRecord } from "./stationsApi";
+import { createElement, type ReactNode } from "react";
+import { SettingsHttpError, type EffectiveSettings, type OperatorSettings, type OperatorSettingsChange, type TaskFileContents, type TaskFileListing, type ToolInfo } from "./settingsApi";
+import type { CameraAssignmentState, LensConfirmation, RolesPreview, StationCamera, StationChange, StationListing, StationRecord, UnconfirmedLens } from "./stationsApi";
 
 /** The operator settings of a site with no camera type or roles chosen, no task file, and calibration not required. */
 export const OPERATOR_SETTINGS_FIXTURE: OperatorSettings = {
@@ -34,6 +35,38 @@ export const STATIONS_FIXTURE: StationListing = {
   label: "Station 01",
   locked_reason: null,
 };
+
+/** Three cameras a run bridges, each started in the role the station below gives it. */
+export const CAMERAS_FIXTURE: StationCamera[] = [
+  { name: "cam_a", bridged: true, offered: true, device: "Argus device 0", launched_role: "ego" },
+  { name: "cam_b", bridged: true, offered: true, device: "Argus device 1", launched_role: "wrist_left" },
+  { name: "cam_c", bridged: true, offered: true, device: "Argus device 2", launched_role: "wrist_right" },
+];
+
+/** A station whose three roles are filled by those cameras, each with the port label typed for it. */
+export const ASSIGNED_STATION_FIXTURE: StationRecord = {
+  id: "st_1",
+  name: "Bench A",
+  camera_type: "sensing_gmsl",
+  camera_roles: { ego: "cam_a", wrist_left: "cam_b", wrist_right: "cam_c" },
+  camera_labels: { cam_a: "J1", cam_b: "J2", cam_c: "J3" },
+  problems: [],
+};
+
+/** A registry as a backend that lists cameras sends it: that station in use, its cameras, and nothing to restart for. */
+export const ASSIGNMENT_LISTING_FIXTURE: StationListing = {
+  ...STATIONS_FIXTURE,
+  stations: [ASSIGNED_STATION_FIXTURE],
+  selected: "st_1",
+  label: "Bench A",
+  cameras: CAMERAS_FIXTURE,
+  assignment: { restart_needed: false, restart_note: null, lens_notes: [] },
+};
+
+/** Stands in for a camera's live picture, so a test or a harness needs no video: an image named after the camera. */
+export function fakePicture(camera: string, large: boolean): ReactNode {
+  return createElement("div", { role: "img", "aria-label": `${large ? "Large picture" : "Picture"} of ${camera}` });
+}
 
 /** A task-file directory holding one catalog, with nothing imported. */
 export const TASK_FILES_FIXTURE: TaskFileListing = { files: ["Kitchen.csv"], imported: [] };
@@ -140,10 +173,294 @@ export const SETTINGS_FIXTURE: EffectiveSettings = {
   origins: { allowed: [], trusted_hostnames: null },
 };
 
-/** An in-memory station registry that answers like the backend's, so a change shows up in the next listing. */
-export function fakeStationRegistry(initial: StationListing = STATIONS_FIXTURE) {
+/** The calibration files of a made-up station, as far as the camera roles touch them. */
+export interface FakeCalibrationFiles {
+  /** The camera each role's lens file names; null for a file that names no camera. A role left out has no lens file. */
+  lens: Record<string, string | null>;
+  /** The camera the head position file was solved for; absent or null when there is no such file. */
+  head?: string | null;
+  /** Whether there is a head position file that names no camera; `head` is then left out. */
+  headUnstamped?: boolean;
+}
+
+/** Every role's lens file stamped for the camera the assigned station gives the role, and the head position for its head camera. */
+export const STAMPED_FILES_FIXTURE: FakeCalibrationFiles = { lens: { ego: "cam_a", wrist_left: "cam_b", wrist_right: "cam_c" }, head: "cam_a" };
+
+/** The same files with a left wrist lens file that names no camera, which waits to be confirmed. */
+export const UNSTAMPED_WRIST_FILES_FIXTURE: FakeCalibrationFiles = { lens: { ego: "cam_a", wrist_left: null, wrist_right: "cam_c" }, head: "cam_a" };
+
+/** Both wrists' lens files naming no camera: two files wait to be confirmed. */
+export const UNSTAMPED_WRISTS_FILES_FIXTURE: FakeCalibrationFiles = { lens: { ego: "cam_a", wrist_left: null, wrist_right: null }, head: "cam_a" };
+
+/** The left wrist's lens file names no camera, and the right wrist's file is a second copy of the left wrist
+ * camera's lens. Taking the right wrist's camera away would send that copy after its camera, onto the file that
+ * names none: the backend refuses that until the file is confirmed, the one refusal a confirmation lifts. */
+export const UNSTAMPED_IN_THE_WAY_FILES_FIXTURE: FakeCalibrationFiles = { lens: { ego: "cam_a", wrist_left: null, wrist_right: "cam_b" }, head: "cam_a" };
+
+/** Every lens file stamped, and a head position file that names no camera: it is listed as unconfirmed, a warning. */
+export const UNSTAMPED_HEAD_FILES_FIXTURE: FakeCalibrationFiles = { lens: { ego: "cam_a", wrist_left: "cam_b", wrist_right: "cam_c" }, headUnstamped: true };
+
+/** What the fake registry is started with beside its listing. */
+export interface FakeRegistryOptions {
+  /** The station's calibration files. With them the registry answers a dry run, moves the files with a change of
+   * the roles in effect and keeps the listing's `assignment`; without them it says of every change that nothing moves. */
+  files?: FakeCalibrationFiles;
+  /** The Camera setup saved with the operator settings, whose roles are in effect while no station is in use. */
+  setup?: Partial<Pick<OperatorSettings, "camera_type" | "camera_roles" | "camera_labels">>;
+}
+
+/** The lens file of each role, by the names the backend's sentences use. */
+const LENS_FILE: Record<string, string> = { ego: "head_camera_intrinsics.json", wrist_left: "left_wrist_camera_intrinsics.json", wrist_right: "right_wrist_camera_intrinsics.json" };
+
+/** The head position file, by the name the backend's sentences use. */
+const HEAD_FILE = "head_camera_extrinsics.json";
+
+/** A role as the backend's sentences name it. */
+const ROLE_WORDS: Record<string, string> = { ego: "head", wrist_left: "left wrist", wrist_right: "right wrist" };
+
+/** The backend's sentence for roles that differ from what the run was started with. */
+export const RESTART_NOTE_FIXTURE = "the camera roles were changed after the capture stack started; start the capture stack again before recording";
+
+/** The backend's sentence while a move of the lens files was interrupted and is still to be finished. */
+export const HALF_DONE_FIXTURE =
+  "the lens files were being moved to follow a change of the camera roles and the move is not finished; no take is recorded until the backend has finished it";
+
+/** A camera named by itself in one of the backend's sentences: its stream id in quotes, then its port label in
+ * brackets where the station stated one, as in `'cam_b' (port label 'J2')`. */
+function quotedCamera(camera: string, labels: Record<string, string>): string {
+  return labels[camera] === undefined ? `'${camera}'` : `'${camera}' (port label '${labels[camera]}')`;
+}
+
+/** What a file that names no camera is recorded as: a lens file as its camera's lens, the head position file as
+ * where its camera sits. */
+function recordedAs(file: string): string {
+  return file === HEAD_FILE ? "the head position" : "the lens";
+}
+
+/** The backend's forecast sentence for a file that names no camera under a role that changes hands: the change
+ * first records it as the camera's that fills the role now. `camera` is the camera as the backend names one by
+ * itself (`'cam_b'`, or `'cam_b' (port label 'J2')`), and `role` the role's id. */
+export function recordsUnstamped(file: string, camera: string, role: string): string {
+  return `${file} names no camera: it is recorded as ${recordedAs(file)} of ${camera}, which fills the ${ROLE_WORDS[role] ?? role} role now`;
+}
+
+/** The same in the past tense, as the reply to the change says it in `assignment.moved`. */
+export function recordedUnstamped(file: string, camera: string, role: string): string {
+  return `${file} named no camera: it was recorded as ${recordedAs(file)} of ${camera}, which filled the ${ROLE_WORDS[role] ?? role} role until this change`;
+}
+
+/** The backend's refusal of a confirmation whose camera is not the one now in the file's role: nothing is confirmed. */
+export function confirmedForOtherCamera(file: string, shown: string, inRole: string, role: string): string {
+  return `${file} was shown as ${recordedAs(file)} of '${shown}', and '${inRole}' fills the ${ROLE_WORDS[role] ?? role} role now; nothing was confirmed`;
+}
+
+/** The backend's refusal of a confirmation that names anything but files that wait, each with a camera. */
+export const NOT_WAITING_FIXTURE = "files must name calibration files that wait to be confirmed, each with the camera it is confirmed for";
+
+/** The backend's sentence for a move that no start can finish: the listing's `half_done` carries it, and it says
+ * what to do by hand. */
+export const MOVE_COPIES_LOST_FIXTURE =
+  "the lens files were being moved to follow a change of the camera roles, and the copies prepared for the move are gone, so it cannot be finished; no take is recorded. Remove role_change_journal.json from the calibration directory and start the backend again: the saved camera roles stay as they are, every file the move took from its place is in the calibration history, and a file that names another camera than the one in its role holds takes until that camera is calibrated again";
+
+/** What the stand-in says a change of roles does to the files: the sentences before and after, the refusal, and the files as they then are. */
+interface FakePlan extends RolesPreview {
+  /** The `will` sentences in the past tense. */
+  did: string[];
+  /** The calibration files once the change is made. */
+  files: FakeCalibrationFiles;
+}
+
+/** Plan a change of the roles in effect over the made-up files, by the backend's rule. A file that names no camera
+ * under a role that changes hands is first recorded as the lens, or head position, of the camera that had the role.
+ * Then a stamped lens file follows its camera, one whose camera fills no role is set aside when another camera
+ * takes its role, a spare copy of a lens the camera's role already holds is set aside too, and the head position
+ * file stays where it is. A file that names no camera under a role that had no camera never moves, and refuses a
+ * file that would land on it. Cameras are named with the port labels in `labels`, as the backend names them where
+ * the station stated one. */
+function planFakeMove(files: FakeCalibrationFiles, before: Record<string, string | null>, after: Record<string, string | null>, labels: Record<string, string> = {}): FakePlan {
+  /** A camera named by itself, as the backend's sentences do: quoted, with its port label where one is stated. */
+  const alone = (camera: string) => quotedCamera(camera, labels);
+  /** The camera a file names, as it follows the file's name in brackets. */
+  const of = (camera: string) => (labels[camera] === undefined ? `(camera '${camera}')` : `(camera '${camera}', port label '${labels[camera]}')`);
+  const will: string[] = [];
+  const did: string[] = [];
+  let refusal: string | null = null;
+  /** Record a file that names no camera as `camera`'s, the one that fills `role` until the change, in both tenses. */
+  const record = (file: string, camera: string, role: string) => {
+    will.push(recordsUnstamped(file, alone(camera), role));
+    did.push(recordedUnstamped(file, alone(camera), role));
+  };
+  // A role may not change hands over a file that names no camera: the file is first recorded as the camera's that
+  // had the role, and is from then on a stamped file like any other.
+  const stamps = { ...files.lens };
+  for (const [role, stamp] of Object.entries(files.lens)) {
+    const had = before[role] ?? null;
+    if (stamp !== null || had === null || had === (after[role] ?? null)) continue;
+    // Two files naming one camera cannot both follow it.
+    const twin = Object.keys(files.lens).find((other) => other !== role && files.lens[other] === had);
+    if (twin !== undefined) refusal ??= `${LENS_FILE[role]} names no camera and would be recorded as the lens of '${had}', which ${LENS_FILE[twin]} already names, so neither can follow it; calibrate the lens of the camera in one of those roles, then save again`;
+    record(LENS_FILE[role], had, role);
+    stamps[role] = had;
+  }
+  let headStamp = files.head ?? null;
+  const headBefore = before.ego ?? null;
+  if (files.headUnstamped === true && headBefore !== null && headBefore !== (after.ego ?? null)) {
+    record(HEAD_FILE, headBefore, "ego");
+    headStamp = headBefore;
+  }
+  const lens: Record<string, string | null> = {};
+  const roleOf = (camera: string) => Object.keys(after).find((role) => after[role] === camera);
+  for (const [role, stamp] of Object.entries(stamps)) {
+    const destination = stamp === null ? undefined : roleOf(stamp);
+    if (stamp === null || destination === role || (destination === undefined && (after[role] ?? null) === null)) {
+      // An unstamped file, a file whose camera keeps the role, and one whose role is left empty all stay.
+      lens[role] = stamp;
+    } else if (destination === undefined) {
+      will.push(`${LENS_FILE[role]} ${of(stamp)} is set aside in the calibration history: '${stamp}' fills no role`);
+      did.push(`${LENS_FILE[role]} ${of(stamp)} was set aside in the calibration history: '${stamp}' fills no role`);
+    } else if (stamps[destination] === stamp) {
+      // The camera's role already holds its lens: this one is a spare copy, which is set aside.
+      will.push(`${LENS_FILE[role]} ${of(stamp)} is set aside in the calibration history: '${stamp}' has its lens under ${LENS_FILE[destination]}`);
+      did.push(`${LENS_FILE[role]} ${of(stamp)} was set aside in the calibration history: '${stamp}' has its lens under ${LENS_FILE[destination]}`);
+    } else {
+      // A file that still names no camera cannot be told to make way, so the whole change is refused: one whose
+      // role no camera filled has nobody to be recorded for, and one whose role keeps its camera is not this change's.
+      if (stamps[destination] === null) {
+        const words = ROLE_WORDS[destination] ?? destination;
+        refusal ??=
+          (before[destination] ?? null) === null
+            ? `${LENS_FILE[destination]} names no camera and no camera fills its role, so it cannot make way for the lens of '${stamp}'; first give the ${words} role to the camera that file was made with and save, then make this change`
+            : `${LENS_FILE[destination]} names no camera, so it cannot make way for the lens of '${stamp}'; confirm whose lens that file is on Settings, Station, or calibrate the lens of the camera now in its role, then save again`;
+      }
+      will.push(`${LENS_FILE[role]} ${of(stamp)} moves to ${LENS_FILE[destination]}`);
+      did.push(`${LENS_FILE[role]} ${of(stamp)} moved to ${LENS_FILE[destination]}`);
+      lens[destination] = stamp;
+    }
+  }
+  for (const [role, camera] of Object.entries(after)) {
+    // A role that changes hands and ends without a lens file needs one made for its camera.
+    if (camera === null || camera === (before[role] ?? null) || role in lens) continue;
+    will.push(`the ${ROLE_WORDS[role] ?? role} will have no lens file: calibrate the lens of ${alone(camera)}`);
+    did.push(`the ${ROLE_WORDS[role] ?? role} has no lens file: calibrate the lens of ${alone(camera)}`);
+  }
+  const head = after.ego ?? null;
+  if (headStamp !== null && head !== null && head !== headStamp && head !== headBefore) {
+    // The head position describes one camera's mounting: it never moves, and the new head camera needs its own.
+    // The backend names the camera the file is stamped for bare, and the new head camera with its port label.
+    const rest = `it is where camera '${headStamp}' sits on the headset. Run the headset calibration again for ${alone(head)} before recording`;
+    will.push(`${HEAD_FILE} stays: ${rest}`);
+    did.push(`${HEAD_FILE} stayed: ${rest}`);
+  }
+  if (refusal !== null) return { will: [], did: [], refusal, files };
+  // The head position file keeps its state unless the change recorded its camera.
+  const { head: _stamped, headUnstamped: _unstamped, ...rest } = files;
+  const position = headStamp !== null ? { head: headStamp } : files.headUnstamped === true ? { headUnstamped: true } : {};
+  return { will, did, refusal, files: { ...rest, lens, ...position } };
+}
+
+/** The files of assigned roles that name no camera, each waiting to be confirmed: a role's lens file, and for the
+ * head role the head position file too. They are warnings and hold nothing, with one camera assigned as with several. */
+function fakeUnconfirmed(files: FakeCalibrationFiles, roles: Record<string, string | null>): UnconfirmedLens[] {
+  const assigned = Object.entries(roles).filter((entry): entry is [string, string] => entry[1] !== null);
+  return assigned.flatMap(([role, camera]) => {
+    const words = ROLE_WORDS[role] ?? role;
+    const lens: UnconfirmedLens = { file: LENS_FILE[role], role, camera, ask: `Confirming says that ${LENS_FILE[role]} was made with the camera now in the ${words} role. If unsure, calibrate the lens again instead`, kind: "lens" };
+    const position: UnconfirmedLens = { file: HEAD_FILE, role, camera, ask: `Confirming says that ${HEAD_FILE} was made with the camera now in the head role. If unsure, run the headset calibration again instead`, kind: "head_position" };
+    return [...(files.lens[role] === null ? [lens] : []), ...(role === "ego" && files.headUnstamped === true ? [position] : [])];
+  });
+}
+
+/** The backend's standing note for a file that names no camera, as `assignment.lens_notes` holds it: a warning
+ * that says what to do, and holds nothing. */
+export function unconfirmedNote(file: string): string {
+  if (file === HEAD_FILE) return `${file} names no camera; confirm on Settings, Station that it is where the camera in the head role sits on the headset, or run the headset calibration again`;
+  return `${file} names no camera; confirm on Settings, Station that it is the lens of the camera in this role, or calibrate that camera's lens`;
+}
+
+/** An in-memory station registry that answers like the backend's, so a change shows up in the next listing. With
+ * `options.files` it also answers the dry run of a role change and of putting another station in use, moves the
+ * made-up calibration files with the roles in effect, lets a file that names no camera be confirmed for the camera
+ * the page showed, and can leave a move half-done. */
+export function fakeStationRegistry(initial: StationListing = STATIONS_FIXTURE, options: FakeRegistryOptions = {}) {
   let listing = initial;
   let nextId = initial.stations.length + 1;
+  let files = options.files;
+  let setup = { camera_type: null, camera_roles: { ego: null, wrist_left: null, wrist_right: null }, camera_labels: {}, ...options.setup };
+  // Whether the next change that moves a file is to stop half-way; then the sentence the listing says of the move
+  // left half-done, and how a start finishes it.
+  let interruptNext = false;
+  let halfDone: { sentence: string; finish: () => string[] } | null = null;
+  /** The roles the files follow: the station in use's, else the Camera setup's. */
+  const rolesInEffect = (): Record<string, string | null> => listing.stations.find((station) => station.id === listing.selected)?.camera_roles ?? setup.camera_roles;
+  /** The port labels the backend's sentences name the cameras by: those of whoever holds the roles in effect. */
+  const labelsInEffect = (): Record<string, string> => listing.stations.find((station) => station.id === listing.selected)?.camera_labels ?? setup.camera_labels;
+  /** Whether two assignments give some role another camera. */
+  const differ = (one: Record<string, string | null>, other: Record<string, string | null>) => [...new Set([...Object.keys(one), ...Object.keys(other)])].some((role) => (one[role] ?? null) !== (other[role] ?? null));
+  /** What the listing says of the roles in effect against the run and the files, after a change that did `moved`. */
+  const judged = (moved: string[]): CameraAssignmentState | undefined => {
+    if (files === undefined) return listing.assignment;
+    const roles = rolesInEffect();
+    const head = roles.ego ?? null;
+    const restart = (listing.cameras ?? []).some((camera) => camera.bridged && camera.launched_role !== (Object.keys(roles).find((role) => roles[role] === camera.name) ?? null));
+    const unconfirmed = fakeUnconfirmed(files, roles);
+    const headNote = files.head !== undefined && files.head !== null && head !== null && head !== files.head ? [`${HEAD_FILE} was solved for camera '${files.head}', and '${head}' fills the role now; calibrate this camera to replace it`] : [];
+    return {
+      restart_needed: restart,
+      restart_note: restart ? RESTART_NOTE_FIXTURE : null,
+      // As the backend does: each file that waits to be confirmed has a note of its own, which starts with its name.
+      lens_notes: [...headNote, ...unconfirmed.map((entry) => unconfirmedNote(entry.file))],
+      moved,
+      unconfirmed,
+      half_done: halfDone?.sentence ?? null,
+    };
+  };
+  /** Make one change of the registry or the Camera setup; when it changes the roles in effect the files follow, or
+   * the change is refused with nothing changed, or, when told to, it stops half-way. */
+  const changing = (change: () => void): void => {
+    const before = rolesInEffect();
+    const [keptListing, keptSetup] = [listing, setup];
+    change();
+    if (files === undefined) return;
+    /** Put the registry and the setup back as they were before the change. */
+    const undo = () => {
+      [listing, setup] = [keptListing, keptSetup];
+    };
+    // While a move is half-done the backend refuses every other change of the roles in effect.
+    if (halfDone !== null && differ(before, rolesInEffect())) {
+      undo();
+      throw new SettingsHttpError(halfDone.sentence, 400);
+    }
+    const plan = planFakeMove(files, before, rolesInEffect(), labelsInEffect());
+    if (plan.refusal !== null) {
+      undo();
+      throw new SettingsHttpError(plan.refusal, 400);
+    }
+    if (interruptNext && plan.did.length > 0) {
+      // Past the point of no return and not finished: the roles are still the old ones, the listing says so, and
+      // the answer is a 503. The backend's next start carries the change out.
+      const [nextListing, nextSetup] = [listing, setup];
+      interruptNext = false;
+      undo();
+      halfDone = {
+        sentence: HALF_DONE_FIXTURE,
+        finish: () => {
+          // As the backend's start does: only the roles and which station is in use are taken from the change;
+          // whatever else the registry holds by then stays, a station the change would have deleted included.
+          const roles = new Map(nextListing.stations.map((station) => [station.id, station.camera_roles]));
+          listing = { ...listing, selected: nextListing.selected, stations: listing.stations.map((station) => ({ ...station, camera_roles: roles.get(station.id) ?? station.camera_roles })) };
+          setup = { ...setup, camera_roles: nextSetup.camera_roles };
+          files = plan.files;
+          return plan.did;
+        },
+      };
+      listing = { ...listing, assignment: judged([]) };
+      throw new SettingsHttpError(HALF_DONE_FIXTURE, 503);
+    }
+    files = plan.files;
+    listing = { ...listing, assignment: judged(plan.did) };
+  };
+  // A registry with files says from the start what the roles mean for them.
+  if (files !== undefined) listing = { ...listing, assignment: judged([]) };
   /** Replace one station and return the listing, as every backend change does. */
   const replace = (id: string, change: (station: StationRecord) => StationRecord): StationListing => {
     listing = { ...listing, stations: listing.stations.map((station) => (station.id === id ? change(station) : station)) };
@@ -155,9 +472,18 @@ export function fakeStationRegistry(initial: StationListing = STATIONS_FIXTURE) 
     listing = { ...listing, label: inUse?.name ?? STATIONS_FIXTURE.label };
     return listing;
   };
+  /** The dry run's answer for the roles in effect becoming `after`, held by whoever states `labels`. */
+  const planned = (after: Record<string, string | null>, labels: Record<string, string>): RolesPreview => {
+    if (files === undefined) return { will: [], refusal: null };
+    const before = rolesInEffect();
+    if (halfDone !== null && differ(before, after)) return { will: [], refusal: halfDone.sentence };
+    const { will, refusal } = planFakeMove(files, before, after, labels);
+    return { will, refusal };
+  };
   return {
     get listing() {
-      return listing;
+      // What a change did to the files is said in that change's reply only; a read says of none.
+      return files === undefined || listing.assignment === undefined ? listing : { ...listing, assignment: { ...listing.assignment, moved: [] } };
     },
     set listing(next: StationListing) {
       listing = next;
@@ -172,21 +498,107 @@ export function fakeStationRegistry(initial: StationListing = STATIONS_FIXTURE) 
         camera_roles: { ego: null, wrist_left: null, wrist_right: null, ...fields.camera_roles },
         problems: [],
       };
+      // A station is given labels only by a caller that states some, so that a record made without them has no such field.
+      const stated = Object.entries(fields.camera_labels ?? {}).filter((entry): entry is [string, string] => entry[1] !== null && entry[1] !== "");
+      if (stated.length > 0) station.camera_labels = Object.fromEntries(stated);
       listing = { ...listing, stations: [...listing.stations, station] };
       return listing;
     },
     updateStation: async (_token: string, id: string, changes: StationChange): Promise<StationListing> => {
-      // As the backend does: roles are merged, and a list of required devices replaces the saved one.
-      replace(id, (station) => ({ ...station, ...changes, camera_roles: { ...station.camera_roles, ...changes.camera_roles } }));
-      return relabel();
+      changing(() => {
+        // As the backend does: roles are merged, and a list of required devices replaces the saved one.
+        replace(id, (station) => {
+          const { camera_labels: relabelled, ...rest } = changes;
+          const changed: StationRecord = { ...station, ...rest, camera_roles: { ...station.camera_roles, ...changes.camera_roles } };
+          // Labels are merged too, and an empty or null one is removed; a change that names none leaves the record without the field it never had.
+          if (relabelled !== undefined) {
+            const merged = Object.entries({ ...station.camera_labels, ...relabelled }).filter((entry): entry is [string, string] => entry[1] !== null && entry[1] !== "");
+            changed.camera_labels = Object.fromEntries(merged);
+          }
+          return changed;
+        });
+        relabel();
+      });
+      return listing;
     },
     deleteStation: async (_token: string, id: string): Promise<StationListing> => {
-      listing = { ...listing, stations: listing.stations.filter((station) => station.id !== id), selected: listing.selected === id ? null : listing.selected };
-      return relabel();
+      changing(() => {
+        listing = { ...listing, stations: listing.stations.filter((station) => station.id !== id), selected: listing.selected === id ? null : listing.selected };
+        relabel();
+      });
+      return listing;
     },
     selectStation: async (_token: string, id: string | null): Promise<StationListing> => {
-      listing = { ...listing, selected: id };
-      return relabel();
+      changing(() => {
+        listing = { ...listing, selected: id };
+        relabel();
+      });
+      return listing;
+    },
+    /** The dry run of a role change: what saving `cameraRoles` for the station (null for the Camera setup) would do to the files. */
+    previewRoles: async (_token: string, station: string | null, cameraRoles: Record<string, string | null>): Promise<RolesPreview> => {
+      // Only the roles in effect have files that follow: another station's roles move nothing.
+      if (station !== listing.selected) return { will: [], refusal: null };
+      return planned({ ...rolesInEffect(), ...cameraRoles }, labelsInEffect());
+    },
+    /** The dry run of putting a station in use, or none for null: what the files would do when its roles, or the
+     * Camera setup's, come into effect. Deleting the station in use is asked about as putting none in use. */
+    previewSelect: async (_token: string, station: string | null): Promise<RolesPreview> => {
+      const chosen = listing.stations.find((candidate) => candidate.id === station);
+      if (station !== null && chosen === undefined) throw new SettingsHttpError("no station has that id", 404);
+      return planned(chosen?.camera_roles ?? setup.camera_roles, chosen?.camera_labels ?? setup.camera_labels);
+    },
+    /** Stamp each named file that names no camera for the camera the page showed with it, and answer with the
+     * listing. As the backend does, one file that does not wait, or one whose role another camera fills by now,
+     * refuses the whole request. */
+    confirmLens: async (_token: string, pairs: readonly LensConfirmation[]): Promise<StationListing> => {
+      if (halfDone !== null) throw new SettingsHttpError(halfDone.sentence, 400);
+      const waiting = files === undefined ? [] : fakeUnconfirmed(files, rolesInEffect());
+      const confirmed = pairs.map((pair) => waiting.find((entry) => entry.file === pair.file));
+      const named = new Set(pairs.map((pair) => pair.file));
+      if (files === undefined || pairs.length === 0 || confirmed.includes(undefined) || named.size !== pairs.length) throw new SettingsHttpError(NOT_WAITING_FIXTURE, 400);
+      const stamped = confirmed.filter((entry): entry is UnconfirmedLens => entry !== undefined);
+      const moved = stamped.find((entry, index) => entry.camera !== pairs[index].camera);
+      if (moved !== undefined) throw new SettingsHttpError(confirmedForOtherCamera(moved.file, pairs[stamped.indexOf(moved)].camera, moved.camera, moved.role), 400);
+      const lenses = stamped.filter((entry) => entry.file !== HEAD_FILE);
+      files = { ...files, lens: { ...files.lens, ...Object.fromEntries(lenses.map((entry) => [entry.role, entry.camera])) } };
+      const position = stamped.find((entry) => entry.file === HEAD_FILE);
+      if (position !== undefined) files = { ...files, head: position.camera, headUnstamped: false };
+      listing = { ...listing, assignment: judged(stamped.map((entry) => `${entry.file} is confirmed as ${recordedAs(entry.file)} of camera ${quotedCamera(entry.camera, labelsInEffect())}`)) };
+      return listing;
+    },
+    /** Make the next change that moves a file stop half-way, as a backend interrupted after it began the move
+     * does: that change answers 503 with the half-done sentence and leaves the roles as they were, the listing
+     * says `half_done`, and every further change of the roles in effect is refused until the move is finished. */
+    interruptNextMove: (): void => {
+      interruptNext = true;
+    },
+    /** Say `sentence` of the move left half-done from now on, as a backend start that could not end it does:
+     * `MOVE_COPIES_LOST_FIXTURE`, for one, which tells the operator what to do by hand. Nothing without such a move. */
+    leaveMoveStanding: (sentence: string): void => {
+      if (halfDone === null) return;
+      halfDone = { ...halfDone, sentence };
+      listing = { ...listing, assignment: judged([]) };
+    },
+    /** Finish the move left half-done, as the backend's next start does, and answer with the first listing after
+     * it, whose `assignment.moved` says what was moved. Without a half-done move it is a plain read. */
+    finishInterruptedMove: (): StationListing => {
+      const did = halfDone?.finish() ?? [];
+      halfDone = null;
+      relabel();
+      listing = { ...listing, assignment: judged(did) };
+      return listing;
+    },
+    /** The operator settings as the backend sends them, with the Camera setup this registry holds. */
+    operatorSettings: (): OperatorSettings => ({ ...OPERATOR_SETTINGS_FIXTURE, ...setup }),
+    /** Save a change of the Camera setup, as `PUT /api/operator-settings` does: roles and labels are merged, the
+     * files follow the roles while no station is in use, and the reply says what was moved. */
+    saveOperator: async (_token: string, changes: OperatorSettingsChange): Promise<OperatorSettings> => {
+      changing(() => {
+        const labels = Object.entries({ ...setup.camera_labels, ...changes.camera_labels }).filter((entry): entry is [string, string] => entry[1] !== null && entry[1] !== "");
+        setup = { camera_type: "camera_type" in changes ? (changes.camera_type ?? null) : setup.camera_type, camera_roles: { ...setup.camera_roles, ...changes.camera_roles }, camera_labels: Object.fromEntries(labels) };
+      });
+      return { ...OPERATOR_SETTINGS_FIXTURE, ...setup, moved: listing.selected === null ? (listing.assignment?.moved ?? []) : [] };
     },
   };
 }
