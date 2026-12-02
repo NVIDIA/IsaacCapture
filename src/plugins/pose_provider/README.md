@@ -328,7 +328,8 @@ with cuVSLAM on a scripted camera input of synthetic stereo images, which need a
 selects the GPU cases.
 
 - **Input:** Stereo mode without IMU, packed `Gray8` (stride equal to width), distortion
-  `none`, `radtan5` or `rational8`. The plugin undistorts both images and passes `none`.
+  `none`, `radtan5` or `rational8`, which reach cuVSLAM as delivered; the plugin undistorts a
+  stream with any other lens to `none`.
 - **Frames:** Body is cuVSLAM's rig frame, and SlamWorld, the run's map frame, is Body at the
   first `Tracking` pose. SlamWorld is not gravity-aligned (the left camera's optical frame,
   +Y down, at that pose).
