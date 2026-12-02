@@ -1,20 +1,73 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 ORBBEC INC. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+#include "frame_sink.hpp"
+
 #include "diagnostics.hpp"
 #include "inc/ego_camera/ego_camera.hpp"
 
+#include <sys/stat.h>
+
 #include <algorithm>
 #include <array>
+#include <cerrno>
+#include <cstdio>
 #include <filesystem>
-#include <fstream>
 #include <map>
+#include <memory>
+#include <set>
 #include <stdexcept>
 #include <string_view>
+#include <system_error>
+#include <unistd.h>
 #include <utility>
 
 namespace plugins::ego
 {
+
+namespace
+{
+struct CloseFile
+{
+    void operator()(std::FILE* file) const noexcept
+    {
+        std::fclose(file);
+    }
+};
+
+std::invalid_argument existing_output(const std::string& path)
+{
+    return std::invalid_argument("Ego output already exists; refusing to overwrite: " + path);
+}
+
+void remove_empty_output(const std::filesystem::path& path, std::FILE* file) noexcept
+{
+    struct stat opened_file;
+    struct stat current_entry;
+    // Keep the descriptor open while checking that the output name still refers to this file.
+    if (::fstat(::fileno(file), &opened_file) == 0 && ::lstat(path.c_str(), &current_entry) == 0 &&
+        S_ISREG(current_entry.st_mode) && current_entry.st_size == 0 && current_entry.st_dev == opened_file.st_dev &&
+        current_entry.st_ino == opened_file.st_ino)
+    {
+        ::unlink(path.c_str());
+    }
+}
+} // namespace
+
+void detail::validate_frame_outputs(const std::vector<StreamConfig>& streams)
+{
+    std::set<std::filesystem::path> outputs;
+    for (const auto& stream : streams)
+    {
+        const auto& path = stream.output_path;
+        if (path.empty())
+            throw std::invalid_argument("Ego output path is empty");
+        if (std::filesystem::exists(std::filesystem::symlink_status(path)))
+            throw existing_output(path);
+        if (!outputs.insert(std::filesystem::weakly_canonical(std::filesystem::absolute(path))).second)
+            throw std::invalid_argument("Ego outputs refer to the same path: " + path);
+    }
+}
 
 void validate_stream_config(const StreamConfig& stream, const CaptureConfig& config)
 {
@@ -48,17 +101,44 @@ public:
     Impl(const std::vector<StreamConfig>& streams, std::unique_ptr<IMetadataSink> metadata_sink)
         : metadata_sink_(std::move(metadata_sink))
     {
-        for (const auto& stream : streams)
+        detail::validate_frame_outputs(streams);
+        try
         {
-            const std::filesystem::path output(stream.output_path);
-            if (!output.parent_path().empty())
-                std::filesystem::create_directories(output.parent_path());
-            auto file = std::make_unique<std::ofstream>(stream.output_path, std::ios::binary | std::ios::trunc);
-            if (!*file)
-                throw std::runtime_error("Unable to open encoded output: " + stream.output_path);
-            detail::log_info() << "Add stream: " << core::EnumNameOrbbecEgoCameraStream(stream.camera) << " -> "
-                               << stream.output_path << std::endl;
-            writers_.emplace(stream.camera, Writer{ std::move(file), stream.pixel_format });
+            for (const auto& stream : streams)
+            {
+                auto [it, inserted] =
+                    writers_.try_emplace(stream.camera, Writer{ stream.output_path, stream.pixel_format });
+                if (!inserted)
+                    throw std::invalid_argument("Duplicate Ego output stream: " +
+                                                std::string(core::EnumNameOrbbecEgoCameraStream(stream.camera)));
+                auto& writer = it->second;
+                const auto parent = writer.output.parent_path();
+                if (!parent.empty())
+                    std::filesystem::create_directories(parent);
+
+                // Another process may create the output after preflight.
+                auto* file = std::fopen(writer.output.c_str(), "wbx");
+                if (!file)
+                {
+                    const int open_error = errno;
+                    if (open_error == EEXIST)
+                        throw existing_output(stream.output_path);
+                    throw std::system_error(
+                        open_error, std::generic_category(), "Unable to open encoded output: " + stream.output_path);
+                }
+                writer.file.reset(file);
+                detail::log_info() << "Add stream: " << core::EnumNameOrbbecEgoCameraStream(stream.camera) << " -> "
+                                   << stream.output_path << std::endl;
+            }
+        }
+        catch (...)
+        {
+            for (auto& [_, writer] : writers_)
+            {
+                if (writer.file)
+                    remove_empty_output(writer.output, writer.file.get());
+            }
+            throw;
         }
     }
 
@@ -66,7 +146,11 @@ public:
     {
         const auto it = writers_.find(frame.metadata.stream);
         if (it == writers_.end())
-            return;
+        {
+            const std::string_view name = core::EnumNameOrbbecEgoCameraStream(frame.metadata.stream);
+            throw std::invalid_argument("Ego frame received for unconfigured stream: " +
+                                        (name.empty() ? std::to_string(frame.metadata.stream) : std::string(name)));
+        }
 
         const bool sequence_gap =
             it->second.has_sequence && frame.metadata.sequence_number > it->second.last_sequence_number + 1;
@@ -76,9 +160,9 @@ public:
         if (encoded_data.empty() || !it->second.accept(encoded_data, sequence_gap))
             return;
 
-        it->second.file->write(
-            reinterpret_cast<const char*>(encoded_data.data()), static_cast<std::streamsize>(encoded_data.size()));
-        if (!*it->second.file)
+        auto* file = it->second.file.get();
+        if (!file || std::fwrite(encoded_data.data(), 1, encoded_data.size(), file) != encoded_data.size() ||
+            std::ferror(file) != 0)
             throw std::runtime_error("Failed while writing Ego encoded data");
 
         if (!metadata_sink_ && !accepted_frame)
@@ -110,13 +194,12 @@ public:
         std::string failures;
         for (auto& [stream, writer] : writers_)
         {
-            if (!writer.file->is_open())
+            if (!writer.file)
                 continue;
-            writer.file->flush();
-            bool failed = !*writer.file;
-            writer.file->close();
-            failed = failed || writer.file->fail();
-            if (failed)
+            auto* file = writer.file.release();
+            const bool flush_failed = std::fflush(file) != 0 || std::ferror(file) != 0;
+            const bool close_failed = std::fclose(file) != 0;
+            if (flush_failed || close_failed)
             {
                 if (!failures.empty())
                     failures += "; ";
@@ -133,8 +216,9 @@ public:
 private:
     struct Writer
     {
-        std::unique_ptr<std::ofstream> file;
+        std::filesystem::path output;
         core::OrbbecEgoPixelFormat format;
+        std::unique_ptr<std::FILE, CloseFile> file{};
         bool parameter_sets_ready = false;
         bool has_vps = false;
         bool has_sps = false;

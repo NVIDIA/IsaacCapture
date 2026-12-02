@@ -20,6 +20,7 @@ set(ego_camera_core_sources
     device_controls.cpp
     device_controls.hpp
     frame_sink.cpp
+    frame_sink.hpp
     metadata_sink.cpp
     metadata_sink.hpp
     schema_metadata_sink.cpp

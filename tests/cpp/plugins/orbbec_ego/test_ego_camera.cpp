@@ -12,10 +12,12 @@
 #include <ego_camera/ego_camera.hpp>
 
 #include <atomic>
+#include <barrier>
 #include <chrono>
 #include <condition_variable>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <initializer_list>
 #include <iterator>
 #include <limits>
@@ -396,7 +398,14 @@ TEST_CASE("EGO capture refuses existing sidecars before creating sibling outputs
     }
     const std::vector<plugins::ego::StreamConfig> streams{ { core::OrbbecEgoCameraStream_ColorLeft, sibling.string() },
                                                            { core::OrbbecEgoCameraStream_ColorRight, existing.string() } };
-    REQUIRE_THROWS_AS(plugins::ego::create_frame_sink(streams, "ego"), std::invalid_argument);
+    SECTION("CloudXR factory")
+    {
+        REQUIRE_THROWS_AS(plugins::ego::create_frame_sink(streams, "ego"), std::invalid_argument);
+    }
+    SECTION("direct construction")
+    {
+        REQUIRE_THROWS_AS(plugins::ego::FrameSink{ streams }, std::invalid_argument);
+    }
     CHECK(read_bytes(existing) == std::vector<uint8_t>{ 'p', 'r', 'e', 's', 'e', 'r', 'v', 'e' });
     CHECK_FALSE(std::filesystem::exists(sibling));
 }
@@ -409,8 +418,93 @@ TEST_CASE("EGO capture rejects aliased outputs before creating files", "[ego][wr
         { core::OrbbecEgoCameraStream_ColorLeft, output.string() },
         { core::OrbbecEgoCameraStream_ColorRight, (output.parent_path() / "." / output.filename()).string() }
     };
-    REQUIRE_THROWS_AS(plugins::ego::create_frame_sink(streams, "ego"), std::invalid_argument);
+    SECTION("CloudXR factory")
+    {
+        REQUIRE_THROWS_AS(plugins::ego::create_frame_sink(streams, "ego"), std::invalid_argument);
+    }
+    SECTION("direct construction")
+    {
+        REQUIRE_THROWS_AS(plugins::ego::FrameSink{ streams }, std::invalid_argument);
+    }
     CHECK_FALSE(std::filesystem::exists(output));
+}
+
+TEST_CASE("EGO FrameSink refuses a dangling output symlink", "[ego][writer]")
+{
+    const TemporaryDirectory temp_dir;
+    const auto output = temp_dir.path() / "output.mjpg";
+    const auto target = temp_dir.path() / "missing.mjpg";
+    std::filesystem::create_symlink(target, output);
+    const std::vector<plugins::ego::StreamConfig> streams{ { core::OrbbecEgoCameraStream_ColorLeft, output.string() } };
+
+    REQUIRE_THROWS_AS(plugins::ego::FrameSink{ streams }, std::invalid_argument);
+    CHECK(std::filesystem::read_symlink(output) == target);
+    CHECK_FALSE(std::filesystem::exists(target));
+}
+
+TEST_CASE("EGO FrameSink cleans up empty sidecars if a later output fails to open", "[ego][writer]")
+{
+    const TemporaryDirectory temp_dir;
+    const auto first = temp_dir.path() / "first.mjpg";
+    const std::vector<plugins::ego::StreamConfig> streams{ { core::OrbbecEgoCameraStream_ColorLeft, first.string() },
+                                                           { core::OrbbecEgoCameraStream_ColorRight,
+                                                             (first / "second.mjpg").string() } };
+
+    REQUIRE_THROWS_AS(plugins::ego::FrameSink{ streams }, std::filesystem::filesystem_error);
+    CHECK_FALSE(std::filesystem::exists(first));
+}
+
+TEST_CASE("EGO FrameSink gives one writer ownership of a contested output", "[ego][writer]")
+{
+    const TemporaryDirectory temp_dir;
+    const auto output = temp_dir.path() / "contested.mjpg";
+    const std::vector<plugins::ego::StreamConfig> streams{ { core::OrbbecEgoCameraStream_ColorLeft, output.string() } };
+    std::barrier start(2);
+    const auto attempt = [&](uint8_t marker)
+    {
+        start.arrive_and_wait();
+        try
+        {
+            plugins::ego::FrameSink sink(streams);
+            plugins::ego::CapturedFrame frame;
+            frame.metadata.stream = streams.front().camera;
+            frame.encoded_data = { 0xff, 0xd8, marker, 0xff, 0xd9 };
+            sink.on_frame(frame);
+            sink.close_media();
+            return true;
+        }
+        catch (const std::invalid_argument&)
+        {
+            return false;
+        }
+    };
+
+    auto first = std::async(std::launch::async, attempt, 0x01);
+    const bool second_won = attempt(0x02);
+    const bool first_won = first.get();
+    REQUIRE(first_won != second_won);
+    const uint8_t winner = first_won ? 0x01 : 0x02;
+    CHECK(read_bytes(output) == std::vector<uint8_t>{ 0xff, 0xd8, winner, 0xff, 0xd9 });
+}
+
+TEST_CASE("EGO FrameSink rejects a frame from an unconfigured stream", "[ego][writer][metadata]")
+{
+    const TemporaryDirectory temp_dir;
+    const auto output = temp_dir.path() / "left.mjpg";
+    auto metadata = std::make_unique<RecordingMetadataSink>();
+    auto* recorded = metadata.get();
+    plugins::ego::FrameSink sink({ { core::OrbbecEgoCameraStream_ColorLeft, output.string() } }, std::move(metadata));
+    plugins::ego::CapturedFrame frame;
+    frame.metadata.stream = core::OrbbecEgoCameraStream_ColorRight;
+    frame.encoded_data = { 0xff, 0xd8, 0x01, 0xff, 0xd9 };
+    bool accepted = false;
+
+    REQUIRE_THROWS_MATCHES(sink.on_frame(frame, [&](const auto&) { accepted = true; }), std::invalid_argument,
+                           Catch::Matchers::MessageMatches(Catch::Matchers::ContainsSubstring("ColorRight")));
+    CHECK_FALSE(accepted);
+    CHECK(recorded->frames.empty());
+    sink.close_media();
+    CHECK(std::filesystem::file_size(output) == 0);
 }
 
 TEST_CASE("EGO FrameSink preserves H264 and H265 elementary stream bytes", "[ego][writer]")
