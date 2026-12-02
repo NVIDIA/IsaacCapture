@@ -4,8 +4,9 @@
 
 """HTTP surface of the gloves: whose calibration files capture runs with, and the guided calibration.
 
-Every route needs the run's control token: the answers name operators and their files, and the changes restart
-capture, give it up for a calibration or store an operator's files. The service (glove_service.py, on
+Every route needs the run's control token: the answers name operators and their files or hand the files
+themselves out, and the changes restart capture, give it up for a calibration, store an operator's files or
+write copies of them into a folder of this computer. The service (glove_service.py, on
 ``app.state.gloves``) decides everything and refuses with a sentence for the operator; these routes check the
 credential, bound the body and pass the answer on. Each reply is the service's whole state, so a page never puts
 two answers together.
@@ -17,6 +18,7 @@ without capture.
 
 from __future__ import annotations
 
+import base64
 from typing import Any
 
 from fastapi import APIRouter, Request
@@ -65,8 +67,11 @@ async def _change(
 
 def _refused(gloves: GloveService, refusal: GloveRefusal, shown: Any) -> JSONResponse:
     """The reply for a refusal: its sentence, and the state as it stands for the operator the page names,
-    which a page shows beside it."""
-    return _reply({"detail": refusal.detail, "gloves": gloves.state(shown)}, refusal.status)
+    which a page shows beside it; and, where a copy found files in its folder already, whose hands' they are."""
+    body = {"detail": refusal.detail, "gloves": gloves.state(shown)}
+    if refusal.exists:
+        body["exists"] = list(refusal.exists)
+    return _reply(body, refusal.status)
 
 
 @router.get("/api/gloves")
@@ -124,6 +129,42 @@ async def use_files(request: Request) -> JSONResponse:
     except GloveRefusal as refused:
         return _refused(gloves, refused, body.get("operator"))
     return _reply(gloves.state(operator))
+
+
+@router.get("/api/gloves/files/{side}")
+async def download_file(request: Request, side: str) -> JSONResponse:
+    """One hand's calibration file of the operator the page names (``operator``), for the page to save:
+    ``{"side", "name", "content"}`` with the bytes in base64, as ``POST /api/gloves/files`` takes them. The
+    request names an operator and a hand and nothing else: no path and no file name is read from it. Changes
+    nothing."""
+    found = _service(request)
+    if found is None:
+        return _reply({"detail": _NOT_READY}, 503)
+    gloves, token = found
+    if not control_token_valid(request.headers.get("x-control-token"), token):
+        return _reply({"detail": "control token rejected"}, 403)
+    operator = request.query_params.get("operator")
+    try:
+        name, data = await gloves.stored_file(operator, side)
+    except GloveRefusal as refused:
+        return _refused(gloves, refused, operator)
+    return _reply({"side": side, "name": name, "content": base64.b64encode(data).decode("ascii")})
+
+
+@router.post("/api/gloves/files/copy")
+async def copy_files(request: Request) -> JSONResponse:
+    """Write copies of an operator's two calibration files into ``folder``, a folder of the computer the backend
+    runs on, both or neither; ``replace`` true lets them take the place of files already there. Answers
+    ``{"folder", "left", "right"}``: where the copies are and what they are called. A refusal for files already
+    there carries ``exists``, the hands whose files they are, for the page to ask before it sends ``replace``."""
+    gloves, body, refusal = await _change(request)
+    if gloves is None or body is None:
+        return refusal
+    try:
+        written = await gloves.copy_out(body.get("operator"), body.get("folder"), body.get("replace"))
+    except GloveRefusal as refused:
+        return _refused(gloves, refused, body.get("operator"))
+    return _reply(written)
 
 
 @router.post("/api/gloves/calibration/confirm")

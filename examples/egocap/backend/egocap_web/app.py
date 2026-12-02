@@ -928,6 +928,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         session_open=lambda: coordinator.snapshot().service is not None,
         # The calibration service below ends a batch the way an installed calibration file does.
         rotate_batch=lambda: calibration.after_install(),
+        # A copy of an operator's files that the page asks for is never written among the recordings.
+        recordings=recording_output_root,
     )
     app.state.gloves = gloves
     # A take that is asked for makes its operator the one in use; the gate then says what holds the take.

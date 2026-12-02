@@ -119,6 +119,23 @@ export function fakeGloves(initial: GloveState = GLOVES_MISSING): FakeGloves {
       fake.state = { ...fake.state, found: true, problem: null };
     })(),
   );
+  fake.download = vi.fn(async (_token: string, operator: string) => {
+    const refusal = fake.refuse;
+    if (refusal !== null) {
+      fake.refuse = null;
+      throw refusal;
+    }
+    return (["left", "right"] as const).map((side) => ({ side, name: `${operator}_${side}.mcal`, bytes: new TextEncoder().encode(`${side} file`) as Uint8Array<ArrayBuffer> }));
+  });
+  fake.saveInBrowser = vi.fn();
+  fake.copy = vi.fn(async (_token: string, operator: string, folder: string, _replace: boolean) => {
+    const refusal = fake.refuse;
+    if (refusal !== null) {
+      fake.refuse = null;
+      throw refusal;
+    }
+    return { folder, left: `${operator}_left.mcal`, right: `${operator}_right.mcal` };
+  });
   fake.confirm = vi.fn((_token: string, _operator: string, _calibration: string, _stepToken: string) => changed(() => undefined)());
   fake.cancel = vi.fn((_token: string, _operator: string, _calibration: string, _leaving?: boolean) =>
     changed(() => {
@@ -131,6 +148,6 @@ export function fakeGloves(initial: GloveState = GLOVES_MISSING): FakeGloves {
 }
 
 /** A refusal as the backend sends one, with the state beside it. */
-export function refusal(message: string, status = 409, gloves: GloveState | null = null): GloveRefusal {
-  return new GloveRefusal(message, status, gloves);
+export function refusal(message: string, status = 409, gloves: GloveState | null = null, exists: readonly GloveSide[] = []): GloveRefusal {
+  return new GloveRefusal(message, status, gloves, exists);
 }

@@ -1571,6 +1571,24 @@ in words when one is missing, is not named `.mcal`, is empty or is larger than 1
 calibration, without an operator name, while a take is being recorded or waits, while a calibration runs, and at a
 backend that was not given the folder; nothing is stored then. No key presses this action.
 
+**Taking the files out.** Where the tool shows an operator's pair as *found*, *Take these calibration files out*
+gives the two files, to move the calibration to another station or to keep a copy. They are used as they are: the
+other station takes them with *Use calibration files made with the glove software* above. **Download the
+calibration files** has the browser save both, on the computer the browser runs on, as `<operator>_left.mcal` and
+`<operator>_right.mcal`. The operator is written as in the folder's own file names (see "Whose files, and where they are kept"):
+a name of letters, digits and `_` as it is, any other character by its number, so the names are safe on every
+disk. A pair kept under the other spelling leaves under these names too. **Save a copy to a folder** has the
+backend write the same two files into a folder on the station computer, the computer the station's software runs
+on, which need not be the one the browser is on. Type the folder's full path (one that begins with `/`); the
+browser remembers the folder typed last. The folder must be there already, since the tool makes none, and it may be
+neither the glove calibration folder (or a folder in it) nor anywhere in the recordings; a link is followed first,
+so one that leads there is refused too. Files of the same names already in the folder are left alone and the tool
+asks *Left and right files for <operator> are already in that folder. Replace them?*; a folder or a link under
+such a name is never replaced. Both copies are written or neither, and the tool then says where they are. Both
+actions are refused in words while a calibration runs, for an operator without a whole pair, and at a backend that
+was not given the folder. A take being recorded does not hold them: they read the files and change none. No key
+presses either action.
+
 ### Making the files: the guided calibration
 
 Open Settings, Devices, "Calibration tools", Glove calibration. Opening the tool has the operator's files looked
