@@ -196,7 +196,7 @@ async def test_the_calibration_tools_take_each_roles_camera_from_the_roles_in_ef
     world.calibration = run.calibration
     world.offered = frozenset(SWAPPED.values())
     try:
-        overview = await world.service.overview(None)
+        overview = await world.service.overview()
         # Each role's camera is the one the roles now give it, with that camera's own facts of this run; a take
         # for the role records and stamps that camera.
         assert [(camera["role"], camera["camera"]) for camera in overview["cameras"]] == list(SWAPPED.items())
