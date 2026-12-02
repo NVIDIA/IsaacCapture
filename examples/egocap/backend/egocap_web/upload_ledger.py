@@ -8,8 +8,10 @@ One private JSON file per batch under the hidden ``.egocap/uploads/`` directory 
 says, for each take and each time-aligned copy, whether it was uploaded, when, how many files and bytes, and the
 digest of the list of its files; while one is part-way, which of its files are already sent. Nothing is written
 into a session, so a recording that is copied or shared carries no trace of having been uploaded, and no record
-here holds an address, a bucket or a folder: the destination is named only by the random revision of the
-settings that were in force.
+here holds an address, a bucket or a folder. An uploaded take names the random revision of the settings that
+were in force. Files sent part-way, and the files beside a batch's takes, name the destination they were sent to
+by the settings' digest of it (``sent_to``), which is keyed with a random value kept elsewhere and confirms no
+guess: what was sent to one destination is never counted for another.
 """
 
 from __future__ import annotations
@@ -31,6 +33,28 @@ LEDGER_SCHEMA = 1
 #: The two things uploaded for a take, each with a record of its own: its data and its time-aligned copy.
 TAKES, ALIGNED = SECTIONS = ("takes", "aligned")
 UPLOADED = "uploaded"
+PARTIAL = "partial"
+#: Under this name a part-way take and a group's record keep the digest of the destination their files went to.
+SENT_TO = "sent_to"
+
+
+def part_way(episode_id: str, done: dict[str, list[Any]], destination: str) -> dict[str, Any]:
+    """The record of a take or copy that is part-way: ``done`` are its files already sent, by name with size,
+    time and digest, and ``destination`` is the digest of where they were sent."""
+    return {"state": PARTIAL, "episode_id": episode_id, "done": done, SENT_TO: destination}
+
+
+def sent_there(entry: dict[str, Any] | None, destination: str) -> dict[str, list[Any]]:
+    """The files of a part-way take that were sent to ``destination``, from its record ``entry``.
+
+    None of them when the record names another destination: those files lie somewhere else. None either when it
+    names no destination at all, as a record written before destinations were noted does: nothing says where its
+    files lie, and a file sent twice is the same object written twice.
+    """
+    if entry is None or not destination or entry.get(SENT_TO) != destination:
+        return {}
+    done = entry.get("done")
+    return done if isinstance(done, dict) else {}
 
 
 def _count(batch: dict[str, Any], location: str) -> int:
@@ -118,17 +142,25 @@ class Ledger:
             self._save_or_undo(session_id, batch[section], location, before)
             return True
 
-    def group(self, session_id: str, name: str) -> dict[str, str]:
-        """The digest of each file last sent for one group of a batch, by file name."""
-        with self._guard:
-            return dict(self._batch(session_id)["groups"].get(name, {}))
+    def group(self, session_id: str, name: str, destination: str) -> dict[str, str]:
+        """The digest of each file last sent for one group of a batch to ``destination``, by file name.
 
-    def record_group(self, session_id: str, name: str, digests: dict[str, str]) -> None:
-        """Replace the digests of one group's files and write the record."""
+        Empty when the files were last sent to another destination, and when the record does not say where:
+        one written before destinations were noted is the files' digests alone, and is not taken for any place.
+        """
+        with self._guard:
+            held = self._batch(session_id)["groups"].get(name)
+            if not isinstance(held, dict) or not destination or held.get(SENT_TO) != destination:
+                return {}
+            files = held.get("files")
+            return dict(files) if isinstance(files, dict) else {}
+
+    def record_group(self, session_id: str, name: str, destination: str, digests: dict[str, str]) -> None:
+        """Replace the digests of one group's files, as sent to ``destination``, and write the record."""
         with self._guard:
             held = self._batch(session_id)["groups"]
             before = held.get(name)
-            held[name] = dict(digests)
+            held[name] = {SENT_TO: destination, "files": dict(digests)}
             self._save_or_undo(session_id, held, name, before)
 
     def save(self, session_id: str) -> None:

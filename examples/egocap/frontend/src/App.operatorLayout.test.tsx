@@ -456,6 +456,103 @@ describe("opening and closing the side panel", () => {
     expect(send).toHaveBeenCalledTimes(1);
   });
 
+  describe("Space, the voice shortcut, after the button was used", () => {
+    /** A recognizer that does nothing: its presence is what makes the page offer voice commands. */
+    class SilentRecognition {
+      continuous = false;
+      interimResults = false;
+      lang = "";
+      onstart = null;
+      onspeechstart = null;
+      onresult = null;
+      onerror = null;
+      onend = null;
+      start(): void {}
+      stop(): void {}
+    }
+    const voice = () => screen.getByRole("button", { name: /^voice:/i }).getAttribute("aria-pressed");
+    const isClosed = (container: HTMLElement) => (container.querySelector(".op-body")?.className ?? "").includes("op-body--sidebar-closed");
+
+    /** A press with a mouse or a finger, as a browser delivers it: the button takes focus, then a click that
+     * counts one press. */
+    function pointerClick(button: HTMLElement) {
+      button.focus();
+      fireEvent.click(button, { detail: 1 });
+    }
+
+    /** A key pressed and let go where focus is, with what a browser does by itself: Enter or Space on a focused
+     * button presses it (a click that counts no pointer press), unless the page took the key for itself. */
+    function pressKey(key: " " | "Enter") {
+      const target = document.activeElement ?? document.body;
+      const untaken = fireEvent.keyDown(target, { key });
+      fireEvent.keyUp(target, { key });
+      if (untaken && target instanceof HTMLButtonElement) fireEvent.click(target, { detail: 0 });
+    }
+
+    function mountWithVoice() {
+      vi.stubGlobal("SpeechRecognition", SilentRecognition);
+      return mount();
+    }
+
+    it("switches voice and leaves the panel closed after a pointer click on Close", () => {
+      const { container } = mountWithVoice();
+      expect(voice()).toBe("false");
+      pointerClick(closeButton());
+      expect(isClosed(container)).toBe(true);
+      pressKey(" ");
+      expect(voice()).toBe("true");
+      expect(isClosed(container)).toBe(true);
+      // And off again: the key is the page's, press after press.
+      pressKey(" ");
+      expect(voice()).toBe("false");
+      expect(isClosed(container)).toBe(true);
+    });
+
+    it("switches voice and leaves the panel open after a pointer click on the edge tab", () => {
+      window.localStorage.setItem("egocap.sidebar", "closed");
+      const { container } = mountWithVoice();
+      pointerClick(openButton());
+      expect(isClosed(container)).toBe(false);
+      pressKey(" ");
+      expect(voice()).toBe("true");
+      expect(isClosed(container)).toBe(false);
+    });
+
+    it("leaves focus on no button after a pointer click, so the next key is the page's", () => {
+      mountWithVoice();
+      pointerClick(closeButton());
+      expect(document.activeElement).toBe(document.body);
+      pointerClick(openButton());
+      expect(document.activeElement).toBe(document.body);
+    });
+
+    it("stays a button for someone who reached it with Tab: Enter and Space press it, and voice is left alone", () => {
+      const { container } = mountWithVoice();
+      closeButton().focus();
+      pressKey("Enter");
+      expect(isClosed(container)).toBe(true);
+      // Focus stays on the button that undoes what was just done.
+      expect(document.activeElement).toBe(openButton());
+      pressKey(" ");
+      expect(isClosed(container)).toBe(false);
+      expect(document.activeElement).toBe(closeButton());
+      pressKey(" ");
+      expect(isClosed(container)).toBe(true);
+      expect(voice()).toBe("false");
+    });
+
+    it("switches voice while the divider has focus, which no key but its own moves", () => {
+      const { container } = mountWithVoice();
+      const divider = screen.getByRole("separator", { name: "Resize side panel" });
+      const width = widthOf(container);
+      divider.focus();
+      pressKey(" ");
+      expect(voice()).toBe("true");
+      expect(isClosed(container)).toBe(false);
+      expect(widthOf(container)).toBe(width);
+    });
+  });
+
   it("keeps the red frame of a live take around the cameras while closed", () => {
     const { container } = mount({ recordingSnapshot: recording({ episodePhase: "RECORDING", currentEpisodeElapsedMs: 5000 }) });
     fireEvent.click(closeButton());
