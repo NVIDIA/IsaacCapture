@@ -61,6 +61,7 @@ constexpr int64_t kMs = 1'000'000;
 struct FakeBehavior
 {
     int first_push_delay_ms = 0;
+    int push_delay_ms = 0; //!< every hand push takes this long, like a slow OpenXR push
     XrResult hand_create_result = XR_SUCCESS; //!< xrCreatePushDeviceNV result the fake reports
     int pull_update_delay_ms = 0; //!< stands in for the OpenXR work of a real pull update
 };
@@ -113,6 +114,10 @@ public:
         if (m_pushes++ == 0 && g_fake.first_push_delay_ms > 0)
         {
             std::this_thread::sleep_for(Ms(g_fake.first_push_delay_ms));
+        }
+        if (g_fake.push_delay_ms > 0)
+        {
+            std::this_thread::sleep_for(Ms(g_fake.push_delay_ms));
         }
         log_event(std::string("push hand ") + side(m_hand) + " t=" + std::to_string(sample_time_local_common_clock_ns));
     }
@@ -586,6 +591,18 @@ private:
     std::thread m_thread;
 };
 
+//! Largest "queue_max=<n>" on the bridge's status lines.
+uint64_t queue_max(const std::string& log)
+{
+    const std::regex pattern("queue_max=([0-9]+)");
+    uint64_t max = 0;
+    for (std::sregex_iterator it(log.begin(), log.end(), pattern), end; it != end; ++it)
+    {
+        max = std::max<uint64_t>(max, std::stoull((*it)[1]));
+    }
+    return max;
+}
+
 } // namespace
 
 TEST_CASE("Bridge opens plugin-session channels only on OPEN and releases them on CLOSE and disconnect",
@@ -1055,4 +1072,37 @@ TEST_CASE("The 5 s status line carries age, RTT, offset and clock", "[remote_dev
         "offset_ms=-?[0-9.]+ clock=two-way\n");
     std::smatch match;
     REQUIRE(std::regex_search(log, match, pattern));
+}
+
+TEST_CASE("A client sending faster than the bridge pushes keeps one queued sample per channel",
+          "[remote_device_bridge][unit]")
+{
+    BridgeOptions options;
+    options.max_sample_age = std::nullopt; // every sample that is not coalesced is pushed
+    options.stats_period = Ms(200);
+    g_fake.push_delay_ms = 20; // a slow OpenXR push
+    BridgeProcess bridge(options);
+    g_fake.push_delay_ms = 0;
+
+    RawClient client(bridge.port());
+    REQUIRE(accepted(client));
+    REQUIRE(client.send(protocol::FrameType::OpenHand, 1, protocol::encode_open_hand(XR_HAND_LEFT_EXT)));
+    REQUIRE(client.send(protocol::FrameType::OpenHand, 2, protocol::encode_open_hand(XR_HAND_RIGHT_EXT)));
+    REQUIRE(bridge.wait_log("open hand right"));
+
+    // As fast as the socket takes them: far more than the 20 ms push can apply.
+    constexpr uint64_t kSamples = 4000;
+    for (uint64_t i = 0; i < kSamples; ++i)
+    {
+        REQUIRE(client.send_hand_sample(static_cast<uint16_t>(1 + i % 2), core::os_monotonic_now_ns()));
+    }
+    REQUIRE(wait_until([&] { return status_sum(bridge.log(), "rx hand") == kSamples; }, Ms(15000)));
+    const std::string log = bridge.log();
+    REQUIRE(log.find(" queue_max=") != std::string::npos); // so a missing field cannot read as an empty queue
+    const uint64_t applied = status_sum(log, "applied");
+    INFO("queue_max " << queue_max(log) << ", applied " << applied << ", coalesced " << status_sum(log, "coalesced"));
+    // At most one sample per channel plus the odd control frame (heartbeats) ever waits.
+    CHECK(queue_max(log) <= 6);
+    CHECK(status_sum(log, "coalesced") == kSamples - applied);
+    CHECK(applied < kSamples / 10);
 }

@@ -82,6 +82,11 @@ struct Received
 {
     protocol::Frame frame;
     int64_t t_recv_ns;
+    //! Older samples of this channel this one replaced in the queue, and the replaced frame whose one-way clock
+    //! sample (receive - send) was smallest, so coalescing hides nothing from the offset estimate.
+    uint64_t coalesced = 0;
+    int64_t coalesced_t_send_ns = 0;
+    int64_t coalesced_t_recv_ns = 0;
 };
 
 //! HandOwners::owner index of a hand.
@@ -401,6 +406,10 @@ private:
             }
             {
                 std::lock_guard<std::mutex> lock(m_queue_mutex);
+                if (is_sample(received.frame.header.type))
+                {
+                    coalesce_into(received);
+                }
                 m_queue.push_back(std::move(received));
                 m_queue_max = std::max(m_queue_max, m_queue.size());
             }
@@ -410,8 +419,35 @@ private:
         m_queue_cv.notify_all();
     }
 
-    //! Swaps out the queue and applies it: control frames in order, samples coalesced to the newest per channel
-    //! (a slow OpenXR push must not turn into a growing backlog). False once the session has failed.
+    //! Under m_queue_mutex: the queued sample of `received`'s channel, if any, gives way to it. Latest wins per channel
+    //! as frames arrive, so a slow OpenXR push cannot grow the queue; `received` goes to the back, behind every
+    //! control frame that came before it, and control frames are never dropped or reordered.
+    void coalesce_into(Received& received)
+    {
+        const uint16_t channel_id = received.frame.header.channel_id;
+        const auto older = std::find_if(
+            m_queue.begin(), m_queue.end(),
+            [channel_id](const Received& queued)
+            { return is_sample(queued.frame.header.type) && queued.frame.header.channel_id == channel_id; });
+        if (older == m_queue.end())
+        {
+            return;
+        }
+        received.coalesced = older->coalesced + 1;
+        received.coalesced_t_send_ns = older->frame.header.t_send_monotonic_ns;
+        received.coalesced_t_recv_ns = older->t_recv_ns;
+        if (older->coalesced > 0 &&
+            remote_plugin_session::saturating_sub(older->coalesced_t_recv_ns, older->coalesced_t_send_ns) <
+                remote_plugin_session::saturating_sub(older->t_recv_ns, older->frame.header.t_send_monotonic_ns))
+        {
+            received.coalesced_t_send_ns = older->coalesced_t_send_ns;
+            received.coalesced_t_recv_ns = older->coalesced_t_recv_ns;
+        }
+        m_queue.erase(older);
+    }
+
+    //! Swaps out the queue and applies it in order; the reader has already coalesced samples to the newest per
+    //! channel. False once the session has failed.
     bool apply_queued()
     {
         std::deque<Received> batch;
@@ -419,28 +455,20 @@ private:
             std::lock_guard<std::mutex> lock(m_queue_mutex);
             batch.swap(m_queue);
         }
-        std::map<uint16_t, size_t> newest;
-        for (size_t i = 0; i < batch.size(); ++i)
+        for (const Received& received : batch)
         {
-            if (is_sample(batch[i].frame.header.type))
-            {
-                newest[batch[i].frame.header.channel_id] = i;
-            }
-        }
-        for (size_t i = 0; i < batch.size(); ++i)
-        {
-            const protocol::FrameHeader& header = batch[i].frame.header;
+            const protocol::FrameHeader& header = received.frame.header;
             if (is_sample(header.type))
             {
-                ++(header.type == protocol::FrameType::HandSample ? m_counts.rx_hand : m_counts.rx_schema);
-                if (newest[header.channel_id] != i)
+                (header.type == protocol::FrameType::HandSample ? m_counts.rx_hand : m_counts.rx_schema) +=
+                    1 + received.coalesced;
+                if (received.coalesced > 0)
                 {
-                    ++m_counts.coalesced;
-                    note_received(header, batch[i].t_recv_ns);
-                    continue;
+                    m_counts.coalesced += received.coalesced;
+                    m_clock.add_sample(received.coalesced_t_send_ns, received.coalesced_t_recv_ns);
                 }
             }
-            apply(batch[i]);
+            apply(received);
             if (m_done.load())
             {
                 return false;
