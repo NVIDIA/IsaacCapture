@@ -611,6 +611,13 @@ class StereoCameraStage(Stage):
                 # Some of camera_viz's sources hand out a bare view of device
                 # memory: as a CuPy array it has strides and suits a kernel.
                 src = cp.asarray(eye)
+                if src.shape[0] < sh or src.shape[1] < sw:
+                    # The kernels read the size the stage was set up for.
+                    raise RuntimeError(
+                        f"{self.name}: the camera delivered a {src.shape[1]}x"
+                        f"{src.shape[0]} image, smaller than the {sw}x{sh} it "
+                        "began with"
+                    )
                 stride = np.int64(src.strides[0])
                 if self._maps is None:
                     self._copy(
