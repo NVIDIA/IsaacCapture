@@ -540,7 +540,7 @@ jobs:
     - name: Build
       run: |
         cmake --build "${BUILD_DIR}" --parallel "$(nproc)" \
-          --target pose_provider_tests
+          --target pose_provider_plugin pose_provider_tests
 
     - name: Run Pose Provider tests
       run: ctest --test-dir "${BUILD_DIR}" -L pose_provider --no-tests=error --output-on-failure
