@@ -9,7 +9,7 @@
 import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import App from "./App";
-import { OVERVIEW_FIXTURE, RECTIFICATION_FIXTURE } from "./calibrationTestDoubles";
+import { CAMERA_RECORDING_FIXTURE, OVERVIEW_FIXTURE, RECTIFICATION_FIXTURE } from "./calibrationTestDoubles";
 import type { PreviewSnapshot } from "./captureProtocol";
 import { DAY_REPORT_FIXTURE, UPTIME_FIXTURE } from "./dayReportTestDoubles";
 import { GLOVES_MISSING } from "./glovesTestDoubles";
@@ -1055,6 +1055,75 @@ describe("calibration tools", () => {
     expect(send).not.toHaveBeenCalled();
     fireEvent.click(within(screen.getByRole("dialog", { name: "Settings" })).getByRole("button", { name: "Close" }));
     fireEvent.keyDown(window, { key: "w" });
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the take keys while a calibration tool records", () => {
+  /** What Settings and the headset tool read; the take itself is whatever the backend last answered a start with. */
+  const routes = (): Record<string, unknown> => ({
+    "/api/setup": SETUP_READY,
+    "/api/stations": STATIONS_FIXTURE,
+    "/api/operator-settings": OPERATOR_SETTINGS_FIXTURE,
+    "/api/tools": { tools: TOOLS_FIXTURE },
+    "/api/task-files": { files: [], imported: [] },
+    "/api/calibration": OVERVIEW_FIXTURE,
+    "/api/calibration/recording": CAMERA_RECORDING_FIXTURE,
+    "/api/calibration/recording/stop": { ...CAMERA_RECORDING_FIXTURE, phase: "failed", problem: "the take held no board" },
+    "/api/calibration/recording/cancel": { ...CAMERA_RECORDING_FIXTURE, phase: "failed", problem: "cancelled" },
+  });
+  /** The calibration take's commands sent so far, by route, in order. */
+  const sent = (fetched: ReturnType<typeof stubRoutes>) => fetched.mock.calls.filter(([url, init]) => url.startsWith("/api/calibration/recording") && init?.method === "POST").map(([url]) => url);
+
+  /** The headset tool on its Record step, over a page whose own take is being recorded. */
+  async function onRecordStep(send: Mock) {
+    mount({ controlToken: "token", operatorToken: "alex", sendRecordingCommand: send, recordingSnapshot: recording({ episodePhase: "RECORDING", currentEpisodeId: "e1", currentEpisodeElapsedMs: 0 }) });
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Settings" })).getByRole("button", { name: "Devices" }));
+    const tools = await screen.findByRole("region", { name: "Calibration tools" });
+    const row = within(tools).getAllByRole("listitem").find((item) => item.querySelector(".settings-list-name")?.textContent === "Headset calibration") as HTMLElement;
+    fireEvent.click(within(row).getByRole("button", { name: "Open" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Continue to recording" }));
+    return screen.findByRole("button", { name: "Start recording" });
+  }
+
+  it("starts, stops and discards the tool's take, and sends the page's recorder nothing", async () => {
+    // The first look for a take in progress finds none; from the start on the backend answers with the take.
+    const answers = routes();
+    const fetched = vi.fn(async (url: string, init?: RequestInit) => {
+      const looking = url === "/api/calibration/recording" && init?.method !== "POST" && !fetched.mock.calls.some(([asked, how]) => asked === url && how?.method === "POST");
+      if (looking) return new Response(JSON.stringify({ detail: "no calibration recording has been started" }), { status: 404 });
+      return url in answers ? new Response(JSON.stringify(answers[url]), { status: 200 }) : new Response("{}", { status: 503 });
+    });
+    vi.stubGlobal("fetch", fetched);
+    const send = vi.fn().mockResolvedValue({ outcome: "ok", reason: null });
+    await onRecordStep(send);
+    // W and A have no button yet: nothing is sent anywhere, the page's recorder included, though it is recording.
+    fireEvent.keyDown(document.body, { key: "w" });
+    fireEvent.keyDown(document.body, { key: "a" });
+    expect([sent(fetched), send.mock.calls]).toEqual([[], []]);
+    fireEvent.keyDown(document.body, { key: "s" });
+    expect(await screen.findByRole("button", { name: "Stop and keep" })).toBeTruthy();
+    fireEvent.keyDown(document.body, { key: "a" });
+    expect(await screen.findByRole("button", { name: "Record again" })).toBeTruthy();
+    fireEvent.keyDown(document.body, { key: "s" });
+    expect(await screen.findByRole("button", { name: "Stop and keep" })).toBeTruthy();
+    fireEvent.keyDown(document.body, { key: "w" });
+    await screen.findByText("The take was not kept: the take held no board");
+    expect(sent(fetched)).toEqual(["/api/calibration/recording", "/api/calibration/recording/cancel", "/api/calibration/recording", "/api/calibration/recording/stop"]);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("gives the keys back to the recording page once the tool and Settings are closed", async () => {
+    // No take is being recorded: the look for one goes unanswered, and the tool offers to start one.
+    const answers = routes();
+    delete answers["/api/calibration/recording"];
+    stubRoutes(answers);
+    const send = vi.fn().mockResolvedValue({ outcome: "ok", reason: null });
+    await onRecordStep(send);
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Headset calibration" })).getByRole("button", { name: "Close" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Settings" })).getByRole("button", { name: "Close" }));
+    fireEvent.keyDown(document.body, { key: "w" });
     expect(send).toHaveBeenCalledTimes(1);
   });
 });

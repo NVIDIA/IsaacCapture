@@ -40,6 +40,24 @@ and one corrected copy of a take exist at a time, whichever browser started them
 state lives in the backend's memory: a restarted backend has forgotten it, while the takes, the review files and
 everything installed remain. The Rectification tool holds its unsaved choices in the page alone.
 
+### Keys in the tools
+
+The recording page's own shortcuts are suspended while a tool is open. A tool that offers the same actions takes
+the same keys, for an operator whose hands hold the controllers, and shows each key beside the button it presses.
+
+On the Record step of Headset calibration:
+
+| Key | Does | Button |
+| --- | --- | --- |
+| `s` | Starts the calibration take, or records again after one was discarded or not kept. | Start recording, Record again |
+| `w` | Stops the take and keeps it. | Stop and keep |
+| `a` | Discards the take being recorded. Nothing of it is kept. | Discard |
+
+A key does what its button does and nothing else: it does nothing while its button is not shown or is held (a
+start or an end already on its way), and a take that was kept is not discarded by `a`. A key is ignored while a
+text field has focus, with Ctrl, Alt, Shift or the command key held, while a held key repeats, and while the 3D
+view has the keyboard. Settings, Display lists the keys.
+
 ## The calibration directory
 
 One flat directory for the machine the backend runs on: `EGOCAP_CALIBRATION_DIR`, else `<data root>/calibration`

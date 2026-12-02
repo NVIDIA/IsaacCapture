@@ -16,6 +16,9 @@
  * was covered on the live picture, and holds each measure against what the guide asks of it. A take's start,
  * and its end kept or discarded, are also given a sound unless the operator switched that off.
  *
+ * The recording page's keys work here as well, for an operator whose hands are full: S starts the take, W stops
+ * and keeps it, A discards it. Each key calls the handler of the button it is shown beside.
+ *
  * The dialog around it guards its close by what the recorder tells it: that a take is being recorded, and that
  * a start is on its way, which the backend finishes whether or not the page waits for it.
  */
@@ -36,6 +39,7 @@ import { formatElapsed } from "./RecordingPanel";
 import { sentence } from "./sentence";
 import { SettingsHttpError } from "./settingsApi";
 import { errorMessage } from "./settingsParts";
+import { KeyHint, TAKE_KEYS, useTakeKeys } from "./takeKeys";
 
 /** The calls the recorder makes; the real routes unless a test passes fakes. */
 export interface CalibrationRecorderBackend {
@@ -803,6 +807,14 @@ export function CalibrationRecorder({
       .finally(() => setPending(null));
   };
 
+  // Each key is its button's: offered only in the stage that shows the button, and guarded by the same handler.
+  const startOffered = stage === "before" || stage === "ended";
+  useTakeKeys(section, {
+    [TAKE_KEYS.start]: startOffered ? start : null,
+    [TAKE_KEYS.stop]: active ? () => end("stop") : null,
+    [TAKE_KEYS.discard]: active ? () => end("cancel") : null,
+  });
+
   const ending = pending === "stop" || pending === "cancel" || recording?.phase === "stopping";
   // The backend reports one phase for a take being ended, kept or discarded alike, so only an end asked for
   // here is named for what it is.
@@ -835,12 +847,14 @@ export function CalibrationRecorder({
           <LiveTake recording={recording} state={clock} pollFailure={pollFailure} />
           <div className="settings-actions">
             {/* Marked busy, not disabled, while a request is on its way: a disabled button gives up keyboard focus. */}
-            <button type="button" className="settings-primary" aria-busy={pending === "stop"} aria-disabled={ending} onClick={() => end("stop")}>
+            <button type="button" className="settings-primary" aria-busy={pending === "stop"} aria-disabled={ending} aria-keyshortcuts={TAKE_KEYS.stop} onClick={() => end("stop")}>
               {pending === "stop" ? "Stopping…" : "Stop and keep"}
             </button>
-            <button type="button" className="settings-danger" aria-busy={pending === "cancel"} aria-disabled={ending} onClick={() => end("cancel")}>
+            <KeyHint k={TAKE_KEYS.stop} />
+            <button type="button" className="settings-danger" aria-busy={pending === "cancel"} aria-disabled={ending} aria-keyshortcuts={TAKE_KEYS.discard} onClick={() => end("cancel")}>
               {pending === "cancel" ? "Discarding…" : "Discard"}
             </button>
+            <KeyHint k={TAKE_KEYS.discard} />
             {failure !== null && failure.action !== "start" && (
               <span className="settings-note tone-warning" role="alert">
                 {failure.action === "stop" ? "Not stopped" : "Not discarded"}: {failure.message}
@@ -874,11 +888,12 @@ export function CalibrationRecorder({
               : `The take was not kept: ${recording.problem ?? "the recorder gave no reason"}`}
         </p>
       )}
-      {(stage === "before" || stage === "ended") && (
+      {startOffered && (
         <div className="settings-actions">
-          <button type="button" className="settings-primary" aria-busy={starting} aria-disabled={starting} onClick={start}>
+          <button type="button" className="settings-primary" aria-busy={starting} aria-disabled={starting} aria-keyshortcuts={TAKE_KEYS.start} onClick={start}>
             {starting ? "Starting…" : recording === null ? "Start recording" : "Record again"}
           </button>
+          <KeyHint k={TAKE_KEYS.start} />
           {startFailure !== null && (
             <span className="settings-note tone-warning" role="alert">
               Not started: {startFailure}

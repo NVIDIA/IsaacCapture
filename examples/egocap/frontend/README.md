@@ -143,7 +143,9 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
   them, and so does the question before a pending take is discarded. At most one of Settings, End of day and a
   calibration tool is open. While any dialog is open the page behind it is inert and the recording shortcuts and
   voice commands are suspended; a calibration tool depends on that, since it records a take of its own while it is
-  open. A calibration tool takes Settings' place, and closing it returns to Settings on the Devices tab. Each dialog
+  open. A tool's take recorder takes `s`, `w` and `a` for its own Start, Stop and keep and Discard buttons
+  (`useTakeKeys` in `takeKeys.tsx`): it listens in the capture phase and keeps a key it may act on from every other
+  listener, so one press never acts on the tool and on the page. A calibration tool takes Settings' place, and closing it returns to Settings on the Devices tab. Each dialog
   holds keyboard focus and returns it to the control that opened it; the discard question can open over End of
   day, and then only the question holds focus and answers Escape (`useModalFocus` in `settingsParts.tsx`).
 - **Header.** Beside the capture mode and the feed's health stands upload's one line (`UploadHeaderLine` in
@@ -248,7 +250,8 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
     - *When drawing the tab fails*, `UploadBoundary` (`uploadParts.tsx`) shows one fixed sentence in its place
       and the rest of Settings stays; the form's boxes leave the page with the tab.
   - *Display* holds this browser's own choices: *Show the hand view* (see [Hand view](#hand-view)), then *Show the
-    side panel* and the side panel's width, then the keyboard shortcuts. Nothing on it needs the control token.
+    side panel* and the side panel's width, then the keyboard shortcuts: the recording page's, and the three keys a
+    calibration tool takes while it records a take, with where they apply. Nothing on it needs the control token.
   - *Advanced* shows what the deployment runs with, read-only. Its *Capture checks* card names the thresholds takes are
     judged by: whether a take marked bad is quarantined or flagged, the camera minimum rate, the frozen-stream limit,
     the defaults file's name and SHA-256, and what the station file changed. They are set in files, never from the page.

@@ -7,7 +7,7 @@
  * here is what the dialog gives it. */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
-import { SettingsPanel, type SettingsBackend, type StationSetup } from "./SettingsPanel";
+import { SettingsPanel, TAKE_TOOL_SHORTCUTS_WHERE, type SettingsBackend, type StationSetup } from "./SettingsPanel";
 import { SettingsHttpError, type OperatorSettings, type TaskFileListing } from "./settingsApi";
 import { KITCHEN_FIXTURE, OPERATOR_SETTINGS_FIXTURE, SETTINGS_FIXTURE, STATIONS_FIXTURE, TASK_FILES_FIXTURE, TOOLS_FIXTURE, fakeStationRegistry, outlastRenderSlice } from "./settingsTestDoubles";
 import type { SetupStatus } from "./setupApi";
@@ -604,6 +604,27 @@ describe("Display tab", () => {
     renderPanel({ sidebarWidth: 460, initialTab: "display" });
     expect(screen.getByText("460 px (default)")).toBeTruthy();
     expect((screen.getByRole("button", { name: "Reset side panel width" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe("Display tab's keyboard shortcuts", () => {
+  /** Each key of a list of shortcuts with what it does, in order. */
+  const listed = (label: string) =>
+    Array.from(document.querySelectorAll(`dl[aria-label="${label}"] > div`)).map((row) => [row.querySelector("kbd")?.textContent, row.querySelector("dt")?.textContent]);
+
+  it("lists the recording page's shortcuts, then the same three keys in a tool that records a take, with where they apply", () => {
+    renderPanel({ initialTab: "display" });
+    const card = screen.getByRole("region", { name: "Keyboard shortcuts" });
+    expect(listed("On the recording page").map(([key]) => key)).toEqual(["s", "w", "a", "t", "r", "Space", "Enter / Esc"]);
+    expect(listed("In a calibration tool that records a take")).toEqual([
+      ["s", "Start recording the calibration take"],
+      ["w", "Stop the calibration take and keep it"],
+      ["a", "Discard the calibration take"],
+    ]);
+    expect(TAKE_TOOL_SHORTCUTS_WHERE).toBe(
+      "On the Record step of Headset calibration. The recording page's own shortcuts are suspended while a tool is open, so a key pressed there acts on the tool's take only.",
+    );
+    expect(within(card).getByText(TAKE_TOOL_SHORTCUTS_WHERE)).toBeTruthy();
   });
 });
 

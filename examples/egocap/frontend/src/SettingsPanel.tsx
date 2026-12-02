@@ -478,6 +478,34 @@ const SHORTCUTS: ReadonlyArray<[string, string]> = [
   ["Enter / Esc", "Save / cancel the task editor"],
 ];
 
+/** The same three keys inside a calibration tool that records a take, each with what it does there. A tool shows
+ * the key beside the button it presses. */
+const TAKE_TOOL_SHORTCUTS: ReadonlyArray<[string, string]> = [
+  ["s", "Start recording the calibration take"],
+  ["w", "Stop the calibration take and keep it"],
+  ["a", "Discard the calibration take"],
+];
+
+/** Where those keys apply, said over their list. */
+export const TAKE_TOOL_SHORTCUTS_WHERE =
+  "On the Record step of Headset calibration. The recording page's own shortcuts are suspended while a tool is open, so a key pressed there acts on the tool's take only.";
+
+/** A list of keys, each beside what it does. */
+function ShortcutList({ label, shortcuts }: { label: string; shortcuts: ReadonlyArray<[string, string]> }) {
+  return (
+    <dl className="kv-list settings-shortcuts" aria-label={label}>
+      {shortcuts.map(([key, action]) => (
+        <div key={key}>
+          <dt>{action}</dt>
+          <dd>
+            <kbd>{key}</kbd>
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
 /** This browser's choices: whether the hand view is shown, whether the side panel is open and how wide it is; then
  * the shortcuts. */
 function DisplayTab({
@@ -519,16 +547,10 @@ function DisplayTab({
         </div>
       </Card>
       <Card title="Keyboard shortcuts" lead="Active while no text field has focus.">
-        <dl className="kv-list settings-shortcuts">
-          {SHORTCUTS.map(([key, action]) => (
-            <div key={key}>
-              <dt>{action}</dt>
-              <dd>
-                <kbd>{key}</kbd>
-              </dd>
-            </div>
-          ))}
-        </dl>
+        <ShortcutList label="On the recording page" shortcuts={SHORTCUTS} />
+        <h4 className="check-group">In a calibration tool that records a take</h4>
+        <p className="settings-note">{TAKE_TOOL_SHORTCUTS_WHERE}</p>
+        <ShortcutList label="In a calibration tool that records a take" shortcuts={TAKE_TOOL_SHORTCUTS} />
       </Card>
     </>
   );

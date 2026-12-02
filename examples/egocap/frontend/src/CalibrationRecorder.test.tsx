@@ -1026,6 +1026,160 @@ describe("ending the take", () => {
   });
 });
 
+describe("the take keys", () => {
+  /** Press one key the way the keyboard does: on whatever has focus. */
+  const press = (key: string, init: KeyboardEventInit = {}) => fireEvent.keyDown(document.activeElement ?? document.body, { key, ...init });
+  /** How often the backend was asked to start, stop and discard. */
+  const asked = (backend: ReturnType<typeof fakeRecorderBackend>) => [backend.start.mock.calls.length, backend.stop.mock.calls.length, backend.cancel.mock.calls.length];
+  /** The keys drawn on the page, each with the button it comes straight after. */
+  const keysBeside = () => Array.from(document.querySelectorAll("kbd.take-key")).map((key) => [key.previousElementSibling?.textContent, key.textContent]);
+
+  it("shows S beside Start recording, and W and A beside Stop and keep and Discard", async () => {
+    await renderRecorder();
+    expect(keysBeside()).toEqual([["Start recording", "s"]]);
+    expect(button("Start recording").getAttribute("aria-keyshortcuts")).toBe("s");
+    fireEvent.click(button("Start recording"));
+    await settle();
+    expect(keysBeside()).toEqual([
+      ["Stop and keep", "w"],
+      ["Discard", "a"],
+    ]);
+    expect([button("Stop and keep").getAttribute("aria-keyshortcuts"), button("Discard").getAttribute("aria-keyshortcuts")]).toEqual(["w", "a"]);
+    // A key adds nothing to its button's name.
+    expect(buttons()).toEqual(["Stop and keep", "Discard"]);
+  });
+
+  it("starts the take on S before one is recorded, where W and A have no button and do nothing", async () => {
+    const { backend } = await renderRecorder();
+    press("w");
+    press("a");
+    await settle();
+    expect(asked(backend)).toEqual([0, 0, 0]);
+    press("s");
+    await settle();
+    expect(backend.start).toHaveBeenCalledWith("tok", CAMERA_REQUEST);
+    expect(asked(backend)).toEqual([1, 0, 0]);
+    expect(buttons()).toEqual(["Stop and keep", "Discard"]);
+  });
+
+  it("stops and keeps the take on W while it records, where S has no button and does nothing", async () => {
+    const { backend, props } = await renderRecording();
+    press("s");
+    await settle();
+    expect(asked(backend)).toEqual([1, 0, 0]);
+    press("w");
+    await settle();
+    expect(asked(backend)).toEqual([1, 1, 0]);
+    expect(props.onSaved).toHaveBeenCalledWith(SAVED_TAKE);
+  });
+
+  it("discards the take on A while it records, and records again on S", async () => {
+    const { backend, props } = await renderRecording();
+    press("a");
+    await settle();
+    expect(asked(backend)).toEqual([1, 0, 1]);
+    expect(screen.getByRole("alert").textContent).toBe("The take was discarded.");
+    expect(props.onSaved).not.toHaveBeenCalled();
+    expect(keysBeside()).toEqual([["Record again", "s"]]);
+    press("s");
+    await settle();
+    expect(asked(backend)).toEqual([2, 0, 1]);
+  });
+
+  it("does nothing on any key once the take is saved and handed on", async () => {
+    const { backend } = await renderRecording();
+    press("w");
+    await settle();
+    expect(screen.queryByRole("button")).toBeNull();
+    for (const key of ["s", "w", "a"]) press(key);
+    await settle();
+    expect(asked(backend)).toEqual([1, 1, 0]);
+  });
+
+  it("does nothing on any key while a take the dialog knows of is still to be read", async () => {
+    const { backend } = withHeldPolls();
+    await renderRecorder({ takeInProgress: true }, backend);
+    expect(screen.getByRole("status").textContent).toBe("Reading the take that is being recorded…");
+    for (const key of ["s", "w", "a"]) press(key);
+    await settle();
+    expect(asked(backend)).toEqual([0, 0, 0]);
+  });
+
+  it("sends a start once however often S is pressed while it is on its way", async () => {
+    const backend = fakeRecorderBackend();
+    backend.start.mockImplementation(() => new Promise(() => {}));
+    await renderRecorder({}, backend);
+    press("s");
+    press("s");
+    fireEvent.click(button("Starting…"));
+    expect(backend.start).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends one end however the keys are pressed while it is on its way, as the held buttons do", async () => {
+    const backend = fakeRecorderBackend();
+    await renderRecording({}, backend);
+    backend.stop.mockImplementation(() => new Promise(() => {}));
+    press("w");
+    press("w");
+    press("a");
+    expect(asked(backend)).toEqual([1, 1, 0]);
+  });
+
+  it("ends nothing from the keys while another browser is already ending the take", async () => {
+    const { backend } = await renderRecording();
+    backend.recording = { ...CAMERA_RECORDING_FIXTURE, phase: "stopping" };
+    await settle(RECORDER_POLL_MS);
+    press("w");
+    press("a");
+    expect(asked(backend)).toEqual([1, 0, 0]);
+  });
+
+  it("takes no key typed into a text field, pressed with a modifier, or repeated by a held key", async () => {
+    const field = document.createElement("input");
+    document.body.appendChild(field);
+    const { backend } = await renderRecorder();
+    field.focus();
+    press("s");
+    field.remove();
+    for (const held of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }, { shiftKey: true }, { repeat: true }]) press("s", held);
+    await settle();
+    expect(asked(backend)).toEqual([0, 0, 0]);
+  });
+
+  it("takes no key while the 3D view owns the keyboard", async () => {
+    const view = document.createElement("iframe");
+    document.body.appendChild(view);
+    const { backend } = await renderRecorder();
+    view.focus();
+    press("s");
+    view.remove();
+    await settle();
+    expect(asked(backend)).toEqual([0, 0, 0]);
+  });
+
+  it("takes the keys with focus on its own sound checkbox", async () => {
+    const { backend } = await renderRecorder();
+    screen.getByRole("checkbox").focus();
+    press("s");
+    await settle();
+    expect(asked(backend)).toEqual([1, 0, 0]);
+  });
+
+  it("keeps each key from a listener the page added for the same key", async () => {
+    const page = vi.fn();
+    window.addEventListener("keydown", page);
+    const { backend } = await renderRecorder();
+    for (const key of ["s", "w", "a"]) fireEvent.keyDown(window, { key });
+    await settle();
+    for (const key of ["s", "w", "a"]) press(key);
+    await settle();
+    window.removeEventListener("keydown", page);
+    expect(page).not.toHaveBeenCalled();
+    // One take was started, and then stopped: each press acted once, here.
+    expect(asked(backend)).toEqual([1, 1, 0]);
+  });
+});
+
 describe("the take's cues", () => {
   /** A browser with a voice; what it was asked to say is returned as it is said. */
   function withVoice() {

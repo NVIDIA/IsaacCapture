@@ -3931,6 +3931,21 @@ below for the narrow/stacked layout). */
   color: var(--text-secondary);
 }
 
+/* The key that presses a button, shown close beside it: drawn as the Settings list of shortcuts draws a key. */
+.take-key {
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--canvas);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+/* Tucked against its button, inside a row whose gap would otherwise set it as far off as the next button. */
+.settings-actions .take-key {
+  margin-left: calc(-1 * var(--space-2));
+}
+
 /* The solve and its result. */
 .calib-progress {
   width: 100%;
