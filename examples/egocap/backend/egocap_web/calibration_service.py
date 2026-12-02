@@ -6,7 +6,7 @@
 its install, the board last used, and which take a tool means.
 
 A calibration take is recorded through the recording coordinator like any other take, under a task text of its
-own and exempt from the capture checks: a board waved at one camera or hands held still would be rejected or set
+own and exempt from the capture checks: a board waved at one camera would be rejected or set
 aside as a bad take. Its storage integrity is still checked. The operator's task text is put back when the take
 ends, whoever ends it. What became of a take is read in the recording page's own words (take_outcome.py), and a
 refusal of the recorder is worded as the page's commands are answered. Everything here is kept in memory: a
@@ -37,7 +37,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-import cv2
 import numpy as np
 
 from capture_server import protocol as capture_protocol
@@ -57,10 +56,8 @@ from egocap.calibration.files import (
     HEAD_INTRINSICS,
     PINHOLE,
     ROLE_INTRINSICS,
-    WRIST_OFFSETS,
     CalibrationFileError,
     Intrinsics,
-    load_headset_extrinsics,
     load_intrinsics,
     picture_size_note,
     pose_source_problem,
@@ -68,10 +65,8 @@ from egocap.calibration.files import (
 )
 from egocap.calibration.grading import field_of_view_line
 from egocap.calibration.guidance import HEAD_TRACKING_HINT, CaptureGuide, annotate
-from egocap.calibration.hand_view import HandViewError, HandViewGuide
 from egocap.calibration.rectification_files import TAKE_RECORDED_CORRECTED, StreamsState
-from egocap.calibration.take import CalibrationTake
-from egocap.calibration.wrist_offset import SIDES
+from egocap.calibration.take import SIDES, CalibrationTake
 from egocap.recording.constants import PENDING_SUFFIX
 from egocap.recording.episode_layout import write_json_atomic
 
@@ -99,10 +94,8 @@ from .capture_preview import TrackingSlot
 from .operator_settings import OperatorSettingsError, OperatorSettingsStore
 from .recording_adapter import (
     PICO_CONTROLLER_SOURCE,
-    build_manus_glove_fields,
     build_pico_controller_fields,
     convert_controller_aim_pose,
-    convert_hand_pose,
     convert_head_pose,
 )
 from .recording_command import RECORDER_REFUSALS, interrupted_take, normalize_operator, refusal_sentence
@@ -123,8 +116,8 @@ from .streams_state import SessionFiles, streams_unknown
 
 logger = logging.getLogger("isaaccapture.egocap.calibration_service")
 
-#: The tools that record a calibration take, as a request names them.
-CAMERA_TOOL, GLOVE_TOOL = "camera", "glove"
+#: The tool that records a calibration take, as a request names it.
+CAMERA_TOOL = "camera"
 #: Where a calibration recording stands, and where the camera solve stands.
 RECORDING, STOPPING, SAVED, FAILED = "recording", "stopping", "saved", "failed"
 IDLE, RUNNING, DONE = "idle", "running", "done"
@@ -133,14 +126,12 @@ PARTS = ("intrinsics", "extrinsics")
 
 #: The checklist item a calibration take is not held for: the take is what produces those files.
 CALIBRATION_ITEMS = frozenset({"calibration"})
-#: The tracking devices each tool's take records with. A station's requirement of any other device does not
+#: The tracking devices a tool's take records with. A station's requirement of any other device does not
 #: hold that tool's take: the headset calibration records the headset and both controllers (the recorder keeps
-#: tracking only while all three are tracked) and no glove; the controller-glove offset is fitted on all five.
+#: tracking only while all three are tracked) and no glove.
 TOOL_DEVICES = {
     CAMERA_TOOL: frozenset({"headset", "controller_left", "controller_right"}),
-    GLOVE_TOOL: frozenset(TRACKING_DEVICES),
 }
-GLOVE_PHRASE = "controller–glove offset"
 #: The lens models a camera's intrinsics are solved with, and the one each camera type's lens needs when a
 #: request names none: a wide-angle lens is a fisheye, and a lens of an unknown type is taken for the other.
 LENS_MODELS = (PINHOLE, FISHEYE)
@@ -156,6 +147,7 @@ ALREADY_ENDING = "the calibration take is already being stopped"
 TAKE_BEING_WRITTEN = "finish the take being recorded first"
 #: An interrupted take holds the recorder until the operator resolves it, which the recording page does.
 INTERRUPTED_TAKE_WAITS = "an interrupted take is waiting; recover or discard it on the recording page first"
+#: Said by the live check of a head camera whose installed calibration cannot be checked against.
 CALIBRATE_HEADSET_FIRST = "calibrate the headset first"
 INTRINSICS_FIRST = "the head camera's intrinsics must be installed before its position is solved alone"
 RECORD_A_TAKE_FIRST = "record a calibration take first"
@@ -190,13 +182,9 @@ NO_TRACKING_RECORDED = (
     "no tracking was recorded: the recorder stores it only while the headset and both controllers are tracked, "
     "and a take without any is not kept"
 )
-#: Said while a guide counts nothing, because the take stores no rows of the moment to solve or label from.
+#: Said while a guide counts nothing, because the take stores no rows of the moment to solve from.
 VIEWS_NOT_COUNTED = (
     "Nothing is counted meanwhile: the camera's position is solved only from moments the take holds tracking for."
-)
-HANDS_NOT_COUNTED = (
-    "Neither hand is counted meanwhile: only a moment the take holds the headset, both controllers and both "
-    "gloves for can be labelled."
 )
 #: What an install's reply says of the takes recorded next; a session copies the calibration files as it opens.
 BATCH_ENDED = "A new batch was started, so the takes recorded from now on carry this calibration."
@@ -234,8 +222,6 @@ _MAX_TAKE_CHARS = 512
 _MAX_SCANNED_FRAMES = 3600
 #: A camera lags tracking by tens of milliseconds; a second is a typing mistake.
 _MAX_LATENCY_MS = 1000.0
-#: Colour (BGR) of the dot drawn where each controller appears in the head camera's picture.
-_SIDE_COLOURS = {"left": (255, 160, 0), "right": (0, 160, 255)}
 
 _PENDING_DIR = re.compile(EPISODE_DIR.pattern + re.escape(PENDING_SUFFIX))
 _PICK_IMAGE = re.compile(r"pick_\d+\.jpg")
@@ -251,10 +237,10 @@ class RecordingRequest:
 
     tool: str
     operator: str
-    #: The camera tool's role, what it will solve, and the board the take shows; None for the glove tool.
-    role: str | None = None
-    mode: str | None = None
-    board: BoardSpec | None = None
+    #: The camera tool's role, what it will solve, and the board the take shows.
+    role: str
+    mode: str
+    board: BoardSpec
     #: The lens model the take is recorded for, as the request names it; None leaves it to the camera type's
     #: default, and means nothing for a take that solves no lens.
     model: str | None = None
@@ -283,13 +269,8 @@ class LiveTracking:
 
     head: np.ndarray | None
     controllers: dict[str, np.ndarray | None]
-    #: Whether each glove sends the valid wrist joint the recorder needs of a hand; kept per glove so a hint
-    #: can name the one that does not.
-    gloves: dict[str, bool]
     #: Whether the recorder would write a tracking row from this sample; a take with none is not kept.
     recorded: bool = False
-    #: Whether the recorder would write a glove row from this sample: one row holds both hands, or is left out.
-    glove_row: bool = False
 
 
 @dataclass(frozen=True)
@@ -328,8 +309,6 @@ class _Recording:
     started: float
     #: The lens model the take is recorded for, the default filled in; None for a take that solves no lens.
     model: str | None = None
-    #: The head camera as this run's pictures show it, and its pose, which the glove tool's guide projects with.
-    head: tuple[Intrinsics, np.ndarray] | None = None
     phase: str = RECORDING
     #: True while this service's own stop or discard is in flight; reported as the stopping phase.
     ending: bool = False
@@ -337,7 +316,7 @@ class _Recording:
     take: str | None = None
     problem: str | None = None
     #: Built from the first live picture, whose size it needs.
-    guide: CaptureGuide | HandViewGuide | None = None
+    guide: CaptureGuide | None = None
     guide_record: dict[str, Any] = field(default_factory=dict)
     preview: dict[str, Any] | None = None
     #: The live picture last looked at, by where it came from and its place there, and whether a poll is
@@ -431,14 +410,12 @@ def _role_and_mode(body: Mapping[str, Any]) -> tuple[str, str]:
 def parse_recording_request(body: Mapping[str, Any]) -> RecordingRequest:
     """A recording request from its JSON body; a 400 for a malformed one."""
     tool = body.get("tool")
-    if tool not in (CAMERA_TOOL, GLOVE_TOOL):
-        raise CalibrationRefusal(400, "tool must be camera or glove")
+    if tool != CAMERA_TOOL:
+        raise CalibrationRefusal(400, "tool must be camera")
     # The same normalisation recording commands apply, so a calibration take is attributed like any other.
     operator = normalize_operator(body.get("operator"))
     if operator is None:
         raise CalibrationRefusal(400, "enter an operator name before recording")
-    if tool == GLOVE_TOOL:
-        return RecordingRequest(GLOVE_TOOL, operator)
     role, mode = _role_and_mode(body)
     return RecordingRequest(CAMERA_TOOL, operator, role, mode, parse_board(body.get("board")), _lens_model(body))
 
@@ -509,7 +486,7 @@ def remember_board(directory: Path, spec: BoardSpec) -> None:
 
 def live_tracking(payload: bytes | None) -> LiveTracking:
     """A tracking payload as poses, through the recorder's own conversions, so a guide sees what a take records."""
-    untracked = LiveTracking(None, {side: None for side in SIDES}, {side: False for side in SIDES})
+    untracked = LiveTracking(None, {side: None for side in SIDES})
     if payload is None:
         return untracked
     try:
@@ -519,11 +496,8 @@ def live_tracking(payload: bytes | None) -> LiveTracking:
     return LiveTracking(
         head=convert_head_pose(values),
         controllers={side: convert_controller_aim_pose(values, side) for side in SIDES},
-        # A hand is one the recorder can write when its wrist joint is valid, which this conversion requires.
-        gloves={side: convert_hand_pose(values, side) is not None for side in SIDES},
-        # Asked of the recorder's own row builders, so the guide and the take cannot disagree on what is stored.
+        # Asked of the recorder's own row builder, so the guide and the take cannot disagree on what is stored.
         recorded=build_pico_controller_fields(values) is not None,
-        glove_row=build_manus_glove_fields(values) is not None,
     )
 
 
@@ -560,39 +534,25 @@ def _no_guide(reason: str) -> dict[str, Any]:
     return {"available": False, "unavailable_reason": reason, "ready": False, "hints": []}
 
 
-#: The hand guide's hint that a glove sends no joints, by glove.
-_GLOVE_HINTS = {side: HandViewGuide.GLOVE_HINT.format(side=side) for side in SIDES}
-#: The guides' own hints about a device, untracked or silent. A guide's record is of the tracking sample that
+#: The guide's own hints about a device that is not tracked. A guide's record is of the tracking sample that
 #: came with its last picture, and a poll can bring a newer sample with no new picture: the service says what
 #: the newest one shows in their place.
-_DEVICE_HINTS = frozenset(
-    {
-        HEAD_TRACKING_HINT,
-        HandViewGuide.HEADSET_HINT,
-        *(HandViewGuide.CONTROLLER_HINT.format(side=side) for side in SIDES),
-        *_GLOVE_HINTS.values(),
-    }
-)
-#: What each tool's guide says while it counts nothing.
-_NOT_COUNTED = {CAMERA_TOOL: VIEWS_NOT_COUNTED, GLOVE_TOOL: HANDS_NOT_COUNTED}
+_DEVICE_HINTS = frozenset({HEAD_TRACKING_HINT})
 
 
 def _counted(request: RecordingRequest, tracking: LiveTracking) -> bool:
     """Whether the take stores what its guide counts from, for the moment of a tracking sample. A picture of
     any other moment is looked at and credited nothing."""
-    if request.tool == GLOVE_TOOL:
-        # A hand can be labelled only in a frame the take holds both rows for.
-        return tracking.recorded and tracking.glove_row
     # A position is solved from the frames that have a head pose, and the guide counts one set of views for
     # both parts. A take for the intrinsics alone is solved from every frame.
     return request.mode == "intrinsic" or tracking.recorded
 
 
 def _follows_head_track(request: RecordingRequest) -> bool:
-    """Whether a take's guide reads the head's motion from every head pose that arrives: the camera tool's,
-    where the camera's position is solved. One pose per picture is too coarse to tell a head whose position
-    is lost from one that is tracked, since both move little between two pictures' poses."""
-    return request.tool == CAMERA_TOOL and request.mode != "intrinsic"
+    """Whether a take's guide reads the head's motion from every head pose that arrives: where the camera's
+    position is solved. One pose per picture is too coarse to tell a head whose position is lost from one
+    that is tracked, since both move little between two pictures' poses."""
+    return request.mode != "intrinsic"
 
 
 def head_track(
@@ -621,19 +581,6 @@ def head_track(
             track.append((seconds, tracking.head))
             after = seconds
     return track
-
-
-def _with_controller_dots(frame: np.ndarray, record: Mapping[str, Any]) -> np.ndarray:
-    """A copy of the head camera's picture with a dot where each controller appears in it."""
-    shown = frame.copy()
-    radius = max(4, round(min(frame.shape[:2]) / 60))
-    for side in SIDES:
-        hand = record["hands"][side]
-        # A controller outside the picture has a pixel too; only one inside it can be drawn.
-        if hand["in_view"]:
-            u, v = hand["pixel"]
-            cv2.circle(shown, (round(u), round(v)), radius, _SIDE_COLOURS[side], -1, cv2.LINE_AA)
-    return shown
 
 
 def _intrinsics_figures(record: Mapping[str, Any]) -> dict[str, Any]:
@@ -718,9 +665,9 @@ def solve_result(result: CameraCalibrationResult, images: int) -> dict[str, Any]
     return finite(figures)
 
 
-#: The files whose poses come from the tracking: a head-camera position and the wrist offsets. One that does
-#: not say it was made with this application's tracking is listed with why it is not built on.
-_POSE_FILES = frozenset({HEAD_EXTRINSICS, WRIST_OFFSETS})
+#: The file whose poses come from the tracking: a head-camera position. One that does not say it was made
+#: with this application's tracking is listed with why it is not built on.
+_POSE_FILES = frozenset({HEAD_EXTRINSICS})
 
 
 def _file_row(
@@ -812,10 +759,9 @@ def _ledger_rows(ledger: Mapping[str, Any]) -> dict[str, Any]:
 class CalibrationService:
     """One station's calibration tools: at most one calibration recording and one camera solve at a time.
 
-    It is also what the other calibration route modules ask: the glove tool's
-    (``calibration_common.CalibrationHost``) the calibration directory, the camera of a role, whether a take
-    is being written, which take a tool means, and to make an install reach the takes recorded next; the
-    rectification tool's (``rectification_service.RectificationHost``) a camera's live picture besides.
+    It is also what the rectification tool's route module asks
+    (``rectification_service.RectificationHost``): the calibration directory, the camera of a role, whether a
+    take is being written, and a camera's live picture.
     """
 
     def __init__(
@@ -871,7 +817,7 @@ class CalibrationService:
         self._swap: _TaskSwap | None = None
         #: The take each tool's last recording saved, by tool, relative to the recording output.
         self._last_take: dict[str, str] = {}
-        #: The camera take kept last, with what it was recorded for; a glove take kept after it leaves it be.
+        #: The camera take kept last, with what it was recorded for.
         self._last_camera_take: dict[str, Any] | None = None
         self._job: _Job | None = None
         # True while a solve request is being prepared, before its job exists.
@@ -1035,17 +981,16 @@ class CalibrationService:
             if model is not None:
                 self._refuse_lens_of_corrected_video(camera)
             directory = self.calibration_dir()
-            head = await asyncio.to_thread(self._take_prerequisites, request, camera, directory)
+            await asyncio.to_thread(self._take_prerequisites, request, camera, directory)
             # The files were read off the loop; the recorder may have started something meanwhile.
             self._refuse_unless_recorder_free()
-            recording = await self._begin_take(request, camera, head, model)
+            recording = await self._begin_take(request, camera, model)
             self._recording = recording
         finally:
             self._starting = False
             # Also after a refused start whose task text could not be put back at once.
             self._watch_if_needed()
-        if request.board is not None:
-            await self._remember_board(request.board)
+        await self._remember_board(request.board)
         await self._look(recording)
         return self._status(recording)
 
@@ -1060,7 +1005,7 @@ class CalibrationService:
 
     def _model_for(self, mode: str | None, named: str | None) -> str | None:
         """The lens model a take or a solve of ``mode`` is for: the one its request names, else the camera
-        type's default. None where no lens is solved: a position alone, and the glove tool's take."""
+        type's default. None where no lens is solved: a position alone."""
         if mode is None or mode == "extrinsic":
             return None
         return named or self.default_model()
@@ -1077,7 +1022,7 @@ class CalibrationService:
 
     def _camera_to_record(self, request: RecordingRequest) -> str:
         """The camera the take is for, refused unless the station assigns one and the session offers it."""
-        role = request.role or HEAD_ROLE
+        role = request.role
         camera = self.camera_for(role)
         if camera is None:
             raise CalibrationRefusal(409, f"no camera is assigned to the {ROLE_PHRASES[role]} role")
@@ -1086,60 +1031,31 @@ class CalibrationService:
             raise CalibrationRefusal(409, bounded(f"camera {camera!r} is not offered by the capture session"))
         return camera
 
-    def _take_prerequisites(
-        self, request: RecordingRequest, camera: str, directory: Path
-    ) -> tuple[Intrinsics, np.ndarray] | None:
+    def _take_prerequisites(self, request: RecordingRequest, camera: str, directory: Path) -> None:
         """What a take needs from the disk before it starts: the files its session will carry of this run's
         rectification, and the installed calibration it builds on; file work, for a worker thread."""
         # Asked before the recorder is: its own refusal of a session over a missing file names the directory.
         missing = None if self._session_files is None else self._session_files.ensure()
         if missing is not None:
             raise CalibrationRefusal(409, missing)
-        return self._installed_prerequisites(request, camera, directory)
+        self._installed_prerequisites(request, camera, directory)
 
-    def _installed_prerequisites(
-        self, request: RecordingRequest, camera: str, directory: Path
-    ) -> tuple[Intrinsics, np.ndarray] | None:
-        """The installed calibration a take of ``camera`` builds on, refused when it is missing or was solved
-        for another camera; file work, for a worker thread. The glove tool's guide projects with the head
-        camera as this run's pictures show it, which is returned with its pose."""
-        glove = request.tool == GLOVE_TOOL
+    def _installed_prerequisites(self, request: RecordingRequest, camera: str, directory: Path) -> None:
+        """Refuse a take of ``camera`` whose installed calibration, the one it builds on, is missing or was
+        solved for another camera; file work, for a worker thread."""
         # A take that solves the intrinsics itself builds on nothing installed.
-        if not glove and request.mode != "extrinsic":
-            return None
-        why = CALIBRATE_HEADSET_FIRST if glove else INTRINSICS_FIRST
+        if request.mode != "extrinsic":
+            return
         try:
-            # The position is solved against the installed camera matrix; the glove tool looks through both
-            # head files.
+            # The position is solved against the installed camera matrix.
             intrinsics = load_intrinsics(directory / HEAD_INTRINSICS)
-            stamps = [other_camera_problem(intrinsics.record, camera, HEAD_INTRINSICS)]
-            headset_camera = None
-            if glove:
-                headset_camera = load_headset_extrinsics(directory / HEAD_EXTRINSICS)
-                # Read once more for its stamps: the loader gives the pose, not the camera it is of or the
-                # tracking it was measured against.
-                position = read_json_object(directory / HEAD_EXTRINSICS)
-                stamps.append(other_camera_problem(position, camera, HEAD_EXTRINSICS))
-                stamps.append(pose_source_problem(position, HEAD_EXTRINSICS))
         except CalibrationFileError as exc:
-            raise CalibrationRefusal(409, bounded(f"{why}: {exc}")) from None
-        elsewhere = next(filter(None, stamps), None)
+            raise CalibrationRefusal(409, bounded(f"{INTRINSICS_FIRST}: {exc}")) from None
+        elsewhere = other_camera_problem(intrinsics.record, camera, HEAD_INTRINSICS)
         if elsewhere is not None:
-            raise CalibrationRefusal(409, bounded(f"{why}: {elsewhere}"))
-        if not glove:
-            return None
-        try:
-            # A picture the bridge corrected is one of the corrected camera, which the lens's numbers do not fit.
-            corrected = self._streams.corrected_camera(camera)
-        except CalibrationFileError as unusable:
-            raise CalibrationRefusal(
-                409, bounded(f"this camera's video is being corrected, and {unusable}")
-            ) from None
-        return (intrinsics if corrected is None else corrected), headset_camera
+            raise CalibrationRefusal(409, bounded(f"{INTRINSICS_FIRST}: {elsewhere}"))
 
-    async def _begin_take(
-        self, request: RecordingRequest, camera: str, head: tuple[Intrinsics, np.ndarray] | None, model: str | None
-    ) -> _Recording:
+    async def _begin_take(self, request: RecordingRequest, camera: str, model: str | None) -> _Recording:
         """Put the calibration task text in place and start the take, exempt from the capture checks; the
         operator's text goes back if the start is refused."""
         coordinator = self._context.coordinator
@@ -1149,8 +1065,7 @@ class CalibrationService:
         if not ready:
             raise CalibrationRefusal(409, bounded(reason or SOURCES_NOT_READY))
         before = coordinator.snapshot().context
-        what = GLOVE_PHRASE if request.tool == GLOVE_TOOL else ROLE_PHRASES[request.role]
-        swap = _TaskSwap(f"Calibration: {what}", before.task_text, before.task_details)
+        swap = _TaskSwap(f"Calibration: {ROLE_PHRASES[request.role]}", before.task_text, before.task_details)
         try:
             coordinator.set_task(swap.calibration_text, task_details="")
         except CoordinatorBusyError as exc:
@@ -1159,8 +1074,8 @@ class CalibrationService:
         # The coordinator announces no task change of its own; viewers are sent one when this advances.
         self._context.revision += 1
         try:
-            # Exempt, for every take either tool starts: a board waved at one camera and hands held still are
-            # what the capture checks reject or set aside. The flag is this code's own: no request names it.
+            # Exempt, for every take a tool starts: a board waved at one camera is what the capture checks
+            # reject or set aside. The flag is this code's own: no request names it.
             # It is held only by what its tool records with: said with the take, for whoever gates it.
             episode = await coordinator.start_episode(
                 request.operator, exempt_from_capture_checks=True, devices=TOOL_DEVICES[request.tool]
@@ -1177,7 +1092,6 @@ class CalibrationService:
             pending_path=Path(episode.pending_path),
             started=self._monotonic(),
             model=model,
-            head=head,
             guide_record=_no_guide("waiting for the first live picture"),
             track_handed=None if newest is None else newest.sequence,
         )
@@ -1262,15 +1176,13 @@ class CalibrationService:
             take = outcome.location
             request = recording.request
             self._last_take[request.tool] = take
-            if request.tool == CAMERA_TOOL:
-                # Kept with what it was recorded for, so the page can solve it as it was meant however many
-                # glove takes were recorded since.
-                self._last_camera_take = {
-                    "take": take,
-                    "role": request.role,
-                    "mode": request.mode,
-                    "model": recording.model,
-                }
+            # Kept with what it was recorded for, so the page can solve it as it was meant.
+            self._last_camera_take = {
+                "take": take,
+                "role": request.role,
+                "mode": request.mode,
+                "model": recording.model,
+            }
             self._finish(recording, SAVED, take=take)
             return
         problem = _ENDINGS.get(outcome.word, NOT_KEPT)
@@ -1409,11 +1321,9 @@ class CalibrationService:
             shown = []
         # A take with no live guidance counts nothing at any time, so there is only its tracking to say.
         if record["available"]:
-            if request.tool == GLOVE_TOOL:
-                said += [_GLOVE_HINTS[side] for side in SIDES if not tracking.gloves[side]]
             # After the devices that are the cause, and not beside "enough has been collected".
             if not record["ready"] and not _counted(request, tracking):
-                said.append(_NOT_COUNTED[request.tool])
+                said.append(VIEWS_NOT_COUNTED)
         return {
             **record,
             "ready": ready,
@@ -1513,14 +1423,7 @@ class CalibrationService:
         frame = decoded_jpeg(picture) if isinstance(picture, bytes) else picture.bgr()
         if frame is None:
             return _no_guide("the live picture could not be decoded"), None
-        if recording.request.tool == CAMERA_TOOL:
-            record, shown = self._observe_board(recording, frame, tracking, now, arrived)
-        else:
-            try:
-                record, shown = self._observe_hands(recording, frame, tracking, now)
-            except HandViewError as exc:
-                # The library's own sentence for a picture its guide cannot work from: said, not a fault.
-                return _no_guide(bounded(exc)), None
+        record, shown = self._observe_board(recording, frame, tracking, now, arrived)
         width, height = size_wh(shown)
         preview = {"jpeg": jpeg_text(shown), "width": width, "height": height}
         return {**finite(record), "available": True, "unavailable_reason": None}, preview
@@ -1567,24 +1470,6 @@ class CalibrationService:
         pose = tracking.head if tracking.recorded else None
         status = recording.guide.observe(frame, pose, now, counts=counts, **dense)
         return status.to_record(), annotate(frame, status)
-
-    @staticmethod
-    def _observe_hands(
-        recording: _Recording, frame: np.ndarray, tracking: LiveTracking, now: float
-    ) -> tuple[dict[str, Any], np.ndarray]:
-        """The glove tool's guide on one picture: its record, and the picture with each controller marked."""
-        if recording.guide is None:
-            intrinsics, headset_camera = recording.head
-            recording.guide = HandViewGuide(intrinsics, headset_camera, size_wh(frame))
-        # The guide counts a hand whose glove it is told sends joints. A moment the take does not store is
-        # therefore shown to it without gloves, and each glove's own state is then put back in its record.
-        stored = _counted(recording.request, tracking)
-        gloves = tracking.gloves if stored else dict.fromkeys(SIDES, False)
-        record = recording.guide.observe(tracking.head, tracking.controllers, gloves, now)
-        if not stored:
-            hands = record["hands"]
-            record["hands"] = {side: {**hands[side], "glove_present": tracking.gloves[side]} for side in SIDES}
-        return record, _with_controller_dots(frame, record)
 
     # --- the camera solve --------------------------------------------------------------------------------------
 
@@ -1927,7 +1812,7 @@ class CalibrationService:
     async def after_install(self) -> dict[str, Any]:
         """Make calibration files that were just installed reach the takes recorded next, and say what became
         of the batch: ``ended`` (this call ended it), ``new_batch_needed`` (a session stays open that does not
-        hold the files) and ``note``, the sentence for the operator. The glove tool's install calls it too.
+        hold the files) and ``note``, the sentence for the operator.
 
         The recorder copies the calibration files into a session when the session opens, so the batch is ended
         the way a change of station ends it. A take being written is never interrupted for it.
@@ -1986,9 +1871,9 @@ class CalibrationService:
 
     # --- the overview and shutdown -----------------------------------------------------------------------------
 
-    async def overview(self, glove_session: Mapping[str, Any] | None) -> dict[str, Any]:
+    async def overview(self) -> dict[str, Any]:
         """What is installed, which camera fills each role, the board last used, and everything in progress,
-        so a dialog that is reopened can resume. ``glove_session`` is the glove tool's own summary."""
+        so a dialog that is reopened can resume."""
         await self.refresh_roles()
         self.settle()
         directory, cameras = self.calibration_dir(), self._cameras()
@@ -2030,7 +1915,6 @@ class CalibrationService:
             "board": board.to_record(),
             "recording": None if recording is None else self._status(recording),
             "camera_job": self.job_status(),
-            "glove_session": glove_session,
             "rectification": {
                 "restart_needed": any(waiting.values()),
                 "streams_reported": streams_reported(self._streams),
