@@ -449,7 +449,8 @@ saved assignment, made on the page (Settings, Station: by port label, or by iden
 read by the launcher at every start; it takes no role from a stream's name or its place in the profile, and a
 stream without a role is published as received until the page gives it one. When the roles are changed there,
 each camera's lens calibration follows it to its new role, and the page says what the change will do to the
-calibration files before it is made:
+calibration files before it is made. A calibration file that names no camera stays where it is, unless the
+operator answers there that it was made with the camera that had the role:
 
 ```bash
 uv run python tools/start_system.py --orin user@orin --deploy-script PATH --livekit-server PATH --bridge PATH \
@@ -486,8 +487,9 @@ lens files that the page began stands unfinished: the launcher then prints what 
 [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md#which-camera-is-which)). A launch script that passes `--stream-role`
 at every start is refused in the same way once its roles cross lens files that name their cameras: drop the flag
 and assign the cameras on the page. A lens file that names another camera than the stream's stops the start; one
-that names no camera is applied with a `WARNING:` line that says where to confirm it, and stops nothing. The launcher tells the backend what it applied to each camera through a file named in
-`EGOCAP_STREAMS_STATE`. See
+that names no camera is applied with a `WARNING:` line that says how to settle whose it is, and stops nothing. The
+launcher writes a camera's name into no file. It tells the backend what it applied to each camera through a
+file named in `EGOCAP_STREAMS_STATE`. See
 [`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md#what-the-launcher-does-at-start) for the steps and the refusals, and
 its [Limits](CALIBRATION_TOOLS.md#limits) for what of this has and has not been run.
 

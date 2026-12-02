@@ -158,13 +158,18 @@ before any file is written. An existing derived episode is refused, never replac
   seed whose plan holds any step. The head camera's position, the wrist offsets and a role's saved rectification
   choice never move.
 - A lens file or a head-position file that names no camera warns and holds nothing: no checklist item fails, no
-  take and no start is held merely because a file names none. The wrong lens is kept out where it could arise,
-  at a change of hands: before a role's camera becomes another camera or none, the move engine records such a
-  file as the camera's that had the role, in the same journalled move. The page shows that forecast before
-  every such change: a save, another station put in use, no station, the station in use deleted. Do not add a
-  hold for a file that names no camera, and do not add a way to change the roles in effect that does not ask
-  the engine and show its answer first. The launcher never stamps: its seed fills only free roles, which
-  changes no hands.
+  take and no start is held merely because a file names none. Such a file is never stamped as a side effect:
+  only an explicit "follow" answer to the forecast's question, or Confirm on the Station tab, writes a camera's
+  name into one. At a change of hands (a role's camera becomes another camera or none) the move engine asks
+  about each such file. "stay" is the default and what every caller that gives no answer gets, the launcher's
+  seed and Delete of the station in use among them: no byte of the file changes and its warning stands.
+  "follow" records the file as the camera's that had the role, in the same journalled move. Software cannot
+  tell a camera that moved from an assignment that was wrong, so do not make "follow" a default anywhere, and
+  do not write over a `camera` entry that is not a camera's name.
+- The page shows the engine's forecast, with its questions, before every change of the roles in effect: a save,
+  another station put in use, no station, the station in use deleted. Do not add a hold for a file that names
+  no camera, and do not add a way to change the roles in effect that does not ask the engine and show its
+  answer first. The launcher never stamps and never answers "follow".
 - A stamp still protects: every use holds a file against the camera now in the role (`other_camera_problem`) and
   refuses one that names another, and a solve is not installed once its role changed hands.
 - A move that stopped is ended by a backend start and by nothing else, and `calibration_moves.standing_move` is

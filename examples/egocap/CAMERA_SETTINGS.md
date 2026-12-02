@@ -284,25 +284,42 @@ calibrate again.
   lens (or the head position) of the camera now in its role. Confirming writes that camera's name into the
   file, after keeping the file as it was in the calibration history; it names the camera the question showed,
   and confirms nothing when another camera fills the role by then. If unsure, calibrate instead.
-- **A change of hands records such a file first.** When a role's camera becomes another camera, or none, while
-  the role's lens file (for the head role, also the head position) names no camera, the save records the file as
-  that of the camera that fills the role until the change, and then treats it as any file that names its camera:
-  the lens follows that camera, is set aside or stays, and the head position stays and holds takes until the
-  headset calibration is run for the new head camera. The page says so before the save:
-  *left_wrist_camera_intrinsics.json names no camera: it is recorded as the lens of 'cam_b', which fills the
-  left wrist role now*. So no role passes from one camera to another with its file left behind unnamed, and
-  clearing a role before giving it to another camera comes to the same. A role that had no camera records
-  nothing: giving it one leaves its file where it is, with the warning above, so the first camera given a role
-  whose file names none is the station's to get right. A file that cannot be read never moves and is never
-  written.
-- **What stops a save.** A lens that would have to take the place of a file that stays (one that names no camera
-  under a role whose camera does not change or that no camera fills, or one that cannot be read), and a file
-  that would be recorded as the lens of a camera another file already names. The sentence names the file and
-  says what to do first, and nothing is changed.
+- **A change of hands asks about such a file, and the file stays unless the answer is that it follows.** When
+  a role's camera becomes another camera, or none, while the role's lens file (for the head role, also the head
+  position) names no camera, two things can be true and software cannot tell them apart: the camera was moved
+  to another role, and the file is that camera's; or the cameras were assigned the wrong way round, and the file
+  was right for the role all along. So the page asks, for each such file, before the change is made: *Was
+  left_wrist_camera_intrinsics.json made with 'cam_b', the camera in the left wrist role until now? Then let it
+  follow that camera: it is recorded as that camera's lens and goes where the camera goes. If the cameras were
+  only assigned the wrong way round and the file was right for the left wrist role all along, leave it where it
+  is*.
+  - **Left where it is**, which is also what applies when nothing is answered: no byte of the file changes. It
+    stays under its role's name, names no camera, and keeps its warning on the Station tab, in the checklist and
+    at each start: *left_wrist_camera_intrinsics.json names no camera: it stays under the left wrist role, with
+    no camera recorded in it, and keeps its warning*.
+  - **Answered that it follows**: the save records the file as that of the camera that fills the role until the
+    change, and then treats it as any file that names its camera. The lens follows that camera, is set aside or
+    stays; the head position stays and holds takes until the headset calibration is run for the new head
+    camera.
+
+  *Swap wrists* and *Identify cameras* are such changes. Over wrist files that name no camera they leave each
+  file under its role's name, unnamed and warned of, unless the operator answers that the file was made with
+  the camera that had the role. Wrists found crossed are therefore put right by assigning them again and
+  leaving the files where they are; cameras that were really moved between roles take their files with them
+  by the other answer. Nothing but that answer and the confirmation above writes a camera's name into a file. A
+  role that had no camera changes no hands: giving it one asks nothing and leaves its file where it is, with
+  its warning. A file that cannot be read never moves and is never written, and neither is one whose `camera`
+  entry is not a camera's name (a number, for one): it is not asked about and not offered for confirming, and
+  its warning says to calibrate again.
+- **What stops a save.** A lens that would have to take the place of a file that stays: one that names no camera
+  and is not answered to follow (also under a role whose camera does not change or that no camera fills, where
+  nothing is asked), or one that cannot be read. And a file answered to follow a camera that another file
+  already names. The sentence names the file and says what to do first, and nothing is changed.
 - **The page says what a change will do** to the files before it is made, and what was done after it: before a
   save of the roles, and with *Confirm* and *Cancel* before another station is put in use, before *No station*,
-  and before the station in use is deleted. Where the change would be refused, the reason is shown and it cannot
-  be confirmed.
+  and before the station in use is deleted. The question about a file that names no camera is asked there.
+  Where the change would be refused, the reason is shown and it cannot be confirmed as it stands. Deleting the
+  station in use asks nothing: every such file stays.
 - **All or nothing.** Every file a move replaces, takes from a role's name or writes a camera into is first kept
   in the calibration history, and the move is noted in `role_change_journal.json` in the calibration directory
   until it is complete. While the note is there no take is recorded, no change of the roles and no calibration
@@ -321,8 +338,9 @@ calibrate again.
   recorded every such change is refused.
 - **The launcher moves no file and writes a camera into none.** A start whose `--stream-role` would give a
   camera another role than the one its lens file lies under is refused, with the file's name: assign the cameras
-  on the page, which moves it. A launch script that passes the flag at every start is refused so once its roles
-  cross lens files that name their cameras; drop the flag from it. A lens file that lies under another camera's
+  on the page, which moves it. A file that names no camera refuses no `--stream-role`: it stays as it is under
+  its role, and the start warns of each one it corrects with. A launch script that passes the flag at every
+  start is refused so once its roles cross lens files that name their cameras; drop the flag from it. A lens file that lies under another camera's
   role without having been moved (a file copied there by hand, a registry edited by hand) is still refused by
   the camera it names: the Station tab and the Devices checklist say so, no take is recorded, with a station in
   use and with none, and the launcher does not start with that role's correction switched on.

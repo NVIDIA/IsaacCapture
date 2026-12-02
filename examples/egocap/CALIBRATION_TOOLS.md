@@ -256,12 +256,16 @@ stays and what is refused. In this directory:
 - A file that a move replaces, or takes from a role's name, is first copied into `history/<YYYY-MM-DD>/` as an
   install copies a replaced file (`<HHMMSS>_replaced_<file name>`). That is also where the lens of a camera left
   without a role is set aside when another camera takes its role.
-- A lens file, or `head_camera_extrinsics.json`, that names no camera is given its `camera` key in two ways, and
-  no other key of it changes. A change of hands: when its role's camera becomes another camera or none, the
-  move first records the file as the camera's that fills the role until then, and from there treats it as a
-  file that names its camera. A confirmation on Settings, Station: the file is recorded as the camera's the
-  question showed. Either way the file as it was is copied into `history/` first, as above. A role that had no
-  camera records nothing when it is given one.
+- A lens file, or `head_camera_extrinsics.json`, that names no camera is given its `camera` key in two ways,
+  each the operator's own word, and no other key of it changes. An answer at a change of hands: when its role's
+  camera becomes another camera or none, the page asks whether the file was made with the camera that fills
+  the role until then; answered that it was, the move first records the file as that camera's, and from there
+  treats it as a file that names its camera. A confirmation on Settings, Station: the file is recorded as the
+  camera's the question showed. Either way the file as it was is copied into `history/` first, as above.
+  Without that answer a change of roles does not touch the file: it stays under its role's name with no
+  `camera` key, no copy is made of it, and it keeps its warning. A role that had no camera asks nothing when it
+  is given one. A `camera` key that holds something other than a camera's name is never written over: such a
+  file is replaced by calibrating again.
 - `role_change_journal.json` is there only while a move is under way. It is written once every file to be moved
   is staged under a hidden temporary name, and removed when the files lie under their new names and the roles
   are saved. While it is there no take is recorded, no change of the camera roles and no calibration install is
@@ -354,7 +358,10 @@ setting and however many cameras are assigned: the item warns, in the sentence t
 names no camera; confirm on Settings, Station that it is the lens of the camera in this role, or calibrate that
 camera's lens* (for the head position, *... that it is where the camera in the head role sits on the headset,
 or run the headset calibration again*). Confirming there, or calibrating, clears the warning (see
-[`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md#which-camera-is-which)).
+[`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md#which-camera-is-which)). A file whose `camera` entry is not a camera's
+name warns in the same item and is not offered for confirming: *... has a "camera" entry that is not a camera's
+name, so it cannot be checked against the camera in this role and nothing is recorded in it; calibrate that
+camera's lens to replace it*.
 
 A calibration take is never held for that item, since the take is what produces the files. Everything else that
 holds a take (a station camera that delivers nothing, no tracking, a full disk) holds a calibration take too.
@@ -2325,9 +2332,9 @@ With the camera chain running it also:
    check below has passed, before the sender is deployed and before anything is started, so a start that is
    refused leaves the saved roles as they were. It is refused where saving it would move a lens file, as
    where it gives a camera another role than the one its lens file lies under: the page moves a lens file with
-   its camera, and the launcher never does. Nor does it write a camera's name into a file that names none: the
-   flag fills only roles that are free, which takes no role from a camera, so no such file is recorded for it,
-   and a plan that held such a step would be refused like a move. A launch script that passes the flag at every
+   its camera, and the launcher never does. Nor does it write a camera's name into a file that names none: such
+   a file refuses no flag and stays as it is under its role, with its warning at each start, and the launcher
+   never answers for the operator that a file follows its camera. A launch script that passes the flag at every
    start is refused in this way once its roles cross lens files that name their cameras: drop the flag from the
    script. A malformed value, an unknown role, a stream that is not bridged, and
    a stream or a role given twice are startup errors, and so is a stream id in the sender config that holds `=`,
@@ -2389,7 +2396,7 @@ WARNING: the rectification plan switches on wrist_left and wrist_right, and no b
 stream 'head': rectified as ego, 2560x1984 to 1920x1440, field of view 113.1 by 97.3 degrees; table <run dir>/rectify_ego.icrmap
 stream 'head': rectified as ego, 2560x1984 to 640x480 (corrected at 1920x1440, then shrunk by 3), field of view 113.1 by 97.3 degrees; table <run dir>/rectify_ego.icrmap
 WARNING: stream 'head': <a warning of the plan>
-WARNING: stream 'head': head_camera_intrinsics.json is not stamped for a camera, so it cannot be checked against the camera in this role, and is applied as it is; confirm on the page's Settings, Station tab that it is this camera's lens (the tab asks where the camera's role is saved), or calibrate this camera's lens from the page
+WARNING: stream 'head': head_camera_intrinsics.json is not stamped for a camera, so it cannot be checked against the camera in this role, and is applied as it is; if it was made with this camera, confirm that on the page's Settings, Station tab (the tab asks where the camera's role is saved); if the cameras' roles are the wrong way round, change them there, which leaves the file under its role unless you answer that it follows its camera; or calibrate this camera's lens from the page
 WARNING: head_camera_extrinsics.json was made with another tracking source or another tool: calibrate again
 stream 'head': published as received; no rectification is switched on for it
 WARNING: the rectification plan switches on wrist_left, which no bridged stream fills; that camera is not rectified
@@ -2420,11 +2427,15 @@ The last is a refusal only where more than one stream is bridged: two bridged ro
 the same file, byte for byte, are refused whatever the file names. A lens file that names no camera is no
 refusal, with one stream or several: it cannot be held against the stream it is used for, so it is applied and
 warned of, as the `WARNING:` line above says, once for each such file. The warning stands until the file names
-its camera: confirm it on Settings, Station, where the tab lists the file of every role that is saved (a
-profile's only stream that is the head camera by default is listed once the head role is saved for it), or
-calibrate the camera's lens from the page. What keeps such a file from another camera is the page: a role does
-not change hands there before the file is recorded as the lens of the camera that had it (see "When the camera
-roles change").
+its camera. Where the file was made with the camera now in the role, confirm it on Settings, Station: the tab
+lists the file of every role that is saved (a profile's only stream that is the head camera by default is
+listed once the head role is saved for it). Where the cameras were assigned the wrong way round, change the
+roles there: the file stays under its role, still unnamed, unless the question the page asks is answered that
+the file follows its camera. Or calibrate the camera's lens from the page. No start and no change of roles
+names such a file by itself (see "When the camera roles change"). A file whose `camera` entry is not a camera's
+name (a number, for one) is applied in the same way, and its line ends otherwise, since the page neither
+confirms nor writes such a file: *... and is applied as it is; its "camera" entry is not a camera's name, which
+the page does not confirm or change: calibrate this camera's lens from the page to replace the file*.
 
 **A profile or a set of roles the launcher cannot start with** is refused the same way, before the sender is
 deployed and before anything is started:
@@ -2466,9 +2477,11 @@ camera each calibration was solved for: a lens file stamped for `right_wrist` is
 on the page do not come to that: the backend moved each stamped lens file with its camera, so the next start
 finds every camera's lens under its new role and corrects with it. The refusal is left for a file that lies
 under another camera's role without having been moved. A lens file that names no camera, as another tool's
-does, cannot be held against anything: it is applied with the warning above, so the roles first given to
-cameras whose lens files name none are the station's to get right. Solve each lens from the page, which names
-the camera in the file, or confirm on the Station tab whose lens the file is.
+does, cannot be held against anything: it is applied with the warning above, and whether the roles given to
+such cameras are the right ones is not something software can see. Roles found crossed are put right on the
+Station tab, where each such file stays under its role's name unless the operator answers that it was made with
+the camera that had the role. The warning ends when each lens is solved from the page, which names the camera
+in the file, or when the Station tab's question of whose lens the file is has been confirmed.
 
 A plan file cannot be used when it cannot be read, is not valid JSON, is not a version 1 plan with a `cameras`
 object, or holds an entry that does not say whether it is enabled with a real true or false. The Rectification
@@ -3059,7 +3072,8 @@ start its children with. What that leaves unknown:
   and writes a camera's name into none, saves roles only from `--stream-role` and only at a start that goes
   ahead, and does not start while a move of the lens files stands unfinished. A lens file that names no camera
   is told from no other: the launcher, the checklist and the Station tab warn of it and nothing is held, so
-  whether the roles first given to such cameras are the right ones is not something software can see. The
+  whether the roles given to such cameras are the right ones is not something software can see, and a change
+  of the roles leaves such a file where it is unless the operator says it follows its camera. The
   camera sender is not asked to correct anything: where a sender profile has it remap a wrist picture itself, that
   has to be taken out first, because a picture corrected twice is bent again.
 - **One rate for every bridged camera.** The bridge takes one frame rate for all its streams, so the launcher
