@@ -273,7 +273,9 @@ function unsaved(form: PlanForm, camera: RectificationCamera): boolean {
 /** The installed calibration a correction rests on, in one sentence, or why there is none. */
 function calibrationWords(camera: RectificationCamera, file: CalibrationFile | undefined): string {
   const fileName = camera.intrinsics_file === "" ? "its intrinsics file" : camera.intrinsics_file;
-  if (!camera.installed) return `Not calibrated yet: ${fileName} is not installed. Calibrate this camera's lens with Headset calibration first.`;
+  // The tools list has one entry for the head camera and one for the wrist cameras: name the one that makes this file.
+  const tool = camera.role === "ego" ? "Headset calibration" : "Wrist camera calibration";
+  if (!camera.installed) return `Not calibrated yet: ${fileName} is not installed. Calibrate this camera's lens with ${tool} first.`;
   const model = lensModelName(camera.model);
   const error = file?.quality?.rms_px;
   const facts = [

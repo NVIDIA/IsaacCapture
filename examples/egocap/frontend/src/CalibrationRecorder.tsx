@@ -34,7 +34,7 @@ import {
   stopCalibrationRecording,
 } from "./calibrationApi";
 import { cuesEnabled, playCue, setCuesEnabled } from "./calibrationCues";
-import type { BoardSpec, CalibrationGuide, CalibrationRecording, CalibrationRecordingRequest, LiveCheckRecord, LiveCheckStatus } from "./calibrationTypes";
+import { subjectOfRole, type BoardSpec, type CalibrationGuide, type CalibrationRecording, type CalibrationRecordingRequest, type CameraRole, type CameraSubject, type LiveCheckRecord, type LiveCheckStatus } from "./calibrationTypes";
 import { formatElapsed } from "./RecordingPanel";
 import { sentence } from "./sentence";
 import { SettingsHttpError } from "./settingsApi";
@@ -116,6 +116,17 @@ function saysTakeLost(error: unknown): error is SettingsHttpError & { status: nu
   return error instanceof SettingsHttpError && error.status !== undefined && TAKE_LOST_STATUSES.includes(error.status);
 }
 
+/** The tool a take was started from, by the entry of the tools list: a camera take is Headset calibration's or
+ * Wrist camera calibration's by the camera it is of. */
+type TakeTool = CameraSubject;
+
+/** Each of them as the operator knows it, for a take that another tool started. */
+const TOOL_NAMES: Record<TakeTool, string> = { head: "headset calibration", wrist: "wrist camera calibration" };
+
+/** Which tool a recording, or a request for one, is of. */
+function takeToolOf(take: { role?: CameraRole }): TakeTool {
+  return subjectOfRole(take.role);
+}
 
 /** A request the operator made that has not answered yet, or the one that last failed. */
 type Action = "start" | "stop" | "cancel";
@@ -615,6 +626,8 @@ export function CalibrationRecorder({
   // The phase the last cue was judged from, so each ending is said once however it was reached.
   const cuedPhase = useRef<CalibrationRecording["phase"] | null>(null);
   const active = recording !== null && isActive(recording.phase);
+  // A take another tool started is shown and can be ended here, but it is not this tool's to solve.
+  const foreign = recording !== null && takeToolOf(recording) !== takeToolOf(request);
   const { poll } = backend;
   /** Take the backend's newest description of the recording. */
   const accept = (next: CalibrationRecording) => {
@@ -746,7 +759,7 @@ export function CalibrationRecorder({
     else if (discarded) playCue("discarded");
   }, [phase, discarded]);
 
-  const savedTake = recording !== null && recording.phase === "saved" && typeof recording.take === "string" ? recording.take : null;
+  const savedTake = recording !== null && !foreign && recording.phase === "saved" && typeof recording.take === "string" ? recording.take : null;
   useEffect(() => {
     // The saved state is rendered more than once; the dialog starts its next step from this call.
     if (savedTake === null || told.current.saved) return;
@@ -754,9 +767,11 @@ export function CalibrationRecorder({
     onSaved(savedTake);
   }, [savedTake, onSaved]);
 
+  // A take that ended under another tool leaves this one where it began.
+  const shown = foreign && !active ? null : recording;
   // Which buttons are offered: to end the take, none while a take the dialog knows of is still to be read or once
   // the take is handed on, to start, or to record again.
-  const stage = active ? "recording" : unread ? "looking" : savedTake !== null ? "saved" : recording === null ? "before" : "ended";
+  const stage = active ? "recording" : unread ? "looking" : savedTake !== null ? "saved" : shown === null ? "before" : "ended";
   useEffect(() => {
     // The button that was pressed went with the stage it belonged to, and keyboard focus with it. It goes to the
     // stage's first button, so a take started from the keyboard can be stopped from the keyboard.
@@ -835,16 +850,17 @@ export function CalibrationRecorder({
     >
       {/* While the guide leads, its one instruction is what to read; the list is for before the take, and for a
           take the guide cannot see. */}
-      {instructions.length > 0 && !(active && recording !== null && recording.guide.available) && (
+      {instructions.length > 0 && !(active && shown !== null && shown.guide.available) && (
         <ul className="calib-instructions" aria-label="How to record">
           {instructions.map((line, index) => (
             <li key={`${index}:${line}`}>{line}</li>
           ))}
         </ul>
       )}
-      {recording !== null && active && (
+      {shown !== null && active && (
         <>
-          <LiveTake recording={recording} state={clock} pollFailure={pollFailure} />
+          {foreign && <p className="settings-note tone-warning">This take was started from the {TOOL_NAMES[takeToolOf(shown)]} tool. Stop or discard it before recording here.</p>}
+          <LiveTake recording={shown} state={clock} pollFailure={pollFailure} />
           <div className="settings-actions">
             {/* Marked busy, not disabled, while a request is on its way: a disabled button gives up keyboard focus. */}
             <button type="button" className="settings-primary" aria-busy={pending === "stop"} aria-disabled={ending} aria-keyshortcuts={TAKE_KEYS.stop} onClick={() => end("stop")}>
@@ -874,24 +890,24 @@ export function CalibrationRecorder({
             A take is being recorded, but where it stands could not be read: {lookFailure}. Asking again.
           </p>
         ))}
-      {recording !== null && recording.phase === "saved" && savedTake !== null && (
+      {shown !== null && shown.phase === "saved" && savedTake !== null && (
         <p className="settings-note tone-positive" role="status">
           Take saved: {savedTake}
         </p>
       )}
-      {recording !== null && !active && savedTake === null && (
+      {shown !== null && !active && savedTake === null && (
         <p className="settings-note tone-warning" role="alert">
-          {recording.phase === "saved"
+          {shown.phase === "saved"
             ? "The take was kept, but the backend did not say where."
-            : recording.problem === CANCELLED
+            : shown.problem === CANCELLED
               ? "The take was discarded."
-              : `The take was not kept: ${recording.problem ?? "the recorder gave no reason"}`}
+              : `The take was not kept: ${shown.problem ?? "the recorder gave no reason"}`}
         </p>
       )}
       {startOffered && (
         <div className="settings-actions">
           <button type="button" className="settings-primary" aria-busy={starting} aria-disabled={starting} aria-keyshortcuts={TAKE_KEYS.start} onClick={start}>
-            {starting ? "Starting…" : recording === null ? "Start recording" : "Record again"}
+            {starting ? "Starting…" : shown === null ? "Start recording" : "Record again"}
           </button>
           <KeyHint k={TAKE_KEYS.start} />
           {startFailure !== null && (

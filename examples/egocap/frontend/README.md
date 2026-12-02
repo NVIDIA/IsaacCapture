@@ -260,7 +260,15 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
 - **Calibration tools (dialogs).** Opened from the Devices tab; each needs the control token, the tools that
   record a take or install a file need the operator name as well (Rectification does not), and each says what to
   enter when something is missing. How to use them is in [`../CALIBRATION_TOOLS.md`](../CALIBRATION_TOOLS.md).
-  - *Headset calibration* (`HeadsetCalibrationDialog.tsx`, with the shared take recorder `CalibrationRecorder.tsx`):
+  - *Headset calibration* and *Wrist camera calibration* (`HeadsetCalibrationDialog.tsx`, with the shared take
+    recorder `CalibrationRecorder.tsx`): one dialog behind two entries of the tools list
+    (`headset_calibration`, `wrist_camera_calibration`), which the page mounts with `subject` set to `head` or
+    `wrist`. Each shows only its own: its title, its cameras (`SUBJECT_ROLES` in `calibrationTypes.ts`), the files
+    it installs with their ledger lines, and, for the head camera alone, the choice of what to solve and the live
+    check. The backend holds one take and one solve for the station, so a solve or a kept take of the other
+    subject's camera is left alone (`ownJob`, `ownKeptIn`), and a take the other is recording is shown as another
+    tool's. The Devices tab offers an entry only where the station assigns a camera to one of the roles the entry
+    names (`camera_roles` of `GET /api/tools`, `noCameraReason` in `DevicesTab.tsx`), and says so otherwise.
     Set up, Record, Solve, Result. Set up chooses the camera, what to solve, the lens model and the board. The lens
     model is *Fisheye* or *Standard (radial-tangential)*, preselected from the default the backend names for the
     station's camera type, and is sent with the take and with its solve; no lens model is sent when only the

@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 
 from egocap_web.app import app as real_app
 from egocap_web.operator_settings import (
+    CAMERA_ROLES,
     CAMERA_TYPES,
     OperatorSettings,
     OperatorSettingsError,
@@ -183,26 +184,43 @@ def test_an_unusable_file_shows_defaults_so_the_form_can_repair_it(tmp_path):
     assert "invalid" in response.json()["warning"]
 
 
-def test_the_three_calibration_tools_are_listed_as_launchable_for_every_camera_type(tmp_path):
+def test_the_calibration_tools_are_listed_as_launchable_for_every_camera_type(tmp_path):
     body = _client(tmp_path).get("/api/tools").json()
     assert [tool["id"] for tool in body["tools"]] == [
         "headset_calibration",
+        "wrist_camera_calibration",
         "glove_calibration",
         "rectification",
     ]
     assert [tool["name"] for tool in body["tools"]] == [
         "Headset calibration",
+        "Wrist camera calibration",
         "Glove calibration",
         "Rectification",
     ]
     # The glove maker's calibration says what it costs meanwhile; the last tool saves a choice as well as
     # showing one.
-    assert "the cameras and tracking pause while it runs" in body["tools"][1]["description"]
-    assert "save how each camera's picture is corrected" in body["tools"][2]["description"]
+    assert "the cameras and tracking pause while it runs" in body["tools"][2]["description"]
+    assert "save how each camera's picture is corrected" in body["tools"][3]["description"]
     for tool in body["tools"]:
         assert tool["available"] is True and tool["unavailable_reason"] is None and tool["applies_to"] is None
         # One sentence the page shows beside the name.
         assert tool["description"].endswith(".") and tool["description"].count(". ") == 0
+
+
+def test_the_head_camera_and_the_wrist_cameras_are_calibrated_from_two_entries(tmp_path):
+    tools = {tool["id"]: tool for tool in _client(tmp_path).get("/api/tools").json()["tools"]}
+    head, wrist = tools["headset_calibration"], tools["wrist_camera_calibration"]
+    # Each entry says what it is for, and neither claims the other's cameras.
+    assert "the head camera's intrinsics and its position on the headset" in head["description"]
+    assert "wrist" not in head["description"]
+    assert "a wrist camera's intrinsics" in wrist["description"] and "headset" not in wrist["description"]
+    # Each names the camera roles it calibrates, which is what the page offers it by; every role is one of the
+    # station's, and no role is calibrated from two entries.
+    assert (head["camera_roles"], wrist["camera_roles"]) == (["ego"], ["wrist_left", "wrist_right"])
+    assert sorted(head["camera_roles"] + wrist["camera_roles"]) == sorted(CAMERA_ROLES)
+    # A tool that is not about one camera names none, and is offered whatever cameras the station has.
+    assert [tools[name]["camera_roles"] for name in ("glove_calibration", "rectification")] == [None, None]
 
 
 def test_the_real_application_honors_the_settings_path_override(monkeypatch, unused_tcp_port, tmp_path):

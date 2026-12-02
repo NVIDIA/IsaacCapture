@@ -266,6 +266,28 @@ describe("a take found in progress", () => {
     expect(buttons()).toEqual(["Start recording"]);
     expect(props.onRecordingChange).not.toHaveBeenCalled();
   });
+
+  it("is another tool's when it is of the other camera tool's cameras, and this tool's own when it is of its own", async () => {
+    const wristTake: CalibrationRecording = { ...CAMERA_RECORDING_FIXTURE, role: "wrist_left", mode: "intrinsic" };
+    // Found from the headset calibration: the wrist camera tool's take, shown so it can be ended and not handed on.
+    const head = await renderRecorder({}, fakeRecorderBackend(wristTake));
+    expect(screen.getByText("This take was started from the wrist camera calibration tool. Stop or discard it before recording here.")).toBeTruthy();
+    fireEvent.click(button("Stop and keep"));
+    await settle();
+    expect(head.props.onSaved).not.toHaveBeenCalled();
+    expect(buttons()).toEqual(["Start recording"]);
+    cleanup();
+    // Found from the wrist camera tool, set to either wrist camera, it is that tool's own.
+    const wrist = await renderRecorder({ request: { ...CAMERA_REQUEST, role: "wrist_right", mode: "intrinsic" } }, fakeRecorderBackend(wristTake));
+    expect(screen.queryByText(/This take was started from/)).toBeNull();
+    fireEvent.click(button("Stop and keep"));
+    await settle();
+    expect(wrist.props.onSaved).toHaveBeenCalledWith(SAVED_TAKE);
+    cleanup();
+    // And the head camera's take, found from the wrist camera tool, is the headset calibration's.
+    await renderRecorder({ request: { ...CAMERA_REQUEST, role: "wrist_left", mode: "intrinsic" } }, fakeRecorderBackend(CAMERA_RECORDING_FIXTURE));
+    expect(screen.getByText("This take was started from the headset calibration tool. Stop or discard it before recording here.")).toBeTruthy();
+  });
 });
 
 describe("while the take records", () => {

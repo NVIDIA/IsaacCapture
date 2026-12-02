@@ -180,6 +180,9 @@ export interface ToolInfo {
   description: string;
   /** The camera type the tool is for, or null when it applies to every station. */
   applies_to: string | null;
+  /** The camera roles the tool calibrates: it runs only at a station that assigns a camera to one of them. Null
+   * or absent for a tool that is not about one camera. */
+  camera_roles?: string[] | null;
   available: boolean;
   unavailable_reason: string | null;
 }

@@ -690,7 +690,9 @@ export default function App() {
         />
       )}
       {/* A tool is mounted only while open too: each opening reads afresh what is installed and what is in progress. */}
-      {dialog === "headset_calibration" && <HeadsetCalibrationDialog onClose={closeTool} controlToken={controlToken} operatorName={operatorToken} />}
+      {/* One camera calibration tool behind two entries of the list, each set to its cameras. */}
+      {dialog === "headset_calibration" && <HeadsetCalibrationDialog subject="head" onClose={closeTool} controlToken={controlToken} operatorName={operatorToken} />}
+      {dialog === "wrist_camera_calibration" && <HeadsetCalibrationDialog subject="wrist" onClose={closeTool} controlToken={controlToken} operatorName={operatorToken} />}
       {dialog === "glove_calibration" && <GloveCalibrationDialog onClose={closeTool} controlToken={controlToken} operatorName={operatorToken} />}
       {dialog === "rectification" && <RectificationDialog onClose={closeTool} controlToken={controlToken} operatorName={operatorToken} />}
       <SettingsPanel

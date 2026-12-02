@@ -48,13 +48,24 @@ export const KITCHEN_FIXTURE: TaskFileContents = {
   ],
 };
 
-/** The calibration tools as the backend lists them: every one can be opened, on any station. */
+/** The calibration tools as the backend lists them: this build can launch every one, and the two that calibrate
+ * cameras name the camera roles they are for. */
 export const TOOLS_FIXTURE: ToolInfo[] = [
   {
     id: "headset_calibration",
     name: "Headset calibration",
-    description: "Record a ChArUco board with live guidance, then solve, grade and install a camera's intrinsics and the head camera's position on the headset.",
+    description: "Record a ChArUco board with live guidance, then solve, grade and install the head camera's intrinsics and its position on the headset.",
     applies_to: null,
+    camera_roles: ["ego"],
+    available: true,
+    unavailable_reason: null,
+  },
+  {
+    id: "wrist_camera_calibration",
+    name: "Wrist camera calibration",
+    description: "Record a ChArUco board with live guidance, then solve, grade and install a wrist camera's intrinsics; the left or the right camera is chosen in the tool.",
+    applies_to: null,
+    camera_roles: ["wrist_left", "wrist_right"],
     available: true,
     unavailable_reason: null,
   },
@@ -63,10 +74,14 @@ export const TOOLS_FIXTURE: ToolInfo[] = [
     name: "Rectification",
     description: "Choose, preview and save how each camera's picture is corrected; the camera bridge applies it when the capture stack is next started.",
     applies_to: null,
+    camera_roles: null,
     available: true,
     unavailable_reason: null,
   },
 ];
+
+/** Operator settings of a station with a head camera and a left wrist camera, and no right wrist camera. */
+export const OPERATOR_WITH_CAMERAS_FIXTURE: OperatorSettings = { ...OPERATOR_SETTINGS_FIXTURE, camera_roles: { ego: "head_cam", wrist_left: "left_cam", wrist_right: null } };
 
 /** A complete `/api/settings` body: a development default with one camera. */
 export const SETTINGS_FIXTURE: EffectiveSettings = {

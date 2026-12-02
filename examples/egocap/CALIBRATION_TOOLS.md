@@ -24,9 +24,17 @@ Open Settings, the Devices tab, then "Calibration tools".
 
 | Tool | What it does | Installs |
 | --- | --- | --- |
-| Headset calibration | Records a take of a ChArUco board with live guidance, solves a camera's intrinsics (head or wrist camera) and the head camera's position on the headset, grades the result. | A camera's intrinsics file; the head camera's extrinsics file. |
+| Headset calibration | Records a take of a ChArUco board with live guidance, solves the head camera's intrinsics and its position on the headset, grades the result. Also checks the installed head camera calibration live. | The head camera's intrinsics file and its extrinsics file. |
+| Wrist camera calibration | The same tool set to a wrist camera, the left or the right chosen in it: records a take of the board with live guidance, solves that camera's intrinsics, grades the result. | That wrist camera's intrinsics file. |
 | Glove calibration | Runs the glove maker's own calibration for the operator: each of its steps is shown with the glove software's instruction and starts when the operator presses Ready. The cameras and tracking pause while it runs. | The operator's pair of glove calibration files, in the glove calibration folder (not the calibration directory). |
 | Rectification | Chooses, previews and saves how each camera's picture is corrected into an ideal pinhole picture. The capture stack applies what is saved the next time it starts. On a station that lets its recordings be browsed (`EGOCAP_RECORDINGS_ENABLED`) it also opens a kept take: to look through it frame by frame, as recorded and as corrected, and to write a corrected copy of it. | No calibration file; it saves the station's rectification plan, and a corrected copy goes beside the take's session. |
+
+Headset calibration and Wrist camera calibration are one tool under two entries, each showing only what belongs
+to it: its cameras, the files it installs, and a take or a solve of its own. An entry whose cameras the station
+does not have cannot be opened and says so in the list: *this station assigns no camera to the Left wrist or the
+Right wrist role; assign one on the Station tab to use this tool*. The backend keeps one calibration take and one
+camera solve for the station, so a solve or a kept take of the other entry's camera is not taken up; a take the
+other entry is recording is shown, with whose it is, so that it can be stopped or discarded.
 
 Every tool needs the run's control token, and the tools that record a take or install a file need an operator
 name as well; both are entered in the recording panel. Without what it needs, a tool says what to enter and offers
@@ -45,7 +53,7 @@ everything installed remain. The Rectification tool holds its unsaved choices in
 The recording page's own shortcuts are suspended while a tool is open. A tool that offers the same actions takes
 the same keys, for an operator whose hands hold the controllers, and shows each key beside the button it presses.
 
-On the Record step of Headset calibration:
+On the Record step of Headset calibration and of Wrist camera calibration:
 
 | Key | Does | Button |
 | --- | --- | --- |
@@ -80,8 +88,8 @@ write nowhere else, and never inside a recording.
 | --- | --- | --- |
 | `head_camera_intrinsics.json` | The head camera's matrix `K`, its lens model (`model`) and that model's distortion coefficients, the image size they were solved at, the board and the solve's error. A solve from the page also states the stream it was made on (`stream`) when the launcher bridges the camera. | Headset calibration, head camera |
 | `head_camera_extrinsics.json` | `T_headset_camera`: the camera's optical frame in the headset frame (X forward, Y left, Z up, meters), with each hand-eye solver's result, the camera lag it was solved under (`camera_latency_s`), when the take states it the tracking latency that lag was measured against (`tracking_latency_s`), the tracking its head poses came from (`pose_source`) and what became of the head tracking during the take (`head_tracking`). | Headset calibration, head camera |
-| `left_wrist_camera_intrinsics.json` | As the head intrinsics, for the left wrist camera. | Headset calibration, left wrist camera |
-| `right_wrist_camera_intrinsics.json` | As the head intrinsics, for the right wrist camera. | Headset calibration, right wrist camera |
+| `left_wrist_camera_intrinsics.json` | As the head intrinsics, for the left wrist camera. | Wrist camera calibration, left wrist camera |
+| `right_wrist_camera_intrinsics.json` | As the head intrinsics, for the right wrist camera. | Wrist camera calibration, right wrist camera |
 | `wrist_calibration_offsets.json` | Per hand, the fixed transform from the controller to the glove's wrist. | None of these tools: the station keeps the file here, and every session carries it like the others. |
 
 **The tracking a pose file was made with.** The head camera's position is a transform between tracked poses,
@@ -299,7 +307,9 @@ under the wrong model shows it in the result: it fits worse, and its model can s
 
 ## Headset calibration
 
-One take of the board gives a camera's intrinsics and, for the head camera, its position on the headset.
+One take of the board gives a camera's intrinsics and, for the head camera, its position on the headset. This
+section is for both entries of the tools list that open the tool: **Headset calibration**, for the head camera, and
+**Wrist camera calibration**, for a wrist camera (see "Wrist cameras" for what differs).
 
 Before you start: the board flat, well lit and without glare, and **the headset and both controllers on and
 tracked**. The recorder stores a tracking row, and with it the head pose, only while all three are tracked, and a
@@ -309,10 +319,11 @@ tracking gap longer than 0.25 s cannot be used for it. For the position, also st
 tracking itself: about a meter from the board, with part of the room in the headset's view (see "When the headset
 loses its position").
 
-1. **Set up.** Choose the camera (head, left wrist or right wrist; only roles the station assigns a camera to are
-   offered), what to solve and the lens model:
+1. **Set up.** Headset calibration is for the head camera; Wrist camera calibration offers the left and the right
+   wrist camera, of which only the ones the station assigns a camera to are listed. Choose what to solve and the
+   lens model:
    - intrinsics and position, the default for the head camera: both from one take;
-   - intrinsics only, the only choice for a wrist camera;
+   - intrinsics only, which is all a wrist camera has, so that tool shows no choice;
    - position only, which keeps the installed head intrinsics. They must be installed, be for the image size of
      the take, and have been solved for the camera that fills the role now.
 
@@ -957,6 +968,11 @@ there to M. The line ends otherwise in two cases:
 
 ### Wrist cameras
 
+Open **Wrist camera calibration** from the tools list and choose the left or the right camera. The tool is the
+headset calibration's, set to the wrist cameras: the same four steps, the same guidance, grades and install. It
+lists the wrist cameras' two intrinsics files and who last installed each, and has no live check, which is of the
+head camera's files.
+
 A wrist camera is solved for intrinsics only: it is not fixed to anything tracked, so it has no position to solve.
 Record the same way, sweeping the board over the whole picture. Because no position is solved, the board may be
 moved instead of the camera, as long as it stays flat and the picture stays sharp. The solve does not use the
@@ -1559,7 +1575,8 @@ The order of work on a station whose camera's picture is to be corrected:
    launcher's `--no-rectify`.
 2. Calibrate the camera's lens with Headset calibration and install the result.
 3. In the Rectification tool, switch the camera's correction on, choose the corrected picture, preview it (the
-   calibration take just kept serves as the picture) and save.
+   calibration take just kept serves as the picture) and
+save.
 4. Start the capture stack again. The video is corrected from then on, and a position-only solve, which
    looks through the camera, uses the corrected camera.
 

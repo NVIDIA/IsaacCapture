@@ -14,7 +14,7 @@
  */
 import { useLayoutEffect, useReducer, useRef, useState } from "react";
 import { sentence } from "./sentence";
-import { CAMERA_TYPE_LABELS, type OperatorSettings, type ToolInfo } from "./settingsApi";
+import { CAMERA_TYPE_LABELS, ROLE_LABELS, type OperatorSettings, type ToolInfo } from "./settingsApi";
 import { Card, LoadState, TokenHint, useAction, type Loaded } from "./settingsParts";
 import type { CheckGroup, CheckItem, CheckStatus, SetupStatus } from "./setupApi";
 import { useSetup } from "./useSetup";
@@ -153,7 +153,17 @@ function CalibrationRequirement({
 }
 
 /** What the tab reads from the dialog's station setup: the tools, and the settings they and the checklist go by. */
-type ToolSetup = Loaded<{ tools: ToolInfo[]; operator: Pick<OperatorSettings, "camera_type" | "require_calibration"> }>;
+type ToolSetup = Loaded<{ tools: ToolInfo[]; operator: Pick<OperatorSettings, "camera_type" | "camera_roles" | "require_calibration"> }>;
+
+/** Why a tool that calibrates cameras cannot run at this station, as the end of its line in the list; null when
+ * the station assigns a camera to one of the tool's roles, and for a tool that is not about one camera. */
+export function noCameraReason(tool: ToolInfo, cameraRoles: Record<string, string | null>): string | null {
+  const roles = tool.camera_roles ?? [];
+  if (roles.length === 0 || roles.some((role) => typeof cameraRoles[role] === "string")) return null;
+  const named = roles.map((role) => ROLE_LABELS[role] ?? role);
+  const which = named.length === 1 ? `the ${named[0]} role` : `the ${named.slice(0, -1).join(", ")} or the ${named[named.length - 1]} role`;
+  return `this station assigns no camera to ${which}; assign one on the Station tab to use this tool`;
+}
 
 /** The calibration tools this build knows about, each opened from here, and why an unavailable one cannot be.
  * The Open button of `focusTool` takes focus when the list first shows. */
@@ -177,7 +187,9 @@ function CalibrationTools({ stationSetup, onOpenTool, focusTool }: { stationSetu
       <ul className="settings-list">
         {tools.map((tool) => {
           const forOtherCameras = tool.applies_to !== null && operator.camera_type !== null && tool.applies_to !== operator.camera_type;
-          const reason = !tool.available ? tool.unavailable_reason : forOtherCameras ? `for ${CAMERA_TYPE_LABELS[tool.applies_to ?? ""]?.split(" — ")[0] ?? tool.applies_to} stations` : null;
+          // A camera role the station leaves empty has nothing to calibrate: said here, where the tool would be opened.
+          const noCamera = noCameraReason(tool, operator.camera_roles);
+          const reason = !tool.available ? tool.unavailable_reason : forOtherCameras ? `for ${CAMERA_TYPE_LABELS[tool.applies_to ?? ""]?.split(" — ")[0] ?? tool.applies_to} stations` : noCamera;
           return (
             <li key={tool.id}>
               <div className="settings-list-main settings-list-main--stacked">
@@ -187,7 +199,7 @@ function CalibrationTools({ stationSetup, onOpenTool, focusTool }: { stationSetu
                   {reason !== null && ` — ${reason}.`}
                 </span>
               </div>
-              <button ref={tool.id === focusTool ? returnTo : undefined} type="button" className="settings-quiet" disabled={!tool.available || forOtherCameras} aria-describedby={`tool-${tool.id}-why`} onClick={() => onOpenTool(tool.id)}>
+              <button ref={tool.id === focusTool ? returnTo : undefined} type="button" className="settings-quiet" disabled={!tool.available || forOtherCameras || noCamera !== null} aria-describedby={`tool-${tool.id}-why`} onClick={() => onOpenTool(tool.id)}>
                 Open
               </button>
             </li>

@@ -188,7 +188,7 @@ describe("a camera's card", () => {
     const right = await card("Right wrist");
     expect(factsOf(right)).toEqual([
       "No camera is assigned to this role on the station in use.",
-      "Not calibrated yet: right_wrist_camera_intrinsics.json is not installed. Calibrate this camera's lens with Headset calibration first.",
+      "Not calibrated yet: right_wrist_camera_intrinsics.json is not installed. Calibrate this camera's lens with Wrist camera calibration first.",
       NOT_CORRECTED,
     ]);
     expect(within(right).queryByRole("checkbox")).toBeNull();

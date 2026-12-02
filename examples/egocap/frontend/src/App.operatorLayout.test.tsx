@@ -16,7 +16,7 @@ import { GLOVES_MISSING } from "./glovesTestDoubles";
 import { ABSENT_HAND, handDisplay, handSample, syntheticHand } from "./handTestDoubles";
 import { CAMERA_STOPPED, HEADSET_FROZEN, RECOVER_RUNS_CHECKS, SESSION, earlierTake, pendingTake, takeResult } from "./recordingTestDoubles";
 import type { RecordingSnapshot } from "./recordingTypes";
-import { OPERATOR_SETTINGS_FIXTURE, STATIONS_FIXTURE, TOOLS_FIXTURE } from "./settingsTestDoubles";
+import { OPERATOR_SETTINGS_FIXTURE, OPERATOR_WITH_CAMERAS_FIXTURE, STATIONS_FIXTURE, TOOLS_FIXTURE } from "./settingsTestDoubles";
 import { SETUP_HELD, SETUP_READY } from "./setupTestDoubles";
 import { ENDED_SENTENCE, UPLOAD_ANSWERS } from "./uploadTestDoubles";
 import { UPLOAD_IDLE_REFRESH_MS } from "./useUploadStatus";
@@ -883,7 +883,7 @@ describe("calibration tools", () => {
   const ROUTES = {
     "/api/setup": SETUP_READY,
     "/api/stations": STATIONS_FIXTURE,
-    "/api/operator-settings": OPERATOR_SETTINGS_FIXTURE,
+    "/api/operator-settings": OPERATOR_WITH_CAMERAS_FIXTURE,
     "/api/tools": { tools: TOOLS_FIXTURE },
     "/api/task-files": { files: [], imported: [] },
     "/api/calibration": OVERVIEW_FIXTURE,
@@ -923,6 +923,29 @@ describe("calibration tools", () => {
     expect(await screen.findByRole("button", { name: "Continue to recording" })).toBeTruthy();
     const [, init] = fetched.mock.calls.find(([url]) => url === "/api/calibration") ?? [];
     expect(new Headers(init?.headers).get("X-Control-Token")).toBe("token");
+  });
+
+  it("opens the wrist camera calibration as an entry of its own: the same tool, set to the wrist cameras", async () => {
+    stubRoutes(ROUTES);
+    mount({ controlToken: "token", operatorToken: "alex" });
+    await openTool("Wrist camera calibration");
+    const tool = screen.getByRole("dialog", { name: "Wrist camera calibration" });
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    // Only the wrist camera the station has is offered, and nothing of the head camera's.
+    const camera = (await within(tool).findByRole("combobox", { name: "Camera" })) as HTMLSelectElement;
+    expect(Array.from(camera.options).map((option) => option.textContent)).toEqual(["Left wrist — left_cam"]);
+    expect(within(tool).queryByRole("combobox", { name: "What to solve" })).toBeNull();
+    expect(within(tool).queryByRole("region", { name: "Check the installed calibration" })).toBeNull();
+    // Closed, it hands focus back to its own entry, not the headset calibration's.
+    fireEvent.click(within(tool).getByRole("button", { name: "Close" }));
+    expect(screen.getByRole("dialog", { name: "Settings" }).querySelector(".settings-tab--on")?.textContent).toBe("Devices");
+    cleanup();
+    // The headset calibration, opened from its entry, offers the head camera alone.
+    stubRoutes(ROUTES);
+    mount({ controlToken: "token", operatorToken: "alex" });
+    await openTool("Headset calibration");
+    const head = (await within(screen.getByRole("dialog", { name: "Headset calibration" })).findByRole("combobox", { name: "Camera" })) as HTMLSelectElement;
+    expect(Array.from(head.options).map((option) => option.textContent)).toEqual(["Ego (head) — head_cam"]);
   });
 
   it("goes back to Settings on the Devices tab, focus on the tool's Open button, when the tool is closed, and to the page when Settings is", async () => {
@@ -1064,7 +1087,7 @@ describe("the take keys while a calibration tool records", () => {
   const routes = (): Record<string, unknown> => ({
     "/api/setup": SETUP_READY,
     "/api/stations": STATIONS_FIXTURE,
-    "/api/operator-settings": OPERATOR_SETTINGS_FIXTURE,
+    "/api/operator-settings": OPERATOR_WITH_CAMERAS_FIXTURE,
     "/api/tools": { tools: TOOLS_FIXTURE },
     "/api/task-files": { files: [], imported: [] },
     "/api/calibration": OVERVIEW_FIXTURE,

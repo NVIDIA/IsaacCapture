@@ -15,7 +15,8 @@ page cannot relabel a station.
 The tools list is a registry only: the names and descriptions the page lists, and whether this build can launch
 each. The tools themselves are the calibration routes (calibration_routes.py) and, for the glove maker's own
 calibration, the glove routes (glove_routes.py). One that could not be launched would be listed disabled with
-its reason, never hidden.
+its reason, never hidden. Two entries open the one camera calibration tool, each set to its job: the head
+camera with its position on the headset, and a wrist camera.
 """
 
 from __future__ import annotations
@@ -53,16 +54,31 @@ CAMERA_TYPES = ("sensing_gmsl", "oak_d")
 CAMERA_ROLES = ("ego", "wrist_left", "wrist_right")
 
 #: Operator tools the page offers. ``applies_to`` names the camera type a tool is for, or ``None`` for all;
-#: ``unavailable_reason`` says why a tool with ``available`` false cannot be launched.
+#: ``camera_roles`` names the camera roles a tool calibrates, or ``None`` for a tool that is not about one
+#: camera: the page offers such a tool only at a station that assigns a camera to one of them, and says so
+#: otherwise. ``unavailable_reason`` says why a tool with ``available`` false cannot be launched.
 TOOLS: tuple[dict[str, Any], ...] = (
     {
         "id": "headset_calibration",
         "name": "Headset calibration",
         "description": (
-            "Record a ChArUco board with live guidance, then solve, grade and install a camera's intrinsics "
-            "and the head camera's position on the headset."
+            "Record a ChArUco board with live guidance, then solve, grade and install the head camera's "
+            "intrinsics and its position on the headset."
         ),
         "applies_to": None,
+        "camera_roles": ["ego"],
+        "available": True,
+        "unavailable_reason": None,
+    },
+    {
+        "id": "wrist_camera_calibration",
+        "name": "Wrist camera calibration",
+        "description": (
+            "Record a ChArUco board with live guidance, then solve, grade and install a wrist camera's "
+            "intrinsics; the left or the right camera is chosen in the tool."
+        ),
+        "applies_to": None,
+        "camera_roles": ["wrist_left", "wrist_right"],
         "available": True,
         "unavailable_reason": None,
     },
@@ -75,6 +91,7 @@ TOOLS: tuple[dict[str, Any], ...] = (
             "it runs."
         ),
         "applies_to": None,
+        "camera_roles": None,
         "available": True,
         "unavailable_reason": None,
     },
@@ -87,6 +104,7 @@ TOOLS: tuple[dict[str, Any], ...] = (
             "frame and write a corrected copy of it."
         ),
         "applies_to": None,
+        "camera_roles": None,
         "available": True,
         "unavailable_reason": None,
     },
