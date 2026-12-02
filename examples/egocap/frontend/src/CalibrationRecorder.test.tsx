@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-/** The calibration recorder: starting a take, following it, what the guide shows for each tool, and ending it. */
+/** The calibration recorder: starting a take, following it, what the guide shows, and ending it. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { CalibrationRecorder, HINTS_SHOWN, RECORDER_POLL_MS, type CalibrationRecorderProps } from "./CalibrationRecorder";

@@ -368,7 +368,7 @@ export function fakeRecorderBackend(initial: CalibrationRecording | null = null)
     set recording(next: CalibrationRecording | null) {
       become(next);
     },
-    /** The take each tool kept last, by tool: what a solve or a fit that names no take is of. */
+    /** The take each tool kept last, by tool: what a solve that names no take is of. */
     kept,
     /** The camera take kept last with what it was recorded for; null while none was kept. */
     get keptCamera() {
