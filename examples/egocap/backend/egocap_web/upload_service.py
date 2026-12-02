@@ -889,6 +889,11 @@ class UploadService:
             never=never,
             takes=len(planned),
             takes_uploaded=sum(tree.section == TAKES for tree in sent),
+            # Asked of the ledger and not of ``waiting``, which is empty for a batch that has not ended.
+            unmarked=sum(
+                take.unmarked and not self._ledger.is_uploaded(plan.session_id, TAKES, take.location)
+                for take in planned
+            ),
             copies=sum(tree.section == ALIGNED for tree in trees),
             copies_uploaded=sum(tree.section == ALIGNED for tree in sent),
             bytes=sum(self._size(tree) for tree in trees),

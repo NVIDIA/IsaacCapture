@@ -142,6 +142,8 @@ const WAITING: RawAnswer = {
   batches_note: "A batch can be uploaded once it has ended.",
   waiting: { batches: 2, takes: 75, bytes: 7900000000 },
   takes_held: { batches: 0, takes: 0 },
+  unmarked_takes: 0,
+  unmarked_note: null,
   older_uploaded: 0,
   never_note: "Never uploaded: pending, rejected and discarded takes, calibration takes, takes recorded with mock capture, and the day's report and notes. Time-aligned copies go to their own folder, and so do flagged and quarantined takes.",
   what_goes_where: [

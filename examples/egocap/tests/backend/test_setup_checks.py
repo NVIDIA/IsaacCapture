@@ -482,9 +482,9 @@ def test_a_position_made_with_another_tracking_source_is_no_calibration_of_this_
     position, offsets = "head_camera_extrinsics.json", "wrist_calibration_offsets.json"
     _calibrate(tmp_path, *CALIBRATED)
     assert calibration() == (PASS, None)
-    # Written by another tool, or by this one's tools for another tracking source: the same keys, and a
-    # transform for other poses. Advisory like a missing file, unless the deployment requires calibration.
-    _calibrate(tmp_path, position, content='{"T_headset_camera": []}')
+    # Written by this project's tools for another tracking source: the same keys, and a transform for other
+    # poses. Advisory like a missing file, unless the deployment requires calibration.
+    _calibrate(tmp_path, position, content='{"T_headset_camera": [], "pose_source": "another"}')
     said = ANOTHER_TRACKING.format(name=position)
     assert (
         said
@@ -506,6 +506,31 @@ def test_a_position_made_with_another_tracking_source_is_no_calibration_of_this_
     _calibrate(tmp_path, position)
     _calibrate(tmp_path, "head_camera_intrinsics.json", "left_wrist_camera_intrinsics.json", offsets, content="{}")
     assert calibration() == (PASS, None)
+
+
+def test_a_position_that_states_no_tracking_source_warns_and_never_holds_a_take(tmp_path):
+    def items(**kwargs):
+        return _items(tmp_path, **kwargs)
+
+    position = "head_camera_extrinsics.json"
+    said = ANOTHER_TRACKING.format(name=position)
+    _calibrate(tmp_path, *CALIBRATED)
+    # Made before the stamp existed or by another tool, and with a stamp that is null: neither names a tracking.
+    for content in ('{"T_headset_camera": []}', '{"T_headset_camera": [], "pose_source": null}'):
+        _calibrate(tmp_path, position, content=content)
+        for required in (False, True):
+            listed = items(require_calibration=required)
+            assert _by_id(listed)["calibration"] == (WARN, said)
+            assert first_failure(listed) is None and first_warning(listed) == f"Camera calibration: {said}"
+    # Beside a file that is missing it is still said, and what is missing decides whether a take is held.
+    (tmp_path / "calibration" / "left_wrist_camera_intrinsics.json").unlink()
+    both = f"missing: left_wrist_camera_intrinsics.json; {said}"
+    assert _by_id(items())["calibration"] == (WARN, both)
+    assert _by_id(items(require_calibration=True))["calibration"] == (FAIL, both)
+    # A stamp that names another tracking is known to be wrong, and holds a take where files are required.
+    _calibrate(tmp_path, "left_wrist_camera_intrinsics.json")
+    _calibrate(tmp_path, position, content='{"T_headset_camera": [], "pose_source": "another"}')
+    assert _by_id(items(require_calibration=True))["calibration"] == (FAIL, said)
 
 
 def test_missing_calibration_only_warns_unless_the_deployment_requires_it(tmp_path):
