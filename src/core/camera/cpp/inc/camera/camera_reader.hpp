@@ -77,7 +77,8 @@ struct PluginLocation
 /**
  * @brief One image of a frame set. The memory is the plugin's pool, mapped read-only, and
  * stays as it is for as long as the FrameSet the view came from is held. It is host memory
- * (`data`, plane()) or on a GPU (cuda_plane()); stream->on_gpu() says which.
+ * (`data`, plane()) or on a GPU (cuda_plane()); stream->on_gpu() says which. An image in
+ * dmabuf memory is also a hardware buffer of this process (`dmabuf`).
  */
 struct ImageView
 {
@@ -92,6 +93,12 @@ struct ImageView
     std::array<CudaAddress, MAX_PLANES_PER_IMAGE> cuda_planes = {};
     std::uint32_t cuda_device_index = 0;
 
+    // Dmabuf memory: the image's buffer as a DMA-BUF of this process, which a Jetson's
+    // encoder and image hardware take as it is (NvBufSurfaceFromFd); -1 otherwise. It is the
+    // reader's and stays open while the reader or a frame set of it exists. A buffer in
+    // blocks (stream->dmabuf_layout) has this and no addresses.
+    int dmabuf = -1;
+
     /**
      * @brief The bytes of one plane of a pixel image in host memory, from its first row to the
      * end of its last. Rows are stream->planes[index].stride_bytes apart.
@@ -104,7 +111,7 @@ struct ImageView
      * @brief Where one plane of a pixel image on a GPU starts on the device, as a CUDA address.
      * Rows are stream->planes[index].stride_bytes apart.
      * @throws std::out_of_range for a plane the image does not have.
-     * @throws std::logic_error for an image in host memory.
+     * @throws std::logic_error for an image in host memory, or in a dmabuf in blocks.
      */
     CudaAddress cuda_plane(std::uint32_t index) const;
 };

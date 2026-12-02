@@ -192,6 +192,11 @@ public:
         return 0; // host memory
     }
 
+    int slot_dmabuf(std::size_t, std::uint32_t) override
+    {
+        return -1; // host memory
+    }
+
     void claim(std::size_t, std::uint32_t) override
     {
     }
