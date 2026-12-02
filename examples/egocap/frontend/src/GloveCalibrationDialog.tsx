@@ -415,8 +415,15 @@ export function GloveCalibrationDialog({ onClose, controlToken, operatorName, ba
     );
   };
 
+  // A calibration is refused while an interrupted take holds the recorder. The recording page's two buttons for
+  // that take are behind this dialog, so it shows them itself; the question before a discard opens over it.
+  const pendingTakes = useContext(PendingTakesContext);
+  const [questionOpen, setQuestionOpen] = useState(false);
+  // Whether a Recover or a Discard of that take, sent from here, is on its way: no calibration is started meanwhile.
+  const [resolving, setResolving] = useState(false);
+
   const start = () => {
-    if (controlToken === null || operator === "") return;
+    if (controlToken === null || operator === "" || resolving) return;
     send(
       "start",
       () => backend.start(controlToken, operator),
@@ -441,10 +448,6 @@ export function GloveCalibrationDialog({ onClose, controlToken, operatorName, ba
     send("cancel", () => backend.cancel(controlToken, operator, id));
   };
 
-  // A calibration is refused while an interrupted take holds the recorder. The recording page's two buttons for
-  // that take are behind this dialog, so it shows them itself; the question before a discard opens over it.
-  const pendingTakes = useContext(PendingTakesContext);
-  const [questionOpen, setQuestionOpen] = useState(false);
   // What S and A press right now. Each is its button's own handler, offered only while that button is shown and
   // not held; W has no button here, so it is taken and does nothing. None while a question is open: that one, or
   // this dialog's own before it closes over a calibration.
@@ -615,13 +618,13 @@ export function GloveCalibrationDialog({ onClose, controlToken, operatorName, ba
           {gloves.uses_gloves && !gloves.current && <p className="settings-note">{elsewhereWords(gloves, forOperator)}</p>}
           {!gloves.can_save && <p className="settings-note tone-warning">A calibration made here could not be saved: the backend was not told where the glove calibration files are kept. Whoever looks after the station sets that when starting it.</p>}
           {/* The take that would have the start refused, with the way to clear it. */}
-          {pendingTakes !== null && <WaitingTake controls={pendingTakes} onQuestionChange={setQuestionOpen} />}
+          {pendingTakes !== null && <WaitingTake controls={pendingTakes} onQuestionChange={setQuestionOpen} onCommandChange={setResolving} />}
           <div className="settings-actions">
             {/* Held, not disabled, while a request is on its way: disabling the focused button would drop focus out of the dialog. */}
             <button
               type="button"
               className="settings-primary"
-              aria-disabled={sending !== null || !gloves.can_save}
+              aria-disabled={sending !== null || !gloves.can_save || resolving}
               aria-busy={sending === "start"}
               aria-keyshortcuts={startByKey ? TAKE_KEYS.start : undefined}
               onClick={gloves.can_save ? start : undefined}

@@ -93,6 +93,42 @@ describe("the take that holds the recorder", () => {
     await settle();
   });
 
+  it("asks the page's rule again when the question is answered, and sends no Discard the page would by then refuse", async () => {
+    const take = pendingTake();
+    const controls = controlsOf([take]);
+    const { show } = renderWaiting(controls);
+    fireEvent.click(screen.getByRole("button", { name: "Discard take 1" }));
+    // While the question is open the page comes to hold both commands, as it does while a take is being recorded.
+    show({ ...controls, blockedReason: "Finish the take being recorded first" });
+    expect(question()).not.toBeNull();
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Discard take 1" }));
+    await settle();
+    expect(controls.discard).not.toHaveBeenCalled();
+    // The question is answered and gone; the take still waits, with the page's reason beside its held button.
+    expect(question()).toBeNull();
+    expect((screen.getByRole("button", { name: "Discard take 1" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(within(block()).getByText(/Finish the take being recorded first/)).toBeTruthy();
+  });
+
+  it("tells the tool while a command it sent is on its way, and that it is not once the answer came or the tool left", async () => {
+    const take = pendingTake({ phase: "SEALED", recoverable: true, recoverNote: RECOVER_RUNS_CHECKS });
+    const controls = controlsOf([take]);
+    let answer: (reply: RecordingCommandResult) => void = () => undefined;
+    controls.recover.mockImplementation(() => new Promise<RecordingCommandResult>((resolve) => (answer = resolve)));
+    const onCommandChange = vi.fn();
+    const { unmount } = render(<WaitingTake controls={controls} onQuestionChange={vi.fn()} onCommandChange={onCommandChange} />);
+    expect(onCommandChange).toHaveBeenLastCalledWith(false);
+    fireEvent.click(screen.getByRole("button", { name: "Recover take 1" }));
+    expect(onCommandChange).toHaveBeenLastCalledWith(true);
+    await act(async () => answer({ outcome: "ok", reason: null }));
+    expect(onCommandChange).toHaveBeenLastCalledWith(false);
+    // Leaving while one is on its way tells the tool as well.
+    fireEvent.click(screen.getByRole("button", { name: "Recover take 1" }));
+    expect(onCommandChange).toHaveBeenLastCalledWith(true);
+    unmount();
+    expect(onCommandChange).toHaveBeenLastCalledWith(false);
+  });
+
   it("answers Escape over the question by keeping the take, before the tool under it hears the key", () => {
     const tool = vi.fn();
     window.addEventListener("keydown", tool);

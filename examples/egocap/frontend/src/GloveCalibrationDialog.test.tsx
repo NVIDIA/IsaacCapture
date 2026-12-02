@@ -744,6 +744,30 @@ describe("a take that holds the recorder", () => {
     await settle();
   });
 
+  it("starts no calibration, by key or by button, while a Recover it sent for the waiting take is on its way", async () => {
+    const take = pendingTake({ phase: "SEALED", recoverable: true, recoverNote: "Recover runs the checks on this take and finishes it." });
+    let answer: (reply: { outcome: "ok"; reason: null }) => void = () => undefined;
+    const page = { takes: [take], lastResult: null, blockedReason: null, recover: vi.fn(() => new Promise<{ outcome: "ok"; reason: null }>((resolve) => (answer = resolve))), discard: vi.fn(async () => ({ outcome: "ok" as const, reason: null })) };
+    const backend = fakeGloves();
+    render(
+      <PendingTakesContext.Provider value={page}>
+        <GloveCalibrationDialog onClose={vi.fn()} controlToken="tok" operatorName="Alex" backend={backend} />
+      </PendingTakesContext.Provider>,
+    );
+    await settle();
+    fireEvent.click(button("Recover take 1"));
+    expect(held(button("Start calibration"))).toBe(true);
+    fireEvent.keyDown(document.body, { key: "s" });
+    fireEvent.click(button("Start calibration"));
+    await settle();
+    expect(backend.start).not.toHaveBeenCalled();
+    await act(async () => answer({ outcome: "ok", reason: null }));
+    expect(held(button("Start calibration"))).toBe(false);
+    fireEvent.click(button("Start calibration"));
+    await settle();
+    expect(backend.start).toHaveBeenCalledTimes(1);
+  });
+
   it("shows nothing of it without a page around or while no take holds the recorder", async () => {
     await renderDialog();
     expect(within(dialog()).queryByRole("region", { name: "Take holding the recorder" })).toBeNull();

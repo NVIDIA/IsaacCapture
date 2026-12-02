@@ -1434,6 +1434,27 @@ describe("a take that holds the recorder", () => {
     expect(buttons()).toEqual(["Discard take 1", "Record again"]);
   });
 
+  it("starts no take of its own, by key or by button, while a Recover it sent for the waiting take is on its way", async () => {
+    const sealed = pendingTake({ phase: "SEALED", recoverable: true, recoverNote: "Recover runs the checks on this take and finishes it." });
+    const page = pageWith([sealed]);
+    let answer: (reply: RecordingCommandResult) => void = () => undefined;
+    page.recover.mockImplementation(() => new Promise<RecordingCommandResult>((resolve) => (answer = resolve)));
+    const { backend } = await renderInPage(page);
+    fireEvent.click(button("Recover take 1"));
+    // The recorder is busy with that take: Start is held, as the page holds every other action meanwhile.
+    expect(button("Start recording").getAttribute("aria-disabled")).toBe("true");
+    fireEvent.keyDown(document.body, { key: "s" });
+    fireEvent.click(button("Start recording"));
+    await settle();
+    expect(backend.start).not.toHaveBeenCalled();
+    // Answered, the start is the tool's again.
+    await act(async () => answer({ outcome: "ok", reason: null }));
+    expect(button("Start recording").getAttribute("aria-disabled")).toBe("false");
+    fireEvent.click(button("Start recording"));
+    await settle();
+    expect(backend.start).toHaveBeenCalledTimes(1);
+  });
+
   it("gives the take keys to nothing while the discard question is open, and Escape there keeps the take", async () => {
     const page = pageWith([pendingTake()]);
     const { backend } = await renderInPage(page);

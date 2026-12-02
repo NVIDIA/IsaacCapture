@@ -11,7 +11,9 @@
  * with its two buttons, but a tool is a dialog over the page: the buttons are behind it, out of reach. So the tool
  * shows the same take with the same two buttons. They are the page's: the same component, the backend's own
  * sentences for the take, the same two commands on the same connection, under the page's rule of when they may be
- * sent, and the same question before anything is removed. Nothing here decides what can be done with a take.
+ * sent, and the same question before anything is removed. That rule is asked when a button is pressed and again
+ * when the question is answered, as the page asks it: what held when the question was put may hold no longer.
+ * Nothing here decides what can be done with a take.
  */
 import { createContext, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
@@ -38,6 +40,11 @@ export interface WaitingTakeProps {
   controls: PendingTakeControls;
   /** Told when the question before a discard opens and closes: the tool under it leaves its keys to the question. */
   onQuestionChange: (open: boolean) => void;
+  /**
+   * Told while a Recover or a Discard sent from here is on its way. The tool starts nothing of its own meanwhile,
+   * as the recording page holds every other action while one command runs: the recorder is busy with the take.
+   */
+  onCommandChange?: (running: boolean) => void;
 }
 
 /** The open session's take that holds the recorder; null when none does. A row the page could not read names no
@@ -50,7 +57,7 @@ export function takeHoldingRecorder(controls: PendingTakeControls | null): Pendi
  * Show the take that holds the recorder with the page's Recover and Discard, then what became of it once it was
  * resolved from here. Nothing is drawn while no take holds the recorder and none was resolved here.
  */
-export function WaitingTake({ controls, onQuestionChange }: WaitingTakeProps) {
+export function WaitingTake({ controls, onQuestionChange, onCommandChange }: WaitingTakeProps) {
   // Which of the two is on its way; one command at a time, as the connection allows.
   const [busy, setBusy] = useState<PendingAction | null>(null);
   // What the backend answered when it refused, with the take it was for.
@@ -65,6 +72,12 @@ export function WaitingTake({ controls, onQuestionChange }: WaitingTakeProps) {
   }, [question, onQuestionChange]);
   // Leaving with the question open must not leave the tool under it without its keys.
   useEffect(() => () => onQuestionChange(false), [onQuestionChange]);
+  const running = busy !== null;
+  useEffect(() => {
+    onCommandChange?.(running);
+  }, [running, onCommandChange]);
+  // Nor may leaving with a command on its way leave the tool holding its own start for good.
+  useEffect(() => () => onCommandChange?.(false), [onCommandChange]);
   // Another viewer can resolve the take while the question is open: there is then nothing left to ask about.
   if (question !== null && take?.episodeId !== question.episodeId) setQuestion(null);
 
@@ -85,7 +98,8 @@ export function WaitingTake({ controls, onQuestionChange }: WaitingTakeProps) {
 
   /** Send one of the two commands for the take and show the backend's answer beside it. */
   const run = (target: PendingTake, action: PendingAction) => {
-    if (busy !== null) return;
+    // The page's rule, asked now: it may have changed since the button was drawn or the question was put.
+    if (busy !== null || controls.blockedReason !== null) return;
     setBusy(action);
     setFeedback(null);
     (action === "recover" ? controls.recover : controls.discard)(target).then(

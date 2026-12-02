@@ -834,9 +834,15 @@ export function CalibrationRecorder({
     if (focusHeld.current && document.activeElement === document.body) section.current?.querySelector("button")?.focus({ preventScroll: true });
   }, [stage]);
 
+  // The page's takes that wait, and whether the question before one is discarded is open over the tool.
+  const pendingTakes = useContext(PendingTakesContext);
+  const [questionOpen, setQuestionOpen] = useState(false);
+  // Whether a Recover or a Discard of that take, sent from here, is on its way: no take is started meanwhile.
+  const [resolving, setResolving] = useState(false);
+
   /** Start a take; a refusal leaves the button and shows the backend's reason. */
   const start = () => {
-    if (pending !== null) return;
+    if (pending !== null || resolving) return;
     setPending("start");
     setFailure(null);
     backend
@@ -878,16 +884,13 @@ export function CalibrationRecorder({
       .finally(() => setPending(null));
   };
 
-  // The page's takes that wait, and whether the question before one is discarded is open over the tool.
-  const pendingTakes = useContext(PendingTakesContext);
-  const [questionOpen, setQuestionOpen] = useState(false);
   // Each key is its button's: offered only in the stage that shows the button, and guarded by the same handler.
   // None while a question is open, the one before a waiting take is discarded or one of the tool's own: the keys
   // are not its answers.
   const startOffered = stage === "before" || stage === "ended";
   const keysFree = !questionOpen && !keysHeld;
   useTakeKeys(section, {
-    [TAKE_KEYS.start]: startOffered && keysFree ? start : null,
+    [TAKE_KEYS.start]: startOffered && keysFree && !resolving ? start : null,
     [TAKE_KEYS.stop]: active && keysFree ? () => end("stop") : null,
     [TAKE_KEYS.discard]: active && keysFree ? () => end("cancel") : null,
   });
@@ -973,10 +976,11 @@ export function CalibrationRecorder({
         </p>
       )}
       {/* Wherever a take could be started: the take that would have the start refused, with the way to clear it. */}
-      {startOffered && pendingTakes !== null && <WaitingTake controls={pendingTakes} onQuestionChange={setQuestionOpen} />}
+      {startOffered && pendingTakes !== null && <WaitingTake controls={pendingTakes} onQuestionChange={setQuestionOpen} onCommandChange={setResolving} />}
       {startOffered && (
         <div className="settings-actions">
-          <button type="button" className="settings-primary" aria-busy={starting} aria-disabled={starting} aria-keyshortcuts={TAKE_KEYS.start} onClick={start}>
+          {/* Held too while the take that waits is being recovered or discarded from here: the recorder is busy with it. */}
+          <button type="button" className="settings-primary" aria-busy={starting} aria-disabled={starting || resolving} aria-keyshortcuts={TAKE_KEYS.start} onClick={start}>
             {starting ? "Starting…" : shown === null ? "Start recording" : "Record again"}
           </button>
           <KeyHint k={TAKE_KEYS.start} />
