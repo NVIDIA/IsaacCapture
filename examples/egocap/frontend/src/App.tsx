@@ -23,7 +23,6 @@ import { CALIBRATION_TOOL_IDS, type CalibrationToolId } from "./calibrationTypes
 import { CaptureTree } from "./CaptureTree";
 import { CameraGrid } from "./CameraGrid";
 import { GloveCalibrationDialog } from "./GloveCalibrationDialog";
-import { GloveOffsetDialog } from "./GloveOffsetDialog";
 import { HeadsetCalibrationDialog } from "./HeadsetCalibrationDialog";
 import { OperatorBar } from "./OperatorBar";
 import { SidebarResizer } from "./SidebarResizer";
@@ -617,7 +616,6 @@ export default function App() {
       {/* A tool is mounted only while open too: each opening reads afresh what is installed and what is in progress. */}
       {dialog === "headset_calibration" && <HeadsetCalibrationDialog onClose={closeTool} controlToken={controlToken} operatorName={operatorToken} />}
       {dialog === "glove_calibration" && <GloveCalibrationDialog onClose={closeTool} controlToken={controlToken} operatorName={operatorToken} />}
-      {dialog === "glove_offset" && <GloveOffsetDialog onClose={closeTool} controlToken={controlToken} operatorName={operatorToken} />}
       {dialog === "rectification" && <RectificationDialog onClose={closeTool} controlToken={controlToken} operatorName={operatorToken} />}
       <SettingsPanel
         key={settingsOpenings}

@@ -8,8 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import { SettingsPanel, type SettingsBackend, type StationSetup } from "./SettingsPanel";
 import { SettingsHttpError, type OperatorSettings, type TaskFileListing } from "./settingsApi";
-import { outlastRenderSlice } from "./gloveOffsetTestDoubles";
-import { KITCHEN_FIXTURE, OPERATOR_SETTINGS_FIXTURE, SETTINGS_FIXTURE, STATIONS_FIXTURE, TASK_FILES_FIXTURE, TOOLS_FIXTURE, fakeStationRegistry } from "./settingsTestDoubles";
+import { KITCHEN_FIXTURE, OPERATOR_SETTINGS_FIXTURE, SETTINGS_FIXTURE, STATIONS_FIXTURE, TASK_FILES_FIXTURE, TOOLS_FIXTURE, fakeStationRegistry, outlastRenderSlice } from "./settingsTestDoubles";
 import type { SetupStatus } from "./setupApi";
 import { SETUP_HELD, SETUP_READY } from "./setupTestDoubles";
 import type { StationRecord } from "./stationsApi";
@@ -398,8 +397,8 @@ describe("Devices tab", () => {
     const tools = await screen.findByRole("region", { name: "Calibration tools" });
     expect(within(tools).getAllByRole("listitem").map((row) => row.querySelector(".settings-list-name")?.textContent)).toEqual(TOOLS_FIXTURE.map((tool) => tool.name));
     const buttons = within(tools).getAllByRole("button", { name: "Open" }) as HTMLButtonElement[];
-    expect(buttons.map((button) => button.disabled)).toEqual([false, false, false]);
-    fireEvent.click(buttons[2]);
+    expect(buttons.map((button) => button.disabled)).toEqual([false, false]);
+    fireEvent.click(buttons[1]);
     expect(props.onOpenTool).toHaveBeenCalledTimes(1);
     expect(props.onOpenTool).toHaveBeenCalledWith("rectification");
     // Opening a tool is the page's to do: the dialog neither closes itself nor changes tab.
@@ -411,7 +410,7 @@ describe("Devices tab", () => {
     const tools = [
       { ...TOOLS_FIXTURE[0], available: false, unavailable_reason: "the calibration directory is not writable" },
       TOOLS_FIXTURE[1],
-      { ...TOOLS_FIXTURE[2], applies_to: "sensing_gmsl" },
+      { ...TOOLS_FIXTURE[0], id: "bench_tool", name: "Bench tool", applies_to: "sensing_gmsl" },
     ];
     const { props } = renderPanel({ initialTab: "devices" }, fakeBackend({ tools, operator: { ...OPERATOR_SETTINGS_FIXTURE, camera_type: "oak_d" } }));
     const card = await screen.findByRole("region", { name: "Calibration tools" });
@@ -420,7 +419,7 @@ describe("Devices tab", () => {
     expect(within(card).getByText(/the calibration directory is not writable\.$/)).toBeTruthy();
     expect(within(card).getByText(/for SENSING GMSL cameras stations\.$/)).toBeTruthy();
     for (const button of buttons) fireEvent.click(button);
-    expect(vi.mocked(props.onOpenTool).mock.calls).toEqual([["glove_offset"]]);
+    expect(vi.mocked(props.onOpenTool).mock.calls).toEqual([["rectification"]]);
   });
 });
 
@@ -735,7 +734,7 @@ describe("SettingsPanel reopened by closing a calibration tool", () => {
     expect(document.activeElement).toBe(screen.getByRole("dialog"));
     const buttons = await openButtons();
     settleEffects(view);
-    expect(document.activeElement).toBe(buttons[2]);
+    expect(document.activeElement).toBe(buttons[1]);
   });
 
   it("hands focus over with the render that lists the tools, so no key can be pressed between the list and the focus", async () => {
@@ -760,7 +759,7 @@ describe("SettingsPanel reopened by closing a calibration tool", () => {
     observer.observe(document.body, { childList: true, subtree: true });
     const buttons = await openButtons();
     observer.disconnect();
-    expect(seen).toEqual([buttons[2]]);
+    expect(seen).toEqual([buttons[1]]);
   });
 
   it("keeps focus on itself when opened any other way, or when that tool can no longer be opened", async () => {
@@ -772,7 +771,7 @@ describe("SettingsPanel reopened by closing a calibration tool", () => {
     cleanup();
     const tools = TOOLS_FIXTURE.map((tool) => (tool.id === "rectification" ? { ...tool, available: false, unavailable_reason: "the calibration directory is not writable" } : tool));
     const unavailable = renderPanel({ initialTab: "devices", initialFocusTool: "rectification" }, fakeBackend({ tools }));
-    expect(((await openButtons())[2] as HTMLButtonElement).disabled).toBe(true);
+    expect(((await openButtons())[1] as HTMLButtonElement).disabled).toBe(true);
     settleEffects(unavailable);
     expect(document.activeElement).toBe(screen.getByRole("dialog"));
   });
@@ -796,7 +795,7 @@ describe("SettingsPanel reopened by closing a calibration tool", () => {
     const dialog = screen.getByRole("dialog");
     const buttons = await openButtons();
     settleEffects(view);
-    expect(document.activeElement).toBe(buttons[2]);
+    expect(document.activeElement).toBe(buttons[1]);
     fireEvent.click(tab("Station"));
     await stations();
     // Where a click on the dialog's own background leaves focus.

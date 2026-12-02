@@ -33,8 +33,8 @@ plus two independent Vite/TypeScript frontends:
   [`recordings_frontend/README.md`](recordings_frontend/README.md).
 
 See [`DESIGN.md`](DESIGN.md) for architecture, data flow and design decisions,
-[`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md) for calibrating a station's cameras, its
-controller-to-glove wrist offsets and each operator's gloves, and for choosing how each camera's picture
+[`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md) for calibrating a station's cameras
+and each operator's gloves, and for choosing how each camera's picture
 is corrected (rectified) before it is shown and recorded, and
 [`AGENTS.md`](AGENTS.md) for the project layout and contributor/test conventions.
 
@@ -133,8 +133,8 @@ rule exactly and says what it leaves unjudged.
 
 A take started as exempt from the capture checks is otherwise an ordinary saved take: it is checked for storage
 integrity only, counts as kept and is handed to time alignment, and its metadata says `capture_qc_exempt: true`.
-That is for a calibration recording, which holds still on purpose. The calibration tools under Settings,
-Devices record every take of theirs that way (the headset calibration and the controller–glove offset), and
+That is for a calibration recording, which holds still on purpose. The headset calibration under Settings,
+Devices records every take of its own that way, and
 the page says of such a take that the capture checks did not run on it. No recording command can ask for it:
 a take started with Record is always judged. A calibration take that is interrupted, or that the integrity
 check rejects, waits on the recording page like any other; see
