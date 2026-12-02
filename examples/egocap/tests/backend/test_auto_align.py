@@ -555,10 +555,10 @@ async def test_the_camera_lag_a_session_states_is_taken_off_by_the_real_tool_and
     recorded = zarr.open_group(str(session / "episode_0"), mode="r")[INDEX]["capture_time"][:]
     kept = recorded[episode["valid_indices"][:]]
     if stated:
-        assert episode.attrs["camera_lag"]["taken_off_s"] == 0.05 + 0.02
+        assert episode.attrs["latency"]["camera_lag"] == 0.05 + 0.02
         assert episode["valid_timestamps"][:].tolist() == (kept - (0.05 + 0.02)).tolist()
     else:
-        assert "camera_lag" not in episode.attrs
+        assert "camera_lag" not in dict(episode.attrs).get("latency", {})
         assert episode["valid_timestamps"][:].tolist() == kept.tolist()
     (message,) = [record.getMessage() for record in caplog.records if record.levelno == logging.INFO]
     assert message.startswith("s1 episode 0 was time-aligned (aligned episode_0: ")
@@ -650,7 +650,7 @@ async def test_a_take_refused_over_a_newer_session_file_is_not_marked_and_is_ali
     monkeypatch.setenv("PYTHONPATH", f"{newer}{os.pathsep}{os.environ.get('PYTHONPATH', '')}")
     assert await _one_start(out, aligned.is_dir) == ["s1/episode_0"]
     assert not marker.exists()
-    assert zarr.open_group(str(aligned), mode="r").attrs["camera_lag"]["taken_off_s"] == 0.05 + 0.02
+    assert zarr.open_group(str(aligned), mode="r").attrs["latency"]["camera_lag"] == 0.05 + 0.02
     assert AutoAligner(out, INDEX).scan() == []
     # Refused or aligned, the recording itself is only read.
     assert recorded() == before

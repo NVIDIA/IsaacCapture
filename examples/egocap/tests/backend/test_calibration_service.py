@@ -58,6 +58,7 @@ from egocap_web.calibration_service import (
     NO_LIVE_PICTURE,
     NO_TRACKING_RECORDED,
     OUTCOME_UNKNOWN,
+    POSITION_UNDER_OTHER_LENS,
     SOLVE_FAILED,
     TAKE_DAMAGED,
     TAKE_INTERRUPTED,
@@ -2998,6 +2999,110 @@ async def test_a_position_solved_with_intrinsics_is_installed_together_with_them
     # Once this job's intrinsics are the station's, the position is written alone.
     again = await world.service.install({"operator": "alex", "what": ["extrinsics"]})
     assert again["installed"] == job["installed"] and written[2:] == [("head_camera_extrinsics.json", "headset")]
+
+
+async def test_a_position_is_installed_with_its_intrinsics_again_once_they_are_no_longer_the_stations(
+    world, monkeypatch
+):
+    await solve_with(world, monkeypatch)
+    name = "head_camera_intrinsics.json"
+    first = await world.service.install({"operator": "alex", "what": ["intrinsics"]})
+    assert first["installed"] == [name]
+    # Another program installs other intrinsics after this job's went in.
+    (world.calibration / name).write_text(json.dumps(good_record(rms_calibrate_camera=0.4)))
+    await world.service.install({"operator": "alex", "what": ["extrinsics"]})
+    # The position is right only under the intrinsics of its own run, so they are the station's again.
+    assert json.loads((world.calibration / name).read_text())["rms_calibrate_camera"] == 0.21
+
+
+def position_row(overview: dict) -> dict:
+    (row,) = [row for row in overview["files"] if row["name"] == "head_camera_extrinsics.json"]
+    return row
+
+
+async def test_intrinsics_installed_alone_over_another_solves_position_warn_and_mark_the_position(
+    world, monkeypatch
+):
+    said = (
+        "head_camera_extrinsics.json was solved under another lens calibration than the one now installed: "
+        "run the headset calibration again for the position"
+    )
+    assert said == POSITION_UNDER_OTHER_LENS
+    world.calibration.mkdir(exist_ok=True)
+    position = world.calibration / "head_camera_extrinsics.json"
+    position.write_text(json.dumps(POSITION))
+    await solve_with(world, monkeypatch)
+    assert "problem" not in position_row(await world.service.overview())
+    # The intrinsics go in alone: the position on the station was fitted through the ones they replace.
+    alone = await world.service.install({"operator": "alex", "what": ["intrinsics"]})
+    assert alone["warning"] == said and alone["installed"] == ["head_camera_intrinsics.json"]
+    assert position_row(await world.service.overview())["problem"] == said
+    # A warning and no hold: the position is still installed, and the same install says the same again.
+    assert json.loads(position.read_text()) == POSITION
+    assert (await world.service.install({"operator": "alex", "what": ["intrinsics"]}))["warning"] == said
+    # Another position than the one the warning was about is not marked by it.
+    position.write_text(json.dumps({**POSITION, "n_views": 99}))
+    assert "problem" not in position_row(await world.service.overview())
+    position.write_text(json.dumps(POSITION))
+    assert position_row(await world.service.overview())["problem"] == said
+    # The position of the same solve was fitted through these intrinsics: installed, nothing is left to say.
+    both = await world.service.install({"operator": "alex", "what": ["extrinsics"]})
+    assert "warning" not in both and "problem" not in position_row(await world.service.overview())
+    assert "warning" not in await world.service.install({"operator": "alex", "what": ["intrinsics"]})
+
+
+async def test_a_position_for_other_poses_is_said_first_and_no_lens_warning_without_a_readable_position(
+    world, monkeypatch
+):
+    world.calibration.mkdir(exist_ok=True)
+    position = world.calibration / "head_camera_extrinsics.json"
+    # A station with no position, and one whose position cannot be read, have none to say this of.
+    await solve_with(world, monkeypatch)
+    assert "warning" not in await world.service.install({"operator": "alex", "what": ["intrinsics"]})
+    position.write_text("{not json")
+    assert "warning" not in await world.service.install({"operator": "alex", "what": ["intrinsics"]})
+    # A position that does not say which tracking made it is wrong under any lens: its row says that.
+    unstamped = {key: value for key, value in POSITION.items() if key != POSE_SOURCE_KEY}
+    position.write_text(json.dumps(unstamped))
+    assert "warning" in await world.service.install({"operator": "alex", "what": ["intrinsics"]})
+    assert position_row(await world.service.overview())["problem"] == pose_source_problem(unstamped, position.name)
+
+
+async def test_a_wrist_cameras_intrinsics_and_a_position_only_solve_say_nothing_of_the_head_position(
+    world, monkeypatch
+):
+    world.calibration.mkdir(exist_ok=True)
+    (world.calibration / "head_camera_extrinsics.json").write_text(json.dumps(POSITION))
+    world.roles["wrist_left"] = HEAD
+    await solve_with(world, monkeypatch, {"role": "wrist_left", "mode": "intrinsic"}, extrinsics=False)
+    assert "warning" not in await world.service.install({"operator": "alex", "what": ["intrinsics"]})
+    assert "problem" not in position_row(await world.service.overview())
+    # A solve of the position alone replaces no intrinsics.
+    world.install("head_camera_intrinsics.json", good_record())
+    pipeline = Pipeline(monkeypatch)
+
+    def position_only(work_dir):
+        whole = solved(work_dir)
+        grade = grade_calibration(None, whole.extrinsics)
+        return CameraCalibrationResult(HEAD, "extrinsic", None, whole.extrinsics, grade, whole.picks, whole.log)
+
+    pipeline.outcome = position_only
+    await world.service.start_solve({**SOLVE, "take": f"{SESSION}/episode_1", "mode": "extrinsic"})
+    await finished(world)
+    assert "warning" not in await world.service.install({"operator": "alex", "what": ["extrinsics"]})
+
+
+async def test_an_install_that_failed_after_the_intrinsics_went_in_carries_the_warning_in_its_refusal(
+    world, monkeypatch
+):
+    world.calibration.mkdir(exist_ok=True)
+    (world.calibration / "head_camera_extrinsics.json").write_text(json.dumps(POSITION))
+    await solve_with(world, monkeypatch)
+    log_that_cannot_be_written(monkeypatch)
+    with pytest.raises(CalibrationRefusal) as raised:
+        await world.service.install({"operator": "alex", "what": ["intrinsics"]})
+    assert raised.value.extra["installed"] == ["head_camera_intrinsics.json"]
+    assert raised.value.extra["warning"] == POSITION_UNDER_OTHER_LENS
 
 
 async def test_a_position_that_could_not_be_solved_is_reported_beside_the_intrinsics_and_never_installed(

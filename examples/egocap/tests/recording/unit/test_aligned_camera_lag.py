@@ -21,7 +21,8 @@ from egocap.calibration.files import HEAD_EXTRINSICS, OPENXR_POSES, POSE_SOURCE_
 from egocap.calibration.take import TakeError
 from egocap.recording import aligned_writer
 from egocap.recording.aligned_writer import (
-    CAMERA_LAG_ATTR,
+    CAMERA_LAG_ENTRY,
+    LATENCY_ATTR,
     AlignedWriteError,
     publish_aligned_episode,
     write_aligned_episode,
@@ -260,6 +261,20 @@ def aligned_episode(aligned):
     return zarr.open_group(str(aligned), mode="r")["episode_0"]
 
 
+def taken_off(episode):
+    """The seconds the aligned episode says came off its cameras' times; None when it says none did."""
+    return dict(episode.attrs).get(LATENCY_ATTR, {}).get(CAMERA_LAG_ENTRY)
+
+
+def lag_lines(caplog):
+    """The aligner's own INFO lines about a lag it took off."""
+    return [
+        r.getMessage()
+        for r in caplog.records
+        if r.name == "isaaccapture.egocap.aligned_writer" and r.levelno == logging.INFO
+    ]
+
+
 def listing(root):
     """Every path under a directory with its size and content hash, to compare before and after."""
     return {
@@ -301,11 +316,12 @@ def aligned_as_recorded(tmp_path_factory):
     return base / "aligned"
 
 
-def test_a_session_whose_extrinsics_state_the_lag_is_aligned_with_it_taken_off_and_says_so(tmp_path):
+def test_a_session_whose_extrinsics_state_the_lag_is_aligned_with_it_taken_off_and_says_so(tmp_path, caplog):
     record = extrinsics(camera_latency_s=LAG_S, tracking_latency_s=0.0)
     raw = write_session(tmp_path / "raw", head_extrinsics=record)
     before = listing(raw)
-    result = align(raw, tmp_path / "aligned")
+    with caplog.at_level(logging.INFO, logger="isaaccapture.egocap"):
+        result = align(raw, tmp_path / "aligned")
     assert result.camera_lag_s == LAG_S
     episode = aligned_episode(tmp_path / "aligned")
     assert episode["valid_indices"][:].all()
@@ -313,20 +329,20 @@ def test_a_session_whose_extrinsics_state_the_lag_is_aligned_with_it_taken_off_a
     assert np.allclose(episode[TRACKING]["left_trigger_interp"][:], EXPOSED - START, rtol=0, atol=1e-12)
     assert np.allclose(episode[TRACKING]["head_pose_interp"][:], head_pose_at(EXPOSED), rtol=0, atol=1e-9)
     assert np.array_equal(episode[WRIST]["aligned_frame_indices"][:], np.arange(FRAMES) + 1)
-    # What was taken off, the cameras it came off, where it was read and the values it was made from.
-    assert dict(episode.attrs)[CAMERA_LAG_ATTR] == {
-        "taken_off_s": LAG_S,
-        "cameras": [HEAD, WRIST],
-        "source": "head_camera_extrinsics.json",
-        "camera_latency_s": LAG_S,
-        "tracking_latency_s": 0.0,
-        "take_tracking_latency_s": 0.0,
-    }
+    # The episode gains one number, in the attribute that holds seconds per name, and no attribute of its own.
+    assert dict(episode.attrs)[LATENCY_ATTR] == {"camera_lag": LAG_S}
+    assert set(dict(episode.attrs)) == {"task_description", "timing", LATENCY_ATTR}
+    # The cameras it came off, where it was read and the values it was made from are in the log alone.
+    assert lag_lines(caplog) == [
+        f"episode_0: {LAG_S:.6f} s taken off the times of ['head', 'wrist'] before pairing, from "
+        f"head_camera_extrinsics.json (camera_latency_s {LAG_S}, tracking_latency_s 0.0, take recorded under 0.0)"
+    ]
+    assert str(tmp_path) not in caplog.text
     assert episode.attrs["task_description"] == "turn the head"
     # The cameras' own times are carried as recorded: a kept time plus what was taken off is a recorded time.
     recorded = episode[HEAD]["capture_time"][:]
     assert np.array_equal(recorded, EXPOSED + LAG_S)
-    assert np.array_equal(episode["valid_timestamps"][:] + episode.attrs[CAMERA_LAG_ATTR]["taken_off_s"], recorded)
+    assert np.array_equal(episode["valid_timestamps"][:] + taken_off(episode), recorded)
     # The session's file is carried beside the episode it was applied to, and the raw session is only read.
     assert (tmp_path / "aligned" / HEAD_EXTRINSICS).read_bytes() == (raw / HEAD_EXTRINSICS).read_bytes()
     assert listing(raw) == before
@@ -336,7 +352,7 @@ def test_the_same_take_in_a_session_without_the_extrinsics_file_is_aligned_on_it
     aligned_as_recorded,
 ):
     episode = aligned_episode(aligned_as_recorded)
-    assert CAMERA_LAG_ATTR not in episode.attrs
+    assert taken_off(episode) is None
     assert np.array_equal(episode["valid_timestamps"][:], episode[HEAD]["capture_time"][:])
     assert np.array_equal(episode["valid_timestamps"][:], EXPOSED + LAG_S)
     # Every picture has the head of the lag later: 3.75 degrees further round and 2.9 cm further along.
@@ -381,7 +397,7 @@ def test_a_session_whose_extrinsics_file_states_no_lag_is_aligned_exactly_as_one
     # The file is carried like any other; nothing else tells the two aligned sessions apart.
     assert (tmp_path / "aligned" / HEAD_EXTRINSICS).read_bytes() == (raw / HEAD_EXTRINSICS).read_bytes()
     assert tree(tmp_path / "aligned", without=(HEAD_EXTRINSICS,)) == tree(aligned_as_recorded)
-    assert CAMERA_LAG_ATTR not in aligned_episode(tmp_path / "aligned").attrs
+    assert taken_off(aligned_episode(tmp_path / "aligned")) is None
     assert listing(raw) == before
     # A file that states none has nothing wrong with it; one whose lag cannot be read is said in the log.
     if warned is None:
@@ -401,7 +417,7 @@ def test_an_extrinsics_file_that_is_a_directory_states_no_lag_and_the_log_names_
     assert (
         "head_camera_extrinsics.json could not be read; pictures are paired with tracking unshifted" in caplog.text
     )
-    assert CAMERA_LAG_ATTR not in aligned_episode(tmp_path / "aligned").attrs
+    assert taken_off(aligned_episode(tmp_path / "aligned")) is None
 
 
 @pytest.mark.parametrize(
@@ -415,14 +431,15 @@ def test_an_extrinsics_file_that_is_a_directory_states_no_lag_and_the_log_names_
     ],
 )
 def test_a_stored_lag_is_moved_by_what_the_tracking_latency_has_changed_by_since_the_headset_was_calibrated(
-    tmp_path, solved_under_s, recorded_under_s
+    tmp_path, caplog, solved_under_s, recorded_under_s
 ):
     recorded = recorded_under_s or 0.0
     # The calibration's take had its tracking times moved earlier by the latency of that day, so the lag it
     # found against them is the camera's own plus that latency, and it was stored with that latency.
     record = extrinsics(camera_latency_s=LAG_S + solved_under_s, tracking_latency_s=solved_under_s)
     raw = write_session(tmp_path / "raw", tracking_latency_s=recorded_under_s, head_extrinsics=record)
-    result = align(raw, tmp_path / "aligned")
+    with caplog.at_level(logging.INFO, logger="isaaccapture.egocap"):
+        result = align(raw, tmp_path / "aligned")
     assert result.camera_lag_s == LAG_S + recorded
     episode = aligned_episode(tmp_path / "aligned")
     # The kept times are on the take's tracking times, which the recorder moved earlier by its latency.
@@ -430,14 +447,12 @@ def test_a_stored_lag_is_moved_by_what_the_tracking_latency_has_changed_by_since
     assert np.array_equal(episode["valid_timestamps"][:], EXPOSED - recorded)
     assert np.allclose(episode[TRACKING]["left_trigger_interp"][:], EXPOSED - START, rtol=0, atol=1e-12)
     assert np.allclose(episode[TRACKING]["head_pose_interp"][:], head_pose_at(EXPOSED), rtol=0, atol=1e-9)
-    assert dict(episode.attrs)[CAMERA_LAG_ATTR] == {
-        "taken_off_s": LAG_S + recorded,
-        "cameras": [HEAD, WRIST],
-        "source": HEAD_EXTRINSICS,
-        "camera_latency_s": LAG_S + solved_under_s,
-        "tracking_latency_s": solved_under_s,
-        "take_tracking_latency_s": recorded,
-    }
+    assert taken_off(episode) == LAG_S + recorded
+    (line,) = lag_lines(caplog)
+    assert line.endswith(
+        f"(camera_latency_s {LAG_S + solved_under_s}, tracking_latency_s {solved_under_s}, "
+        f"take recorded under {recorded})"
+    )
 
 
 def test_a_stored_lag_left_unmoved_under_a_changed_latency_would_pair_every_picture_that_much_off(tmp_path):
@@ -450,14 +465,7 @@ def test_a_stored_lag_left_unmoved_under_a_changed_latency_would_pair_every_pict
     assert np.allclose(
         episode[TRACKING]["left_trigger_interp"][:] - (EXPOSED - START), LATENCY_S, rtol=0, atol=1e-12
     )
-    assert dict(episode.attrs)[CAMERA_LAG_ATTR] == {
-        "taken_off_s": LAG_S,
-        "cameras": [HEAD, WRIST],
-        "source": HEAD_EXTRINSICS,
-        "camera_latency_s": LAG_S,
-        "tracking_latency_s": None,
-        "take_tracking_latency_s": LATENCY_S,
-    }
+    assert taken_off(episode) == LAG_S
 
 
 def test_a_lag_stored_without_its_tracking_latency_is_used_as_stored_even_for_a_take_that_says_nothing(
@@ -469,8 +477,10 @@ def test_a_lag_stored_without_its_tracking_latency_is_used_as_stored_even_for_a_
     episode = aligned_episode(tmp_path / "aligned")
     assert np.array_equal(episode["valid_timestamps"][:], EXPOSED)
     assert np.allclose(episode[TRACKING]["head_pose_interp"][:], head_pose_at(EXPOSED), rtol=0, atol=1e-9)
-    lag = dict(episode.attrs)[CAMERA_LAG_ATTR]
-    assert (lag["taken_off_s"], lag["tracking_latency_s"], lag["take_tracking_latency_s"]) == (LAG_S, None, None)
+    assert taken_off(episode) == LAG_S
+    assert lag_lines(caplog)[-1].endswith(
+        f"(camera_latency_s {LAG_S}, tracking_latency_s None, take recorded under None)"
+    )
     assert "does not state the tracking_latency_s its camera lag was measured under" in caplog.text
 
 
@@ -532,8 +542,8 @@ def test_a_session_whose_extrinsics_file_is_of_a_newer_layout_is_not_aligned_and
         readable = tmp_path / f"raw{len(stated)}"
         write_session(readable, head_extrinsics={**extrinsics(camera_latency_s=LAG_S), **stated})
         align(readable, tmp_path / f"aligned{len(stated)}")
-        taken_off = dict(aligned_episode(tmp_path / f"aligned{len(stated)}").attrs)[CAMERA_LAG_ATTR]
-        assert taken_off["taken_off_s"] == LAG_S
+        latency = dict(aligned_episode(tmp_path / f"aligned{len(stated)}").attrs)[LATENCY_ATTR]
+        assert latency[CAMERA_LAG_ENTRY] == LAG_S
 
 
 def test_a_take_that_cannot_be_read_for_its_tracking_latency_is_refused_in_the_takes_own_words(
@@ -585,7 +595,7 @@ def test_an_aligned_episode_made_without_the_lag_is_never_replaced_by_one_made_w
         with pytest.raises(AlignedWriteError, match="episode_0"):
             write(raw, tmp_path / "aligned", 0, HEAD, qualified=QUALIFIED, continuity=CONTINUITY)
     assert tree(tmp_path / "aligned", without=(HEAD_EXTRINSICS,)) == before
-    assert CAMERA_LAG_ATTR not in aligned_episode(tmp_path / "aligned").attrs
+    assert taken_off(aligned_episode(tmp_path / "aligned")) is None
 
 
 def test_a_published_episode_carries_the_lag_and_a_downsampled_one_keeps_the_pairing(tmp_path):
@@ -598,4 +608,40 @@ def test_a_published_episode_carries_the_lag_and_a_downsampled_one_keeps_the_pai
     episode = aligned_episode(tmp_path / "aligned")
     assert np.array_equal(episode["valid_timestamps"][:], EXPOSED[::2])
     assert np.allclose(episode[TRACKING]["head_pose_interp"][:], head_pose_at(EXPOSED[::2]), rtol=0, atol=1e-9)
-    assert dict(episode.attrs)[CAMERA_LAG_ATTR]["taken_off_s"] == LAG_S
+    assert taken_off(episode) == LAG_S
+
+
+@pytest.mark.parametrize(
+    ("recorded", "expected"),
+    [
+        # The recorder's own entries, one per source it took a latency off, are kept beside the aligner's.
+        ({TRACKING: LATENCY_S, HEAD: 0.0}, {TRACKING: LATENCY_S, HEAD: 0.0, "camera_lag": LAG_S}),
+        # An attribute a hand has made something else holds no entry to keep.
+        ("0.03", {"camera_lag": LAG_S}),
+    ],
+)
+def test_the_lag_taken_off_joins_the_latencies_the_take_recorded(tmp_path, recorded, expected):
+    record = extrinsics(camera_latency_s=LAG_S, tracking_latency_s=0.0)
+    raw = write_session(tmp_path / "raw", head_extrinsics=record)
+    zarr.open_group(str(raw / "episode_0"), mode="r+").attrs[LATENCY_ATTR] = recorded
+    align(raw, tmp_path / "aligned")
+    latency = dict(aligned_episode(tmp_path / "aligned").attrs)[LATENCY_ATTR]
+    assert latency == expected
+    # Every entry is a number of seconds, the aligner's like the recorder's.
+    assert all(type(seconds) is float for seconds in latency.values())
+
+
+def test_a_take_without_a_lag_carries_its_latencies_as_recorded(tmp_path):
+    raw = write_session(tmp_path / "raw")
+    zarr.open_group(str(raw / "episode_0"), mode="r+").attrs[LATENCY_ATTR] = {TRACKING: LATENCY_S}
+    align(raw, tmp_path / "aligned")
+    assert dict(aligned_episode(tmp_path / "aligned").attrs)[LATENCY_ATTR] == {TRACKING: LATENCY_S}
+
+
+def test_a_take_whose_latencies_already_have_the_aligners_entry_is_refused_before_anything_is_written(tmp_path):
+    record = extrinsics(camera_latency_s=LAG_S, tracking_latency_s=0.0)
+    raw = write_session(tmp_path / "raw", head_extrinsics=record)
+    zarr.open_group(str(raw / "episode_0"), mode="r+").attrs[LATENCY_ATTR] = {CAMERA_LAG_ENTRY: 0.5}
+    with pytest.raises(AlignedWriteError, match="already has a camera_lag entry"):
+        align(raw, tmp_path / "aligned")
+    assert not (tmp_path / "aligned").exists()

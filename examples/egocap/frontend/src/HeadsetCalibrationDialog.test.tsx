@@ -1113,6 +1113,17 @@ describe("Result", () => {
     expect(within(region("Result")).queryByRole("alert")).toBeNull();
   });
 
+  it("says what an install left wrong on the station, in the backend's sentence, and nothing where the reply has none", async () => {
+    const { backend } = await renderResult();
+    const left = "head_camera_extrinsics.json was solved under another lens calibration than the one now installed: run the headset calibration again for the position";
+    backend.install.mockImplementationOnce(async () => ({ ...backend.job, installed: ["head_camera_intrinsics.json"], warning: left }));
+    fireEvent.click(button("Install intrinsics"));
+    await settle();
+    const said = within(region("Result")).getByRole("alert");
+    expect(said.textContent).toBe(`${left}.`);
+    expect(said.className).toBe("settings-note tone-warning");
+  });
+
   it("drops the note on the position once the intrinsics were installed by themselves, and still offers the position", async () => {
     await renderResult();
     const note = "Installing the position also installs these intrinsics: it is only right for the camera matrix it was solved with.";

@@ -823,8 +823,8 @@ before it aligns. It reads the copy of the file the take's session carries:
   nothing written. *The take does not say which tracking latency it was recorded under, so the camera lag stored
   with the headset calibration cannot be applied to it. Record the take again.*
 
-An aligned episode that had a lag taken off says so in its `camera_lag` attribute (see
-[`recording/README.md`](recording/README.md)); one without the attribute was aligned on its recorded times. The one
+An aligned episode that had a lag taken off says so in its `latency` attribute, under `camera_lag` (see
+[`recording/README.md`](recording/README.md)); one without that entry was aligned on its recorded times. The one
 lag is taken off every camera of the take, the wrist cameras included: nothing measures a lag for each camera.
 On a station whose extrinsics file does not state `tracking_latency_s`, calibrate the headset again after changing
 `alignment.tracking_latency_s`.
