@@ -599,8 +599,8 @@ private:
 class RemoteSchemaPushChannel final : public core::ISchemaPushChannel
 {
 public:
-    RemoteSchemaPushChannel(detail::RemotePluginSessionImpl& impl, uint16_t channel_id)
-        : m_impl(impl), m_channel_id(channel_id)
+    RemoteSchemaPushChannel(detail::RemotePluginSessionImpl& impl, uint16_t channel_id, size_t max_flatbuffer_size)
+        : m_impl(impl), m_channel_id(channel_id), m_max_flatbuffer_size(max_flatbuffer_size)
     {
     }
 
@@ -614,9 +614,22 @@ public:
                      int64_t sample_time_local_common_clock_ns,
                      int64_t sample_time_raw_device_clock_ns) override
     {
+        // The same caller errors, in the same order and words, as OpenXRSchemaPushChannel::push_buffer, so the caller
+        // gets them here instead of the sample being sent.
+        if (size > m_max_flatbuffer_size)
+        {
+            throw std::runtime_error("Serialized data size (" + std::to_string(size) +
+                                     " bytes) exceeds max_flatbuffer_size (" + std::to_string(m_max_flatbuffer_size) +
+                                     " bytes)");
+        }
         if (buffer == nullptr && size != 0)
         {
             throw std::invalid_argument("push_buffer: buffer is null for a non-empty sample");
+        }
+        if (sample_time_raw_device_clock_ns < 0)
+        {
+            throw std::runtime_error("push_buffer: sample_time_raw_device_clock_ns is negative (" +
+                                     std::to_string(sample_time_raw_device_clock_ns) + ")");
         }
         if (!m_impl.connected())
         {
@@ -630,6 +643,7 @@ public:
 private:
     detail::RemotePluginSessionImpl& m_impl;
     uint16_t m_channel_id;
+    size_t m_max_flatbuffer_size;
 };
 
 class RemoteWristTrackingSource final : public core::IWristTrackingSource
@@ -720,7 +734,7 @@ std::unique_ptr<core::ISchemaPushChannel> RemotePluginSession::create_schema_pus
     }
     const uint16_t channel_id =
         m_impl->open_channel(protocol::FrameType::OpenSchema, protocol::encode_open_schema(config));
-    return std::make_unique<RemoteSchemaPushChannel>(*m_impl, channel_id);
+    return std::make_unique<RemoteSchemaPushChannel>(*m_impl, channel_id, config.max_flatbuffer_size);
 }
 
 std::unique_ptr<core::IHandTrackingPushChannel> RemotePluginSession::create_hand_tracking_push_channel(XrHandEXT hand)

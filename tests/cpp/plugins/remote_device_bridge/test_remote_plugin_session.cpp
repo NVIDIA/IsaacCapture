@@ -484,6 +484,32 @@ TEST_CASE("RemotePluginSession forwards schema channels", "[remote_device_bridge
     REQUIRE(decoded.sample_time_raw_device_clock_ns == 88);
 }
 
+TEST_CASE("RemotePluginSession rejects a schema sample the local session would reject, before it is sent",
+          "[remote_device_bridge][unit]")
+{
+    FakeBridge bridge;
+    RemotePluginSession session(connect_to(bridge.port()), "test_app", { .schema_push = true });
+    auto channel = session.create_schema_push_channel(
+        core::SchemaPusherConfig{ .collection_id = "collection", .max_flatbuffer_size = 64 });
+    REQUIRE(bridge.wait_for(protocol::FrameType::OpenSchema).has_value());
+
+    // Same exceptions and words as OpenXRSchemaPushChannel::push_buffer.
+    const std::vector<uint8_t> too_big(65, 0x11);
+    REQUIRE_THROWS_WITH(channel->push_buffer(too_big.data(), too_big.size(), 1, 1),
+                        "Serialized data size (65 bytes) exceeds max_flatbuffer_size (64 bytes)");
+    const std::vector<uint8_t> bytes = { 1, 2, 3 };
+    REQUIRE_THROWS_WITH(channel->push_buffer(bytes.data(), bytes.size(), 1, -1),
+                        "push_buffer: sample_time_raw_device_clock_ns is negative (-1)");
+
+    // Neither reached the bridge; the next good sample does, and the session is still up.
+    channel->push_buffer(bytes.data(), bytes.size(), 2, 2);
+    const auto sample = bridge.wait_for(protocol::FrameType::SchemaSample);
+    REQUIRE(sample.has_value());
+    REQUIRE(protocol::decode_schema_sample(sample->payload).bytes == bytes);
+    REQUIRE_FALSE(bridge.wait_for(protocol::FrameType::SchemaSample, std::chrono::milliseconds(200)).has_value());
+    REQUIRE(session.connected());
+}
+
 TEST_CASE("RemotePluginSession exposes bridge wrist samples through the pull channel", "[remote_device_bridge][unit]")
 {
     FakeBridge bridge;
@@ -701,6 +727,7 @@ TEST_CASE("RemotePluginSession keeps the newest samples per channel while the li
     RemotePluginSession session(std::move(transport), "test_app", { .schema_push = true, .hand_tracking_push = true });
     core::SchemaPusherConfig filler_config;
     filler_config.collection_id = "filler";
+    filler_config.max_flatbuffer_size = 64;
     auto filler = session.create_schema_push_channel(filler_config);
     auto fast = session.create_hand_tracking_push_channel(XR_HAND_LEFT_EXT); // "A": 180 Hz
     auto slow = session.create_hand_tracking_push_channel(XR_HAND_RIGHT_EXT); // "B": 60 Hz
@@ -774,6 +801,7 @@ TEST_CASE("RemotePluginSession drops a channel's pending samples when the channe
     RemotePluginSession session(std::move(transport), "test_app", { .schema_push = true, .hand_tracking_push = true });
     core::SchemaPusherConfig filler_config;
     filler_config.collection_id = "filler";
+    filler_config.max_flatbuffer_size = 64;
     auto filler = session.create_schema_push_channel(filler_config);
     REQUIRE(link.wait_for(protocol::FrameType::OpenSchema).has_value());
 
