@@ -12,6 +12,12 @@
 namespace plugins::revohuman
 {
 
+inline constexpr std::array<float, kHandJointCount> kAnatomicalRadii{
+    .02f,   .02f,   .013f,  .0115f, .0105f, .0085f, .012f,  .011f,  .0095f, .0085f, .0075f, .012f,  .011f,
+    .0095f, .0085f, .0075f, .012f,  .011f,  .0095f, .0085f, .0075f, .012f,  .011f,  .0095f, .0085f, .0075f
+};
+inline constexpr std::array<double, 4> kAnatomicalMetacarpalLengths{ .065, .062, .057, .052 };
+
 struct AnatomicalFinger
 {
     hand_math::V root, direction, lengths;

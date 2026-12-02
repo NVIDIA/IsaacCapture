@@ -18,7 +18,6 @@ using namespace hand_math;
 
 constexpr M kWristAxes{ 0, -1, 0, -1, 0, 0, 0, 0, -1 };
 constexpr V kDorsal{ -1, 0, 0 };
-constexpr std::array<double, 4> kMetacarpalLengths{ .065, .062, .057, .052 };
 constexpr std::array<std::array<SdkPoint, 3>, 4> kLinks{ {
     { kIndexMcp, kIndexPip, kIndexDip },
     { kMiddleMcp, kMiddlePip, kMiddleDip },
@@ -73,8 +72,7 @@ HandJointPoses anatomical_hand_points(Hand hand, const RhHandPoints& sdk)
     const auto& model = anatomical_calibration(hand);
     HandJointPoses out;
     out.joints.fill(core::Pose(core::Point(0, 0, 0), core::Quaternion(0, 0, 0, 1)));
-    out.radii = { .02f,   .02f,   .013f,  .0115f, .0105f, .0085f, .012f,  .011f,  .0095f, .0085f, .0075f, .012f,  .011f,
-                  .0095f, .0085f, .0075f, .012f,  .011f,  .0095f, .0085f, .0075f, .012f,  .011f,  .0095f, .0085f, .0075f };
+    out.radii = kAnatomicalRadii;
     const M to_palm = transpose(rotation(sdk.points[kPalmLink]));
     if (!(sdk.position_valid_mask & sdk.orientation_valid_mask & (1u << kPalmLink)) || !finite(to_palm))
         return out;
@@ -107,7 +105,7 @@ HandJointPoses anatomical_hand_points(Hand hand, const RhHandPoints& sdk)
     {
         const auto& fit = model.fingers[finger];
         const std::size_t proximal = core::HandJoint_INDEX_PROXIMAL + 5 * finger;
-        const V base = sub(fit.root, scale(unit(sub(fit.root, wrist_plane)), kMetacarpalLengths[finger]));
+        const V base = sub(fit.root, scale(unit(sub(fit.root, wrist_plane)), kAnatomicalMetacarpalLengths[finger]));
         put(proximal - 1, base, frame(sub(base, fit.root), kDorsal));
         if (finger == 1)
             put(core::HandJoint_PALM, scale(add(base, fit.root), .5), kWristAxes);

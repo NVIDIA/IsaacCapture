@@ -107,7 +107,39 @@ the injected hand sits that far off the tracked one; with a controller, set
 Editor (`scripts/tactile_metadata`), a model rooted at `palm_link` needs URDF
 Alignment Position `(0, 0, -w)`; the editor does not save it.
 
-### Anatomical mapping for PTV1
+### Reviewed rigid-v5 mapping for PTV1
+
+`--hand-mapping=anatomical-rigid-v5` selects the reviewed
+`anatomical_rigid_tips_v5` skeleton, including its moving thumb root, calibrated
+interior joints and original mechanical fingertip positions. All joint constants
+are compiled into the plugin; runtime needs neither Python nor a URDF file.
+PTV1 has separate left/right profiles; P1 is rejected for this mapping. The SDK
+model hash is checked at runtime.
+
+```bash
+REVOHUMAN_HAND_MAPPING=anatomical-rigid-v5 REVOHUMAN_WRIST_SOURCE=controller \
+  src/python/isaaccapture/cts/hand/capture/record.sh revohuman \
+  --plugin revohuman --note 'PTV1 anatomical-rigid-v5; static LBS'
+```
+
+Run from the repository root after building and installing the plugin and
+following the CTS prerequisites. Choose a wrist source available in the test
+setup. The glove-open log identifies `anatomical-rigid-v5` and the SDK model hash.
+The default remains `mechanical`; the environment selects v5 for the launched
+plugin and conflicting command-line choices are refused.
+
+In this profile, tactile metadata uses the same v5 joints and WRIST as the
+injected hand. Each taxel binds statically to the joint riding its SDK link;
+standard LBS reproduces the SDK mechanical positions and normals through motion,
+up to float32 rounding. No dynamic correction or protocol extension is needed.
+The SDK supplies normals but no measured tangent axes; taxel bind orientations
+retain the mechanical mapping's shortest-arc tangent convention. A measured
+physical tangent calibration is not provided.
+
+The moving roots and variable bone lengths are part of this profile; they are
+not pinned or normalized to the fixed-root `anatomical-v4` skeleton.
+
+### Fixed-root anatomical-v4 mapping for PTV1
 
 `--hand-mapping=anatomical-v4` selects the calibrated human skeleton instead of
 the default `mechanical` mapping. It uses SDK link rotations relative to the
@@ -134,9 +166,9 @@ injected hand. The plugin's glove-open log identifies `anatomical-v4` and the
 SDK model hash.
 Conflicting environment and command-line mapping choices are refused.
 
-Anatomical mode refuses tactile metadata: the mechanical LBS binding does not
-follow the retargeted skeleton. Hand and encoder streams continue; tactile
-status reports failure rather than publishing a misplaced layout.
+The `anatomical-v4` mode refuses tactile metadata: the mechanical LBS binding
+does not follow the retargeted skeleton. Hand and encoder streams continue;
+tactile status reports failure rather than publishing a misplaced layout.
 
 ## Tactile
 

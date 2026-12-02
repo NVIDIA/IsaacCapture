@@ -31,7 +31,7 @@ namespace
 constexpr std::string_view kUsage =
     "Usage: revohuman_plugin\n"
     "         [--collection-prefix=NAME]\n"
-    "         [--hand-mapping=mechanical|anatomical-v4]\n"
+    "         [--hand-mapping=mechanical|anatomical-v4|anatomical-rigid-v5]\n"
     "         [--wrist-source=auto|hand_tracking|controller]\n"
     "         [--aim-to-wrist-left=px,py,pz,qx,qy,qz,qw] [--aim-to-wrist-right=px,py,pz,qx,qy,qz,qw]\n"
     "         [--plugin-root-id=ID]\n"
@@ -65,7 +65,10 @@ HandMapping hand_mapping(const std::string& value)
         return HandMapping::Mechanical;
     if (value == "anatomical-v4")
         return HandMapping::AnatomicalV4;
-    throw std::invalid_argument("hand mapping must be mechanical or anatomical-v4, got '" + value + "'");
+    if (value == "anatomical-rigid-v5")
+        return HandMapping::AnatomicalRigidV5;
+    throw std::invalid_argument("hand mapping must be mechanical, anatomical-v4 or anatomical-rigid-v5, got '" + value +
+                                "'");
 }
 
 // "px,py,pz,qx,qy,qz,qw" in meters, quaternion normalized.

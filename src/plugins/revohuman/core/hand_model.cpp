@@ -4,6 +4,7 @@
 #include "inc/revohuman_plugin/hand_model.hpp"
 
 #include "anatomical.hpp"
+#include "anatomical_rigid.hpp"
 #include "hand_math.hpp"
 #include "hand_points.hpp"
 #include "inc/revohuman_plugin/sdk.hpp"
@@ -222,9 +223,14 @@ HandModel::HandModel(const std::string& product_code, HandMapping mapping) : map
     if (!fitted_model(sha))
         throw std::runtime_error("the plugin is not fitted to hand model '" + name + "' (URDF SHA-256 " + sha +
                                  "); use the C SDK release the plugin pins");
-    if (mapping == HandMapping::AnatomicalV4 && sdk_model_ != RH_HAND_MODEL_DV1)
-        throw std::runtime_error("anatomical-v4 is calibrated for PTV1, not " + product_code);
-    id_ = (mapping == HandMapping::AnatomicalV4 ? "anatomical-v4:" : "sdk-points:") + name + ":" + sha;
+    const std::string prefix = mapping == HandMapping::AnatomicalV4      ? "anatomical-v4" :
+                               mapping == HandMapping::AnatomicalRigidV5 ? "anatomical-rigid-v5" :
+                                                                           "sdk-points";
+    if (mapping != HandMapping::Mechanical && sdk_model_ != RH_HAND_MODEL_DV1)
+        throw std::runtime_error(prefix + " is calibrated for PTV1, not " + product_code);
+    if (mapping == HandMapping::AnatomicalRigidV5 && sha != rigid_hand_calibration(Hand::Left).sdk_model_hash)
+        throw std::runtime_error("anatomical-rigid-v5 is not fitted to SDK model hash " + sha);
+    id_ = prefix + ":" + name + ":" + sha;
 }
 
 HandJointPoses HandModel::joint_poses(Hand hand,
@@ -234,6 +240,8 @@ HandJointPoses HandModel::joint_poses(Hand hand,
     RhHandPoints sdk = RH_STRUCT_INIT(RhHandPoints);
     if (rh_hand_points(sdk_model_, to_rh(hand), joints_rad.data(), joints_valid_mask, &sdk) != RH_OK)
         throw std::runtime_error("the C SDK cannot compute the hand points: " + sdk_error());
+    if (mapping_ == HandMapping::AnatomicalRigidV5)
+        return rigid_hand_points(hand, sdk);
     return mapping_ == HandMapping::AnatomicalV4 ? anatomical_hand_points(hand, sdk) : map_points(hand, sdk, false);
 }
 
@@ -257,14 +265,19 @@ std::vector<std::uint8_t> HandModel::tactile_metadata(Hand hand, std::uint32_t t
     isaaccapture::Logger::get("isaaccapture.plugins.revohuman.HandModel")
         ->debug("{}: taxel layout {}", hand_name(hand), sdk_text(layout->source));
 
-    // WRIST in tracker_link, as map_points() places it.
+    // The binding and the live joints must use the same mapping and wrist reference.
+    const bool rigid = mapping_ == HandMapping::AnatomicalRigidV5;
+    const V wrist_pad = rigid ? rigid_hand_calibration(hand).palm_wrist[1] : kWristPad;
+    const M wrist_axes = rigid ? rigid_hand_calibration(hand).palm_wrist_axes[1] : kWristAxes;
     const RhLinkPose& palm = sdk.points[kPalmLink];
-    const V wrist = add(position_of(palm), mv(rotation_of(palm), kWristPad));
-    const M to_wrist = transpose(mul(rotation_of(palm), kWristAxes));
+    const V wrist = add(position_of(palm), mv(rotation_of(palm), wrist_pad));
+    const M to_wrist = transpose(mul(rotation_of(palm), wrist_axes));
 
     core::LBST lbs;
     core::HandSkeletonRefT skeleton;
-    const HandJointPoses bind = map_points(hand, sdk, true);
+    const HandJointPoses bind = rigid ? rigid_hand_points(hand, sdk) : map_points(hand, sdk, true);
+    if (rigid && (bind.position_valid_mask & bind.orientation_valid_mask) != (1u << kHandJointCount) - 1u)
+        throw std::runtime_error("anatomical-rigid-v5 has invalid zero-angle binding joints");
     lbs.segment_bind_poses.assign(bind.joints.begin(), bind.joints.end()); // quaternion() normalizes.
     for (std::size_t i = 0; i < kHandJointCount; ++i)
         skeleton.joint_ids.push_back(static_cast<core::HandJoint>(i));
