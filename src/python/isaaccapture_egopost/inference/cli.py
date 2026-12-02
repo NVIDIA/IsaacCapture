@@ -27,13 +27,18 @@ def _bundled_default(env_var: str, *, allow_dir: bool = False) -> str | None:
     return None
 
 
-def parse_args(argv=None, *, epilog: str | None = None):
+def parse_args(argv=None, *, epilog: str | None = None, require_io: bool = True):
     p = argparse.ArgumentParser(
         description="E2E EgoHand hand inference with 2D hand bbox detection on video files",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=epilog,
     )
-    p.add_argument("--input", required=True, help="MP4 file or folder of MP4 files")
+    p.add_argument(
+        "--input",
+        required=require_io,
+        default=None,
+        help="MP4 file or folder of MP4 files",
+    )
     p.add_argument(
         "--egohand_ckpt",
         default=_bundled_default("EGOHAND_DEFAULT_CKPT", allow_dir=True),
@@ -70,7 +75,8 @@ def parse_args(argv=None, *, epilog: str | None = None):
     )
     p.add_argument(
         "--output_dir",
-        required=True,
+        required=require_io,
+        default=None,
         help="Output root; per-video results go into <output_dir>/<video_stem>/",
     )
     p.add_argument(
@@ -113,7 +119,11 @@ def parse_args(argv=None, *, epilog: str | None = None):
         "the eager path. Use for throughput-sensitive batch inference where "
         "most batches are full-size (e.g. long videos); skip it for small "
         "one-off runs, since torch.compile warm-up cost may exceed the "
-        "savings. Off by default, so it has no effect unless passed.",
+        "savings. Off by default, so it has no effect unless passed. Compiles "
+        'with mode="default": Inductor picks some reduction block sizes by '
+        "timing, so processes cold-compiling at the same time on one GPU can "
+        "give slightly different outputs (run_egohand_three_stage.py "
+        "--backbone_compile compiles deterministically).",
     )
     p.add_argument(
         "--soma_batch_size",
