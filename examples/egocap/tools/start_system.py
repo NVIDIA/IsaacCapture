@@ -176,7 +176,7 @@ class SenderSettings:
 
     port: int
     fps: int
-    bitrate_mbps: int
+    total_bitrate_mbps: int
     stream_ids: tuple[str, ...]
     full_range: bool
     sipl: bool
@@ -264,7 +264,7 @@ def sender_settings(config: dict) -> SenderSettings:
     return SenderSettings(
         port=int(network.get("port", 5000)),
         fps=int(outputs[0]["fps"]),
-        bitrate_mbps=sum(int(output.get("bitrate_mbps", 0)) for output in outputs),
+        total_bitrate_mbps=sum(int(output.get("bitrate_mbps", 0)) for output in outputs),
         stream_ids=stream_ids,
         # SIPL produces full-range pictures; the bridge must say so or the encoded stream signals limited range.
         full_range=config["capture_backend"] == "sipl",
@@ -795,7 +795,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"mock sender: {sender.fps} fps streams {sender.stream_ids}, timestamps are frame-ready time")
         else:
             print(
-                f"sender config {args.sender_config}: {sender.fps} fps, {sender.bitrate_mbps} Mbit/s total, "
+                f"sender config {args.sender_config}: {sender.fps} fps, {sender.total_bitrate_mbps} Mbit/s total, "
                 f"release {args.release}"
             )
             if args.orin:

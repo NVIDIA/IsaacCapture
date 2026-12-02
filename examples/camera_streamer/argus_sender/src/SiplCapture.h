@@ -36,6 +36,8 @@ struct SiplConfig
     // Picture buffers per sensor. A frame an encoder still holds is one fewer for capture.
     uint32_t isp0Buffers = 6;
     uint32_t frameTimeoutMs = 1000;
+    // Seconds between a YUV camera's conversion summaries; 0 prints none.
+    uint32_t logIntervalSeconds = 0;
     // Stamped on every frame; the caller changes it whenever capture is rebuilt.
     uint64_t sessionEpoch = 0;
 };

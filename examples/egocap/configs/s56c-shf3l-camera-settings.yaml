@@ -1,0 +1,46 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# Camera settings for an S56C stereo head camera with two SHF3L wrist cameras on the SIPL backend. Pass it to
+# tools/start_system.py with --sender-config. CAMERA_SETTINGS.md describes every key.
+
+version: 1
+capture_backend: sipl
+
+# These paths are on the Orin. The platform file is the camera vendor's mixed S56C + SHF3L layout, here with the SHF3L
+# cameras on deserializer links 0 and 1 and the S56C on link 2.
+sipl:
+  platform_config_json: /opt/isaaccapture/camera-platform.json
+  platform_config_name: SHF3L_2_S56C_1
+  link_masks: [273, 0]  # 0x0111: links 0, 1 and 2 of the first deserializer
+  nito_dir: /var/nvidia/nvcam/settings/sipl
+  yuv_cameras: [4, 5]  # the SHF3L cameras output YUV422, which bypasses the ISP
+
+network:
+  bind: 0.0.0.0
+  port: 5000
+
+runtime:
+  frames: 0
+  kpi: true
+  log_interval_s: 1
+
+# device is the SIPL pipeline index under this platform file: the S56C's eyes are 7 (left) and 6 (right), the SHF3L
+# cameras 5 and 4. The streams share one fps, and several streams each state their size.
+streams:
+  - id: head_left
+    type: mono
+    cameras: [{device: 7, mode: 0}]
+    output: {codec: hevc, fps: 30, bitrate_mbps: 8, width: 2560, height: 1984}
+  - id: head_right
+    type: mono
+    cameras: [{device: 6, mode: 0}]
+    output: {codec: hevc, fps: 30, bitrate_mbps: 8, width: 2560, height: 1984}
+  - id: wrist_left
+    type: mono
+    cameras: [{device: 5, mode: 0}]
+    output: {codec: hevc, fps: 30, bitrate_mbps: 4, width: 1920, height: 1536}
+  - id: wrist_right
+    type: mono
+    cameras: [{device: 4, mode: 0}]
+    output: {codec: hevc, fps: 30, bitrate_mbps: 4, width: 1920, height: 1536}

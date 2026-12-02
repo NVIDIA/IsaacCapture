@@ -172,7 +172,26 @@ def test_descriptor_declares_the_bridge_downscaled_size_and_the_receiver_the_sen
 def test_default_profile_gives_the_head_camera_settings():
     config = ss.load_sender_config(ss.DEFAULT_SENDER_CONFIG)
     assert ss.sender_settings(config) == ss.SenderSettings(
-        port=5000, fps=30, bitrate_mbps=4, stream_ids=("head",), full_range=True, sipl=True, sizes=((None, None),)
+        port=5000,
+        fps=30,
+        total_bitrate_mbps=4,
+        stream_ids=("head",),
+        full_range=True,
+        sipl=True,
+        sizes=((None, None),),
+    )
+
+
+def test_s56c_shf3l_profile_gives_four_sized_streams():
+    config = ss.load_sender_config(ss.EGOCAP_ROOT / "configs/s56c-shf3l-camera-settings.yaml")
+    assert ss.sender_settings(config) == ss.SenderSettings(
+        port=5000,
+        fps=30,
+        total_bitrate_mbps=24,
+        stream_ids=("head_left", "head_right", "wrist_left", "wrist_right"),
+        full_range=True,
+        sipl=True,
+        sizes=((2560, 1984), (2560, 1984), (1920, 1536), (1920, 1536)),
     )
 
 
@@ -185,10 +204,16 @@ def test_argus_backend_is_not_full_range():
 def test_overrides_replace_only_their_values():
     config = ss.load_sender_config(ss.DEFAULT_SENDER_CONFIG, 60, 9, 5100)
     assert ss.sender_settings(config) == ss.SenderSettings(
-        port=5100, fps=60, bitrate_mbps=9, stream_ids=("head",), full_range=True, sipl=True, sizes=((None, None),)
+        port=5100,
+        fps=60,
+        total_bitrate_mbps=9,
+        stream_ids=("head",),
+        full_range=True,
+        sipl=True,
+        sizes=((None, None),),
     )
     partial = ss.sender_settings(ss.load_sender_config(ss.DEFAULT_SENDER_CONFIG, fps=15))
-    assert (partial.fps, partial.bitrate_mbps, partial.port) == (15, 4, 5000)
+    assert (partial.fps, partial.total_bitrate_mbps, partial.port) == (15, 4, 5000)
 
 
 @pytest.mark.parametrize(
@@ -1061,7 +1086,7 @@ def _head_and_wrist(config: dict) -> None:
 def test_streams_keep_their_own_sizes_and_must_share_the_rate(tmp_path: Path):
     config = ss.load_sender_config(_profile_with(tmp_path, _head_and_wrist), bitrate_mbps=6)
     settings = ss.sender_settings(config)
-    assert (settings.stream_ids, settings.bitrate_mbps) == (("head", "wrist"), 12)
+    assert (settings.stream_ids, settings.total_bitrate_mbps) == (("head", "wrist"), 12)
     assert settings.sizes == ((2560, 1984), (1920, 1536))
     config["streams"][1]["output"]["fps"] = 60
     with pytest.raises(ss.StartupError, match="share"):
