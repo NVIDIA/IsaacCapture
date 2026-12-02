@@ -621,14 +621,20 @@ these takes under a minute:
 - **Joint order.** Hold both hands open with the fingers spread. Each finger must be one line from the wrist to its
   tip, the joints evenly along it, with no bone crossing to another finger. Then bend one finger at a time, thumb
   to little finger: only that finger's line may shorten, in that order across the drawing. Crossed bones or the
-  wrong finger moving mean the glove's joints arrive in another order: correct the tables in `handJoints.ts`.
+  wrong finger moving mean the glove's joints arrive in another order than the stream declares. The recorder
+  converts hands by that same declared order (`recording_adapter.py`), so every take recorded with that glove is
+  mislabelled: stop recording with it and check the recorded order and the source, where the glove's skeleton
+  enters the stream. Do not change the tables in `handJoints.ts` to make the drawing look right. They restate the
+  recorded order and change only together with the recorder's; changed alone, they would hide the fault here while
+  the takes and the 3D view, which has its own table (`viser_scene.py`), keep it.
 - **Which hand is which.** Keep the right hand still and wiggle the left fingers: only the left half, the one drawn
   in discs, may move. Then the other hand.
 - **Thumb side.** With both hands open, both thumbs are drawn pointing toward the middle of the panel. A thumb
-  pointing outward means the index and little-finger knuckles are not the joints `HAND_KNUCKLE_ROW` names.
+  pointing outward means the index and little-finger knuckles do not arrive where the declared order puts them:
+  a fault of the stream like the one above, to be checked at the source and not answered in `HAND_KNUCKLE_ROW`.
 - **Axes.** Turn an open hand palm up, then palm down, then point the fingers at the floor: the drawing must stay
-  as it is. If it leans or flattens as the hand turns, a joint the frame is built from is misnamed (the wrist or a
-  knuckle).
+  as it is. If it leans or flattens as the hand turns, a joint the frame is built from (the wrist or a knuckle)
+  does not arrive where the declared order puts it: the same fault of the stream, checked at the source.
 - **Size.** Make a fist and open it: the palm must keep its size while the fingers fold toward it.
 
 ## Voice commands (optional)
