@@ -10,20 +10,21 @@
  * the station editor's own (`CameraEditorBody`), so the two cannot drift apart: the role dropdowns, or, when the
  * run bridges cameras, the cameras listed with their pictures, port labels and the identify flow. With no station
  * in use these roles are the ones the run and the calibration files go by, so the card also says what a save will
- * do to those files, what the last one did, and what the backend says of the roles. After a save or a confirmation
- * that failed the listing is read again.
+ * do to those files, what the last one did, and what the backend says of the roles. Where the forecast asks about a
+ * file that names no camera, the save carries the operator's answers. After a save or a confirmation that failed
+ * the listing is read again.
  */
 import { useId, useRef, useState } from "react";
 import type { RenderPicture } from "./CameraAssignment";
 import { RoleFilesStatus, assignmentNotes, useMoved } from "./CameraRolesStatus";
 import type { LiveKitStreamDescriptor } from "./captureProtocol";
 import { changeFailureLine } from "./roleChangeFailure";
-import { SaveForecast, forecastBasis, holdsSave, useFocusOffHeldButton, useSaveForecast } from "./SaveForecast";
+import { SaveForecast, UnnamedQuestions, answersOf, forecastBasis, holdsSave, listsUnnamedFile, useFocusOffHeldButton, useSaveForecast } from "./SaveForecast";
 import { sentence } from "./sentence";
 import { Card, TokenHint, useAction } from "./settingsParts";
 import type { OperatorSettings, OperatorSettingsChange } from "./settingsApi";
 import { CameraEditorBody, bridgesCamera, cameraDraftOf, hasWristCamera, rolesOnceSaved, setupChangesOf, withWristsSwapped, type CameraSetup, type LabelledDraft, type StationsBackend } from "./StationsCard";
-import type { LensConfirmation, StationListing } from "./stationsApi";
+import type { LensConfirmation, StationListing, UnnamedAnswers } from "./stationsApi";
 
 export interface CameraSetupCardProps {
   /** The saved setup, with the camera types and roles the backend accepts. */
@@ -100,18 +101,26 @@ export function CameraSetupCard({ operator, cameraSources, controlToken, save, l
   const { previewRoles, confirmLens } = backend ?? {};
   // With no station these roles are in effect, so the calibration files follow them: what a save will do is asked
   // of the Camera setup, which the backend knows by no station id.
-  const ask = controlToken === null || previewRoles === undefined ? undefined : (cameraRoles: Record<string, string | null>) => previewRoles(controlToken, null, cameraRoles);
+  const ask =
+    controlToken === null || previewRoles === undefined
+      ? undefined
+      : // With no answer given the dry run is asked with the roles alone.
+        (cameraRoles: Record<string, string | null>, unnamed?: UnnamedAnswers) => (unnamed === undefined ? previewRoles(controlToken, null, cameraRoles) : previewRoles(controlToken, null, cameraRoles, unnamed));
   // The answer rests on what the listing says of the files, on the saved setup and on the changes made from here.
-  const forecast = useSaveForecast(ask, rolesOnceSaved(operator.camera_roles, operator.roles, changes), forecastBasis(listing?.assignment, savedSetup, changesMade));
+  const { forecast, choose, retry } = useSaveForecast(ask, rolesOnceSaved(operator.camera_roles, operator.roles, changes), forecastBasis(listing?.assignment, savedSetup, changesMade));
   // Save waits for the answer, and roles the backend would refuse are not sent: it waits for them to be changed.
-  const held = holdsSave(forecast);
+  // An answer that could not be had holds it while a file here names no camera, which the save might ask about.
+  const unnamedListed = listsUnnamedFile(listing?.assignment);
+  const held = holdsSave(forecast, unnamedListed);
   const saveButton = useRef<HTMLButtonElement>(null);
   const forecastRegion = useRef<HTMLDivElement>(null);
   useFocusOffHeldButton(held, saveButton, forecastRegion);
-  /** Send what changed; once saved, the draft is what later changes are judged against. */
-  const saveChanges = () =>
-    run(() =>
-      save(changes).then((did) => {
+  /** Send what changed, with the answers the forecast on screen was asked with; once saved, the draft is what
+   * later changes are judged against. */
+  const saveChanges = () => {
+    const unnamed = answersOf(forecast);
+    return run(() =>
+      save(unnamed === undefined ? changes : { ...changes, unnamed }).then((did) => {
         const labels = Object.entries(draft.labels).map(([camera, label]) => [camera, label.trim()] as const);
         setOriginal({ camera_type: draft.cameraType, camera_roles: { ...draft.cameraRoles }, camera_labels: Object.fromEntries(labels.filter(([, label]) => label !== "")) });
         // A label is stored without the spaces around it, and the box shows it as stored.
@@ -125,6 +134,7 @@ export function CameraSetupCard({ operator, cameraSources, controlToken, save, l
         throw refused;
       }),
     );
+  };
   /** Confirm files that name no camera, each for the camera its question showed. A refusal is shown beside the
    * files, by what asked. */
   const confirm = (files: LensConfirmation[]): Promise<void> => {
@@ -164,7 +174,8 @@ export function CameraSetupCard({ operator, cameraSources, controlToken, save, l
         disabled={controlToken === null || busy}
         owner="the camera setup"
       >
-        {ask !== undefined && <SaveForecast forecast={forecast} regionRef={forecastRegion} />}
+        {ask !== undefined && <SaveForecast forecast={forecast} regionRef={forecastRegion} heldUnread={forecast.kind === "unread" && unnamedListed} onRetry={retry} />}
+        {ask !== undefined && <UnnamedQuestions forecast={forecast} labels={operator.camera_labels ?? {}} disabled={busy} onAnswer={choose} />}
         <div className="settings-actions">
           <button ref={saveButton} type="button" className="settings-primary" disabled={!canSave} onClick={saveChanges}>
             {busy ? "Saving…" : "Save camera setup"}

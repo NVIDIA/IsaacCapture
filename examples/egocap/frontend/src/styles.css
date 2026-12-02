@@ -418,6 +418,36 @@ asked from, across the full width, as the editor is. */
   margin-top: var(--space-2);
 }
 
+/* What a forecast asks about a file that names no camera: the backend's question as the legend, and its two
+answers one under the other, between the forecast and the button that makes the change. */
+.unnamed-question {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.unnamed-question legend {
+  padding: 0;
+  font-size: 12px;
+  color: var(--text-main);
+  overflow-wrap: anywhere;
+}
+
+.unnamed-question .settings-check {
+  align-items: flex-start;
+  overflow-wrap: anywhere;
+}
+
+/* "Check again" under a forecast that could not be read: set apart from the line that says why the change is held. */
+.save-forecast > button {
+  margin-top: var(--space-2);
+}
+
 /* A destructive action: a delete, a discard or a reset. */
 .settings-danger {
   height: 32px;

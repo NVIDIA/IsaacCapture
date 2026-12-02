@@ -13,8 +13,9 @@
  * The calibration files follow the roles in effect (the station in use's, else the Camera setup's). Every way those
  * roles change from this card says first what it will do to the files: the editor of the station in use before
  * Save, and the rows before another station or none is put in use and before the station in use is deleted
- * (`StationInUseQuestion.tsx`). The card says what a change did, and lets a file that names no camera be confirmed.
- * After a change that failed the listing is read again. `CameraEditorBody` is the part of the editor the Camera
+ * (`StationInUseQuestion.tsx`), the first station included. A file that names no camera is never recorded by the
+ * way: the forecast asks, and the change is sent with the operator's answers. The card says what a change did, and
+ * lets a file that names no camera be confirmed. After a change that failed the listing is read again. `CameraEditorBody` is the part of the editor the Camera
  * setup card shares.
  */
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
@@ -24,31 +25,32 @@ import { RoleFilesStatus, assignmentNotes, useMoved } from "./CameraRolesStatus"
 import type { LiveKitStreamDescriptor } from "./captureProtocol";
 import { LiveKitPictures } from "./LiveKitPictures";
 import { changeFailureLine, leftUnfinished } from "./roleChangeFailure";
-import { SaveForecast, forecastBasis, holdsSave, useFocusOffHeldButton, useSaveForecast, type AskPreview } from "./SaveForecast";
+import { SaveForecast, UnnamedQuestions, answersOf, forecastBasis, holdsSave, listsUnnamedFile, useFocusOffHeldButton, useSaveForecast, type AskPreview } from "./SaveForecast";
 import { Card, TokenHint, useAction } from "./settingsParts";
 import { CAMERA_TYPE_LABELS, ROLE_LABELS } from "./settingsApi";
 import { fullStop, listedNames, sentence } from "./sentence";
 import type { HeadsetLink } from "./setupApi";
 import { InUseQuestionPanel, askKey, useInUseQuestion, type InUseAsk, type InUseQuestion } from "./StationInUseQuestion";
-import type { LensConfirmation, RolesPreview, StationCamera, StationChange, StationListing, StationRecord, TrackingDevice } from "./stationsApi";
+import type { CameraAssignmentState, LensConfirmation, RolesPreview, StationCamera, StationChange, StationListing, StationRecord, TrackingDevice, UnnamedAnswer, UnnamedAnswers } from "./stationsApi";
 
 /** The registry calls the card makes; the dialog passes the real ones and tests pass fakes. */
 export interface StationsBackend {
   /** Adds a station and answers with the registry as it then stands, as every call here does. */
   addStation: (controlToken: string, fields: StationChange) => Promise<StationListing>;
-  /** Changes a station's name or cameras. */
-  updateStation: (controlToken: string, id: string, changes: StationChange) => Promise<StationListing>;
+  /** Changes a station's name or cameras; `unnamed` carries the operator's answers about files that name no camera. */
+  updateStation: (controlToken: string, id: string, changes: StationChange, unnamed?: UnnamedAnswers) => Promise<StationListing>;
   /** Removes a station; the one in use leaves no station in use. */
   deleteStation: (controlToken: string, id: string) => Promise<StationListing>;
-  /** Puts a station in use, or none with a null id. */
-  selectStation: (controlToken: string, id: string | null) => Promise<StationListing>;
+  /** Puts a station in use, or none with a null id; `unnamed` carries the operator's answers about files that name no camera. */
+  selectStation: (controlToken: string, id: string | null, unnamed?: UnnamedAnswers) => Promise<StationListing>;
   /** Asks what saving these roles would do to the calibration files, for a station by its id or for the Camera
-   * setup with null; nothing is changed. Absent where no dry run can be had: nothing is then said before a save. */
-  previewRoles?: (controlToken: string, station: string | null, cameraRoles: Record<string, string | null>) => Promise<RolesPreview>;
+   * setup with null, with the operator's answers so far; nothing is changed. Absent where no dry run can be had:
+   * nothing is then said before a save. */
+  previewRoles?: (controlToken: string, station: string | null, cameraRoles: Record<string, string | null>, unnamed?: UnnamedAnswers) => Promise<RolesPreview>;
   /** Asks what putting a station in use, or none with null, would do to the calibration files; nothing is changed.
    * Deleting the station in use is asked about with null. Absent where no such dry run can be had: the station in
    * use is then changed at the press, with nothing said before. */
-  previewSelect?: (controlToken: string, station: string | null) => Promise<RolesPreview>;
+  previewSelect?: (controlToken: string, station: string | null, unnamed?: UnnamedAnswers) => Promise<RolesPreview>;
   /** Says that each named file, which names no camera, was made with the camera named beside it, the one the page
    * showed in its role. Absent where the backend takes no such confirmation: the files are then only described. */
   confirmLens?: (controlToken: string, files: LensConfirmation[]) => Promise<StationListing>;
@@ -187,28 +189,40 @@ export function StationsCard({ listing, controlToken, backend, inherited, held =
   /** Add a station; the first one takes over the camera setup already saved and is put in use. Resolves to whether it now exists. */
   const add = (name: string): Promise<boolean> => {
     let exists = false;
+    const first = listing.stations.length === 0;
+    // Where the dry run can be asked, the first station is put in use as any other is: asked about first, once its
+    // row is on screen. Its roles are the Camera setup's as saved, so it mostly goes straight ahead.
+    const asksFirst = previewSelect !== undefined;
+    let toAsk: string | null = null;
     return change(async (token) => {
-      const first = listing.stations.length === 0;
       const added = await backend.addStation(token, first ? { ...inherited, name } : { name });
       // From here the station is in the registry, whatever becomes of putting it in use.
       exists = true;
       // During a take the station in use cannot change, so the new station is left for the operator to select.
       if (!first || added.locked_reason !== null) return added;
+      const id = added.stations[added.stations.length - 1].id;
+      if (asksFirst) {
+        toAsk = id;
+        return added;
+      }
       try {
-        return await backend.selectStation(token, added.stations[added.stations.length - 1].id);
+        return await backend.selectStation(token, id);
       } catch (error) {
         // The station exists even though it could not be put in use: show its row, then the refusal.
         onListing(added);
         throw error;
       }
-    }).then(() => exists);
+    }).then(() => {
+      if (toAsk !== null) inUseQuestion.ask({ kind: "select", station: toAsk });
+      return exists;
+    });
   };
   /** Save one editor's changes. A refusal is the editor's to show, beside what was typed. */
-  const save = (id: string, changes: StationChange): Promise<void> => {
+  const save = (id: string, changes: StationChange, unnamed?: UnnamedAnswers): Promise<void> => {
     if (controlToken === null) return Promise.reject(new Error("enter the control token first"));
     setSaving(true);
-    return backend
-      .updateStation(controlToken, id, changes)
+    // With no answer to send, the save is the changes alone.
+    return (unnamed === undefined ? backend.updateStation(controlToken, id, changes) : backend.updateStation(controlToken, id, changes, unnamed))
       .then(onListing, (refused: unknown) => {
         changeFailed();
         throw refused;
@@ -240,7 +254,12 @@ export function StationsCard({ listing, controlToken, backend, inherited, held =
   const inUseQuestion = useInUseQuestion({
     controlToken,
     previewSelect,
-    carryOut: (what) => change((token) => (what.kind === "select" ? backend.selectStation(token, what.station) : backend.deleteStation(token, what.station))),
+    carryOut: (what, unnamed) =>
+      change((token) => {
+        if (what.kind === "delete") return backend.deleteStation(token, what.station);
+        // With no answer to send, the change is the station alone.
+        return unnamed === undefined ? backend.selectStation(token, what.station) : backend.selectStation(token, what.station, unnamed);
+      }),
     controls: askers,
     // The row that asked is gone with its station: the radio of no station is what is in use then.
     fallback: () => askers.current.get(askKey({ kind: "select", station: null })) ?? null,
@@ -306,9 +325,17 @@ export function StationsCard({ listing, controlToken, backend, inherited, held =
                 liveKitStreams={liveKitStreams}
                 renderPicture={renderPicture}
                 // Only the station in use has files that follow its roles, so only its editor asks what a save will do.
-                previewRoles={inUse && controlToken !== null && previewRoles !== undefined ? (cameraRoles) => previewRoles(controlToken, station.id, cameraRoles) : undefined}
+                // With no answer given the dry run is asked with the roles alone.
+                previewRoles={
+                  inUse && controlToken !== null && previewRoles !== undefined
+                    ? (cameraRoles, unnamed) => (unnamed === undefined ? previewRoles(controlToken, station.id, cameraRoles) : previewRoles(controlToken, station.id, cameraRoles, unnamed))
+                    : undefined
+                }
                 forecastBasis={basis}
                 question={questionOf(station.id)}
+                labelsInEffect={labelsInEffect}
+                onAnswer={inUseQuestion.answer}
+                onRetry={inUseQuestion.refresh}
                 // Only the station in use takes the roles in effect with it, and only where the dry run can be asked.
                 asksBeforeDelete={inUse && controlToken !== null && previewSelect !== undefined}
                 asker={asker}
@@ -319,7 +346,7 @@ export function StationsCard({ listing, controlToken, backend, inherited, held =
                 onEdit={() => setEditing(station.id)}
                 // A save that answers after another row's editor was opened must not close that one.
                 onCloseEditor={() => setEditing((current) => (current === station.id ? null : current))}
-                onSave={(changes) => save(station.id, changes)}
+                onSave={(changes, unnamed) => save(station.id, changes, unnamed)}
                 onDelete={() => change((token) => backend.deleteStation(token, station.id))}
               />
             );
@@ -338,7 +365,19 @@ export function StationsCard({ listing, controlToken, backend, inherited, held =
               <span className="settings-list-name">No station</span>
               <span className="settings-note">Recording is held until a station is in use.</span>
             </label>
-            {noneQuestion !== null && <InUseQuestionPanel question={noneQuestion} name={null} canAct={canChange && !locked} onConfirm={inUseQuestion.confirm} onCancel={inUseQuestion.cancel} />}
+            {noneQuestion !== null && (
+              <InUseQuestionPanel
+                question={noneQuestion}
+                name={null}
+                canAct={canChange && !locked}
+                onConfirm={inUseQuestion.confirm}
+                onCancel={inUseQuestion.cancel}
+                onAnswer={inUseQuestion.answer}
+                onRetry={inUseQuestion.refresh}
+                assignment={listing.assignment}
+                labels={labelsInEffect}
+              />
+            )}
           </li>
         </ul>
       )}
@@ -377,6 +416,9 @@ function StationRow({
   previewRoles,
   forecastBasis,
   question,
+  labelsInEffect,
+  onAnswer,
+  onRetry,
   asksBeforeDelete,
   asker,
   onAsk,
@@ -408,6 +450,12 @@ function StationRow({
   forecastBasis: string;
   /** The question asked from this row before the station in use changes, while it is open; null otherwise. */
   question: InUseQuestion | null;
+  /** The port labels of the cameras of the roles in effect, by which a question names the camera a file was made with. */
+  labelsInEffect: Record<string, string>;
+  /** The operator's answer for a file the open question asks about. */
+  onAnswer: (file: string, answer: UnnamedAnswer) => void;
+  /** Asks the open question's dry run again, after it could not be had. */
+  onRetry: () => void;
   /** Whether deleting this station is asked about first: it is in use, and the backend answers the dry run. */
   asksBeforeDelete: boolean;
   /** A ref for a control of this row that asks such a question, by what it asks for. */
@@ -421,7 +469,7 @@ function StationRow({
   onSelect: () => void;
   onEdit: () => void;
   onCloseEditor: () => void;
-  onSave: (changes: StationChange) => Promise<void>;
+  onSave: (changes: StationChange, unnamed?: UnnamedAnswers) => Promise<void>;
   onDelete: () => void;
 }) {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -499,7 +547,10 @@ function StationRow({
             disabled={!editable}
             onClick={() => {
               setConfirmingDelete(false);
-              onDelete();
+              // The station may have been put in use since Delete was pressed: deleting it then moves files, and is
+              // asked about first, as the first press would be by now.
+              if (asksBeforeDelete) onAsk({ kind: "delete", station: station.id });
+              else onDelete();
             }}
           >
             Delete {station.name}
@@ -509,7 +560,9 @@ function StationRow({
           </button>
         </>
       )}
-      {question !== null && <InUseQuestionPanel question={question} name={station.name} canAct={canChange && !locked} onConfirm={onConfirm} onCancel={onCancel} />}
+      {question !== null && (
+        <InUseQuestionPanel question={question} name={station.name} canAct={canChange && !locked} onConfirm={onConfirm} onCancel={onCancel} onAnswer={onAnswer} onRetry={onRetry} assignment={listing.assignment} labels={labelsInEffect} />
+      )}
       {editing && (
         <StationEditor
           station={station}
@@ -852,7 +905,7 @@ function StationEditor({
   /** What the answer to that question rests on beside the roles, as text: it is asked again when this changes. */
   forecastBasis: string;
   canSave: boolean;
-  onSave: (changes: StationChange) => Promise<void>;
+  onSave: (changes: StationChange, unnamed?: UnnamedAnswers) => Promise<void>;
   onClose: () => void;
 }) {
   const fieldId = useId();
@@ -867,9 +920,12 @@ function StationEditor({
   const named = draft.name.trim() !== "";
   // What a save of the roles will do to the calibration files is asked while the roles differ from the saved ones,
   // and again whenever what the answer rests on has changed under the open editor.
-  const forecast = useSaveForecast(previewRoles, rolesOnceSaved(station.camera_roles, roles, changes), forecastBasis);
+  const { forecast, choose, retry } = useSaveForecast(previewRoles, rolesOnceSaved(station.camera_roles, roles, changes), forecastBasis);
   // Save waits for the answer, and roles the backend would refuse are not sent: it waits for them to be changed.
-  const held = holdsSave(forecast);
+  // An answer that could not be had holds it while a file here names no camera, which the save might ask about.
+  const assignment: CameraAssignmentState | undefined = previewRoles === undefined ? undefined : listing.assignment;
+  const unnamedListed = listsUnnamedFile(assignment);
+  const held = holdsSave(forecast, unnamedListed);
   const saveButton = useRef<HTMLButtonElement>(null);
   const forecastRegion = useRef<HTMLDivElement>(null);
   useFocusOffHeldButton(held, saveButton, forecastRegion);
@@ -877,7 +933,8 @@ function StationEditor({
   const save = () => {
     if (!named || busy || held) return;
     if (!dirty) onClose();
-    else if (canSave) run(() => onSave(changes).then(onClose));
+    // The save carries the answers the forecast on screen was asked with, and none for a file it does not ask about.
+    else if (canSave) run(() => onSave(changes, answersOf(forecast)).then(onClose));
   };
   const warning = headsetWarning(headset);
   return (
@@ -932,7 +989,8 @@ function StationEditor({
           disabled={busy}
           onChange={(device, on) => setDraft((current) => ({ ...current, required: on ? [...current.required, device] : current.required.filter((other) => other !== device) }))}
         />
-        {previewRoles !== undefined && <SaveForecast forecast={forecast} regionRef={forecastRegion} />}
+        {previewRoles !== undefined && <SaveForecast forecast={forecast} regionRef={forecastRegion} heldUnread={forecast.kind === "unread" && unnamedListed} onRetry={retry} />}
+        {previewRoles !== undefined && <UnnamedQuestions forecast={forecast} labels={station.camera_labels ?? {}} disabled={busy} onAnswer={choose} />}
         <div className="settings-actions">
           {/* Not disabled while saving, for the same reason as the name field; `save` ignores a second press. */}
           <button ref={saveButton} type="button" className="settings-primary" disabled={!canSave || !dirty || !named || held} aria-busy={busy} onClick={save}>

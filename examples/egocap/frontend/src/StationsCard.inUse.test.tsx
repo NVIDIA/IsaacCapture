@@ -382,26 +382,25 @@ describe("a question that is open while the listing changes under it", () => {
 });
 
 describe("a file that names no camera under a role that changes hands", () => {
-  const RECORDED_LEFT = "left_wrist_camera_intrinsics.json names no camera: it is recorded as the lens of 'cam_b', which fills the left wrist role now.";
-
-  it("is said in the answer before another station is put in use, as the backend wrote it: the change records it as its camera's", async () => {
+  it("is said in the answer before another station is put in use, as the backend wrote it: it stays where it would be in the way, and nothing is recorded", async () => {
     renderCard(THREE, UNSTAMPED_WRIST_FILES_FIXTURE);
     fireEvent.click(radio("Use Cart B"));
-    await within(forecast("putting Cart B in use")).findByText("Putting Cart B in use will:");
-    expect(lines("putting Cart B in use")).toEqual([RECORDED_LEFT, LEFT_TO_RIGHT, RIGHT_TO_LEFT]);
+    // The right wrist's lens would move onto the left wrist's file, which names no camera and stays: refused, in words.
+    expect(await within(forecast("putting Cart B in use")).findByText(/^left_wrist_camera_intrinsics.json names no camera and stays where it is, so the lens of 'cam_c' cannot move to its name; /)).toBeTruthy();
+    expect(lines("putting Cart B in use")).toEqual([]);
+    expect(button("Confirm").disabled).toBe(true);
   });
 
-  it("is said above Save in the editor of the station in use, for a lens file and for the head position file", async () => {
+  it("is said above Save in the editor of the station in use, for the head position file: it stays where it is", async () => {
     renderCard(THREE, { ...UNSTAMPED_HEAD_FILES_FIXTURE });
     fireEvent.click(within(rows()[0]).getByRole("button", { name: "Edit" }));
     fireEvent.change(screen.getByLabelText("Role of cam_b"), { target: { value: "ego" } });
     const saving = screen.getByRole("status", { name: "What saving will do" });
     await within(saving).findByText("Saving will:");
     expect(within(saving).getAllByRole("listitem").map((line) => line.textContent)).toEqual([
-      "head_camera_extrinsics.json names no camera: it is recorded as the head position of 'cam_a' (port label 'J1'), which fills the head role now.",
+      "head_camera_extrinsics.json names no camera: it stays where it is, with no camera recorded in it, and keeps its warning.",
       "head_camera_intrinsics.json (camera 'cam_a', port label 'J1') is set aside in the calibration history: 'cam_a' fills no role.",
       "left_wrist_camera_intrinsics.json (camera 'cam_b', port label 'J2') moves to head_camera_intrinsics.json.",
-      "head_camera_extrinsics.json stays: it is where camera 'cam_a' sits on the headset. Run the headset calibration again for 'cam_b' (port label 'J2') before recording.",
     ]);
     expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(false);
   });

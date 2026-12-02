@@ -245,6 +245,9 @@ export const ROLE_LABELS: Record<string, string> = {
 export type OperatorSettingsChange = Partial<Pick<OperatorSettings, "task_file" | "preselected_task" | "camera_type" | "camera_roles" | "require_calibration">> & {
   /** Port labels of the Camera setup by camera name; only the cameras named are changed, and null or an empty text removes a label. */
   camera_labels?: Record<string, string | null>;
+  /** With a change of roles: the operator's answers about files that name no camera, by file name, as the dry run
+   * on screen was asked with them. Left out, every such file stays where it is. */
+  unnamed?: Record<string, "stay" | "follow">;
 };
 
 /** Persist a partial setup change using header authentication. */

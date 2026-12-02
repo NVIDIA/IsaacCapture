@@ -225,37 +225,68 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
       meanwhile. *Save* waits for the answer: from the change of roles on, the quarter of a second before the
       question is sent included, it is disabled and the region says "Save waits for this answer." (Enter in the
       name field is held with it). A refusal is shown as a warning, *Save* is disabled and a line says why. When
-      the dry run cannot be had the editor says so and *Save* stays usable: the backend checks the save itself; a
-      dry run refused for its control token (403) says that the token was not accepted. When *Save* is disabled
+      the dry run cannot be had the editor says so, and what happens to *Save* turns on the listing. Where every
+      file names its camera (`assignment.unconfirmed` is empty) *Save* stays usable and the line ends "The save
+      itself is still checked.": the save records nothing, and the backend refuses what it would not do. Where a
+      file names no camera *Save* is held, the line says "Save is held until it can be read: a calibration file
+      here names no camera, and this change may ask about it.", and *Check again* in the region asks the dry run
+      again. A dry run refused for its control token (403) says that the token was not accepted, and is held the
+      same way. When *Save* is disabled
       while the keyboard is on it, focus goes to the region that says why, so that Escape still closes the editor
       and not the dialog. The question is asked again, and the answer on screen dropped, whenever what it rests on
       may have changed under the open editor: after any change the card tried, whether it succeeded or failed (a
       file confirmed, a save the backend refused) and when a listing arrives that says something else of the files
       or of the stations' roles and labels (`forecastBasis`). A station that is not in use asks nothing, since no
-      file follows its roles until it is. The backend's sentences are shown as sent, the new ones included: a
-      file that names no camera under a role that changes hands is first recorded as the lens, or head position,
-      of the camera that fills the role now ("... names no camera: it is recorded as the lens of 'cam_b', which
-      fills the left wrist role now"), and what then becomes of it follows. After a change the card says "Done:"
-      with what the reply's `assignment.moved` holds, and keeps it through later reads of the listing
+      file follows its roles until it is. The backend's sentences are shown as sent. After a change the card says
+      "Done:" with what the reply's `assignment.moved` holds, and keeps it through later reads of the listing
       (`CameraRolesStatus.tsx`). While a confirmation is on its way the editor's *Save* is held: one change is in
       flight at a time.
+    - *The question about a file that names no camera.* Such a file is never recorded as a camera's by the way.
+      Where its role changes hands the dry run's reply carries `asks` (`{file, role, camera, kind, question}`,
+      `camera` being the one that had the role), and every forecast shows them between its live region and the
+      button that makes the change (`UnnamedQuestions` in `SaveForecast.tsx`): for each, a group named by the
+      backend's `question`, as sent, with two radios. "Leave it where it is" is chosen until the operator says
+      otherwise; the other reads "It was made with J2 · cam_b: record that and move it with the camera" (the
+      camera as the page names cameras: the port label of the roles in effect, then the stream id; for the head
+      position file, which never moves, "It was made with J1 · cam_a: record that"). The backend's sentences say
+      what each answer does ("... names no camera: it stays under the left wrist role, with no camera recorded in
+      it, and keeps its warning", or the "recorded as" sentence and what then becomes of the file). An answer
+      asks the dry run again with `unnamed: {<file>: "follow"}`; meanwhile the old sentences are taken down, the
+      region says "Checking…" and that the button waits, the button is held, and the questions stay in place so
+      that the keyboard stays on the radio. The change is then sent with the answers the forecast on screen was
+      asked with (`answersOf`), and with none for a file it does not ask about: `unnamed` beside the fields of
+      `PUT /api/stations/{id}` and of `PUT /api/operator-settings`, and in `POST /api/stations/select`. Only
+      "follow" is sent; with no answer the field is left out, which the backend reads as "stay". A refusal that
+      an answer would lift (a lens that would land on a file that stays) is shown with the questions still under
+      it. The answers belong to the question they were given to: other roles, a listing that says something else,
+      a change that failed and *Check again* all start again from "Leave it where it is". The backend refuses an
+      answer for a file it does not ask about (400, from the dry run too, which then reads as a dry run that
+      could not be had).
     - *Before the station in use changes.* The files follow the roles in effect, so another station put in use,
       *No station*, and the station in use deleted move them as a save does. Each asks the backend's dry run first
       (`POST /api/camera-roles/preview` with `selecting: true` and the station's id, `null` for no station and for
       deleting the station in use, which leaves none; `StationInUseQuestion.tsx`) and says "Checking what putting
       Cart B in use will do to the calibration files…" in the row. Putting a station or none in use goes straight
-      ahead when the answer names nothing and refuses nothing. Otherwise the row shows "Putting Cart B in use
+      ahead when the answer names nothing, asks nothing and refuses nothing. The first station, which is put in
+      use when it is added, is asked about in the same way once its row is there. Otherwise the row shows "Putting Cart B in use
       will:" with the backend's sentences and *Confirm* and *Cancel*; a deletion always asks, with "Deleting Bench
       A leaves no station in use, which will:" (or "... which will move no calibration file.") above *Delete
       Bench A* and *Keep*. Focus moves to the button that makes the change, which is disabled on a refusal with a
       line that says why ("Confirm is disabled: this change would be refused. ..."), focus then being on the other
       one. *Cancel*, *Keep* and Escape change nothing and return focus to the radio or the *Delete* button that
       asked; the button stays in place, busy and focused, while the change is on its way, and focus then returns
-      to that radio (after a deletion, to the radio of no station). A dry run that failed says so and leaves the
-      button usable: the backend checks the change itself. A listing that says something else of the files while
-      the question is open has it asked again; a question whose station is gone is closed. A station that is not
-      in use is deleted on *Delete* and *Keep* alone, with no dry run, and where a backend stand-in answers no such
-      dry run every change of the station in use is made at the press.
+      to that radio (after a deletion, to the radio of no station). The questions about files that name no camera
+      stand above *Confirm*, which sends their answers; a deletion shows none and sends none, since the backend
+      then leaves every such file where it is, and its forecast says so. A dry run that failed says so; the
+      button stays usable only where every file names its camera, and is otherwise held with *Check again*, as in
+      the editor ("Confirm is held until it can be read: ...", focus on *Cancel*). A listing that says something
+      else of the files while the question is open has it asked again: the old answer is taken down, the row says
+      "Checking…" and "Confirm waits for this answer.", the button is held in its place (focus goes to *Cancel*
+      and back to the button with the new answer), and nothing can be confirmed that is no longer the forecast. A
+      question whose station is gone is closed. A station that is not in use is deleted on *Delete* and *Keep*
+      alone, with no dry run; when it was put in use while those two buttons stood open, the press on *Delete
+      Cart B* asks the dry run first, as *Delete* would by then. Where a backend stand-in answers no such dry run
+      every change of the station in use is made at the press.
     - *A change that fails.* After a save, a change of the station in use, a deletion or a confirmation that
       failed, the dialog reads the listing again (`onReload`), since a failed change can still have changed what
       the backend says. A refusal reads "Not saved: ..." (a confirmation: "Not confirmed: ..."). A 503 does not:
@@ -286,7 +317,8 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
     labels as `camera_labels`). With a bridged camera in the listing it is the camera list, the pictures and the
     identify flow; otherwise the role dropdowns. Its roles are the ones in effect while no station is in use, so
     the card also asks the dry run for them (with no station id), holds *Save camera setup* until it has
-    answered, says "Done:" from the save's `moved`, shows the listing's restart and lens notes and lets a file
+    answered, shows its questions about files that name no camera and saves with their answers, holds the save
+    under a dry run that could not be had as a station's editor does, says "Done:" from the save's `moved`, shows the listing's restart and lens notes and lets a file
     that names no camera be confirmed; the Stations card then leaves those to it. After a save of roles, and
     after a save or a confirmation that failed, the listing is read again; a 503 is worded as in a station's
     editor (`saveOperatorSettings` keeps the status for that). Adding a station moves the setup,
@@ -661,9 +693,10 @@ server only:
   lines it shows while the backend joins were seen with the backend's answers replayed: no room was run.
 - The *Picture size changed* note, against the mock's one picture size.
 - The Station tab's questions before the station in use changes, a confirmation sent with its camera, the
-  replies of a change the backend could not finish and the forecast's sentences for a file that names no camera:
-  seen in this page's tests over an in-memory registry (`settingsTestDoubles.ts`) that answers by the backend's
-  rule and in its sentences, and over the page's real request code with `fetch` recorded. They were not seen
+  replies of a change the backend could not finish and the forecast's questions about a file that names no
+  camera, with both answers: seen in this page's tests over an in-memory registry (`settingsTestDoubles.ts`) that
+  answers by the backend's rule and in its sentences (`asks`, "stay" and "follow" included; a file whose `camera`
+  entry is not a camera's name is not modelled), and over the page's real request code with `fetch` recorded. They were not seen
   against a running backend, and no real station's files were moved.
 - **The Rectification tool's take screens** were driven in a browser against the backend over the mock
   CaptureServer, on synthetic takes: a drawn scene through the test suite's synthetic fisheye. No take a station

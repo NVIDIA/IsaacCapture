@@ -19,9 +19,15 @@ import {
   UNSTAMPED_WRIST_FILES_FIXTURE,
   confirmedForOtherCamera,
   fakeStationRegistry,
+  UNNAMED_SHAPE_FIXTURE,
+  notAskedAbout,
   recordedUnstamped,
   recordsUnstamped,
+  stayedUnnamed,
+  staysInTheWay,
+  staysUnnamed,
   unconfirmedNote,
+  unnamedQuestion,
 } from "./settingsTestDoubles";
 import type { StationListing, StationRecord } from "./stationsApi";
 
@@ -36,6 +42,7 @@ describe("the fake registry with calibration files", () => {
     await expect(registry.previewRoles("tok", "st_1", SWAPPED)).resolves.toEqual({
       will: [`${LEFT} (camera 'cam_b', port label 'J2') moves to ${RIGHT}`, `${RIGHT} (camera 'cam_c', port label 'J3') moves to ${LEFT}`],
       refusal: null,
+      asks: [],
     });
     expect(registry.inUse()?.camera_roles).toEqual({ ego: "cam_a", wrist_left: "cam_b", wrist_right: "cam_c" });
     await expect(registry.previewRoles("tok", "st_1", SWAPPED)).resolves.toMatchObject({ will: { length: 2 } });
@@ -52,7 +59,7 @@ describe("the fake registry with calibration files", () => {
     });
     expect(registry.listing.assignment?.moved).toEqual([]);
     // The files followed: the same roles asked again move nothing.
-    await expect(registry.previewRoles("tok", "st_1", SWAPPED)).resolves.toEqual({ will: [], refusal: null });
+    await expect(registry.previewRoles("tok", "st_1", SWAPPED)).resolves.toEqual({ will: [], refusal: null, asks: [] });
   });
 
   it("answers a head role given to another camera with the sentence about the head position", async () => {
@@ -81,48 +88,160 @@ describe("the fake registry with calibration files", () => {
     expect(registry.listing.assignment?.unconfirmed).toEqual([]);
     const refusal = `${LEFT} names no camera and no camera fills its role, so it cannot make way for the lens of 'cam_c'; first give the left wrist role to the camera that file was made with and save, then make this change`;
     const roles = { ego: "cam_a", wrist_left: "cam_c", wrist_right: null };
-    await expect(registry.previewRoles("tok", "st_1", roles)).resolves.toEqual({ will: [], refusal });
+    await expect(registry.previewRoles("tok", "st_1", roles)).resolves.toEqual({ will: [], refusal, asks: [] });
     await expect(registry.updateStation("tok", "st_1", { camera_roles: roles })).rejects.toThrow(new SettingsHttpError(refusal, 400));
     expect(registry.inUse()?.camera_roles).toEqual(leftEmpty.camera_roles);
   });
 
-  it("records a file that names no camera as the camera's that has its role, before that role changes hands, and then moves it as a stamped file", async () => {
+  it("asks about a file that names no camera under a role that changes hands, leaves it as it is by default, and records and moves it only when answered 'follow'", async () => {
     const registry = fakeStationRegistry(ASSIGNMENT_LISTING_FIXTURE, { files: UNSTAMPED_WRIST_FILES_FIXTURE });
     const roles = { ego: "cam_a", wrist_left: "cam_c", wrist_right: null };
-    const recorded = `${LEFT} names no camera: it is recorded as the lens of 'cam_b' (port label 'J2'), which fills the left wrist role now`;
-    expect(recordsUnstamped(LEFT, "'cam_b' (port label 'J2')", "wrist_left")).toBe(recorded);
-    await expect(registry.previewRoles("tok", "st_1", roles)).resolves.toEqual({
+    const old = "'cam_b' (port label 'J2')";
+    const recorded = `${LEFT} names no camera: it is recorded as the lens of ${old}, which fills the left wrist role now`;
+    expect(recordsUnstamped(LEFT, old, "wrist_left")).toBe(recorded);
+    const question = `Was ${LEFT} made with ${old}, the camera in the left wrist role until now? Then let it follow that camera: it is recorded as that camera's lens and goes where the camera goes. If the cameras were only assigned the wrong way round and the file was right for the left wrist role all along, leave it where it is`;
+    expect(unnamedQuestion(LEFT, old, "wrist_left")).toBe(question);
+    const ask = { file: LEFT, role: "wrist_left", camera: "cam_b", kind: "lens", question };
+    // No answer is "stay": the right wrist's lens cannot move onto the file, so the change is refused, still asking.
+    const inTheWay = `${LEFT} names no camera and stays where it is, so the lens of 'cam_c' cannot move to its name; either answer that ${LEFT} was made with 'cam_b' and let it follow that camera, or confirm on Settings, Station whose lens it is, and then make this change`;
+    expect(staysInTheWay(LEFT, "cam_c", "cam_b")).toBe(inTheWay);
+    await expect(registry.previewRoles("tok", "st_1", roles)).resolves.toEqual({ will: [], refusal: inTheWay, asks: [{ ...ask, answer: "stay" }] });
+    await expect(registry.previewRoles("tok", "st_1", roles, { [LEFT]: "stay" })).resolves.toMatchObject({ refusal: inTheWay });
+    await expect(registry.updateStation("tok", "st_1", { camera_roles: roles })).rejects.toThrow(new SettingsHttpError(inTheWay, 400));
+    // Answered "follow": recorded as the camera's that had the role, and then a stamped file like any other.
+    await expect(registry.previewRoles("tok", "st_1", roles, { [LEFT]: "follow" })).resolves.toEqual({
       will: [recorded, `${LEFT} (camera 'cam_b', port label 'J2') is set aside in the calibration history: 'cam_b' fills no role`, `${RIGHT} (camera 'cam_c', port label 'J3') moves to ${LEFT}`],
       refusal: null,
+      asks: [{ ...ask, answer: "follow" }],
     });
     // The dry run changed nothing: the file still waits.
     expect(registry.listing.assignment?.unconfirmed).toHaveLength(1);
-    const saved = await registry.updateStation("tok", "st_1", { camera_roles: roles });
-    expect(saved.assignment?.moved?.[0]).toBe(`${LEFT} named no camera: it was recorded as the lens of 'cam_b' (port label 'J2'), which filled the left wrist role until this change`);
-    expect(saved.assignment?.moved?.[0]).toBe(recordedUnstamped(LEFT, "'cam_b' (port label 'J2')", "wrist_left"));
+    const saved = await registry.updateStation("tok", "st_1", { camera_roles: roles }, { [LEFT]: "follow" });
+    expect(saved.assignment?.moved?.[0]).toBe(`${LEFT} named no camera: it was recorded as the lens of ${old}, which filled the left wrist role until this change`);
+    expect(saved.assignment?.moved?.[0]).toBe(recordedUnstamped(LEFT, old, "wrist_left"));
     expect(saved.assignment?.unconfirmed).toEqual([]);
-    // A role that loses its camera is a change of hands too: the file is recorded, and then stays under the empty role.
+    // A role that loses its camera is a change of hands too. By default the file stays under the emptied role, which
+    // lists no file, so the sentence promises no warning; the change is made and nothing is recorded.
     const cleared = fakeStationRegistry(ASSIGNMENT_LISTING_FIXTURE, { files: UNSTAMPED_WRIST_FILES_FIXTURE });
-    await expect(cleared.previewRoles("tok", "st_1", { ego: "cam_a", wrist_left: null, wrist_right: "cam_c" })).resolves.toEqual({ will: [recorded], refusal: null });
+    const emptied = { ego: "cam_a", wrist_left: null, wrist_right: "cam_c" };
+    const stays = `${LEFT} names no camera: it stays under the left wrist role, with no camera recorded in it`;
+    expect(staysUnnamed(LEFT, "wrist_left", false)).toBe(stays);
+    await expect(cleared.previewRoles("tok", "st_1", emptied)).resolves.toEqual({ will: [stays], refusal: null, asks: [{ ...ask, answer: "stay" }] });
+    await expect(cleared.previewRoles("tok", "st_1", emptied, { [LEFT]: "follow" })).resolves.toMatchObject({ will: [recorded], refusal: null });
+    const left = await cleared.updateStation("tok", "st_1", { camera_roles: emptied });
+    expect(left.assignment?.moved).toEqual([`${LEFT} named no camera: it stayed under the left wrist role, with no camera recorded in it`]);
+    expect(stayedUnnamed(LEFT, "wrist_left", false)).toBe(left.assignment?.moved?.[0]);
+    // Given back to a camera, the file is listed again, still naming none.
+    const back = await cleared.updateStation("tok", "st_1", { camera_roles: { wrist_left: "cam_b" } });
+    expect(back.assignment?.unconfirmed?.map((entry) => [entry.file, entry.camera])).toEqual([[LEFT, "cam_b"]]);
   });
 
-  it("records a head position file that names no camera when the head role changes hands, and then says that it stays", async () => {
+  it("asks about a head position file that names no camera when the head role changes hands: it stays where it is, or is recorded and then said to stay for its camera", async () => {
     const registry = fakeStationRegistry(ASSIGNMENT_LISTING_FIXTURE, { files: UNSTAMPED_HEAD_FILES_FIXTURE });
     expect(registry.listing.assignment?.unconfirmed).toEqual([
       { file: HEAD_POSITION, role: "ego", camera: "cam_a", ask: `Confirming says that ${HEAD_POSITION} was made with the camera now in the head role. If unsure, run the headset calibration again instead`, kind: "head_position" },
     ]);
     expect(registry.listing.assignment?.lens_notes).toEqual([`${HEAD_POSITION} names no camera; confirm on Settings, Station that it is where the camera in the head role sits on the headset, or run the headset calibration again`]);
     expect(unconfirmedNote(HEAD_POSITION)).toBe(registry.listing.assignment?.lens_notes[0]);
-    const { will } = await registry.previewRoles("tok", "st_1", { ego: "cam_b", wrist_left: null, wrist_right: "cam_c" });
+    const roles = { ego: "cam_b", wrist_left: null, wrist_right: "cam_c" };
+    const moves = ["head_camera_intrinsics.json (camera 'cam_a', port label 'J1') is set aside in the calibration history: 'cam_a' fills no role", `${LEFT} (camera 'cam_b', port label 'J2') moves to head_camera_intrinsics.json`];
+    const stayed = await registry.previewRoles("tok", "st_1", roles);
+    expect(stayed.will).toEqual([`${HEAD_POSITION} names no camera: it stays where it is, with no camera recorded in it, and keeps its warning`, ...moves]);
+    expect(stayed.asks).toEqual([
+      {
+        file: HEAD_POSITION,
+        role: "ego",
+        camera: "cam_a",
+        kind: "head_position",
+        answer: "stay",
+        question: `Was ${HEAD_POSITION} made with 'cam_a' (port label 'J1'), the camera in the head role until now? Then let it follow that camera: it is recorded as where that camera sits on the headset, and takes are held until the headset calibration is run again for the new head camera. If the cameras were only assigned the wrong way round and the file was right for the head role all along, leave it as it is`,
+      },
+    ]);
+    const { will } = await registry.previewRoles("tok", "st_1", roles, { [HEAD_POSITION]: "follow" });
     expect(will).toEqual([
       `${HEAD_POSITION} names no camera: it is recorded as the head position of 'cam_a' (port label 'J1'), which fills the head role now`,
-      "head_camera_intrinsics.json (camera 'cam_a', port label 'J1') is set aside in the calibration history: 'cam_a' fills no role",
-      `${LEFT} (camera 'cam_b', port label 'J2') moves to head_camera_intrinsics.json`,
+      ...moves,
       `${HEAD_POSITION} stays: it is where camera 'cam_a' sits on the headset. Run the headset calibration again for 'cam_b' (port label 'J2') before recording`,
     ]);
+    // With no new head camera nothing is held for one, and the question does not say so.
+    const none = await registry.previewRoles("tok", "st_1", { ego: null });
+    expect(none.asks?.[0].question).toBe(unnamedQuestion(HEAD_POSITION, "'cam_a' (port label 'J1')", "ego", false));
+    expect(none.asks?.[0].question).not.toContain("takes are held");
     // Confirmed instead, it is stamped for the camera named with it and no longer waits.
     const answered = await registry.confirmLens("tok", [{ file: HEAD_POSITION, camera: "cam_a" }]);
     expect(answered.assignment).toMatchObject({ unconfirmed: [], moved: [`${HEAD_POSITION} is confirmed as the head position of camera 'cam_a' (port label 'J1')`] });
+  });
+
+  it("models the wrist swap over two files that name no camera as a harness shows it: the question with 'stay', the same with 'follow', and the listing after each save", async () => {
+    const stay = fakeStationRegistry(ASSIGNMENT_LISTING_FIXTURE, { files: UNSTAMPED_WRISTS_FILES_FIXTURE });
+    const asked = await stay.previewRoles("tok", "st_1", SWAPPED);
+    expect(asked.asks?.map((ask) => [ask.file, ask.camera])).toEqual([
+      [LEFT, "cam_b"],
+      [RIGHT, "cam_c"],
+    ]);
+    expect(asked).toMatchObject({ refusal: null, will: [staysUnnamed(LEFT, "wrist_left"), staysUnnamed(RIGHT, "wrist_right")] });
+    // Saved with the default: the roles are exchanged, no file changed, and both still wait under their names.
+    const stayed = await stay.updateStation("tok", "st_1", { camera_roles: SWAPPED });
+    expect(stayed.assignment?.moved).toEqual([stayedUnnamed(LEFT, "wrist_left"), stayedUnnamed(RIGHT, "wrist_right")]);
+    expect(stayed.assignment?.unconfirmed?.map((entry) => [entry.file, entry.camera])).toEqual([
+      [LEFT, "cam_c"],
+      [RIGHT, "cam_b"],
+    ]);
+    expect(stayed.assignment?.lens_notes).toEqual([unconfirmedNote(LEFT), unconfirmedNote(RIGHT)]);
+    // With "follow" for both: each is recorded as its old camera's, and the two exchange names.
+    const follow = fakeStationRegistry(ASSIGNMENT_LISTING_FIXTURE, { files: UNSTAMPED_WRISTS_FILES_FIXTURE });
+    const answers = { [LEFT]: "follow", [RIGHT]: "follow" } as const;
+    const B = "'cam_b' (port label 'J2')";
+    const C = "'cam_c' (port label 'J3')";
+    await expect(follow.previewRoles("tok", "st_1", SWAPPED, answers)).resolves.toMatchObject({
+      refusal: null,
+      will: [recordsUnstamped(LEFT, B, "wrist_left"), recordsUnstamped(RIGHT, C, "wrist_right"), `${LEFT} (camera 'cam_b', port label 'J2') moves to ${RIGHT}`, `${RIGHT} (camera 'cam_c', port label 'J3') moves to ${LEFT}`],
+      asks: [{ answer: "follow" }, { answer: "follow" }],
+    });
+    // The answers also come as on the wire, beside the station's fields.
+    const followed = await follow.updateStation("tok", "st_1", { camera_roles: SWAPPED, unnamed: answers });
+    expect(followed.assignment?.moved?.slice(0, 2)).toEqual([recordedUnstamped(LEFT, B, "wrist_left"), recordedUnstamped(RIGHT, C, "wrist_right")]);
+    expect(followed.assignment).toMatchObject({ unconfirmed: [], lens_notes: [] });
+    expect(follow.inUse()).not.toHaveProperty("unnamed");
+    // One file following onto the name of the other, which stays, is refused.
+    const one = fakeStationRegistry(ASSIGNMENT_LISTING_FIXTURE, { files: UNSTAMPED_WRISTS_FILES_FIXTURE });
+    await expect(one.previewRoles("tok", "st_1", SWAPPED, { [LEFT]: "follow" })).resolves.toMatchObject({ will: [], refusal: staysInTheWay(RIGHT, "cam_b", "cam_c") });
+  });
+
+  it("refuses an answer for a file the change does not ask about, and answers of another shape, in the dry run and in every change, changing nothing", async () => {
+    const crossed: StationRecord = { id: "st_2", name: "Cart B", camera_type: null, camera_roles: SWAPPED, problems: [] };
+    const registry = fakeStationRegistry({ ...ASSIGNMENT_LISTING_FIXTURE, stations: [ASSIGNED_STATION_FIXTURE, crossed] }, { files: UNSTAMPED_WRIST_FILES_FIXTURE });
+    const notAsked = new SettingsHttpError(`${RIGHT} is not asked about by this change, so the answer given for it does not apply; nothing was changed. Look again at what the change does`, 400);
+    expect(notAskedAbout(RIGHT)).toBe(notAsked.message);
+    // The right wrist's file names its camera; either word for it is refused.
+    await expect(registry.previewRoles("tok", "st_1", SWAPPED, { [RIGHT]: "follow" })).rejects.toThrow(notAsked);
+    await expect(registry.previewRoles("tok", "st_1", SWAPPED, { [RIGHT]: "stay" })).rejects.toThrow(notAsked);
+    await expect(registry.previewSelect("tok", "st_2", { [RIGHT]: "follow" })).rejects.toThrow(notAsked);
+    await expect(registry.updateStation("tok", "st_1", { camera_roles: SWAPPED }, { [RIGHT]: "follow" })).rejects.toThrow(notAsked);
+    await expect(registry.selectStation("tok", "st_2", { [RIGHT]: "follow" })).rejects.toThrow(notAsked);
+    // A change that leaves the roles in effect alone asks nothing: a station not in use, a name.
+    await expect(registry.updateStation("tok", "st_2", { camera_roles: { wrist_left: null } }, { [LEFT]: "follow" })).rejects.toThrow(new SettingsHttpError(notAskedAbout(LEFT), 400));
+    await expect(registry.previewRoles("tok", "st_2", { wrist_left: null }, { [LEFT]: "follow" })).rejects.toThrow(new SettingsHttpError(notAskedAbout(LEFT), 400));
+    await expect(registry.selectStation("tok", "st_2", { "notes.txt": "follow" })).rejects.toThrow(new SettingsHttpError(notAskedAbout("that file"), 400));
+    await expect(registry.previewSelect("tok", "st_2", { [LEFT]: "maybe" } as never)).rejects.toThrow(new SettingsHttpError(UNNAMED_SHAPE_FIXTURE, 400));
+    expect(registry.listing.selected).toBe("st_1");
+    expect(registry.inUse()?.camera_roles).toEqual(ASSIGNED_STATION_FIXTURE.camera_roles);
+    expect(registry.listing.stations[1].camera_roles).toEqual(SWAPPED);
+    // The Camera setup's save takes the answers in its change, as on the wire.
+    const setup = fakeStationRegistry({ ...ASSIGNMENT_LISTING_FIXTURE, stations: [], selected: null }, { files: UNSTAMPED_WRISTS_FILES_FIXTURE, setup: { camera_roles: ASSIGNED_STATION_FIXTURE.camera_roles } });
+    const saved = await setup.saveOperator("tok", { camera_roles: SWAPPED, unnamed: { [LEFT]: "follow", [RIGHT]: "follow" } });
+    expect(saved.moved?.[0]).toBe(recordedUnstamped(LEFT, "'cam_b'", "wrist_left"));
+    expect(saved).not.toHaveProperty("unnamed");
+    await expect(setup.saveOperator("tok", { camera_roles: SWAPPED, unnamed: { [LEFT]: "follow" } })).rejects.toThrow(new SettingsHttpError(notAskedAbout(LEFT), 400));
+  });
+
+  it("does not take a change that only leaves files as they are for a move to interrupt", async () => {
+    const registry = fakeStationRegistry(ASSIGNMENT_LISTING_FIXTURE, { files: UNSTAMPED_WRISTS_FILES_FIXTURE });
+    registry.interruptNextMove();
+    // Nothing is written by the default answers, so there is no move to stop half-way.
+    await expect(registry.updateStation("tok", "st_1", { camera_roles: SWAPPED })).resolves.toMatchObject({ assignment: { half_done: null } });
+    // The next change that writes a file is the one that stops.
+    await expect(registry.updateStation("tok", "st_1", { camera_roles: ASSIGNED_STATION_FIXTURE.camera_roles }, { [LEFT]: "follow", [RIGHT]: "follow" })).rejects.toMatchObject({ status: 503 });
   });
 
   it("lists a file that names no camera with one camera assigned too: it warns and waits, and holds nothing", () => {
@@ -154,11 +273,13 @@ describe("the fake registry with calibration files", () => {
     await expect(registry.previewRoles("tok", "st_1", roles)).resolves.toEqual({
       will: [],
       refusal: `${LEFT} names no camera, so it cannot make way for the lens of 'cam_b'; confirm whose lens that file is on Settings, Station, or calibrate the lens of the camera now in its role, then save again`,
+      asks: [],
     });
     await registry.confirmLens("tok", [{ file: LEFT, camera: "cam_b" }]);
     await expect(registry.previewRoles("tok", "st_1", roles)).resolves.toEqual({
       will: [`${RIGHT} (camera 'cam_b', port label 'J2') is set aside in the calibration history: 'cam_b' has its lens under ${LEFT}`],
       refusal: null,
+      asks: [],
     });
   });
 
@@ -167,14 +288,14 @@ describe("the fake registry with calibration files", () => {
     const two: StationListing = { ...ASSIGNMENT_LISTING_FIXTURE, stations: [ASSIGNED_STATION_FIXTURE, crossed] };
     const registry = fakeStationRegistry(two, { files: STAMPED_FILES_FIXTURE });
     // The station that would be in use states no label, so the cameras are named by their stream ids alone.
-    await expect(registry.previewSelect("tok", "st_2")).resolves.toEqual({ will: [`${LEFT} (camera 'cam_b') moves to ${RIGHT}`, `${RIGHT} (camera 'cam_c') moves to ${LEFT}`], refusal: null });
+    await expect(registry.previewSelect("tok", "st_2")).resolves.toEqual({ will: [`${LEFT} (camera 'cam_b') moves to ${RIGHT}`, `${RIGHT} (camera 'cam_c') moves to ${LEFT}`], refusal: null, asks: [] });
     // No station: the Camera setup's roles come into effect, here none, so every file stays under its emptied role.
-    await expect(registry.previewSelect("tok", null)).resolves.toEqual({ will: [], refusal: null });
-    await expect(registry.previewSelect("tok", "st_1")).resolves.toEqual({ will: [], refusal: null });
+    await expect(registry.previewSelect("tok", null)).resolves.toEqual({ will: [], refusal: null, asks: [] });
+    await expect(registry.previewSelect("tok", "st_1")).resolves.toEqual({ will: [], refusal: null, asks: [] });
     expect(registry.listing.selected).toBe("st_1");
     await expect(registry.previewSelect("tok", "st_9")).rejects.toThrow(SettingsHttpError);
     // A registry without files says of every change that nothing moves.
-    await expect(fakeStationRegistry(two).previewSelect("tok", "st_2")).resolves.toEqual({ will: [], refusal: null });
+    await expect(fakeStationRegistry(two).previewSelect("tok", "st_2")).resolves.toEqual({ will: [], refusal: null, asks: [] });
   });
 
   it("leaves a move half-done when told to: a 503, the roles as they were, every other change refused, until a start finishes it", async () => {
@@ -183,8 +304,8 @@ describe("the fake registry with calibration files", () => {
     await expect(registry.updateStation("tok", "st_1", { camera_roles: SWAPPED })).rejects.toMatchObject({ message: HALF_DONE_FIXTURE, status: 503 });
     expect(registry.inUse()?.camera_roles).toEqual(ASSIGNED_STATION_FIXTURE.camera_roles);
     expect(registry.listing.assignment?.half_done).toBe(HALF_DONE_FIXTURE);
-    await expect(registry.previewRoles("tok", "st_1", SWAPPED)).resolves.toEqual({ will: [], refusal: HALF_DONE_FIXTURE });
-    await expect(registry.previewSelect("tok", null)).resolves.toEqual({ will: [], refusal: HALF_DONE_FIXTURE });
+    await expect(registry.previewRoles("tok", "st_1", SWAPPED)).resolves.toEqual({ will: [], refusal: HALF_DONE_FIXTURE, asks: [] });
+    await expect(registry.previewSelect("tok", null)).resolves.toEqual({ will: [], refusal: HALF_DONE_FIXTURE, asks: [] });
     await expect(registry.updateStation("tok", "st_1", { camera_roles: SWAPPED })).rejects.toMatchObject({ message: HALF_DONE_FIXTURE, status: 400 });
     // A change that leaves the roles in effect alone is still taken.
     await expect(registry.updateStation("tok", "st_1", { name: "Bench Z" })).resolves.toMatchObject({ label: "Bench Z" });
@@ -197,7 +318,7 @@ describe("the fake registry with calibration files", () => {
     expect(registry.inUse()?.camera_roles).toEqual(SWAPPED);
     // Only the roles are the change's: the name saved meanwhile stays.
     expect(registry.inUse()?.name).toBe("Bench Z");
-    await expect(registry.previewRoles("tok", "st_1", SWAPPED)).resolves.toEqual({ will: [], refusal: null });
+    await expect(registry.previewRoles("tok", "st_1", SWAPPED)).resolves.toEqual({ will: [], refusal: null, asks: [] });
   });
 
   it("moves the files with the Camera setup's roles while no station is in use, and says so in the save's reply", async () => {
@@ -218,6 +339,7 @@ describe("the fake registry with calibration files", () => {
     await expect(registry.previewRoles("tok", "st_1", roles)).resolves.toEqual({
       will: [`${LEFT} (camera 'cam_a', port label 'J1') is set aside in the calibration history: 'cam_a' has its lens under head_camera_intrinsics.json`],
       refusal: null,
+      asks: [],
     });
     const answered = await registry.updateStation("tok", "st_1", { camera_roles: roles });
     expect(answered.assignment?.moved).toEqual([`${LEFT} (camera 'cam_a', port label 'J1') was set aside in the calibration history: 'cam_a' has its lens under head_camera_intrinsics.json`]);
@@ -234,7 +356,7 @@ describe("the fake registry with calibration files", () => {
     const saved = await labelled.updateStation("tok", "st_1", { camera_roles: { ego: "cam_b", wrist_left: null, wrist_right: "cam_c" } });
     expect(saved.assignment?.moved?.[2]).toBe("head_camera_extrinsics.json stayed: it is where camera 'cam_a' sits on the headset. Run the headset calibration again for 'cam_b' (port label 'J2') before recording");
     const bare = fakeStationRegistry({ ...ASSIGNMENT_LISTING_FIXTURE, stations: [{ ...ASSIGNMENT_LISTING_FIXTURE.stations[0], camera_labels: { cam_c: "J3" } }] }, { files: UNSTAMPED_WRIST_FILES_FIXTURE });
-    await expect(bare.previewRoles("tok", "st_1", SWAPPED)).resolves.toEqual({
+    await expect(bare.previewRoles("tok", "st_1", SWAPPED, { [LEFT]: "follow" })).resolves.toMatchObject({
       will: [`${LEFT} names no camera: it is recorded as the lens of 'cam_b', which fills the left wrist role now`, `${LEFT} (camera 'cam_b') moves to ${RIGHT}`, `${RIGHT} (camera 'cam_c', port label 'J3') moves to ${LEFT}`],
       refusal: null,
     });
@@ -245,7 +367,7 @@ describe("the fake registry with calibration files", () => {
 
   it("answers as it always did when it is given no files", async () => {
     const registry = fakeStationRegistry(ASSIGNMENT_LISTING_FIXTURE);
-    await expect(registry.previewRoles("tok", "st_1", SWAPPED)).resolves.toEqual({ will: [], refusal: null });
+    await expect(registry.previewRoles("tok", "st_1", SWAPPED)).resolves.toEqual({ will: [], refusal: null, asks: [] });
     const answered = await registry.updateStation("tok", "st_1", { camera_roles: SWAPPED });
     expect(answered.assignment).toBe(ASSIGNMENT_LISTING_FIXTURE.assignment);
     expect(registry.listing).toBe(answered);

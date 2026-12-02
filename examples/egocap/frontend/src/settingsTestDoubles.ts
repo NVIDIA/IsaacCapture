@@ -6,7 +6,7 @@
  * settings, task files, calibration tools, and an in-memory station registry. */
 import { createElement, type ReactNode } from "react";
 import { SettingsHttpError, type EffectiveSettings, type OperatorSettings, type OperatorSettingsChange, type TaskFileContents, type TaskFileListing, type ToolInfo } from "./settingsApi";
-import type { CameraAssignmentState, LensConfirmation, RolesPreview, StationCamera, StationChange, StationListing, StationRecord, UnconfirmedLens } from "./stationsApi";
+import type { CameraAssignmentState, LensConfirmation, RolesPreview, StationCamera, StationChange, StationListing, StationRecord, UnconfirmedLens, UnnamedAnswers, UnnamedAsk } from "./stationsApi";
 
 /** The operator settings of a site with no camera type or roles chosen, no task file, and calibration not required. */
 export const OPERATOR_SETTINGS_FIXTURE: OperatorSettings = {
@@ -237,9 +237,9 @@ function recordedAs(file: string): string {
   return file === HEAD_FILE ? "the head position" : "the lens";
 }
 
-/** The backend's forecast sentence for a file that names no camera under a role that changes hands: the change
- * first records it as the camera's that fills the role now. `camera` is the camera as the backend names one by
- * itself (`'cam_b'`, or `'cam_b' (port label 'J2')`), and `role` the role's id. */
+/** The backend's forecast sentence for a file that names no camera and is answered "follow": the change first
+ * records it as the camera's that fills the role now. `camera` is the camera as the backend names one by itself
+ * (`'cam_b'`, or `'cam_b' (port label 'J2')`), and `role` the role's id. */
 export function recordsUnstamped(file: string, camera: string, role: string): string {
   return `${file} names no camera: it is recorded as ${recordedAs(file)} of ${camera}, which fills the ${ROLE_WORDS[role] ?? role} role now`;
 }
@@ -247,6 +247,45 @@ export function recordsUnstamped(file: string, camera: string, role: string): st
 /** The same in the past tense, as the reply to the change says it in `assignment.moved`. */
 export function recordedUnstamped(file: string, camera: string, role: string): string {
   return `${file} named no camera: it was recorded as ${recordedAs(file)} of ${camera}, which filled the ${ROLE_WORDS[role] ?? role} role until this change`;
+}
+
+/** The backend's question about a file that names no camera under a role that changes hands, as the dry run's
+ * `asks` carry it. `camera` is the camera that had the role, as the backend names one by itself; `newHead` says,
+ * for the head position file, whether the head role gets another camera (takes are then held for it). */
+export function unnamedQuestion(file: string, camera: string, role: string, newHead = true): string {
+  const words = ROLE_WORDS[role] ?? role;
+  const asked = `Was ${file} made with ${camera}, the camera in the ${words} role until now? Then let it follow that camera: `;
+  const wrongWay = `If the cameras were only assigned the wrong way round and the file was right for the ${words} role all along, `;
+  if (file !== HEAD_FILE) return `${asked}it is recorded as that camera's lens and goes where the camera goes. ${wrongWay}leave it where it is`;
+  return `${asked}it is recorded as where that camera sits on the headset${newHead ? ", and takes are held until the headset calibration is run again for the new head camera" : ""}. ${wrongWay}leave it as it is`;
+}
+
+/** The backend's forecast sentence for a file that names no camera and stays, the default: nothing is recorded in
+ * it. `keepsWarning` is whether its role has a camera after the change, so that it is still listed and warned of. */
+export function staysUnnamed(file: string, role: string, keepsWarning = true): string {
+  const where = file === HEAD_FILE ? "where it is" : `under the ${ROLE_WORDS[role] ?? role} role`;
+  return `${file} names no camera: it stays ${where}, with no camera recorded in it${keepsWarning ? ", and keeps its warning" : ""}`;
+}
+
+/** The same in the past tense, as the reply to the change says it in `assignment.moved`. */
+export function stayedUnnamed(file: string, role: string, keepsWarning = true): string {
+  const where = file === HEAD_FILE ? "where it is" : `under the ${ROLE_WORDS[role] ?? role} role`;
+  return `${file} named no camera: it stayed ${where}, with no camera recorded in it${keepsWarning ? ", and keeps its warning" : ""}`;
+}
+
+/** The backend's refusal (400, of a change and of its dry run alike) of an answer for a file the change does not
+ * ask about. */
+export function notAskedAbout(file: string): string {
+  return `${file} is not asked about by this change, so the answer given for it does not apply; nothing was changed. Look again at what the change does`;
+}
+
+/** The backend's refusal (400) of answers that are not an object of file name to one of the two words. */
+export const UNNAMED_SHAPE_FIXTURE = 'unnamed must be an object of calibration file name to "stay" or "follow"';
+
+/** The backend's refusal of a change that would move the lens of `camera` onto `file`, which names no camera and
+ * stays; `old` is the camera that had that file's role. Answering "follow" for the file lifts it. */
+export function staysInTheWay(file: string, camera: string, old: string): string {
+  return `${file} names no camera and stays where it is, so the lens of '${camera}' cannot move to its name; either answer that ${file} was made with '${old}' and let it follow that camera, or confirm on Settings, Station whose lens it is, and then make this change`;
 }
 
 /** The backend's refusal of a confirmation whose camera is not the one now in the file's role: nothing is confirmed. */
@@ -262,52 +301,91 @@ export const NOT_WAITING_FIXTURE = "files must name calibration files that wait 
 export const MOVE_COPIES_LOST_FIXTURE =
   "the lens files were being moved to follow a change of the camera roles, and the copies prepared for the move are gone, so it cannot be finished; no take is recorded. Remove role_change_journal.json from the calibration directory and start the backend again: the saved camera roles stay as they are, every file the move took from its place is in the calibration history, and a file that names another camera than the one in its role holds takes until that camera is calibrated again";
 
-/** What the stand-in says a change of roles does to the files: the sentences before and after, the refusal, and the files as they then are. */
+/** What the stand-in says a change of roles does to the files: the sentences before and after, the questions, the
+ * refusal, and the files as they then are. */
 interface FakePlan extends RolesPreview {
+  /** The questions the change asks, each with the answer the request gave. */
+  asks: FakeAsk[];
   /** The `will` sentences in the past tense. */
   did: string[];
+  /** Whether the change writes, moves or sets aside a file; a file that only stays changes nothing. */
+  touches: boolean;
   /** The calibration files once the change is made. */
   files: FakeCalibrationFiles;
 }
 
+/** One question as the backend sends it: with the file's kind, and the answer the request gave for it. */
+type FakeAsk = UnnamedAsk & { kind: "lens" | "head_position"; answer: "stay" | "follow" };
+
+/** The roles in the order the backend asks about their lens files. */
+const ASK_ORDER = ["ego", "wrist_left", "wrist_right"];
+
 /** Plan a change of the roles in effect over the made-up files, by the backend's rule. A file that names no camera
- * under a role that changes hands is first recorded as the lens, or head position, of the camera that had the role.
- * Then a stamped lens file follows its camera, one whose camera fills no role is set aside when another camera
- * takes its role, a spare copy of a lens the camera's role already holds is set aside too, and the head position
- * file stays where it is. A file that names no camera under a role that had no camera never moves, and refuses a
- * file that would land on it. Cameras are named with the port labels in `labels`, as the backend names them where
- * the station stated one. */
-function planFakeMove(files: FakeCalibrationFiles, before: Record<string, string | null>, after: Record<string, string | null>, labels: Record<string, string> = {}): FakePlan {
+ * under a role that changes hands is asked about, and `unnamed` holds the answers: with "stay", the default, it
+ * stays as it is; with "follow" it is first recorded as the lens, or head position, of the camera that had the
+ * role. Then a stamped lens file follows its camera, one whose camera fills no role is set aside when another
+ * camera takes its role, a spare copy of a lens the camera's role already holds is set aside too, and the head
+ * position file stays where it is. A file that still names no camera never moves, and refuses a file that would
+ * land on it. An answer for a file that is not asked about is refused as the backend refuses it (400). Cameras are
+ * named with the port labels in `labels`, as the backend names them where the station stated one. */
+function planFakeMove(files: FakeCalibrationFiles, before: Record<string, string | null>, after: Record<string, string | null>, labels: Record<string, string> = {}, unnamed: unknown = undefined): FakePlan {
   /** A camera named by itself, as the backend's sentences do: quoted, with its port label where one is stated. */
   const alone = (camera: string) => quotedCamera(camera, labels);
   /** The camera a file names, as it follows the file's name in brackets. */
   const of = (camera: string) => (labels[camera] === undefined ? `(camera '${camera}')` : `(camera '${camera}', port label '${labels[camera]}')`);
+  // Absent, null and {} all leave every file where it is; anything else must be an object of the two words.
+  const given = (unnamed ?? {}) as Record<string, unknown>;
+  if (typeof given !== "object" || Array.isArray(given) || Object.values(given).some((word) => word !== "stay" && word !== "follow")) throw new SettingsHttpError(UNNAMED_SHAPE_FIXTURE, 400);
+  const answers = given as UnnamedAnswers;
   const will: string[] = [];
   const did: string[] = [];
   let refusal: string | null = null;
+  let stayed = 0;
+  /** Whether a role's camera becomes another camera or none. */
+  const changesHands = (role: string) => (before[role] ?? null) !== null && (before[role] ?? null) !== (after[role] ?? null);
+  /** One question, with the answer the request gave. */
+  const askOf = (file: string, role: string, kind: FakeAsk["kind"]): FakeAsk => {
+    const camera = before[role] as string;
+    return { file, role, camera, kind, answer: answers[file] ?? "stay", question: unnamedQuestion(file, alone(camera), role, (after[role] ?? null) !== null) };
+  };
+  const asks: FakeAsk[] = ASK_ORDER.filter((role) => files.lens[role] === null && changesHands(role)).map((role) => askOf(LENS_FILE[role], role, "lens"));
+  if (files.headUnstamped === true && changesHands("ego")) asks.push(askOf(HEAD_FILE, "ego", "head_position"));
+  const unasked = Object.keys(answers).find((file) => !asks.some((ask) => ask.file === file));
+  if (unasked !== undefined) throw new SettingsHttpError(notAskedAbout([...Object.values(LENS_FILE), HEAD_FILE].includes(unasked) ? unasked : "that file"), 400);
+  /** Say that a file that names no camera stays, in both tenses. */
+  const stay = (ask: FakeAsk) => {
+    const keepsWarning = (after[ask.role] ?? null) !== null;
+    will.push(staysUnnamed(ask.file, ask.role, keepsWarning));
+    did.push(stayedUnnamed(ask.file, ask.role, keepsWarning));
+    stayed += 1;
+  };
   /** Record a file that names no camera as `camera`'s, the one that fills `role` until the change, in both tenses. */
   const record = (file: string, camera: string, role: string) => {
     will.push(recordsUnstamped(file, alone(camera), role));
     did.push(recordedUnstamped(file, alone(camera), role));
   };
-  // A role may not change hands over a file that names no camera: the file is first recorded as the camera's that
-  // had the role, and is from then on a stamped file like any other.
+  // A file answered "follow" is first recorded as the camera's that had the role, and is from then on a stamped
+  // file like any other; one that stays keeps naming no camera.
   const stamps = { ...files.lens };
-  for (const [role, stamp] of Object.entries(files.lens)) {
-    const had = before[role] ?? null;
-    if (stamp !== null || had === null || had === (after[role] ?? null)) continue;
+  for (const ask of asks.filter((one) => one.kind === "lens")) {
+    if (ask.answer === "stay") {
+      stay(ask);
+      continue;
+    }
     // Two files naming one camera cannot both follow it.
-    const twin = Object.keys(files.lens).find((other) => other !== role && files.lens[other] === had);
-    if (twin !== undefined) refusal ??= `${LENS_FILE[role]} names no camera and would be recorded as the lens of '${had}', which ${LENS_FILE[twin]} already names, so neither can follow it; calibrate the lens of the camera in one of those roles, then save again`;
-    record(LENS_FILE[role], had, role);
-    stamps[role] = had;
+    const twin = Object.keys(files.lens).find((other) => other !== ask.role && files.lens[other] === ask.camera);
+    if (twin !== undefined) refusal ??= `${ask.file} names no camera and would be recorded as the lens of '${ask.camera}', which ${LENS_FILE[twin]} already names, so neither can follow it; calibrate the lens of the camera in one of those roles, then save again`;
+    record(ask.file, ask.camera, ask.role);
+    stamps[ask.role] = ask.camera;
   }
   let headStamp = files.head ?? null;
   const headBefore = before.ego ?? null;
-  if (files.headUnstamped === true && headBefore !== null && headBefore !== (after.ego ?? null)) {
-    record(HEAD_FILE, headBefore, "ego");
-    headStamp = headBefore;
-  }
+  const headAsk = asks.find((one) => one.kind === "head_position");
+  // The head position file is said after the lens files, as it is asked about after them, and before the moves.
+  if (headAsk !== undefined && headAsk.answer === "follow") {
+    record(HEAD_FILE, headAsk.camera, "ego");
+    headStamp = headAsk.camera;
+  } else if (headAsk !== undefined) stay(headAsk);
   const lens: Record<string, string | null> = {};
   const roleOf = (camera: string) => Object.keys(after).find((role) => after[role] === camera);
   for (const [role, stamp] of Object.entries(stamps)) {
@@ -323,10 +401,11 @@ function planFakeMove(files: FakeCalibrationFiles, before: Record<string, string
       will.push(`${LENS_FILE[role]} ${of(stamp)} is set aside in the calibration history: '${stamp}' has its lens under ${LENS_FILE[destination]}`);
       did.push(`${LENS_FILE[role]} ${of(stamp)} was set aside in the calibration history: '${stamp}' has its lens under ${LENS_FILE[destination]}`);
     } else {
-      // A file that still names no camera cannot be told to make way, so the whole change is refused: one whose
-      // role no camera filled has nobody to be recorded for, and one whose role keeps its camera is not this change's.
+      // A file that still names no camera cannot be told to make way, so the whole change is refused: one that was
+      // asked about and stays, one whose role no camera filled, and one whose role keeps its camera.
       if (stamps[destination] === null) {
         const words = ROLE_WORDS[destination] ?? destination;
+        if (changesHands(destination)) refusal ??= staysInTheWay(LENS_FILE[destination], stamp, before[destination] as string);
         refusal ??=
           (before[destination] ?? null) === null
             ? `${LENS_FILE[destination]} names no camera and no camera fills its role, so it cannot make way for the lens of '${stamp}'; first give the ${words} role to the camera that file was made with and save, then make this change`
@@ -351,11 +430,12 @@ function planFakeMove(files: FakeCalibrationFiles, before: Record<string, string
     will.push(`${HEAD_FILE} stays: ${rest}`);
     did.push(`${HEAD_FILE} stayed: ${rest}`);
   }
-  if (refusal !== null) return { will: [], did: [], refusal, files };
+  // A refusal by the files still carries the questions: answering "follow" may lift it.
+  if (refusal !== null) return { will: [], did: [], refusal, asks, touches: false, files };
   // The head position file keeps its state unless the change recorded its camera.
   const { head: _stamped, headUnstamped: _unstamped, ...rest } = files;
   const position = headStamp !== null ? { head: headStamp } : files.headUnstamped === true ? { headUnstamped: true } : {};
-  return { will, did, refusal, files: { ...rest, lens, ...position } };
+  return { will, did, refusal, asks, touches: did.length > stayed, files: { ...rest, lens, ...position } };
 }
 
 /** The files of assigned roles that name no camera, each waiting to be confirmed: a role's lens file, and for the
@@ -378,9 +458,12 @@ export function unconfirmedNote(file: string): string {
 }
 
 /** An in-memory station registry that answers like the backend's, so a change shows up in the next listing. With
- * `options.files` it also answers the dry run of a role change and of putting another station in use, moves the
- * made-up calibration files with the roles in effect, lets a file that names no camera be confirmed for the camera
- * the page showed, and can leave a move half-done. */
+ * `options.files` it also answers the dry run of a role change and of putting another station in use, with its
+ * questions (`asks`) about files that name no camera; takes the answers (`unnamed`) with a dry run and with a
+ * change, leaving such a file as it is for "stay" (it stays listed in `assignment.unconfirmed`) and recording and
+ * moving it for "follow"; moves the made-up calibration files with the roles in effect; lets a file that names no
+ * camera be confirmed for the camera the page showed; and can leave a move half-done. A file whose `camera` entry
+ * is not a camera's name is not modelled. */
 export function fakeStationRegistry(initial: StationListing = STATIONS_FIXTURE, options: FakeRegistryOptions = {}) {
   let listing = initial;
   let nextId = initial.stations.length + 1;
@@ -416,7 +499,7 @@ export function fakeStationRegistry(initial: StationListing = STATIONS_FIXTURE, 
   };
   /** Make one change of the registry or the Camera setup; when it changes the roles in effect the files follow, or
    * the change is refused with nothing changed, or, when told to, it stops half-way. */
-  const changing = (change: () => void): void => {
+  const changing = (change: () => void, unnamed?: unknown): void => {
     const before = rolesInEffect();
     const [keptListing, keptSetup] = [listing, setup];
     change();
@@ -430,12 +513,19 @@ export function fakeStationRegistry(initial: StationListing = STATIONS_FIXTURE, 
       undo();
       throw new SettingsHttpError(halfDone.sentence, 400);
     }
-    const plan = planFakeMove(files, before, rolesInEffect(), labelsInEffect());
+    let plan: FakePlan;
+    try {
+      plan = planFakeMove(files, before, rolesInEffect(), labelsInEffect(), unnamed);
+    } catch (refused) {
+      // An answer the change does not ask about: nothing is changed.
+      undo();
+      throw refused;
+    }
     if (plan.refusal !== null) {
       undo();
       throw new SettingsHttpError(plan.refusal, 400);
     }
-    if (interruptNext && plan.did.length > 0) {
+    if (interruptNext && plan.touches) {
       // Past the point of no return and not finished: the roles are still the old ones, the listing says so, and
       // the answer is a 503. The backend's next start carries the change out.
       const [nextListing, nextSetup] = [listing, setup];
@@ -472,13 +562,14 @@ export function fakeStationRegistry(initial: StationListing = STATIONS_FIXTURE, 
     listing = { ...listing, label: inUse?.name ?? STATIONS_FIXTURE.label };
     return listing;
   };
-  /** The dry run's answer for the roles in effect becoming `after`, held by whoever states `labels`. */
-  const planned = (after: Record<string, string | null>, labels: Record<string, string>): RolesPreview => {
-    if (files === undefined) return { will: [], refusal: null };
+  /** The dry run's answer for the roles in effect becoming `after`, held by whoever states `labels`, with the
+   * answers of the request. A refusal that is the station's own asks nothing. */
+  const planned = (after: Record<string, string | null>, labels: Record<string, string>, unnamed?: unknown): RolesPreview => {
+    if (files === undefined) return { will: [], refusal: null, asks: [] };
     const before = rolesInEffect();
-    if (halfDone !== null && differ(before, after)) return { will: [], refusal: halfDone.sentence };
-    const { will, refusal } = planFakeMove(files, before, after, labels);
-    return { will, refusal };
+    if (halfDone !== null && differ(before, after)) return { will: [], refusal: halfDone.sentence, asks: [] };
+    const { will, refusal, asks } = planFakeMove(files, before, after, labels, unnamed);
+    return { will, refusal, asks };
   };
   return {
     get listing() {
@@ -504,7 +595,10 @@ export function fakeStationRegistry(initial: StationListing = STATIONS_FIXTURE, 
       listing = { ...listing, stations: [...listing.stations, station] };
       return listing;
     },
-    updateStation: async (_token: string, id: string, changes: StationChange): Promise<StationListing> => {
+    /** Change a station. The answers about files that name no camera come as the last argument or, as on the
+     * wire, as `unnamed` beside the station's fields; they are not stored. */
+    updateStation: async (_token: string, id: string, fields: StationChange & { unnamed?: unknown }, unnamed?: UnnamedAnswers): Promise<StationListing> => {
+      const { unnamed: beside, ...changes } = fields;
       changing(() => {
         // As the backend does: roles are merged, and a list of required devices replaces the saved one.
         replace(id, (station) => {
@@ -518,9 +612,10 @@ export function fakeStationRegistry(initial: StationListing = STATIONS_FIXTURE, 
           return changed;
         });
         relabel();
-      });
+      }, unnamed ?? beside);
       return listing;
     },
+    /** Delete a station. It takes no answers: deleting the one in use leaves every file that names no camera as it is. */
     deleteStation: async (_token: string, id: string): Promise<StationListing> => {
       changing(() => {
         listing = { ...listing, stations: listing.stations.filter((station) => station.id !== id), selected: listing.selected === id ? null : listing.selected };
@@ -528,25 +623,28 @@ export function fakeStationRegistry(initial: StationListing = STATIONS_FIXTURE, 
       });
       return listing;
     },
-    selectStation: async (_token: string, id: string | null): Promise<StationListing> => {
+    /** Put a station in use, or none for null, with the answers about files that name no camera. */
+    selectStation: async (_token: string, id: string | null, unnamed?: UnnamedAnswers): Promise<StationListing> => {
       changing(() => {
         listing = { ...listing, selected: id };
         relabel();
-      });
+      }, unnamed);
       return listing;
     },
-    /** The dry run of a role change: what saving `cameraRoles` for the station (null for the Camera setup) would do to the files. */
-    previewRoles: async (_token: string, station: string | null, cameraRoles: Record<string, string | null>): Promise<RolesPreview> => {
-      // Only the roles in effect have files that follow: another station's roles move nothing.
-      if (station !== listing.selected) return { will: [], refusal: null };
-      return planned({ ...rolesInEffect(), ...cameraRoles }, labelsInEffect());
+    /** The dry run of a role change: what saving `cameraRoles` for the station (null for the Camera setup) would
+     * do to the files with the answers in `unnamed`, and what it asks. */
+    previewRoles: async (_token: string, station: string | null, cameraRoles: Record<string, string | null>, unnamed?: UnnamedAnswers): Promise<RolesPreview> => {
+      // Only the roles in effect have files that follow: another station's roles move nothing and ask nothing,
+      // so an answer given for them is refused.
+      const after = station !== listing.selected ? rolesInEffect() : { ...rolesInEffect(), ...cameraRoles };
+      return planned(after, labelsInEffect(), unnamed);
     },
     /** The dry run of putting a station in use, or none for null: what the files would do when its roles, or the
      * Camera setup's, come into effect. Deleting the station in use is asked about as putting none in use. */
-    previewSelect: async (_token: string, station: string | null): Promise<RolesPreview> => {
+    previewSelect: async (_token: string, station: string | null, unnamed?: UnnamedAnswers): Promise<RolesPreview> => {
       const chosen = listing.stations.find((candidate) => candidate.id === station);
       if (station !== null && chosen === undefined) throw new SettingsHttpError("no station has that id", 404);
-      return planned(chosen?.camera_roles ?? setup.camera_roles, chosen?.camera_labels ?? setup.camera_labels);
+      return planned(chosen?.camera_roles ?? setup.camera_roles, chosen?.camera_labels ?? setup.camera_labels, unnamed);
     },
     /** Stamp each named file that names no camera for the camera the page showed with it, and answer with the
      * listing. As the backend does, one file that does not wait, or one whose role another camera fills by now,
@@ -592,12 +690,13 @@ export function fakeStationRegistry(initial: StationListing = STATIONS_FIXTURE, 
     /** The operator settings as the backend sends them, with the Camera setup this registry holds. */
     operatorSettings: (): OperatorSettings => ({ ...OPERATOR_SETTINGS_FIXTURE, ...setup }),
     /** Save a change of the Camera setup, as `PUT /api/operator-settings` does: roles and labels are merged, the
-     * files follow the roles while no station is in use, and the reply says what was moved. */
+     * files follow the roles while no station is in use, with the answers in the change's `unnamed`, and the reply
+     * says what was done. */
     saveOperator: async (_token: string, changes: OperatorSettingsChange): Promise<OperatorSettings> => {
       changing(() => {
         const labels = Object.entries({ ...setup.camera_labels, ...changes.camera_labels }).filter((entry): entry is [string, string] => entry[1] !== null && entry[1] !== "");
         setup = { camera_type: "camera_type" in changes ? (changes.camera_type ?? null) : setup.camera_type, camera_roles: { ...setup.camera_roles, ...changes.camera_roles }, camera_labels: Object.fromEntries(labels) };
-      });
+      }, changes.unnamed);
       return { ...OPERATOR_SETTINGS_FIXTURE, ...setup, moved: listing.selected === null ? (listing.assignment?.moved ?? []) : [] };
     },
   };

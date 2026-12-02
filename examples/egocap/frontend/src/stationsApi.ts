@@ -88,12 +88,39 @@ export interface LensConfirmation {
   camera: string;
 }
 
+/** The operator's answer about a file that names no camera under a role that changes hands: `stay` leaves it under
+ * its role's name, still naming no camera and still warned of; `follow` says it was made with the camera that had
+ * the role, so that it is recorded as that camera's and goes with it. `stay` is what applies with no answer. */
+export type UnnamedAnswer = "stay" | "follow";
+
+/** The answers a change of the roles in effect, or its dry run, carries, by file name. */
+export type UnnamedAnswers = Record<string, UnnamedAnswer>;
+
+/** One question the dry run asks: a file that names no camera under a role the change takes from its camera. */
+export interface UnnamedAsk {
+  /** The file's name, which the answer is sent under. */
+  file: string;
+  /** The role the file is under. */
+  role: string;
+  /** The camera that has the role until the change, by stream id: `follow` records the file as this camera's. */
+  camera: string;
+  /** The backend's question, shown as it is. */
+  question: string;
+  /** Which file it is: a role's lens file, which `follow` sends after its camera, or where the head camera sits on
+   * the headset, which never moves. Absent from a backend that does not say; the file is then taken for a lens. */
+  kind?: "lens" | "head_position";
+}
+
 /** The reply to the dry run of a change of camera roles: what saving it would do to the calibration files. */
 export interface RolesPreview {
-  /** One backend sentence for each thing the save would do, in order; empty when it would move nothing. */
+  /** One backend sentence for each thing the save would do with the answers the dry run was sent, in order; empty
+   * when it would do nothing. */
   will: string[];
   /** Why the backend would refuse the save, as its sentence; null when it would not. */
   refusal: string | null;
+  /** What the change asks the operator, one for each file that names no camera under a role that changes hands;
+   * absent from a backend that asks nothing. */
+  asks?: UnnamedAsk[];
 }
 
 /** A tracking device a station can require. */
@@ -173,8 +200,30 @@ function listingFrom(path: string, init: RequestInit): Promise<StationListing> {
 function parsePreview(value: unknown): RolesPreview {
   const record = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
   const sentences = Array.isArray(record.will) && record.will.every((line) => typeof line === "string");
-  if (!sentences || (record.refusal !== null && typeof record.refusal !== "string")) throw new SettingsParseError("the preview of a role change is malformed");
-  return { will: record.will as string[], refusal: record.refusal as string | null };
+  // A backend that asks nothing sends no `asks`; one that sends them is read in full, since an answer is sent
+  // under the file's name and the camera is named to the operator.
+  const asked = record.asks === undefined || (Array.isArray(record.asks) && record.asks.every(isUnnamedAsk));
+  if (!sentences || !asked || (record.refusal !== null && typeof record.refusal !== "string")) throw new SettingsParseError("the preview of a role change is malformed");
+  const answer = { will: record.will as string[], refusal: record.refusal as string | null };
+  return record.asks === undefined ? answer : { ...answer, asks: (record.asks as UnnamedAsk[]).map(askOf) };
+}
+
+/** One question with the fields the page reads, and its kind where the backend names one the page knows. What the
+ * backend repeats of the request's own answer is left out: the page shows the answer it sent. */
+function askOf({ file, role, camera, question, kind }: UnnamedAsk): UnnamedAsk {
+  return kind === "lens" || kind === "head_position" ? { file, role, camera, question, kind } : { file, role, camera, question };
+}
+
+/** Whether a value is one question of the dry run, with every field the page shows or sends. */
+function isUnnamedAsk(value: unknown): value is UnnamedAsk {
+  const ask = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
+  return [ask.file, ask.role, ask.camera, ask.question].every((field) => typeof field === "string");
+}
+
+/** A request body with the operator's answers, where there are any: with none the field is left out, and the
+ * backend leaves every file that names no camera where it is. */
+function withUnnamed<T extends object>(body: T, unnamed: UnnamedAnswers | undefined): T & { unnamed?: UnnamedAnswers } {
+  return unnamed === undefined || Object.keys(unnamed).length === 0 ? body : { ...body, unnamed };
 }
 
 /** The headers of a change: the credential, and the JSON type when a body follows. */
@@ -192,9 +241,10 @@ export function addStation(controlToken: string, fields: StationChange): Promise
   return listingFrom("/api/stations", { method: "POST", headers: changeHeaders(controlToken, true), body: JSON.stringify(fields) });
 }
 
-/** Change the named fields of one station. */
-export function updateStation(controlToken: string, id: string, changes: StationChange): Promise<StationListing> {
-  return listingFrom(`/api/stations/${encodeURIComponent(id)}`, { method: "PUT", headers: changeHeaders(controlToken, true), body: JSON.stringify(changes) });
+/** Change the named fields of one station. `unnamed` carries the operator's answers about files that name no
+ * camera, as the dry run on screen was asked with them; the backend refuses an answer for a file it does not ask about. */
+export function updateStation(controlToken: string, id: string, changes: StationChange, unnamed?: UnnamedAnswers): Promise<StationListing> {
+  return listingFrom(`/api/stations/${encodeURIComponent(id)}`, { method: "PUT", headers: changeHeaders(controlToken, true), body: JSON.stringify(withUnnamed(changes, unnamed)) });
 }
 
 /** Delete one station. */
@@ -202,16 +252,17 @@ export function deleteStation(controlToken: string, id: string): Promise<Station
   return listingFrom(`/api/stations/${encodeURIComponent(id)}`, { method: "DELETE", headers: changeHeaders(controlToken, false) });
 }
 
-/** Put a station in use, or none for null. */
-export function selectStation(controlToken: string, id: string | null): Promise<StationListing> {
-  return listingFrom("/api/stations/select", { method: "POST", headers: changeHeaders(controlToken, true), body: JSON.stringify({ id }) });
+/** Put a station in use, or none for null, with the operator's answers about files that name no camera. */
+export function selectStation(controlToken: string, id: string | null, unnamed?: UnnamedAnswers): Promise<StationListing> {
+  return listingFrom("/api/stations/select", { method: "POST", headers: changeHeaders(controlToken, true), body: JSON.stringify(withUnnamed({ id }, unnamed)) });
 }
 
 /** Ask what saving these roles would do to the calibration files, for a station by its id or for the Camera setup
- * with null. Nothing is changed by asking. The caller's signal abandons a question whose roles were edited again. */
-export function previewCameraRoles(controlToken: string, station: string | null, cameraRoles: Record<string, string | null>, signal?: AbortSignal): Promise<RolesPreview> {
+ * with null. Nothing is changed by asking. The caller's signal abandons a question whose roles were edited again.
+ * `unnamed` carries the operator's answers so far: the reply says what the save would do with them. */
+export function previewCameraRoles(controlToken: string, station: string | null, cameraRoles: Record<string, string | null>, signal?: AbortSignal, unnamed?: UnnamedAnswers): Promise<RolesPreview> {
   return withTimeout(signal, READ_TIMEOUT_MS, async (bounded) => {
-    const response = await fetch("/api/camera-roles/preview", { signal: bounded, method: "POST", headers: changeHeaders(controlToken, true), body: JSON.stringify({ station, camera_roles: cameraRoles }) });
+    const response = await fetch("/api/camera-roles/preview", { signal: bounded, method: "POST", headers: changeHeaders(controlToken, true), body: JSON.stringify(withUnnamed({ station, camera_roles: cameraRoles }, unnamed)) });
     if (!response.ok) throw await failureOf(response);
     return parsePreview(await response.json());
   });
@@ -219,10 +270,10 @@ export function previewCameraRoles(controlToken: string, station: string | null,
 
 /** Ask what putting a station in use, or none for null, would do to the calibration files: its roles, or the
  * Camera setup's, would then be the ones in effect. Deleting the station in use is asked about with null, since it
- * leaves none in use. Nothing is changed by asking. */
-export function previewStationInUse(controlToken: string, station: string | null, signal?: AbortSignal): Promise<RolesPreview> {
+ * leaves none in use. Nothing is changed by asking. `unnamed` carries the operator's answers so far. */
+export function previewStationInUse(controlToken: string, station: string | null, signal?: AbortSignal, unnamed?: UnnamedAnswers): Promise<RolesPreview> {
   return withTimeout(signal, READ_TIMEOUT_MS, async (bounded) => {
-    const response = await fetch("/api/camera-roles/preview", { signal: bounded, method: "POST", headers: changeHeaders(controlToken, true), body: JSON.stringify({ station, selecting: true }) });
+    const response = await fetch("/api/camera-roles/preview", { signal: bounded, method: "POST", headers: changeHeaders(controlToken, true), body: JSON.stringify(withUnnamed({ station, selecting: true }, unnamed)) });
     if (!response.ok) throw await failureOf(response);
     return parsePreview(await response.json());
   });

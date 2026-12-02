@@ -7,23 +7,63 @@
  *
  * A lens file follows its camera when the roles change, so a save, another station put in use or the station in
  * use deleted can move, set aside or refuse. The backend answers a dry run with its own sentences; they are shown
- * as sent, above the button that makes the change, in a live region. Save waits for the answer. The change itself
- * is checked by the backend again, so an answer that could not be had does not hold it.
+ * as sent, above the button that makes the change, in a live region. Save waits for the answer.
+ *
+ * A file that names no camera is never recorded as a camera's by the way: where its role changes hands the dry run
+ * asks, and the question is shown with two answers (`UnnamedQuestions`). "Leave it where it is" is the default. An
+ * answer asks the dry run again, and the change is sent with the answers the forecast on screen was asked with.
+ * An answer that could not be had holds the change only while the listing says a file names no camera.
  */
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { cameraLine } from "./CameraAssignment";
 import { fullStop } from "./sentence";
 import { SettingsHttpError } from "./settingsApi";
-import type { CameraAssignmentState, RolesPreview } from "./stationsApi";
+import type { CameraAssignmentState, RolesPreview, UnnamedAnswer, UnnamedAnswers, UnnamedAsk } from "./stationsApi";
 
 /** How long the roles must stand still before the backend is asked, so that a run of choices asks once. */
 export const PREVIEW_DELAY_MS = 250;
 
 /** What is known of what a change will do: nothing to ask, an answer on its way, an answer that could not be had
- * (`noToken` when the backend rejected the control token), or the backend's answer. */
-export type Forecast = { kind: "none" } | { kind: "pending" } | { kind: "unread"; noToken: boolean } | ({ kind: "read" } & RolesPreview);
+ * (`noToken` when the backend rejected the control token), or the backend's answer. An answer carries the
+ * questions it asks and the operator's answers it was asked with (`unnamed`); while it is asked again with another
+ * answer, `pending` keeps both, so that the questions stay on screen under the keyboard. */
+export type Forecast =
+  | { kind: "none" }
+  | { kind: "pending"; asks?: readonly UnnamedAsk[]; unnamed?: UnnamedAnswers }
+  | { kind: "unread"; noToken: boolean }
+  | { kind: "read"; will: string[]; refusal: string | null; asks: readonly UnnamedAsk[]; unnamed: UnnamedAnswers };
 
-/** Asks the backend's dry run for a set of roles. */
-export type AskPreview = (cameraRoles: Record<string, string | null>) => Promise<RolesPreview>;
+/** Asks the backend's dry run for a set of roles, with the operator's answers where there are any. */
+export type AskPreview = (cameraRoles: Record<string, string | null>, unnamed?: UnnamedAnswers) => Promise<RolesPreview>;
+
+/** No answers: every file that names no camera stays where it is. One object, so that it compares equal to itself. */
+const NO_ANSWERS: UnnamedAnswers = {};
+
+/** The backend's answer as a forecast, with the operator's answers it was asked with. */
+export function readForecast(preview: RolesPreview, unnamed: UnnamedAnswers = NO_ANSWERS): Forecast {
+  return { kind: "read", will: preview.will, refusal: preview.refusal, asks: preview.asks ?? [], unnamed };
+}
+
+/** The answers with one more given. Only `follow` is kept: `stay` is what the backend does with no answer, and an
+ * answer is never sent for a file that is not asked about. */
+export function withAnswer(unnamed: UnnamedAnswers, file: string, answer: UnnamedAnswer): UnnamedAnswers {
+  const { [file]: _dropped, ...rest } = unnamed;
+  return answer === "follow" ? { ...rest, [file]: "follow" } : rest;
+}
+
+/** The answers a change is sent with: those the forecast on screen was asked with, for the files it asks about.
+ * Undefined when there are none, and for a forecast that is not the backend's answer. */
+export function answersOf(forecast: Forecast): UnnamedAnswers | undefined {
+  if (forecast.kind !== "read") return undefined;
+  const asked = Object.entries(forecast.unnamed).filter(([file]) => forecast.asks.some((ask) => ask.file === file));
+  return asked.length === 0 ? undefined : Object.fromEntries(asked);
+}
+
+/** Whether the listing says that a calibration file of the roles in effect names no camera. A dry run that could
+ * not be read then holds the change: what it would ask about such a file is not known. */
+export function listsUnnamedFile(assignment: CameraAssignmentState | undefined): boolean {
+  return (assignment?.unconfirmed ?? []).length > 0;
+}
 
 /** What is said while the answer is on its way. */
 export const FORECAST_PENDING = "Checking what saving will do to the calibration files…";
@@ -31,8 +71,24 @@ export const FORECAST_PENDING = "Checking what saving will do to the calibration
 export const FORECAST_WAITS = "Save waits for this answer.";
 /** What is said when the backend names nothing a save would do. */
 export const FORECAST_NOTHING = "Saving will move no calibration file.";
-/** What is said when the dry run could not be had; Save stays usable. */
-export const FORECAST_UNREAD = "What saving will do to the calibration files could not be read. The save itself is still checked.";
+/** What is said when the dry run could not be had. */
+export const FORECAST_UNREAD_BARE = "What saving will do to the calibration files could not be read.";
+/** That, where Save stays usable: every file names its camera, so the save records nothing and the backend refuses
+ * what it would not do. */
+export const FORECAST_UNREAD = `${FORECAST_UNREAD_BARE} The save itself is still checked.`;
+/** Why a change is held under a dry run that could not be had; `button` is the held button's name. */
+export function heldUnreadSentence(button: string): string {
+  return `${button} is held until it can be read: a calibration file here names no camera, and this change may ask about it.`;
+}
+/** The button that asks a dry run again after it could not be had. */
+export const CHECK_AGAIN = "Check again";
+/** The answer that leaves a file that names no camera where it is; the default. */
+export const ANSWER_STAY = "Leave it where it is";
+/** The answer that says a file was made with `camera`, named as the page names cameras. A lens file then goes with
+ * that camera; the head position file is only recorded, since it never moves. */
+export function answerFollow(camera: string, moves: boolean): string {
+  return moves ? `It was made with ${camera}: record that and move it with the camera` : `It was made with ${camera}: record that`;
+}
 /** Why Save is disabled while the backend would refuse the roles. */
 export const FORECAST_REFUSED = "Save is disabled: these roles would be refused. Change them, or do what the sentence above says.";
 
@@ -48,8 +104,12 @@ export interface ForecastWording {
   lead: string;
   /** Said when the backend names nothing the change would do. */
   nothing: string;
-  /** Said when the dry run could not be had. */
+  /** Said when the dry run could not be had and the change is not held for it. */
   unread: string;
+  /** Said when the dry run could not be had and the change is held for it. */
+  unreadBare: string;
+  /** Why the change is held then, said under `unreadBare` or `noToken`. */
+  heldUnread: string;
   /** Said when the dry run was refused for its control token. */
   noToken: string;
   /** Why the button is disabled, under the backend's refusal. */
@@ -69,6 +129,8 @@ export const SAVE_WORDING: ForecastWording = {
   lead: "Saving will:",
   nothing: FORECAST_NOTHING,
   unread: FORECAST_UNREAD,
+  unreadBare: FORECAST_UNREAD_BARE,
+  heldUnread: heldUnreadSentence("Save"),
   noToken: noTokenSentence("saving"),
   refused: FORECAST_REFUSED,
 };
@@ -89,18 +151,40 @@ export function forecastBasis(assignment: CameraAssignmentState | undefined, ...
   return JSON.stringify([standing, rest]);
 }
 
+/** What `useSaveForecast` answers with. */
+export interface SaveForecastState {
+  /** What is known of what the save will do. */
+  forecast: Forecast;
+  /** Give the answer for a file the forecast asks about; the dry run is then asked again with it. */
+  choose: (file: string, answer: UnnamedAnswer) => void;
+  /** Ask the dry run again, after it could not be had. */
+  retry: () => void;
+}
+
 /**
  * Ask what saving `roles` would do, once they have stood still for a moment, and answer with what is known so far.
  * `roles` is null while there is nothing to ask: the roles are as saved, or no file follows them. `ask` is
  * undefined where no dry run can be had. `basis` is what the answer rests on beside the roles (`forecastBasis`):
  * when it changes, as after a lens file was confirmed or a save failed, the answer on screen is dropped and the
- * question is asked again. Only the answer to the roles and the basis as they stand now is ever shown.
+ * question is asked again. Only the answer to the roles, the basis and the operator's answers as they stand now is
+ * ever shown. The operator's answers last as long as the roles and the basis do: a new question starts from "stay".
  */
-export function useSaveForecast(ask: AskPreview | undefined, roles: Record<string, string | null> | null, basis = ""): Forecast {
-  // What is being asked and what its answer rests on, as text: the effect runs when either changes, not when the
+export function useSaveForecast(ask: AskPreview | undefined, roles: Record<string, string | null> | null, basis = ""): SaveForecastState {
+  // What the questions are asked of, as text: the operator's answers and the questions last known belong to it.
+  const base = ask === undefined || roles === null ? null : JSON.stringify([roles, basis]);
+  const [chosen, setChosen] = useState<{ base: string; unnamed: UnnamedAnswers } | null>(null);
+  // Answers given to another question are dropped for good: the same roles chosen again later start from "stay".
+  if (chosen !== null && chosen.base !== base) setChosen(null);
+  const unnamed = chosen !== null && chosen.base === base ? chosen.unnamed : NO_ANSWERS;
+  // How often the operator asked again after an answer could not be had.
+  const [tries, setTries] = useState(0);
+  // What is being asked and what its answer rests on, as text: the effect runs when any of it changes, not when the
   // roles are rebuilt at a render.
-  const question = ask === undefined || roles === null ? null : JSON.stringify([roles, basis]);
+  const question = base === null ? null : JSON.stringify({ roles, basis, unnamed, tries });
   const [answer, setAnswer] = useState<{ question: string; forecast: Forecast } | null>(null);
+  // The questions of the last answer, kept while the dry run is asked again with another answer to one of them.
+  const [known, setKnown] = useState<{ base: string; asks: readonly UnnamedAsk[] } | null>(null);
+  if (known !== null && known.base !== base) setKnown(null);
   // The newest function is called without the question being asked again at every render.
   const asking = useRef(ask);
   asking.current = ask;
@@ -110,9 +194,13 @@ export function useSaveForecast(ask: AskPreview | undefined, roles: Record<strin
     const timer = setTimeout(() => {
       const send = asking.current;
       if (send === undefined) return;
-      send((JSON.parse(question) as [Record<string, string | null>, string])[0]).then(
+      const asked = JSON.parse(question) as { roles: Record<string, string | null>; basis: string; unnamed: UnnamedAnswers };
+      // With no answer given the dry run is asked as before, with the roles alone.
+      (Object.keys(asked.unnamed).length === 0 ? send(asked.roles) : send(asked.roles, asked.unnamed)).then(
         (preview) => {
-          if (!dropped) setAnswer({ question, forecast: { kind: "read", will: preview.will, refusal: preview.refusal } });
+          if (dropped) return;
+          setAnswer({ question, forecast: readForecast(preview, asked.unnamed) });
+          setKnown({ base: JSON.stringify([asked.roles, asked.basis]), asks: preview.asks ?? [] });
         },
         (error: unknown) => {
           if (!dropped) setAnswer({ question, forecast: unreadForecast(error) });
@@ -127,8 +215,19 @@ export function useSaveForecast(ask: AskPreview | undefined, roles: Record<strin
       setAnswer(null);
     };
   }, [question]);
-  if (question === null) return { kind: "none" };
-  return answer !== null && answer.question === question ? answer.forecast : { kind: "pending" };
+  /** Take the operator's answer for one file of the question as it stands. */
+  const choose = (file: string, given: UnnamedAnswer) => {
+    if (base !== null) setChosen({ base, unnamed: withAnswer(unnamed, file, given) });
+  };
+  /** Ask again from "stay" for every file: an answer the backend did not take must not be sent a second time. */
+  const retry = () => {
+    setChosen(null);
+    setTries((count) => count + 1);
+  };
+  if (question === null) return { forecast: { kind: "none" }, choose, retry };
+  if (answer !== null && answer.question === question) return { forecast: answer.forecast, choose, retry };
+  // Asked again with another answer: the questions stay, with the answers as they now are.
+  return { forecast: { kind: "pending", asks: known !== null && known.base === base ? known.asks : undefined, unnamed }, choose, retry };
 }
 
 /** Whether the backend said it would refuse the change, so that its button is held until something is changed. */
@@ -137,9 +236,10 @@ export function refusesSave(forecast: Forecast): boolean {
 }
 
 /** Whether Save is held by the dry run: its answer is still on its way (the moment before it is asked included),
- * or the backend would refuse the roles. A press before the answer would send roles nobody had read about. */
-export function holdsSave(forecast: Forecast): boolean {
-  return forecast.kind === "pending" || refusesSave(forecast);
+ * the backend would refuse the roles, or the answer could not be had while the listing says a file names no camera
+ * (`unnamedListed`). A press before the answer would send roles nobody had read about. */
+export function holdsSave(forecast: Forecast, unnamedListed = false): boolean {
+  return forecast.kind === "pending" || refusesSave(forecast) || (forecast.kind === "unread" && unnamedListed);
 }
 
 /**
@@ -161,11 +261,15 @@ export interface ForecastRegionProps {
   wording: ForecastWording;
   /** Takes the region's element, for a caller that hands it keyboard focus. */
   regionRef?: RefObject<HTMLDivElement | null>;
+  /** Whether a dry run that could not be had holds the change: the listing says a file names no camera. */
+  heldUnread?: boolean;
+  /** Asks the dry run again; offered under an answer that could not be had and holds the change. */
+  onRetry?: () => void;
 }
 
 /** The live region that says what a change will do, in the given words. It is drawn empty while there is nothing to
  * say, so that what appears in it later is announced, and can take focus by script, never by Tab. */
-export function ForecastRegion({ forecast, wording, regionRef }: ForecastRegionProps) {
+export function ForecastRegion({ forecast, wording, regionRef, heldUnread = false, onRetry }: ForecastRegionProps) {
   return (
     <div ref={regionRef} className="save-forecast" role="status" aria-label={wording.label} tabIndex={-1}>
       {forecast.kind === "pending" && (
@@ -174,7 +278,18 @@ export function ForecastRegion({ forecast, wording, regionRef }: ForecastRegionP
           {wording.waits !== undefined && <p className="settings-note">{wording.waits}</p>}
         </>
       )}
-      {forecast.kind === "unread" && <p className="settings-note tone-warning">{forecast.noToken ? wording.noToken : wording.unread}</p>}
+      {forecast.kind === "unread" && !heldUnread && <p className="settings-note tone-warning">{forecast.noToken ? wording.noToken : wording.unread}</p>}
+      {forecast.kind === "unread" && heldUnread && (
+        <>
+          <p className="settings-note tone-warning">{forecast.noToken ? wording.noToken : wording.unreadBare}</p>
+          <p className="settings-note">{wording.heldUnread}</p>
+          {onRetry !== undefined && (
+            <button type="button" className="settings-quiet" onClick={onRetry}>
+              {CHECK_AGAIN}
+            </button>
+          )}
+        </>
+      )}
       {forecast.kind === "read" && forecast.will.length > 0 && (
         <>
           <p className="settings-note">{wording.lead}</p>
@@ -198,6 +313,51 @@ export function ForecastRegion({ forecast, wording, regionRef }: ForecastRegionP
 }
 
 /** The live region above Save that says what saving will do. */
-export function SaveForecast({ forecast, regionRef }: Pick<ForecastRegionProps, "forecast" | "regionRef">) {
-  return <ForecastRegion forecast={forecast} wording={SAVE_WORDING} regionRef={regionRef} />;
+export function SaveForecast({ forecast, regionRef, heldUnread, onRetry }: Pick<ForecastRegionProps, "forecast" | "regionRef" | "heldUnread" | "onRetry">) {
+  return <ForecastRegion forecast={forecast} wording={SAVE_WORDING} regionRef={regionRef} heldUnread={heldUnread} onRetry={onRetry} />;
+}
+
+export interface UnnamedQuestionsProps {
+  /** The forecast whose questions are shown: the backend's answer, or the one being asked again. */
+  forecast: Forecast;
+  /** The port labels of the cameras of the roles in effect, by camera name: a camera is named by its label where it has one. */
+  labels: Record<string, string>;
+  /** Whether the answers are held, as while the change is on its way. */
+  disabled: boolean;
+  /** Takes an answer; the dry run is then asked again with it. */
+  onAnswer: (file: string, answer: UnnamedAnswer) => void;
+}
+
+/**
+ * The questions a forecast asks, each with its two answers as a pair of radios named by the backend's question.
+ * They stand outside the live region, which is no place for controls, between it and the button that makes the
+ * change. "Leave it where it is" is chosen until the operator says otherwise. Nothing is drawn where nothing is asked.
+ */
+export function UnnamedQuestions({ forecast, labels, disabled, onAnswer }: UnnamedQuestionsProps) {
+  const group = useId();
+  const asks = forecast.kind === "read" || forecast.kind === "pending" ? (forecast.asks ?? []) : [];
+  const unnamed = forecast.kind === "read" || forecast.kind === "pending" ? (forecast.unnamed ?? NO_ANSWERS) : NO_ANSWERS;
+  if (asks.length === 0) return null;
+  return (
+    <div className="unnamed-questions">
+      {asks.map((ask, index) => {
+        const follows = unnamed[ask.file] === "follow";
+        // The head position file never moves: saying it was made with a camera only records that.
+        const moves = ask.kind !== "head_position";
+        return (
+          <fieldset key={ask.file} className="unnamed-question">
+            <legend>{fullStop(ask.question)}</legend>
+            <label className="settings-check">
+              <input type="radio" name={`${group}-${index}`} checked={!follows} disabled={disabled} onChange={() => onAnswer(ask.file, "stay")} />
+              {ANSWER_STAY}
+            </label>
+            <label className="settings-check">
+              <input type="radio" name={`${group}-${index}`} checked={follows} disabled={disabled} onChange={() => onAnswer(ask.file, "follow")} />
+              {answerFollow(cameraLine(ask.camera, labels[ask.camera]), moves)}
+            </label>
+          </fieldset>
+        );
+      })}
+    </div>
+  );
 }

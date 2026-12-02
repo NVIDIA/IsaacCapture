@@ -38,6 +38,7 @@ import {
   updateStation,
   type LensConfirmation,
   type RolesPreview,
+  type UnnamedAnswers,
   type StationChange,
   type StationListing,
 } from "./stationsApi";
@@ -77,15 +78,16 @@ export interface SettingsBackend {
   importTaskFile: (controlToken: string, source: TaskFileSource) => Promise<TaskFileListing & { file: TaskFileContents }>;
   removeTaskFile: (controlToken: string, name: string) => Promise<TaskFileListing>;
   addStation: (controlToken: string, fields: StationChange) => Promise<StationListing>;
-  updateStation: (controlToken: string, id: string, changes: StationChange) => Promise<StationListing>;
+  /** `unnamed`, here and below, carries the operator's answers about files that name no camera, by file name. */
+  updateStation: (controlToken: string, id: string, changes: StationChange, unnamed?: UnnamedAnswers) => Promise<StationListing>;
   deleteStation: (controlToken: string, id: string) => Promise<StationListing>;
-  selectStation: (controlToken: string, id: string | null) => Promise<StationListing>;
+  selectStation: (controlToken: string, id: string | null, unnamed?: UnnamedAnswers) => Promise<StationListing>;
   /** What saving a change of camera roles would do to the calibration files, for a station by its id or for the
    * Camera setup with null. Absent from a backend stand-in that answers no dry run. */
-  previewRoles?: (controlToken: string, station: string | null, cameraRoles: Record<string, string | null>) => Promise<RolesPreview>;
+  previewRoles?: (controlToken: string, station: string | null, cameraRoles: Record<string, string | null>, unnamed?: UnnamedAnswers) => Promise<RolesPreview>;
   /** What putting a station in use, or none with null, would do to the calibration files; nothing is changed.
    * Absent from a backend stand-in that answers no such dry run: the station in use then changes at the press. */
-  previewSelect?: (controlToken: string, station: string | null) => Promise<RolesPreview>;
+  previewSelect?: (controlToken: string, station: string | null, unnamed?: UnnamedAnswers) => Promise<RolesPreview>;
   /** Confirms files that name no camera, each as the file of the camera named with it, the one the page showed in
    * its role. Absent from a stand-in that takes none. */
   confirmLens?: (controlToken: string, files: LensConfirmation[]) => Promise<StationListing>;
@@ -112,8 +114,9 @@ export const REAL_SETTINGS_BACKEND: SettingsBackend = {
   updateStation,
   deleteStation,
   selectStation,
-  previewRoles: previewCameraRoles,
-  previewSelect: previewStationInUse,
+  // The dry runs take a signal before the answers; the dialog abandons none.
+  previewRoles: (controlToken, station, cameraRoles, unnamed) => previewCameraRoles(controlToken, station, cameraRoles, undefined, unnamed),
+  previewSelect: (controlToken, station, unnamed) => previewStationInUse(controlToken, station, undefined, unnamed),
   confirmLens: confirmLensFiles,
   loadSetup: fetchSetup,
 };
