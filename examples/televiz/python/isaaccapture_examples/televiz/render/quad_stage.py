@@ -2,12 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """QuadRenderStage: the camera image on one flat stereo plane.
 
-The plane's orientation follows the capture camera and its position
-follows the head, so the view is stabilized in orientation only. With M
-the map-to-view transform (Viewpoint) and K the capture pose with its
-translation replaced by the head's::
-
-    T_xrworld_from_plane = inv(M) @ K @ _C
+The plane turns with the capture camera, so the view is stabilized in
+orientation only. With M the map-to-view transform (Viewpoint) and K the
+capture pose, the camera's axes in the XR world are those of
+``inv(M) @ K @ _C``; where the plane sits about them is the config's
+``placement`` section (render/placement.py).
 
 The plane is a native OpenXR quad layer by default, which the runtime
 places and samples itself; no depth is submitted.
@@ -25,8 +24,10 @@ from typing import Optional
 
 import numpy as np
 
+from ..pipeline.config import PlacementConfig
 from ..pipeline.mailbox import Mailbox
 from ..pipeline.stage import Stage
+from .placement import CameraPlacement, placement_config
 
 # _C is imported, not re-declared: the optical-to-XR swap folded into the
 # plane's pose must be the one compose() folds in.
@@ -70,7 +71,7 @@ class QuadRenderStage(Stage):
         pose_in: Mailbox,  # PoseSample: the plane's orientation
         viewpoint: Viewpoint,
         *,
-        distance_m: float = 2.0,
+        placement: Optional[PlacementConfig] = None,  # the config's section
         stereo: bool = False,  # texture the right eye from the right camera
         composition: str = "openxr",  # openxr: the runtime composites the quad
         anchor_eye: str = "left",  # must match viewpoint.anchor_eye
@@ -80,7 +81,10 @@ class QuadRenderStage(Stage):
         self._frames_in = frames_in
         self._pose_in = pose_in
         self._viewpoint = viewpoint
-        self._distance_m = float(distance_m)
+        self._settings = PlacementConfig() if placement is None else placement
+        self._camera_placement: Optional[CameraPlacement] = None
+        self._placed_model = None  # the camera the placement is sized for
+        self._seated_epoch = None  # the view's re-seat the picture is seated for
         self._stereo = bool(stereo)
         self._composition = composition
         self._anchor_eye = anchor_eye
@@ -316,35 +320,49 @@ class QuadRenderStage(Stage):
     def _plane(self, views, model, T_map_from_cam):
         """Where the plane is this frame, in the XR world: its centre, its
         axes as a rotation (x right, y up, +z toward the viewer) and its
-        size in metres. Capture orientation, head position."""
+        size in metres."""
         anchor = self._anchor(views)
-        if anchor is not None:
-            head = np.asarray(views[anchor].T_map_from_cam)[:3, 3]
-        else:
-            # Midpoint mode, eyes with no separation, or a single view.
-            head = np.mean([np.asarray(v.T_map_from_cam)[:3, 3] for v in views], axis=0)
-
-        T = np.asarray(T_map_from_cam, dtype=np.float64).copy()
-        T[:3, 3] = head
-        # Map to XR, then optical axes to quad axes. A quad is x-right,
-        # y-up, +z toward the viewer and centred on its pose; the optical
-        # camera is y-down, z-forward.
-        Txr = self._viewpoint.content_pose_xr(T) @ _C
-
-        d = self._distance_m
+        eyes = [np.asarray(v.position, dtype=np.float64) for v in views]
+        eye = eyes[anchor] if anchor is not None else np.mean(eyes, axis=0)
+        # The capture orientation in the XR world, optical axes turned to a
+        # quad's: x right, y up, +z toward the viewer.
+        camera = (self._viewpoint.content_pose_xr(T_map_from_cam) @ _C)[:3, :3]
+        placed = self._seated(model).update(
+            eye, pose_to_matrix(views[0])[:3, :3], camera
+        )
+        width_m, height_m = placed.size_meters
         # Rectification does not centre the principal point, and a quad is
-        # centred on its pose, so without this offset the image sits off
+        # centred on its pose, so without this shift the image sits off
         # axis. (W - 1) / 2 and not W / 2: cx and cy are pixel-centre
-        # coordinates.
-        cx_o = ((model.width - 1) * 0.5 - model.cx) * d / model.fx
-        cy_o = ((model.height - 1) * 0.5 - model.cy) * d / model.fy
-        R = Txr[:3, :3]
-        # Optical (cx_o, cy_o, d) in quad axes: y flips, and the plane in
-        # front of the camera sits at quad-local -z.
-        centre = Txr[:3, 3] + R @ np.array([cx_o, -cy_o, -d])
-        # The camera's full field of view at distance d.
-        size_meters = (model.width * d / model.fx, model.height * d / model.fy)
-        return centre, R, size_meters
+        # coordinates. A quad's y points up.
+        shift = np.array(
+            [
+                ((model.width - 1) * 0.5 - model.cx) * width_m / model.width,
+                -((model.height - 1) * 0.5 - model.cy) * height_m / model.height,
+                0.0,
+            ]
+        )
+        centre = placed.centre + placed.rotation @ shift
+        return centre, placed.rotation, placed.size_meters
+
+    def _seated(self, model) -> CameraPlacement:
+        """The picture's placement, sized for ``model`` and seated anew
+        after every re-seat of the view: a recenter turns the camera's
+        frame under a picture that keeps its seat."""
+        if self._camera_placement is None or model != self._placed_model:
+            config = placement_config(self._settings, model)
+            if self._camera_placement is None:
+                self._camera_placement = CameraPlacement(
+                    self._settings.lock_mode, config
+                )
+            else:
+                self._camera_placement.retune(config)
+            self._placed_model = model
+        epoch = self._viewpoint.anchor_epoch
+        if epoch != self._seated_epoch:
+            self._seated_epoch = epoch
+            self._camera_placement.seat()
+        return self._camera_placement
 
     # -- layer ---------------------------------------------------------------
     # Layers are added and removed on the frame-loop thread, which is this
@@ -388,11 +406,12 @@ class QuadRenderStage(Stage):
         self._layer = self._session.add_quad_layer(cfg)
         self._layer_size = size
         log.info(
-            "render:quad: %dx%d %s plane at %.2f m (%s composition)",
+            "render:quad: %dx%d %s plane at %.2f m, %s-locked (%s composition)",
             size[0],
             size[1],
             "stereo" if self._stereo else "mono",
-            self._distance_m,
+            self._settings.distance,
+            self._settings.lock_mode,
             "native OpenXR" if cfg.openxr_composition else "built-in",
         )
 

@@ -299,7 +299,37 @@ Display modes
    * - ``none``
      - No display. The camera and the tracker run and print their rates.
 
-The plane is ``render.distance_m`` in front of the viewer, 2 m by default.
+.. _televiz-placement:
+
+Placement
+^^^^^^^^^
+
+Where the picture sits is the ``placement`` section, in the keys of the ``display.placements``
+block of :doc:`camera_viz <camera_streaming>`. Its ``lock_mode`` says how the picture follows
+you. In every mode but ``head`` the picture turns with the camera:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 16 84
+
+   * - Mode
+     - Behavior
+   * - ``gimbal``
+     - The default. The picture follows your position: turn your head and it stays where it is,
+       lean or walk and it comes with you.
+   * - ``world``
+     - The picture stays where it was seated. Lean or walk and you move against it.
+   * - ``lazy``
+     - As ``world``, and when you have looked away from the picture it glides back in front of
+       you. The knobs are ``look_away_angle_deg``, ``reposition_distance``,
+       ``reposition_delay_s`` and ``transition_duration_s``.
+   * - ``head``
+     - The picture stays in front of your eyes and nothing is stabilized, as in camera_viz.
+
+The picture is ``distance`` metres away, 2 by default. With ``size`` left out it covers the
+camera's field of view at any distance, so what it shows keeps its true angular size. With
+``size: [width, height]`` in metres it is a screen of that size, which looks smaller from
+farther away. A recenter seats the picture anew on the camera's axis.
 
 .. _televiz-recenter:
 
@@ -394,8 +424,19 @@ relative path is resolved against the config file's directory.
                                 # world from the camera's IMU; 0 skips it, as
                                 # does a camera without an IMU
 
+   placement:
+     lock_mode: gimbal          # gimbal | world | lazy | head
+     distance: 2.0              # metres from the viewer
+     size: null                 # [width, height] in metres; null: the
+                                # camera's field of view at that distance
+     offset_x: 0.0              # metres to the right of straight ahead
+     offset_y: 0.0              # metres up
+     look_away_angle_deg: 45.0  # lazy: looking this far away from the picture
+     reposition_distance: 0.5   # or moving this many metres from its seat,
+     reposition_delay_s: 0.5    # for this long, brings it back
+     transition_duration_s: 0.3 # over this long
+
    render:
-     distance_m: 2.0            # the plane's distance from the viewer
      stereo: true               # false: both eyes show the same image
      composition: openxr        # openxr: the runtime composites the plane
                                 # builtin: the visualization module draws it,

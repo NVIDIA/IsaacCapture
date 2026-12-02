@@ -351,7 +351,7 @@ class WindowQuadStage(QuadRenderStage):
         camera: OrbitCamera,
         images_out: Mailbox,  # host RGBA8 images for DesktopWindow
         *,
-        distance_m: float = 2.0,
+        placement=None,  # the config's section
         anchor_eye: str = "left",
     ) -> None:
         super().__init__(
@@ -359,7 +359,7 @@ class WindowQuadStage(QuadRenderStage):
             frames_in,
             pose_in,
             viewpoint,
-            distance_m=distance_m,
+            placement=placement,
             anchor_eye=anchor_eye,
         )
         self._camera = camera

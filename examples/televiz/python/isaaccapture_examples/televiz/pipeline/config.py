@@ -53,9 +53,9 @@ _TYPES = {
 }
 
 #: Keys and whole sections the type check leaves alone, because the code
-#: that reads them refuses a wrong value in words of its own: resolve_camera
-#: and BindingsConfig.
-_OWN_CHECK = ("source.camera", "bindings")
+#: that reads them refuses a wrong value in words of its own: resolve_camera,
+#: PlacementConfig and BindingsConfig.
+_OWN_CHECK = ("source.camera", "placement.size", "bindings")
 
 
 def _wrong_type(cls, data: dict, context: str) -> str:
@@ -174,10 +174,85 @@ class CorrectionsConfig:
             )
 
 
+#: What installs the camera_viz example, whose cameras, placements and
+#: controls this one uses. The guide's "Setup" gives the same line.
+CAMERA_VIZ_INSTALL = 'uv pip install -e "./examples/camera_viz[oakd]" --no-sources'
+
+#: How the picture follows the operator (render/placement.py).
+LOCK_MODES = ("world", "head", "gimbal", "lazy")
+
+
+@dataclass(frozen=True)
+class PlacementConfig:
+    # Where the picture sits, in the keys of the camera_viz example's
+    # `display.placements` block, which its Camera Streaming guide describes.
+    #
+    # gimbal: the picture follows your position and turns with the camera.
+    # world: it stays where it was seated and turns with the camera.
+    # lazy: as world, and it comes back in front of you once it is no
+    # longer there.
+    # head: it stays in front of your eyes, and nothing is stabilized.
+    lock_mode: str = "gimbal"
+    # Metres from the viewer.
+    distance: float = 2.0
+    # [width, height] in metres. Left out, the picture covers the camera's
+    # field of view, at any distance.
+    size: Optional[list] = None
+    # Metres to the right and up of straight ahead, as the camera sees it
+    # (in head mode, as you do).
+    offset_x: float = 0.0
+    offset_y: float = 0.0
+    # lazy: with the picture this many degrees from where you look, or
+    # this many metres from where it would be seated now, for the delay,
+    # it comes back over the transition. A distance of 0 leaves the
+    # angle alone to decide.
+    look_away_angle_deg: float = 45.0
+    reposition_distance: float = 0.5
+    reposition_delay_s: float = 0.5
+    transition_duration_s: float = 0.3
+
+    def __post_init__(self) -> None:
+        if self.lock_mode not in LOCK_MODES:
+            raise ConfigError(
+                f"placement.lock_mode must be {'|'.join(LOCK_MODES)}, got "
+                f"{self.lock_mode!r}"
+            )
+        if self.distance <= 0.0:
+            raise ConfigError(f"placement.distance must be > 0, got {self.distance}")
+        size = self.size
+        if size is not None and not (
+            isinstance(size, (list, tuple))
+            and len(size) == 2
+            and all(
+                isinstance(side, (int, float))
+                and not isinstance(side, bool)
+                and math.isfinite(side)
+                and side > 0
+                for side in size
+            )
+        ):
+            raise ConfigError(
+                "placement.size takes [width, height] in metres, both above 0, "
+                f"got {size!r}"
+            )
+        if not 0.0 <= self.look_away_angle_deg <= 180.0:
+            raise ConfigError(
+                "placement.look_away_angle_deg must be within 0..180, got "
+                f"{self.look_away_angle_deg}"
+            )
+        for name in (
+            "reposition_distance",
+            "reposition_delay_s",
+            "transition_duration_s",
+        ):
+            if getattr(self, name) < 0.0:
+                raise ConfigError(
+                    f"placement.{name} must be 0 or above, got {getattr(self, name)}"
+                )
+
+
 @dataclass(frozen=True)
 class RenderConfig:
-    # The image rides a flat stereo plane this far in front of the camera.
-    distance_m: float = 2.0
     # True textures the right eye from the right camera.
     stereo: bool = True
     # openxr: the runtime composites the plane. builtin: Isaac Capture's
@@ -185,8 +260,6 @@ class RenderConfig:
     composition: str = "openxr"
 
     def __post_init__(self) -> None:
-        if self.distance_m <= 0.0:
-            raise ConfigError(f"render.distance_m must be > 0, got {self.distance_m}")
         if self.composition not in ("openxr", "builtin"):
             raise ConfigError(
                 f"render.composition must be openxr|builtin, got {self.composition!r}"
@@ -306,6 +379,7 @@ _SECTIONS = {
     "source": SourceConfig,
     "pose": PoseConfig,
     "corrections": CorrectionsConfig,
+    "placement": PlacementConfig,
     "render": RenderConfig,
     "viewpoint": ViewpointConfig,
     "bindings": BindingsConfig,
@@ -322,6 +396,7 @@ class AppConfig:
     source: SourceConfig = field(default_factory=SourceConfig)
     pose: PoseConfig = field(default_factory=PoseConfig)
     corrections: CorrectionsConfig = field(default_factory=CorrectionsConfig)
+    placement: PlacementConfig = field(default_factory=PlacementConfig)
     render: RenderConfig = field(default_factory=RenderConfig)
     viewpoint: ViewpointConfig = field(default_factory=ViewpointConfig)
     bindings: BindingsConfig = field(default_factory=BindingsConfig)

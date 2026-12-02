@@ -37,8 +37,13 @@ pose:
 corrections:
   gravity_align_s: 2.0   # hold the camera still for this long at start
 
+# Where the picture sits, in the keys of camera_viz's `display.placements`.
+placement:
+  lock_mode: gimbal      # it follows your position and turns with the camera
+  distance: 2.0          # metres from you
+  # size: [3.2, 1.8]     # metres; left out, it covers the camera's field of view
+
 render:
-  distance_m: 2.0
   stereo: false          # one colour camera
 
 viewpoint:

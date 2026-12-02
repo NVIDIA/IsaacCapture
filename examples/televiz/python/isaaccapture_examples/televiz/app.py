@@ -182,7 +182,7 @@ def build_pipeline(config: AppConfig, session=None, window=None) -> Pipeline:
                 frames,
                 pose,
                 viewpoint,
-                distance_m=config.render.distance_m,
+                placement=config.placement,
                 stereo=config.render.stereo,
                 composition=config.render.composition,
                 # The head latch uses the same key, so both agree on the
@@ -201,7 +201,7 @@ def build_pipeline(config: AppConfig, session=None, window=None) -> Pipeline:
                 Viewpoint(config.viewpoint, pose_in=pose),
                 window.camera,
                 window.images,
-                distance_m=config.render.distance_m,
+                placement=config.placement,
                 anchor_eye=config.viewpoint.anchor_eye,
             )
         )

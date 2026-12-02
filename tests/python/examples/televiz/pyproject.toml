@@ -13,6 +13,10 @@ dev = [
     "pyyaml>=6.0",
     # Calibration loading and the rectification maps in test_rectify.py.
     "opencv-python>=4.5,<5",
+    # The picture is placed by camera_viz's placements, which use Rotation.
+    "scipy>=1.15",
+    # camera_viz's controls draw their panel with PIL.
+    "pillow>=10.0",
 ]
 
 [tool.pytest.ini_options]
