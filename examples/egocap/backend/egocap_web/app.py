@@ -53,7 +53,6 @@ from .capture_preview import MAX_CAMERA_JPEG_BYTES
 from .capture_status import CaptureStatusMonitor
 from .config import VisualizationConfig, config_from_env, visualization_from_env
 from .day_report_routes import router as day_report_router
-from .glove_offset_routes import router as glove_offset_router
 from .host_addresses import headset_addresses
 from .livekit_preview import API_KEY_ENV, API_SECRET_ENV, subscriber_token
 from .livekit_preview import router as livekit_preview_router
@@ -976,7 +975,6 @@ app.include_router(station_router)
 app.include_router(setup_router)
 app.include_router(day_report_router)
 app.include_router(calibration_router)
-app.include_router(glove_offset_router)
 app.include_router(rectification_router)
 # PoC demo integration: browse/download recorded files, off unless
 # EGOCAP_RECORDINGS_ENABLED=1. Not part of the final system design -- see

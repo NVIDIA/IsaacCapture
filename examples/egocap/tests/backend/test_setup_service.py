@@ -109,7 +109,7 @@ async def _with_station_in_use(tmp_path, calibrated: bool = True):
     if calibrated:
         (tmp_path / "calibration").mkdir()
         for name in CALIBRATION:
-            # As this project's tools write a position and offsets: made with the OpenXR poses.
+            # As this project's tools write a position: made with the OpenXR poses.
             (tmp_path / "calibration" / name).write_text('{"pose_source": "openxr"}')
     await setup.refresh()
     return setup, stations, world

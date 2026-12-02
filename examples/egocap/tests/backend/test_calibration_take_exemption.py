@@ -20,7 +20,6 @@ import threading
 import time
 from pathlib import Path
 
-import numpy as np
 import pytest
 import zarr
 
@@ -39,7 +38,6 @@ from egocap_web.recording_session import SESSION_BEAT_STOPPED
 from tests.backend.qc_takes import CAMERA_NAME, changed, make_coordinator, offer, take_frames, tree
 from tests.backend.test_calibration_service import (
     CAMERA_TAKE,
-    GLOVE_TAKE,
     SOLVE,
     Pipeline,
     World,
@@ -141,24 +139,6 @@ async def test_a_calibration_take_whose_camera_delivered_too_few_frames_is_kept_
     assert (pipeline.calls[0]["episode"], pipeline.calls[0]["camera"]) == (episode, CAMERA_NAME)
 
 
-async def test_a_glove_take_in_which_nothing_tracked_moves_is_kept_and_read_by_the_glove_tool(station):
-    world = station
-    world.calibrate_headset()
-    saved = await _calibration_take(world, GLOVE_TAKE, take_frames(**NOTHING_MOVES))
-    assert (saved["phase"], saved["problem"], saved["tool"]) == ("saved", None, "glove")
-    _exempt_and_unjudged(world, saved["take"])
-    assert world.context.snapshot()["last_result"]["outcome"] == "kept"
-    # The glove tool means this take, and reads the poses the hands were held in for every picture of it.
-    episode = world.service.resolve_take(None, "glove")
-    assert episode == (world.root / saved["take"]).resolve()
-    take = CalibrationTake(episode)
-    times = take.camera_times(CAMERA_NAME)
-    head, head_tracked = take.head_poses_at(times)
-    assert len(times) == 61 and head_tracked.all() and np.ptp(head, axis=0).max() == 0.0
-    hands, hands_tracked = take.hand_poses_at(times)
-    assert hands_tracked.all() and all(np.ptp(hands[side], axis=0).max() == 0.0 for side in ("left", "right"))
-
-
 async def test_the_same_takes_started_from_the_recording_page_are_rejected_and_quarantined(station):
     world = station
     slow = await _page_take(world, take_frames(**TOO_FEW_FRAMES))
@@ -218,7 +198,6 @@ async def test_an_interrupted_calibration_take_waits_on_the_recording_page_and_i
     assert [take.current for take in context.coordinator.pending_takes()] == [True]
     # The tools and the page's Record are held by the same take, each in its own sentence.
     await refused(world.service.start_recording(CAMERA_TAKE), 409, INTERRUPTED_TAKE_WAITS)
-    await refused(world.service.start_recording(GLOVE_TAKE), 409, INTERRUPTED_TAKE_WAITS)
     record = await _send(context, "start_episode")
     assert (record["outcome"], record["reason"]) == ("rejected", TAKE_WAITS)
     assert context.snapshot()["task_text"] == "pour water"

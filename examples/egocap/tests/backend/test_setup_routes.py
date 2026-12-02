@@ -532,11 +532,6 @@ def test_a_station_that_requires_a_tracking_device_the_session_does_not_have_can
             take = client.post("/api/calibration/recording", json=camera_take, headers=auth)
             assert take.status_code == 200, take.json()
             assert client.post("/api/calibration/recording/cancel", json={}, headers=auth).status_code == 200
-            # The controller-glove offset is fitted on the gloves: its take waits for them.
-            glove_take = client.post(
-                "/api/calibration/recording", json={"tool": "glove", "operator": "alex"}, headers=auth
-            )
-            assert (glove_take.status_code, glove_take.json()) == (409, {"detail": missing})
 
             # Clearing the requirement is all it takes: nothing is run.
             client.put(f"/api/stations/{bench}", json={"required_devices": []}, headers=auth)
