@@ -142,7 +142,8 @@ _NOTE = (
 
 @dataclass(frozen=True)
 class WristOffset:
-    """One hand's offset, the six numbers a fit solves for; the default is the zero offset a station starts at."""
+    """One hand's offset, the six numbers a fit solves for; the default is the zero offset, under which the
+    wrist frame is the controller's own turned by the correction alone."""
 
     #: Turn of the hand about its wrist origin: fixed-axis xyz Euler angles in degrees.
     rot_deg: tuple[float, float, float] = (0.0, 0.0, 0.0)
