@@ -238,6 +238,7 @@ def test_a_session_is_built_from_the_last_glove_take_and_shown_as_the_contract_d
         "offsets": NOMINAL_SHOWN,
         "fits": {"left": None, "right": None},
         "review_above_rms_px": 0.01 * max(VIDEO_WH),
+        "install_within_fingertip_mm": 8.0,
         "install": {"allowed": False, "reason": "Fit both hands first"},
         "installed": False,
         "stale": None,

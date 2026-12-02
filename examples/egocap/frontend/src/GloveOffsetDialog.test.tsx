@@ -244,6 +244,7 @@ describe("before you start", () => {
       "Put both gloves on and check that both are tracked.",
       "Hold both hands where the head camera can see them.",
       "Move slowly through varied poses: open hands, fists, pinches, palms up and palms down.",
+      "Turn and tilt each whole hand as it moves, so the camera sees it from different sides.",
       "Bring the hands close to the headset and far from it.",
       "Record for 30 to 60 seconds.",
     ]);

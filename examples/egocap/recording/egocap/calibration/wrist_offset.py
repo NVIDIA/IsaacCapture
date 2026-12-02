@@ -113,6 +113,19 @@ _DISTINCT_DEG = 30.0
 #: A second answer whose error is within this many times the chosen one's explains the clicks as well.
 _INDISTINCT_RATIO = 1.5
 
+#: The fingertips of an open adult hand in the wrist frame, thumb to little finger, in meters: where the
+#: uncertainty of a fitted offset is measured. Only how far they lie from the wrist, and that they are not in
+#: a line, matters.
+_OPEN_HAND_TIPS_M = np.array(
+    [[0.10, 0.0, -0.08], [0.05, 0.0, -0.17], [0.005, 0.0, -0.19], [-0.03, 0.0, -0.175], [-0.065, 0.0, -0.145]]
+)
+#: What an uncertainty past any use is reported as, in meters: the clicks leave some direction free.
+UNPINNED_M = 1.0
+#: The step, in radians and in meters, over which the fingertips' pixels are taken to move in a straight line.
+_SENSITIVITY_STEP = 1e-5
+#: A direction the clicks hold this many times more weakly than their best-held one is not held at all.
+_FREE_DIRECTION = 1e-12
+
 #: A click: the sample's index, the hand, the finger's index in ``FINGERS``, and the true pixel ``u, v``.
 Click = tuple[int, str, int, float, float]
 #: What identifies a click across optimisations: sample index, hand, finger index.
@@ -173,6 +186,10 @@ class FitResult:
     #: Whether a fit from many starts found a wrist turned another way that explains the clicks as well: the
     #: clicks do not say which of the two the hand is, and the offset is one of them, not a solution to trust.
     ambiguous: bool = False
+    #: How far the fingertips of an open hand may lie from where this offset puts them, in meters, as one
+    #: standard deviation: how loosely the clicks hold the offset (``_fingertip_sigma_m``). ``UNPINNED_M``
+    #: when they leave a direction free. A low error says the clicks are matched, not that they pin the hand.
+    fingertip_sigma_m: float = 0.0
 
 
 def wrist_in_controller(offset: WristOffset) -> np.ndarray:
@@ -421,6 +438,47 @@ def _another_answer(
     )
 
 
+def _fingertip_sigma_m(clicks: _ClickSet, pose: np.ndarray, rms_px: float, click_error_px: float) -> float:
+    """How far an open hand's fingertips may lie from where the wrist pose ``pose`` puts them, as one standard
+    deviation in meters: the clicks' own error carried through how firmly they hold the pose's six unknowns.
+
+    Clicks on frames that show one pose leave the wrist free to slide along the line of sight, and fingertips
+    in a line leave the hand free to roll about it; the fit's error stays small either way. To first order
+    the unknowns' covariance is the clicks' variance times the inverse of ``J^T J``, ``J`` being how the
+    clicked fingertips' pixels move with the unknowns. The clicks' error is taken as the larger of the fit's
+    own and ``click_error_px``: a fit of a few clicks matches them better than they were placed.
+    """
+
+    def moved(change: np.ndarray) -> np.ndarray:
+        """The pose turned at the wrist by a small rotation vector and shifted along the controller's axes."""
+        turn = homogeneous(Rotation.from_rotvec(change[:3]).as_matrix(), np.zeros(3))
+        return homogeneous(np.eye(3), change[3:]) @ pose @ turn
+
+    def sensitivity(of: Any) -> np.ndarray:
+        """How a quantity moves with each of the six unknowns, a column each, by central differences."""
+        steps = _SENSITIVITY_STEP * np.eye(6)
+        return np.column_stack(
+            [(of(moved(step)) - of(moved(-step))) / (2.0 * _SENSITIVITY_STEP) for step in steps]
+        )
+
+    def open_hand(wrist: np.ndarray) -> np.ndarray:
+        """Where an open hand's fingertips lie in the controller's axes with the wrist at a pose."""
+        return (_OPEN_HAND_TIPS_M @ wrist[:3, :3].T + wrist[:3, 3]).ravel()
+
+    # A fingertip with no pixel at the pose says nothing of how the pose moves it.
+    pixels_move = np.nan_to_num(sensitivity(lambda wrist: clicks.pixels(wrist).ravel()), nan=0.0)
+    held = pixels_move.T @ pixels_move
+    firmness = np.linalg.eigvalsh(held)
+    # A direction the clicks do not hold has no bound at all, and the inverse below would be noise.
+    if firmness[0] <= _FREE_DIRECTION * firmness[-1]:
+        return UNPINNED_M
+    # Per axis: the errors are distances in the picture, which have two.
+    variance_px = max(rms_px, click_error_px) ** 2 / 2.0
+    tips_move = sensitivity(open_hand)
+    spread = variance_px * np.trace(tips_move @ np.linalg.inv(held) @ tips_move.T) / len(_OPEN_HAND_TIPS_M)
+    return float(min(UNPINNED_M, np.sqrt(spread)))
+
+
 def optimize(
     samples: Sequence[HandSample],
     clicks: Sequence[Click],
@@ -468,6 +526,7 @@ def optimize(
         at_translation_limit=on_bound,
         # A few clicks, or one pose seen in every frame, are matched by the hand turned another way too.
         ambiguous=_another_answer(scored, pose, rms_px, [fit[1] for fit in fits], click_error_px),
+        fingertip_sigma_m=_fingertip_sigma_m(scored, pose, rms_px, click_error_px),
     )
     _LOG.info("wrist offset fit, %s hand: %d clicks, %.2f px RMS", side, result.n_clicks, result.rms_px)
     # The chosen answer reads like any other, so the log says that it was one of two.

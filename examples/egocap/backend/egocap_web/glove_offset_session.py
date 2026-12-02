@@ -56,6 +56,7 @@ from egocap.calibration.wrist_offset import (
     JOINT_COUNT,
     QUARTER_TURNS,
     SIDES,
+    UNPINNED_M,
     Click,
     ClickKey,
     FitResult,
@@ -94,16 +95,26 @@ START_NOMINAL = "nominal"
 #: The ledger kind an installed wrist-offset file is recorded under.
 LEDGER_KIND = "wrist"
 
-#: What a fit must rest on to pin a hand's offset down: this many frames and this many clicks. Measured on
-#: synthetic takes with three pixels of click noise: clicks on one frame, however many, left some hands half
-#: a turn wrong or centimeters off at an RMS near zero, and no hand fitted on at least these was.
+#: The least a fit must rest on before it is looked at any further: this many frames and this many clicks.
+#: Fewer are matched exactly by offsets that are wrong everywhere else. It is a floor and not a measure: three
+#: frames of one pose meet it and leave the wrist free to slide centimeters along the line of sight, which is
+#: what ``MAX_FINGERTIP_SIGMA_MM`` is for.
 MIN_FRAMES_TO_TRUST = 3
 MIN_CLICKS_TO_TRUST = 8
-#: The rule an install is held to (``_install_blocker``), as the installed file states it.
+#: How loosely a fit's clicks may hold its offset and still be installed: the predicted spread of an open hand's
+#: fingertips, one standard deviation, in millimeters (``FitResult.fingertip_sigma_m``). Chosen on 1607
+#: synthetic fits that met the floor above, clicks 1, 3 and 8 px off, takes of one pose to five: none of the
+#: 120 whose fingertips were more than 2 cm off passes and 17 of the 277 more than 1 cm off do (worst 17 mm),
+#: while 264 of the 1105 within 5 mm are held, nearly all on one pose or on three adjacent frames. At 10 mm
+#: two of the 120 pass; at 6 mm 387 of the 1105 are held.
+MAX_FINGERTIP_SIGMA_MM = 8.0
+#: The rule an install is held to (``_install_blocker``), as the installed file states it. The file keeps the
+#: first 300 characters of it (``provenance.stamp``), so it is kept shorter than that.
 INSTALL_RULE = (
-    f"Wrist offsets are installed once every hand fitted rests on at least {MIN_CLICKS_TO_TRUST} clicks over "
-    f"at least {MIN_FRAMES_TO_TRUST} frames, its fit did not stop at the translation limit and its clicks do not "
-    "fit the hand turned another way as well. The fit's error is shown to the operator and not limited."
+    f"Wrist offsets install once every hand fitted rests on at least {MIN_CLICKS_TO_TRUST} clicks over "
+    f"at least {MIN_FRAMES_TO_TRUST} frames, did not stop at the translation limit, has no second answer "
+    f"turned another way, and has its fingertips held by its clicks to within {MAX_FINGERTIP_SIGMA_MM:g} mm "
+    "(one predicted standard deviation). The fit's error is not limited."
 )
 #: The RMS above which an offset is taken not to explain its clicks, as a share of the picture's longer side.
 #: In the same measurements a fit left on a wrong orientation kept more than this, and a sound one less.
@@ -128,6 +139,12 @@ _REVIEW_AMBIGUOUS = (
 _REVIEW_TOO_FEW = (
     f"Too few clicks or frames to judge it: at least {MIN_CLICKS_TO_TRUST} clicks over "
     f"{MIN_FRAMES_TO_TRUST} frames."
+)
+#: Said of a fit whose clicks do not hold the offset; ``spread`` is how far the fingertips may be off, in words.
+_REVIEW_LOOSE = (
+    "These clicks do not pin the hand down: its fingertips could be {spread} from where they are drawn, and an "
+    f"install needs {MAX_FINGERTIP_SIGMA_MM:g} mm or less. Click on frames where the hand is held differently "
+    "(turned, tilted, nearer, farther), and on fingertips that are not in a line."
 )
 _REVIEW_POOR = (
     "Does not match the clicks well: check for a click on the wrong fingertip, and that the controller axes "
@@ -172,9 +189,22 @@ class _HandFit:
     frames: int
 
     @property
-    def pinned_down(self) -> bool:
-        """Whether the fit rests on enough clicks over enough frames to be believed."""
+    def on_enough_clicks(self) -> bool:
+        """Whether the fit rests on enough clicks over enough frames to be looked at further."""
         return self.result.n_clicks >= MIN_CLICKS_TO_TRUST and self.frames >= MIN_FRAMES_TO_TRUST
+
+    @property
+    def loose(self) -> bool:
+        """Whether the clicks hold the offset too loosely to install it, however well it matches them."""
+        return 1000.0 * self.result.fingertip_sigma_m > MAX_FINGERTIP_SIGMA_MM
+
+    @property
+    def spread_words(self) -> str:
+        """How far the fingertips may lie from where the fit puts them, as the operator is told it."""
+        # Clicks that leave a direction free have no figure worth reading.
+        if self.result.fingertip_sigma_m >= UNPINNED_M:
+            return "anywhere"
+        return f"about {1000.0 * self.result.fingertip_sigma_m:.0f} mm"
 
 
 def _fit_figures(fit: _HandFit | None) -> dict[str, Any] | None:
@@ -202,8 +232,8 @@ class _Progress:
     #: The clicks each hand's last fit was given, pixel included; the next fit weighs the ones sent again
     #: unchanged as earlier ones.
     used: frozenset[Click]
-    #: Hands whose orientation a search from many starts has settled in this session, over clicks that pin
-    #: it down.
+    #: Hands whose orientation a search from many starts has settled in this session, over enough clicks and
+    #: frames (``MIN_CLICKS_TO_TRUST``, ``MIN_FRAMES_TO_TRUST``).
     settled: frozenset[str]
     #: Whether these offsets are the ones this session wrote to the station's file.
     installed: bool
@@ -426,27 +456,37 @@ class GloveOffsetSession:
                 "Label more frames that show the hand in other poses, and fit again."
             )
         # A few clicks on one frame are matched exactly by offsets that are wrong everywhere else.
-        loose = [side for side in fitted if not fits[side].pinned_down]
+        too_few = [side for side in fitted if not fits[side].on_enough_clicks]
+        if too_few:
+            return (
+                f"Label {_hands(too_few)} in more frames before installing: "
+                f"at least {MIN_CLICKS_TO_TRUST} clicks over {MIN_FRAMES_TO_TRUST} frames"
+            )
+        # Enough clicks that all say the same thing: the wrist can slide or the hand roll and still match them.
+        loose = [side for side in fitted if fits[side].loose]
         if loose:
             return (
-                f"Label {_hands(loose)} in more frames before installing: "
-                f"at least {MIN_CLICKS_TO_TRUST} clicks over {MIN_FRAMES_TO_TRUST} frames"
+                f"The clicks on {_hands(loose)} do not pin the offset down yet. Click on frames where the "
+                "hand is held differently, and on fingertips that are not in a line, and fit again"
             )
         return None
 
     def _grade(self, fit: _HandFit) -> tuple[str, str | None]:
         """The word for one hand's fit, and why when the word is ``REVIEW``: the one rule the page's label goes
         by. A fit passes when it rests on enough clicks over enough frames, did not stop at the furthest offset
-        the tool fits, has no second answer, and leaves its clicks no further off than the limit a sound fit
-        keeps within."""
+        the tool fits, has no second answer, is held by its clicks to within ``MAX_FINGERTIP_SIGMA_MM``, and
+        leaves its clicks no further off than the limit a sound fit keeps within."""
         if fit.result.at_translation_limit:
             return REVIEW, _REVIEW_AT_LIMIT
         # Said ahead of the count of clicks: it names what is wrong with them, and more of the same would not help.
         if fit.result.ambiguous:
             return REVIEW, _REVIEW_AMBIGUOUS
         # An error near zero over a few clicks on one frame says nothing: a wrong offset matches those too.
-        if not fit.pinned_down:
+        if not fit.on_enough_clicks:
             return REVIEW, _REVIEW_TOO_FEW
+        # A small error over clicks that do not hold the hand says the clicks are matched, not that it is placed.
+        if fit.loose:
+            return REVIEW, _REVIEW_LOOSE.format(spread=fit.spread_words)
         if fit.result.rms_px > self._poor_rms_px:
             return REVIEW, _REVIEW_POOR
         return PASS, None
@@ -461,6 +501,9 @@ class GloveOffsetSession:
             "at_translation_limit": fit.result.at_translation_limit,
             # Whether the clicks fit the hand turned another way as well; the review sentence says so in words.
             "ambiguous": fit.result.ambiguous,
+            # How far the fingertips may lie from where the fit puts them, in millimeters: how loosely the
+            # clicks hold the offset. Shown beside the fit, so the operator sees it fall as clicks are added.
+            "fingertip_sigma_mm": round(1000.0 * fit.result.fingertip_sigma_m, 1),
             "grade": grade,
             # The sentence the page shows under a fit to review; None for one that passes.
             "review": review,
@@ -496,6 +539,8 @@ class GloveOffsetSession:
             "fits": {side: None if fit is None else self._fit_shown(fit) for side, fit in progress.fits.items()},
             # The error above which a fit is to be reviewed, in pixels of this session's pictures.
             "review_above_rms_px": self._poor_rms_px,
+            # How loosely a fit's clicks may hold its fingertips and still be installed, in millimeters.
+            "install_within_fingertip_mm": MAX_FINGERTIP_SIGMA_MM,
             "install": {"allowed": blocker is None, "reason": blocker},
             "installed": progress.installed,
             # As last looked at: the files are not read to answer a summary.
@@ -570,8 +615,8 @@ class GloveOffsetSession:
         One start cannot cross a half turn, and many starts over a few clicks can turn a good offset to a
         wrong one that suits those clicks. So a hand at the nominal is searched for at every fit until a search has
         settled it; a hand with installed offsets is fitted from them, and searched for once when its clicks
-        pin it down; and a settled hand is searched for again only when it cannot explain clicks that pin
-        it down. At most two fits a hand.
+        are enough to; and a settled hand is searched for again only when it cannot explain enough clicks.
+        At most two fits a hand.
         """
         unsettled = side not in progress.settled
         # The nominal says nothing of this station's mounting, so there is no good offset for a search to lose.
@@ -597,7 +642,7 @@ class GloveOffsetSession:
         fit = _HandFit(result, result.n_frames)
         # Installed offsets may be for another mounting than the take's, and a search can settle on a
         # wrong orientation when its frames show one pose: enough clicks say so, and only they may.
-        if not searched and fit.pinned_down and (unsettled or result.rms_px > self._poor_rms_px):
+        if not searched and fit.on_enough_clicks and (unsettled or result.rms_px > self._poor_rms_px):
             # The search starts from the offset just tried as well, so it is never the worse of the two.
             again = fitted(True) or result
             fit, searched = _HandFit(again, again.n_frames), True
@@ -629,9 +674,9 @@ class GloveOffsetSession:
                     continue
                 fit, searched = outcome
                 offsets[side], fits[side], fitted = fit.result.offset, fit, True
-                # A search over clicks that pin the hand down has found its orientation; over fewer, or
+                # A search over enough clicks and frames has found the hand's orientation; over fewer, or
                 # over clicks with a second answer, one that suits those clicks, and the next fit looks again.
-                if searched and fit.pinned_down and not fit.result.ambiguous:
+                if searched and fit.on_enough_clicks and not fit.result.ambiguous:
                     settled.add(side)
                 # Only this hand's remembered clicks are replaced: the other hand's stand until it is
                 # fitted again.

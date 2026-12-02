@@ -261,8 +261,9 @@ class FakeFits:
     """Stands in for the library's fit: records what each call was given and answers at once.
 
     A hand given at least ``enough`` clicks gets an offset numbered by the call; any other is declined.
-    ``rms_px``, ``at_limit`` and ``ambiguous`` are what the fits report, for a test to change between
-    requests; a fit from one start never reports a second answer, as the library's does not.
+    ``rms_px``, ``at_limit``, ``ambiguous`` and ``sigma_m`` (how loosely the clicks hold the fingertips) are
+    what the fits report, for a test to change between requests; a fit from one start never reports a second
+    answer, as the library's does not.
     """
 
     def __init__(self, enough: int = 3) -> None:
@@ -271,6 +272,7 @@ class FakeFits:
         self.rms_px = 2.5
         self.at_limit = False
         self.ambiguous = False
+        self.sigma_m = 0.002
 
     def __call__(
         self, samples, clicks, side, start, *, earlier=frozenset(), multi_start=False, click_error_px=0.0
@@ -296,6 +298,7 @@ class FakeFits:
             n_frames=len({click[0] for click in mine if samples[click[0]].hand_valid[side]}),
             at_translation_limit=self.at_limit,
             ambiguous=self.ambiguous and multi_start,
+            fingertip_sigma_m=self.sigma_m,
         )
 
     def last(self, side: str) -> dict:
@@ -326,6 +329,7 @@ def fit_entry(
     at_limit: bool = False,
     review: str | None = None,
     ambiguous: bool = False,
+    sigma_mm: float = 2.0,
 ) -> dict:
     """One hand's fit as the summary shows it: PASS unless ``review`` gives the sentence it is to be reviewed
     with."""
@@ -335,6 +339,7 @@ def fit_entry(
         "frames": frames,
         "at_translation_limit": at_limit,
         "ambiguous": ambiguous,
+        "fingertip_sigma_mm": sigma_mm,
         "grade": "pass" if review is None else "review",
         "review": review,
     }
@@ -436,6 +441,8 @@ def test_a_session_built_from_a_take_starts_from_the_nominal_mounting_with_nothi
         "fits": {"left": None, "right": None},
         # One hundredth of the picture's longer side, here 320 px.
         "review_above_rms_px": 3.2,
+        # How loosely a fit's clicks may hold a hand's fingertips and still be installed.
+        "install_within_fingertip_mm": 8.0,
         "install": {"allowed": False, "reason": "Fit both hands first"},
         "installed": False,
         "stale": None,
@@ -1096,8 +1103,15 @@ def test_three_clicks_matched_exactly_by_a_wrong_orientation_do_not_keep_the_lat
     # The trap is set: no error at all on those clicks, with the wrist most of a half turn wrong. The fit
     # says that the clicks have a second answer, which is the true one.
     assert first["fits"]["left"] == fit_entry(
-        clicks=3, frames=1, rms_px=first["fits"]["left"]["rms_px"], ambiguous=True, review=REVIEW_AMBIGUOUS
+        clicks=3,
+        frames=1,
+        rms_px=first["fits"]["left"]["rms_px"],
+        ambiguous=True,
+        review=REVIEW_AMBIGUOUS,
+        sigma_mm=first["fits"]["left"]["fingertip_sigma_mm"],
     )
+    # Three clicks on one frame hold the fingertips to no better than a centimeter, which the fit says too.
+    assert first["fits"]["left"]["fingertip_sigma_mm"] > 8.0
     assert first["fits"]["left"]["rms_px"] < 0.1
     assert wrist.rotation_apart_deg(offset_of(first, "left"), TRAP["left"]) > 120.0
     assert first["install"]["allowed"] is False
@@ -1300,10 +1314,12 @@ def test_installing_writes_the_offsets_file_archives_it_and_stamps_the_ledger(re
     assert record["schema_version"] == 1 and stated["producer"]["tool"] == "wrist_offset_fit"
     assert stated["grade"] is None
     assert stated["install_rule"] == (
-        "Wrist offsets are installed once every hand fitted rests on at least 8 clicks over at least 3 frames, "
-        "its fit did not stop at the translation limit and its clicks do not fit the hand turned another way as "
-        "well. The fit's error is shown to the operator and not limited."
+        "Wrist offsets install once every hand fitted rests on at least 8 clicks over at least 3 frames, "
+        "did not stop at the translation limit, has no second answer turned another way, and has its fingertips "
+        "held by its clicks to within 8 mm (one predicted standard deviation). The fit's error is not limited."
     )
+    # Whole: the file keeps a rule's first 300 characters and no more.
+    assert stated["install_rule"] == glove_offset_session.INSTALL_RULE and len(stated["install_rule"]) <= 300
     for side in SIDES:
         assert stated["evidence"][side] == {
             "rms_px": summary["fits"][side]["rms_px"],
@@ -1391,7 +1407,9 @@ def test_the_frames_a_fit_rests_on_are_the_ones_the_fit_says_its_clicks_were_on(
     session = _build(recorded, station)
     summary = session.fit(some_clicks("left", PINNING) + some_clicks("right", PINNING))
     # Eleven clicks sent over three frames, and the fit used one frame's: that is what the install is held to.
-    assert summary["fits"]["left"] == fit_entry(clicks=PINNING, frames=1, rms_px=1.0, review=REVIEW_TOO_FEW)
+    assert summary["fits"]["left"] == fit_entry(
+        clicks=PINNING, frames=1, rms_px=1.0, review=REVIEW_TOO_FEW, sigma_mm=0.0
+    )
     assert summary["install"] == {"allowed": False, "reason": f"Label both hands {LABEL_MORE}"}
 
 
@@ -1476,6 +1494,66 @@ def test_clicks_on_one_frame_are_said_to_fit_the_hand_another_way_and_clicks_ove
         assert whole_take["fits"][side]["ambiguous"] is False and whole_take["fits"][side]["grade"] == "pass"
         assert wrist.rotation_apart_deg(offset_of(whole_take, side), TRUTH[side]) < 1.0
     assert whole_take["install"] == {"allowed": True, "reason": None}
+
+
+def review_loose(spread: str) -> str:
+    """The sentence under a fit whose clicks do not hold the offset, with how far the fingertips may be off."""
+    return (
+        f"These clicks do not pin the hand down: its fingertips could be {spread} from where they are drawn, "
+        "and an install needs 8 mm or less. Click on frames where the hand is held differently (turned, tilted, "
+        "nearer, farther), and on fingertips that are not in a line."
+    )
+
+
+def test_a_fit_whose_clicks_do_not_pin_the_hand_down_is_shown_for_review_and_is_not_installed(
+    recorded, station, monkeypatch
+):
+    fits = FakeFits()
+    monkeypatch.setattr(glove_offset_session, "optimize", fits)
+    session = _build(recorded, station)
+    assert session.summary()["install_within_fingertip_mm"] == 8.0
+    session.fit(some_clicks("right", PINNING))
+    # Enough clicks on enough frames, an error to be pleased with, and fingertips free to lie 2 cm away.
+    fits.sigma_m = 0.0212
+    summary = session.fit(some_clicks("left", PINNING))
+    assert summary["fits"]["left"] == fit_entry(
+        clicks=PINNING, frames=3, review=review_loose("about 21 mm"), sigma_mm=21.2
+    )
+    assert summary["fits"]["right"] == fit_entry(clicks=PINNING, frames=3)
+    reason = (
+        "The clicks on the left hand do not pin the offset down yet. Click on frames where the hand is held "
+        "differently, and on fingertips that are not in a line, and fit again"
+    )
+    assert summary["install"] == {"allowed": False, "reason": reason}
+    assert refusal_of(lambda: session.install("alex", station)) == (409, reason)
+    assert not (station / WRIST_OFFSETS).exists()
+    # At the bar a fit is still installed; a hair over it is not.
+    for sigma_m, allowed in ((0.008, True), (0.00806, False)):
+        fits.sigma_m = sigma_m
+        assert session.fit(some_clicks("left", PINNING))["install"]["allowed"] is allowed
+    # Clicks that leave a direction free have no figure: the sentence says so in a word.
+    fits.sigma_m = 1.0
+    free = session.fit(some_clicks("left", PINNING))["fits"]["left"]
+    assert free["review"] == review_loose("anywhere") and free["fingertip_sigma_mm"] == 1000.0
+    # Too few clicks or frames is said first: it is the simpler thing to put right.
+    assert session.fit(some_clicks("left", 5))["fits"]["left"]["review"] == REVIEW_TOO_FEW
+    fits.sigma_m = 0.002
+    assert session.fit(some_clicks("left", PINNING))["install"] == {"allowed": True, "reason": None}
+    assert session.install("alex", station)["installed"] is True
+
+
+def test_the_spread_of_the_fingertips_falls_as_clicks_are_added_on_more_frames(recorded, station):
+    session = _build(recorded, station)
+    frames = [session.sample(index)["frame_index"] for index in range(10)]
+    clicks = true_clicks(frames)
+    spreads = []
+    for upto in (3, 5, 10):
+        fitted = session.fit([click for click in clicks if click["sample"] < upto])
+        spreads.append([fitted["fits"][side]["fingertip_sigma_mm"] for side in SIDES])
+    # Each hand's figure falls with every frame added, which is what the operator watches it for.
+    for side in range(len(SIDES)):
+        assert spreads[0][side] > spreads[1][side] > spreads[2][side] > 0.0
+    assert max(spreads[2]) < 8.0
 
 
 def test_offsets_stay_installed_until_a_fit_moves_them_or_a_reset_takes_them_back(recorded, station, monkeypatch):

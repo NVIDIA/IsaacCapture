@@ -1748,7 +1748,9 @@ the glove offsets. The time aligner applies the same rule to the takes it aligns
 takes").
 
 1. **Record.** 30 to 60 seconds with both gloved hands where the head camera sees them, slowly through varied poses
-   (open hands, fists, pinches, palms up and palms down), near the headset and far from it. The guide counts a hand
+   (open hands, fists, pinches, palms up and palms down), near the headset and far from it, turning and tilting
+   each whole hand so the camera sees it from different sides: the fit can only place a hand that the frames show
+   held in different ways (see Fit). The guide counts a hand
    at most every half second, while its controller is tracked, its glove sends finger joints and the controller is
    inside the picture. It counts neither hand in a moment the take stores no rows for, and says so (*Neither hand
    is counted meanwhile: only a moment the take holds the headset, both controllers and both gloves for can be
@@ -1815,7 +1817,28 @@ takes").
    - Three clicks are the least that can fix a hand's six unknowns, and clicks on one frame, however many, can be
      matched exactly by an offset that is wrong everywhere else. So an install needs at least 8 clicks over 3
      frames for each hand it fitted; until then Install is held with the backend's reason beside it (*Label both
-     hands in more frames before installing: at least 8 clicks over 3 frames*).
+     hands in more frames before installing: at least 8 clicks over 3 frames*). That count is the least the tool
+     looks at, not what gives a good offset: three frames that show the hand held one way meet it and leave the
+     wrist free to slide centimeters along the line of sight, at an error near zero.
+   - So each fit also states how firmly its clicks hold the hand: *fingertips held to ±N mm; an install needs
+     8 mm or less*, beside the error. The figure is how far an open hand's fingertips may lie from where the fit
+     puts them, as one standard deviation, predicted from where the clicks lie and how far off clicks are (the
+     larger of the fit's own error and 0.4% of the picture's longer side). It falls as clicks are added on frames
+     where the hand is held differently (turned, tilted, nearer, farther) and on fingertips that are not in a
+     line; clicks on neighboring frames, or on two neighboring fingers, hardly move it. Clicks that leave some
+     direction free altogether read *fingertips not held by these clicks*. A fit above 8 mm is shown for review
+     (*These clicks do not pin the hand down: its fingertips could be about N mm from where they are drawn, and
+     an install needs 8 mm or less. Click on frames where the hand is held differently (turned, tilted, nearer,
+     farther), and on fingertips that are not in a line.*) and cannot be installed (*The clicks on the left hand
+     do not pin the offset down yet. Click on frames where the hand is held differently, and on fingertips that
+     are not in a line, and fit again.*).
+   - The 8 mm was chosen on 1607 synthetic fits that met the count above and had no second answer, with clicks
+     1, 3 and 8 px off, over takes of one pose to five. None of the 120 fits whose fingertips were truly more
+     than 2 cm off stays under it, and 17 of the 277 more than 1 cm off do (the worst 17 mm off); it holds back
+     264 of the 1105 fits that were within 5 mm, nearly all of them on a take of one pose or on three
+     neighboring frames, which more clicks on other poses release. At 10 mm two of the 120 would pass; at 6 mm
+     387 of the 1105 would be held. The figure is a prediction from the clicks, so it does not see a glove whose
+     skeleton is wrong or a head camera that is off: the controller axes and the error are for those.
    - Each fitted hand's row reads *RMS N px over N clicks on N frames*, the clicks and the frames as the backend
      counted them, and under it the offset the fit left: *Offset from the controller: turned x N°, y N°, z N°;
      shifted x N mm, y N mm, z N mm.*, so an offset no strap would leave is seen before it is installed. The RMS is
@@ -1825,12 +1848,14 @@ takes").
      this tool fits.*), when its clicks have a second answer (*These clicks fit the hand turned another way as
      well as this way, so the fit may be the wrong one of the two. Label more frames that show the hand in other
      poses.*), when it rests on fewer than 8 clicks over 3 frames (*Too few clicks or frames to judge it:
-     at least 8 clicks over 3 frames.*), or when it leaves its clicks further off than 1% of the picture's longer
+     at least 8 clicks over 3 frames.*), when its clicks hold its fingertips more loosely than 8 mm (the sentence
+     above), or when it leaves its clicks further off than 1% of the picture's longer
      side, 12.8 px in a picture 1280 px wide (*Does not match the clicks well: check for a click on the wrong
      fingertip, and that the controller axes follow the controllers. If they do not, repeat the headset
      calibration.*). Otherwise it passes. The sentence is shown under a fit to review. The word is advice: no limit
-     on the error is enforced, and what may be installed is decided as before, by the clicks and frames, the
-     translation limit and whether the clicks have a second answer. After a fit the skeletons are drawn again, so
+     on the error is enforced, and what may be installed is decided by the clicks and frames, the translation
+     limit, whether the clicks have a second answer and how firmly they hold the fingertips. After a fit the
+     skeletons are drawn again, so
      page through the frames and check that the fingertips sit on the fingers.
    - A fit searched for from every orientation compares the answers its starts reached. When a wrist turned more
      than 30 degrees from the chosen one leaves the clicks an error that is as good, the clicks do not say which
@@ -1882,8 +1907,8 @@ takes").
      offsets, is not turned (*This hand has been fitted. Reset to turn it by hand.*).
    - A controller can be strapped on any way round, so a hand at the nominal is searched for from every
      axis-aligned orientation, which takes longer, at each fit until one over
-     clicks that pin it down (8 clicks over 3 frames) has settled it. A hand with installed offsets is fitted from
-     them, and searched for once when its clicks pin it down. After that a hand is searched for again only when its
+     enough clicks (8 clicks over 3 frames) has settled it. A hand with installed offsets is fitted from
+     them, and searched for once when its clicks are enough. After that a hand is searched for again only when its
      offset leaves such clicks further off than 1% of the picture's longer side.
    - Clicks an earlier fit already used and new ones share the weight equally, and a click far off (beyond about
      50 px) counts for less than its distance. Replace a wrong click all the same.

@@ -56,6 +56,10 @@ export interface HandFit {
   /** Whether the clicks fit the hand turned another way as well, so the fit may be the wrong one of the two. The
    * backend's `review` sentence says so in words; absent from a backend that does not look for a second answer. */
   ambiguous?: boolean;
+  /** How far an open hand's fingertips may lie from where the fit puts them, in millimeters, as one standard
+   * deviation predicted from where the clicks lie: how loosely the clicks hold the hand, which the error does not
+   * say. A thousand when they leave a direction free. Absent from a backend that does not work it out. */
+  fingertip_sigma_mm?: number;
   /** The backend's word for the fit, by its one rule: `pass` for a fit that can be believed, `review` for one to
    * look at again. Absent from a backend that gives none; what may be installed is said apart from it. */
   grade?: FitGrade;
@@ -71,6 +75,19 @@ export type FitGrade = "pass" | "review";
 export function gradeLabel(fit: HandFit): "PASS" | "REVIEW" | null {
   if (fit.grade === "pass") return "PASS";
   return fit.grade === "review" ? "REVIEW" : null;
+}
+
+/** The `fingertip_sigma_mm` a backend gives clicks that leave the hand free in some direction. */
+export const FINGERTIPS_NOT_HELD_MM = 1000;
+
+/** How firmly a fit's clicks hold the hand, in words, with what an install needs when the backend says; null for a
+ * fit that carries no such figure. The figure is shown so that the operator sees it fall as clicks are added. */
+export function fingertipsHeldWords(fit: HandFit, installWithinMm: number | undefined): string | null {
+  const spread = fit.fingertip_sigma_mm;
+  if (typeof spread !== "number" || !Number.isFinite(spread)) return null;
+  const needed = typeof installWithinMm === "number" ? `; an install needs ${installWithinMm} mm or less` : "";
+  if (spread >= FINGERTIPS_NOT_HELD_MM) return `fingertips not held by these clicks${needed}`;
+  return `fingertips held to ±${spread < 10 ? spread.toFixed(1) : spread.toFixed(0)} mm${needed}`;
 }
 
 /** `GET /api/calibration/glove/session`, and the reply to creating, fitting, resetting and installing it. */
@@ -99,6 +116,8 @@ export interface GloveSession {
   offsets: Record<HandSide, HandOffset>;
   /** Each hand's latest fit, or null while it has none. */
   fits: Record<HandSide, HandFit | null>;
+  /** The largest `fingertip_sigma_mm` a fit may have and be installed; absent from a backend with no such rule. */
+  install_within_fingertip_mm?: number;
   /** Whether the offsets may be installed, and the reason when they may not. */
   install: { allowed: boolean; reason: string | null };
   /** Whether the offsets as they stand were installed. */

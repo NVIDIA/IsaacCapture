@@ -27,6 +27,7 @@ import {
   HAND_SIDES,
   PICTURE_CORNER_PX,
   WRIST_OFFSETS_FILE,
+  fingertipsHeldWords,
   gradeLabel,
   type AxesPx,
   type GloveClick,
@@ -955,6 +956,7 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
               // The backend's word for the fit and, for one to review, its sentence: the page judges no fit itself.
               const grade = fitted === null ? null : gradeLabel(fitted);
               const review = fitted !== null && grade === "REVIEW" && typeof fitted.review === "string" ? fitted.review : null;
+              const held = fitted === null ? null : fingertipsHeldWords(fitted, session.install_within_fingertip_mm);
               return (
                 <li key={side} className={`glove-hand-row glove-hand--${side}`}>
                   <span className="settings-list-name">{SIDE_LABEL[side]} hand</span>
@@ -962,6 +964,9 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
                   {/* The clicks and frames the fit rests on, as the backend counted them. What an install needs of
                       them is the backend's to say, beside Install. */}
                   <span>{fitted === null ? "not fitted yet" : `RMS ${fitted.rms_px.toFixed(1)} px over ${count(fitted.clicks, "click")}${typeof fitted.frames === "number" ? ` on ${count(fitted.frames, "frame")}` : ""}`}</span>
+                  {/* How firmly the clicks hold the hand: a low error alone does not say, and this falls as
+                      clicks are added on frames where the hand is held differently. */}
+                  {held !== null && <span>{held}</span>}
                   {/* The word is the state: its colour only repeats it. */}
                   {grade !== null && <span className={`glove-grade glove-grade--${grade.toLowerCase()}`}>{grade}</span>}
                   {review !== null && <span className="settings-note tone-warning">{review}</span>}

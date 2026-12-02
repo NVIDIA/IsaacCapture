@@ -1577,6 +1577,30 @@ describe("fitting", () => {
     expect(handRows()[0]).toEqual(["Left hand", "0 clicks placed", "RMS 9.9 px over 12 clicks", "REVIEW", NO_OFFSET_WORDS]);
   });
 
+  it("shows how firmly each fit's clicks hold the fingertips, with what an install needs, and the figure falls with the next fit", async () => {
+    const LOOSE = "These clicks do not pin the hand down: its fingertips could be about 14 mm from where they are drawn, and an install needs 8 mm or less. Click on frames where the hand is held differently (turned, tilted, nearer, farther), and on fingertips that are not in a line.";
+    const fitted = (left: object, right: object | null) => ({ ...GLOVE_SESSION_FIXTURE, install_within_fingertip_mm: 8, fits: { left, right } }) as GloveSession;
+    const first = fitted({ rms_px: 2.1, clicks: 15, frames: 3, fingertip_sigma_mm: 14.2, grade: "review", review: LOOSE }, { rms_px: 1.9, clicks: 5, frames: 1, fingertip_sigma_mm: 1000, grade: "review" });
+    const backend = fakeGloveBackend({ session: first });
+    backend.fit.mockResolvedValue(fitted({ rms_px: 2.3, clicks: 25, frames: 5, fingertip_sigma_mm: 3.14, grade: "pass", review: null }, null));
+    renderLabeler({ backend, session: first, clicks: THREE_LEFT });
+    await findTip("Left index");
+    // A low error and a loose hold side by side: the figure and the bar it is held to, then the word and why.
+    expect(handRows()[0]).toEqual(["Left hand", "3 clicks placed", "RMS 2.1 px over 15 clicks on 3 frames", "fingertips held to ±14 mm; an install needs 8 mm or less", "REVIEW", LOOSE, NO_OFFSET_WORDS]);
+    // Clicks that leave a direction free have no figure worth reading.
+    expect(handRows()[1]).toEqual(["Right hand", "0 clicks placed", "RMS 1.9 px over 5 clicks on 1 frame", "fingertips not held by these clicks; an install needs 8 mm or less", "REVIEW", NO_OFFSET_WORDS]);
+    fireEvent.click(button("Fit"));
+    await waitFor(() => expect(handRows()[0]).toEqual(["Left hand", "3 clicks placed", "RMS 2.3 px over 25 clicks on 5 frames", "fingertips held to ±3.1 mm; an install needs 8 mm or less", "PASS", NO_OFFSET_WORDS]));
+  });
+
+  it("says how firmly the fingertips are held without a bar when the backend names none, and nothing when it gives no figure", async () => {
+    const session = { ...GLOVE_SESSION_FIXTURE, fits: { left: { rms_px: 2.1, clicks: 15, frames: 3, fingertip_sigma_mm: 9.96 }, right: { rms_px: 2.1, clicks: 15, frames: 3, fingertip_sigma_mm: "loose" } } } as unknown as GloveSession;
+    renderLabeler({ session });
+    await findTip("Left index");
+    expect(handRows()[0]).toEqual(["Left hand", "0 clicks placed", "RMS 2.1 px over 15 clicks on 3 frames", "fingertips held to ±10.0 mm", NO_OFFSET_WORDS]);
+    expect(handRows()[1]).toEqual(["Right hand", "0 clicks placed", "RMS 2.1 px over 15 clicks on 3 frames", NO_OFFSET_WORDS]);
+  });
+
   it("sends every click, shows each fitted hand's RMS, the clicks and frames it rests on and its offset, and reads the frame's hands again with the new offsets", async () => {
     const all = [...THREE_LEFT, click(7, "right", 2, 450, 170)];
     const { backend, changes } = renderLabeler({ clicks: all });

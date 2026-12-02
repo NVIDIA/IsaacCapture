@@ -19,6 +19,7 @@ from calibration_wrist_helpers import (
     FRAME_WH,
     INTRINSICS,
     TRUTH,
+    WORN_POSES,
     make_take,
     placed_sample,
     rotation_apart_deg,
@@ -351,6 +352,107 @@ def test_another_answer_is_a_wrist_turned_well_away_that_leaves_the_clicks_as_go
     # A start that stopped a little short of the same answer is not another one, however good its error.
     assert another([near, chosen], 1.0, click_error_px=1e6) is False
     assert another([near, away, chosen], 1.0, click_error_px=1e6) is True and another([], 1.0, 1e6) is False
+
+
+@pytest.fixture(scope="module")
+def worn_samples():
+    return worn_take().samples(n_samples=40)
+
+
+def _open_hand_tips(offset):
+    """Where the offset puts an open hand's fingertips in the controller's axes."""
+    pose = wrist_in_controller(offset)
+    return wrist_offset._OPEN_HAND_TIPS_M @ pose[:3, :3].T + pose[:3, 3]
+
+
+def _left_fit(samples, frames, fingers=range(5), noise_px=1.5, click_error_px=CLICK_ERROR_PX, seed=0):
+    """The left hand fitted, from the true offset, to noisy clicks on some frames' fingertips."""
+    clicks = [
+        click
+        for click in true_clicks(samples, noise_px=noise_px, seed=seed)
+        if click[0] in frames and click[1] == "left" and click[2] in fingers
+    ]
+    return optimize(samples, clicks, "left", TRUTH["left"], click_error_px=click_error_px)
+
+
+def test_the_fingertips_are_held_more_tightly_by_clicks_on_more_frames_and_on_frames_further_apart(worn_samples):
+    spreads_mm = [
+        1000.0 * _left_fit(worn_samples, frames).fingertip_sigma_m
+        for frames in ([0], [0, 1, 2], [0, 13, 26], [0, 8, 16, 24, 32], range(0, 40, 3))
+    ]
+    # One frame leaves the hand free to slide along the line of sight; three neighbors hold it less than
+    # three across the take's poses; every further frame tightens it.
+    assert spreads_mm == sorted(spreads_mm, reverse=True)
+    assert spreads_mm[0] > 15.0 and 3.5 < spreads_mm[1] < 7.0 and spreads_mm[2] < 3.5 and spreads_mm[-1] < 1.0
+
+
+def test_a_hand_held_one_way_through_the_take_is_held_loosely_however_many_frames_are_clicked(worn_samples):
+    one_pose = worn_take(poses=WORN_POSES[:1], wander_deg=0.0).samples(n_samples=40)
+    for frames in ([0, 13, 26], [0, 8, 16, 24, 32]):
+        still, varied = _left_fit(one_pose, frames), _left_fit(worn_samples, frames)
+        # Both fits match their clicks as well; only the spread says that one of them is not pinned down.
+        assert still.rms_px < 2.5 and varied.rms_px < 2.5
+        assert still.fingertip_sigma_m > 3.0 * varied.fingertip_sigma_m
+    assert _left_fit(one_pose, [0, 13, 26]).fingertip_sigma_m > 0.008
+
+
+def test_clicks_on_two_neighboring_fingers_hold_the_hand_more_loosely_than_as_many_frames_of_all_five(
+    worn_samples,
+):
+    frames = [0, 1, 2, 3]
+    in_a_line = _left_fit(worn_samples, frames, fingers=(1, 2))
+    spread_out = _left_fit(worn_samples, frames)
+    assert in_a_line.n_clicks == 8 and in_a_line.rms_px < 2.5
+    assert in_a_line.fingertip_sigma_m > 0.008 > 2.0 * spread_out.fingertip_sigma_m
+
+
+@pytest.mark.parametrize(("frames", "noise_px"), [([0, 13, 26], 3.0), ([0, 1, 2], 3.0), ([0, 13, 26], 6.0)])
+def test_the_spread_a_fit_states_is_how_far_its_fingertips_land_from_the_true_ones_over_many_clickings(
+    worn_samples, frames, noise_px
+):
+    truly = _open_hand_tips(TRUTH["left"])
+    fits = [
+        _left_fit(worn_samples, frames, noise_px=noise_px, click_error_px=0.0, seed=seed) for seed in range(30)
+    ]
+    off_m = np.sqrt(np.mean([np.sum((_open_hand_tips(fit.offset) - truly) ** 2, axis=1) for fit in fits]))
+    stated_m = np.median([fit.fingertip_sigma_m for fit in fits])
+    assert 0.7 * off_m < stated_m < 1.4 * off_m
+
+
+def test_a_fit_that_matches_its_clicks_better_than_they_were_placed_is_held_to_the_error_clicks_have(
+    worn_samples,
+):
+    frames = [0, 13, 26]
+    # Clicks placed exactly leave no error for the spread to come from.
+    exact = _left_fit(worn_samples, frames, noise_px=0.0, click_error_px=0.0)
+    assert exact.rms_px < 1e-3 and exact.fingertip_sigma_m < 1e-6
+    # Told that clicks are some pixels off, the same fit states the spread those pixels give, in proportion.
+    at_two, at_four = (
+        _left_fit(worn_samples, frames, noise_px=0.0, click_error_px=error).fingertip_sigma_m
+        for error in (2.0, 4.0)
+    )
+    assert at_two > 0.0005 and np.isclose(at_four, 2.0 * at_two, rtol=1e-3)
+    # A fit whose own error is the larger is held to its own.
+    noisy = _left_fit(worn_samples, frames, noise_px=6.0, click_error_px=2.0)
+    assert noisy.rms_px > 2.0
+    assert (
+        noisy.fingertip_sigma_m
+        == _left_fit(worn_samples, frames, noise_px=6.0, click_error_px=0.0).fingertip_sigma_m
+    )
+
+
+def test_clicks_that_leave_a_direction_free_give_a_spread_past_any_use_and_a_result_states_none_by_default():
+    sample = placed_sample({"left": (-0.1, 0.0, 0.5), "right": (0.1, 0.0, 0.5)})
+    clicks = [click for click in true_clicks([sample], {side: ZERO for side in SIDES}) if click[1] == "left"]
+    scored = wrist_offset._click_set([sample], clicks, "left", frozenset())
+    assert 0.0 < wrist_offset._fingertip_sigma_m(scored, wrist_in_controller(ZERO), 2.0, 0.0) < 1.0
+    # A hand behind the camera has no pixel that moves with the wrist: nothing holds it.
+    behind = homogeneous(CORR[:3, :3], [0.0, 0.0, -1.0])
+    assert wrist_offset._fingertip_sigma_m(scored, behind, 2.0, 0.0) == wrist_offset.UNPINNED_M == 1.0
+    # Two clicks give four equations for six unknowns.
+    two = wrist_offset._click_set([sample], clicks[:2], "left", frozenset())
+    assert wrist_offset._fingertip_sigma_m(two, wrist_in_controller(ZERO), 2.0, 0.0) == wrist_offset.UNPINNED_M
+    assert FitResult(ZERO, rms_px=1.0, n_clicks=3).fingertip_sigma_m == 0.0
 
 
 def test_a_warm_start_reaches_an_answer_on_the_other_side_of_a_half_turn():
