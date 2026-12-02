@@ -1649,6 +1649,19 @@ save.
 
 Calibrating that lens again later needs a run started as in step 1.
 
+Three places say whether a camera's picture is corrected, each from what was done and never from what is saved.
+On the recording page every live camera tile carries a mark beside the camera's name: *Corrected* when this run's
+camera bridge corrects that camera, *As received* when it publishes the picture as the camera sends it, and no
+mark when the run cannot tell (the backend was given no report of the camera streams or could not read it, the
+bridge does not carry the camera, or the page has no control token yet); a correction that is saved and waits for
+the next start reads *As received* until then. In the recordings browser a take's folder lists each of its
+cameras with *Corrected*, *As received* or *Not known*, and inside the take each camera's video carries the same
+mark, read from the session's `rectification.json`. From a terminal, `uv run python
+tools/check_take_corrected.py <session>/episode_N` (or a session's folder, for every finished take in it) prints
+`CORRECTED` with the corrected size and the lens model, or `NOT CORRECTED`, for each camera, and exits with 0
+only when every camera of every take given is corrected, with 1 otherwise and with 2 for a folder that is no
+take; it reads the same record and writes nothing.
+
 ### The tool
 
 The tool opens with *This tool chooses how each camera's picture is corrected. The correction is applied by the
