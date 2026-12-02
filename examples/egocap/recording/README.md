@@ -87,8 +87,9 @@ the bridge publishes it, which is corrected (rectified) when the launcher applie
 rectification plan to its stream. A session recorded in such a run says so in its files: the
 corrected camera's intrinsics file describes the recorded, corrected pictures, the lens they were
 corrected from is kept beside it under a lens name, and `rectification.json` names the corrected
-cameras with everything that was done. A rectified copy of a take can also be written offline,
-outside the recording, by `tools/calibrate_station.py rectify`. See
+cameras with everything that was done. The session files that record the correction are written by
+the web backend, and arrive with the backend change that can write a plan. A rectified copy of a
+take can also be written offline, outside the recording, by `tools/calibrate_station.py rectify`. See
 [`../CALIBRATION_TOOLS.md`](../CALIBRATION_TOOLS.md#what-is-recorded).
 
 `aligned_writer.py` writes the time-aligned copy of a kept episode into a session of its own. It
