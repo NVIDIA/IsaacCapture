@@ -590,6 +590,13 @@ camera, for every tool and mode.
   then stop and keep it.*, with the guide's reason in the middle.
 - **The picture**, with the clock on it and what the guide found drawn in. Over it lies the grid of how many views
   of the board sampled each area: *Each area of the picture shows how many views of the board sampled it.*
+- **Stop and keep** and **Discard**, straight under the picture, with their keys (`w`, `a`).
+
+  While a take records the dialog is drawn as large as the window allows, and the whole picture, the lead above
+  it and the two buttons under it are in view together without scrolling: the picture is drawn no taller than the
+  window leaves room for, in its own shape. Its column stays where it is when the dialog is scrolled through the
+  measures beside it, so neither the picture nor the buttons are ever at the end of a scroll, and starting a take
+  never scrolls the dialog.
 - **The measures**, under *Board*, *Picture* and *Head*: each a name, a figure and a bar. The figure carries what the guide asks of it: *Views of the board*
   reads *12 of 30*, *Picture covered* reads *60% of at least 80%*, *Head moved* reads *3.4 of at least 4.5 cm*,
   *Position uncertainty* reads *0.9 of at most 0.67 times the board's wander*, and *Tilt between the counted

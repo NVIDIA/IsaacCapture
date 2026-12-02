@@ -1099,11 +1099,12 @@ export function HeadsetCalibrationDialog({ onClose, controlToken, operatorName, 
     if (!confirming) return;
     // The question replaces Close in the header: focus goes to its safe answer, and afterwards back to where the
     // operator was, or to Close when that control is gone.
+    // Never scrolling: the question is in the header, and the take's live picture must stay where it is.
     const previous = document.activeElement;
-    keepButton.current?.focus();
+    keepButton.current?.focus({ preventScroll: true });
     return () => {
-      if (previous instanceof HTMLElement && previous.isConnected && previous !== document.body) previous.focus();
-      else closeButton.current?.focus();
+      if (previous instanceof HTMLElement && previous.isConnected && previous !== document.body) previous.focus({ preventScroll: true });
+      else closeButton.current?.focus({ preventScroll: true });
     };
   }, [confirming]);
 
@@ -1140,8 +1141,9 @@ export function HeadsetCalibrationDialog({ onClose, controlToken, operatorName, 
   useEffect(() => {
     // A control that was pressed can go with what it did: a step that moves on, a solve that starts, a result
     // that is replaced. Keyboard focus then falls to the page behind, and the dialog takes it back. Checked after
-    // every render, since no list of the renders that remove a control stays complete.
-    if (document.activeElement === document.body) dialogRef.current?.focus();
+    // every render, since no list of the renders that remove a control stays complete. The dialog's own scroll
+    // is left where it is.
+    if (document.activeElement === document.body) dialogRef.current?.focus({ preventScroll: true });
   });
 
   const solving = step === "solve" && job?.state === "running";

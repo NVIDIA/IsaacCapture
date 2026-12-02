@@ -1932,6 +1932,27 @@ describe("a backend that names the camera take kept last", () => {
   });
 });
 
+describe("focus the tool moves by itself", () => {
+  it("never lets the browser scroll: starting a take, asking before a close and answering leave the picture where it is", async () => {
+    const focused = vi.spyOn(HTMLElement.prototype, "focus");
+    await renderDialog();
+    fireEvent.click(button("Continue to recording"));
+    button("Start recording").focus();
+    focused.mockClear();
+    fireEvent.click(button("Start recording"));
+    await settle();
+    expect(document.activeElement).toBe(button("Stop and keep"));
+    // The question that stands in for Close takes focus for its safe answer, and hands it back afterwards.
+    fireEvent.click(button("Close"));
+    expect(document.activeElement).toBe(button("Keep recording"));
+    fireEvent.click(button("Keep recording"));
+    expect(document.activeElement).toBe(button("Stop and keep"));
+    expect(focused.mock.calls.length).toBeGreaterThanOrEqual(3);
+    expect(focused.mock.calls).toEqual(focused.mock.calls.map(() => [{ preventScroll: true }]));
+    focused.mockRestore();
+  });
+});
+
 describe("the two names the tool is opened under", () => {
   const cards = () => Array.from(document.querySelectorAll(".settings-content-body > section")).map((card) => card.getAttribute("aria-label"));
   const installedFiles = () => within(screen.getByRole("list", { name: "Installed calibration files" })).getAllByRole("listitem").map((file) => file.querySelector(".settings-list-name")?.textContent);

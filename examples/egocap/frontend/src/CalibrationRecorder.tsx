@@ -16,13 +16,17 @@
  * was covered on the live picture, and holds each measure against what the guide asks of it. A take's start,
  * and its end kept or discarded, are also given a sound unless the operator switched that off.
  *
+ * The live picture and the two buttons that end the take stay in view while the take records: they share a
+ * column that is pinned where the dialog scrolls, the picture is drawn no taller than the window leaves room
+ * for, and focus that the recorder moves never scrolls the dialog.
+ *
  * The recording page's keys work here as well, for an operator whose hands are full: S starts the take, W stops
  * and keeps it, A discards it. Each key calls the handler of the button it is shown beside.
  *
  * The dialog around it guards its close by what the recorder tells it: that a take is being recorded, and that
  * a start is on its way, which the backend finishes whether or not the page waits for it.
  */
-import { useEffect, useReducer, useRef, useState } from "react";
+import { useEffect, useReducer, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import {
   cancelCalibrationRecording,
   fetchCalibrationCheck,
@@ -514,10 +518,23 @@ function leadOf(guide: CalibrationGuide): { words: string; tone: "ready" | "stop
   return { words: guide.hints[0], tone: stopped ? "stop" : "go", fromHints: true };
 }
 
-/** The take as it records: the one thing to do now, the live picture with what was covered, and each measure against what is asked. */
-function LiveTake({ recording, state, pollFailure }: { recording: CalibrationRecording; state: string; pollFailure: string | null }) {
+/** The picture's width over its height, for the box it is drawn in; null when the backend sent no size that is one. */
+function aspectOf(preview: CalibrationRecording["preview"]): number | null {
+  const [width, height] = [numberOf(preview?.width), numberOf(preview?.height)];
+  return width !== null && height !== null && width > 0 && height > 0 ? width / height : null;
+}
+
+/**
+ * The take as it records: the one thing to do now, the live picture with what was covered, and each measure
+ * against what is asked. `actions` are the buttons that end the take; they are drawn under the picture, in the
+ * column that stays in view, so that neither is at the end of a scroll.
+ */
+function LiveTake({ recording, state, pollFailure, actions }: { recording: CalibrationRecording; state: string; pollFailure: string | null; actions: ReactNode }) {
   const { guide } = recording;
   const jpeg = typeof recording.preview?.jpeg === "string" ? recording.preview.jpeg : null;
+  // The box takes the picture's own shape before the picture has loaded, so nothing under it moves when it does.
+  const aspect = aspectOf(recording.preview);
+  const shape = aspect === null ? undefined : ({ "--calib-aspect": String(aspect) } as CSSProperties);
   const camera = typeof recording.camera === "string" ? recording.camera : null;
   const lead = leadOf(guide);
   // The lead is the first hint; someone holding a camera can act on a few more at most.
@@ -536,18 +553,22 @@ function LiveTake({ recording, state, pollFailure }: { recording: CalibrationRec
         {lead.words}
       </p>
       <div className="calib-live-columns">
-        <figure className="calib-preview">
-          {/* The picture's own box, so that what is laid over it covers the picture and not its caption. */}
-          <div className="calib-picture">
-            {jpeg === null ? <div className="camera-placeholder">No live picture</div> : <img src={jpegDataUrl(jpeg)} alt={`Live picture${camera === null ? "" : ` from ${camera}`}, with what the guide found drawn on it`} />}
-            {jpeg !== null && density !== null && <Density density={density} />}
-            <p className="calib-clock">
-              <span className="calib-rec-dot" aria-hidden="true" />
-              {state} · <span role="timer">{formatElapsed(recording.elapsed_s * 1000)}</span>
-            </p>
-          </div>
-          {jpeg !== null && density !== null && <figcaption>Each area of the picture shows how many views of the board sampled it.</figcaption>}
-        </figure>
+        {/* Pinned while the dialog scrolls: the picture the operator steers by, and the buttons that end the take. */}
+        <div className="calib-stage">
+          <figure className="calib-preview">
+            {/* The picture's own box, so that what is laid over it covers the picture and not its caption. */}
+            <div className="calib-picture" style={shape}>
+              {jpeg === null ? <div className="camera-placeholder">No live picture</div> : <img src={jpegDataUrl(jpeg)} alt={`Live picture${camera === null ? "" : ` from ${camera}`}, with what the guide found drawn on it`} />}
+              {jpeg !== null && density !== null && <Density density={density} />}
+              <p className="calib-clock">
+                <span className="calib-rec-dot" aria-hidden="true" />
+                {state} · <span role="timer">{formatElapsed(recording.elapsed_s * 1000)}</span>
+              </p>
+            </div>
+            {jpeg !== null && density !== null && <figcaption>Each area of the picture shows how many views of the board sampled it.</figcaption>}
+          </figure>
+          {actions}
+        </div>
         {/* While nothing counts the bars step back: they would otherwise read as progress being made. */}
         <div className={`calib-guide${lead.tone === "stop" ? " calib-guide--held" : ""}`}>
           <Measures title="Board" measures={boardMeasures(guide)} />
@@ -774,8 +795,9 @@ export function CalibrationRecorder({
   const stage = active ? "recording" : unread ? "looking" : savedTake !== null ? "saved" : shown === null ? "before" : "ended";
   useEffect(() => {
     // The button that was pressed went with the stage it belonged to, and keyboard focus with it. It goes to the
-    // stage's first button, so a take started from the keyboard can be stopped from the keyboard.
-    if (focusHeld.current && document.activeElement === document.body) section.current?.querySelector("button")?.focus();
+    // stage's first button, so a take started from the keyboard can be stopped from the keyboard. Without
+    // scrolling: the browser would otherwise bring that button into view and take the live picture out of it.
+    if (focusHeld.current && document.activeElement === document.body) section.current?.querySelector("button")?.focus({ preventScroll: true });
   }, [stage]);
 
   /** Start a take; a refusal leaves the button and shows the backend's reason. */
@@ -860,23 +882,29 @@ export function CalibrationRecorder({
       {shown !== null && active && (
         <>
           {foreign && <p className="settings-note tone-warning">This take was started from the {TOOL_NAMES[takeToolOf(shown)]} tool. Stop or discard it before recording here.</p>}
-          <LiveTake recording={shown} state={clock} pollFailure={pollFailure} />
-          <div className="settings-actions">
-            {/* Marked busy, not disabled, while a request is on its way: a disabled button gives up keyboard focus. */}
-            <button type="button" className="settings-primary" aria-busy={pending === "stop"} aria-disabled={ending} aria-keyshortcuts={TAKE_KEYS.stop} onClick={() => end("stop")}>
-              {pending === "stop" ? "Stopping…" : "Stop and keep"}
-            </button>
-            <KeyHint k={TAKE_KEYS.stop} />
-            <button type="button" className="settings-danger" aria-busy={pending === "cancel"} aria-disabled={ending} aria-keyshortcuts={TAKE_KEYS.discard} onClick={() => end("cancel")}>
-              {pending === "cancel" ? "Discarding…" : "Discard"}
-            </button>
-            <KeyHint k={TAKE_KEYS.discard} />
-            {failure !== null && failure.action !== "start" && (
-              <span className="settings-note tone-warning" role="alert">
-                {failure.action === "stop" ? "Not stopped" : "Not discarded"}: {failure.message}
-              </span>
-            )}
-          </div>
+          <LiveTake
+            recording={shown}
+            state={clock}
+            pollFailure={pollFailure}
+            actions={
+              <div className="settings-actions">
+                {/* Marked busy, not disabled, while a request is on its way: a disabled button gives up keyboard focus. */}
+                <button type="button" className="settings-primary" aria-busy={pending === "stop"} aria-disabled={ending} aria-keyshortcuts={TAKE_KEYS.stop} onClick={() => end("stop")}>
+                  {pending === "stop" ? "Stopping…" : "Stop and keep"}
+                </button>
+                <KeyHint k={TAKE_KEYS.stop} />
+                <button type="button" className="settings-danger" aria-busy={pending === "cancel"} aria-disabled={ending} aria-keyshortcuts={TAKE_KEYS.discard} onClick={() => end("cancel")}>
+                  {pending === "cancel" ? "Discarding…" : "Discard"}
+                </button>
+                <KeyHint k={TAKE_KEYS.discard} />
+                {failure !== null && failure.action !== "start" && (
+                  <span className="settings-note tone-warning" role="alert">
+                    {failure.action === "stop" ? "Not stopped" : "Not discarded"}: {failure.message}
+                  </span>
+                )}
+              </div>
+            }
+          />
         </>
       )}
       {stage === "looking" &&

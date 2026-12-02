@@ -3640,11 +3640,32 @@ below for the narrow/stacked layout). */
   margin-top: 0;
 }
 
-/* The take as it records: the one thing to do now across the top, then the live picture beside its measures. */
+/* A tool that is recording a take is drawn as large as the window allows: the live picture is what the operator
+   steers by, from where the board is held. */
+.calib-modal:has(.calib-live) {
+  width: min(1320px, 96vw);
+  height: 94vh;
+}
+
+/* The take as it records: the one thing to do now across the top, then the live picture beside its measures.
+   --calib-room is how tall the picture may be drawn for the whole of it, the lead above it and the buttons under
+   it to be in view at once: the dialog's height less what stands above and below the picture. */
 .calib-live {
+  --calib-room: max(180px, calc(94vh - 340px));
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
+}
+
+/* The picture's column stays where it is while the dialog scrolls through the measures beside it. */
+.calib-stage {
+  position: sticky;
+  top: 0;
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
 }
 
 .calib-live-columns {
@@ -3706,8 +3727,12 @@ below for the narrow/stacked layout). */
   color: var(--text-secondary);
 }
 
+/* As wide as its column, unless that would make it taller than the room there is: then narrower, in its own
+   shape, so that what is laid over the picture still covers it exactly. */
 .calib-picture {
   position: relative;
+  width: min(100%, calc(var(--calib-room) * var(--calib-aspect, 1.7778)));
+  margin: 0 auto;
 }
 
 /* How often each area was sampled, over the picture itself. Twice or more is what the guide's percentage counts,

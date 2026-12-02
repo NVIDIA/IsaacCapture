@@ -310,7 +310,15 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
     (`views_needed`, `board_corners`, `coverage.asked`, `evidence.asked`, `head.asked`,
     `head.health.sound_seconds_wanted`); the head-tracking line from `head.health` (the figure in millimeters per
     degree beside `lost_below_mm_per_degree`, with a sentence that it is the coarse figure when `dense` is false)
-    and when and how often the position was lost; the devices as chips; and the next hints, numbered. The list of
+    and when and how often the position was lost; the devices as chips; and the next hints, numbered. The picture
+    and the Stop and keep and Discard buttons under it share one column (`.calib-stage`) that is pinned
+    (`position: sticky`) where the dialog scrolls, with the measures in the column beside it; the picture's box
+    takes the picture's shape from the size the backend sends (`--calib-aspect`) and is no taller than
+    `--calib-room`, the window's height less what stands above and below it, and a dialog that holds a live take
+    is drawn larger (`.calib-modal:has(.calib-live)`). Focus the recorder or the headset dialog moves by itself is
+    moved with `preventScroll`, since a browser that scrolled the stop button into view took the picture out of
+    it. That the whole picture is in view at a given window size is a matter of layout, which the tests cannot
+    see: they check the structure, the pinning rule and the focus calls. The list of
     how to record is hidden while a live guide leads. A take's start, its being kept and its being discarded make
     a sound (`calibrationCues.ts`: spoken where the browser has a voice, tones where it has none); a checkbox
     under the buttons switches the sounds off, kept per browser in `localStorage` under `egocap.calibrationCues`.

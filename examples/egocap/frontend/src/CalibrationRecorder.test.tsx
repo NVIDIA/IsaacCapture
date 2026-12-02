@@ -861,6 +861,91 @@ describe("keyboard focus in the recorder", () => {
   });
 });
 
+// The test run is a Node process; only the one call made of it is described, in place of Node's own types.
+declare const process: { getBuiltinModule: (id: "node:fs") => { readFileSync: (path: URL, encoding: "utf8") => string } };
+
+describe("keeping the live picture in view", () => {
+  // A test run answers a stylesheet import with nothing, so the rules are read from the file itself.
+  const stylesheet = process.getBuiltinModule("node:fs").readFileSync(new URL(import.meta.url.replace(/[^/]+$/, "styles.css")), "utf8");
+  /** The page's stylesheet, in force until the test ends. */
+  const withStylesheet = () => {
+    const style = document.createElement("style");
+    style.textContent = stylesheet;
+    document.head.appendChild(style);
+    return () => style.remove();
+  };
+
+  it("moves focus to the button that stops the take without letting the browser scroll it into view", async () => {
+    const focused = vi.spyOn(HTMLElement.prototype, "focus");
+    await renderRecorder();
+    const start = button("Start recording");
+    start.focus();
+    focused.mockClear();
+    fireEvent.click(start);
+    await settle();
+    expect(document.activeElement).toBe(button("Stop and keep"));
+    // Every focus the recorder moved by itself asked the browser not to scroll.
+    expect(focused.mock.calls.length).toBeGreaterThan(0);
+    expect(focused.mock.calls).toEqual(focused.mock.calls.map(() => [{ preventScroll: true }]));
+    focused.mockClear();
+    fireEvent.click(button("Discard"));
+    await settle();
+    expect(document.activeElement).toBe(button("Record again"));
+    expect(focused.mock.calls).toEqual([[{ preventScroll: true }]]);
+    focused.mockRestore();
+  });
+
+  it("draws the picture and the buttons that end the take in one column, beside the measures and not under them", async () => {
+    await renderRecording();
+    const stage = document.querySelector(".calib-live-columns > .calib-stage") as HTMLElement;
+    const guide = document.querySelector(".calib-live-columns > .calib-guide") as HTMLElement;
+    expect(stage.querySelector(".calib-picture img")).not.toBeNull();
+    expect(Array.from(stage.querySelectorAll("button")).map((each) => each.textContent)).toEqual(["Stop and keep", "Discard"]);
+    // The buttons come straight after the picture, and nothing of the long list of measures is in their column.
+    expect(stage.querySelector(".calib-preview")?.nextElementSibling).toBe(button("Stop and keep").parentElement);
+    expect(guide.querySelector("button")).toBeNull();
+    expect(stage.querySelector(".calib-measures")).toBeNull();
+    expect(stage.compareDocumentPosition(guide) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("says beside the buttons, in the same column, why a take could not be ended", async () => {
+    const { backend } = await renderRecording();
+    backend.stop.mockRejectedValueOnce(new SettingsHttpError("the recorder is busy", 409));
+    fireEvent.click(button("Stop and keep"));
+    await settle();
+    expect(document.querySelector(".calib-stage [role='alert']")?.textContent).toBe("Not stopped: the recorder is busy");
+  });
+
+  it("gives the picture's box the picture's own shape, and none where the backend sent no size", async () => {
+    const { backend } = await renderRecording();
+    const box = () => document.querySelector(".calib-picture") as HTMLElement;
+    // The fixture's picture is 640 by 480.
+    expect(Number(box().style.getPropertyValue("--calib-aspect"))).toBeCloseTo(640 / 480);
+    backend.recording = { ...CAMERA_RECORDING_FIXTURE, preview: { jpeg: "Zm9v", width: 1920, height: 1080 } };
+    await settle(RECORDER_POLL_MS);
+    expect(Number(box().style.getPropertyValue("--calib-aspect"))).toBeCloseTo(16 / 9);
+    for (const preview of [null, { jpeg: "Zm9v", width: 0, height: 480 }]) {
+      backend.recording = { ...CAMERA_RECORDING_FIXTURE, preview };
+      await settle(RECORDER_POLL_MS);
+      expect(box().style.getPropertyValue("--calib-aspect")).toBe("");
+    }
+  });
+
+  it("pins that column where the dialog scrolls, and draws the picture no taller than the window leaves room for", async () => {
+    const remove = withStylesheet();
+    try {
+      await renderRecording();
+      const stage = getComputedStyle(document.querySelector(".calib-stage") as HTMLElement);
+      expect([stage.position, stage.top]).toEqual(["sticky", "0px"]);
+      // The rule that bounds the picture's height by the window's, through the picture's own shape.
+      expect(stylesheet).toMatch(/\.calib-picture \{[^}]*width: min\(100%, calc\(var\(--calib-room\) \* var\(--calib-aspect, 1\.7778\)\)\);/);
+      expect(stylesheet).toMatch(/\.calib-live \{[^}]*--calib-room: max\(180px, calc\(94vh - 340px\)\);/);
+    } finally {
+      remove();
+    }
+  });
+});
+
 describe("ending the take", () => {
   it("stops and keeps the take, then hands its path on exactly once", async () => {
     const { backend, props, rerender } = await renderRecording();
