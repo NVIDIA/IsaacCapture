@@ -200,9 +200,10 @@ def _ffmpeg_encoders(program: str) -> frozenset[str] | None:
         )
     except (OSError, subprocess.SubprocessError):
         return None
-    # One line an encoder, its kind in the first letter of the flags before its name.
+    # One line an encoder, its kind in the first letter of the flags before its name. The legend's rows have "="
+    # where a name stands; their flags tell nothing apart, since an encoder with no capability flag has the same.
     rows = (line.split() for line in listed.stdout.splitlines())
-    names = frozenset(row[1] for row in rows if len(row) >= 2 and row[0].startswith("V") and row[0] != "V.....")
+    names = frozenset(row[1] for row in rows if len(row) >= 2 and row[0].startswith("V") and row[1] != "=")
     # An ffmpeg that fails or lists nothing has not answered the question.
     return names if listed.returncode == 0 and names else None
 
