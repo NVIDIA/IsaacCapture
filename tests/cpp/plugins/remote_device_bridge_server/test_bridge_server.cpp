@@ -1232,3 +1232,14 @@ TEST_CASE("A schema sample the plugin session rejects refuses that channel only"
     CHECK(bridge.count("close schema small") == 1);
     CHECK(bridge.count("closing connection") == 0);
 }
+
+TEST_CASE("BridgeServer takes a wrist rate up to 1000 Hz and refuses more", "[remote_device_bridge][unit]")
+{
+    BridgeOptions options;
+    options.listen = Endpoint{ "127.0.0.1", 0 };
+    const auto factory = [](const std::string&) -> core::PluginSessionFactory { return {}; };
+    options.wrist_rate_hz = 1000;
+    REQUIRE_NOTHROW(BridgeServer(options, factory));
+    options.wrist_rate_hz = 1001;
+    REQUIRE_THROWS_AS(BridgeServer(options, factory), std::invalid_argument);
+}

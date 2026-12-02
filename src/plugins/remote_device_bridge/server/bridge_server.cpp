@@ -961,6 +961,11 @@ BridgeServer::BridgeServer(BridgeOptions options, SessionFactory session_factory
     {
         throw std::invalid_argument("BridgeOptions: wrist_rate_hz, max_clients and max_sample_age must be positive");
     }
+    if (m_options.wrist_rate_hz > kMaxWristRateHz)
+    {
+        throw std::invalid_argument("BridgeOptions: wrist_rate_hz must be at most " + std::to_string(kMaxWristRateHz) +
+                                    ", got " + std::to_string(m_options.wrist_rate_hz));
+    }
     if (m_options.max_schema_bytes == 0)
     {
         throw std::invalid_argument("BridgeOptions: max_schema_bytes must be positive");

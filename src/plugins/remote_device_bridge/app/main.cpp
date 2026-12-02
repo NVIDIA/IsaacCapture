@@ -41,9 +41,9 @@ std::optional<std::string> flag_value(std::string_view arg, std::string_view nam
     return std::nullopt;
 }
 
-//! Whole-string integer in [min, max of T]: std::stoi accepts trailing junk and std::stoul wraps "-1".
+//! Whole-string integer in [min, max]: std::stoi accepts trailing junk and std::stoul wraps "-1".
 template <typename T>
-T parse_integer(std::string_view flag, const std::string& value, T min)
+T parse_integer(std::string_view flag, const std::string& value, T min, T max = std::numeric_limits<T>::max())
 {
     size_t used = 0;
     long long parsed = 0;
@@ -56,10 +56,10 @@ T parse_integer(std::string_view flag, const std::string& value, T min)
         used = 0;
     }
     if (used == 0 || used != value.size() || parsed < static_cast<long long>(min) ||
-        static_cast<unsigned long long>(parsed) > static_cast<unsigned long long>(std::numeric_limits<T>::max()))
+        static_cast<unsigned long long>(parsed) > static_cast<unsigned long long>(max))
     {
         throw std::invalid_argument(std::string(flag) + " must be an integer in [" + std::to_string(min) + ", " +
-                                    std::to_string(std::numeric_limits<T>::max()) + "], got '" + value + "'");
+                                    std::to_string(max) + "], got '" + value + "'");
     }
     return static_cast<T>(parsed);
 }
@@ -67,24 +67,25 @@ T parse_integer(std::string_view flag, const std::string& value, T min)
 void print_usage()
 {
     const remote_device_bridge::BridgeOptions defaults;
-    std::cout
-        << "Usage: remote_device_bridge [--listen=<ip:port>] [--app-name=<str>]\n"
-           "                            [--wrist-rate-hz=<n>] [--max-clients=<n>] [--max-sample-age-ms=<n>]\n"
-           "                            [--max-schema-bytes=<n>] [--clock-source=two-way|one-way]\n"
-           "                            [--stats-csv=<path>]\n"
-        << "  --listen             bind address (default " << defaults.listen.host << ":" << defaults.listen.port << ")\n"
-        << "  --app-name           OpenXR app name; defaults to the name the client sends in HELLO\n"
-        << "  --wrist-rate-hz      wrist sample rate towards the client (default " << defaults.wrist_rate_hz << ")\n"
-        << "  --max-clients        concurrent clients; further ones get HELLO_ACK 'bridge full' (default "
-        << defaults.max_clients << ")\n"
-        << "  --max-sample-age-ms  drop samples older than this instead of pushing them; 0 = off (default "
-        << defaults.max_sample_age->count() << ")\n"
-        << "  --max-schema-bytes   refuse schema channels whose sample size exceeds this (default "
-        << defaults.max_schema_bytes << ", the\n"
-        << "                       largest the runtime accepts)\n"
-        << "  --clock-source       two-way: PING/PONG min-RTT clock offset, one-way if the client never answers\n"
-        << "                       in time; one-way: frame-header minimum, no PINGs (default two-way)\n"
-        << "  --stats-csv          write one row per pushed hand sample to this file (truncated at start)\n";
+    std::cout << "Usage: remote_device_bridge [--listen=<ip:port>] [--app-name=<str>]\n"
+                 "                            [--wrist-rate-hz=<n>] [--max-clients=<n>] [--max-sample-age-ms=<n>]\n"
+                 "                            [--max-schema-bytes=<n>] [--clock-source=two-way|one-way]\n"
+                 "                            [--stats-csv=<path>]\n"
+              << "  --listen             bind address (default " << defaults.listen.host << ":" << defaults.listen.port
+              << ")\n"
+              << "  --app-name           OpenXR app name; defaults to the name the client sends in HELLO\n"
+              << "  --wrist-rate-hz      wrist sample rate towards the client, 1 to "
+              << remote_device_bridge::kMaxWristRateHz << " (default " << defaults.wrist_rate_hz << ")\n"
+              << "  --max-clients        concurrent clients; further ones get HELLO_ACK 'bridge full' (default "
+              << defaults.max_clients << ")\n"
+              << "  --max-sample-age-ms  drop samples older than this instead of pushing them; 0 = off (default "
+              << defaults.max_sample_age->count() << ")\n"
+              << "  --max-schema-bytes   refuse schema channels whose sample size exceeds this (default "
+              << defaults.max_schema_bytes << ", the\n"
+              << "                       largest the runtime accepts)\n"
+              << "  --clock-source       two-way: PING/PONG min-RTT clock offset, one-way if the client never answers\n"
+              << "                       in time; one-way: frame-header minimum, no PINGs (default two-way)\n"
+              << "  --stats-csv          write one row per pushed hand sample to this file (truncated at start)\n";
 }
 
 remote_device_bridge::BridgeOptions parse_args(int argc, char** argv)
@@ -107,7 +108,8 @@ remote_device_bridge::BridgeOptions parse_args(int argc, char** argv)
         }
         else if (auto value = flag_value(arg, "--wrist-rate-hz"))
         {
-            options.wrist_rate_hz = parse_integer<int>("--wrist-rate-hz", *value, 1);
+            options.wrist_rate_hz =
+                parse_integer<int>("--wrist-rate-hz", *value, 1, remote_device_bridge::kMaxWristRateHz);
         }
         else if (auto value = flag_value(arg, "--max-clients"))
         {
