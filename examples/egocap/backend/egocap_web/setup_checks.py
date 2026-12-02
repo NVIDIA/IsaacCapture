@@ -54,9 +54,9 @@ ROLE_CALIBRATION = {
 }
 #: Needed once a station has any wrist camera.
 WRIST_OFFSETS = "wrist_calibration_offsets.json"
-#: Of those files, the ones that hold a transform between tracked poses. Such a transform is right only for the
+#: Of those files, the one that holds a transform between tracked poses. Such a transform is right only for the
 #: tracking it was made with, which the file states; a lens file is the same lens whatever tracks the headset.
-POSE_CALIBRATION = ("head_camera_extrinsics.json", WRIST_OFFSETS)
+POSE_CALIBRATION = ("head_camera_extrinsics.json",)
 
 
 @dataclass(frozen=True)
@@ -321,9 +321,9 @@ def _calibration_item(
     """The calibration file each camera role in use needs; skipped for a mock session or with no station.
 
     Calibration files are optional unless the deployment requires them: a missing one, one written in a
-    newer layout than this software reads, and a head-camera position or wrist offsets made with another
-    tracking source, fails when ``required`` and otherwise warns, so a station that has not captured its
-    calibration still records.
+    newer layout than this software reads, and a head-camera position made with another tracking source,
+    fails when ``required`` and otherwise warns, so a station that has not captured its calibration still
+    records.
     """
     absent = FAIL if required else WARN
     if facts.mock or roles is None:
