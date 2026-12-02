@@ -49,6 +49,7 @@ class Rig:
         plugins: tuple[p.PluginType, ...] = GLOVES,
         folder: Path | None | str = "station",
         cameras: tuple[p.CameraSelection, ...] = (),
+        recordings: Path | None = None,
     ) -> None:
         self.url = url if url is not None else station.url
         #: Why a take forbids a change of capture, as the recorder would say; None when nothing does.
@@ -75,6 +76,7 @@ class Rig:
             session_open=lambda: self.session_open,
             rotate_batch=self._rotate,
             monotonic=lambda: time.monotonic() + self.ahead,
+            recordings=recordings,
         )
 
     async def _rotate(self) -> None:

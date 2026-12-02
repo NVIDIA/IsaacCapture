@@ -4,7 +4,8 @@
 
 /**
  * The gloves' calls (`/api/gloves...`): an operator's calibration files, whose files capture runs with, and the
- * glove maker's guided calibration.
+ * glove maker's guided calibration. An operator's two files can also be given to the station, and taken out of it:
+ * downloaded by the browser, or copied into a folder of the computer the backend runs on.
  *
  * The backend decides everything and words every reason; the page shows what it is given. Every call carries the
  * run's control token, reads included: the answers name operators and their files. Every call also names the
@@ -22,6 +23,10 @@ import { CHANGE_TIMEOUT_MS, READ_TIMEOUT_MS, withTimeout } from "./requestTimeou
 import { SettingsHttpError, SettingsParseError } from "./settingsApi";
 
 const ROOT = "/api/gloves";
+
+/** How long a copy into a folder is waited for: longer than the backend gives a folder that is slow to take the
+ * files, so that its own sentence for that is the one heard. */
+const COPY_TIMEOUT_MS = 45_000;
 
 /** A hand, as the backend names it. */
 export type GloveSide = "left" | "right";
@@ -144,11 +149,14 @@ export interface GloveState {
 export class GloveRefusal extends SettingsHttpError {
   /** The state beside the refusal; null when the reply had none. */
   readonly gloves: GloveState | null;
+  /** The hands whose files a copy found in its folder already, which is why it wrote nothing; none for any other refusal. */
+  readonly exists: readonly GloveSide[];
 
-  /** Keep the backend's sentence, the status it came with, and the state beside it. */
-  constructor(message: string, status: number, gloves: GloveState | null) {
+  /** Keep the backend's sentence, the status it came with, the state beside it, and the files a copy found. */
+  constructor(message: string, status: number, gloves: GloveState | null, exists: readonly GloveSide[] = []) {
     super(message, status);
     this.gloves = gloves;
+    this.exists = exists;
   }
 }
 
@@ -213,7 +221,9 @@ async function refusalOf(response: Response): Promise<GloveRefusal> {
   } catch {
     // A state that cannot be read is not shown; the sentence still is.
   }
-  return new GloveRefusal(typeof body.detail === "string" ? body.detail : `HTTP ${response.status}`, response.status, gloves);
+  // Only the two hands are taken from it: the page asks about replacing by these names.
+  const exists = GLOVE_SIDES.filter((side) => Array.isArray(body.exists) && body.exists.includes(side));
+  return new GloveRefusal(typeof body.detail === "string" ? body.detail : `HTTP ${response.status}`, response.status, gloves, exists);
 }
 
 /** Read the gloves' state as it stands for `operator`, the page's. `watch` names the calibration this page is
@@ -284,4 +294,100 @@ export function confirmGloveStep(controlToken: string, operator: string, calibra
  * request is sent so that it survives the page closing. */
 export function cancelGloveCalibration(controlToken: string, operator: string, calibration: string, leaving = false): Promise<GloveState> {
   return change("/calibration/cancel", controlToken, { operator, calibration }, leaving);
+}
+
+/** One of an operator's calibration files as the station hands it out: the name to save it under, which the
+ * backend makes from the operator's name and the hand, and its bytes as they are stored. */
+export interface GloveFileOut {
+  /** The hand the file is for. */
+  side: GloveSide;
+  /** The name to save it under. */
+  name: string;
+  /** The file's bytes. */
+  bytes: Uint8Array<ArrayBuffer>;
+}
+
+/** Read one hand's file of an operator's. The request names the operator and the hand and nothing else. */
+function fetchGloveFile(controlToken: string, operator: string, side: GloveSide): Promise<GloveFileOut> {
+  return withTimeout(undefined, CHANGE_TIMEOUT_MS, async (bounded) => {
+    const response = await fetch(`${ROOT}/files/${side}?operator=${encodeURIComponent(operator)}`, { signal: bounded, headers: { "X-Control-Token": controlToken } });
+    if (!response.ok) throw await refusalOf(response);
+    const body = fieldsOf(await response.json());
+    // The name is saved under in this browser, so only a plain calibration file's name is taken for one.
+    if (typeof body.name !== "string" || !/^[A-Za-z0-9._-]+\.mcal$/.test(body.name) || typeof body.content !== "string") throw new SettingsParseError("glove calibration file is malformed");
+    let binary: string;
+    try {
+      binary = atob(body.content);
+    } catch {
+      throw new SettingsParseError("glove calibration file is malformed");
+    }
+    return { side, name: body.name, bytes: Uint8Array.from(binary, (char) => char.charCodeAt(0)) };
+  });
+}
+
+/** Read an operator's two calibration files to download them, the left glove's first: both, or the refusal of
+ * the one that could not be read, so that half a pair is never saved. */
+export function fetchGloveFiles(controlToken: string, operator: string): Promise<GloveFileOut[]> {
+  return Promise.all(GLOVE_SIDES.map((side) => fetchGloveFile(controlToken, operator, side)));
+}
+
+/** Have the browser save one file the station handed out, under its name, where this browser keeps its downloads. */
+export function saveInBrowser(file: GloveFileOut): void {
+  const address = URL.createObjectURL(new Blob([file.bytes], { type: "application/octet-stream" }));
+  const link = document.createElement("a");
+  link.href = address;
+  link.download = file.name;
+  // In the document for the click: some browsers start no download from a link that is not.
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  // After the click has been taken up: revoking at once can cancel the download it started.
+  setTimeout(() => URL.revokeObjectURL(address), 0);
+}
+
+/** Where copies of an operator's two files were written on the station computer, and what they are called there. */
+export interface GloveCopy extends GloveFiles {
+  /** The folder, as the station computer names it once every link in the path is followed. */
+  folder: string;
+}
+
+/**
+ * Have the backend write copies of an operator's two files into `folder`, a folder of the computer the backend
+ * runs on, both or neither. Files already there are left alone and the refusal names their hands
+ * (`GloveRefusal.exists`), unless `replace` is set.
+ */
+export function copyGloveFiles(controlToken: string, operator: string, folder: string, replace: boolean): Promise<GloveCopy> {
+  return withTimeout(undefined, COPY_TIMEOUT_MS, async (bounded) => {
+    const response = await fetch(`${ROOT}/files/copy`, {
+      method: "POST",
+      signal: bounded,
+      headers: { "Content-Type": "application/json", "X-Control-Token": controlToken },
+      body: JSON.stringify({ operator, folder, replace }),
+    });
+    if (!response.ok) throw await refusalOf(response);
+    const body = fieldsOf(await response.json());
+    if (typeof body.folder !== "string" || typeof body.left !== "string" || typeof body.right !== "string") throw new SettingsParseError("glove calibration copy is malformed");
+    return { folder: body.folder, left: body.left, right: body.right };
+  });
+}
+
+const COPY_FOLDER_KEY = "egocap.gloveCopyFolder";
+
+/** The folder last typed for a copy in this browser, or none. Storage can be blocked; that is not an error. */
+export function loadCopyFolder(): string {
+  try {
+    return window.localStorage.getItem(COPY_FOLDER_KEY) ?? "";
+  } catch {
+    // storage blocked: the folder is typed again
+    return "";
+  }
+}
+
+/** Remember the folder a copy was written to, in this browser, so it need not be typed again. */
+export function saveCopyFolder(folder: string): void {
+  try {
+    window.localStorage.setItem(COPY_FOLDER_KEY, folder);
+  } catch {
+    // storage blocked: the folder just is not remembered
+  }
 }

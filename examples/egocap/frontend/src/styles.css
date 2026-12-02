@@ -5083,6 +5083,30 @@ view count as in view and are fetched. */
   font-size: 13px;
 }
 
+/* The folder a copy of the two files goes into: its label says whose computer the path is on, so the box takes the
+   row's width and the button stays beside it. */
+.glovecal-out-copy {
+  align-items: flex-end;
+  margin-top: var(--space-2);
+}
+
+.glovecal-out-folder {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.glovecal-out-folder input {
+  width: 100%;
+  box-sizing: border-box;
+  height: 32px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
+  background: var(--canvas);
+  color: var(--text-main);
+  font: inherit;
+}
+
 /* The glove software's instruction under a step the station names itself: smaller than the name, still read from
    where the operator stands. */
 .glovecal-software {

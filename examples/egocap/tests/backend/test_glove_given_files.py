@@ -109,6 +109,12 @@ def test_the_two_files_are_taken_by_hand_whatever_they_were_called_where_they_we
         ({"left": {"name": "export.mcal", "content": "not base64!"}}, pairs.GIVEN_UNREADABLE.format(side="left")),
         ({"left": {"name": "export.mcal", "content": "é"}}, pairs.GIVEN_UNREADABLE.format(side="left")),
         ({"left": _sent(b"x" * (pairs.MAX_GIVEN_BYTES + 1))}, pairs.GIVEN_TOO_LARGE.format(side="left")),
+        # Past the limit by a whole group of three bytes: told from the text's length, before it is decoded.
+        ({"right": _sent(b"x" * (pairs.MAX_GIVEN_BYTES + 3))}, pairs.GIVEN_TOO_LARGE.format(side="right")),
+        (
+            {"left": {"name": "export.mcal", "content": "!" * (4 * pairs.MAX_GIVEN_BYTES)}},
+            pairs.GIVEN_TOO_LARGE.format(side="left"),
+        ),
     ],
 )
 def test_anything_but_one_nonempty_mcal_file_of_a_sane_size_for_each_hand_is_refused_in_words(change, sentence):
@@ -268,6 +274,16 @@ async def test_given_files_are_refused_under_a_take_during_a_calibration_and_for
     assert await refused() == (409, service.ALREADY_CALIBRATING)
     assert await refused("Sam") == (409, service.ALREADY_CALIBRATING)
     assert _files(rig.station.directory) == before
+
+
+async def test_a_given_pair_the_folder_cannot_take_is_refused_with_the_folders_sentence_and_changes_nothing(rig):
+    await _capturing(rig)
+    # Something that is no file has one of the pair's names, so the pair cannot be put in place.
+    (rig.station.directory / ALEX[1]).mkdir()
+    with pytest.raises(GloveRefusal) as refused:
+        await rig.gloves.use_files("Alex", _sent(GIVEN["left"]), _sent(GIVEN["right"]))
+    assert (refused.value.status, refused.value.detail) == (409, pairs.GIVEN_NOT_SAVED.format(operator="Alex"))
+    assert os.listdir(rig.station.directory) == [ALEX[1]] and rig.gloves.state("Alex")["found"] is not True
 
 
 async def test_a_backend_that_was_not_given_the_folder_takes_no_files(tmp_path, monkeypatch, unused_tcp_port):
