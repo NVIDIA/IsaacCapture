@@ -689,11 +689,13 @@ commit `32f0ab41a0db0f2710d6542a435f90ad452c3b73`.
 | `MHR/base_body_lod1.obj` | [SOMA-X @ `32f0ab41`](https://huggingface.co/nvidia/SOMA-X/blob/32f0ab41a0db0f2710d6542a435f90ad452c3b73/MHR/base_body_lod1.obj) | `e8bbb3f3681d76737635c10a9e6f6a058ad3d9be5a75547f84a578cea572e916` |
 | `MHR/SOMA_wrap_lod1.obj` | [SOMA-X @ `32f0ab41`](https://huggingface.co/nvidia/SOMA-X/blob/32f0ab41a0db0f2710d6542a435f90ad452c3b73/MHR/SOMA_wrap_lod1.obj) | `9ab7a2328d5b026c17ef1d09ed692ffeb68f96d3fc74970cba72e667dbe0f728` |
 
-The pinned references and hashes identify the converter assets. Asset-specific
-upstream license and attribution confirmation remains pending for
-`MHR/mhr_model_lod1.pt`, `MHR/base_body_lod1.obj`, and `MHR/SOMA_wrap_lod1.obj`.
-The SOMA-X repository license alone does not establish the terms for every
-upstream-derived asset; preserve the applicable upstream grants and notices.
+The pinned references and hashes identify the SOMA/MHR rig assets. The upstream
+MHR assets (`MHR/mhr_model_lod1.pt`, `MHR/base_body_lod1.obj`, and
+`MHR/SOMA_wrap_lod1.obj`) originate from
+[facebookresearch/MHR](https://github.com/facebookresearch/MHR) and are
+licensed under the Apache License 2.0, matching the SOMA-X repository license
+below. Preserve the applicable upstream grants and notices when redistributing
+these assets.
 
 The Apache-2.0 text below is the SOMA-X repository license
 ([versioned license](https://github.com/NVlabs/SOMA-X/blob/v0.3.0/LICENSE)).
@@ -911,14 +913,14 @@ The following packages are installed via `requirements.txt` and
 | rich | 14.3.3 | MIT | https://pypi.org/project/rich/ |
 | numpy | 2.4.4 | BSD-3-Clause | https://pypi.org/project/numpy/ |
 | scipy | 1.15.3 | BSD-3-Clause | https://pypi.org/project/scipy/ |
-| Pillow | >=13.0.0 | HPND (PIL) | https://pypi.org/project/pillow/ |
+| Pillow | >=13.0.0 | MIT-CMU | https://pypi.org/project/pillow/ |
 | pyyaml | 6.0.3 | MIT | https://pypi.org/project/pyyaml/ |
 | setuptools | >=83.0.0 | MIT | https://pypi.org/project/setuptools/ |
-| opencv-python | 4.11.0.86 | Apache-2.0 | https://pypi.org/project/opencv-python/ |
+| opencv-python | 4.11.0.86 | Apache-2.0 for OpenCV; MIT for packaging; PyPI wheels bundle FFmpeg/codecs under separate terms | https://pypi.org/project/opencv-python/ |
 | ffmpeg-python | 0.2.0 | Apache-2.0 | https://pypi.org/project/ffmpeg-python/ |
 | einops | 0.8.2 | MIT | https://pypi.org/project/einops/ |
 | imageio | 2.34.1 | BSD-2-Clause | https://pypi.org/project/imageio/ |
-| av | 13.1.0 | BSD-3-Clause | https://pypi.org/project/av/ |
+| av | 13.1.0 | BSD-3-Clause for wrapper; PyPI wheels bundle FFmpeg/codecs under separate terms | https://pypi.org/project/av/ |
 | safetensors | 0.7.0 | Apache-2.0 | https://pypi.org/project/safetensors/ |
 | trimesh | 4.11.3 | MIT | https://pypi.org/project/trimesh/ |
 | warp-lang | 1.11.1 | [Apache-2.0](https://github.com/NVIDIA/warp/blob/v1.11.1/LICENSE.md) | https://pypi.org/project/warp-lang/ |
