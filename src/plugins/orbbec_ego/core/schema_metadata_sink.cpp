@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 ORBBEC INC. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+#include "cancellation.hpp"
 #include "diagnostics.hpp"
-#include "inc/ego_camera/cancellation.hpp"
 #include "metadata_sink.hpp"
 
 #include <deviceio_trackers/orbbec_ego_calibration_tracker.hpp>

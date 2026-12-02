@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "calibration.hpp"
+#include "cancellation.hpp"
 #include "device_controls.hpp"
 #include "diagnostics.hpp"
 #include "ego_camera_impl.hpp"
-#include "inc/ego_camera/cancellation.hpp"
-#include "inc/ego_camera/sdk_timestamp.hpp"
+#include "sdk_timestamp.hpp"
 
 #include <oxr_utils/os_time.hpp>
 

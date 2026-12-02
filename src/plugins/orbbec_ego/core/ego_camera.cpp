@@ -5,10 +5,10 @@
 #    include "preview.hpp"
 #endif
 
+#include "cancellation.hpp"
 #include "device_controls.hpp"
 #include "diagnostics.hpp"
 #include "ego_camera_impl.hpp"
-#include "inc/ego_camera/cancellation.hpp"
 
 #include <oxr_utils/os_time.hpp>
 

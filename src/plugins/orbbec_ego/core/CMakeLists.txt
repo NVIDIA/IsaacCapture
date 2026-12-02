@@ -4,6 +4,7 @@
 set(ego_camera_core_sources
     ego_camera.cpp
     ego_camera_impl.hpp
+    cancellation.hpp
     ego_camera_video.cpp
     ego_camera_recovery.cpp
     ego_camera_controls.cpp
@@ -12,7 +13,7 @@ set(ego_camera_core_sources
     calibration.cpp
     calibration.hpp
     inc/ego_camera/calibration.hpp
-    inc/ego_camera/raw_calibration.hpp
+    raw_calibration.hpp
     device_diagnostics.cpp
     device_diagnostics.hpp
     device_controls.cpp
@@ -23,7 +24,7 @@ set(ego_camera_core_sources
     schema_metadata_sink.cpp
     sdk_timestamp.cpp
     inc/ego_camera/ego_camera.hpp
-    inc/ego_camera/sdk_timestamp.hpp
+    sdk_timestamp.hpp
 )
 
 if(ORBBEC_EGO_ENABLE_PREVIEW)

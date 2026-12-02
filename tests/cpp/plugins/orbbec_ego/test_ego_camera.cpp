@@ -1,11 +1,14 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 ORBBEC INC. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+#include "cancellation.hpp"
+#include "sdk_timestamp.hpp"
+#include "temporary_directory.hpp"
+
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_exception.hpp>
 #include <ego_camera/calibration.hpp>
-#include <ego_camera/cancellation.hpp>
 #include <ego_camera/ego_camera.hpp>
-#include <ego_camera/sdk_timestamp.hpp>
 
 #include <atomic>
 #include <chrono>
@@ -92,18 +95,9 @@ TEST_CASE("EGO SDK timestamps reject conversion overflow without losing the raw 
     CHECK(plugins::ego::sdk_timestamp_ns(maximum_us) == static_cast<int64_t>(maximum_us) * 1000);
     for (const auto invalid_us : { maximum_us + 1, std::numeric_limits<uint64_t>::max() })
     {
-        bool rejected = false;
-        try
-        {
-            plugins::ego::sdk_timestamp_ns(invalid_us);
-        }
-        catch (const std::overflow_error& error)
-        {
-            rejected = true;
-            CHECK(std::string(error.what()) ==
-                  "EGO SDK timestamp_us=" + std::to_string(invalid_us) + " exceeds int64 nanosecond range");
-        }
-        CHECK(rejected);
+        CHECK_THROWS_MATCHES(plugins::ego::sdk_timestamp_ns(invalid_us), std::overflow_error,
+                             Catch::Matchers::Message("EGO SDK timestamp_us=" + std::to_string(invalid_us) +
+                                                      " exceeds int64 nanosecond range"));
     }
 }
 
@@ -247,7 +241,8 @@ TEST_CASE("EGO IMU YAML rejects invalid transforms without partial updates", "[e
 
 TEST_CASE("EGO FrameSink writes raw MJPEG and forwards metadata", "[ego][writer][metadata]")
 {
-    const auto output = std::filesystem::temp_directory_path() / "isaacteleop_ego_camera_test.mjpg";
+    const TemporaryDirectory temp_dir;
+    const auto output = temp_dir.path() / "isaacteleop_ego_camera_test.mjpg";
     auto metadata_sink = std::make_unique<RecordingMetadataSink>();
     auto* metadata_sink_ptr = metadata_sink.get();
     {
@@ -273,13 +268,13 @@ TEST_CASE("EGO FrameSink writes raw MJPEG and forwards metadata", "[ego][writer]
     REQUIRE(bytes.size() == 6);
     REQUIRE(static_cast<uint8_t>(bytes.front()) == 0xff);
     REQUIRE(static_cast<uint8_t>(bytes.back()) == 0xd9);
-    std::filesystem::remove(output);
 }
 
 TEST_CASE("EGO capture refuses existing sidecars before creating sibling outputs", "[ego][writer]")
 {
-    const auto existing = std::filesystem::temp_directory_path() / "ego_existing_sidecar_test";
-    const auto sibling = std::filesystem::temp_directory_path() / "ego_new_sidecar_test";
+    const TemporaryDirectory temp_dir;
+    const auto existing = temp_dir.path() / "ego_existing_sidecar_test";
+    const auto sibling = temp_dir.path() / "ego_new_sidecar_test";
     {
         std::ofstream file(existing);
         file << "preserve";
@@ -289,12 +284,12 @@ TEST_CASE("EGO capture refuses existing sidecars before creating sibling outputs
     REQUIRE_THROWS_AS(plugins::ego::create_frame_sink(streams, "ego"), std::invalid_argument);
     CHECK(read_bytes(existing) == std::vector<uint8_t>{ 'p', 'r', 'e', 's', 'e', 'r', 'v', 'e' });
     CHECK_FALSE(std::filesystem::exists(sibling));
-    std::filesystem::remove(existing);
 }
 
 TEST_CASE("EGO capture rejects aliased outputs before creating files", "[ego][writer]")
 {
-    const auto output = std::filesystem::temp_directory_path() / "ego_aliased_output_test";
+    const TemporaryDirectory temp_dir;
+    const auto output = temp_dir.path() / "ego_aliased_output_test";
     const std::vector<plugins::ego::StreamConfig> streams{
         { core::OrbbecEgoCameraStream_ColorLeft, output.string() },
         { core::OrbbecEgoCameraStream_ColorRight, (output.parent_path() / "." / output.filename()).string() }
@@ -305,10 +300,11 @@ TEST_CASE("EGO capture rejects aliased outputs before creating files", "[ego][wr
 
 TEST_CASE("EGO FrameSink preserves H264 and H265 elementary stream bytes", "[ego][writer]")
 {
+    const TemporaryDirectory temp_dir;
     for (const auto format : { core::OrbbecEgoPixelFormat_H264, core::OrbbecEgoPixelFormat_H265 })
     {
         const auto suffix = format == core::OrbbecEgoPixelFormat_H264 ? ".h264" : ".h265";
-        const auto output = std::filesystem::temp_directory_path() / (std::string("isaacteleop_ego") + suffix);
+        const auto output = temp_dir.path() / (std::string("isaacteleop_ego") + suffix);
         size_t expected_size = 0;
         {
             plugins::ego::StreamConfig stream{ core::OrbbecEgoCameraStream_ColorLeft, output.string() };
@@ -329,7 +325,6 @@ TEST_CASE("EGO FrameSink preserves H264 and H265 elementary stream bytes", "[ego
         std::vector<char> bytes((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
         REQUIRE(bytes.size() == expected_size);
         CHECK(bytes[3] == 1);
-        std::filesystem::remove(output);
     }
 }
 
@@ -356,20 +351,11 @@ TEST_CASE("EGO resolved-profile certification closes automatic FPS bypass", "[eg
     stream.pixel_format = core::OrbbecEgoPixelFormat_H264;
     stream.fps = 0;
     CHECK_NOTHROW(plugins::ego::validate_resolved_stream_config(stream, 30));
-    // This target's Catch2 macro subset omits CHECK_THROWS_WITH, so inspect the exception explicitly.
-    bool rejected = false;
-    try
-    {
-        plugins::ego::validate_resolved_stream_config(stream, 60);
-    }
-    catch (const std::invalid_argument& error)
-    {
-        rejected = true;
-        CHECK(std::string(error.what()) ==
-              "resolved encoded profile is 60 FPS, but this build certifies encoded recording only through 30 FPS; "
-              "no profile fallback was attempted");
-    }
-    CHECK(rejected);
+    CHECK_THROWS_MATCHES(
+        plugins::ego::validate_resolved_stream_config(stream, 60), std::invalid_argument,
+        Catch::Matchers::Message(
+            "resolved encoded profile is 60 FPS, but this build certifies encoded recording only through 30 FPS; "
+            "no profile fallback was attempted"));
 
     stream.pixel_format = core::OrbbecEgoPixelFormat_H265;
     CHECK_THROWS(plugins::ego::validate_resolved_stream_config(stream, 60));
@@ -379,7 +365,8 @@ TEST_CASE("EGO resolved-profile certification closes automatic FPS bypass", "[eg
 
 TEST_CASE("EGO FrameSink resumes compressed recording at an IDR after a sequence gap", "[ego][writer]")
 {
-    const auto output = std::filesystem::temp_directory_path() / "isaacteleop_ego_gap.h264";
+    const TemporaryDirectory temp_dir;
+    const auto output = temp_dir.path() / "isaacteleop_ego_gap.h264";
     plugins::ego::StreamConfig stream{ core::OrbbecEgoCameraStream_ColorLeft, output.string() };
     stream.pixel_format = core::OrbbecEgoPixelFormat_H264;
     const std::vector<uint8_t> idr = { 0, 0, 0, 1, 0x67, 0x01, 0, 0, 0, 1, 0x68, 0x01, 0, 0, 0, 1, 0x65, 0x01 };
@@ -407,12 +394,12 @@ TEST_CASE("EGO FrameSink resumes compressed recording at an IDR after a sequence
     std::ifstream input(output, std::ios::binary);
     std::vector<char> bytes((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
     REQUIRE(bytes.size() == idr.size() * 2);
-    std::filesystem::remove(output);
 }
 
 TEST_CASE("EGO FrameSink starts every capture epoch at a parameterized IDR", "[ego][writer][reconnect]")
 {
-    const auto output = std::filesystem::temp_directory_path() / "isaacteleop_ego_epoch.h264";
+    const TemporaryDirectory temp_dir;
+    const auto output = temp_dir.path() / "isaacteleop_ego_epoch.h264";
     plugins::ego::StreamConfig stream{ core::OrbbecEgoCameraStream_ColorLeft, output.string() };
     stream.pixel_format = core::OrbbecEgoPixelFormat_H264;
     const auto idr = parameterized_idr(stream.pixel_format);
@@ -440,11 +427,11 @@ TEST_CASE("EGO FrameSink starts every capture epoch at a parameterized IDR", "[e
     expected.insert(expected.end(), p_frame.begin(), p_frame.end());
     expected.insert(expected.end(), idr.begin(), idr.end());
     REQUIRE(read_bytes(output) == expected);
-    std::filesystem::remove(output);
 }
 
 TEST_CASE("EGO FrameSink removes legacy and firmware 1.1.1 timestamp SEI", "[ego][writer]")
 {
+    const TemporaryDirectory temp_dir;
     for (const auto format : { core::OrbbecEgoPixelFormat_H264, core::OrbbecEgoPixelFormat_H265 })
     {
         const auto frame_field = format == core::OrbbecEgoPixelFormat_H264 ? "frameId" : "frame_seq";
@@ -456,8 +443,8 @@ TEST_CASE("EGO FrameSink removes legacy and firmware 1.1.1 timestamp SEI", "[ego
         for (size_t index = 0; index < timestamp_payloads.size(); ++index)
         {
             const auto codec = format == core::OrbbecEgoPixelFormat_H264 ? "h264" : "h265";
-            const auto output = std::filesystem::temp_directory_path() /
-                                (std::string("isaacteleop_ego_timestamp_") + codec + "_" + std::to_string(index));
+            const auto output =
+                temp_dir.path() / (std::string("isaacteleop_ego_timestamp_") + codec + "_" + std::to_string(index));
             const auto expected = parameterized_idr(format);
             auto encoded = expected;
             append_sei(encoded, format, timestamp_payloads[index]);
@@ -482,13 +469,13 @@ TEST_CASE("EGO FrameSink removes legacy and firmware 1.1.1 timestamp SEI", "[ego
             }
 
             REQUIRE(read_bytes(output) == expected);
-            std::filesystem::remove(output);
         }
     }
 }
 
 TEST_CASE("EGO FrameSink preserves non-timestamp H264 and H265 SEI", "[ego][writer]")
 {
+    const TemporaryDirectory temp_dir;
     for (const auto format : { core::OrbbecEgoPixelFormat_H264, core::OrbbecEgoPixelFormat_H265 })
     {
         const auto frame_field = format == core::OrbbecEgoPixelFormat_H264 ? "frameId" : "frame_seq";
@@ -501,8 +488,7 @@ TEST_CASE("EGO FrameSink preserves non-timestamp H264 and H265 SEI", "[ego][writ
                 std::string(format == core::OrbbecEgoPixelFormat_H264 ? "frame_seq" : "frameId") + "=1",
         };
         const auto codec = format == core::OrbbecEgoPixelFormat_H264 ? "h264" : "h265";
-        const auto output =
-            std::filesystem::temp_directory_path() / (std::string("isaacteleop_ego_ordinary_sei_") + codec);
+        const auto output = temp_dir.path() / (std::string("isaacteleop_ego_ordinary_sei_") + codec);
         auto encoded = parameterized_idr(format);
         for (const auto& payload : ordinary_payloads)
             append_sei(encoded, format, payload);
@@ -526,17 +512,16 @@ TEST_CASE("EGO FrameSink preserves non-timestamp H264 and H265 SEI", "[ego][writ
         }
 
         REQUIRE(read_bytes(output) == encoded);
-        std::filesystem::remove(output);
     }
 }
 
 TEST_CASE("EGO FrameSink observers share the canonical recording gate", "[ego][writer][preview]")
 {
+    const TemporaryDirectory temp_dir;
     for (const auto format : { core::OrbbecEgoPixelFormat_H264, core::OrbbecEgoPixelFormat_H265 })
     {
-        const auto output = std::filesystem::temp_directory_path() /
-                            (std::string("isaacteleop_ego_observer_") + std::to_string(static_cast<int>(format)));
-        std::filesystem::remove(output);
+        const auto output =
+            temp_dir.path() / (std::string("isaacteleop_ego_observer_") + std::to_string(static_cast<int>(format)));
         plugins::ego::StreamConfig stream{ core::OrbbecEgoCameraStream_ColorLeft, output.string() };
         stream.pixel_format = format;
         auto metadata = std::make_unique<RecordingMetadataSink>();
@@ -616,14 +601,13 @@ TEST_CASE("EGO FrameSink observers share the canonical recording gate", "[ego][w
         CHECK(observed.back().encoded_data == canonical_idr);
         CHECK(metadata_ptr->frames.size() == observed.size());
         sink.reset();
-        std::filesystem::remove(output);
     }
 }
 
 TEST_CASE("EGO FrameSink observers work without a metadata sink", "[ego][writer][preview]")
 {
-    const auto output = std::filesystem::temp_directory_path() / "isaacteleop_ego_observer_no_metadata.mjpg";
-    std::filesystem::remove(output);
+    const TemporaryDirectory temp_dir;
+    const auto output = temp_dir.path() / "isaacteleop_ego_observer_no_metadata.mjpg";
     size_t observations = 0;
     {
         plugins::ego::FrameSink sink({ { core::OrbbecEgoCameraStream_ColorLeft, output.string() } });
@@ -641,7 +625,6 @@ TEST_CASE("EGO FrameSink observers work without a metadata sink", "[ego][writer]
                       });
     }
     CHECK(observations == 1);
-    std::filesystem::remove(output);
 }
 
 TEST_CASE("EGO startup waits respond to cancellation without waiting for readiness timeout", "[ego][shutdown]")

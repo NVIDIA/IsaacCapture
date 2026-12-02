@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include "ego_camera.hpp"
+#include "inc/ego_camera/ego_camera.hpp"
 
 #include <algorithm>
 #include <chrono>

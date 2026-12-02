@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 ORBBEC INC. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-#include "inc/ego_camera/sdk_timestamp.hpp"
+#include "sdk_timestamp.hpp"
 
 #include <limits>
 #include <stdexcept>

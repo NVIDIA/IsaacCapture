@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 ORBBEC INC. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+#include "raw_calibration.hpp"
+
 #include <catch2/catch_test_macros.hpp>
-#include <ego_camera/raw_calibration.hpp>
 
 #include <array>
 #include <cstddef>

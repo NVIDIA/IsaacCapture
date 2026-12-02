@@ -3,7 +3,7 @@
 
 #include "calibration.hpp"
 
-#include "inc/ego_camera/raw_calibration.hpp"
+#include "raw_calibration.hpp"
 
 #include <yaml-cpp/yaml.h>
 

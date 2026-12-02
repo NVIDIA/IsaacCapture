@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 ORBBEC INC. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+#include "cancellation.hpp"
 #include "device_controls.hpp"
 #include "diagnostics.hpp"
 #include "ego_camera_impl.hpp"
-#include "inc/ego_camera/cancellation.hpp"
 
 #include <algorithm>
 #include <cmath>
