@@ -147,7 +147,7 @@ export interface CalibrationFile {
   /** The figures that say how good the calibration is, by name; absent when the file states none. */
   quality?: Record<string, number>;
   /** Why an installed file is not trusted as it stands, as a sentence; absent when nothing is wrong with it. A
-   * position or offsets file made with another tracking source is one. */
+   * position file made with another tracking source is one. */
   problem?: string;
 }
 
