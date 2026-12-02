@@ -220,10 +220,10 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
     to come close and go far. The result shows the lens model, its coefficients by name, and how far from the
     optical axis a corner was seen beside the angle of the picture's own corner, and names the take it is of. A
     refusal from the backend is shown in the backend's words.
-  - *The take recorder* (`CalibrationRecorder.tsx`), shared by the headset and the glove tool. While a take
+  - *The take recorder* (`CalibrationRecorder.tsx`), which the headset tool shows. While a take
     records it shows the guide's record and keeps no limits of its own: one large lead line (the guide's first
     hint, its ready line, or why there is no live guidance); the live picture with the clock and, laid over it,
-    how many views sampled each area (`coverage.density`); the measures under Board, Picture, Head and Hands,
+    how many views sampled each area (`coverage.density`); the measures under Board, Picture and Head,
     each a name, a figure with what the guide asks of it, and a bar only where the guide states a target
     (`views_needed`, `board_corners`, `coverage.asked`, `evidence.asked`, `head.asked`,
     `head.health.sound_seconds_wanted`); the head-tracking line from `head.health` (the figure in millimeters per
@@ -232,19 +232,6 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
     how to record is hidden while a live guide leads. A take's start, its being kept and its being discarded make
     a sound (`calibrationCues.ts`: spoken where the browser has a voice, tones where it has none); a checkbox
     under the buttons switches the sounds off, kept per browser in `localStorage` under `egocap.calibrationCues`.
-  - *Controller–glove offset* (`GloveOffsetDialog.tsx`, `GloveLabeler.tsx`): record a take, click the true
-    fingertips on sampled frames, fit, install. The labelling step says which description of the head camera the
-    hands are projected with: the corrected picture's for a take recorded corrected, else the camera as calibrated.
-    Before any click, a band across the top of the labelling surface shows the session's `warnings` as sent and
-    the instruction to check that the controller axes sit on the real controllers. Each fitted hand's row shows
-    the clicks and frames its fit rests on, as the backend counted them, the backend's word for the fit beside
-    its error (**PASS** or **REVIEW**, with the backend's sentence under a fit to review; the page judges no fit
-    itself) and the offset the fit left. The Fit
-    card says where the fit starts: from the installed offsets, from zero because none are installed (by the
-    overview's list of files), or from zero because the installed ones could not be started from; where the
-    session warns of its offsets, the warning is the only statement. An install
-    whose file went in while the calibration log could not be written (a 503 that carries `installed: true`) is
-    shown as installed, with the backend's sentence beside it.
   - *Glove calibration* (`GloveCalibrationDialog.tsx`, `glovesApi.ts`) runs the glove maker's own calibration
     for the operator. Every call names the page's operator, and each reply is the state as it stands for that
     operator. Opening the tool has the operator's files looked for (`POST /api/gloves/operator`) and changes
