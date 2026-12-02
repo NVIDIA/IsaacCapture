@@ -82,6 +82,7 @@ def test_get_reports_defaults_and_the_accepted_types(tmp_path):
         "camera_type": None,
         "camera_types": list(CAMERA_TYPES),
         "camera_roles": {"ego": None, "wrist_left": None, "wrist_right": None},
+        "camera_labels": {},
         "roles": ["ego", "wrist_left", "wrist_right"],
         "task_file": None,
         "preselected_task": None,
@@ -453,7 +454,7 @@ def test_a_settings_file_saved_before_the_requirement_existed_or_unreadable_does
 
 def test_the_calibration_requirement_is_saved_while_a_station_is_in_use(tmp_path):
     client = _client(tmp_path)
-    selected = SimpleNamespace(camera_type="oak_d", camera_roles={"ego": "cam_head"})
+    selected = SimpleNamespace(camera_type="oak_d", camera_roles={"ego": "cam_head"}, camera_labels={})
     client.app.state.station_service = SimpleNamespace(registry=SimpleNamespace(selected=selected))
     saved = client.put("/api/operator-settings", json={"require_calibration": True}, headers=AUTH)
     assert saved.status_code == 200 and saved.json()["require_calibration"] is True

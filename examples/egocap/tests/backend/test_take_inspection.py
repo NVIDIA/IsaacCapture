@@ -333,6 +333,39 @@ async def test_a_take_is_described_by_its_cameras_and_the_calibration_its_own_se
     assert str(output) not in json.dumps(described)
 
 
+async def test_a_cameras_role_is_the_one_its_session_recorded_and_not_the_one_the_station_gives_it_today(
+    tool, host, output
+):
+    # Recorded while the wrist camera was the right wrist, with session files that name no camera; since then
+    # the station gave that camera the left wrist. The session's own record is asked before the station.
+    (output / "session_a" / "camera_roles.json").write_text(
+        json.dumps({"version": 1, "camera_roles": {"ego": HEAD, "wrist_left": None, "wrist_right": WRIST}})
+    )
+    freeze(
+        output / "session_a",
+        HEAD_INTRINSICS,
+        {key: value for key, value in good_record().items() if key != "camera"},
+    )
+    assert host.roles["wrist_left"] == WRIST
+    described = await tool.describe(TAKE)
+    roles = {row["camera"]: (row["role"], row["role_told_by"]) for row in described["cameras"]}
+    assert roles == {HEAD: ("ego", "take"), WRIST: ("wrist_right", "take")}
+    # A session file stamped for a camera still tells first: the record is asked only where no file names it.
+    freeze(output / "session_a", "left_wrist_camera_intrinsics.json", good_record(camera=WRIST))
+    again = await tool.describe(TAKE)
+    assert {row["camera"]: row["role"] for row in again["cameras"]}[WRIST] == "wrist_left"
+    # A camera the record does not name falls back on the station's roles of today.
+    (output / "session_a" / "left_wrist_camera_intrinsics.json").unlink()
+    (output / "session_a" / "camera_roles.json").write_text(
+        json.dumps({"version": 1, "camera_roles": {"ego": HEAD, "wrist_left": None, "wrist_right": None}})
+    )
+    last = await tool.describe(TAKE)
+    assert {row["camera"]: (row["role"], row["role_told_by"]) for row in last["cameras"]}[WRIST] == (
+        "wrist_left",
+        "station",
+    )
+
+
 async def test_a_camera_nothing_tells_the_role_of_has_none_and_a_copy_that_exists_is_said(tool, host, output):
     host.roles = {"ego": None, "wrist_left": None, "wrist_right": None}
     (output / "session_a" / HEAD_INTRINSICS).write_text("{ not json")

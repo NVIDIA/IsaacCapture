@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -87,10 +88,22 @@ OPENXR = '{"pose_source": "openxr"}'
 ANOTHER_TRACKING = "{name} was made with another tracking source or another tool: calibrate again"
 
 
+#: The camera each file of a camera names, as a solve stamps it: the one in the file's role at this station.
+#: A file that names none warns, which is its own subject (test_lens_confirmation.py).
+STAMPED_FOR = {
+    "head_camera_intrinsics.json": "cam_head",
+    "head_camera_extrinsics.json": "cam_head",
+    "left_wrist_camera_intrinsics.json": "cam_left",
+}
+
+
 def _calibrate(tmp_path, *names: str, content: str = OPENXR) -> None:
     (tmp_path / "calibration").mkdir(exist_ok=True)
     for name in names:
-        (tmp_path / "calibration" / name).write_text(content)
+        text = content
+        if name in STAMPED_FOR and content.startswith("{") and content.endswith("}"):
+            text = json.dumps({**json.loads(content), "camera": STAMPED_FOR[name]})
+        (tmp_path / "calibration" / name).write_text(text)
 
 
 def test_every_device_the_station_needs_passes_and_an_unused_wrist_is_skipped(tmp_path):

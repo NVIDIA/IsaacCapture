@@ -24,7 +24,12 @@ from egocap.calibration.rectify import OutputGeometry, plan_rectification
 from egocap_web import app as app_module
 from egocap_web.auto_align import AutoAligner
 from egocap_web.calibration_common import ROLE_PHRASES
-from egocap_web.rectification_service import RECTIFIED_NOW, ROLE_DISAGREES_NOTE, standing
+from egocap_web.rectification_service import (
+    RECTIFIED_NOW,
+    ROLE_DISAGREES_NOTE,
+    ROLE_FOLLOWS_STATION_NOTE,
+    standing,
+)
 from egocap_web.station_config import load_station_config
 from egocap_web.streams_state import (
     LENS_CHANGED,
@@ -263,15 +268,17 @@ def test_the_tool_shows_the_launchers_camera_for_each_role_and_says_where_the_st
         ROLE_DISAGREES_NOTE.format(bridged=repr(name), phrase=ROLE_PHRASES[role], assigned="no camera")
         for name, _size, role in CAMERAS
     ]
-    # A station whose wrists are given to each other's cameras: the launcher's camera is shown, and it is said.
+    # A station whose wrists are given to each other's cameras, both bridged: each role shows the camera the
+    # station gives it, as the next start will take it, and what the launcher started it as is said.
     crossed = [("ego", "head"), ("wrist_left", "right_wrist"), ("wrist_right", "left_wrist")]
     listing = standing(run.calibration, crossed, run.state)
-    assert [row["camera"] for row in listing["cameras"]] == NAMES
+    assert [row["camera"] for row in listing["cameras"]] == ["head", "right_wrist", "left_wrist"]
+    assert [row["started_as"] for row in listing["cameras"]] == ["ego", "wrist_right", "wrist_left"]
     assert listing["notes"] == [
-        ROLE_DISAGREES_NOTE.format(
+        ROLE_FOLLOWS_STATION_NOTE.format(
             bridged="'left_wrist'", phrase="left wrist camera", assigned="camera 'right_wrist'"
         ),
-        ROLE_DISAGREES_NOTE.format(
+        ROLE_FOLLOWS_STATION_NOTE.format(
             bridged="'right_wrist'", phrase="right wrist camera", assigned="camera 'left_wrist'"
         ),
     ]

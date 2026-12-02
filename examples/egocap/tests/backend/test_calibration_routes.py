@@ -1110,14 +1110,19 @@ def test_the_real_application_records_a_calibration_take_and_gives_the_operators
             assert stopped["phase"] == "saved", stopped
             episode = output / stopped["take"]
             assert (episode / "zarr.json").is_file() and (episode / "head_human_camera.mp4").is_file()
-            # No launcher named a streams state: nothing is corrected, and the session is what it ever was. It
-            # carries the station's files under their own names, the lens under the role's, and no record of a
-            # rectification and no second lens file.
+            # No launcher named a streams state: nothing is corrected. The session carries the station's files
+            # under their own names, the lens under the role's, the record of which camera filled each role,
+            # and no record of a rectification and no second lens file.
             carried = sorted(path.name for path in episode.parent.glob("*.json"))
-            assert carried == ["head_camera_intrinsics.json"]
+            assert carried == ["camera_roles.json", "head_camera_intrinsics.json"]
             assert (episode.parent / "head_camera_intrinsics.json").read_bytes() == lens
+            roles = (episode.parent / "camera_roles.json").read_bytes()
+            assert json.loads(roles)["camera_roles"]["ego"] == "head_human_camera"
             assets = dict(zarr.open_group(str(episode), mode="r").attrs)["calibration_assets"]
-            assert assets == {"head_camera_intrinsics.json": hashlib.sha256(lens).hexdigest()}
+            assert assets == {
+                "head_camera_intrinsics.json": hashlib.sha256(lens).hexdigest(),
+                "camera_roles.json": hashlib.sha256(roles).hexdigest(),
+            }
             # The take was recorded under the calibration task, and the operator's own is back on the page.
             manifest = json.loads((episode.parent / ".recording" / f"{episode.name}.json").read_text())
             assert (manifest["task"], manifest["operator"]) == ("Calibration: head camera", "alex")
@@ -1288,6 +1293,7 @@ def test_the_real_application_refuses_the_lens_of_a_corrected_camera_and_records
             # The station's other files are carried as ever.
             assert json.loads((episode.parent / "head_camera_extrinsics.json").read_text()) == POSITION
             assert sorted(path.name for path in episode.parent.glob("*.json")) == [
+                "camera_roles.json",
                 "head_camera_extrinsics.json",
                 "head_camera_intrinsics.json",
                 "head_camera_lens_intrinsics.json",

@@ -152,7 +152,9 @@ async def test_a_take_is_held_for_the_moment_the_station_in_use_is_being_changed
     session.events.clear()
     await service.update(bench_id, {"camera_roles": {"wrist_left": None}})
     assert during[-1] == (STATION_CHANGING, "Bench A") and service.block_reason() is None
-    assert session.events == []  # and the batch is rotated only for a change of the label
+    # The batch ends with the roles in effect as with the label: a session keeps the calibration files and
+    # the record of the roles it opened with. The label itself did not change.
+    assert session.events == [("rotate", "")]
     # A change that does not touch the station in use holds nothing.
     await service.update(cart_id, {"camera_roles": {"wrist_left": None}})
     assert during[-1] == (None, "Bench A")
@@ -176,7 +178,7 @@ async def test_renaming_the_station_in_use_carries_its_day_to_the_new_name(tmp_p
     session.events.clear()
     await service.update(bench_id, {"camera_roles": {"wrist_left": None}})
     assert service.registry.selected.camera_roles == {"ego": "cam_head", "wrist_left": None, "wrist_right": None}
-    assert session.events == []  # the label did not change
+    assert session.events == [("rotate", "")]  # the label did not change; the roles in effect did
 
 
 async def test_a_station_that_is_not_in_use_has_its_rename_recorded_too(tmp_path):

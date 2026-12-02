@@ -48,6 +48,8 @@ from .auto_align import AutoAligner
 from .calibration_check import LiveCheckService
 from .calibration_check_pictures import VideoRoom
 from .calibration_frames import NewestFrames, WatchedLiveKitSource
+from .calibration_moves import MoveUnfinished
+from .calibration_moves import recover as recover_moves
 from .calibration_routes import router as calibration_router
 from .calibration_service import (
     TAKE_BEING_WRITTEN,
@@ -91,6 +93,7 @@ from .recordings import router as recordings_router
 from .rectification_routes import router as rectification_router
 from .rectification_service import RectificationService
 from .session_locks import SessionLocks
+from .session_roles import SessionRoles
 from .settings_routes import EffectiveSettings
 from .settings_routes import router as settings_router
 from .setup_routes import router as setup_router
@@ -100,10 +103,11 @@ from .station_config import (
     ResolvedStation,
     StationConfigError,
     load_station_config,
+    recording_output_root,
     station_config_path_from_env,
 )
 from .station_routes import router as station_router
-from .station_service import TAKE_IN_PROGRESS, StationService, session_adapter
+from .station_service import TAKE_IN_PROGRESS, StationService, journal_saver, session_adapter
 from .station_uptime import DOWN, READY, RECORDING, UPTIME_DIR, UptimeLog, UptimeSampler
 from .stations import TRACKING_DEVICES, StationError, StationStore, station_store_path
 from .streams_state import (
@@ -188,9 +192,7 @@ def _recording_output_root(station_data_dir: Path | None = None) -> Path:
     docstring for the same rule applied to capture configuration). Resolves
     from the station YAML's ``recording.data_dir`` when configured, else the
     fixed development default."""
-    if station_data_dir is not None:
-        return station_data_dir
-    return Path("./recordings").expanduser()
+    return recording_output_root(station_data_dir)
 
 
 # Per-station calibration files copied into every new session (and, once there, into each
@@ -349,6 +351,7 @@ def _recording_config_factory(
     qc_policy: CaptureQcPolicy | None = CaptureQcPolicy(),
     opens_sessions: bool = True,
     glove_assets: Callable[[], tuple[CalibrationAsset, ...]] | None = None,
+    roles_record: Callable[[], tuple[CalibrationAsset, ...]] | None = None,
 ):
     """Builds the real ``ServiceConfig`` lazily, read fresh each time the
     coordinator actually opens/reopens a session (not once at import time)
@@ -370,7 +373,8 @@ def _recording_config_factory(
     ``session_files`` are the files a session carries because this run corrects a camera's video; see
     ``_session_calibration_assets``. ``glove_assets``, read at each session open, are the copy of the glove
     calibration files capture runs with, at a station with gloves; for the configuration that only looks, the
-    same two names with nothing to copy.
+    same two names with nothing to copy. ``roles_record``, read at each session open too, is the session's
+    record of which camera filled each role (session_roles.py).
 
     ``qc_policy`` is the station's capture-QC policy, resolved once at backend start. Every camera, however it
     arrives, and the tracking pose streams are judged by it, so no take is recorded as unjudged unless the
@@ -440,7 +444,8 @@ def _recording_config_factory(
             # A take the checks mark bad is finalized apart from its session where the station says so.
             quarantine=qc_policy.quarantine,
             calibration_assets=_session_calibration_assets(session_files, opens_sessions=opens_sessions)
-            + (glove_assets() if glove_assets is not None else ()),
+            + (glove_assets() if glove_assets is not None else ())
+            + (roles_record() if roles_record is not None else ()),
             station_label=station_label() if callable(station_label) else station_label,
         )
         largest_decoded_frame_bytes = max((cam.width * cam.height * 3 for cam in video_sources), default=0)
@@ -834,11 +839,25 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # The station's time today, observed rather than entered: see the sampler started below.
     station_uptime = UptimeLog(recording_output_root / UPTIME_DIR)
     app.state.station_uptime = station_uptime
+    # A change of the camera roles that an earlier run left half-way through moving the lens files is ended
+    # here, before anything reads a calibration file or a role: finished, since the journal is its commit, or
+    # dropped when it can no longer be finished and changed no file. A journal that stays holds every take,
+    # with the sentence that says what to do.
+    stations_store = StationStore(station_store_path(operator_settings_file))
+    moves_finished: tuple[str, ...] = ()
+    try:
+        moves_finished = recover_moves(
+            calibration_dir(), journal_saver(stations_store, app.state.operator_settings_store)
+        )
+    except MoveUnfinished as unfinished:
+        logger.error("A move of lens files is not ended (the lines above say why): %s", unfinished)
     # What the launcher did to each camera's stream, read once: the bridge takes its arguments only at start.
     streams = streams_state_from_env()
     # The files every session of a run that corrects a camera carries, written here once.
     session_files = SessionFiles(streams, calibration_dir)
     session_files.ensure()
+    # Which camera fills each role, as every session states it; the station service below knows the roles.
+    session_roles = SessionRoles(lambda: station_service.roles_in_effect(), streams)
 
     def recording_config(
         on_video_sources: Callable[[frozenset[str], frozenset[str]], None] | None, opens_sessions: bool = True
@@ -862,6 +881,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             # configuration that only looks names the two files and takes no copy: asking for the copy is how
             # the glove service knows which pair the open session holds.
             glove_assets=(lambda: gloves.session_assets()) if opens_sessions else (lambda: gloves.archive_names()),
+            # Written when a session opens; the configuration that only looks names the file.
+            roles_record=session_roles.session_asset if opens_sessions else session_roles.named,
         )
 
     coordinator = RecordingSessionCoordinator(
@@ -915,7 +936,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # The station registry sits beside the operator settings. Its selected station names what is recorded and
     # shown; with no station selected the deployment's own label stays in effect.
     station_service = StationService(
-        StationStore(station_store_path(operator_settings_file)),
+        stations_store,
         session_adapter(
             offered_cameras=monitor.offered_camera_names,
             change_blocked=lambda: _station_change_blocked(coordinator),
@@ -926,6 +947,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             renamed=station_uptime.rename,
         ),
         default_label=config.station_label,
+        # What the launcher started each bridged camera as, and what the lens files say of the cameras now
+        # in the roles: the Station tab lists both beside the assignment. The lens files follow their camera
+        # when the roles in effect change, the camera setup's included.
+        streams=streams,
+        calibration_dir=calibration_dir,
+        camera_setup=app.state.operator_settings_store.current,
+        finished=moves_finished,
     )
     app.state.station_service = station_service
     monitor.set_station_label(station_service.label())

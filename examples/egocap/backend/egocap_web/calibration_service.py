@@ -95,6 +95,7 @@ from .calibration_common import (
     with_sentences,
 )
 from .calibration_frames import DecodedFrame, NewestFrames
+from .calibration_moves import ROLE_WORDS, quoted
 from .capture_preview import TrackingSlot
 from .operator_settings import OperatorSettingsError, OperatorSettingsStore
 from .recording_adapter import (
@@ -367,6 +368,9 @@ class _Job:
     work_dir: Path
     #: The lens model solved; None for a solve of the position alone.
     model: str | None = None
+    #: The camera whose pictures were solved: the one in the role when the solve was asked for. An install is
+    #: refused once another camera, or none, fills the role.
+    camera: str | None = None
     #: What tells this solve from the one that replaces it: a page installs and reads the solve it names.
     id: str = field(default_factory=lambda: secrets.token_hex(8))
     #: How many usable frames apart the solve looks for the board; more than one only for a long take.
@@ -1583,6 +1587,7 @@ class CalibrationService:
                 take=self.take_name(episode),
                 work_dir=work_dir,
                 model=model,
+                camera=camera,
                 scan_step=scan_step,
             )
             # A task of its own, so the solve outlives the request that asked for it.
@@ -1829,11 +1834,21 @@ class CalibrationService:
     async def _install_and_carry(self, job: _Job, parts: Sequence[str], operator: str) -> dict[str, Any]:
         """Write the parts, then end the batch that predates them; the install's reply, which is of the solve
         that was installed whatever solve the service holds by then. A file that went in before the install
-        failed is the station's all the same, so the batch is ended for it too and the refusal says so."""
+        failed is the station's all the same, so the batch is ended for it too and the refusal says so.
+
+        Nothing is written while a move of lens files is not ended, or once the role is filled by another
+        camera than the one solved: the file would go under the role's name as that camera's."""
         written: list[str] = []
         unlogged: list[str] = []
         try:
-            await asyncio.to_thread(self._install, job, parts, operator, self.calibration_dir(), written, unlogged)
+            # Held against a change of the camera roles for as long as the files are written: a role that
+            # changed hands in between would get this camera's calibration under its name.
+            async with self._stations.roles_held() as half_done:
+                refusal = half_done or await self._role_changed_hands(job)
+                if refusal is not None:
+                    raise CalibrationRefusal(409, bounded(refusal))
+                directory = self.calibration_dir()
+                await asyncio.to_thread(self._install, job, parts, operator, directory, written, unlogged)
         except (station_store.StationStoreError, OSError) as failure:
             if isinstance(failure, OSError):
                 logger.exception("A calibration could not be installed")
@@ -1888,6 +1903,22 @@ class CalibrationService:
         if solved_here is not None and file_holds(Path(directory) / HEAD_EXTRINSICS, solved_here):
             return None
         return _as_text(position)
+
+    async def _role_changed_hands(self, job: _Job) -> str | None:
+        """Why a solve is not installed for its role: another camera than the one solved fills the role now,
+        or none does. None while the role holds the solve's camera. The caller holds the roles
+        (``roles_held``), so the answer stands until the files are written."""
+        await self.refresh_roles()
+        now = self.camera_for(job.role)
+        if now == job.camera:
+            return None
+        role = ROLE_WORDS[job.role]
+        holder = "has no camera now" if now is None else f"is filled by {quoted(now)} now"
+        return (
+            f"this solve is of camera {quoted(str(job.camera))}, and the {role} role {holder}; nothing was "
+            f"installed. Solve a take of the camera now in the role, or give the role back to "
+            f"{quoted(str(job.camera))}"
+        )
 
     @staticmethod
     def _partly_installed(

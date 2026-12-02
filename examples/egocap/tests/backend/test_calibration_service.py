@@ -36,7 +36,7 @@ from egocap.calibration.guidance import CaptureGuide
 from egocap.calibration.rectification_files import RECORD_UNREADABLE, TAKE_RECORDED_CORRECTED, write_plan
 from egocap.recording import episode_store
 from egocap_web import app as app_module
-from egocap_web import calibration_common, calibration_service, take_outcome
+from egocap_web import calibration_common, calibration_moves, calibration_service, take_outcome
 from egocap_web.calibration_common import (
     INSTALLED_UNLOGGED,
     NO_OPERATOR,
@@ -95,7 +95,8 @@ from egocap_web.rectification_service import (
     STREAMS_UNREAD_NOTE,
     declared_divisor,
 )
-from egocap_web.stations import GLOVE_DEVICES, TRACKING_DEVICES, StationError
+from egocap_web.station_service import StationService, session_adapter
+from egocap_web.stations import GLOVE_DEVICES, TRACKING_DEVICES, StationError, StationStore
 from egocap_web.streams_state import (
     LENS_CHANGED,
     SESSION_FILE_MISSING,
@@ -389,7 +390,20 @@ class World:
         self.sizes: dict[str, tuple[int, int]] = {HEAD: (640, 480), LEFT: (640, 480)}
         self.roles: dict[str, str | None] = {"ego": HEAD, "wrist_left": LEFT, "wrist_right": None}
         self.station: SimpleNamespace | None = SimpleNamespace(camera_roles=self.roles, camera_type=None)
-        self.stations = SimpleNamespace(registry=SimpleNamespace(selected=self.station))
+        #: What the station service answers an install that asks it to hold the roles: why nothing may be
+        #: installed now, and whether the roles are held at this moment.
+        self.half_done: str | None = None
+        self.roles_are_held = False
+
+        @contextlib.asynccontextmanager
+        async def roles_held():
+            self.roles_are_held = True
+            try:
+                yield self.half_done
+            finally:
+                self.roles_are_held = False
+
+        self.stations = SimpleNamespace(registry=SimpleNamespace(selected=self.station), roles_held=roles_held)
         self.stored_roles: dict[str, str | None] = {}
         self.stored_camera_type: str | None = None
         self.gate = Gate()
@@ -3938,6 +3952,141 @@ async def test_one_install_at_a_time(world, monkeypatch):
     )
     release.set()
     assert (await first)["installed"] == ["head_camera_intrinsics.json"]
+
+
+# --- a solve is installed for the camera it was made for -------------------------------------------------------
+
+
+def _calibration_files(world: World) -> dict[str, bytes]:
+    return {str(path): path.read_bytes() for path in sorted(world.calibration.rglob("*")) if path.is_file()}
+
+
+async def test_a_solve_is_not_installed_once_another_camera_fills_its_role(world, monkeypatch):
+    await solve_with(world, monkeypatch)
+    before = _calibration_files(world)
+    # The head role changed hands between the solve and the press of Install.
+    world.roles["ego"] = REMOTE
+    await refused(
+        world.service.install({"operator": "alex", "what": ["intrinsics"]}),
+        409,
+        f"this solve is of camera '{HEAD}', and the head role is filled by '{REMOTE}' now; nothing was installed. "
+        f"Solve a take of the camera now in the role, or give the role back to '{HEAD}'",
+    )
+    assert _calibration_files(world) == before and world.service.job_status()["installed"] == []
+    # A role left with no camera is said in its own words.
+    world.roles["ego"] = None
+    await refused(
+        world.service.install({"operator": "alex", "what": ["intrinsics"]}),
+        409,
+        f"this solve is of camera '{HEAD}', and the head role has no camera now; nothing was installed. Solve a "
+        f"take of the camera now in the role, or give the role back to '{HEAD}'",
+    )
+    assert _calibration_files(world) == before
+    # Given back to its camera, the same solve installs: the refusal left it free to be installed.
+    world.roles["ego"] = HEAD
+    job = await world.service.install({"operator": "alex", "what": ["intrinsics"]})
+    assert job["installed"] == ["head_camera_intrinsics.json"]
+
+
+async def test_with_no_station_in_use_a_solve_is_held_to_the_camera_setups_roles_as_they_are_saved_now(
+    world, monkeypatch
+):
+    world.station = None
+    world.stations.registry.selected = None
+    world.stored_roles = {"ego": HEAD}
+    await solve_with(world, monkeypatch)
+    # Saved by another page meanwhile: read again at the install, not remembered from the solve.
+    world.stored_roles = {"ego": REMOTE}
+    detail = await refused(world.service.install({"operator": "alex", "what": ["intrinsics"]}), 409)
+    assert detail.startswith(f"this solve is of camera '{HEAD}', and the head role is filled by '{REMOTE}' now")
+    assert not (world.calibration / "head_camera_intrinsics.json").exists()
+
+
+async def test_nothing_is_installed_while_a_move_of_lens_files_is_not_ended(world, monkeypatch):
+    await solve_with(world, monkeypatch)
+    before = _calibration_files(world)
+    world.half_done = "the lens files were being moved; no take is recorded until the backend has finished it"
+    await refused(world.service.install({"operator": "alex", "what": ["intrinsics"]}), 409, world.half_done)
+    assert _calibration_files(world) == before and world.service.job_status()["installed"] == []
+    world.half_done = None
+    assert (await world.service.install({"operator": "alex", "what": ["intrinsics"]}))["installed"]
+
+
+async def test_the_roles_are_held_for_as_long_as_an_install_writes_its_files(world, monkeypatch):
+    await solve_with(world, monkeypatch)
+    install, seen = station_store.install, []
+
+    def watched(*arguments, **options):
+        seen.append(world.roles_are_held)
+        return install(*arguments, **options)
+
+    monkeypatch.setattr(station_store, "install", watched)
+    await world.service.install({"operator": "alex", "what": ["intrinsics", "extrinsics"]})
+    # Held while each file went in, and let go once they were written.
+    assert seen == [True, True] and world.roles_are_held is False
+
+
+async def test_an_install_asked_for_during_a_change_of_roles_waits_for_it_and_is_then_refused(
+    world, monkeypatch, tmp_path
+):
+    async def rotate() -> None:
+        return None
+
+    # The real station service in place of the stand-in: its lock is what the install and the change share.
+    stations = StationService(
+        StationStore(tmp_path / "state" / "stations.json"),
+        session_adapter(
+            offered_cameras=lambda: None,
+            change_blocked=lambda: None,
+            show_label=lambda label: None,
+            rotate_batch=rotate,
+            renamed=lambda previous, name: None,
+        ),
+        "Deployment",
+        calibration_dir=lambda: world.calibration,
+    )
+    station = await stations.add({"name": "Bench A", "camera_roles": {"ego": HEAD, "wrist_left": LEFT}})
+    await stations.select(station.station_id)
+    world.service._stations = stations
+    await solve_with(world, monkeypatch)
+    # Each camera's lens under its role, so that exchanging the two moves both files.
+    world.calibration.mkdir(exist_ok=True)
+    for name, camera in (("head_camera_intrinsics.json", HEAD), ("left_wrist_camera_intrinsics.json", LEFT)):
+        (world.calibration / name).write_text(json.dumps({"camera": camera, "lens_of": camera}))
+    entered, release = threading.Event(), threading.Event()
+    finish = calibration_moves._finish
+
+    def slow(*arguments, **options):
+        entered.set()
+        assert release.wait(10)
+        return finish(*arguments, **options)
+
+    monkeypatch.setattr(calibration_moves, "_finish", slow)
+    exchanged = {"camera_roles": {"ego": LEFT, "wrist_left": HEAD}}
+    change = asyncio.ensure_future(stations.update(station.station_id, exchanged))
+    await until(entered.is_set)
+    # The move is between its journal and its renames: an install asked for now waits for the whole change.
+    install = asyncio.ensure_future(world.service.install({"operator": "alex", "what": ["intrinsics"]}))
+    await asyncio.sleep(0.1)
+    assert not install.done()
+    release.set()
+    await change
+    await refused(
+        install,
+        409,
+        f"this solve is of camera '{HEAD}', and the head role is filled by '{LEFT}' now; nothing was installed. "
+        f"Solve a take of the camera now in the role, or give the role back to '{HEAD}'",
+    )
+    # Each role holds the lens of the camera now in it, as the move left it: the solve replaced neither.
+    lenses = {
+        name: json.loads((world.calibration / name).read_text())
+        for name in ("head_camera_intrinsics.json", "left_wrist_camera_intrinsics.json")
+    }
+    assert lenses == {
+        "head_camera_intrinsics.json": {"camera": LEFT, "lens_of": LEFT},
+        "left_wrist_camera_intrinsics.json": {"camera": HEAD, "lens_of": HEAD},
+    }
+    assert stations.half_done is None
 
 
 # --- the overview ---------------------------------------------------------------------------------------------

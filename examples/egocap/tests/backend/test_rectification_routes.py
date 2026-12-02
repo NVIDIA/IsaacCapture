@@ -119,6 +119,7 @@ def test_the_listing_the_preview_and_the_save_as_the_page_sends_and_reads_them(t
         "plan": None,
         "applied": None,
         "stream": {"source_size_wh": list(SOURCE), "divisor": 2, "published_size_wh": list(FISHEYE_SIZE)},
+        "started_as": "ego",
         "restart_needed": False,
         "preview_source": "take",
         "plan_problem": None,

@@ -450,10 +450,11 @@ def test_an_entry_whose_geometry_is_not_well_formed_is_left_out_and_the_rest_sta
 # --- which camera fills a role ---------------------------------------------------------------------------------
 
 
-def test_the_launchers_report_decides_which_camera_a_role_is_corrected_as():
+def test_the_launchers_stream_for_a_role_stands_in_where_the_stations_camera_is_not_bridged():
     other = CameraStream("cam_b", "head", "ego", SOURCE, 2, FISHEYE_SIZE, None)
     state = streams(other)
-    # The launcher corrected the stream with the role's plan and lens file, whatever the station's roles say.
+    # The station's camera is not bridged, or the role has none: the stream the launcher took for the role
+    # stands in, with the role's plan and lens file the launcher corrected it with.
     assert bridged_stream(state, "ego", HEAD) is other and role_camera(state, "ego", HEAD) == ("cam_b", other)
     assert role_camera(state, "ego", None) == ("cam_b", other)
     # A stream reported without a role is the role's when it is of the camera the station assigns it.
@@ -461,9 +462,12 @@ def test_the_launchers_report_decides_which_camera_a_role_is_corrected_as():
     assert bridged_stream(streams(unnamed), "ego", HEAD) is unnamed
     assert bridged_stream(streams(unnamed), "wrist_left", WRIST) is None
     assert role_camera(streams(unnamed), "wrist_left", WRIST) == (WRIST, None)
-    # One the launcher took for another role is not this role's, though the station gives the role its camera.
+    # One the launcher started as another role is the camera's own stream all the same: the role's lens file
+    # follows the camera the station gives the role, and the next start plans it for that camera's picture.
     as_wrist = CameraStream(HEAD, "head", "wrist_left", SOURCE, 2, FISHEYE_SIZE, None)
-    assert role_camera(streams(as_wrist), "ego", HEAD) == (HEAD, None)
+    assert role_camera(streams(as_wrist), "ego", HEAD) == (HEAD, as_wrist)
+    # It does not also stand in for the role it was started as, where the station gives its camera elsewhere.
+    assert role_camera(streams(as_wrist), "wrist_left", WRIST, {HEAD}) == (WRIST, None)
     assert role_camera(streams(as_wrist), "wrist_left", WRIST) == (HEAD, as_wrist)
     # Two streams under one role, which only a file written by hand states: the same one at every read.
     twin = CameraStream("cam_a", "spare", "ego", SOURCE, 2, FISHEYE_SIZE, None)
@@ -488,7 +492,7 @@ def test_a_role_the_launcher_and_the_station_fill_differently_is_said_and_shown_
     assert listing["notes"] == [
         "The launcher takes camera 'cam_b' for the head camera and applies that role's correction to it, and the "
         "station's roles give the head camera to camera 'head_camera'. The rectification tool shows the "
-        "launcher's camera for the role."
+        "launcher's camera for the role. Start the capture stack again to apply the station's roles."
     ]
     assert listing["notes"] == [
         ROLE_DISAGREES_NOTE.format(bridged="'cam_b'", phrase=ROLE_PHRASES["ego"], assigned="camera 'head_camera'")
@@ -592,6 +596,7 @@ def test_with_nothing_installed_saved_or_applied_every_role_is_listed_and_nothin
             "plan": None,
             "applied": None,
             "stream": stream if camera == HEAD else None,
+            "started_as": "ego" if camera == HEAD else None,
             "plan_problem": None,
             "warnings": [],
             "restart_needed": False,
@@ -1289,6 +1294,7 @@ async def test_the_listing_says_where_each_roles_preview_picture_would_come_from
         "problems",
         "restart_needed",
         "role",
+        "started_as",
         "stream",
         "warnings",
     ]

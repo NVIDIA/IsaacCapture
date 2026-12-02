@@ -42,6 +42,19 @@ CALIBRATION = (
     "left_wrist_camera_intrinsics.json",
     "wrist_calibration_offsets.json",
 )
+#: The camera each file of a camera names, as a solve stamps it: the one in the file's role at the bench. A
+#: file that names none warns, which is its own subject (test_lens_confirmation.py).
+STAMPED_FOR = {
+    "head_camera_intrinsics.json": "cam_head",
+    "head_camera_extrinsics.json": "cam_head",
+    "left_wrist_camera_intrinsics.json": "cam_left",
+}
+
+
+def _calibration_text(name: str) -> str:
+    # As this project's tools write a position and offsets: made with the OpenXR poses.
+    stamp = {"camera": STAMPED_FOR[name]} if name in STAMPED_FOR else {}
+    return json.dumps({"pose_source": "openxr", **stamp})
 
 
 def _healthy(**overrides) -> CaptureFacts:
@@ -120,8 +133,7 @@ async def _with_station_in_use(tmp_path, calibrated: bool = True):
     if calibrated:
         (tmp_path / "calibration").mkdir()
         for name in CALIBRATION:
-            # As this project's tools write a position: made with the OpenXR poses.
-            (tmp_path / "calibration" / name).write_text('{"pose_source": "openxr"}')
+            (tmp_path / "calibration" / name).write_text(_calibration_text(name))
     await setup.refresh()
     return setup, stations, world
 
@@ -205,7 +217,7 @@ async def test_missing_calibration_is_advisory_unless_the_deployment_requires_it
     assert (calibration["label"], calibration["status"]) == ("Camera calibration", "fail")
     (tmp_path / "calibration").mkdir()
     for name in CALIBRATION:
-        (tmp_path / "calibration" / name).write_text('{"pose_source": "openxr"}')
+        (tmp_path / "calibration" / name).write_text(_calibration_text(name))
     await setup.refresh()
     assert setup.block_reason() is None and _steps(setup)["devices"] == ("done", "all checks pass")
 

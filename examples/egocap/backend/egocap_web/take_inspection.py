@@ -102,6 +102,7 @@ from .rectified_copy import (
     recorded_outcome,
     refuse_unless_browsable,
 )
+from .session_roles import recorded_roles
 
 __all__ = ["MAX_PICTURE_PIXELS", "TAKE_IN_NO_SESSION"]
 
@@ -410,13 +411,21 @@ def _session_lenses(episode: Path) -> dict[str, dict[str, Any] | None]:
 
 
 def _role_of(
-    camera: str, lenses: Mapping[str, Mapping[str, Any] | None], assigned: Mapping[str, str | None]
+    camera: str,
+    lenses: Mapping[str, Mapping[str, Any] | None],
+    recorded: Mapping[str, str],
+    assigned: Mapping[str, str | None],
 ) -> tuple[str | None, str | None]:
-    """The role whose files in the take's session describe a camera, and how that was told: by the camera a
-    file of the session is stamped for (``take``), else by the role the station assigns the camera now
-    (``station``); neither when nothing tells."""
+    """The role whose files in the take's session describe a camera, and how that was told: by the take's own
+    session (``take``), which is the camera a file of the session is stamped for, else the role the session's
+    record of its camera roles (``recorded``) gives the camera; else by the role the station assigns the
+    camera now (``station``), which may be another than it filled when the take was recorded; neither when
+    nothing tells."""
     for role, lens in lenses.items():
         if lens is not None and lens["camera"] == camera:
+            return role, "take"
+    for role, then in recorded.items():
+        if then == camera:
             return role, "take"
     for role, now in assigned.items():
         if now == camera:
@@ -908,10 +917,12 @@ class TakeInspection:
             logger.exception("A take could not be opened to describe")
             raise CalibrationRefusal(409, TAKE_UNREADABLE) from None
         lenses = _session_lenses(episode)
+        # The roles the session was recorded with tell more than the roles of today, which may have changed.
+        roles_then = recorded_roles(episode)
         rows = []
         for camera in cameras:
             recorded, _applied, note = _how_recorded(episode, camera)
-            role, told_by = _role_of(camera, lenses, assigned)
+            role, told_by = _role_of(camera, lenses, roles_then, assigned)
             span = spans[camera]
             rows.append(
                 {
