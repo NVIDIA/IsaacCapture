@@ -248,6 +248,27 @@ export function lookUpGloveFiles(controlToken: string, operator: string): Promis
   return change("/operator", controlToken, { operator });
 }
 
+/** The most one calibration file may hold for the backend to take it; its own limit, said again here so that a
+ * file chosen by mistake is refused before it is read into the page. */
+export const GLOVE_FILE_MAX_BYTES = 1024 * 1024;
+
+/** A file's bytes as base64 text, which is how a JSON body carries them. */
+async function base64Of(file: File): Promise<string> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = "";
+  // In pieces: one call with every byte as an argument overflows the call stack for a large file.
+  for (let at = 0; at < bytes.length; at += 0x8000) binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+  return btoa(binary);
+}
+
+/** Send two calibration files made with the glove maker's own software, to be stored as an operator's two files in
+ * place of a guided calibration. Which hand a file is for is the caller's word, never read from its name; the
+ * backend stores them as they are and uses a file's name for nothing but its extension. */
+export async function sendGloveFiles(controlToken: string, operator: string, left: File, right: File): Promise<GloveState> {
+  const [leftContent, rightContent] = await Promise.all([base64Of(left), base64Of(right)]);
+  return change("/files", controlToken, { operator, left: { name: left.name, content: leftContent }, right: { name: right.name, content: rightContent } });
+}
+
 /** Start the guided calibration for an operator; the cameras and tracking pause until it has ended. */
 export function startGloveCalibration(controlToken: string, operator: string): Promise<GloveState> {
   return change("/calibration", controlToken, { operator });

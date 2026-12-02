@@ -4,7 +4,7 @@
 
 /** The gloves' calls: what each sends, the operator each names, the state it reads back, the backend's own sentence and state on a refusal, and a reply it cannot show. */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { GloveRefusal, cancelGloveCalibration, confirmGloveStep, fetchGloves, lookUpGloveFiles, namedByStation, parseGloves, startGloveCalibration } from "./glovesApi";
+import { GLOVE_FILE_MAX_BYTES, GloveRefusal, cancelGloveCalibration, confirmGloveStep, fetchGloves, lookUpGloveFiles, namedByStation, parseGloves, sendGloveFiles, startGloveCalibration } from "./glovesApi";
 import { GLOVES_ELSEWHERE, GLOVES_LOADED, GLOVES_MISSING, KEPT, RUN_WAITING, STALE_STEP, TAKE_FIRST, withRun } from "./glovesTestDoubles";
 import { SettingsParseError } from "./settingsApi";
 
@@ -150,6 +150,33 @@ describe("changing", () => {
     expect([url, init?.method, init?.keepalive]).toEqual(["/api/gloves/operator", "POST", false]);
     expect(new Headers(init?.headers).get("X-Control-Token")).toBe("tok");
     expect(sent(fn)).toEqual({ operator: "Alex" });
+  });
+
+  it("sends the two files made with the glove software by hand, each with its name and its bytes in base64", async () => {
+    const fn = stubFetch(200, GLOVES_LOADED);
+    const left = new File([new Uint8Array([0, 255, 16, 128])], "anything.mcal");
+    const right = new File(["right hand"], "C:\\exports\\other.mcal");
+    await expect(sendGloveFiles("tok", "Alex", left, right)).resolves.toEqual(GLOVES_LOADED);
+    const [url, init] = fn.mock.calls[0];
+    expect([url, init?.method]).toEqual(["/api/gloves/files", "POST"]);
+    expect(new Headers(init?.headers).get("X-Control-Token")).toBe("tok");
+    expect(sent(fn)).toEqual({ operator: "Alex", left: { name: "anything.mcal", content: "AP8QgA==" }, right: { name: "C:\\exports\\other.mcal", content: btoa("right hand") } });
+  });
+
+  it("sends a file of the largest size the backend takes whole", async () => {
+    const fn = stubFetch(200, GLOVES_LOADED);
+    const whole = new File([new Uint8Array(GLOVE_FILE_MAX_BYTES).fill(7)], "left.mcal");
+    await sendGloveFiles("tok", "Alex", whole, new File(["r"], "right.mcal"));
+    const content: string = sent(fn).left.content;
+    expect(content.length).toBe(Math.ceil(GLOVE_FILE_MAX_BYTES / 3) * 4);
+    expect(atob(content).length).toBe(GLOVE_FILE_MAX_BYTES);
+  });
+
+  it("passes on the backend's sentence and state when the files are refused", async () => {
+    stubFetch(400, { detail: TAKE_FIRST, gloves: GLOVES_MISSING });
+    const refused = await sendGloveFiles("tok", "Alex", new File(["l"], "l.mcal"), new File(["r"], "r.mcal")).catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(GloveRefusal);
+    expect([(refused as GloveRefusal).message, (refused as GloveRefusal).gloves]).toEqual([TAKE_FIRST, GLOVES_MISSING]);
   });
 
   it("starts a calibration for an operator", async () => {

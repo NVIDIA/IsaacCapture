@@ -5,9 +5,10 @@
 """HTTP surface of the gloves: whose calibration files capture runs with, and the guided calibration.
 
 Every route needs the run's control token: the answers name operators and their files, and the changes restart
-capture or give it up for a calibration. The service (glove_service.py, on ``app.state.gloves``) decides
-everything and refuses with a sentence for the operator; these routes check the credential, bound the body and
-pass the answer on. Each reply is the service's whole state, so a page never puts two answers together.
+capture, give it up for a calibration or store an operator's files. The service (glove_service.py, on
+``app.state.gloves``) decides everything and refuses with a sentence for the operator; these routes check the
+credential, bound the body and pass the answer on. Each reply is the service's whole state, so a page never puts
+two answers together.
 
 A page that shows a calibration asks after it by its id about twice a second. That question is also what keeps
 the calibration going: one that no page asks after is cancelled, so a closed page cannot leave the station
@@ -21,6 +22,7 @@ from typing import Any
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
+from .glove_pairs import MAX_GIVEN_BYTES
 from .glove_service import GloveRefusal, GloveService
 from .recording_command import control_token_valid
 from .request_body import read_authorized_json
@@ -30,6 +32,9 @@ router = APIRouter()
 _NO_STORE = {"Cache-Control": "no-store"}
 #: An operator's name or a step's token is small; nothing these routes accept comes near this.
 _MAX_BODY_BYTES = 8 * 1024
+#: Two calibration files in base64, which writes three bytes as four characters, with room for the rest of the
+#: body. A file past its own limit is refused in words by the service; this only bounds what is read at all.
+_MAX_FILES_BODY_BYTES = 2 * ((MAX_GIVEN_BYTES + 2) // 3 * 4) + _MAX_BODY_BYTES
 _NOT_READY = "the gloves are not available yet"
 
 
@@ -45,14 +50,16 @@ def _service(request: Request) -> tuple[GloveService, str] | None:
     return None if gloves is None or context is None else (gloves, context.control_token)
 
 
-async def _change(request: Request) -> tuple[GloveService | None, dict[str, Any] | None, JSONResponse | None]:
+async def _change(
+    request: Request, max_bytes: int = _MAX_BODY_BYTES
+) -> tuple[GloveService | None, dict[str, Any] | None, JSONResponse | None]:
     """The service and the body of a change, or the refusal: not started, a wrong token, or a body that is
-    not a small JSON object."""
+    not a JSON object of ``max_bytes`` at most."""
     found = _service(request)
     if found is None:
         return None, None, _reply({"detail": _NOT_READY}, 503)
     gloves, token = found
-    body, refusal = await read_authorized_json(request, token, _MAX_BODY_BYTES)
+    body, refusal = await read_authorized_json(request, token, max_bytes)
     return gloves, body, refusal
 
 
@@ -99,6 +106,21 @@ async def start_calibration(request: Request) -> JSONResponse:
         return refusal
     try:
         operator = await gloves.start_calibration(body.get("operator"))
+    except GloveRefusal as refused:
+        return _refused(gloves, refused, body.get("operator"))
+    return _reply(gloves.state(operator))
+
+
+@router.post("/api/gloves/files")
+async def use_files(request: Request) -> JSONResponse:
+    """Store two calibration files made with the glove maker's own software as an operator's pair: ``left`` and
+    ``right``, each ``{"name", "content"}`` with the bytes in base64. The stored names come from the operator
+    and the hand; a file's own name is read for its extension only."""
+    gloves, body, refusal = await _change(request, _MAX_FILES_BODY_BYTES)
+    if gloves is None or body is None:
+        return refusal
+    try:
+        operator = await gloves.use_files(body.get("operator"), body.get("left"), body.get("right"))
     except GloveRefusal as refused:
         return _refused(gloves, refused, body.get("operator"))
     return _reply(gloves.state(operator))

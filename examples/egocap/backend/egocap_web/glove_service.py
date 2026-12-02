@@ -27,6 +27,9 @@ session, never both, and the backend holds the capture session, so the service g
 calibration and brings it back whatever becomes of the calibration: finished, failed, cancelled, or left by a
 page that went away. What the calibration made is saved under the operator's names, both files or neither.
 
+A pair made with the glove maker's own software can be given in its place (``use_files``): it is stored under
+the same names in the same way, never read for what it holds, and loaded like any pair found in the folder.
+
 Everything is asked on the event loop and answers from memory, except what is marked as awaiting CaptureServer
 or the folder, and every such wait is bounded. Every sentence here is written for the operator, as in
 glove_pairs.py; the ones the capture status and the station checklist show, on routes that need no token, name
@@ -68,6 +71,8 @@ from .capture_status import CaptureStatusMonitor
 from .glove_pairs import (
     ARCHIVE_NAMES,
     CASE_CLASH,
+    GIVEN_NOT_SENT,
+    GIVEN_SLOW,
     HAND_REFUSED,
     LEFT,
     NO_OPERATOR,
@@ -80,11 +85,13 @@ from .glove_pairs import (
     Pair,
     SaveError,
     choose,
+    given_files,
     look,
     offered_by,
     pair_for,
     refused_hands,
     save,
+    save_given,
 )
 from .glove_step_words import station_title
 from .reasons import SEE_LOG, quoted
@@ -383,6 +390,15 @@ def _save_said(folder: Path, pair: Pair, made: dict[str, str]) -> str | None:
     """Save a pair and return the refusal's sentence, or None when it is in place; for a worker thread."""
     try:
         save(folder, pair, made)
+    except SaveError as unsaved:
+        return str(unsaved)
+    return None
+
+
+def _given_said(folder: Path, pair: Pair, files: dict[str, bytes]) -> str | None:
+    """Store a given pair and return the refusal's sentence, or None when it is in place; for a worker thread."""
+    try:
+        save_given(folder, pair, files)
     except SaveError as unsaved:
         return str(unsaved)
     return None
@@ -1473,6 +1489,56 @@ class GloveService:
             self._run = run
             run.task = asyncio.ensure_future(self._drive(run))
         return operator
+
+    async def use_files(self, raw: Any, left: Any, right: Any) -> str:
+        """Store two calibration files made with the glove maker's own software as an operator's pair, in place
+        of a guided calibration; returns the operator's name as takes carry it.
+
+        ``left`` and ``right`` are the files as a page sent them (``glove_pairs.given_files``). Refused for
+        whatever a guided calibration is refused for before it starts, and while one runs: the pair is not
+        changed under a take or under a calibration that is about to save one. The files are stored as they
+        are, both or neither. From there they are a pair found in the folder like any other: looked for at
+        once for the page to show, loaded when the operator next records, and, where they replace the pair
+        capture runs with, loaded again between takes as files changed in the folder are.
+        """
+        operator = normalize_operator(raw)
+        if operator is None:
+            raise GloveRefusal(400, ENTER_OPERATOR)
+        # The names a calibration is saved under: the only names files are ever stored under.
+        pair = pair_for(operator)
+        if pair is None:
+            raise GloveRefusal(400, TOO_LONG.format(operator=operator))
+        if self._folder is None:
+            raise GloveRefusal(409, NO_FOLDER_TO_SAVE)
+        # What was sent is judged before anything is asked of the station: one file for each hand, or nothing.
+        try:
+            files = given_files(left, right)
+        except SaveError as wrong:
+            raise GloveRefusal(400, str(wrong)) from None
+        # Held for the checks and the write together, so neither a calibration nor a change of pair begins between.
+        async with self._lock:
+            if self._calibrating():
+                raise GloveRefusal(409, ALREADY_CALIBRATING)
+            # A take is never recorded over a pair that is being replaced.
+            blocked = self._change_blocked()
+            if blocked is not None:
+                raise GloveRefusal(409, blocked)
+            stuck = self._folder_stuck
+            # Two small files: the folder is given the time a look is given, as the operator can send them again.
+            unsaved = await self._in_folder(_FOLDER_SECONDS, _given_said, self._folder, pair, files)
+            # A folder that was already not answering, or is closed, was never sent the files.
+            sent = self._folder_stuck is not stuck
+            if unsaved is _NO_ANSWER and sent:
+                # Still out, and it may yet go through: ``settle`` takes note of it when it does.
+                self._late_save = (self._folder_stuck, pair)
+        if unsaved is _NO_ANSWER:
+            raise GloveRefusal(503, GIVEN_SLOW if sent else GIVEN_NOT_SENT)
+        if unsaved is not None:
+            raise GloveRefusal(409, unsaved)
+        logger.info("glove calibration files made with the glove software were stored as an operator's pair")
+        # Where these are the names capture runs with, other bytes under them are a change found now.
+        await self._see_copy()
+        return await self.look_up(operator)
 
     async def _drive(self, run: _Run) -> None:
         """One calibration from giving capture up to bringing it back. Capture comes back on every path."""

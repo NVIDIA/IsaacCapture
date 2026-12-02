@@ -20,6 +20,9 @@ Those are the names a calibration is saved under. A pair spelled ``<operator>Lef
 neither file of the names above is there, and the names above win as soon as either of them is. That spelling
 is only ever read: no file is written, moved or removed under it.
 
+A pair made with the glove maker's own software, outside this program, is put in place under those names too
+(``save_given``): its two files arrive as bytes, are never read for what they hold, and are tried as they are.
+
 Writing a character by its number takes room, and a file name has only so much: a name can have up to 122
 letters from A to Z, digits and "_", or about 24 letters of an alphabet such as Greek or Cyrillic, or about 20
 characters of Chinese, Japanese or Korean script. A longer name has no files and is refused in words
@@ -33,6 +36,7 @@ in it.
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import logging
 import os
@@ -145,6 +149,31 @@ NOT_SAVED = (
 NOT_UNDONE = (
     "saving the glove calibration for {operator} failed part-way and could not be undone; calibrate the gloves "
     "again"
+)
+#: The most one given calibration file may hold. Nothing here says how large the glove software writes one, so
+#: this is a generous bound on what a page may send, not a property of the format.
+MAX_GIVEN_BYTES = 1024 * 1024
+GIVEN_ONE_EACH = (
+    "choose two calibration files made with the glove software: one for the left glove, one for the right"
+)
+GIVEN_NOT_MCAL = "the file chosen for the {side} glove is not a glove calibration file: its name must end in .mcal"
+GIVEN_UNREADABLE = "the file chosen for the {side} glove did not arrive whole; choose it again"
+GIVEN_EMPTY = "the file chosen for the {side} glove is empty"
+GIVEN_TOO_LARGE = (
+    f"the file chosen for the {{side}} glove is larger than {MAX_GIVEN_BYTES // (1024 * 1024)} MiB, which is more "
+    "than this page takes for a glove calibration file"
+)
+GIVEN_NOT_SAVED = (
+    "the two files could not be saved under {operator}'s name; nothing was changed, and the calibration there was "
+    "before stays"
+)
+GIVEN_SLOW = (
+    "the glove calibration folder did not take the two files in time; if it takes them later, capture restarts "
+    "between takes to load them; whoever looks after the station checks that folder"
+)
+GIVEN_NOT_SENT = (
+    "the glove calibration folder is not answering, so the two files were not saved and the calibration there "
+    "was before stays; whoever looks after the station checks that folder"
 )
 #: What a route that needs no token says in place of a sentence that names an operator or a file.
 PUBLIC_PROBLEM = (
@@ -531,8 +560,9 @@ def _had(marker: Path) -> frozenset[str] | None:
     return frozenset(words) if set(words) <= set(SIDES) else None
 
 
-def _check(folder: Path, pair: Pair, places: _Places) -> None:
-    """Refuse a save that cannot be carried out, before anything is written."""
+def _check(folder: Path, pair: Pair, places: _Places, not_saved: str) -> None:
+    """Refuse a save that cannot be carried out, before the pair is touched; ``not_saved`` words a pair whose
+    names are taken by something else."""
     # An attempt whose files this backend cannot see.
     if not all(_is_plain_file(source) for source in places.sources.values()):
         raise SaveError(FILES_NOT_FOUND)
@@ -548,7 +578,7 @@ def _check(folder: Path, pair: Pair, places: _Places) -> None:
         replaceable = False
     if not replaceable:
         logger.warning("a glove calibration pair cannot be saved: a name it needs is taken by something else")
-        raise SaveError(NOT_SAVED.format(operator=pair.operator))
+        raise SaveError(not_saved.format(operator=pair.operator))
 
 
 def _put_right(places: _Places) -> None:
@@ -637,8 +667,13 @@ def save(folder: Path, pair: Pair, made: Mapping[str, str]) -> None:
     if not _written(pair):
         logger.warning("a glove calibration is not saved under names that are only read")
         raise SaveError(NOT_SAVED.format(operator=pair.operator))
-    places = _places(folder, pair, made)
-    _check(folder, pair, places)
+    _put_in_place(folder, pair, _places(folder, pair, made), NOT_SAVED)
+
+
+def _put_in_place(folder: Path, pair: Pair, places: _Places, not_saved: str) -> None:
+    """Carry out a save whose source files are in the folder: check, stage, swap and tidy, as ``save`` describes.
+    ``not_saved`` is the sentence, with a place for the operator, for a pair that was left as it was."""
+    _check(folder, pair, places, not_saved)
     try:
         # An earlier save of this pair that was cut short is undone first, so this one starts from a pair that
         # is whole and has that pair to go back to.
@@ -658,7 +693,7 @@ def save(folder: Path, pair: Pair, made: Mapping[str, str]) -> None:
         except OSError as again:
             logger.error("a glove calibration that was half put in place could not be undone: %s", again)
             raise SaveError(NOT_UNDONE.format(operator=pair.operator)) from None
-        raise SaveError(NOT_SAVED.format(operator=pair.operator)) from None
+        raise SaveError(not_saved.format(operator=pair.operator)) from None
     # The pair is in place. What is left is tidying, the marker last: a failure here leaves the pair whole.
     for path in (*places.sources.values(), *places.working, places.marker):
         try:
@@ -666,3 +701,68 @@ def save(folder: Path, pair: Pair, made: Mapping[str, str]) -> None:
         except OSError as exc:
             logger.warning("a file left over from saving a glove calibration could not be removed: %s", exc)
     _sync(folder)
+
+
+# --- a pair made with the glove software itself ------------------------------------------------------------------
+
+
+def given_files(left: object, right: object) -> dict[str, bytes]:
+    """The bytes of the two files a page sent for an operator's pair, per hand, or ``SaveError`` with the
+    sentence for what is wrong with them.
+
+    Each file arrives as ``{"name", "content"}``: the name it had where it was chosen and its bytes in base64.
+    The name is read for its extension and for nothing else, so no path a client sends is ever used. What the
+    bytes hold is not looked at: only the glove software can say whether they are a calibration.
+    """
+    files: dict[str, bytes] = {}
+    for side, sent in zip(SIDES, (left, right), strict=True):
+        name, content = (sent.get("name"), sent.get("content")) if isinstance(sent, dict) else (None, None)
+        # A hand with no file: the two are only ever stored together.
+        if not isinstance(name, str) or not isinstance(content, str):
+            raise SaveError(GIVEN_ONE_EACH)
+        if not name.lower().endswith(".mcal"):
+            raise SaveError(GIVEN_NOT_MCAL.format(side=side))
+        # Told from the text's length, before it is decoded into memory a second time.
+        if len(content) > (MAX_GIVEN_BYTES + 2) // 3 * 4:
+            raise SaveError(GIVEN_TOO_LARGE.format(side=side))
+        try:
+            data = base64.b64decode(content, validate=True)
+        except ValueError:
+            raise SaveError(GIVEN_UNREADABLE.format(side=side)) from None
+        # The text's length is that of a whole group of three bytes; the bytes themselves are the measure.
+        if len(data) > MAX_GIVEN_BYTES:
+            raise SaveError(GIVEN_TOO_LARGE.format(side=side))
+        # CaptureServer never lists an empty file, so one would only read as a pair that cannot be loaded.
+        if not data:
+            raise SaveError(GIVEN_EMPTY.format(side=side))
+        files[side] = data
+    return files
+
+
+def save_given(folder: Path, pair: Pair, files: Mapping[str, bytes]) -> None:
+    """Put two given files in place as an operator's pair, both or neither, exactly as ``save`` puts a
+    calibration's: the bytes are first written to working files of this function's own (names that begin with a
+    dot and do not end in ``.mcal``, so CaptureServer never lists them), which then stand where an attempt's
+    files stand in ``save``. A pair there was before is replaced, and stays whole if a step fails.
+
+    Blocking file work, for a worker thread. ``SaveError`` carries the operator's sentence.
+    """
+    # Only the names a calibration is saved under are ever written, and only both hands together.
+    if not _written(pair) or set(files) != set(SIDES):
+        raise SaveError(GIVEN_NOT_SAVED.format(operator=pair.operator))
+    places = _places(folder, pair, {side: f".{pair.name(side)}.given" for side in SIDES})
+    try:
+        for side in SIDES:
+            # One left by an earlier attempt that died is no reason to refuse this one.
+            _remove(places.sources[side])
+            _write_new(places.sources[side], files[side])
+        _put_in_place(folder, pair, places, GIVEN_NOT_SAVED)
+    except (OSError, SaveError) as exc:
+        # The pair is as it was, or as ``_put_in_place`` said; the working files must not stay behind.
+        for source in places.sources.values():
+            with contextlib.suppress(OSError):
+                _remove(source)
+        if isinstance(exc, SaveError):
+            raise
+        logger.warning("given glove calibration files could not be written: %s", exc)
+        raise SaveError(GIVEN_NOT_SAVED.format(operator=pair.operator)) from None

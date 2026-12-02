@@ -5,9 +5,9 @@
 /** The guided glove calibration dialog: the operator's files and whose files are in use, each step as the glove software words it and started on the operator's word, a timed step's progress, cancelling, how a calibration ended and whether capture is back, and never leaving one running behind a closed dialog. */
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { GLOVE_CALIBRATION_NOTES, GLOVE_KEYS_NOTE, GLOVE_REFRESH_MS, GloveCalibrationDialog, NEW_OPERATOR_STEPS_TITLE, REAL_GLOVE_CALIBRATION_BACKEND, SOFTWARE_SAYS, newOperatorHint, outcomeLines, savedHint, type GloveCalibrationDialogProps } from "./GloveCalibrationDialog";
-import { cancelGloveCalibration, confirmGloveStep, fetchGloves, lookUpGloveFiles, startGloveCalibration, type GloveState } from "./glovesApi";
-import { CANCELLED, COMING_BACK, GLOVES_ELSEWHERE, GLOVES_LOADED, GLOVES_MISSING, KEPT, NO_PAIR, RESTARTING, RIGHT_REFUSED, SAVED, STALE_STEP, TAKE_FIRST, fakeGloves, refusal, step, withRun, type FakeGloves } from "./glovesTestDoubles";
+import { GIVEN_FILES_TITLE, GLOVE_CALIBRATION_NOTES, GLOVE_KEYS_NOTE, GLOVE_REFRESH_MS, GloveCalibrationDialog, NEW_OPERATOR_STEPS_TITLE, REAL_GLOVE_CALIBRATION_BACKEND, SOFTWARE_SAYS, newOperatorHint, outcomeLines, givenFileTooLarge, givenFilesNote, givenFilesSaved, savedHint, type GloveCalibrationDialogProps } from "./GloveCalibrationDialog";
+import { GLOVE_FILE_MAX_BYTES, cancelGloveCalibration, confirmGloveStep, fetchGloves, lookUpGloveFiles, sendGloveFiles, startGloveCalibration, type GloveState } from "./glovesApi";
+import { CANCELLED, COMING_BACK, GLOVES_ELSEWHERE, GLOVES_LOADED, GLOVES_MISSING, KEPT, NOT_MCAL, NO_PAIR, RESTARTING, RIGHT_REFUSED, SAVED, STALE_STEP, TAKE_FIRST, fakeGloves, refusal, step, withRun, type FakeGloves } from "./glovesTestDoubles";
 import { pendingTake } from "./recordingTestDoubles";
 import { SECOND_PRESS_MS } from "./secondPress";
 import { SettingsHttpError } from "./settingsApi";
@@ -1125,10 +1125,111 @@ describe("keeping the calibration going", () => {
 
 describe("the page's own backend", () => {
   it("is the gloves' routes", () => {
-    expect(REAL_GLOVE_CALIBRATION_BACKEND).toEqual({ read: fetchGloves, lookUp: lookUpGloveFiles, start: startGloveCalibration, confirm: confirmGloveStep, cancel: cancelGloveCalibration });
+    expect(REAL_GLOVE_CALIBRATION_BACKEND).toEqual({ read: fetchGloves, lookUp: lookUpGloveFiles, start: startGloveCalibration, giveFiles: sendGloveFiles, confirm: confirmGloveStep, cancel: cancelGloveCalibration });
   });
 
   it("quotes the sentences its fixtures stand for", () => {
     expect(NO_PAIR).toContain("there is no glove calibration for Alex");
+  });
+});
+
+describe("files made with the glove software", () => {
+  const given = () => within(dialog()).getByRole("region", { name: GIVEN_FILES_TITLE });
+  const picker = (side: "Left" | "Right") => within(given()).getByLabelText(`${side} glove`) as HTMLInputElement;
+  const alerts = () => within(given()).queryAllByRole("alert").map((alert) => alert.textContent);
+  const file = (name: string, content = "bytes of a calibration") => new File([content], name);
+  /** Choose a file in one glove's picker, as the browser's own file window would. */
+  const pick = (side: "Left" | "Right", chosen: File) => fireEvent.change(picker(side), { target: { files: [chosen] } });
+
+  it("offers one picker for each glove and says the files are tried as they are and that a take shows whether the gloves took them", async () => {
+    await renderDialog();
+    expect(given().querySelector("h4")?.textContent).toBe("Use calibration files made with the glove software");
+    expect([picker("Left").type, picker("Left").accept, picker("Right").type, picker("Right").accept]).toEqual(["file", ".mcal", "file", ".mcal"]);
+    const note = given().querySelector(".settings-note")?.textContent;
+    expect(note).toBe(givenFilesNote("Alex"));
+    expect(note).toContain("tried as they are");
+    expect(note).toContain("This page cannot tell whether a file is a calibration: the gloves decide that when capture loads it");
+    expect(note).toContain("record a take afterwards");
+    // No key presses it: the keys of this tool are Start's, Ready's and Cancel's.
+    expect(button("Use these files").getAttribute("aria-keyshortcuts")).toBeNull();
+  });
+
+  it("sends the two files by the picker each was chosen in, whatever they are called, and shows the pair as found", async () => {
+    const { backend } = await renderDialog();
+    const [left, right] = [file("right_export.mcal"), file("left_export.mcal")];
+    pick("Left", left);
+    pick("Right", right);
+    fireEvent.click(button("Use these files"));
+    await settle();
+    expect((backend.giveFiles as Mock).mock.calls).toEqual([["tok", "Alex", left, right]]);
+    expect(filesOf()["Files for this operator"]).toBe(`${ALEX_FILES} — found`);
+    expect(within(given()).getByRole("status").textContent).toBe(givenFilesSaved("Alex"));
+    expect(givenFilesSaved("Alex")).toBe("The two files are saved under Alex's name. Record a take as Alex: it shows whether the gloves accept them.");
+    // The pickers start over, so a second press sends nothing.
+    fireEvent.click(button("Use these files"));
+    await settle();
+    expect(backend.giveFiles).toHaveBeenCalledTimes(1);
+    expect(alerts()).toEqual(["Choose a file for the left glove and a file for the right glove."]);
+  });
+
+  it("sends nothing until a file is chosen for each glove, nor a file too large to be one", async () => {
+    const { backend } = await renderDialog();
+    pick("Left", file("left.mcal"));
+    fireEvent.click(button("Use these files"));
+    expect(alerts()).toEqual(["Choose a file for the left glove and a file for the right glove."]);
+    pick("Right", file("right.mcal", "x".repeat(GLOVE_FILE_MAX_BYTES + 1)));
+    expect(alerts()).toEqual([]);
+    fireEvent.click(button("Use these files"));
+    expect(alerts()).toEqual([givenFileTooLarge("right")]);
+    expect(givenFileTooLarge("right")).toBe("The file chosen for the right glove is larger than 1 MiB, which is more than this page takes for a glove calibration file.");
+    await settle();
+    expect(backend.giveFiles).not.toHaveBeenCalled();
+  });
+
+  it("shows the backend's sentence under the pickers when it refuses the files, and keeps the files chosen", async () => {
+    const { backend } = await renderDialog();
+    pick("Left", file("left.txt"));
+    pick("Right", file("right.mcal"));
+    for (const sentence of [NOT_MCAL, TAKE_FIRST]) {
+      backend.refuse = refusal(sentence, 409, GLOVES_MISSING);
+      fireEvent.click(button("Use these files"));
+      await settle();
+      expect(alerts()).toEqual([`${sentence.charAt(0).toUpperCase()}${sentence.slice(1)}.`]);
+      expect(within(given()).queryByRole("status")).toBeNull();
+    }
+    expect(filesOf()["Files for this operator"]).toBe(`${ALEX_FILES} — none to load`);
+    // The refusal is said once, where the files are, and not beside Start.
+    expect(within(dialog()).getAllByRole("alert")).toHaveLength(1);
+    backend.refuse = null;
+    fireEvent.click(button("Use these files"));
+    await settle();
+    expect(backend.giveFiles).toHaveBeenCalledTimes(3);
+    expect(alerts()).toEqual([]);
+  });
+
+  it("shows a glove that did not accept its file afterwards, as for any file", async () => {
+    const { backend } = await renderDialog();
+    pick("Left", file("left.mcal"));
+    pick("Right", file("right.mcal"));
+    fireEvent.click(button("Use these files"));
+    await settle();
+    await becomes(backend, { ...GLOVES_LOADED, problem: RIGHT_REFUSED, hands: { left: null, right: RIGHT_REFUSED } });
+    expect(within(dialog()).getAllByRole("status").map((said) => said.textContent)).toContain(`${RIGHT_REFUSED.charAt(0).toUpperCase()}${RIGHT_REFUSED.slice(1)}.`);
+  });
+
+  it("is not offered where the backend could not store the files, nor while a calibration runs", async () => {
+    const { backend } = await renderDialog(fakeGloves({ ...GLOVES_MISSING, can_save: false }));
+    expect(within(dialog()).queryByRole("region", { name: GIVEN_FILES_TITLE })).toBeNull();
+    await becomes(backend, withRun({}));
+    expect(within(dialog()).queryByRole("region", { name: GIVEN_FILES_TITLE })).toBeNull();
+  });
+
+  it("is not pressed by the keys that start a calibration", async () => {
+    const { backend } = await renderDialog();
+    pick("Left", file("left.mcal"));
+    pick("Right", file("right.mcal"));
+    for (const key of ["s", "s", "a", "w", "Enter"]) fireEvent.keyDown(dialog(), { key });
+    await settle();
+    expect(backend.giveFiles).not.toHaveBeenCalled();
   });
 });
