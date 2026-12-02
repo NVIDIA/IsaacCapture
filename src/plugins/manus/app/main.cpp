@@ -228,7 +228,9 @@ try
         // while a malformed --remote must stop the plugin.
         const remote_plugin_session::RemoteAddress remote =
             remote_plugin_session::parse_remote(*args.remote_endpoint, remote_plugin_session::kDefaultBridgePort);
-        remote_session_factory = remote_plugin_session::make_remote_plugin_session_factory(config.app_name, remote);
+        // Ctrl+C also ends the wait for the bridge's HELLO_ACK.
+        remote_session_factory = remote_plugin_session::make_remote_plugin_session_factory(
+            config.app_name, remote, [] { return g_stop_requested.load(std::memory_order_relaxed); });
         logger->info("Using remote plugin session at {}:{}", remote.endpoint.host, remote.endpoint.port);
 #else
         throw std::invalid_argument(
