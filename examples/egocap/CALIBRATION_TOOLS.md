@@ -1844,26 +1844,33 @@ takes").
      and which is not flagged. On synthetic takes with clicks three pixels off, a wrist a quarter or a half turn
      from the start about any axis was fitted to within 2 degrees and 5 mm; a search takes a few tenths of a
      second a hand.
-   - A station with no offsets installed starts from zero: *No offsets are installed on this station, so the fit
-     starts from zero.* So does one whose installed offsets are not stamped with the tracking they were made with,
-     and the band of warnings says so: *wrist_calibration_offsets.json was made with another tracking source or
-     another tool: calibrate again. The fit starts from zero, and installing replaces that file.* So does one
-     whose installed offsets are written in a newer layout, with that file's refusal in the same band, before
-     any click: the install would replace a file a newer version of the software wrote. Installed
-     offsets that cannot be read are not started from either: *The offsets installed on this station could not be
-     started from, so the fit starts from zero.* Among them is a file that states another correction
+   - A station with no offsets installed starts each hand from the nominal mounting of a controller on a glove:
+     *No offsets are installed on this station, so each hand is first drawn as a controller is usually worn on a
+     glove. The fit does not depend on that.* So does one whose installed offsets are not stamped with the
+     tracking they were made with, and the band of warnings says so: *wrist_calibration_offsets.json was made
+     with another tracking source or another tool: calibrate again. The fit does not start from that file, and
+     installing replaces it.* So does one whose installed offsets are written in a newer layout, with that
+     file's refusal in the same band, before any click: the install would replace a file a newer version of the
+     software wrote. Installed offsets that cannot be read are not started from either: *The offsets installed
+     on this station could not be started from, so each hand is first drawn as a controller is usually worn on
+     a glove. The fit does not depend on that.* Among them is a file that states another correction
      (`corr_left_deg`, `corr_right_deg`) than this software's `[0, -90, 0]`: its rotation and translation are
      only half of the wrist, and finished with this software's correction they would be another wrist than the
      file's own readers rebuild. Otherwise *The fit starts from the offsets installed on this
      station.*
-   - Zero is the wrist at the controller's origin. Left unturned, that draws each hand along its controller's
-     pointing direction, which for a controller strapped to the wrist is whatever way the strap leaves it, half
-     a turn from the glove as easily as not. So the starting orientation is
-     guessed from the take (`wrist_offset.worn_start`): the rotation under which, over the sampled frames, the
-     fingers point most nearly away from where that arm's elbow hangs (0.45 m below the head camera and 0.2 m
-     out to the hand's own side) and the thumb side toward the body's middle and upward. It is a habit of hands,
-     not a measurement. On synthetic takes of a wearer's hands in varied poses it came within 25 degrees of every
-     mounting tried; a take held in one unusual pose throughout can leave it well off. Nothing rests on it.
+   - The nominal mounting is one fixed orientation, the same for both hands and for every take
+     (`wrist_offset.NOMINAL_START_ROT_DEG`, `[180, -90, 0]`), with the wrist origin at the controller's. Under
+     it the wrist frame is the controller's frame turned half a turn about the controller's up axis. In the
+     terms of the OpenXR aim pose (X right, Y up, -Z along the pointing ray) the fingers run along the
+     controller's -Y, so the hand hangs below the controller; the thumb side lies along its +Z, so the pointing
+     ray leaves the hand on the little-finger side; and the back of the left hand faces the controller's right
+     side, the back of the right hand its left: a controller lying across the back of the hand, the two hands
+     mirror images. It is the quarter-turn orientation nearest the default transform this repository's glove
+     plugin ships for a controller on the glove maker's mount (`kLeftHandOffset`, `kRightHandOffset`): 40
+     degrees from it, the next nearest 66. An untouched controller frame is the hand of someone holding the
+     controller, 170 degrees from that transform: started from, it draws a mounted hand about half a turn
+     from the glove. The nominal only says how a hand is first drawn. A mount it does not suit is drawn wrong
+     until the first fit, and is fitted all the same.
    - A hand that is still drawn the wrong way round can be turned by hand until it is fitted. Under the hands'
      rows the Fit card offers, for each such hand, **Roll** (a quarter turn about the hand's own length: the
      fingers keep pointing the same way and the palm faces another) and **Swing** (a quarter turn end over end:
@@ -1871,8 +1878,8 @@ takes").
      for an operator who would rather click on a hand that is drawn the right way round. A turn becomes part of
      where the session starts, so Reset keeps it. A hand that has been fitted, or that starts from installed
      offsets, is not turned (*This hand has been fitted. Reset to turn it by hand.*).
-   - A controller can be strapped on any way round, so a hand
-     at zero is searched for from every axis-aligned orientation, which takes longer, at each fit until one over
+   - A controller can be strapped on any way round, so a hand at the nominal is searched for from every
+     axis-aligned orientation, which takes longer, at each fit until one over
      clicks that pin it down (8 clicks over 3 frames) has settled it. A hand with installed offsets is fitted from
      them, and searched for once when its clicks pin it down. After that a hand is searched for again only when its
      offset leaves such clicks further off than 1% of the picture's longer side.

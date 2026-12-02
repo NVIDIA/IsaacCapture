@@ -40,7 +40,7 @@ from egocap.calibration.files import (
     Intrinsics,
     pose_source_problem,
 )
-from egocap.calibration.frames import R_FLU_FROM_OPENXR, euler_pose, homogeneous, invert_pose
+from egocap.calibration.frames import R_FLU_FROM_OPENXR, euler_pose, homogeneous
 from egocap.calibration.wrist_offset import (
     AXIS_ALIGNED_ROTATIONS,
     BONES,
@@ -59,13 +59,13 @@ from egocap.calibration.wrist_offset import (
     fingers_run_outward,
     joints_in_wrist,
     joints_px,
+    nominal_start,
     offset_from_export,
     offset_from_wrist_in_controller,
     offsets_from_record,
     offsets_record,
     optimize,
     turned,
-    worn_start,
     wrist_in_controller,
 )
 
@@ -256,7 +256,9 @@ CLICK_ERROR_PX = 0.004 * max(FRAME_WH)
 @pytest.mark.parametrize("axis", range(3))
 @pytest.mark.parametrize("angle", [90.0, 180.0, -90.0])
 @pytest.mark.parametrize(
-    "start", [ZERO, WristOffset(rot_deg=(25.0, -40.0, 100.0))], ids=["from zero", "from a turned start"]
+    "start",
+    [nominal_start(), ZERO, WristOffset(rot_deg=(25.0, -40.0, 100.0))],
+    ids=["from the nominal mounting", "from an untouched controller frame", "from a turned start"],
 )
 def test_a_wrist_a_quarter_or_half_turn_from_the_start_about_any_axis_is_fitted_as_well_as_one_near_it(
     side, axis, angle, start
@@ -786,90 +788,103 @@ def test_a_file_with_a_number_too_large_for_a_float_is_refused_as_read_from_its_
     assert str(refused.value) == f"{WRIST_OFFSETS}: hand_left_pico_translation is not numeric"
 
 
-# --- how a controller is worn, guessed from the take ------------------------------------------------------------
+# --- how a controller is taken to be worn before any fit ---------------------------------------------------------
 
-#: Mountings a quarter and a half turn from an untouched controller frame about each axis, and the two of the
-#: other tests: what a strap can leave.
-WORN = [
-    WristOffset(),
-    *(WristOffset(rot_deg=turn) for turn in [(90.0, 0.0, 0.0), (0.0, 90.0, 0.0), (0.0, 0.0, 90.0)]),
-    *(WristOffset(rot_deg=turn) for turn in [(180.0, 0.0, 0.0), (0.0, 180.0, 0.0), (0.0, 0.0, 180.0)]),
-    TRUTH["left"],
-    TRUTH["right"],
-]
+NOMINAL = nominal_start()
+#: The default transform from a controller's aim pose to the wrist joint that this repository's glove plugin
+#: ships for a controller on the glove maker's mount, as XYZW quaternions in OpenXR axes: ``kLeftHandOffset``
+#: and ``kRightHandOffset`` in ``src/plugins/manus/core/inc/manus/manus_hand_tracking_plugin.hpp``.
+PLUGIN_AIM_TO_WRIST_XYZW = {"left": (-0.744, -0.445, -0.282, 0.411), "right": (-0.744, 0.445, 0.282, 0.411)}
 
 
-@pytest.mark.parametrize("mounting", WORN)
+def _plugin_wrist_in_controller(side):
+    """The plugin's default mounting as this module writes one: the wrist frame in the controller's
+    forward-left-up axes. The wrist joint has the OpenXR hand axes, which a left wrist frame keeps and a
+    right one turns half round its length (see ``SKELETON_IN_WRIST``)."""
+    joint_in_aim = Rotation.from_quat(PLUGIN_AIM_TO_WRIST_XYZW[side]).as_matrix()
+    return R_FLU_FROM_OPENXR @ joint_in_aim @ euler_pose(0.0, 0.0, 0.0 if side == "left" else 180.0)[:3, :3]
+
+
+def _apart_deg(first, second):
+    return float(np.degrees(np.arccos(np.clip((np.trace(first.T @ second) - 1.0) / 2.0, -1.0, 1.0))))
+
+
+def test_the_nominal_mounting_is_the_controllers_frame_turned_half_round_its_up_axis_for_either_hand():
+    assert NOMINAL == WristOffset(rot_deg=(180.0, -90.0, 0.0), trans_m=(0.0, 0.0, 0.0))
+    assert wrist_offset.NOMINAL_START_ROT_DEG == (180.0, -90.0, 0.0) and nominal_start() == NOMINAL
+    nominal = wrist_in_controller(NOMINAL)
+    # In the controller's forward-left-up axes: forward and left reversed, up kept, the origin where it was.
+    assert np.allclose(nominal, np.diag([-1.0, -1.0, 1.0, 1.0]))
+    # In the OpenXR aim pose's axes (X right, Y up, -Z along the pointing ray): the fingers hang below the
+    # controller, the thumb is behind the pointing ray, and the wrist's Y lies along the controller's right.
+    in_aim = R_FLU_FROM_OPENXR.T @ nominal[:3, :3]
+    fingers, thumb, wrist_y = in_aim @ [0.0, 0.0, -1.0], in_aim @ [1.0, 0.0, 0.0], in_aim @ [0.0, 1.0, 0.0]
+    assert np.allclose(fingers, [0.0, -1.0, 0.0]) and np.allclose(thumb, [0.0, 0.0, 1.0])
+    assert np.allclose(wrist_y, [1.0, 0.0, 0.0])
+
+
+def test_the_nominal_mounting_holds_the_two_hands_as_mirror_images():
+    nominal = wrist_in_controller(NOMINAL)[:3, :3]
+    across = np.diag([1.0, -1.0, 1.0])
+    # A mirror across the body turns a left wrist frame into a right one: X and Z mirrored, Y mirrored and
+    # reversed, since a right wrist's Y leaves the palm where a left one's leaves the back of the hand.
+    assert np.allclose(across @ nominal @ across, nominal)
+    # So the back of each hand faces its controller's outer side: mirror images of one another.
+    back_of_hand = {"left": nominal @ [0.0, 1.0, 0.0], "right": nominal @ [0.0, -1.0, 0.0]}
+    assert np.allclose(back_of_hand["left"], [0.0, -1.0, 0.0]) and np.allclose(
+        back_of_hand["right"], [0.0, 1.0, 0.0]
+    )
+    # The skeletons seated in those frames are mirror images too: the fingers of both run the same way, and
+    # their palms face opposite sides of the controller.
+    for side, palm in (("left", [0.0, 1.0, 0.0]), ("right", [0.0, -1.0, 0.0])):
+        seated = nominal @ SKELETON_IN_WRIST[side][:3, :3]
+        assert np.allclose(seated @ [0.0, 0.0, 1.0], [0.0, 0.0, -1.0]) and np.allclose(
+            seated @ [1.0, 0.0, 0.0], palm
+        )
+
+
 @pytest.mark.parametrize("side", SIDES)
-def test_the_way_a_controller_is_worn_is_guessed_from_a_wearers_take_to_within_a_few_tens_of_degrees(
-    mounting, side
-):
-    truth = {hand: mounting for hand in SIDES}
-    samples = worn_take(truth).samples(n_samples=40)
-    guess = worn_start(samples, side)
-    # Near enough to draw the hand about where it is. Not a fit: the tolerance is the habit's, not a click's.
-    assert rotation_apart_deg(guess, mounting) < 25.0
-    assert guess.trans_m == (0.0, 0.0, 0.0) and all(type(angle) is float for angle in guess.rot_deg)
+def test_the_nominal_mounting_is_the_quarter_turn_nearest_the_glove_plugins_default_mounting(side):
+    plugin = _plugin_wrist_in_controller(side)
+    nominal = wrist_in_controller(NOMINAL)[:3, :3]
+    by_distance = sorted(AXIS_ALIGNED_ROTATIONS, key=lambda rotation: _apart_deg(rotation, plugin))
+    assert np.allclose(by_distance[0], nominal)
+    # Well inside half a quarter turn, with the next orientation well outside it: not a toss-up.
+    assert 39.0 < _apart_deg(by_distance[0], plugin) < 41.0 and _apart_deg(by_distance[1], plugin) > 65.0
+    # An untouched controller frame is the hand of someone holding the controller: about half a turn away.
+    assert _apart_deg(wrist_in_controller(ZERO)[:3, :3], plugin) > 165.0
+    assert np.isclose(rotation_apart_deg(ZERO, NOMINAL), 180.0)
 
 
-def test_a_hand_strapped_on_backwards_is_half_a_turn_from_an_untouched_controller_frame_and_near_the_guess():
-    backwards = {hand: WristOffset(rot_deg=(0.0, 180.0, 0.0)) for hand in SIDES}
-    samples = worn_take(backwards).samples(n_samples=40)
-    for side in SIDES:
-        assert np.isclose(rotation_apart_deg(ZERO, backwards[side]), 180.0)
-        assert rotation_apart_deg(worn_start(samples, side), backwards[side]) < 25.0
+#: A mount a few tens of degrees from the nominal one, and some centimeters through the back of the hand.
+NEAR_NOMINAL = {
+    side: WristOffset(
+        rot_deg=offset_from_wrist_in_controller(
+            wrist_in_controller(NOMINAL) @ euler_pose(20.0, -25.0, 15.0)
+        ).rot_deg,
+        trans_m=(0.0, 0.06 if side == "left" else -0.06, 0.01),
+    )
+    for side in SIDES
+}
 
 
-def test_the_guess_is_made_from_the_samples_that_can_be_judged_and_there_is_none_without_any():
-    good = worn_take().samples(n_samples=12)
-    guess = worn_start(good, "left")
+@pytest.mark.parametrize("side", SIDES)
+def test_a_wearers_hand_is_first_drawn_within_a_quarter_turn_of_where_it_is_for_a_mount_near_the_nominal(side):
+    samples = worn_take(NEAR_NOMINAL).samples(n_samples=40)
+    assert 30.0 < rotation_apart_deg(NOMINAL, NEAR_NOMINAL[side]) < 45.0
+    assert rotation_apart_deg(ZERO, NEAR_NOMINAL[side]) > 135.0
 
-    def altered(sample, **changes):
-        return dataclasses.replace(sample, **changes)
+    def fingers_px(sample, offset):
+        """Which way the middle finger is drawn in the picture, from the wrist to its tip."""
+        joints = joints_px(sample, side, offset)
+        along = joints[TIP_SLOTS[2]] - joints[0]
+        return along / np.linalg.norm(along)
 
-    def with_left_hand(sample, change):
-        hand = sample.hand_local["left"].copy()
-        change(hand)
-        return altered(sample, hand_local={**sample.hand_local, "left": hand})
-
-    def knuckles(hand):
-        return hand[[6, 11, 16, 21]]
-
-    def no_knuckle(hand):
-        hand[11] = 0.0
-
-    def knuckles_at_the_wrist(hand):
-        hand[[6, 11, 16, 21], :3, 3] = 0.0
-
-    def knuckles_in_one_place(hand):
-        hand[[6, 11, 16, 21], :3, 3] = knuckles(hand)[1, :3, 3]
-
-    assert np.isfinite(knuckles(good[0].hand_local["left"])).all()
-    # A camera whose X axis points straight up: nothing of it is level, so nothing says where the body's
-    # middle is.
-    upright = np.eye(4)
-    upright[:3, :3] = [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]]
-    # A controller exactly where the elbow is taken to hang points nowhere from it.
-    world_camera = invert_pose(good[5].T_camera_world)
-    at_elbow = good[5].controller_world["left"].copy()
-    at_elbow[:3, 3] = world_camera[:3, 3] - [0.0, 0.0, 0.45] - 0.20 * world_camera[:3, 0]
-    assert np.isclose(world_camera[2, 0], 0.0, atol=1e-9)
-    unjudged = [
-        # No glove pose: the stored skeleton is a placeholder.
-        altered(good[0], hand_valid={"left": False, "right": True}),
-        # A knuckle the glove left out, knuckles that are no palm, and a palm with no width.
-        with_left_hand(good[1], no_knuckle),
-        with_left_hand(good[2], knuckles_at_the_wrist),
-        with_left_hand(good[3], knuckles_in_one_place),
-        altered(good[4], T_camera_world=invert_pose(upright)),
-        altered(good[5], controller_world={**good[5].controller_world, "left": at_elbow}),
-    ]
-
-    mixed = [*unjudged, *good]
-    assert worn_start(mixed, "left") == guess and worn_start(unjudged, "left") is None
-    # The other hand is judged from the same samples by itself.
-    assert worn_start(mixed, "right") != worn_start(good, "right") and worn_start(unjudged, "right") is not None
-    assert worn_start([], "left") is None
+    first = samples[0]
+    truly, nominally, untouched = (fingers_px(first, offset) for offset in (NEAR_NOMINAL[side], NOMINAL, ZERO))
+    # In the first frame the drawn fingers point within a quarter turn of the real ones, and from an untouched
+    # controller frame they do not.
+    assert truly @ nominally > 0.0 and truly @ untouched < 0.0
 
 
 def test_a_quarter_turn_turns_the_hand_in_place_and_two_kinds_reach_every_way_round():

@@ -38,10 +38,10 @@ from egocap.calibration.wrist_offset import (
     HandSample,
     WristOffset,
     joints_px,
+    nominal_start,
     offset_from_wrist_in_controller,
     offsets_from_record,
     offsets_record,
-    worn_start,
     wrist_in_controller,
 )
 from egocap.recording.episode_layout import write_episode_attributes
@@ -240,22 +240,10 @@ def true_clicks(frame_indices: list[int], sides: tuple[str, ...] = SIDES) -> lis
     return clicks
 
 
-def worn(frames: list[int] | None = None, sample_of=None) -> dict[str, WristOffset]:
-    """The offsets a session with nothing installed starts from: the library's guess, from the frames it
-    sampled, at how each controller is worn. ``frames`` are the default ten unless given, and ``sample_of``
-    makes a frame's sample when it is not the synthetic motion as recorded."""
-    samples = [(sample_of or true_sample)(frame) for frame in (SPREAD if frames is None else frames)]
-    return {side: worn_start(samples, side) for side in SIDES}
-
-
-def starts_as_worn(summary: dict, frames: list[int] | None = None, sample_of=None) -> bool:
-    """Whether a summary's offsets are the ones a session with nothing installed starts from."""
-    expected = worn(frames, sample_of)
-    return all(
-        np.allclose(offset_of(summary, side).rot_deg, expected[side].rot_deg, atol=1e-6)
-        and offset_of(summary, side).trans_m == (0.0, 0.0, 0.0)
-        for side in SIDES
-    )
+#: The offsets a session with nothing installed starts from: the nominal mounting of a controller on a glove,
+#: the same for both hands and for every take.
+NOMINAL = {side: nominal_start() for side in SIDES}
+NOMINAL_SHOWN = {side: {"rot_deg": [180.0, -90.0, 0.0], "trans_m": [0.0, 0.0, 0.0]} for side in SIDES}
 
 
 def offset_of(summary: dict, side: str) -> WristOffset:
@@ -379,7 +367,7 @@ def page_clicks(clicks: list[tuple]) -> list[dict]:
     ]
 
 
-def memory_session(samples, directory: Path, start: str = "zero", offsets=None) -> GloveOffsetSession:
+def memory_session(samples, directory: Path, start: str = "nominal", offsets=None) -> GloveOffsetSession:
     """A session over samples that never were on a disk, at the size the library's helpers render them."""
     return GloveOffsetSession(
         take="memory",
@@ -421,11 +409,11 @@ def _build(recorded: Path, station: Path, **options):
     )
 
 
-def test_a_session_built_from_a_take_starts_from_zero_with_nothing_fitted_or_installable(recorded, station):
+def test_a_session_built_from_a_take_starts_from_the_nominal_mounting_with_nothing_fitted_or_installable(
+    recorded, station
+):
     session = _build(recorded, station)
     summary = session.summary()
-    # With nothing installed the wrist starts at the controller, turned the way the take suggests it is worn.
-    assert starts_as_worn(summary) and offset_of(summary, "left").rot_deg != (0.0, 0.0, 0.0)
     assert summary == {
         "id": session.id,
         "take": TAKE,
@@ -433,7 +421,8 @@ def test_a_session_built_from_a_take_starts_from_zero_with_nothing_fitted_or_ins
         "image_size_wh": [320, 200],
         "fingers": ["thumb", "index", "middle", "ring", "little"],
         "bones": [list(bone) for bone in BONES],
-        "start": "zero",
+        # Nothing is installed: each hand starts as a controller is usually worn on a glove.
+        "start": "nominal",
         # Neither hand is fitted, so either may still be turned by hand, a quarter turn of either kind.
         "turnable": ["left", "right"],
         "turns": ["roll", "swing"],
@@ -442,7 +431,7 @@ def test_a_session_built_from_a_take_starts_from_zero_with_nothing_fitted_or_ins
         "camera": {"rectified": False, "model": "pinhole"},
         # Nothing about the take or the station's files gives reason to doubt.
         "warnings": [],
-        "offsets": summary["offsets"],
+        "offsets": NOMINAL_SHOWN,
         "fits": {"left": None, "right": None},
         # One hundredth of the picture's longer side, here 320 px.
         "review_above_rms_px": 3.2,
@@ -453,25 +442,20 @@ def test_a_session_built_from_a_take_starts_from_zero_with_nothing_fitted_or_ins
     assert summary == json.loads(json.dumps(summary, allow_nan=False))
 
 
-def test_a_hand_the_take_says_nothing_of_starts_at_the_untouched_controller_frame(recorded, station, monkeypatch):
-    guess = glove_offset_session.worn_start
-    monkeypatch.setattr(
-        glove_offset_session, "worn_start", lambda samples, side: None if side == "left" else guess(samples, side)
-    )
-    summary = _build(recorded, station).summary()
-    assert offset_of(summary, "left") == WristOffset()
-    assert np.allclose(offset_of(summary, "right").rot_deg, worn()["right"].rot_deg, atol=1e-6)
+def test_the_nominal_start_is_the_same_whatever_the_take_shows(station, tmp_path):
+    # Another take, of other frames and with a glove silent for a stretch: the hands start where they always do.
+    write_take(tmp_path / TAKE, frames=40, ungloved=range(10, 16))
+    summary = _build(tmp_path, station).summary()
+    assert summary["start"] == "nominal" and summary["offsets"] == NOMINAL_SHOWN
 
 
-def test_installed_offsets_are_started_from_as_they_are_and_never_turned_by_a_guess(
-    recorded, station, monkeypatch
-):
+def test_installed_offsets_are_started_from_as_they_are_and_not_from_the_nominal_mounting(recorded, station):
     install_wrist_offsets(station, near_truth())
-    monkeypatch.setattr(glove_offset_session, "worn_start", lambda samples, side: pytest.fail("guessed"))
     summary = _build(recorded, station).summary()
     for side in SIDES:
         assert summary["start"] == "installed"
         assert np.allclose(offset_of(summary, side).rot_deg, near_truth()[side].rot_deg)
+        assert wrist.rotation_apart_deg(offset_of(summary, side), NOMINAL[side]) > 10.0
 
 
 def test_every_session_has_an_id_of_its_own_that_stays_with_it(recorded, station, monkeypatch):
@@ -514,7 +498,7 @@ def test_the_overlay_is_drawn_from_the_tracking_at_each_frames_time_under_the_cu
     session = _build(recorded, station)
     for index in (0, 4, 9):
         sample = session.sample(index)
-        drawn, expected = sample["overlay"], overlay(true_sample(sample["frame_index"]), worn())
+        drawn, expected = sample["overlay"], overlay(true_sample(sample["frame_index"]), NOMINAL)
         assert drawn == json.loads(json.dumps(drawn, allow_nan=False)) and set(drawn) == set(SIDES)
         for side in SIDES:
             assert drawn[side]["valid"] is True and len(drawn[side]["joints_px"]) == 25
@@ -578,10 +562,12 @@ def _offsets_with_a_number_no_float_holds() -> str:
     ["not json", "[]", json.dumps({"left": {}, "right": {}}), _offsets_with_a_number_no_float_holds()],
     ids=["not JSON", "a list", "no offsets in it", "a number no float holds"],
 )
-def test_installed_offsets_that_cannot_be_read_are_no_start_and_the_fit_begins_at_zero(recorded, station, content):
+def test_installed_offsets_that_cannot_be_read_are_no_start_and_the_fit_begins_at_the_nominal_mounting(
+    recorded, station, content
+):
     (station / WRIST_OFFSETS).write_text(content)
     summary = _build(recorded, station).summary()
-    assert summary["start"] == "zero" and starts_as_worn(summary)
+    assert summary["start"] == "nominal" and summary["offsets"] == NOMINAL_SHOWN
     assert summary["install"]["allowed"] is False
 
 
@@ -831,7 +817,7 @@ def test_a_stored_lag_that_is_no_plausible_lag_is_not_believed_and_frames_are_pa
     session = _build(recorded, tmp_path)
     assert session.summary()["camera_lag_ms"] == 0.0
     assert [session.sample(index)["frame_index"] for index in range(10)] == SPREAD
-    drawn, expected = session.sample(4)["overlay"], overlay(true_sample(SPREAD[4]), worn())
+    drawn, expected = session.sample(4)["overlay"], overlay(true_sample(SPREAD[4]), NOMINAL)
     assert np.allclose(drawn["left"]["joints_px"], expected["left"]["joints_px"], atol=1e-6)
     assert (
         f"{HEAD_EXTRINSICS} states no usable camera_latency_s; pictures are paired with tracking unshifted"
@@ -970,7 +956,7 @@ def test_a_take_that_does_not_say_its_tracking_latency_is_refused_a_lag_stored_f
     assert build().summary()["camera_lag_ms"] == 0.0
 
 
-def test_a_hand_at_zero_is_searched_for_from_many_starts_at_every_fit_until_enough_clicks_settle_it(
+def test_a_hand_at_the_nominal_is_searched_for_from_many_starts_at_every_fit_until_enough_clicks_settle_it(
     recorded, station, monkeypatch
 ):
     fits = FakeFits()
@@ -982,8 +968,7 @@ def test_a_hand_at_zero_is_searched_for_from_many_starts_at_every_fit_until_enou
         ("left", True, set()),
         ("right", True, set()),
     ]
-    assert all(np.allclose(call["start"].rot_deg, worn()[call["side"]].rot_deg) for call in fits.calls)
-    assert all(call["start"].trans_m == (0.0, 0.0, 0.0) for call in fits.calls)
+    assert all(call["start"] == NOMINAL[call["side"]] for call in fits.calls)
     assert len(fits.last("left")["clicks"]) == 6 and fits.last("left")["clicks"][0] == (0, "left", 0, 10.0, 20.0)
     # The right hand had too few clicks: it keeps its offset and has no fit, so nothing can be installed.
     assert summary["fits"] == {"left": fit_entry(clicks=6, frames=2, review=REVIEW_TOO_FEW), "right": None}
@@ -1183,7 +1168,7 @@ def test_a_reset_goes_back_to_the_start_and_forgets_the_fits_and_their_clicks(re
     session.fit(some_clicks("left", PINNING))
     # The hand that was settled is back where it started, and searched for like one never fitted.
     assert fits.starts("left") == [True, True] and fits.last("left")["earlier"] == set()
-    assert fits.last("left")["start"] == offset_of(start, "left") and starts_as_worn(start)
+    assert fits.last("left")["start"] == NOMINAL["left"] and start["offsets"] == NOMINAL_SHOWN
 
 
 def test_fit_reset_and_install_are_refused_while_a_fit_is_running_and_allowed_after_it(
@@ -1662,13 +1647,13 @@ def test_a_session_started_from_installed_offsets_is_over_once_other_offsets_are
     assert session.summary()["stale"] == OFFSETS_CHANGED
 
 
-def test_a_session_started_from_zero_takes_nothing_from_a_wrist_offset_file_that_appears_later(
+def test_a_session_started_from_the_nominal_takes_nothing_from_a_wrist_offset_file_that_appears_later(
     recorded, station, monkeypatch
 ):
     monkeypatch.setattr(glove_offset_session, "optimize", FakeFits())
     (station / WRIST_OFFSETS).write_text("not json")
     session = _build(recorded, station)
-    assert session.summary()["start"] == "zero"
+    assert session.summary()["start"] == "nominal"
     install_wrist_offsets(station, near_truth())
     assert session.stale_reason() is None
     session.fit(some_clicks("left", PINNING) + some_clicks("right", PINNING))
@@ -1977,10 +1962,10 @@ def test_offsets_made_with_another_tracking_source_are_not_started_from_and_the_
     assert offsets_from_record(foreign)
     session = _build(recorded, station)
     summary = session.summary()
-    assert summary["start"] == "zero" and starts_as_worn(summary)
+    assert summary["start"] == "nominal" and summary["offsets"] == NOMINAL_SHOWN
     assert summary["warnings"] == [
         "wrist_calibration_offsets.json was made with another tracking source or another tool: calibrate again. "
-        "The fit starts from zero, and installing replaces that file."
+        "The fit does not start from that file, and installing replaces it."
     ]
     # A hand left unfitted is therefore never installed from that file.
     assert summary["install"] == {"allowed": False, "reason": "Fit both hands first"}
@@ -2003,11 +1988,11 @@ def test_installed_offsets_of_a_newer_layout_are_not_started_from_and_the_sessio
     (station / WRIST_OFFSETS).write_text(json.dumps(newer))
     summary = _build(recorded, station).summary()
     # Nothing of the file is taken, and the operator is told what an install will then replace.
-    assert summary["start"] == "zero" and starts_as_worn(summary)
+    assert summary["start"] == "nominal" and summary["offsets"] == NOMINAL_SHOWN
     assert summary["warnings"] == [
         "wrist_calibration_offsets.json is written in layout 2, and this software reads up to layout 1: update "
-        "the software, or calibrate again with this one. The fit starts from zero, and installing replaces "
-        "that file."
+        "the software, or calibrate again with this one. The fit does not start from that file, and installing "
+        "replaces it."
     ]
     assert summary["install"] == {"allowed": False, "reason": "Fit both hands first"}
 
@@ -2103,8 +2088,7 @@ def test_a_take_recorded_corrected_is_labelled_through_the_corrected_camera_and_
     for index in (0, 5, 9):
         sample = session.sample(index)
         seen = dataclasses.replace(true_sample(sample["frame_index"]), intrinsics=ideal)
-        # The guess at how the controllers are worn takes nothing from the lens, so it is the same one.
-        expected = overlay(seen, worn())
+        expected = overlay(seen, NOMINAL)
         for side in SIDES:
             assert np.allclose(sample["overlay"][side]["joints_px"], expected[side]["joints_px"], atol=1e-6)
     assert all(not sample.intrinsics.dist.any() for sample in session._samples)

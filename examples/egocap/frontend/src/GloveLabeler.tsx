@@ -227,6 +227,13 @@ export function offsetWords(offset: HandOffset | undefined): string | null {
   return `Offset from the controller: turned ${turned}; shifted ${shifted}.`;
 }
 
+/** How a hand is first drawn when the fit has no installed offsets to start from: the same on every take, and nothing the fit rests on. */
+const AS_USUALLY_WORN = "each hand is first drawn as a controller is usually worn on a glove. The fit does not depend on that";
+/** What the Fit card says where the station has no offsets at all. */
+const NONE_INSTALLED = `No offsets are installed on this station, so ${AS_USUALLY_WORN}.`;
+/** What it says where the station has offsets and the session, giving no reason, did not start from them. */
+const NOT_STARTED_FROM = `The offsets installed on this station could not be started from, so ${AS_USUALLY_WORN}.`;
+
 /**
  * Where the fit starts, as a sentence; null where the page has nothing of its own to say of it. `installed` is
  * whether offsets are on the station at all, `warned` whether the session carries a warning, and `installedHere`
@@ -236,11 +243,11 @@ function startWords(session: GloveSession, installed: boolean, warned: boolean, 
   if (session.start === "installed") return "The fit starts from the offsets installed on this station.";
   // Offsets installed from this very fit were not there for it to start from, and "none are installed" is no longer so.
   if (installedHere) return null;
-  if (!installed) return "No offsets are installed on this station, so the fit starts from zero.";
+  if (!installed) return NONE_INSTALLED;
   // Offsets are installed and the fit does not start from them. Why is the backend's to say, and it says so among
   // the session's warnings: a sentence of the page's beside it would only disagree. With no warning, the page
   // knows only that they were not started from.
-  return warned ? null : "The offsets installed on this station could not be started from, so the fit starts from zero.";
+  return warned ? null : NOT_STARTED_FROM;
 }
 
 /** What the keys that change how the picture is shown do: magnify, show less of it, fit it whole, and step through the ways the skeleton is drawn. */
@@ -964,13 +971,14 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
               );
             })}
           </ul>
-          {/* Until a fit places a hand it is drawn by a guess made from the take. The fit does not rest on the guess;
-              the turns are for an operator who would rather click on a hand that is drawn the right way round. */}
+          {/* Until a fit places a hand it is drawn as a controller is usually worn, which need not be how it is worn
+              here. The fit does not rest on that; the turns are for an operator who would rather click on a hand that
+              is drawn the right way round. */}
           {turnable.length > 0 && (
             <div className="glove-turns" role="group" aria-label="Turn a hand drawn the wrong way round">
               <p className="settings-note">
-                Until it is fitted, a hand is drawn the way this take suggests its controller is worn. The fit tries every way round, so it does not depend on that. A hand drawn the wrong way round can be turned a quarter turn at a
-                time: Roll turns it about its own length, Swing points its fingers another way.
+                A hand that is drawn the wrong way round can be turned a quarter turn at a time until it is fitted: Roll turns it about its own length, Swing points its fingers another way. The fit tries every way round whether it is
+                turned or not.
               </p>
               {turnable.map((side) => (
                 <div key={side} className={`settings-actions glove-turn glove-hand--${side}`}>

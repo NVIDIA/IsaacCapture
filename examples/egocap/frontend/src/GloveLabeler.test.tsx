@@ -1473,13 +1473,15 @@ describe("moving between frames", () => {
 });
 
 describe("fitting", () => {
-  const NONE_INSTALLED = "No offsets are installed on this station, so the fit starts from zero.";
+  const NONE_INSTALLED = "No offsets are installed on this station, so each hand is first drawn as a controller is usually worn on a glove. The fit does not depend on that.";
   /** What the Fit card says of where the fit starts: the notes ahead of its list of hands. */
   const startSaid = () => Array.from(screen.getByRole("region", { name: "Fit" }).querySelectorAll(":scope > p.settings-note")).map((note) => note.textContent);
 
   it("says where the fit starts from", async () => {
     const { unmount } = renderLabeler();
     expect(startSaid()).toEqual([NONE_INSTALLED]);
+    // Nothing on the surface says the fit starts from zero, or that the hand is drawn from what the take shows.
+    expect(document.querySelector(".glove-labeler")?.textContent).not.toMatch(/starts from zero|take suggests/);
     unmount();
     renderLabeler({ session: GLOVE_SESSION_FROM_INSTALLED, offsetsInstalled: true });
     expect(startSaid()).toEqual(["The fit starts from the offsets installed on this station."]);
@@ -1491,8 +1493,10 @@ describe("fitting", () => {
     expect(within(screen.getByRole("group", { name: "Before you click" })).getByRole("note").textContent).toBe(UNTRUSTED_OFFSETS_WARNING);
     expect(startSaid()).toEqual([]);
     expect(screen.queryByText(NONE_INSTALLED)).toBeNull();
-    // Said once on the whole surface: the page adds no sentence of its own on why the fit starts from zero.
-    expect(document.querySelector(".glove-labeler")?.textContent?.match(/starts from zero/g)).toHaveLength(1);
+    // Said once on the whole surface: the page adds no sentence of its own on why the fit does not start from them.
+    expect(document.querySelector(".glove-labeler")?.textContent?.match(/does not start from/g)).toHaveLength(1);
+    // Nor does any sentence still speak of a start from zero, or of a start read off the take.
+    expect(document.querySelector(".glove-labeler")?.textContent).not.toMatch(/starts from zero|take suggests/);
   });
 
   it("still says that none are installed beside a warning of another kind, since none are", async () => {
@@ -1503,7 +1507,7 @@ describe("fitting", () => {
   it("says only that installed offsets could not be started from when the session gives no reason", async () => {
     // As with a file that is there and cannot be read: the session warns of nothing.
     renderLabeler({ offsetsInstalled: true });
-    expect(startSaid()).toEqual(["The offsets installed on this station could not be started from, so the fit starts from zero."]);
+    expect(startSaid()).toEqual(["The offsets installed on this station could not be started from, so each hand is first drawn as a controller is usually worn on a glove. The fit does not depend on that."]);
   });
 
   it("no longer says that none are installed once this fit's offsets were installed, whatever a later fit makes of them", async () => {
@@ -1742,7 +1746,7 @@ describe("turning a hand that is drawn the wrong way round", () => {
     await findTip("Left index");
     expect(turnButtons()).toEqual(["Roll the left hand", "Swing the left hand", "Roll the right hand", "Swing the right hand"]);
     expect(turns()?.querySelector("p")?.textContent).toBe(
-      "Until it is fitted, a hand is drawn the way this take suggests its controller is worn. The fit tries every way round, so it does not depend on that. A hand drawn the wrong way round can be turned a quarter turn at a time: Roll turns it about its own length, Swing points its fingers another way.",
+      "A hand that is drawn the wrong way round can be turned a quarter turn at a time until it is fitted: Roll turns it about its own length, Swing points its fingers another way. The fit tries every way round whether it is turned or not.",
     );
     expect(button("Roll the left hand").title).toBe("Turn the drawn left hand a quarter turn about its own length: the fingers keep pointing the same way and the palm faces another");
     expect(button("Swing the right hand").title).toBe("Turn the drawn right hand a quarter turn end over end: the fingers point another way");

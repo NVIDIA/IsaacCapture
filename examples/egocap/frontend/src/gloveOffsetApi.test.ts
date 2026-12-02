@@ -92,7 +92,7 @@ describe("the calibration overview, as the glove tool reads it", () => {
 
   it("says whether wrist offsets are installed at all, whether or not they can be read", async () => {
     const head = [file("head_camera_intrinsics.json"), file("head_camera_extrinsics.json")];
-    // There and readable, there and unreadable: installed either way, so "none installed" is not why a fit starts from zero.
+    // There and readable, there and unreadable: installed either way, so "none installed" is not why a fit does not start from them.
     for (const offsets of [file("wrist_calibration_offsets.json"), file("wrist_calibration_offsets.json", true, false)]) {
       stubFetch(200, { ...OVERVIEW_BODY, files: [...head, offsets] });
       expect((await fetchGloveOverview("tok")).wristOffsets).toBe(true);

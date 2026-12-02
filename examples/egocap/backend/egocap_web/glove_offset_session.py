@@ -61,11 +61,11 @@ from egocap.calibration.wrist_offset import (
     FitResult,
     HandSample,
     WristOffset,
+    nominal_start,
     offsets_from_record,
     offsets_record,
     optimize,
     turned,
-    worn_start,
 )
 
 from .calibration_common import (
@@ -85,11 +85,11 @@ DEFAULT_SAMPLES = 40
 MIN_SAMPLES = 10
 MAX_SAMPLES = 80
 
-#: Where a session's fit began: the station's installed offsets, or none. With none the wrist starts at the
-#: controller's origin, turned the way the take suggests the controller is worn (``wrist_offset.worn_start``),
-#: so the hands are drawn about where they are before any click; the fit searches every way round all the same.
+#: Where a session's fit began: the station's installed offsets, or, with none to build on, the nominal
+#: mounting of a controller on a glove (``wrist_offset.nominal_start``), the same every time. The nominal
+#: only says how a hand is first drawn: a hand that starts from it is searched for from every way round.
 START_INSTALLED = "installed"
-START_ZERO = "zero"
+START_NOMINAL = "nominal"
 
 #: The ledger kind an installed wrist-offset file is recorded under.
 LEDGER_KIND = "wrist"
@@ -139,7 +139,7 @@ _JPEG_QUALITY = 90
 
 _NO_OPERATOR = "Enter an operator name before installing"
 #: Said in the session's warnings of installed offsets the fit does not begin from; ``problem`` is why.
-_UNTRUSTED_OFFSETS = "{problem}. The fit starts from zero, and installing replaces that file."
+_UNTRUSTED_OFFSETS = "{problem}. The fit does not start from that file, and installing replaces it."
 _UNKEPT_OPERATOR = (
     f"The operator name is longer than {station_store.MAX_OPERATOR_LENGTH} characters or holds a character the "
     "calibration log cannot keep. Enter the name again."
@@ -406,9 +406,9 @@ class GloveOffsetSession:
     def _install_blocker(self, progress: _Progress) -> str | None:
         """Why the offsets may not be installed yet, or None when they may."""
         fits = progress.fits
-        # Offsets read from the station's file were fitted once already; a hand left at zero never was.
+        # Offsets read from the station's file were fitted once already; a hand left at the nominal never was.
         unfitted = [side for side in SIDES if fits[side] is None]
-        if self._start == START_ZERO and unfitted:
+        if self._start == START_NOMINAL and unfitted:
             return f"Fit {_hands(unfitted)} first"
         fitted = [side for side in SIDES if fits[side] is not None]
         # A fit the translation limit stopped is the nearest offset allowed, not the one the clicks ask for.
@@ -568,7 +568,7 @@ class GloveOffsetSession:
         starts, or None when the library declines the hand.
 
         One start cannot cross a half turn, and many starts over a few clicks can turn a good offset to a
-        wrong one that suits those clicks. So a hand at zero is searched for at every fit until a search has
+        wrong one that suits those clicks. So a hand at the nominal is searched for at every fit until a search has
         settled it; a hand with installed offsets is fitted from them, and searched for once when its clicks
         pin it down; and a settled hand is searched for again only when it cannot explain clicks that pin
         it down. At most two fits a hand.
@@ -576,8 +576,8 @@ class GloveOffsetSession:
         # Clicks on a frame where the glove gave no pose are not fitted, so their frames do not count.
         valid = {click[0] for click in clicks if click[1] == side and self._samples[click[0]].hand_valid[side]}
         unsettled = side not in progress.settled
-        # A zero offset says nothing of the orientation, so there is no good offset for a search to lose.
-        start, searched = progress.offsets[side], unsettled and self._start == START_ZERO
+        # The nominal says nothing of this station's mounting, so there is no good offset for a search to lose.
+        start, searched = progress.offsets[side], unsettled and self._start == START_NOMINAL
 
         def fitted(many_starts: bool) -> FitResult | None:
             """The library's fit of this hand from where it stands, from one start or from many."""
@@ -646,8 +646,8 @@ class GloveOffsetSession:
 
     def _turn_refusal(self, side: str, progress: _Progress) -> str | None:
         """Why a hand may not be turned by hand, or None while it may: only a hand that starts from no
-        installed offsets and has not been fitted is where a guess, and nothing better, put it."""
-        if self._start != START_ZERO:
+        installed offsets and has not been fitted is where the nominal, and nothing better, put it."""
+        if self._start != START_NOMINAL:
             return _NOT_TURNED_INSTALLED
         return None if progress.fits[side] is None else _NOT_TURNED_FITTED
 
@@ -793,28 +793,28 @@ def _head_camera_calibration(
 
 def _starting_offsets(directory: Path) -> tuple[str, dict[str, WristOffset], str | None]:
     """Where the fit begins: the station's installed offsets when they can be read and say they were made with
-    this application's tracking, else zero, which the caller turns the way the take suggests once it has the
-    take's samples; with the sentence for the operator when offsets that are there are not built on."""
-    zero = {side: WristOffset() for side in SIDES}
+    this application's tracking, else the nominal mounting of a controller on a glove; with the sentence for
+    the operator when offsets that are there are not built on."""
+    nominal = {side: nominal_start() for side in SIDES}
     try:
         record = read_json_object(directory / WRIST_OFFSETS)
         # Offsets of a newer layout than this software reads are a calibration the station has, which the
         # install here will replace: said before any click, not only in the log.
         newer = provenance.layout_problem(record, WRIST_OFFSETS)
         if newer is not None:
-            logger.info("The wrist-offset fit starts from zero: %s", newer)
-            return START_ZERO, zero, _UNTRUSTED_OFFSETS.format(problem=newer)
+            logger.info("The wrist-offset fit starts from the nominal mounting: %s", newer)
+            return START_NOMINAL, nominal, _UNTRUSTED_OFFSETS.format(problem=newer)
         offsets = offsets_from_record(record)
     except CalibrationFileError as exc:
         # A station that was never fitted has no file, and a damaged file is no better a start than none.
-        logger.info("The wrist-offset fit starts from zero: %s", exc)
-        return START_ZERO, zero, None
+        logger.info("The wrist-offset fit starts from the nominal mounting: %s", exc)
+        return START_NOMINAL, nominal, None
     # Offsets fitted to another tracking source's controller poses carry the same keys and other poses: a fit
     # that began from them would begin wrong, and a hand left unfitted would be installed from them.
     untrusted = pose_source_problem(record, WRIST_OFFSETS)
     if untrusted is not None:
-        logger.info("The wrist-offset fit starts from zero: %s", untrusted)
-        return START_ZERO, zero, _UNTRUSTED_OFFSETS.format(problem=untrusted)
+        logger.info("The wrist-offset fit starts from the nominal mounting: %s", untrusted)
+        return START_NOMINAL, nominal, _UNTRUSTED_OFFSETS.format(problem=untrusted)
     return START_INSTALLED, offsets, None
 
 
@@ -907,7 +907,7 @@ def _build(episode_dir: Path, take: str, camera: str, calibration_dir: Path, n_s
     seen, T_headset_camera, extrinsics = _head_camera_calibration(calibration_dir, camera, episode_dir)
     intrinsics = seen.intrinsics
     start, start_offsets, untrusted_offsets = _starting_offsets(calibration_dir)
-    # A fit from zero takes nothing from the wrist-offset file, so its replacement is nothing to the session.
+    # A fit from the nominal takes nothing from the wrist-offset file: its replacement is nothing to the session.
     if start != START_INSTALLED:
         del digests[WRIST_OFFSETS]
     # Nor does a take recorded corrected take anything from the lens file: its camera is in its own record.
@@ -933,10 +933,6 @@ def _build(episode_dir: Path, take: str, camera: str, calibration_dir: Path, n_s
     samples = _samples_of(
         reader, camera, intrinsics, T_headset_camera, frame_size_wh, camera_lag_s, n_samples, start_offsets
     )
-    # With no offsets to build on, an untouched controller frame draws the hand however the controller happens
-    # to be strapped on, which can be the far side of a half turn. The take says roughly which way it is worn.
-    if start != START_INSTALLED:
-        start_offsets = {side: worn_start(samples, side) or WristOffset() for side in SIDES}
     # Samples come in frame order, which is the only order the video is decoded in. Each frame is
     # compressed as it arrives, so no more than one is ever held raw.
     frames = [_jpeg_bytes(frame) for _, frame in reader.frames(camera, [sample.frame_index for sample in samples])]

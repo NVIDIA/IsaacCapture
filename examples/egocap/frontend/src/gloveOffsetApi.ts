@@ -88,10 +88,10 @@ export interface GloveSession {
   /** Pairs of indices into a hand's `joints_px` to join with a line. */
   bones: [number, number][];
   /**
-   * Whether the fit began from the station's installed offsets or from none. From none, each wrist starts at its
-   * controller, turned the way the take suggests the controller is worn: a guess, which the fit does not rest on.
+   * Whether the fit began from the station's installed offsets or, with none to build on, from the nominal
+   * mounting of a controller on a glove: the same start every time, which only says how a hand is first drawn.
    */
-  start: "installed" | "zero";
+  start: "installed" | "nominal";
   /** The hands the operator may still turn by hand: those that start from no installed offsets and are not fitted
    * yet. Absent from a backend that turns none. */
   turnable?: HandSide[];
@@ -292,7 +292,7 @@ function parseOverview(value: unknown): GloveOverview {
   return {
     headIntrinsics: installed(record.files, HEAD_INTRINSICS_FILE),
     headExtrinsics: installed(record.files, HEAD_EXTRINSICS_FILE),
-    // There at all, readable or not: a fit that starts from zero beside a file that is there has another reason
+    // There at all, readable or not: a fit that does not start from a file that is there has another reason
     // than none being installed.
     wristOffsets: record.files.some((file) => {
       const entry = recordOf(file);

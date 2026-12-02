@@ -266,7 +266,7 @@ describe("before you start", () => {
   });
 
   it("tells the labelling surface whether offsets are installed at all, so it says none are only when none are", async () => {
-    const noneInstalled = "No offsets are installed on this station, so the fit starts from zero.";
+    const noneInstalled = "No offsets are installed on this station, so each hand is first drawn as a controller is usually worn on a glove. The fit does not depend on that.";
     renderDialog({}, fakeGloveBackend({ overview: { ...GLOVE_OVERVIEW_FIXTURE, session: GLOVE_SESSION_FIXTURE } }));
     fireEvent.click(await screen.findByRole("button", { name: "Continue labelling" }));
     await screen.findByRole("button", { name: "Left index fingertip" });

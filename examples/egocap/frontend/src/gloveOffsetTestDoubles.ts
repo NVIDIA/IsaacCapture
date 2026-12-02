@@ -47,7 +47,7 @@ export const INSTALLED_UNLOGGED = "wrist_calibration_offsets.json is installed, 
 
 /** A session's warning of installed offsets the fit does not start from. */
 export const UNTRUSTED_OFFSETS_WARNING =
-  "wrist_calibration_offsets.json was made with another tracking source or another tool: calibrate again. The fit starts from zero, and installing replaces that file.";
+  "wrist_calibration_offsets.json was made with another tracking source or another tool: calibrate again. The fit does not start from that file, and installing replaces it.";
 
 /** A session's warning of a glove whose skeleton does not list its joints in the order the tool reads them in. */
 export const JOINT_ORDER_WARNING = "the left glove's skeleton does not list its joints in the expected order, so its fingertips may be drawn on the wrong fingers";
@@ -60,7 +60,7 @@ export const FITTED_OFFSET: HandOffset = { rot_deg: [1.5, -2.2, 0.46], trans_m: 
 /** A hand's fitted offset as the page says it. */
 export const FITTED_OFFSET_WORDS = "Offset from the controller: turned x 1.5°, y -2.2°, z 0.5°; shifted x 4 mm, y -13 mm, z 21 mm.";
 
-/** A hand's offset as the page says it while it is still the zero offset the fixture session starts from. */
+/** A hand's offset as the page says it while it is still the offset the fixture session starts from, which the fixture leaves at nothing. */
 export const NO_OFFSET_WORDS = "Offset from the controller: turned x 0°, y 0°, z 0°; shifted x 0 mm, y 0 mm, z 0 mm.";
 
 /** How far a fit moves every projected point of the fake backend's overlays, in pixels across. */
@@ -86,7 +86,7 @@ export const GLOVE_SESSION_FIXTURE: GloveSession = {
     [0, 1 + 2 * finger],
     [1 + 2 * finger, 2 + 2 * finger],
   ]),
-  start: "zero",
+  start: "nominal",
   turnable: ["left", "right"],
   offsets: { left: NO_OFFSET, right: NO_OFFSET },
   fits: { left: null, right: null },

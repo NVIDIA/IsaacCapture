@@ -71,20 +71,25 @@ SKELETON_IN_WRIST = {
     side: euler_pose(0.0, 0.0, turn) @ _SKELETON_FLIP for side, turn in _SKELETON_Z_TURN_DEG.items()
 }
 
-# What a hand in front of its wearer looks like, for guessing how a controller is worn before any click. The
-# forearm runs to the wrist from an elbow that hangs below the head and out to the hand's own side, and the
-# thumb of a hand held out lies toward the body's middle or upward far more often than outward or down.
-#: The slots of the four knuckles, index to little: the palm's far edge, which no curl of the fingers moves.
-_KNUCKLE_SLOTS = tuple(FINGER_SLOTS[finger][1] for finger in ("index", "middle", "ring", "little"))
-#: How far below the head camera, and how far out to the hand's own side, an elbow is taken to hang, in meters.
-_ELBOW_BELOW_HEAD_M = 0.45
-_ELBOW_OUT_M = 0.20
-#: What the thumb's direction counts for beside the fingers': it is the weaker of the two habits.
-_THUMB_WEIGHT = 0.5
-#: World up, in forward-left-up axes.
-_UP = np.array([0.0, 0.0, 1.0])
-#: Below this length a direction is no direction.
-_NO_LENGTH = 1e-9
+#: How a controller is taken to be worn on a glove before any fit has said how it is: the offset a hand with
+#: no installed offsets starts from, the same for both hands. Under it the wrist frame is the controller's
+#: own frame turned half a turn about the controller's up axis, with the wrist origin left at the
+#: controller's. In the terms of the OpenXR aim pose (X right, Y up, -Z along the pointing ray):
+#:
+#: - the fingers, the wrist's -Z, run along the controller's -Y: the hand hangs below the controller;
+#: - the thumb side, the wrist's +X, lies along the controller's +Z: the thumb is behind the pointing ray,
+#:   which leaves the hand on its little-finger side;
+#: - the wrist's +Y lies along the controller's +X: out of the back of a left hand and out of the palm of a
+#:   right one, so the two hands are mirror images under the one offset, as their wrist frames are.
+#:
+#: That is a controller lying across the back of the hand. It is the quarter-turn orientation nearest the
+#: default aim-to-wrist transform this repository's glove plugin ships for a controller on the glove
+#: maker's mount (``kLeftHandOffset`` and ``kRightHandOffset`` in
+#: ``src/plugins/manus/core/inc/manus/manus_hand_tracking_plugin.hpp``): 40 degrees from it for either hand,
+#: the next nearest 66. An untouched controller frame, the hand of someone holding the controller, is 170
+#: degrees from that transform. It is a starting point for drawing and nothing more: a fit from many starts
+#: does not rest on it, and a mount it does not suit is what the fit is for.
+NOMINAL_START_ROT_DEG = (180.0, -90.0, 0.0)
 
 #: The quarter turns that carry a drawn hand from any way round to any other, as turns of the wrist frame
 #: about its own axes (fixed-axis xyz Euler, degrees): ``roll`` about the hand's length, ``swing`` end over
@@ -244,77 +249,10 @@ def joints_px(sample: HandSample, side: str, offset: WristOffset) -> np.ndarray:
     return project(joints @ camera_from_wrist[:3, :3].T + camera_from_wrist[:3, 3], sample.intrinsics)
 
 
-def _unit(vector: np.ndarray) -> np.ndarray | None:
-    """A vector scaled to length one, or None for one with no length or a part that is not a number."""
-    length = np.linalg.norm(vector)
-    # A NaN length compares false, so a vector holding one is refused with the zero vector.
-    return vector / length if length > _NO_LENGTH else None
-
-
-def _palm_axes(side: str, hand_local: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
-    """Which way a recorded skeleton's fingers and thumb side lie in the wrist frame, as unit vectors: from
-    the wrist to the middle of the knuckles, and across the knuckles from the little finger's to the index
-    finger's. None for a skeleton with a knuckle missing or all of them in one place."""
-    knuckles = joints_in_wrist(side, hand_local)[list(_KNUCKLE_SLOTS)]
-    fingers = _unit(knuckles.mean(axis=0))
-    # A missing knuckle has no position, and knuckles at the wrist give the palm no length.
-    if fingers is None:
-        return None
-    across = knuckles[0] - knuckles[-1]
-    # Square to the fingers, so the two say independent things of the hand's orientation.
-    thumb = _unit(across - (across @ fingers) * fingers)
-    return None if thumb is None else (fingers, thumb)
-
-
-def _expected_axes(sample: HandSample, side: str) -> tuple[np.ndarray, np.ndarray] | None:
-    """Which way the fingers and the thumb side of a hand held in front of its wearer most often lie, in the
-    controller's axes: the fingers away from where that arm's elbow hangs, the thumb toward the body's
-    middle and upward. None when the camera gives no sideways direction to tell the middle by, or the
-    controller is where the elbow is taken to hang and so points nowhere from it."""
-    world_camera = invert_pose(sample.T_camera_world)
-    # The camera's X axis runs to the wearer's right; its level part is the direction across the body.
-    right = _unit(world_camera[:3, 0] - (world_camera[:3, 0] @ _UP) * _UP)
-    # A camera turned on its side has no level part of that axis.
-    if right is None:
-        return None
-    toward_middle = right if side == "left" else -right
-    controller = sample.controller_world[side]
-    elbow = world_camera[:3, 3] - _ELBOW_BELOW_HEAD_M * _UP - _ELBOW_OUT_M * toward_middle
-    fingers = _unit(controller[:3, 3] - elbow)
-    # A controller at the elbow itself has no direction from it.
-    if fingers is None:
-        return None
-    # Both in the controller's own axes, where a fixed mounting keeps the hand's axes fixed.
-    to_controller = controller[:3, :3].T
-    return to_controller @ fingers, to_controller @ ((toward_middle + _UP) / np.sqrt(2.0))
-
-
-def worn_start(samples: Sequence[HandSample], side: str) -> WristOffset | None:
-    """A guess at how a hand's controller is worn, made from the take alone, for drawing the hand before any
-    click: the rotation under which, over the samples, the fingers point most nearly away from the wearer's
-    elbow and the thumb side toward the body's middle and upward. Its translation is zero. None when no
-    sample can be judged.
-
-    It is a habit of hands, not a measurement: good to within a few tens of degrees on a take that shows
-    varied poses, and wrong for one held in an unusual pose throughout. A fit must not rest on it; a fit
-    from many starts does not.
-    """
-    pairs = np.zeros((3, 3))
-    for sample in samples:
-        # Without a glove pose the stored skeleton is a placeholder.
-        seen = _palm_axes(side, sample.hand_local[side]) if sample.hand_valid[side] else None
-        expected = None if seen is None else _expected_axes(sample, side)
-        if seen is None or expected is None:
-            continue
-        pairs += np.outer(expected[0], seen[0]) + _THUMB_WEIGHT * np.outer(expected[1], seen[1])
-    # No sample said anything, and every rotation fits nothing equally well.
-    if not pairs.any():
-        return None
-    # The rotation that best lays the seen directions on the expected ones, in the least-squares sense.
-    left, _, right = np.linalg.svd(pairs)
-    proper = np.diag([1.0, 1.0, np.linalg.det(left @ right)])
-    wrist = homogeneous(left @ proper @ right, np.zeros(3))
-    return WristOffset(rot_deg=offset_from_wrist_in_controller(wrist).rot_deg)
+def nominal_start() -> WristOffset:
+    """The offset a hand with no installed offsets starts from: the nominal mounting of a controller on a
+    glove (``NOMINAL_START_ROT_DEG``), the same for either hand, with the wrist origin at the controller's."""
+    return WristOffset(rot_deg=NOMINAL_START_ROT_DEG)
 
 
 def turned(offset: WristOffset, about: str) -> WristOffset:

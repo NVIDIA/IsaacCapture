@@ -33,6 +33,7 @@ from .test_glove_offset_session import (
     LABEL_MORE,
     LATENCY_UNKNOWN,
     NO_GLOVES,
+    NOMINAL_SHOWN,
     PINNING,
     REVIEW_TOO_FEW,
     TAKE,
@@ -51,11 +52,9 @@ from .test_glove_offset_session import (
     near_truth,
     offset_of,
     some_clicks,
-    starts_as_worn,
     synthetic,
     timing_of,
     true_clicks,
-    worn,
     wrist,
     write_take,
 )
@@ -226,7 +225,7 @@ def test_a_session_is_built_from_the_last_glove_take_and_shown_as_the_contract_d
         "image_size_wh": list(VIDEO_WH),
         "fingers": ["thumb", "index", "middle", "ring", "little"],
         "bones": [list(bone) for bone in BONES],
-        "start": "zero",
+        "start": "nominal",
         # The hands that may still be turned by hand, and the quarter turns there are.
         "turnable": ["left", "right"],
         "turns": ["roll", "swing"],
@@ -235,15 +234,14 @@ def test_a_session_is_built_from_the_last_glove_take_and_shown_as_the_contract_d
         "camera": {"rectified": False, "model": "pinhole"},
         # What the operator should know before the first click; here nothing.
         "warnings": [],
-        # Nothing is installed: the wrists start at the controllers, turned as the take suggests they are worn.
-        "offsets": created.json()["offsets"],
+        # Nothing is installed: each hand starts from the nominal mounting of a controller on a glove.
+        "offsets": NOMINAL_SHOWN,
         "fits": {"left": None, "right": None},
         "review_above_rms_px": 0.01 * max(VIDEO_WH),
         "install": {"allowed": False, "reason": "Fit both hands first"},
         "installed": False,
         "stale": None,
     }
-    assert starts_as_worn(created.json())
     read = client.get(SESSION, headers=AUTH)
     assert read.json() == created.json() and read.headers["cache-control"] == "no-store"
     # The calibration overview shows the same object, read from the application's state.
@@ -349,7 +347,7 @@ def test_clicks_on_the_true_fingertips_recover_the_offset_and_installing_writes_
     clicks = true_clicks(_frame_indices(client))
     overlay_before = client.get(f"{SESSION}/samples/4", headers=AUTH).json()["overlay"]
 
-    # From a zero offset the wrists are a long way round from the truth; the fit has to search for them.
+    # From the nominal mounting the wrists are a long way round from the truth; the fit has to search for them.
     fitted = _fit(client, clicks)
     assert fitted.status_code == 200 and fitted.headers["cache-control"] == "no-store"
     summary = fitted.json()
@@ -530,13 +528,13 @@ def test_a_second_session_is_refused_while_one_is_being_prepared(tmp_path, recor
     assert _create(client).status_code == 200
 
 
-def test_a_hand_at_zero_is_searched_for_until_enough_clicks_settle_it_and_later_fits_balance_earlier_clicks(
+def test_a_hand_at_the_nominal_is_searched_for_until_enough_clicks_settle_it_and_later_fits_balance_earlier_clicks(
     tmp_path, recorded, monkeypatch
 ):
     fits = FakeFits()
     monkeypatch.setattr(glove_offset_session, "optimize", fits)
     client, _ = _app(tmp_path, recorded)
-    assert _create(client).json()["start"] == "zero"
+    assert _create(client).json()["start"] == "nominal"
     first = some_clicks("left", PINNING) + some_clicks("right", 2)
     summary = _fit(client, first).json()
     assert [(call["side"], call["multi_start"], call["earlier"]) for call in fits.calls] == [
@@ -545,8 +543,7 @@ def test_a_hand_at_zero_is_searched_for_until_enough_clicks_settle_it_and_later_
     ]
     # Two clicks are too few for the right hand: it keeps its offset and still has no fit.
     assert summary["fits"] == {"left": fit_entry(clicks=PINNING, frames=3), "right": None}
-    assert np.allclose(summary["offsets"]["right"]["rot_deg"], worn()["right"].rot_deg, atol=1e-6)
-    assert summary["offsets"]["right"]["trans_m"] == [0.0, 0.0, 0.0]
+    assert summary["offsets"]["right"] == NOMINAL_SHOWN["right"]
     assert summary["offsets"]["left"]["rot_deg"] == [1.0, 0.0, 0.0]
     assert summary["install"] == {"allowed": False, "reason": "Fit the right hand first"}
     assert _refusal(_post(client, "install", operator="alex")) == (409, "Fit the right hand first")

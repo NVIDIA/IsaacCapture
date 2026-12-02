@@ -449,7 +449,7 @@ export function GloveOffsetDialog({ onClose, controlToken, operatorName, backend
             onSessionChange={noteSessionChange}
             onEscapeHeld={setEscapeHeld}
             onConflict={lookAfterConflict}
-            // As the overview last read it: only offsets that are not there make "none installed" the reason a fit starts from zero.
+            // As the overview last read it: only offsets that are not there make "none installed" the reason a fit starts from none.
             offsetsInstalled={overview.kind === "loaded" && overview.value.wristOffsets}
             backend={backend}
           />
