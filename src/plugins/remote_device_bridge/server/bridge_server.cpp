@@ -402,6 +402,7 @@ private:
             {
                 std::lock_guard<std::mutex> lock(m_queue_mutex);
                 m_queue.push_back(std::move(received));
+                m_queue_max = std::max(m_queue_max, m_queue.size());
             }
             m_queue_cv.notify_one();
         }
@@ -769,11 +770,17 @@ private:
     //! Deltas since the previous line; all counters live on the run thread.
     void log_stats()
     {
-        logger()->info("{} {:g}s: rx hand={} schema={} | applied={} coalesced={} stale={} | tx wrist={}{}", m_tag,
-                       std::chrono::duration<double>(m_options.stats_period).count(), m_counts.rx_hand - m_logged.rx_hand,
-                       m_counts.rx_schema - m_logged.rx_schema, m_counts.applied - m_logged.applied,
-                       m_counts.coalesced - m_logged.coalesced, m_counts.stale - m_logged.stale,
-                       m_counts.tx_wrist - m_logged.tx_wrist, format_clock_stats(std::move(m_ages_ns), m_clock));
+        size_t queue_max = 0;
+        {
+            std::lock_guard<std::mutex> lock(m_queue_mutex);
+            queue_max = std::exchange(m_queue_max, m_queue.size());
+        }
+        logger()->info("{} {:g}s: rx hand={} schema={} | applied={} coalesced={} stale={} queue_max={} | tx wrist={}{}",
+                       m_tag, std::chrono::duration<double>(m_options.stats_period).count(),
+                       m_counts.rx_hand - m_logged.rx_hand, m_counts.rx_schema - m_logged.rx_schema,
+                       m_counts.applied - m_logged.applied, m_counts.coalesced - m_logged.coalesced,
+                       m_counts.stale - m_logged.stale, queue_max, m_counts.tx_wrist - m_logged.tx_wrist,
+                       format_clock_stats(std::move(m_ages_ns), m_clock));
         m_logged = m_counts;
         m_ages_ns.clear();
     }
@@ -808,6 +815,7 @@ private:
     std::mutex m_queue_mutex;
     std::condition_variable m_queue_cv;
     std::deque<Received> m_queue;
+    size_t m_queue_max = 0; //!< longest m_queue since the last status line
     std::atomic<bool> m_reader_closed{ false };
     std::atomic<bool> m_done{ false };
     bool m_send_failed = false; //!< run thread only (the handshake runs on it too)
