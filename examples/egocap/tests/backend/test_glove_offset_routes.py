@@ -52,9 +52,11 @@ from .test_glove_offset_session import (
     near_truth,
     offset_of,
     some_clicks,
+    starts_as_worn,
     synthetic,
     timing_of,
     true_clicks,
+    worn,
     wrist,
     write_take,
 )
@@ -230,13 +232,15 @@ def test_a_session_is_built_from_the_last_glove_take_and_shown_as_the_contract_d
         "camera": {"rectified": False, "model": "pinhole"},
         # What the operator should know before the first click; here nothing.
         "warnings": [],
-        "offsets": {side: {"rot_deg": [0.0, 0.0, 0.0], "trans_m": [0.0, 0.0, 0.0]} for side in SIDES},
+        # Nothing is installed: the wrists start at the controllers, turned as the take suggests they are worn.
+        "offsets": created.json()["offsets"],
         "fits": {"left": None, "right": None},
         "review_above_rms_px": 0.01 * max(VIDEO_WH),
         "install": {"allowed": False, "reason": "Fit both hands first"},
         "installed": False,
         "stale": None,
     }
+    assert starts_as_worn(created.json())
     read = client.get(SESSION, headers=AUTH)
     assert read.json() == created.json() and read.headers["cache-control"] == "no-store"
     # The calibration overview shows the same object, read from the application's state.
@@ -538,7 +542,8 @@ def test_a_hand_at_zero_is_searched_for_until_enough_clicks_settle_it_and_later_
     ]
     # Two clicks are too few for the right hand: it keeps its offset and still has no fit.
     assert summary["fits"] == {"left": fit_entry(clicks=PINNING, frames=3), "right": None}
-    assert summary["offsets"]["right"] == {"rot_deg": [0.0, 0.0, 0.0], "trans_m": [0.0, 0.0, 0.0]}
+    assert np.allclose(summary["offsets"]["right"]["rot_deg"], worn()["right"].rot_deg, atol=1e-6)
+    assert summary["offsets"]["right"]["trans_m"] == [0.0, 0.0, 0.0]
     assert summary["offsets"]["left"]["rot_deg"] == [1.0, 0.0, 0.0]
     assert summary["install"] == {"allowed": False, "reason": "Fit the right hand first"}
     assert _refusal(_post(client, "install", operator="alex")) == (409, "Fit the right hand first")

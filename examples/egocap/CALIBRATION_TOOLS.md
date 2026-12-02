@@ -1828,7 +1828,16 @@ takes").
      any click: the install would replace a file a newer version of the software wrote. Installed
      offsets that cannot be read are not started from either: *The offsets installed on this station could not be
      started from, so the fit starts from zero.* Otherwise *The fit starts from the offsets installed on this
-     station.* A controller can be strapped on any way round, so a hand
+     station.*
+   - Zero is the wrist at the controller's origin. Left unturned, that draws each hand along its controller's
+     pointing direction, which for a controller strapped to the wrist is whatever way the strap leaves it: on a
+     station the hands were first drawn about half a turn from the gloves. So the starting orientation is
+     guessed from the take (`wrist_offset.worn_start`): the rotation under which, over the sampled frames, the
+     fingers point most nearly away from where that arm's elbow hangs (0.45 m below the head camera and 0.2 m
+     out to the hand's own side) and the thumb side toward the body's middle and upward. It is a habit of hands,
+     not a measurement. On synthetic takes of a wearer's hands in varied poses it came within 25 degrees of every
+     mounting tried; a take held in one unusual pose throughout can leave it well off. Nothing rests on it.
+   - A controller can be strapped on any way round, so a hand
      at zero is searched for from every axis-aligned orientation, which takes longer, at each fit until one over
      clicks that pin it down (8 clicks over 3 frames) has settled it. A hand with installed offsets is fitted from
      them, and searched for once when its clicks pin it down. After that a hand is searched for again only when its

@@ -63,6 +63,7 @@ from egocap.calibration.wrist_offset import (
     offsets_from_record,
     offsets_record,
     optimize,
+    worn_start,
 )
 
 from .calibration_common import (
@@ -83,7 +84,9 @@ DEFAULT_SAMPLES = 40
 MIN_SAMPLES = 10
 MAX_SAMPLES = 80
 
-#: Where a session's fit began: the station's installed offsets, or none.
+#: Where a session's fit began: the station's installed offsets, or none. With none the wrist starts at the
+#: controller's origin, turned the way the take suggests the controller is worn (``wrist_offset.worn_start``),
+#: so the hands are drawn about where they are before any click; the fit searches every way round all the same.
 START_INSTALLED = "installed"
 START_ZERO = "zero"
 
@@ -744,8 +747,8 @@ def _head_camera_calibration(
 
 def _starting_offsets(directory: Path) -> tuple[str, dict[str, WristOffset], str | None]:
     """Where the fit begins: the station's installed offsets when they can be read and say they were made with
-    this application's tracking, else zero; with the sentence for the operator when offsets that are there
-    are not built on."""
+    this application's tracking, else zero, which the caller turns the way the take suggests once it has the
+    take's samples; with the sentence for the operator when offsets that are there are not built on."""
     zero = {side: WristOffset() for side in SIDES}
     try:
         record = read_json_object(directory / WRIST_OFFSETS)
@@ -888,6 +891,10 @@ def _build(episode_dir: Path, take: str, camera: str, calibration_dir: Path, n_s
     samples = _samples_of(
         reader, camera, intrinsics, T_headset_camera, frame_size_wh, camera_lag_s, n_samples, start_offsets
     )
+    # With no offsets to build on, an untouched controller frame draws the hand however the controller happens
+    # to be strapped on, which can be the far side of a half turn. The take says roughly which way it is worn.
+    if start != START_INSTALLED:
+        start_offsets = {side: worn_start(samples, side) or WristOffset() for side in SIDES}
     # Samples come in frame order, which is the only order the video is decoded in. Each frame is
     # compressed as it arrives, so no more than one is ever held raw.
     frames = [_jpeg_bytes(frame) for _, frame in reader.frames(camera, [sample.frame_index for sample in samples])]

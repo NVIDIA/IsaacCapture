@@ -150,6 +150,62 @@ def make_take(n_frames: int = 60, truth: dict[str, WristOffset] = TRUTH) -> Take
     )
 
 
+# How a wearer holds a left hand in front of the head camera, pose by pose: where the wrist is from the head
+# (forward, left, up, in meters), which way the fingers point and which way the thumb side faces, in
+# forward-left-up axes. The right hand mirrors each across the body. The hands hang from elbows below the
+# head, as arms do: ``make_take`` places its hands in the camera's frame instead, where no arm could hold them.
+WORN_POSES = (
+    # On a table, palm down: the thumb toward the body's middle.
+    ((0.35, 0.15, -0.45), (1.0, 0.0, -0.1), (0.0, -1.0, 0.0)),
+    # Raised, fingers up, the back of the hand toward the face.
+    ((0.35, 0.12, -0.20), (0.5, 0.0, 0.85), (0.0, -1.0, 0.0)),
+    # Palms facing each other, thumbs up.
+    ((0.40, 0.14, -0.35), (1.0, 0.0, 0.2), (0.0, 0.0, 1.0)),
+    # Raised with the palm toward the face: the thumb outward.
+    ((0.30, 0.12, -0.25), (0.6, 0.0, 0.8), (0.0, 1.0, 0.2)),
+    # Reaching forward and down.
+    ((0.50, 0.18, -0.50), (1.0, 0.1, -0.3), (0.0, -1.0, 0.3)),
+)
+
+
+def _wrist_rotation(fingers, thumb) -> np.ndarray:
+    """The wrist frame whose fingers point one way and whose thumb side faces another: X to the thumb side,
+    Z back along the forearm."""
+    back = -np.asarray(fingers, dtype=np.float64) / np.linalg.norm(fingers)
+    across = np.asarray(thumb, dtype=np.float64)
+    across = across - (across @ back) * back
+    across /= np.linalg.norm(across)
+    return np.column_stack([across, np.cross(back, across), back])
+
+
+def worn_take(
+    truth: dict[str, WristOffset] = TRUTH, n_frames: int = 60, poses=WORN_POSES, wander_deg: float = 12.0
+) -> Take:
+    """A take of a wearer's hands held as ``poses`` say, a stretch of frames each, with the wrists wandering
+    a few centimeters and ``wander_deg`` about each pose; the controllers sit where ``truth`` puts them."""
+    rng = np.random.default_rng(0)
+    head, controllers, hands = [], {side: [] for side in SIDES}, {side: [] for side in SIDES}
+    for frame in range(n_frames):
+        head_flu = euler_pose(0.0, 0.0, 10.0 * np.sin(frame / 7.0))
+        head_flu[:3, 3] = [0.02 * np.sin(frame / 5.0), 0.0, 1.6]
+        head.append(flu_to_openxr(head_flu))
+        position, fingers, thumb = poses[(frame * len(poses)) // n_frames]
+        for side, mirror in (("left", 1.0), ("right", -1.0)):
+            across_body = np.array([1.0, mirror, 1.0])
+            rotation = _wrist_rotation(across_body * fingers, across_body * thumb)
+            rotation = rotation @ euler_pose(*rng.normal(0.0, wander_deg, 3))[:3, :3]
+            wrist = head_flu @ homogeneous(rotation, across_body * position + rng.normal(0.0, 0.03, 3))
+            controllers[side].append(flu_to_openxr(wrist @ invert_pose(wrist_in_controller(truth[side]))))
+            hands[side].append(splayed_hand(side, curl_deg=10.0 + 8.0 * np.sin(frame)))
+    return Take(
+        frame_valid=np.ones(n_frames, dtype=bool),
+        head=np.array(head),
+        controllers={side: np.array(poses) for side, poses in controllers.items()},
+        hands={side: np.array(poses) for side, poses in hands.items()},
+        hands_valid={side: np.ones(n_frames, dtype=bool) for side in SIDES},
+    )
+
+
 def true_clicks(samples, offsets: dict[str, WristOffset] = TRUTH, noise_px: float = 0.0, seed: int = 0):
     """A click on every fingertip that the offsets put inside the image, optionally a little off."""
     rng = np.random.default_rng(seed)
