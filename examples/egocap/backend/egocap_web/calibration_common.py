@@ -46,7 +46,7 @@ UNKEPT_OPERATOR = (
 )
 NUMBER_TOO_LARGE = "it holds a number too large to be a calibration value"
 #: Said of a file the station store put in place before its write of the calibration log failed: the file is
-#: the station's, whatever the failed request says. Both tools' installs say it.
+#: the station's, whatever the failed request says.
 INSTALLED_UNLOGGED = "{name} is installed, but the calibration log was not updated"
 
 #: How a finalized take's directory is named under its session, wherever a tool looks for one.
