@@ -73,6 +73,11 @@ constexpr std::chrono::milliseconds kLingerWait{ 1000 };
 constexpr size_t kMaxRefusing = 16;
 constexpr std::chrono::milliseconds kReapPoll{ 100 };
 constexpr std::chrono::seconds kStopGrace{ 3 };
+//! Received frames that may wait for the run thread at once (it is busy in an OpenXR push). Samples are coalesced to
+//! one per channel, so an honest client queues one sample per open channel plus a few control frames per second of
+//! push (a heartbeat after 500 ms idle, a PONG per PING, OPEN/CLOSE once per channel): tens, not thousands. A client
+//! that gets past this is flooding, and its session ends instead of growing the child's memory.
+constexpr size_t kMaxQueuedFrames = 4096;
 
 bool is_sample(protocol::FrameType type)
 {
@@ -232,6 +237,8 @@ public:
                 }
                 else
                 {
+                    // A last status line, over the time since the previous one, shows what the client sent.
+                    log_stats(std::chrono::steady_clock::now() - (next_stats - m_options.stats_period));
                     fail(m_reader_error);
                 }
                 return;
@@ -273,7 +280,7 @@ public:
             }
             if (now >= next_stats)
             {
-                log_stats();
+                log_stats(m_options.stats_period);
                 next_stats += m_options.stats_period;
             }
         }
@@ -417,6 +424,13 @@ private:
                 if (is_sample(received.frame.header.type))
                 {
                     coalesce_into(received);
+                }
+                if (m_queue.size() >= kMaxQueuedFrames)
+                {
+                    m_reader_error = "too many frames queued: more than " + std::to_string(kMaxQueuedFrames) +
+                                     " waiting while the bridge is busy";
+                    m_queue.clear(); // the session ends; nothing queued is applied
+                    break;
                 }
                 m_queue.push_back(std::move(received));
                 m_queue_max = std::max(m_queue_max, m_queue.size());
@@ -826,7 +840,7 @@ private:
     }
 
     //! Deltas since the previous line; all counters live on the run thread.
-    void log_stats()
+    void log_stats(std::chrono::duration<double> covered)
     {
         size_t queue_max = 0;
         {
@@ -834,11 +848,10 @@ private:
             queue_max = std::exchange(m_queue_max, m_queue.size());
         }
         logger()->info("{} {:g}s: rx hand={} schema={} | applied={} coalesced={} stale={} queue_max={} | tx wrist={}{}",
-                       m_tag, std::chrono::duration<double>(m_options.stats_period).count(),
-                       m_counts.rx_hand - m_logged.rx_hand, m_counts.rx_schema - m_logged.rx_schema,
-                       m_counts.applied - m_logged.applied, m_counts.coalesced - m_logged.coalesced,
-                       m_counts.stale - m_logged.stale, queue_max, m_counts.tx_wrist - m_logged.tx_wrist,
-                       format_clock_stats(std::move(m_ages_ns), m_clock));
+                       m_tag, covered.count(), m_counts.rx_hand - m_logged.rx_hand,
+                       m_counts.rx_schema - m_logged.rx_schema, m_counts.applied - m_logged.applied,
+                       m_counts.coalesced - m_logged.coalesced, m_counts.stale - m_logged.stale, queue_max,
+                       m_counts.tx_wrist - m_logged.tx_wrist, format_clock_stats(std::move(m_ages_ns), m_clock));
         m_logged = m_counts;
         m_ages_ns.clear();
     }

@@ -65,6 +65,7 @@ struct FakeBehavior
 {
     int first_push_delay_ms = 0;
     int push_delay_ms = 0; //!< every hand push takes this long, like a slow OpenXR push
+    int left_push_delay_ms = 0; //!< left-hand pushes only take this long
     XrResult hand_create_result = XR_SUCCESS; //!< xrCreatePushDeviceNV result the fake reports
     int pull_update_delay_ms = 0; //!< stands in for the OpenXR work of a real pull update
 };
@@ -121,6 +122,10 @@ public:
         if (g_fake.push_delay_ms > 0)
         {
             std::this_thread::sleep_for(Ms(g_fake.push_delay_ms));
+        }
+        if (m_hand == XR_HAND_LEFT_EXT && g_fake.left_push_delay_ms > 0)
+        {
+            std::this_thread::sleep_for(Ms(g_fake.left_push_delay_ms));
         }
         log_event(std::string("push hand ") + side(m_hand) + " t=" + std::to_string(sample_time_local_common_clock_ns));
     }
@@ -1347,4 +1352,71 @@ TEST_CASE("Killing the bridge process stops the child serving its client", "[rem
         kill(child, SIGKILL); // leave no orphan behind
     }
     CHECK(stopped);
+}
+
+TEST_CASE("A client flooding control frames during a slow push loses its session; its neighbour keeps streaming",
+          "[remote_device_bridge][unit]")
+{
+    BridgeOptions options;
+    options.max_clients = 2;
+    options.max_sample_age = std::nullopt;
+    options.stats_period = Ms(200);
+    g_fake.left_push_delay_ms = 2000; // the flooder's push; the neighbour's right hand pushes at once
+    BridgeProcess bridge(options);
+    g_fake.left_push_delay_ms = 0;
+
+    RawClient neighbour(bridge.port());
+    REQUIRE(accepted(neighbour));
+    REQUIRE(neighbour.send(protocol::FrameType::OpenHand, 1, protocol::encode_open_hand(XR_HAND_RIGHT_EXT)));
+    REQUIRE(bridge.wait_log("open hand right"));
+    std::atomic<bool> stop{ false };
+    std::thread streaming(
+        [&]
+        {
+            while (!stop.load() && neighbour.send_hand_sample(1, core::os_monotonic_now_ns()))
+            {
+                std::this_thread::sleep_for(Ms(10));
+            }
+        });
+
+    RawClient flooder(bridge.port());
+    REQUIRE(accepted(flooder));
+    REQUIRE(flooder.send(protocol::FrameType::OpenHand, 1, protocol::encode_open_hand(XR_HAND_LEFT_EXT)));
+    REQUIRE(bridge.wait_log("open hand left"));
+    REQUIRE(flooder.send_hand_sample(1, core::os_monotonic_now_ns())); // starts the 2 s push
+    std::thread flood(
+        [&]
+        {
+            while (!stop.load() && flooder.send(protocol::FrameType::Heartbeat, protocol::kSessionChannelId, {}))
+            {
+            }
+        });
+
+    const auto error = flooder.wait_for(protocol::FrameType::Error, Ms(8000));
+    const size_t right_pushes_at_error = bridge.count("push hand right");
+    std::this_thread::sleep_for(Ms(500));
+    const size_t right_pushes_later = bridge.count("push hand right");
+    stop.store(true);
+    flooder.disconnect();
+    flood.join();
+    streaming.join();
+
+    // The flooder is the second connection. Its last status line, logged as its session ends, covers the push.
+    const std::string log = bridge.log();
+    std::vector<uint64_t> flooder_queue_max;
+    const std::regex line("\\[bridge c2\\] [^\n]* queue_max=([0-9]+)");
+    for (std::sregex_iterator it(log.begin(), log.end(), line), end; it != end; ++it)
+    {
+        flooder_queue_max.push_back(std::stoull((*it)[1]));
+    }
+    INFO("flooder queue_max per status line: " << Catch::Detail::stringify(flooder_queue_max) << ", right pushes "
+                                               << right_pushes_at_error << " -> " << right_pushes_later);
+    REQUIRE_FALSE(flooder_queue_max.empty());
+    CHECK(*std::max_element(flooder_queue_max.begin(), flooder_queue_max.end()) <= 4096);
+    REQUIRE(error.has_value());
+    CHECK(error->header.channel_id == protocol::kSessionChannelId);
+    CHECK(protocol::decode_error(error->payload) ==
+          "too many frames queued: more than 4096 waiting while the bridge is busy");
+    CHECK(right_pushes_later > right_pushes_at_error); // the neighbour kept streaming
+    CHECK(bridge.count("closing connection") == 1); // only the flooder's session ended
 }
