@@ -56,7 +56,8 @@ std::vector<uint8_t> encode_remap_table(const RemapSize& source,
 std::string decode_remap_table(const uint8_t* bytes, size_t size, const std::string& name, RemapTable& table);
 
 /// Reads the table file at `path`. Returns an empty string, or one sentence that names the file by its base name:
-/// it cannot be read, or decode_remap_table() refuses it.
+/// it cannot be read, it is not a regular file, or decode_remap_table() refuses it. Only a regular file is opened,
+/// and its payload is read only when the file has the length its header gives.
 std::string load_remap_table(const std::string& path, RemapTable& table);
 
 /**

@@ -5,6 +5,7 @@
 // per-pixel functions the kernels call.
 
 #include <remap_table/remap_table.hpp>
+#include <sys/stat.h>
 
 #include <algorithm>
 #include <cmath>
@@ -318,6 +319,13 @@ void test_files()
     check(refused.empty(), "a file is loaded: " + refused);
     check(table.source == source && table.output == output && table.luma.size() == 8 && table.chroma.size() == 2,
           "the loaded table's sizes");
+    // The checks below index the loaded table and compare later refusals with it.
+    if (!refused.empty() || table.luma.size() != 8)
+    {
+        std::remove(path.c_str());
+        rmdir(directory.c_str());
+        return;
+    }
     check(same(table.luma[5], 1.0F, 1.0F), "the loaded table's entries");
     check(camera_bridge::remap_table_name(path) == name && camera_bridge::remap_table_name(name) == name,
           "a refusal's name for a file is its base name");
@@ -347,7 +355,7 @@ void test_files()
     // Far more bytes than the sizes account for.
     changed = bytes;
     changed.resize(bytes.size() + 300000, 0);
-    refused_file(changed, "longer than a 4x2 table");
+    refused_file(changed, "is 300112 bytes, which is not the length of a 4x2 table");
     changed.assign(300000, 0x55);
     refused_file(changed, "not a remap table");
     changed.assign(bytes.begin(), bytes.begin() + 30);
@@ -379,6 +387,18 @@ void test_files()
         const std::string reason = camera_bridge::load_remap_table(not_a_file, table);
         check(!reason.empty() && reason.find('/') == std::string::npos, "a directory is refused by its name: " + reason);
     }
+
+    // A named pipe nobody writes to. Opening it would wait for ever, so the alarm ends a reader that tries.
+    if (mkfifo(path.c_str(), 0600) == 0)
+    {
+        alarm(10);
+        const std::string pipe = camera_bridge::load_remap_table(path, table);
+        alarm(0);
+        check(pipe == "remap table '" + name + "' is not a regular file", "a named pipe is refused unopened: " + pipe);
+        std::remove(path.c_str());
+    }
+    else
+        check(false, "cannot make a named pipe");
     rmdir(directory.c_str());
 }
 

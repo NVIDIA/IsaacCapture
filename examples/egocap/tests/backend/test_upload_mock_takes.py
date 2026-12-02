@@ -235,3 +235,56 @@ def test_only_a_plain_no_or_nothing_is_a_real_take(station: Station, mark, mock)
         assert states[f"{session.name}/episode_0"]["word"] == "Mock capture: never uploaded"
     else:
         assert row["state"] == "uploaded" and states[f"{session.name}/episode_0"]["state"] == "uploaded"
+
+
+def test_takes_whose_record_does_not_say_are_counted_and_said_before_anything_is_sent(station: Station):
+    def told() -> tuple[int, str | None]:
+        described = station.service.describe(True)
+        return described["unmarked_takes"], described["unmarked_note"]
+
+    old = make_session(station.out, session_name(clock="080000", tail="old000"))
+    add_take(old, 0, "kept", aligned=True)
+    add_take(old, 1, "flagged")
+    add_take(old, 2, "quarantined")
+    # Not among what is sent, so not counted: a take this version marked, a practice take, a calibration take
+    # and a discarded one.
+    add_take(old, 3, "kept", mock=False)
+    add_take(old, 4, "kept", mock=True)
+    add_take(old, 5, "kept", exempt=True)
+    add_take(old, 6, "discarded")
+    # Said before upload is set up at all, which is when a station that holds old recordings first reads it.
+    station.service.round()
+    assert station.state() == "not_set_up" and station.sent() == []
+    assert told() == (
+        3,
+        "3 takes were recorded before this version marked practice takes; they are sent as real takes.",
+    )
+    # An open batch is sent once it has ended, so its takes are counted too.
+    open_batch = make_session(station.out, session_name(clock="090000", tail="open00"))
+    add_take(open_batch, 0, "kept")
+    station.service.observe(recording=False, open_session=open_batch.name)
+    station.set_up()
+    assert told()[0] == 4 and station.sent() == []
+    # Which takes are sent is as it was: all three of the old batch, and the marked one.
+    station.service.upload_now()
+    station.service.round()
+    assert sum(name.endswith("/head.mp4") and "old000" in name for name in station.sent()) == 5
+    # What is left to say is the open batch's one take, in the singular.
+    assert told() == (
+        1,
+        "1 take was recorded before this version marked practice takes; it is sent as a real take.",
+    )
+    station.service.observe(recording=False, open_session=None)
+    station.service.upload_now()
+    station.service.round()
+    assert station.state() == "up_to_date" and told() == (0, None)
+
+
+def test_a_station_whose_takes_all_say_where_they_came_from_is_told_nothing_of_it(station: Station):
+    session = make_session(station.out)
+    add_take(session, 0, "kept", mock=False)
+    add_take(session, 1, "kept", mock=True)
+    station.set_up()
+    described = station.service.describe(True)
+    assert described["waiting"]["takes"] == 1
+    assert (described["unmarked_takes"], described["unmarked_note"]) == (0, None)

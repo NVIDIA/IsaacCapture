@@ -112,6 +112,15 @@ describe("reading the upload status", () => {
     expect(parseUploadStatus({ ...UPLOAD_ANSWERS.waiting, takes_held: { batches: "2", takes: null, where: "typed/kept" } }).takes_held).toEqual({ batches: 0, takes: 0 });
   });
 
+  it("reads the sentence about takes that do not say whether they are practice takes, and none when it is not sent", () => {
+    const said = "1 take was recorded before this version marked practice takes; it is sent as a real take.";
+    expect(parseUploadStatus({ ...UPLOAD_ANSWERS.waiting, unmarked_takes: 1, unmarked_note: said }).unmarked_note).toBe(said);
+    expect(parseUploadStatus(UPLOAD_ANSWERS.waiting).unmarked_note).toBeNull();
+    const { unmarked_note: _left_out, ...older } = UPLOAD_ANSWERS.waiting;
+    expect(parseUploadStatus(older).unmarked_note).toBeNull();
+    for (const odd of ["", 3, { sentence: said }]) expect(parseUploadStatus({ ...UPLOAD_ANSWERS.waiting, unmarked_note: odd }).unmarked_note).toBeNull();
+  });
+
   it("rejects bodies it could not show", () => {
     const { setup: _dropped, ...withoutSetup } = UPLOAD_ANSWERS.waiting;
     for (const body of [null, [], {}, { state: "waiting" }, { headline: "x" }, withoutSetup, { ...UPLOAD_ANSWERS.waiting, setup: { settings: {}, key: {}, connection: {} } }, { ...UPLOAD_ANSWERS.waiting, batches: [{ name: "no id" }] }]) {

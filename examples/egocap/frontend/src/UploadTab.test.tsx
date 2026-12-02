@@ -323,6 +323,25 @@ describe("the Upload tab", () => {
     expect(rows[1].textContent).not.toMatch(/\bodd\b/);
   });
 
+  it("says with the state, above Upload now, how many takes to send do not say whether they are practice takes", async () => {
+    const said = "3 takes were recorded before this version marked practice takes; they are sent as real takes.";
+    const { backend } = await renderTab(uploadAnswer("waiting", { unmarked_note: said }));
+    const line = stateLine();
+    const sentence = within(line).getByText(said);
+    // Read before the button that sends them, and nothing was sent to show it.
+    const button = within(line).getByRole("button", { name: "Upload now" });
+    expect(sentence.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect([held(button), commands(backend)]).toEqual([false, []]);
+    // It is the backend's sentence as sent: the page composes no count of its own.
+    expect(document.body.textContent?.split(said)).toHaveLength(2);
+  });
+
+  it("says nothing of unmarked takes when the backend has none to name, or is of a version that does not say", async () => {
+    await renderTab("waiting");
+    expect(uploadAnswer("waiting").unmarked_note).toBeNull();
+    expect(document.body.textContent).not.toMatch(/marked practice takes/);
+  });
+
   it("says that takes are held when nothing else is left to send: the backend's sentences and steps, the attention mark, and nothing held by it", async () => {
     const raw = uploadAnswer("takes_held");
     const { backend } = await renderTab("takes_held");

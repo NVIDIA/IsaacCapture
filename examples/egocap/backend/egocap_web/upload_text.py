@@ -511,6 +511,14 @@ def odd_takes(number: int) -> str:
     )
 
 
+def unmarked_takes(number: int) -> str:
+    """What the page says of takes still to send whose record does not say whether their capture was
+    synthetic: they are sent, and as what."""
+    if number == 1:
+        return "1 take was recorded before this version marked practice takes; it is sent as a real take."
+    return f"{number} takes were recorded before this version marked practice takes; they are sent as real takes."
+
+
 def takes_held(number: int) -> str:
     """The state line, and the notice, while takes are held for a file that is not sent as it is."""
     plural = number > 1
