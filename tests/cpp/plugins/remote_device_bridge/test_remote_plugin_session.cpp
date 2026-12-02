@@ -203,7 +203,9 @@ private:
 };
 
 //! In-memory ITransport standing in for a stalled TCP link: while held, send() blocks like a write into a full
-//! socket; released frames are recorded. receive() serves the accepting HELLO_ACK and times out afterwards.
+//! socket; released frames are recorded. receive() serves the accepting HELLO_ACK, then delivered frames, and a
+//! HEARTBEAT whenever none arrived within its timeout, like a live bridge (so the session's peer timeout never ends a
+//! slow test).
 class BlockingTransport final : public ITransport
 {
 public:
@@ -236,7 +238,9 @@ public:
         std::unique_lock<std::mutex> lock(m_mutex);
         if (!m_cv.wait_for(lock, timeout, [this] { return !m_inbox.empty() || m_closed; }))
         {
-            return ReceiveResult::Timeout;
+            frame = protocol::encode_frame(protocol::FrameType::Heartbeat, protocol::kSessionChannelId, {});
+            protocol::stamp_header(frame, 0, core::os_monotonic_now_ns());
+            return ReceiveResult::Ok;
         }
         if (m_closed)
         {
@@ -836,7 +840,9 @@ TEST_CASE("RemotePluginSession keeps the newest samples per channel while the li
     REQUIRE(slow_times.size() <= 4);
     REQUIRE(std::is_sorted(fast_times.begin(), fast_times.end()));
     REQUIRE(std::is_sorted(slow_times.begin(), slow_times.end()));
-    REQUIRE(session.stats().sent_hand == fast_times.size() + slow_times.size());
+    // The session counts a frame once send() has returned, a moment after the transport recorded it.
+    const uint64_t delivered = fast_times.size() + slow_times.size();
+    REQUIRE(wait_until([&] { return session.stats().sent_hand == delivered; }));
 }
 
 TEST_CASE("RemotePluginSession drops a channel's pending samples when the channel closes", "[remote_device_bridge][unit]")
