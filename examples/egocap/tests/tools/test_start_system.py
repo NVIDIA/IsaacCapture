@@ -1897,10 +1897,16 @@ def test_the_other_camera_is_said_before_a_size_that_does_not_fit_either(
     assert "was solved for camera 'wrist1'" in err and "which is not the" not in err
 
 
-UNSTAMPED_LENS = (
-    f"WARNING: stream 'head': {HEAD_INTRINSICS} is not stamped for a camera, so it cannot be checked against the "
-    "camera in this role\n"
-)
+def unstamped_lens(stream: str, file: str) -> str:
+    return (
+        f"WARNING: stream {stream!r}: {file} is not stamped for a camera, so it cannot be checked against the "
+        "camera in this role, and is applied as it is; confirm on the page's Settings, Station tab that it is "
+        "this camera's lens (the tab asks where the camera's role is saved), or calibrate this camera's lens "
+        "from the page\n"
+    )
+
+
+UNSTAMPED_LENS = unstamped_lens("head", HEAD_INTRINSICS)
 
 
 @pytest.mark.parametrize("stamp", ["head", None, 7])

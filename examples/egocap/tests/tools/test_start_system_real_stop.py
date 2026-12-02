@@ -174,6 +174,8 @@ class Launched:
             "WORK": str(self.work),
             "CHILD": str(self.work / "child.py"),
             "EGOCAP_CALIBRATION_DIR": str(self.work / "calibration"),
+            # The launcher reads the saved camera roles at every start: this run's own, never this checkout's.
+            "EGOCAP_OPERATOR_SETTINGS_FILE": str(self.work / "settings" / "operator_settings.json"),
             # The 3D view is the real backend's; the stand-in has none, so its port is not this run's to need.
             "EGOCAP_VISER_ENABLED": "0",
             "CAPTURE_SERVER_PORT": str(capture),

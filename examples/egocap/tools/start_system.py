@@ -28,9 +28,18 @@ unless ``--mock`` gives it synthetic tracking and cameras. ``--mock`` also repla
 mock sender (no ``--orin``), so nothing real is started; the receiver, bridge and page are the same.
 
 A profile holds one mono stream for each station camera, up to one per camera role. They share one sender on
-the Orin, one receiver and one bridge here; each has its own receiver output, LiveKit track and correction. A
-profile's only stream is the head camera unless ``--stream-role`` says otherwise; with several streams each is
-given its role with ``--stream-role STREAM=ROLE``, and none is guessed.
+the Orin, one receiver and one bridge here; each has its own receiver output, LiveKit track and correction.
+Which stream fills which camera role is the station's saved assignment, the one the page's Station tab shows and
+changes (``egocap_web.camera_assignment``): it is read at each start, and none is guessed. A stream without a
+role is bridged as received under a track of its own, so the page can show it and have it identified; a
+profile's only stream is the head camera unless the assignment says otherwise. ``--stream-role STREAM=ROLE``
+seeds an assignment that has none yet, and a start is refused when it contradicts the saved one. The seed is
+saved once every check of the start has passed, so a refused start leaves the saved roles as they were. A lens
+file follows its camera when the roles change, and the page's backend is what moves it
+(``egocap_web.calibration_moves``): the launcher moves no file and writes a camera's name into none, refuses a
+seed that would need either, and refuses to start while such a move stands unfinished, with the backend's
+sentence of what ends it. A lens file that names another camera than its stream stops the start; one that names
+no camera is applied, with a warning.
 
 A bridged stream whose camera role the station's rectification plan switches on is corrected by the bridge: the
 launcher plans it for the picture the bridge receives, from that role's own calibration, writes the remap table
@@ -117,6 +126,16 @@ from egocap.core.data_root import (
     GLOVE_CALIBRATION_SUBDIR,
     calibration_dir,
 )
+from egocap_web.calibration_moves import JOURNAL_NAME, plan_moves, standing_move
+from egocap_web.camera_assignment import (
+    AssignmentUnreadable,
+    StoredAssignment,
+    assignment_file,
+    launch_roles,
+    read_assignment,
+    write_assignment,
+)
+from egocap_web.operator_settings import OPERATOR_SETTINGS_FILE_ENV
 
 EGOCAP_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = EGOCAP_ROOT.parents[1]
@@ -161,7 +180,8 @@ DEFAULT_SENSOR_WIDTH = 2560
 DEFAULT_SENSOR_HEIGHT = 1984
 # The backend serves the page from this build output and mounts nothing if it is missing.
 FRONTEND_INDEX = EGOCAP_ROOT / "frontend" / "dist" / "index.html"
-# The camera role a single bridged stream fills unless --stream-role says otherwise: the camera on the headset.
+# The camera role a profile's only stream fills unless the saved assignment says otherwise: the camera on the
+# headset.
 HEAD_ROLE = "ego"
 # How many streams one start bridges at most: each fills a station camera role of its own. The sender, the
 # receiver and the bridge each take more streams than that.
@@ -176,6 +196,13 @@ BRIDGE_IDR_PERIOD_MAX = 2**31 - 1
 HEAD_TRACK = "sensing-head"
 # The track of each stream of a profile that holds several, by the camera role the stream fills.
 ROLE_TRACKS = {HEAD_ROLE: HEAD_TRACK, "wrist_left": "sensing-wrist-left", "wrist_right": "sensing-wrist-right"}
+# The track of a stream no camera role is assigned to, among several, by its place in the profile counted from one.
+UNASSIGNED_TRACK = "sensing-camera-{place}"
+# Where an operator gives the cameras their roles, closing each sentence about a stream that has none. The tab
+# lists the cameras and identifies them with a station in use and, with none, in its Camera setup.
+_ASSIGN_ON_THE_PAGE = "the page's Settings, Station tab"
+# How the page's backend is started alone, in this example's directory, as the root README gives it.
+_BACKEND_ALONE = "uv run uvicorn egocap_web.app:app --app-dir backend"
 # What a value of a sender profile holds while it stands for one the station has yet to fill in.
 PLACEHOLDER_MARK = "PLACEHOLDER"
 # The streams state's name in the run directory. The backend is given the whole path in the environment and reads
@@ -186,6 +213,13 @@ REMAP_TABLE_SUFFIX = ".icrmap"
 # How a start that rectification stops can still be made, closing each such refusal.
 _NO_RECTIFY_HINT = "pass --no-rectify to publish the video as received"
 _PLAN_WAY_OUT = f"save it again from the Rectification tool, or {_NO_RECTIFY_HINT}"
+# What is said after the library's sentence of a lens file that names no camera: it is used, and where its camera
+# is settled. The Station tab asks of the files of saved roles only, and the head role a profile's only stream
+# takes by default is not saved: hence the words in brackets.
+_UNNAMED_LENS_APPLIED = (
+    f"and is applied as it is; confirm on {_ASSIGN_ON_THE_PAGE} that it is this camera's lens (the tab asks "
+    "where the camera's role is saved), or calibrate this camera's lens from the page"
+)
 
 
 class StartupError(Exception):
@@ -631,6 +665,10 @@ class BridgedStream:
     source_size_wh: tuple[int, int]
     # The station camera role whose calibration and rectification choice apply to it; None when it fills none.
     role: str | None
+    # The port label the station states for the camera, to be held against the cabling; None when it states none.
+    label: str | None = None
+    # The camera as the sender profile names it (cameras[0].device); None for the mock sender, which has none.
+    device: str | None = None
 
 
 @dataclass(frozen=True)
@@ -667,8 +705,8 @@ def bridge_stream_name(name: str) -> str:
 def stream_roles(pairs: Sequence[str], streams: Sequence[str]) -> dict[str, str]:
     """The station camera role of each bridged stream, from the ``--stream-role STREAM=ROLE`` values.
 
-    With none given a single stream is the head camera. A stream left out has no role here; ``stream_tracks``
-    refuses one among several, so that no stream is corrected as a camera nobody said it is.
+    With none given a single stream is the head camera. A stream left out has no role here, and is corrected
+    as no camera: nobody said which one it is.
     """
     # The default profile's one camera sits on the headset; any other arrangement is said outright.
     if not pairs:
@@ -691,41 +729,196 @@ def stream_roles(pairs: Sequence[str], streams: Sequence[str]) -> dict[str, str]
     return roles
 
 
+def _joined(words: Sequence[str]) -> str:
+    """Words as a sentence lists them: a, a and b, a, b and c."""
+    return words[0] if len(words) == 1 else f"{', '.join(words[:-1])} and {words[-1]}"
+
+
 def _listed(names: Sequence[str]) -> str:
     """Stream names as a sentence lists them: 'a', 'a' and 'b', 'a', 'b' and 'c'."""
-    quoted = [repr(name) for name in names]
-    return quoted[0] if len(quoted) == 1 else f"{', '.join(quoted[:-1])} and {quoted[-1]}"
+    return _joined([repr(name) for name in names])
 
 
 def stream_tracks(streams: Sequence[str], roles: Mapping[str, str]) -> dict[str, str]:
     """The LiveKit track each stream of the profile is published as, by stream name.
 
     A profile's only stream keeps the head track whatever its role. Among several streams each takes its
-    role's track, and a stream without a role is a startup error: a role taken from a stream's name or its place
-    in the profile could be the wrong one, and a wrist picture corrected with the head's lens still looks like one.
+    role's track, and a stream without a role a track named for its place in the profile: no role is taken from
+    a stream's name or its place, since a wrist picture corrected with the head's lens still looks like one.
     """
     # The track a one-stream start has always published, which its streams file and its recordings name.
     if len(streams) == 1:
         return {streams[0]: HEAD_TRACK}
-    without = [stream for stream in streams if stream not in roles]
-    if without:
+    return {
+        stream: ROLE_TRACKS[roles[stream]] if stream in roles else UNASSIGNED_TRACK.format(place=place)
+        for place, stream in enumerate(streams, start=1)
+    }
+
+
+def _said_roles(roles: Mapping[str, str]) -> str:
+    """Stream-to-role pairs as a sentence lists them: 'head' as ego, 'left' as wrist_left."""
+    return ", ".join(f"{stream!r} as {role}" for stream, role in roles.items()) or "no stream"
+
+
+@dataclass(frozen=True)
+class RoleSeed:
+    """Camera roles a start was told with ``--stream-role`` that are not saved yet: decided while the start is
+    checked, and saved by ``save_seed`` once nothing can refuse the start any more."""
+
+    # The whole assignment as it is to be saved, the camera of each role.
+    roles: dict[str, str | None]
+    # What of it this start adds, the role of each stream, for the line that says it was saved.
+    fresh: dict[str, str]
+    # The saved assignment the seed was held against, which must still be the saved one when the seed is written.
+    checked: StoredAssignment
+
+
+def station_environment(calibration: Path, settings_file: Path, station_config: Path) -> dict[str, str]:
+    """What the backend is told of the station in its environment: the calibration directory this launcher
+    reads and the file the camera roles are saved in, both by their whole paths, and the station file."""
+    return {
+        CALIBRATION_DIR_ENV: str(calibration),
+        OPERATOR_SETTINGS_FILE_ENV: str(settings_file),
+        "EGOCAP_STATION_CONFIG": str(station_config),
+    }
+
+
+def refuse_half_done_move(calibration: Path, settings_file: Path, station_config: Path) -> None:
+    """Refuse the start while a move of the lens files, begun to follow a change of the camera roles, stands
+    unfinished.
+
+    Asked before the roles are read or anything is planned from a calibration file: half of a change is no
+    state to plan a correction from. What ends such a move is the backend's rule and the backend's sentence
+    (``standing_move``), printed as it is. Where a backend start ends it, the refusal adds the command that
+    starts the backend alone on this station's files; where the sentence asks for something else, it adds where
+    the journal lies.
+    """
+    standing = standing_move(calibration)
+    # The journal is there only while a move is under way.
+    if standing is None:
+        return
+    # What this launcher gives its own backend, quoted so that the line can be pasted into a shell.
+    environment = station_environment(calibration, settings_file, station_config)
+    given = " ".join(f"{name}={shlex.quote(value)}" for name, value in environment.items())
+    if standing.start_ends_it:
+        # A start that meets a passing failure, a full disk for one, leaves the move standing and logs why.
         raise StartupError(
-            f"the sender config has {len(streams)} streams and {_listed(without)} "
-            f"{'has' if len(without) == 1 else 'have'} no camera role; pass --stream-role STREAM=ROLE for each, "
-            f"with ROLE one of {', '.join(ROLE_INTRINSICS)}"
+            f"{standing.sentence}; the launcher moves no file: start the page's backend alone once, which "
+            "finishes the move, or drops it when it had changed no file yet, and says in its log what stopped it "
+            f"if it could not; stop it with Ctrl-C and start the stack again. In {EGOCAP_ROOT}:\n"
+            f"  {given} {_BACKEND_ALONE}"
         )
-    return {stream: ROLE_TRACKS[roles[stream]] for stream in streams}
+    # No backend start ends this one, so none is promised: the sentence says what does, and names the journal
+    # without its directory, which a terminal can give.
+    raise StartupError(
+        f"{standing.sentence}. The launcher moves and removes no file: the file is {calibration / JOURNAL_NAME}, "
+        "and once it is gone the stack starts again, backend included. A backend started alone is given this "
+        f"station's files so (this version's in {EGOCAP_ROOT}):\n  {given} {_BACKEND_ALONE}"
+    )
+
+
+def assigned_roles(
+    pairs: Sequence[str], streams: Sequence[str], settings_file: Path, calibration: Path
+) -> tuple[dict[str, str], dict, RoleSeed | None]:
+    """The camera role of each bridged stream for this start, by stream, the station's port labels by camera,
+    and the roles this start was told that are still to be saved.
+
+    The roles are the saved assignment's, the one the page shows and changes. ``--stream-role`` values
+    (``pairs``) are held against it: where they contradict it the start is refused, so that the two never
+    differ; where the roles they name are still free they are this start's too, and come back as a seed for
+    ``save_seed``. Nothing is written here, so a start refused later leaves the saved roles as they were. An
+    assignment that cannot be read gives no stream a role.
+    """
+    told = stream_roles(pairs, streams) if pairs else {}
+    try:
+        saved = read_assignment(settings_file)
+    except AssignmentUnreadable as unreadable:
+        # The page repairs a damaged registry, and it needs the stack up for that.
+        if pairs:
+            raise StartupError(
+                f"{unreadable}, so --stream-role cannot be held against them; start without --stream-role and "
+                f"repair the stations on {_ASSIGN_ON_THE_PAGE}"
+            ) from None
+        print(f"WARNING: {unreadable}; no stream is given a camera role from them")
+        return launch_roles({}, streams), {}, None
+    # A role held by another camera, or a stream held under another role, is the page's word against the flag's.
+    stored = {camera: role for role, camera in saved.roles.items() if camera is not None}
+    if any(
+        saved.roles.get(role) not in (None, stream) or stored.get(stream, role) != role
+        for stream, role in told.items()
+    ):
+        raise StartupError(
+            f"--stream-role says {_said_roles(told)}, and {saved.holder} assigns "
+            f"{_said_roles(launch_roles(saved.roles, streams))}; start without --stream-role to use the saved "
+            f"roles, or change them on {_ASSIGN_ON_THE_PAGE}"
+        )
+    # What was told for a role nobody holds yet is this start's, and the page is to show it once it is saved.
+    fresh = {stream: role for stream, role in told.items() if saved.roles.get(role) is None}
+    if not fresh:
+        return launch_roles(saved.roles, streams), dict(saved.labels), None
+    seeded = {**saved.roles, **{role: stream for stream, role in fresh.items()}}
+    # A lens file stamped for a camera follows it to the role it is given, and only the page's backend moves
+    # one, with its journal and its history. The same question the page asks before a save, answered by reading.
+    moves = plan_moves(calibration, saved.roles, seeded)
+    if moves.steps or moves.refusal:
+        # The files the page would touch, each named once, or the page's own reason why it could not.
+        which = moves.refusal or ", ".join(dict.fromkeys(step.source for step in moves.steps))
+        # Any step refuses the seed. One that writes a camera's name into a file is said as that: a seed fills
+        # free roles only, so the page's rule plans none for it, and the launcher writes none whatever is planned.
+        would = (
+            "record a camera in a calibration file that names none"
+            if any(step.stamps for step in moves.steps)
+            else "move a lens file"
+        )
+        raise StartupError(
+            f"--stream-role says {_said_roles(told)}, and saving that would {would} ({which}), which "
+            f"only the page does; start without --stream-role and assign the cameras on {_ASSIGN_ON_THE_PAGE}, "
+            "which says what becomes of each file before it saves"
+        )
+    return launch_roles(seeded, streams), dict(saved.labels), RoleSeed(seeded, fresh, saved)
+
+
+def save_seed(settings_file: Path, seed: RoleSeed, calibration: Path) -> None:
+    """Save the roles this start was told where the page reads them, and say so.
+
+    Called once every check of the start has passed and before anything is deployed or started, so that a
+    start that is refused has saved nothing. The save itself refuses roles a lens file in ``calibration``
+    would have to follow.
+    """
+    try:
+        # The lens files were asked about for the assignment read then; a change since was not.
+        if read_assignment(settings_file) != seed.checked:
+            raise StartupError("the saved camera roles changed while this start was being checked; start again")
+        saved = write_assignment(settings_file, seed.roles, calibration)
+    except AssignmentUnreadable as failed:
+        raise StartupError(
+            f"{failed}; start without --stream-role and assign the cameras on {_ASSIGN_ON_THE_PAGE}"
+        ) from None
+    print(
+        f"--stream-role: saved {_said_roles(seed.fresh)} as camera roles of {saved.holder}; "
+        f"{_ASSIGN_ON_THE_PAGE} shows and changes them, and --stream-role is not needed at the next start"
+    )
 
 
 def report_streams(streams: Sequence[BridgedStream]) -> None:
     """Print each stream's camera role, picture size and track for a profile that holds several, to be held
     against the cabling: streams given each other's roles are corrected with each other's lenses."""
-    # A profile's only stream has nothing to be mistaken for.
-    if len(streams) < 2:
-        return
-    for stream in streams:
+    # A profile's only stream has nothing to be mistaken for, so only one that has no role is spoken of.
+    for stream in streams if len(streams) > 1 else ():
         width, height = stream.source_size_wh
-        print(f"stream {stream.name!r}: {stream.role}, {width}x{height}, track {stream.track}")
+        # A label is the station's own word for the port, said only where it stated one, and quoted: typed text
+        # could otherwise read as the rest of the line.
+        labelled = f" (port label {stream.label!r})" if stream.label else ""
+        role = stream.role or "no camera role"
+        print(f"stream {stream.name!r}{labelled}: {role}, {width}x{height}, track {stream.track}")
+    without = [stream.name for stream in streams if stream.role is None]
+    if without:
+        # Bridged all the same: the page needs the pictures to have the cameras identified.
+        print(
+            f"{_listed(without)} {'has' if len(without) == 1 else 'have'} no camera role and "
+            f"{'is' if len(without) == 1 else 'are'} published as received: identify the cameras on "
+            f"{_ASSIGN_ON_THE_PAGE}, then start the stack again to apply the roles"
+        )
 
 
 def report_sender(path: Path, streams: Sequence[SenderSettings], release: str) -> None:
@@ -761,13 +954,13 @@ def enabled_rectifications(directory: Path) -> dict[str, Mapping[str, Any]]:
 
 
 def plan_stream_rectification(
-    stream: BridgedStream, entry: Mapping[str, Any], directory: Path, run_dir: Path, several: bool = False
+    stream: BridgedStream, entry: Mapping[str, Any], directory: Path, run_dir: Path
 ) -> StreamRectification:
     """Plan one stream's rectification from its role's installed intrinsics and write its table into ``run_dir``.
 
     Every refusal, of the calibration, of the geometry or of the table file, is a startup error carrying the
-    library's reason: nothing falls back to uncorrected video. ``several`` says more than one stream is bridged:
-    a lens file that names no camera is then refused, where for a profile's only stream it is warned of.
+    library's reason: nothing falls back to uncorrected video. A lens file that names another camera is refused;
+    one that names none is applied and warned of, however many streams are bridged.
     """
     calibration = ROLE_INTRINSICS[stream.role]
     table = run_dir / f"rectify_{stream.role}{REMAP_TABLE_SUFFIX}"
@@ -781,15 +974,10 @@ def plan_stream_rectification(
         elsewhere = other_camera_problem(intrinsics.record, stream.name, calibration)
         if elsewhere is not None:
             raise StartupError(f"{what}: {elsewhere}, or {_NO_RECTIFY_HINT}")
-        # Among several cameras a file that names none cannot be told from another camera's: streams given
-        # each other's roles would each be corrected with the other's lens, and nothing else would notice.
+        # A file that names no camera, as another tool's or one placed by hand, gave the check above nothing
+        # to compare. That alone stops no start: the page records whose such a file is before a role changes
+        # hands, so it is used, and the operator is told that the correction rests on it being this camera's.
         unnamed = camera_stamp_note(intrinsics.record, calibration)
-        if several and unnamed is not None:
-            raise StartupError(
-                f"{what}: {unnamed}, and with more than one camera bridged it could be another camera's lens; "
-                "solve this camera's lens again from the page so that the file names its camera, or bridge this "
-                f"camera alone, or {_NO_RECTIFY_HINT}"
-            )
         # A lens solved on a stream the bridge had shrunk says by how much in its stream stamp. The planner takes
         # that number, or an exact match of the sizes, and guesses no other relation between them.
         plan = plan_rectification(
@@ -823,10 +1011,8 @@ def plan_stream_rectification(
             f"its way to the disk; start again, or {_NO_RECTIFY_HINT}"
         )
     record = {**plan.metadata(calibration_file=calibration, calibration_sha256=digest), "table": facts}
-    # A lens file from another tool carries no camera name, so the check above had nothing to compare. For a
-    # profile's only stream the correction is applied, and the operator is told it rests on the file being
-    # this camera's.
-    warnings = plan.warnings if unnamed is None else (*plan.warnings, unnamed)
+    # Said after the planner's own warnings, with where the file's camera is settled.
+    warnings = plan.warnings if unnamed is None else (*plan.warnings, f"{unnamed}, {_UNNAMED_LENS_APPLIED}")
     return StreamRectification(table, plan.size_wh, plan.geometry.oversample, record, warnings)
 
 
@@ -870,9 +1056,7 @@ def plan_rectifications(
         if entry is None:
             print(f"stream {stream.name!r}: published as received; no rectification is switched on for it")
             continue
-        rectification = planned[stream.name] = plan_stream_rectification(
-            stream, entry, directory, run_dir, several=len(streams) > 1
-        )
+        rectification = planned[stream.name] = plan_stream_rectification(stream, entry, directory, run_dir)
         source, output = stream.source_size_wh, rectification.output_size_wh
         across, down = rectification.record["field_of_view_deg"]
         made = rectification.record["table_size_wh"]
@@ -892,12 +1076,21 @@ def plan_rectifications(
     # Said and not refused: a camera CaptureServer opens itself never passes through the bridge, so a choice saved
     # for it cannot be applied here, and stopping on it would keep the whole station down.
     bridged = {stream.role for stream in streams}
-    for role in enabled:
-        if role not in bridged:
-            print(
-                f"WARNING: the rectification plan switches on {role}, which no bridged stream fills; that camera "
-                "is not rectified"
-            )
+    unfilled = [role for role in enabled if role not in bridged]
+    if unfilled and None in bridged:
+        # Streams without a role were just named, and any of them may be the camera of such a role: one
+        # sentence for all the roles, since each is waiting for the same thing.
+        those, them = ("that role", "it") if len(unfilled) == 1 else ("those roles", "them")
+        print(
+            f"WARNING: the rectification plan switches on {_joined(unfilled)}, and no bridged stream fills "
+            f"{those} yet; nothing is rectified for {them} until the cameras are given their roles"
+        )
+        return planned
+    for role in unfilled:
+        print(
+            f"WARNING: the rectification plan switches on {role}, which no bridged stream fills; that camera "
+            "is not rectified"
+        )
     return planned
 
 
@@ -1784,9 +1977,13 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         action="append",
         default=[],
         metavar="STREAM=ROLE",
-        help=f"the station camera role a bridged stream fills ({', '.join(ROLE_INTRINSICS)}), which decides the "
-        "calibration and the rectification choice applied to it; repeatable (default: a profile's only stream is "
-        f"{HEAD_ROLE}; with more than one stream each needs its role, and none is guessed)",
+        help=f"the station camera role a bridged stream fills ({', '.join(ROLE_INTRINSICS)}), for a station whose "
+        "cameras have no saved roles yet: it is saved where the page's Station tab shows and changes the roles "
+        "(with the station in use, or with none in its Camera setup), by a start that is not refused, and "
+        "every later start reads it there; a start is refused when it contradicts the saved roles, or when "
+        "saving it would move a camera's lens file, which only the page does; repeatable "
+        f"(default: the saved roles; a profile's only stream is {HEAD_ROLE}; with more than one stream none is "
+        "guessed, and a stream without a role is published as received until the page assigns it)",
     )
     parser.add_argument(
         "--no-rectify",
@@ -1935,16 +2132,30 @@ def main(argv: Sequence[str] | None = None) -> int:
         if chain:
             for name in names:
                 bridge_stream_name(name)
-        roles = stream_roles(args.stream_role, names)
-        tracks = stream_tracks(names, roles)
-        streams = [
-            BridgedStream(name, tracks[name], size, roles.get(name))
-            for name, size in zip(names, sizes, strict=True)
-        ]
-        bridged = streams if chain else []
+        # The saved assignment lies under the backend's recordings directory, found here as the backend finds it
+        # and named to it below, so both read one file whatever directory each runs in.
+        settings_file = assignment_file(args.station_config, EGOCAP_ROOT)
         # Resolved once, here. The backend is started in another directory, where a relative path would name
         # another place: the page would then save a plan this launcher never reads.
         station_calibration = calibration_dir().resolve()
+        # Before the roles are read or a correction is planned, and whatever is bridged: the backend this
+        # start would bring up is told this directory too.
+        refuse_half_done_move(station_calibration, settings_file, args.station_config)
+        # Only bridged streams take a role from the saved assignment; without the chain the values are checked
+        # as they always were and nothing is read or saved.
+        roles, labels, seed = (
+            assigned_roles(args.stream_role, names, settings_file, station_calibration)
+            if chain
+            else (stream_roles(args.stream_role, names), {}, None)
+        )
+        tracks = stream_tracks(names, roles)
+        # The mock sender has no camera behind a stream, so no device is reported for it.
+        devices = [None if args.mock else str(one["cameras"][0]["device"]) for one in sender_config["streams"]]
+        streams = [
+            BridgedStream(name, tracks[name], size, roles.get(name), labels.get(name), device)
+            for name, size, device in zip(names, sizes, devices, strict=True)
+        ]
+        bridged = streams if chain else []
         report_pose_sources(station_calibration)
         # One folder for both: CaptureServer lists and loads the operators' glove calibration files, and the
         # backend saves a new calibration there and copies the files into sessions.
@@ -1958,7 +2169,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif bridged:
             rectifications = plan_rectifications(bridged, station_calibration, workdir)
         write_streams_state(
-            workdir / STREAMS_STATE_FILE, published_cameras(bridged, rectifications), no_rectify=args.no_rectify
+            workdir / STREAMS_STATE_FILE,
+            published_cameras(bridged, rectifications),
+            no_rectify=args.no_rectify,
+            capture_backend=None if args.mock else sender_config["capture_backend"],
+            devices={one.name: one.device for one in bridged if one.device is not None},
         )
         (workdir / "sender.yaml").write_text(yaml.safe_dump(sender_config, sort_keys=False))
         # Each camera is declared at the size the bridge publishes it at, which is the size recorded.
@@ -2024,6 +2239,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.orin:
             tool = load_timesync_tool(args.timesync_tool)
             lan_ip = args.host_lan_ip or tool.lan_address_toward(orin_host)
+        # Every check of the start has passed and nothing is deployed or started yet: only now are the roles
+        # this start was told saved, so a start that was refused left the saved roles as they were.
+        if seed is not None:
+            save_seed(settings_file, seed, station_calibration)
         # 1. The Orin sender: deploy a release (never activating a service), then run it for a bounded time.
         if args.orin:
             orin_contacted = True
@@ -2103,9 +2322,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             ],
             env={
                 "PYTHONPATH": pythonpath,
-                "EGOCAP_STATION_CONFIG": str(args.station_config),
-                # The calibration directory this launcher planned from, by its whole path.
-                CALIBRATION_DIR_ENV: str(station_calibration),
+                # The calibration directory this launcher planned from, the file the camera roles this start
+                # read are saved in, and the station file.
+                **station_environment(station_calibration, settings_file, args.station_config),
                 # What each bridged camera is published as in this run, rectification included.
                 STREAMS_STATE_ENV: str(workdir / STREAMS_STATE_FILE),
                 # The folder CaptureServer was given above, by its whole path.

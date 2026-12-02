@@ -26,6 +26,7 @@ from egocap.calibration.files import (
 )
 from egocap.calibration.rectification_files import read_streams_state
 from egocap.calibration.rectify import OutputGeometry, RemapTableError, plan_rectification
+from egocap_web.operator_settings import OperatorSettingsStore
 
 # The one-camera tests' fakes, fixtures and helpers are these runs' too: the same launcher, more streams.
 ss = one_camera.ss
@@ -51,7 +52,9 @@ PLAN = {
     "wrist_left": _entry(output_size_wh=[320, 240]),
     "wrist_right": _entry(output_size_wh=[400, 300], balance=0.1, allow_border=True),
 }
-ALL_ROLES_HINT = "pass --stream-role STREAM=ROLE for each, with ROLE one of ego, wrist_left, wrist_right"
+IDENTIFY_HINT = (
+    "identify the cameras on the page's Settings, Station tab, then start the stack again to apply the roles"
+)
 
 
 def _stream(name: str, device: int, size, **output) -> dict:
@@ -89,6 +92,13 @@ def _calibrate_all(directory: Path, **changes) -> None:
 
 def _argv(profile: Path, *more: str, roles=ROLE_ARGS) -> list[str]:
     return [*one_camera.ORIN_ARGV, *one_camera.CAMERA_ARGS, "--sender-config", str(profile), *roles, *more]
+
+
+def _save_roles(settings: Path, pairs=ROLE_ARGS) -> None:
+    """The camera setup as an earlier start left it, holding the roles the flags say: such a start saves none,
+    so what refuses it is the check of the calibration and not the one a save of roles goes through."""
+    roles = dict(reversed(pair.split("=")) for pair in pairs if "=" in pair)
+    OperatorSettingsStore(settings).update({"camera_roles": roles}, None, None)
 
 
 def _refused(recorded, capsys, argv) -> str:
@@ -577,20 +587,28 @@ def test_read_by_the_bridges_documented_rules_each_step_belongs_to_a_stream_the_
 @pytest.mark.parametrize(
     ("roles", "without"),
     [
-        ([], "'head', 'left_wrist' and 'right_wrist' have"),
-        (["--stream-role", "head=ego"], "'left_wrist' and 'right_wrist' have"),
-        (["--stream-role", "head=ego", "--stream-role", "right_wrist=wrist_right"], "'left_wrist' has"),
+        ([], "'head', 'left_wrist' and 'right_wrist' have no camera role and are"),
+        (["--stream-role", "head=ego"], "'left_wrist' and 'right_wrist' have no camera role and are"),
+        (
+            ["--stream-role", "head=ego", "--stream-role", "right_wrist=wrist_right"],
+            "'left_wrist' has no camera role and is",
+        ),
     ],
 )
-def test_a_stream_without_a_role_is_refused_when_the_profile_has_several_and_no_role_is_guessed(
+def test_a_stream_without_a_role_among_several_is_published_as_received_and_no_role_is_guessed(
     recorded_main, station_calibration, tmp_path: Path, capsys, roles, without
 ):
-    # Every calibration and every entry is there: a guess by name or by order would start, and could be wrong.
+    # Every calibration and every entry is there: a guess by name or by order would correct, and could be wrong.
     _calibrate_all(station_calibration)
     _save_plan(station_calibration, PLAN)
-    assert _refused(recorded_main, capsys, _argv(_profile(tmp_path), roles=roles)) == (
-        f"error: the sender config has 3 streams and {without} no camera role; {ALL_ROLES_HINT}\n"
-    )
+    assert ss.main(_argv(_profile(tmp_path), roles=roles)) == 0
+    assert f"{without} published as received: {IDENTIFY_HINT}\n" in capsys.readouterr().out
+    given = {role.split("=")[0] for role in roles if "=" in role}
+    state = read_streams_state(recorded_main.workdir / "streams_state.json")
+    assert {name for name, camera in state.cameras.items() if camera.role is None} == {
+        name for name, _size, _role in STREAMS if name not in given
+    }
+    assert {name for name, camera in state.cameras.items() if camera.rectified} == given
 
 
 def test_a_stream_named_for_a_role_is_not_taken_for_it_either(recorded_main, tmp_path: Path, capsys):
@@ -598,8 +616,10 @@ def test_a_stream_named_for_a_role_is_not_taken_for_it_either(recorded_main, tmp
         for stream, role in zip(config["streams"], ROLE_INTRINSICS, strict=True):
             stream["id"] = role
 
-    err = _refused(recorded_main, capsys, _argv(_profile(tmp_path, named_for_roles), roles=[]))
-    assert "'ego', 'wrist_left' and 'wrist_right' have no camera role" in err
+    assert ss.main(_argv(_profile(tmp_path, named_for_roles), roles=[])) == 0
+    assert "'ego', 'wrist_left' and 'wrist_right' have no camera role" in capsys.readouterr().out
+    state = read_streams_state(recorded_main.workdir / "streams_state.json")
+    assert [camera.role for camera in state.cameras.values()] == [None, None, None]
 
 
 @pytest.mark.parametrize(
@@ -849,7 +869,7 @@ def test_a_wrist_calibration_of_another_size_than_its_stream_stops_the_start(
 
 
 def test_wrist_calibrations_installed_under_each_others_roles_stop_the_start(
-    recorded_main, station_calibration, tmp_path: Path, capsys
+    recorded_main, station_calibration, saved_roles_file, tmp_path: Path, capsys
 ):
     # Same picture size and both sound: only the camera each file was solved for tells them apart.
     swapped = {
@@ -862,6 +882,7 @@ def test_wrist_calibrations_installed_under_each_others_roles_stop_the_start(
 
     _calibrate_all(station_calibration, **swapped)
     _save_plan(station_calibration, PLAN)
+    _save_roles(saved_roles_file)
     assert _refused(recorded_main, capsys, _argv(_profile(tmp_path, same_size))) == (
         f"error: cannot rectify stream 'left_wrist' (role wrist_left, calibration {LEFT_WRIST_INTRINSICS}): "
         f"{LEFT_WRIST_INTRINSICS} was solved for camera 'right_wrist', and 'left_wrist' fills the role now; "
@@ -870,7 +891,7 @@ def test_wrist_calibrations_installed_under_each_others_roles_stop_the_start(
 
 
 def test_streams_given_each_others_roles_are_caught_by_the_camera_each_calibration_was_solved_for(
-    recorded_main, station_calibration, tmp_path: Path, capsys
+    recorded_main, station_calibration, saved_roles_file, tmp_path: Path, capsys
 ):
     def same_size(config):
         config["streams"][1]["output"].update(width=640, height=496)
@@ -879,6 +900,7 @@ def test_streams_given_each_others_roles_are_caught_by_the_camera_each_calibrati
     _save_plan(station_calibration, PLAN)
     crossed = ["head=ego", "left_wrist=wrist_right", "right_wrist=wrist_left"]
     given = [arg for pair in crossed for arg in ("--stream-role", pair)]
+    _save_roles(saved_roles_file, given)
     err = _refused(recorded_main, capsys, _argv(_profile(tmp_path, same_size), roles=given))
     assert "was solved for camera" in err and "fills the role now" in err
 
@@ -951,7 +973,7 @@ def test_each_cameras_planner_warning_is_printed_under_its_own_stream(
     assert not any("is not stamped for a camera" in line for line in warned)
 
 
-# --- lens files that cannot be told apart ----------------------------------------------------------------------
+# --- lens files that name no camera, and one file under two roles ----------------------------------------------
 
 
 def _same_size(config):
@@ -970,12 +992,20 @@ def _unstamped() -> dict[str, dict]:
 
 
 SAME_VIEW = {role: _entry() for role in ROLE_INTRINSICS}
-UNSTAMPED_AMONG_SEVERAL = (
-    " is not stamped for a camera, so it cannot be checked against the camera in this role, and with more than "
-    "one camera bridged it could be another camera's lens; solve this camera's lens again from the page so that "
-    "the file names its camera, or bridge this camera alone, or pass --no-rectify to publish the video as "
-    "received\n"
-)
+unstamped_lens = one_camera.unstamped_lens
+
+
+def _warned(capsys) -> list[str]:
+    """The run's warnings of lens files that name no camera; a plan's own warnings are other tests'."""
+    return [line + "\n" for line in capsys.readouterr().out.splitlines() if " is not stamped for a camera" in line]
+
+
+def _corrected_with(recorded) -> dict[str, str | None]:
+    """The lens file each bridged camera of the run is corrected with, by stream; None for one that is not."""
+    return {
+        name: camera["rectification"] and camera["rectification"]["calibration"]["file"]
+        for name, camera in _state(recorded)["cameras"].items()
+    }
 
 
 def _refused_and_nothing_written(recorded, capsys, argv) -> str:
@@ -984,22 +1014,29 @@ def _refused_and_nothing_written(recorded, capsys, argv) -> str:
     return err
 
 
-def test_wrists_given_each_others_roles_on_lens_files_that_name_no_camera_are_refused_and_not_corrected_crosswise(
+def test_lens_files_that_name_no_camera_hold_no_start_among_several_streams_and_each_is_warned_of(
     recorded_main, station_calibration, tmp_path: Path, capsys
 ):
-    # Same picture size, sound lenses, a plan for each: only a camera's name in the file could tell them apart.
+    # Same picture size, sound lenses, a plan for each, and no file says whose it is: nothing can be held against
+    # the roles given, so each stream is corrected with the file under its role and the operator is told of each.
     _calibrate_all(station_calibration, **_unstamped())
     _save_plan(station_calibration, SAME_VIEW)
     crossed = ["head=ego", "left_wrist=wrist_right", "right_wrist=wrist_left"]
     given = [arg for pair in crossed for arg in ("--stream-role", pair)]
-    err = _refused_and_nothing_written(recorded_main, capsys, _argv(_profile(tmp_path, _same_size), roles=given))
-    assert err == (
-        f"error: cannot rectify stream 'head' (role ego, calibration {HEAD_INTRINSICS}): {HEAD_INTRINSICS}"
-        f"{UNSTAMPED_AMONG_SEVERAL}"
-    )
+    assert ss.main(_argv(_profile(tmp_path, _same_size), roles=given)) == 0
+    assert _warned(capsys) == [
+        unstamped_lens("head", HEAD_INTRINSICS),
+        unstamped_lens("left_wrist", RIGHT_WRIST_INTRINSICS),
+        unstamped_lens("right_wrist", LEFT_WRIST_INTRINSICS),
+    ]
+    assert _corrected_with(recorded_main) == {
+        "head": HEAD_INTRINSICS,
+        "left_wrist": RIGHT_WRIST_INTRINSICS,
+        "right_wrist": LEFT_WRIST_INTRINSICS,
+    }
 
 
-def test_streams_named_for_the_roles_and_given_each_others_are_refused_on_unstamped_lens_files_too(
+def test_among_streams_named_for_the_roles_only_the_lens_files_that_name_no_camera_are_warned_of(
     recorded_main, station_calibration, tmp_path: Path, capsys
 ):
     def named_for_roles(config):
@@ -1011,24 +1048,23 @@ def test_streams_named_for_the_roles_and_given_each_others_are_refused_on_unstam
     _save_plan(station_calibration, SAME_VIEW)
     crossed = ["ego=ego", "wrist_left=wrist_right", "wrist_right=wrist_left"]
     given = [arg for pair in crossed for arg in ("--stream-role", pair)]
-    err = _refused_and_nothing_written(
-        recorded_main, capsys, _argv(_profile(tmp_path, named_for_roles), roles=given)
-    )
-    # The head's file names its camera and is planned; the first wrist's names none and stops the start.
-    assert err == (
-        f"error: cannot rectify stream 'wrist_left' (role wrist_right, calibration {RIGHT_WRIST_INTRINSICS}): "
-        f"{RIGHT_WRIST_INTRINSICS}{UNSTAMPED_AMONG_SEVERAL}"
-    )
+    assert ss.main(_argv(_profile(tmp_path, named_for_roles), roles=given)) == 0
+    # The head's file names its camera and is planned without a word; each wrist's names none.
+    assert _warned(capsys) == [
+        unstamped_lens("wrist_left", RIGHT_WRIST_INTRINSICS),
+        unstamped_lens("wrist_right", LEFT_WRIST_INTRINSICS),
+    ]
 
 
 @pytest.mark.parametrize("stamp", [None, "left_wrist"])
 def test_one_lens_file_copied_under_two_roles_is_refused_and_both_roles_are_named(
-    recorded_main, station_calibration, tmp_path: Path, capsys, stamp
+    recorded_main, station_calibration, saved_roles_file, tmp_path: Path, capsys, stamp
 ):
     copied = rectify_helpers.fisheye_record(camera=stamp)
     lenses = {**_unstamped(), "ego": rectify_helpers.fisheye_record(camera="head")}
     _calibrate_all(station_calibration, **{**lenses, "wrist_left": copied, "wrist_right": copied})
     _save_plan(station_calibration, SAME_VIEW)
+    _save_roles(saved_roles_file)
     err = _refused_and_nothing_written(recorded_main, capsys, _argv(_profile(tmp_path, _same_size)))
     assert err == (
         "error: cannot rectify streams 'left_wrist' and 'right_wrist' (roles wrist_left and wrist_right): "
@@ -1038,14 +1074,34 @@ def test_one_lens_file_copied_under_two_roles_is_refused_and_both_roles_are_name
     )
 
 
-def test_a_lens_file_that_names_no_camera_is_refused_among_several_streams_though_the_roles_are_right(
+def test_one_lens_file_that_names_no_camera_among_stamped_ones_is_applied_and_warned_of_by_itself(
     recorded_main, station_calibration, tmp_path: Path, capsys
 ):
     _calibrate_all(station_calibration, wrist_left=rectify_helpers.good_record())
     _save_plan(station_calibration, PLAN)
-    assert _refused_and_nothing_written(recorded_main, capsys, _argv(_profile(tmp_path))) == (
-        f"error: cannot rectify stream 'left_wrist' (role wrist_left, calibration {LEFT_WRIST_INTRINSICS}): "
-        f"{LEFT_WRIST_INTRINSICS}{UNSTAMPED_AMONG_SEVERAL}"
+    assert ss.main(_argv(_profile(tmp_path))) == 0
+    assert _warned(capsys) == [unstamped_lens("left_wrist", LEFT_WRIST_INTRINSICS)]
+    assert _corrected_with(recorded_main) == {
+        "head": HEAD_INTRINSICS,
+        "left_wrist": LEFT_WRIST_INTRINSICS,
+        "right_wrist": RIGHT_WRIST_INTRINSICS,
+    }
+    assert set(recorded_main.tables) == {f"rectify_{role}.icrmap" for role in ROLE_INTRINSICS}
+
+
+def test_a_lens_file_that_names_another_camera_is_still_refused_beside_ones_that_name_none(
+    recorded_main, station_calibration, saved_roles_file, tmp_path: Path, capsys
+):
+    # Naming no camera only warns; naming another one is a lens that is known to be wrong here.
+    lenses = {**_unstamped(), "wrist_right": rectify_helpers.fisheye_record(camera="left_wrist")}
+    _calibrate_all(station_calibration, **lenses)
+    _save_plan(station_calibration, SAME_VIEW)
+    _save_roles(saved_roles_file)
+    err = _refused_and_nothing_written(recorded_main, capsys, _argv(_profile(tmp_path, _same_size), roles=[]))
+    assert err == (
+        f"error: cannot rectify stream 'right_wrist' (role wrist_right, calibration {RIGHT_WRIST_INTRINSICS}): "
+        f"{RIGHT_WRIST_INTRINSICS} was solved for camera 'left_wrist', and 'right_wrist' fills the role now; "
+        "calibrate this camera to replace it, or pass --no-rectify to publish the video as received\n"
     )
 
 
@@ -1059,7 +1115,7 @@ def test_an_unstamped_lens_file_of_a_role_that_is_not_corrected_stops_nothing(
     assert cameras["left_wrist"]["rectification"] is None and cameras["right_wrist"]["rectification"] is not None
 
 
-def test_two_bridged_streams_are_several_and_an_unstamped_lens_is_refused_for_them_as_for_three(
+def test_two_bridged_streams_are_warned_of_an_unstamped_lens_and_started_as_three_are(
     recorded_main, station_calibration, tmp_path: Path, capsys
 ):
     def head_and_left(config):
@@ -1068,12 +1124,9 @@ def test_two_bridged_streams_are_several_and_an_unstamped_lens_is_refused_for_th
     _calibrate_all(station_calibration, ego=rectify_helpers.fisheye_record())
     _save_plan(station_calibration, PLAN)
     roles = ["--stream-role", "head=ego", "--stream-role", "left_wrist=wrist_left"]
-    err = _refused_and_nothing_written(
-        recorded_main, capsys, _argv(_profile(tmp_path, head_and_left), roles=roles)
-    )
-    assert err.startswith("error: cannot rectify stream 'head' (role ego, ") and err.endswith(
-        UNSTAMPED_AMONG_SEVERAL
-    )
+    assert ss.main(_argv(_profile(tmp_path, head_and_left), roles=roles)) == 0
+    assert _warned(capsys) == [unstamped_lens("head", HEAD_INTRINSICS)]
+    assert _corrected_with(recorded_main) == {"head": HEAD_INTRINSICS, "left_wrist": LEFT_WRIST_INTRINSICS}
 
 
 def test_a_one_stream_start_is_still_only_warned_of_a_lens_file_that_names_no_camera(
@@ -1544,15 +1597,17 @@ def test_a_one_stream_start_keeps_the_head_track_and_the_head_role_whatever_the_
     assert _state(recorded_main)["cameras"]["left_wrist"]["role"] == "ego"
 
 
-def test_two_mono_streams_load_now_and_only_their_missing_roles_stop_them(tmp_path: Path):
+def test_two_mono_streams_load_now_and_one_without_a_role_gets_a_track_of_its_own(tmp_path: Path):
     def head_and_left(config):
         del config["streams"][2]
 
     config = ss.load_sender_config(_profile(tmp_path, head_and_left))
     assert [one.stream_id for one in ss.sender_streams(config)] == ["head", "left_wrist"]
     assert [one.index for one in ss.sender_streams(config)] == [0, 1]
-    with pytest.raises(ss.StartupError, match="'head' and 'left_wrist' have no camera role"):
-        ss.stream_tracks(["head", "left_wrist"], {})
+    assert ss.stream_tracks(["head", "left_wrist"], {"left_wrist": "ego"}) == {
+        "head": "sensing-camera-1",
+        "left_wrist": "sensing-head",
+    }
 
 
 # --- stopping ----------------------------------------------------------------------------------------------------
@@ -1616,5 +1671,5 @@ def test_the_help_says_how_several_streams_are_given_their_roles(capsys):
     with pytest.raises(SystemExit):
         ss.parse_args(["--help"])
     text = " ".join(capsys.readouterr().out.split())
-    assert "with more than one stream each needs its role" in text
+    assert "with more than one stream none is guessed" in text
     assert "every stream" in text
