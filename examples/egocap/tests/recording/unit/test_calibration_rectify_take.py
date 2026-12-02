@@ -1065,6 +1065,37 @@ def test_an_ffmpeg_that_cannot_say_which_encoders_it_has_is_not_held_against_an_
     assert encoder_problem("ffmpeg_h264") is None and encoder_problem("ffmpeg_h264_nvenc") is None
 
 
+#: What an ffmpeg prints whose software encoders carry no capability flag: only the kind letter is set.
+PLAIN_LISTING = """Encoders:
+ V..... = Video
+ A..... = Audio
+ S..... = Subtitle
+ .F.... = Frame-level multithreading
+ ..S... = Slice-level multithreading
+ ...X.. = Codec is experimental
+ ....B. = Supports draw_horiz_band
+ .....D = Supports direct rendering method 1
+ ------
+ V..... libx264              libx264 H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10 (codec h264)
+ V..... libx264rgb           libx264 H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10 RGB (codec h264)
+ V....D h264_nvenc           NVIDIA NVENC H.264 encoder (codec h264)
+ VF.... mpeg4                MPEG-4 part 2
+ A..... aac                  AAC (Advanced Audio Coding)
+ S..... ass                  ASS (Advanced SubStation Alpha) subtitle
+"""
+
+
+def test_an_encoder_listed_with_no_capability_flag_is_one_this_computers_ffmpeg_has(monkeypatch, ffmpeg_asked):
+    monkeypatch.setattr(
+        rectify_take.subprocess,
+        "run",
+        lambda command, **options: subprocess.CompletedProcess(command, 0, stdout=PLAIN_LISTING, stderr=""),
+    )
+    # The legend's rows are no encoders, and a video encoder is one whatever its other flags are.
+    assert ASK_FFMPEG("/somewhere/bin/ffmpeg") == {"libx264", "libx264rgb", "h264_nvenc", "mpeg4"}
+    assert encoder_problem("ffmpeg_h264") is None and encoder_problem("ffmpeg_h264_nvenc") is None
+
+
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs the real ffmpeg")
 def test_the_real_ffmpeg_says_it_has_the_software_encoder_the_recorder_defaults_to():
     ASK_FFMPEG.cache_clear()
