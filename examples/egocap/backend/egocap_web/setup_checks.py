@@ -59,9 +59,9 @@ ROLE_CALIBRATION = {
 }
 #: Needed once a station has any wrist camera.
 WRIST_OFFSETS = "wrist_calibration_offsets.json"
-#: Of those files, the one that holds a transform between tracked poses. Such a transform is right only for the
+#: Of those files, the ones that hold a transform between tracked poses. Such a transform is right only for the
 #: tracking it was made with, which the file states; a lens file is the same lens whatever tracks the headset.
-POSE_CALIBRATION = ("head_camera_extrinsics.json",)
+POSE_CALIBRATION = ("head_camera_extrinsics.json", WRIST_OFFSETS)
 
 
 @dataclass(frozen=True)
@@ -348,14 +348,14 @@ def _calibration_item(
     always warns, and to nothing else: a missing file stays nobody's concern there.
 
     Calibration files are optional unless the deployment requires them: a missing one, one written in a
-    newer layout than this software reads, and a head-camera position that states another tracking source,
-    fails when ``required`` and otherwise warns, so a station that has not captured its calibration still
-    records. A head-camera position that states no tracking source warns whatever ``required`` is: a station
-    must not stop recording because its file has no stamp. A file solved for another camera than the one now
-    in its role always fails: recorded with a take, it would describe a camera the take's video was not made
-    with. A file that names no camera always warns and never fails, whether or not files are required: a
-    station whose files were made before files named their camera still records, and is told where to confirm
-    them.
+    newer layout than this software reads, and a head-camera position or wrist offsets that state another
+    tracking source, fails when ``required`` and otherwise warns, so a station that has not captured its
+    calibration still records. A position or offsets that state no tracking source warn whatever ``required``
+    is: a station must not stop recording because its file has no stamp. A file solved for another camera than
+    the one now in its role always fails: recorded with a take, it would describe a camera the take's video
+    was not made with. A file that names no camera always warns and never fails, whether or not files are
+    required: a station whose files were made before files named their camera still records, and is told
+    where to confirm them.
     """
     absent = FAIL if required else WARN
     if facts.mock or roles is None:

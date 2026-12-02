@@ -191,18 +191,20 @@ def test_the_calibration_tools_are_listed_as_launchable_for_every_camera_type(tm
         "headset_calibration",
         "wrist_camera_calibration",
         "glove_calibration",
+        "glove_offset",
         "rectification",
     ]
     assert [tool["name"] for tool in body["tools"]] == [
         "Headset calibration",
         "Wrist camera calibration",
         "Glove calibration",
+        "Controller–glove offset",
         "Rectification",
     ]
     # The glove maker's calibration says what it costs meanwhile; the last tool saves a choice as well as
     # showing one.
     assert "the cameras and tracking pause while it runs" in body["tools"][2]["description"]
-    assert "save how each camera's picture is corrected" in body["tools"][3]["description"]
+    assert "save how each camera's picture is corrected" in body["tools"][4]["description"]
     for tool in body["tools"]:
         assert tool["available"] is True and tool["unavailable_reason"] is None and tool["applies_to"] is None
         # One sentence the page shows beside the name.

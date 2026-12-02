@@ -82,8 +82,8 @@ def _by_id(items: list[CheckItem]) -> dict[str, tuple[str, str | None]]:
     return {item.id: (item.status, item.detail) for item in items}
 
 
-#: What a head-camera position says of the tracking it was made with, as this project's tools write it, and
-#: the sentence for one that does not.
+#: What a head-camera position and wrist offsets say of the tracking they were made with, as this project's
+#: tools write them, and the sentence for one that does not.
 OPENXR = '{"pose_source": "openxr"}'
 ANOTHER_TRACKING = "{name} was made with another tracking source or another tool: calibrate again"
 
@@ -488,7 +488,7 @@ def test_a_calibration_file_of_a_newer_layout_than_this_software_reads_is_said_a
     assert calibration() == (PASS, None)
 
 
-def test_a_position_made_with_another_tracking_source_is_no_calibration_of_this_station(tmp_path):
+def test_a_position_or_offsets_made_with_another_tracking_source_are_no_calibration_of_this_station(tmp_path):
     def calibration(**kwargs):
         return _by_id(_items(tmp_path, **kwargs))["calibration"]
 
@@ -505,20 +505,28 @@ def test_a_position_made_with_another_tracking_source_is_no_calibration_of_this_
     )
     assert calibration() == (WARN, said)
     assert calibration(require_calibration=True) == (FAIL, said)
-    # It is said after what is missing altogether.
+    # Each such file is said, in the order the station needs them, after what is missing altogether.
+    _calibrate(tmp_path, offsets, content='{"pose_source": "lighthouse"}')
+    assert calibration() == (WARN, f"{said}; {ANOTHER_TRACKING.format(name=offsets)}")
     (tmp_path / "calibration" / "left_wrist_camera_intrinsics.json").unlink()
-    assert calibration() == (WARN, f"missing: left_wrist_camera_intrinsics.json; {said}")
+    assert calibration() == (
+        WARN,
+        f"missing: left_wrist_camera_intrinsics.json; {said}; {ANOTHER_TRACKING.format(name=offsets)}",
+    )
     # A file that cannot be read cannot say what it was made with, and is named with what is wrong with it.
-    _calibrate(tmp_path, "left_wrist_camera_intrinsics.json")
-    _calibrate(tmp_path, position, content="{not json")
-    assert calibration() == (WARN, "head_camera_extrinsics.json is not valid JSON")
-    _calibrate(tmp_path, position, content="[]")
-    assert calibration() == (WARN, "head_camera_extrinsics.json does not hold a JSON object")
-    # A lens is the same lens whatever tracks the headset, and the wrist offsets are a station file the
-    # checklist only asks to be there: neither is asked what it was made with.
-    _calibrate(tmp_path, position)
-    _calibrate(tmp_path, "head_camera_intrinsics.json", "left_wrist_camera_intrinsics.json", offsets, content="{}")
+    _calibrate(tmp_path, "left_wrist_camera_intrinsics.json", position)
+    _calibrate(tmp_path, offsets, content="{not json")
+    assert calibration() == (WARN, "wrist_calibration_offsets.json is not valid JSON")
+    _calibrate(tmp_path, offsets, content="[]")
+    assert calibration() == (WARN, "wrist_calibration_offsets.json does not hold a JSON object")
+    # A lens is the same lens whatever tracks the headset: its file is never asked.
+    _calibrate(tmp_path, offsets)
+    _calibrate(tmp_path, "head_camera_intrinsics.json", "left_wrist_camera_intrinsics.json", content="{}")
     assert calibration() == (PASS, None)
+    # A station without wrist cameras needs no offsets, so theirs are not asked about either.
+    _calibrate(tmp_path, offsets, content="{}")
+    head_only = {"ego": "cam_head", "wrist_left": None, "wrist_right": None}
+    assert calibration(roles=head_only) == (PASS, None)
 
 
 def test_a_position_that_states_no_tracking_source_warns_and_never_holds_a_take(tmp_path):

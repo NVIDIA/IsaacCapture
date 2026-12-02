@@ -3,10 +3,12 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """What every calibration route shares: the refusal a tool raises, the replies, the credential check, the
-checks on what a calibration file or a request says, and pictures as a reply carries them.
+checks on what a calibration file or a request says, pictures as a reply carries them, and what a route may
+ask of the calibration service.
 
-The calibration tools are split over several route modules (the recording and the camera solve, the
-rectification plans). They agree on these few things here, so none of them imports another.
+The calibration tools are split over several route modules (the recording and the camera solve, the glove
+labelling session, the rectification plans). They agree on these few things here, so none of them imports
+another.
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ import math
 import re
 from collections.abc import Iterable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import cv2
 import numpy as np
@@ -34,7 +36,7 @@ NO_STORE = {"Cache-Control": "no-store"}
 MAX_BODY_BYTES = 256 * 1024
 NOT_READY = "calibration is not available yet"
 
-#: The role whose camera sits on the headset; only it has extrinsics.
+#: The role whose camera sits on the headset; only it has extrinsics, and the glove tool looks through it.
 HEAD_ROLE = "ego"
 #: How a role's camera is named to the operator, in a task text and in a refusal.
 ROLE_PHRASES = {"ego": "head camera", "wrist_left": "left wrist camera", "wrist_right": "right wrist camera"}
@@ -46,7 +48,7 @@ UNKEPT_OPERATOR = (
 )
 NUMBER_TOO_LARGE = "it holds a number too large to be a calibration value"
 #: Said of a file the station store put in place before its write of the calibration log failed: the file is
-#: the station's, whatever the failed request says.
+#: the station's, whatever the failed request says. Both tools' installs say it.
 INSTALLED_UNLOGGED = "{name} is installed, but the calibration log was not updated"
 
 #: How a finalized take's directory is named under its session, wherever a tool looks for one.
@@ -197,6 +199,56 @@ def other_camera_problem(record: Mapping[str, Any], camera: str | None, name: st
     library's rule, which the launcher asks too: a solve stamps the camera it was made for, and a role can
     change hands afterwards. None when the file may be used. The sentence is written for the operator."""
     return files.other_camera_problem(record, camera, name)
+
+
+class CalibrationHost(Protocol):
+    """What a calibration route module may ask of the service on ``app.state.calibration``.
+
+    Everything here but ``resolve_take`` answers from memory and belongs on the event loop, where the
+    recorder's state lives. ``resolve_take`` looks at the filesystem, so it is for a worker thread.
+    """
+
+    def calibration_dir(self) -> Path:
+        """The calibration directory, resolved now. It belongs to the backend, not to a station of the
+        registry: putting another station in use leaves it where it is."""
+        ...
+
+    async def refresh_roles(self) -> None:
+        """Read again which camera fills each role where that is kept in a file, off the event loop;
+        ``camera_for`` then answers from memory. A tool asks before it resolves a role's camera, so it never
+        works from what another tool happened to read last."""
+        ...
+
+    def camera_for(self, role: str) -> str | None:
+        """The camera the station in use assigns to a role (``ego``, ``wrist_left``, ``wrist_right``)."""
+        ...
+
+    def take_in_progress(self) -> str | None:
+        """Why no solve may start now because the recorder is writing a take, else None."""
+        ...
+
+    def resolve_take(self, take: str | None, tool: str) -> Path:
+        """The finalized episode directory a take names, relative to the recording output.
+
+        ``None`` means the take the last recording of ``tool`` saved. Raises ``CalibrationRefusal`` when there
+        is none, or when the name does not lead to a recorded episode inside the recording output.
+        """
+        ...
+
+    def take_name(self, episode_dir: Path) -> str:
+        """An episode directory as the page names it: its path relative to the recording output."""
+        ...
+
+    async def after_install(self) -> dict[str, Any]:
+        """Make calibration files that were just installed reach the takes recorded next; call it once an
+        install has been written, on the event loop.
+
+        The recorder copies the calibration files into a session when the session opens, so the batch is
+        ended when a session is open and no take is being written. A take in progress is never interrupted.
+        The answer goes into the install's reply: ``ended`` (this call ended the batch), ``new_batch_needed``
+        (a session stays open that does not hold the files) and ``note``, the sentence for the operator.
+        """
+        ...
 
 
 def reply(body: dict[str, Any], status: int = 200) -> JSONResponse:

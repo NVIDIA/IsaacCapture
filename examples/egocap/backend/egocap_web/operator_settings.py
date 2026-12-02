@@ -103,6 +103,17 @@ TOOLS: tuple[dict[str, Any], ...] = (
         "unavailable_reason": None,
     },
     {
+        "id": "glove_offset",
+        "name": "Controller–glove offset",
+        "description": (
+            "Record both gloved hands in the head camera's view, click the true fingertips on sampled frames, "
+            "then fit and install where each glove's wrist sits relative to its controller."
+        ),
+        "applies_to": None,
+        "available": True,
+        "unavailable_reason": None,
+    },
+    {
         "id": "rectification",
         "name": "Rectification",
         "description": (
