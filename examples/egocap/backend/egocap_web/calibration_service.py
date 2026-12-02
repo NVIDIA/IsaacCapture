@@ -62,8 +62,7 @@ from egocap.calibration.files import (
 from egocap.calibration.grading import field_of_view_line
 from egocap.calibration.guidance import HEAD_TRACKING_HINT, CaptureGuide, annotate
 from egocap.calibration.rectification_files import TAKE_RECORDED_CORRECTED, StreamsState
-from egocap.calibration.take import CalibrationTake
-from egocap.calibration.wrist_offset import SIDES
+from egocap.calibration.take import SIDES, CalibrationTake
 from egocap.recording.constants import PENDING_SUFFIX
 from egocap.recording.episode_layout import write_json_atomic
 from recording_service import StateError

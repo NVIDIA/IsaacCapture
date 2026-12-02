@@ -22,7 +22,6 @@ from egocap.calibration.files import (
     PINHOLE,
     POSE_SOURCE_KEY,
     ROLE_INTRINSICS,
-    WRIST_OFFSETS,
     CalibrationFileError,
     absent,
     camera_stamp_note,
@@ -298,13 +297,11 @@ def test_a_lens_file_that_names_a_camera_needs_no_note_whichever_camera_it_names
     assert camera_stamp_note({**GOOD, "camera": "wrist1"}, HEAD_INTRINSICS) is None
 
 
-@pytest.mark.parametrize("name", [HEAD_EXTRINSICS, WRIST_OFFSETS])
-def test_a_position_or_offsets_file_that_says_its_poses_are_the_openxr_ones_may_be_built_on(name):
+def test_a_position_file_that_says_its_poses_are_the_openxr_ones_may_be_built_on():
     assert (POSE_SOURCE_KEY, OPENXR_POSES) == ("pose_source", "openxr")
-    assert pose_source_problem({"pose_source": "openxr", "T_headset_camera": []}, name) is None
+    assert pose_source_problem({"pose_source": "openxr", "T_headset_camera": []}, HEAD_EXTRINSICS) is None
 
 
-@pytest.mark.parametrize("name", [HEAD_EXTRINSICS, WRIST_OFFSETS])
 @pytest.mark.parametrize(
     "stamp",
     [
@@ -317,9 +314,9 @@ def test_a_position_or_offsets_file_that_says_its_poses_are_the_openxr_ones_may_
         pytest.param({"pose_source": {"openxr": True}}, id="an object"),
     ],
 )
-def test_a_position_or_offsets_file_without_the_openxr_stamp_was_made_with_another_source_or_tool(name, stamp):
-    assert pose_source_problem({"T_headset_camera": [], **stamp}, name) == (
-        f"{name} was made with another tracking source or another tool: calibrate again"
+def test_a_position_file_without_the_openxr_stamp_was_made_with_another_source_or_tool(stamp):
+    assert pose_source_problem({"T_headset_camera": [], **stamp}, HEAD_EXTRINSICS) == (
+        f"{HEAD_EXTRINSICS} was made with another tracking source or another tool: calibrate again"
     )
 
 
