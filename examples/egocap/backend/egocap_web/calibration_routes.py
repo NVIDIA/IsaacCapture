@@ -57,7 +57,8 @@ async def poll_recording(request: Request) -> JSONResponse:
     host, refusal = admitted(request)
     if host is None:
         return refusal  # type: ignore[return-value]
-    return await _answer(host.poll_recording())
+    # The picture the page already holds, by the name the last reply gave it: sent again only once it changed.
+    return await _answer(host.poll_recording(request.query_params.get("have")))
 
 
 @router.post("/recording/stop")

@@ -77,6 +77,7 @@ from .calibration_common import (
     EPISODE_DIR,
     HEAD_ROLE,
     INSTALLED_UNLOGGED,
+    LIVE_PREVIEW_QUALITY,
     NOT_A_TAKE,
     ROLE_PHRASES,
     TAKE_NOT_FINISHED,
@@ -87,6 +88,7 @@ from .calibration_common import (
     finite,
     install_operator,
     jpeg_text,
+    live_preview,
     other_camera_problem,
     sendable,
     size_wh,
@@ -319,7 +321,10 @@ class _Recording:
     #: Built from the first live picture, whose size it needs.
     guide: CaptureGuide | None = None
     guide_record: dict[str, Any] = field(default_factory=dict)
+    #: The newest live picture as the page is sent it, and how many this take has had: each carries the take's
+    #: id and its number as ``seq``, by which a page says which one it already holds.
     preview: dict[str, Any] | None = None
+    previews: int = 0
     #: The live picture last looked at, by where it came from and its place there, and whether a poll is
     #: looking at one now.
     seen: tuple[Any, ...] | None = None
@@ -1253,15 +1258,22 @@ class CalibrationService:
             await asyncio.sleep(self._watch_seconds)
             self.settle()
 
-    async def poll_recording(self) -> dict[str, Any]:
-        """Where the calibration recording stands, after looking at the newest live picture."""
+    async def poll_recording(self, have: str | None = None) -> dict[str, Any]:
+        """Where the calibration recording stands, after looking at the newest live picture. ``have`` is the
+        ``seq`` of the picture the page already holds: when that is still the newest, its JPEG is not sent
+        again."""
         recording = self._recording
         if recording is None:
             raise CalibrationRefusal(404, NO_RECORDING)
         self.settle()
         if recording.phase == RECORDING and not recording.ending:
             await self._look(recording)
-        return self._status(recording)
+        status = self._status(recording)
+        preview = status["preview"]
+        # Asked for several times a second: a picture that did not change since is named, not sent.
+        if preview is not None and have is not None and preview["seq"] == have:
+            status["preview"] = {key: value for key, value in preview.items() if key != "jpeg"}
+        return status
 
     async def stop_recording(self) -> dict[str, Any]:
         """Stop the calibration take and keep it."""
@@ -1435,7 +1447,8 @@ class CalibrationService:
         """Read the newest tracking and, when there is a new live picture, feed both to the take's guide;
         returns the guide's record and the picture with its overlay, or None without a new picture. The
         picture is a delivered JPEG or a frame the recorder was fed decoded, and ``arrived`` the tracking
-        samples since the last look. Decoding and detection, for a worker thread; one call at a time."""
+        samples since the last look. Decoding, detection, drawing and JPEG encoding, all for a worker thread
+        and never the event loop; one call at a time."""
         tracking = live_tracking(payload)
         recording.tracking = tracking
         # Counted per poll, so a take that never had a tracking row can be told apart when it is rejected.
@@ -1451,7 +1464,14 @@ class CalibrationService:
             return _no_guide("the live picture could not be decoded"), None
         record, shown = self._observe_board(recording, frame, tracking, now, arrived)
         width, height = size_wh(shown)
-        preview = {"jpeg": jpeg_text(shown), "width": width, "height": height}
+        recording.previews += 1
+        preview = {
+            "jpeg": jpeg_text(shown, LIVE_PREVIEW_QUALITY),
+            "width": width,
+            "height": height,
+            # The take's own id with the picture's number in it: no other take's picture has the same.
+            "seq": f"{recording.episode_id}:{recording.previews}",
+        }
         return {**finite(record), "available": True, "unavailable_reason": None}, preview
 
     @staticmethod
@@ -1495,7 +1515,10 @@ class CalibrationService:
                 recording.track_seconds = dense["head_track"][-1][0]
         pose = tracking.head if tracking.recorded else None
         status = recording.guide.observe(frame, pose, now, counts=counts, **dense)
-        return status.to_record(), annotate(frame, status)
+        # The guide looks at the picture as the camera sent it; what is drawn for the page is drawn on the
+        # picture at the size the page is sent, which costs a fraction of drawing on the whole of it.
+        shown, _scale = live_preview(frame)
+        return status.to_record(), annotate(shown, status)
 
     # --- the camera solve --------------------------------------------------------------------------------------
 

@@ -63,6 +63,11 @@ TAKE_NOT_FINISHED = "that take was never finished; choose a take that was kept"
 #: Room for a few of the recorder's reasons; a longer text is cut, since it is shown in a dialog.
 _MAX_DETAIL_CHARS = 300
 _JPEG_QUALITY = 80
+#: The longer side, in pixels, of a live picture as a take's guide sends it, and its JPEG quality. The page asks
+#: for it several times a second and draws it a few hundred pixels wide, so the camera's own size only costs:
+#: at 1920x1080 the full picture took most of a look's time to draw on and encode, and most of the reply.
+LIVE_PREVIEW_SIDE = 960
+LIVE_PREVIEW_QUALITY = 70
 
 
 class CalibrationRefusal(Exception):
@@ -119,10 +124,20 @@ def decoded_jpeg(data: bytes) -> np.ndarray | None:
     return cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR) if data else None
 
 
-def jpeg_text(image: np.ndarray) -> str:
-    """A BGR image as the base64 JPEG text a page shows."""
-    _, encoded = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, _JPEG_QUALITY])
+def jpeg_text(image: np.ndarray, quality: int = _JPEG_QUALITY) -> str:
+    """A BGR image as the base64 JPEG text a page shows. Encoding work: for a worker thread."""
+    _, encoded = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, quality])
     return base64.b64encode(encoded.tobytes()).decode("ascii")
+
+
+def live_preview(image: np.ndarray) -> tuple[np.ndarray, float]:
+    """A live picture at the size a take's guide sends it, and that size over the picture's own: shrunk to
+    ``LIVE_PREVIEW_SIDE`` along its longer side, or the picture itself when it is no larger. Never enlarged,
+    and never drawn on here: whoever marks it works on a copy. Resizing work: for a worker thread."""
+    scale = LIVE_PREVIEW_SIDE / max(image.shape[:2])
+    if scale >= 1:
+        return image, 1.0
+    return cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA), scale
 
 
 def size_wh(image: np.ndarray) -> tuple[int, int]:

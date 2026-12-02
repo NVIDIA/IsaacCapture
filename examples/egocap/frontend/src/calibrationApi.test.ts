@@ -188,6 +188,14 @@ describe("the calibration recording", () => {
     expect(fn).toHaveBeenLastCalledWith("/api/calibration/recording", READ);
   });
 
+  it("names the live picture the page holds when it is polled with one, so that it is not sent again", async () => {
+    const named = { ...CAMERA_RECORDING_FIXTURE, preview: { width: 960, height: 540, seq: "20261124_101500 e7:12" } };
+    const fn = stubFetch(200, named);
+    // An answer that names the picture without its JPEG is read as it is: the recorder keeps the picture it holds.
+    await expect(fetchCalibrationRecording("tok", new AbortController().signal, "20261124_101500 e7:12")).resolves.toEqual(named);
+    expect(fn).toHaveBeenLastCalledWith("/api/calibration/recording?have=20261124_101500%20e7%3A12", READ);
+  });
+
   it("is stopped and kept, or discarded, with an empty body", async () => {
     const saved = { ...CAMERA_RECORDING_FIXTURE, phase: "saved", take: SAVED_TAKE };
     const fn = stubFetch(200, saved);

@@ -254,9 +254,11 @@ export function startCalibrationRecording(controlToken: string, request: Calibra
 }
 
 /** Read where the calibration recording stands and its newest guidance; rejects with a 404 `SettingsHttpError`
- * when none has been started since the backend started. */
-export function fetchCalibrationRecording(controlToken: string, signal?: AbortSignal): Promise<CalibrationRecording> {
-  return read("/recording", controlToken, signal, async (response) => parseRecording(await response.json()));
+ * when none has been started since the backend started. `have` names the live picture the page already holds
+ * (`preview.seq`): the reply then carries that picture's JPEG only once there is a newer one. */
+export function fetchCalibrationRecording(controlToken: string, signal?: AbortSignal, have?: string): Promise<CalibrationRecording> {
+  const path = have === undefined ? "/recording" : `/recording?have=${encodeURIComponent(have)}`;
+  return read(path, controlToken, signal, async (response) => parseRecording(await response.json()));
 }
 
 /** Stop the calibration take and keep it. */

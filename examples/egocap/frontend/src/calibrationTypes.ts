@@ -131,8 +131,12 @@ export interface CalibrationRecording {
   elapsed_s: number;
   /** What the operator should do next. */
   guide: CalibrationGuide;
-  /** The newest live picture with the guide's overlay drawn on it, or null without a live picture. */
-  preview: { jpeg: string; width: number; height: number } | null;
+  /**
+   * The newest live picture with the guide's overlay drawn on it, at the size it is sent, or null without a live
+   * picture. `seq` names the picture, where the backend names its pictures; a read that says which one the page
+   * holds is answered without `jpeg` while that is still the newest.
+   */
+  preview: { jpeg?: string; width: number; height: number; seq?: string } | null;
   /** The saved take, relative to the recording output, once the phase is `saved`. */
   take: string | null;
   /** Why the take was not kept, once the phase is `failed`. */

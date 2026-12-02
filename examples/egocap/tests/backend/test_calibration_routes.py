@@ -212,6 +212,10 @@ def test_a_calibration_take_is_started_followed_and_stopped_through_the_routes(t
         assert status["phase"] == "recording" and status["guide"]["available"] is True
         assert status["guide"]["board_visible"] is True and isinstance(status["guide"]["hints"], list)
         assert image_of(status["preview"]["jpeg"]).shape == (480, 640, 3)
+        # A page that says which picture it holds is not sent it again; one that says nothing is.
+        held = client.get(f"{ROOT}/recording", params={"have": status["preview"]["seq"]}, headers=AUTH).json()
+        assert held["preview"] == {"width": 640, "height": 480, "seq": status["preview"]["seq"]}
+        assert client.get(f"{ROOT}/recording", headers=AUTH).json()["preview"] == status["preview"]
 
         again = client.post(f"{ROOT}/recording", json=CAMERA_TAKE, headers=AUTH)
         assert (again.status_code, again.json()) == (

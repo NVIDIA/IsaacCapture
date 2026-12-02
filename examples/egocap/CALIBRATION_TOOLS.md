@@ -547,10 +547,16 @@ file's numbers do not fit.
 
 ### Live guidance
 
-About three times a second the guide looks at the newest live picture and the newest tracking, and says what to do
+Several times a second the guide looks at the newest live picture and the newest tracking, and says what to do
 next: a verdict, hints with the most useful first, and figures with what is asked of each. The picture is the one the
 capture server delivers for the camera, or, for a camera whose video reaches the recorder over LiveKit, the newest
-frame the take itself is being fed; either counts while it is under two seconds old. When the position is solved,
+frame the take itself is being fed; either counts while it is under two seconds old.
+
+The page asks again 80 ms after each answer, so the picture in the tool follows the camera at up to about ten
+pictures a second: as many as the backend can look at, and no more than one request at a time. It is a picture of
+what the guide saw, with what it found drawn on it, not the camera's video: it lags by one look and is sent shrunk
+to 960 pixels along its longer side, which a station's camera is several times larger than. The guide itself looks
+at the camera's whole picture, as the solve will. A read that fails is asked again after 350 ms. When the position is solved,
 each look also hands the guide every head pose that arrived since the last one, at the spacing the poses were
 captured at, so the guide reads the head's track as the solve will. It only advises. The solve later
 picks its own frames from the recorded take, and nothing the guide counted is used as data. A take may be stopped

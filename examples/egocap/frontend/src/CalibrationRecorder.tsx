@@ -49,8 +49,9 @@ import { KeyHint, TAKE_KEYS, useTakeKeys } from "./takeKeys";
 export interface CalibrationRecorderBackend {
   /** Starts the calibration take. */
   start: (controlToken: string, request: CalibrationRecordingRequest) => Promise<CalibrationRecording>;
-  /** Reads where the recording stands and its newest guidance. */
-  poll: (controlToken: string, signal: AbortSignal) => Promise<CalibrationRecording>;
+  /** Reads where the recording stands and its newest guidance. `have` names the live picture the recorder
+   * already holds, which is then not sent again while it is the newest; it is left out while it holds none. */
+  poll: (controlToken: string, signal: AbortSignal, have?: string) => Promise<CalibrationRecording>;
   /** Stops the take and keeps it. */
   stop: (controlToken: string) => Promise<CalibrationRecording>;
   /** Discards the take. */
@@ -94,8 +95,18 @@ export const REAL_CALIBRATION_RECORDER_BACKEND: CalibrationRecorderBackend = {
   cancel: cancelCalibrationRecording,
 };
 
-/** How long after one answer the next is asked for while a take records: about three a second, as the guide advances. */
-export const RECORDER_POLL_MS = 350;
+/**
+ * How long after one answer the next is asked for while a take records. The live picture is only as fresh as the
+ * last answer, and the backend takes a few tens of milliseconds to look at a picture and send it, so the pause is
+ * kept short: several pictures a second, never two requests at once.
+ */
+export const RECORDER_POLL_MS = 80;
+
+/** How long after an answer that failed the next is asked for: a backend in trouble is not asked in a hurry. */
+export const RECORDER_RETRY_MS = 350;
+
+/** How long after one answer the live check is asked about again: about three a second. */
+export const CHECK_POLL_MS = 350;
 
 /** How many of the guide's hints are shown at once. */
 export const HINTS_SHOWN = 3;
@@ -650,9 +661,18 @@ export function CalibrationRecorder({
   // A take another tool started is shown and can be ended here, but it is not this tool's to solve.
   const foreign = recording !== null && takeToolOf(recording) !== takeToolOf(request);
   const { poll } = backend;
+  // The live picture last sent whole, by the name the backend gave it: a read names it, and an answer that
+  // names it back without sending it again is given it from here.
+  const picture = useRef<{ seq: string; jpeg: string } | null>(null);
   /** Take the backend's newest description of the recording. */
   const accept = (next: CalibrationRecording) => {
     writing.current = isActive(next.phase);
+    const { preview } = next;
+    if (preview !== null && typeof preview.seq === "string") {
+      if (typeof preview.jpeg === "string") picture.current = { seq: preview.seq, jpeg: preview.jpeg };
+      // Named and not sent: the picture is the one already held, so it is shown on.
+      else if (picture.current?.seq === preview.seq) return setRecording({ ...next, preview: { ...preview, jpeg: picture.current.jpeg } });
+    }
     setRecording(next);
   };
 
@@ -686,7 +706,7 @@ export function CalibrationRecorder({
         // The dialog knows of a take that could not be read. It stays counted as recording, and is looked for
         // again, so the tool is not closed over it for want of one answer.
         setLookFailure(errorMessage(error));
-        retry = setTimeout(lookAgain, RECORDER_POLL_MS);
+        retry = setTimeout(lookAgain, RECORDER_RETRY_MS);
       },
     );
     return () => {
@@ -703,10 +723,12 @@ export function CalibrationRecorder({
     const read = () => {
       const sentAfter = replies.current;
       /** The next poll is set only once this one has answered, so two are never in flight. */
-      const again = () => {
-        if (writing.current) timer = setTimeout(read, RECORDER_POLL_MS);
+      const again = (after = RECORDER_POLL_MS) => {
+        if (writing.current) timer = setTimeout(read, after);
       };
-      poll(controlToken, controller.signal).then(
+      // The picture already held is named, so that it is not sent again while it is the newest.
+      const held = picture.current;
+      (held === null ? poll(controlToken, controller.signal) : poll(controlToken, controller.signal, held.seq)).then(
         (answer) => {
           if (controller.signal.aborted) return;
           if (replies.current !== sentAfter) return again();
@@ -726,7 +748,7 @@ export function CalibrationRecorder({
             return;
           }
           setPollFailure(errorMessage(error));
-          again();
+          again(RECORDER_RETRY_MS);
         },
       );
     };
@@ -1067,7 +1089,7 @@ export function CalibrationCheck({ board, controlToken, unavailable = null, vide
           if (controller.signal.aborted) return;
           setFailure(null);
           setStatus(answer);
-          timer = setTimeout(read, RECORDER_POLL_MS);
+          timer = setTimeout(read, CHECK_POLL_MS);
         },
         (error: unknown) => {
           if (controller.signal.aborted) return;
@@ -1080,11 +1102,11 @@ export function CalibrationCheck({ board, controlToken, unavailable = null, vide
             return;
           }
           setFailure(errorMessage(error));
-          timer = setTimeout(read, RECORDER_POLL_MS);
+          timer = setTimeout(read, CHECK_POLL_MS);
         },
       );
     };
-    timer = setTimeout(read, RECORDER_POLL_MS);
+    timer = setTimeout(read, CHECK_POLL_MS);
     return () => {
       controller.abort();
       clearTimeout(timer);

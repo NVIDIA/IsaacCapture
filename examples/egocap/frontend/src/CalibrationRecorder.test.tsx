@@ -5,7 +5,7 @@
 /** The calibration recorder: starting a take, following it, what the guide shows, and ending it. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { CalibrationCheck, CalibrationRecorder, CHECK_JOINS_ROOM, HINTS_SHOWN, RECORDER_POLL_MS, type CalibrationCheckProps, type CalibrationRecorderProps } from "./CalibrationRecorder";
+import { CalibrationCheck, CalibrationRecorder, CHECK_JOINS_ROOM, CHECK_POLL_MS, HINTS_SHOWN, RECORDER_POLL_MS, RECORDER_RETRY_MS, type CalibrationCheckProps, type CalibrationRecorderProps } from "./CalibrationRecorder";
 import {
   BOARD_FIXTURE,
   CAMERA_GUIDE_FIXTURE,
@@ -232,12 +232,13 @@ describe("a take found in progress", () => {
     expect(screen.queryByRole("button")).toBeNull();
     expect(vi.mocked(props.onRecordingChange).mock.calls).toEqual([[true]]);
     expect(backend.poll).toHaveBeenCalledTimes(1);
-    await settle(RECORDER_POLL_MS - 1);
+    // A read that failed is asked again after the longer pause, not at the pace of the live picture.
+    await settle(RECORDER_RETRY_MS - 1);
     expect(backend.poll).toHaveBeenCalledTimes(1);
     await settle(1);
     expect(backend.poll).toHaveBeenCalledTimes(2);
     expect(screen.getByRole("alert").textContent).toBe("A take is being recorded, but where it stands could not be read: HTTP 502. Asking again.");
-    await settle(RECORDER_POLL_MS);
+    await settle(RECORDER_RETRY_MS);
     expect(screen.queryByRole("alert")).toBeNull();
     expect(buttons()).toEqual(["Stop and keep", "Discard"]);
     expect(vi.mocked(props.onRecordingChange).mock.calls).toEqual([[true]]);
@@ -731,9 +732,9 @@ describe("while the take records", () => {
     expect(buttons()).toEqual(["Stop and keep", "Discard"]);
   });
 
-  it("asks again about three times a second", async () => {
+  it("asks again a short pause after each answer, so the live picture is several a second", async () => {
     const { backend } = await renderRecording();
-    expect(RECORDER_POLL_MS).toBe(350);
+    expect(RECORDER_POLL_MS).toBe(80);
     const before = backend.poll.mock.calls.length;
     await settle(RECORDER_POLL_MS - 1);
     expect(backend.poll).toHaveBeenCalledTimes(before);
@@ -766,8 +767,53 @@ describe("while the take records", () => {
     await settle(RECORDER_POLL_MS);
     expect(screen.getByText("The guidance is not updating: the backend did not answer in time")).toBeTruthy();
     expect(buttons()).toEqual(["Stop and keep", "Discard"]);
-    await settle(RECORDER_POLL_MS);
+    // After a read that failed, the next is not sent at the live picture's pace: a backend in trouble is given room.
+    const asked = backend.poll.mock.calls.length;
+    expect(RECORDER_RETRY_MS).toBe(350);
+    await settle(RECORDER_RETRY_MS - 1);
+    expect(backend.poll).toHaveBeenCalledTimes(asked);
+    await settle(1);
+    expect(backend.poll).toHaveBeenCalledTimes(asked + 1);
     expect(screen.queryByText(/The guidance is not updating/)).toBeNull();
+    // Answered again, it is back to the short pause.
+    await settle(RECORDER_POLL_MS);
+    expect(backend.poll).toHaveBeenCalledTimes(asked + 2);
+  });
+
+  it("names the live picture it holds in each read, and goes on showing it when the backend names it back without sending it", async () => {
+    const backend = fakeRecorderBackend();
+    const named = (seq: string, jpeg?: string): CalibrationRecording => ({ ...CAMERA_RECORDING_FIXTURE, preview: { ...(jpeg === undefined ? {} : { jpeg }), width: 960, height: 540, seq } });
+    backend.start.mockImplementation(async () => (backend.recording = named("take-1:1", "Zmlyc3Q=")));
+    await renderRecorder({}, backend);
+    fireEvent.click(button("Start recording"));
+    await settle();
+    const shown = () => (screen.getByRole("img") as HTMLImageElement).src;
+    expect(shown()).toBe("data:image/jpeg;base64,Zmlyc3Q=");
+    // The first read after the start names the picture the start sent.
+    expect(backend.poll.mock.calls.at(-1)).toEqual(["tok", expect.any(AbortSignal), "take-1:1"]);
+    // Named back and not sent: the picture stays, with whatever else the answer says.
+    backend.recording = { ...named("take-1:1"), elapsed_s: 14 };
+    await settle(RECORDER_POLL_MS);
+    expect(shown()).toBe("data:image/jpeg;base64,Zmlyc3Q=");
+    expect(screen.getByRole("timer").textContent).toBe("0:14");
+    // A newer picture is sent whole, is shown, and is the one named from then on.
+    backend.recording = named("take-1:2", "c2Vjb25k");
+    await settle(RECORDER_POLL_MS);
+    expect(shown()).toBe("data:image/jpeg;base64,c2Vjb25k");
+    await settle(RECORDER_POLL_MS);
+    expect(backend.poll.mock.calls.at(-1)).toEqual(["tok", expect.any(AbortSignal), "take-1:2"]);
+    // A picture named that the recorder does not hold has nothing to stand in for it.
+    backend.recording = named("take-1:9");
+    await settle(RECORDER_POLL_MS);
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(screen.getByText("No live picture")).toBeTruthy();
+  });
+
+  it("names no picture to a backend that names none, and reads as before", async () => {
+    const { backend } = await renderRecording();
+    await settle(RECORDER_POLL_MS);
+    expect(backend.poll.mock.calls.at(-1)).toEqual(["tok", expect.any(AbortSignal)]);
+    expect((screen.getByRole("img") as HTMLImageElement).src).toBe("data:image/jpeg;base64,Zm9v");
   });
 
   it("ends the take as lost when the backend no longer knows of it", async () => {
@@ -1412,7 +1458,7 @@ describe("the live check of the installed head-camera calibration", () => {
     fireEvent.click(button("Start check"));
     await settle();
     backend.state.status = { ...CHECK_FIXTURE, preview: { jpeg: "AAAA", width: 640, height: 480 }, check: found === null ? null : { ...CHECK_RECORD_FIXTURE, ...found }, ...status };
-    await settle(RECORDER_POLL_MS);
+    await settle(CHECK_POLL_MS);
     return rendered;
   }
   const lead = () => screen.getByRole("status");
@@ -1547,7 +1593,7 @@ describe("the live check of the installed head-camera calibration", () => {
     expect(screen.getByText(CHECK_FIXTURE.note)).toBeTruthy();
     // Stopped, it is not asked about any more.
     const polls = backend.poll.mock.calls.length;
-    await settle(3 * RECORDER_POLL_MS);
+    await settle(3 * CHECK_POLL_MS);
     expect(backend.poll).toHaveBeenCalledTimes(polls);
   });
 
@@ -1557,11 +1603,11 @@ describe("the live check of the installed head-camera calibration", () => {
     backend.poll = vi.fn(() => new Promise<LiveCheckStatus>((resolve) => (answer = resolve)));
     const { unmount } = await renderCheck({}, backend);
     fireEvent.click(button("Start check"));
-    await settle(RECORDER_POLL_MS);
-    await settle(5 * RECORDER_POLL_MS);
+    await settle(CHECK_POLL_MS);
+    await settle(5 * CHECK_POLL_MS);
     expect(backend.poll).toHaveBeenCalledTimes(1);
     await act(async () => answer(CHECK_FIXTURE));
-    await settle(RECORDER_POLL_MS);
+    await settle(CHECK_POLL_MS);
     expect(backend.poll).toHaveBeenCalledTimes(2);
     unmount();
     expect(backend.stop).toHaveBeenCalledWith("tok");
@@ -1600,15 +1646,15 @@ describe("the live check of the installed head-camera calibration", () => {
     await renderCheck({}, backend);
     fireEvent.click(button("Start check"));
     await settle();
-    await settle(RECORDER_POLL_MS);
+    await settle(CHECK_POLL_MS);
     expect(screen.queryByRole("alert")).toBeNull();
-    await settle(RECORDER_POLL_MS);
+    await settle(CHECK_POLL_MS);
     await settle();
     expect(screen.getByRole("alert").textContent).toBe("The check is not updating: the backend did not answer in time");
     // The check goes on being asked about: one read that failed ends nothing.
     expect(buttons()).toEqual(["Stop check"]);
     const polls = backend.poll.mock.calls.length;
-    await settle(RECORDER_POLL_MS);
+    await settle(CHECK_POLL_MS);
     expect(backend.poll.mock.calls.length).toBeGreaterThan(polls);
   });
 
@@ -1620,7 +1666,7 @@ describe("the live check of the installed head-camera calibration", () => {
     await renderCheck({}, backend);
     fireEvent.click(button("Start check"));
     await settle();
-    await settle(RECORDER_POLL_MS);
+    await settle(CHECK_POLL_MS);
     await settle();
     expect(screen.getByRole("alert").textContent).toBe("Not started: the backend no longer has this check. Start it again");
     expect(buttons()).toEqual(["Start check"]);
@@ -1634,7 +1680,7 @@ describe("the live check of the installed head-camera calibration", () => {
     await renderCheck({}, backend);
     fireEvent.click(button("Start check"));
     await settle();
-    await settle(RECORDER_POLL_MS);
+    await settle(CHECK_POLL_MS);
     await settle();
     expect(screen.getByRole("alert").textContent).toBe("The check ended because a take started: the two never run together.");
     expect(buttons()).toEqual(["Start check"]);
@@ -1662,11 +1708,11 @@ describe("the live check of the installed head-camera calibration", () => {
     expect(lead().textContent).toBe("Joining the video room to see this camera.");
     expect(lead().className).toContain("calib-lead--go");
     backend.state.status = { ...CHECK_IN_ROOM_FIXTURE, waiting: "Pictures are arriving: waiting for the camera sender's clock to be matched to this computer's, so that each picture's time can be placed among the head poses." };
-    await settle(RECORDER_POLL_MS);
+    await settle(CHECK_POLL_MS);
     expect(lead().textContent).toMatch(/^Pictures are arriving: waiting for the camera sender's clock/);
     // In the room and looking: the lead is the check's own again.
     backend.state.status = { ...CHECK_IN_ROOM_FIXTURE, waiting: null, check: CHECK_RECORD_FIXTURE };
-    await settle(RECORDER_POLL_MS);
+    await settle(CHECK_POLL_MS);
     expect(lead().textContent).toBe(CHECK_RECORD_FIXTURE.hints[0]);
     // Stopped, the sentence is back for the next start.
     fireEvent.click(button("Stop check"));

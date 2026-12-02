@@ -1268,6 +1268,112 @@ async def test_the_camera_guide_follows_the_live_picture_and_draws_what_it_found
     assert ended["guide"]["views"] == 2 and ended["preview"] is None
 
 
+#: A picture as large as a station's camera sends: the tests' board, enlarged.
+STATION_SIZE = (1920, 1080)
+
+
+def station_picture(place: float = 0.1) -> np.ndarray:
+    return cv2.resize(board_picture(place), STATION_SIZE, interpolation=cv2.INTER_CUBIC)
+
+
+@pytest.mark.parametrize("fed", [False, True], ids=["delivered as a JPEG", "fed decoded over LiveKit"])
+async def test_a_large_live_picture_is_sent_shrunk_while_the_guide_looks_at_all_of_it(world, fed):
+    picture = station_picture()
+    if fed:
+        world.roles["ego"] = REMOTE
+        world.feed(REMOTE, picture)
+    else:
+        world.show(HEAD, picture)
+    world.track()
+    status = await world.service.start_recording(CAMERA_TAKE)
+    guide, preview = status["guide"], status["preview"]
+    # The guide found the board in the camera's own picture, and reports its corners in that picture's pixels.
+    assert guide["image_size_wh"] == list(STATION_SIZE) and guide["corners"] > 6
+    assert max(x for x, _ in guide["corner_points"]) > calibration_common.LIVE_PREVIEW_SIDE
+    # What the page is sent is that picture at the size a page draws it, in its own shape, with the overlay on.
+    shown = image_of(preview["jpeg"])
+    assert (preview["width"], preview["height"]) == (960, 540) == (shown.shape[1], shown.shape[0])
+    plain = cv2.resize(picture, (960, 540), interpolation=cv2.INTER_AREA)
+    overlaid = np.abs(shown.astype(int) - plain.astype(int))
+    assert overlaid.max() > 60 and np.median(overlaid) < 12
+    # A corner is marked where the board's corner is in the shrunk picture, not where it is in the camera's.
+    x, y = (round(n / 2) for n in guide["corner_points"][0])
+    assert overlaid[y - 4 : y + 5, x - 4 : x + 5].max() > 60
+    # A picture several times the size costs a reply no more than a few tens of kilobytes.
+    assert len(json.dumps(status)) < 120_000
+    await world.service.cancel_recording()
+
+
+def test_a_live_picture_is_shrunk_to_the_size_it_is_sent_at_and_never_enlarged():
+    large = np.zeros((1080, 1920, 3), np.uint8)
+    shrunk, scale = calibration_common.live_preview(large)
+    assert (shrunk.shape, scale) == ((540, 960, 3), 0.5)
+    # A portrait picture is held to the same length along its longer side.
+    tall, scale = calibration_common.live_preview(np.zeros((1920, 1080, 3), np.uint8))
+    assert (tall.shape, scale) == ((960, 540, 3), 0.5)
+    # A picture no larger than that is sent as it is: the very array, not a copy and not an enlargement.
+    for size in [(480, 640, 3), (540, 960, 3)]:
+        small = np.zeros(size, np.uint8)
+        same, scale = calibration_common.live_preview(small)
+        assert same is small and scale == 1.0
+
+
+async def test_the_live_picture_is_drawn_and_encoded_in_a_worker_thread_never_on_the_event_loop(
+    world, monkeypatch
+):
+    loop_thread = threading.current_thread()
+    threads: dict[str, threading.Thread] = {}
+
+    def noting(name, work):
+        def noted(*args, **kwargs):
+            threads[name] = threading.current_thread()
+            return work(*args, **kwargs)
+
+        return noted
+
+    for name in ("jpeg_text", "annotate", "live_preview", "decoded_jpeg"):
+        monkeypatch.setattr(calibration_service, name, noting(name, getattr(calibration_service, name)))
+    world.show(HEAD, station_picture())
+    world.track()
+    await world.service.start_recording(CAMERA_TAKE)
+    world.now += 0.2
+    world.show(HEAD, station_picture(0.3))
+    await world.service.poll_recording()
+    assert sorted(threads) == ["annotate", "decoded_jpeg", "jpeg_text", "live_preview"]
+    assert all(thread is not loop_thread for thread in threads.values())
+    await world.service.cancel_recording()
+
+
+async def test_a_picture_the_page_already_holds_is_named_and_not_sent_again(world):
+    world.show(HEAD, board_picture())
+    world.track()
+    started = await world.service.start_recording(CAMERA_TAKE)
+    first = started["preview"]
+    # Each picture is named by the take's own id and its number in the take.
+    episode = world.service._recording.episode_id
+    assert first["seq"] == f"{episode}:1" and isinstance(first["jpeg"], str)
+    # Asked by a page that holds it, with no newer picture: its name and size, and no JPEG.
+    held = await world.service.poll_recording(first["seq"])
+    assert held["preview"] == {"width": 640, "height": 480, "seq": first["seq"]}
+    # The guide's record and the take's clock are sent all the same.
+    assert held["guide"]["views"] == 1 and held["phase"] == "recording"
+    # A page that holds none, or another, is sent the picture; what the service keeps was not cut for the first.
+    assert (await world.service.poll_recording())["preview"] == first
+    assert (await world.service.poll_recording("another-take:1"))["preview"] == first
+    # A new picture has a new name, and is sent to the page that held the one before.
+    world.now += 1.5
+    world.show(HEAD, board_picture(0.3))
+    newer = (await world.service.poll_recording(first["seq"]))["preview"]
+    assert newer["seq"] == f"{episode}:2" and isinstance(newer["jpeg"], str) and newer["jpeg"] != first["jpeg"]
+    await world.service.cancel_recording()
+    # Another take's pictures are named after that take, so one take's picture is never taken for another's.
+    world.now += 1.0
+    world.show(HEAD, board_picture())
+    again = await world.service.start_recording(CAMERA_TAKE)
+    assert again["preview"]["seq"] == f"{world.service._recording.episode_id}:1" != first["seq"]
+    await world.service.cancel_recording()
+
+
 async def test_the_guide_asks_only_for_what_the_mode_solves(world):
     world.show(HEAD, board_picture())
     intrinsic = await world.service.start_recording({**CAMERA_TAKE, "mode": "intrinsic"})
