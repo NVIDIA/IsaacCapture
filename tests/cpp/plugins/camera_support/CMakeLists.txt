@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-# What the tests of the camera plugins for real cameras share: a plugin as a process, and what
-# holds for the frame sets of every camera. Headers only.
+# What the tests of the camera plugins share: the executable a case starts, a plugin as a
+# process, and what holds for the frame sets of every real camera. Headers only.
 add_library(camera_plugin_test_support INTERFACE)
 
 target_include_directories(camera_plugin_test_support INTERFACE

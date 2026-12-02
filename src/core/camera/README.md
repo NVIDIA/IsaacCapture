@@ -278,9 +278,14 @@ while (auto frames = reader.next(std::chrono::seconds(1)))
   that exposure a frame set's `capture_ns` marks (`capture_moment`: the start, the middle or
   the end of the exposure, or the end of the readout). Of a rolling shutter it is the first
   row's exposure that is meant.
+- **A colour range and matrix** say how the values of a luma and chroma image such as NV12
+  are to be read (`color_range`: `LIMITED`, luma from 16 to 235, or `FULL`, 0 to 255;
+  `color_matrix`: `BT601`, `BT709` or `BT2020`). A reader that turns such an image into RGB,
+  or an encoder that signals what it carries, takes them from here. They mean nothing for an
+  RGB or a gray format.
 - **What a camera does not say is empty**, not zero. A camera whose SDK has no calibration
-  has no `intrinsics`, and a reader asks before it uses them. A shutter and a capture moment
-  the camera does not say are `UNKNOWN`.
+  has no `intrinsics`, and a reader asks before it uses them. A shutter, a capture moment, a
+  colour range and a colour matrix the camera does not say are `UNKNOWN`.
 - **Inertial samples** are what the camera's inertial sensor measured, if it has one
   (`group().imu`): a time on the host's monotonic clock, the same clock as a frame set's
   timeline, the sensor's own time, the acceleration in metres per second squared and the
@@ -366,7 +371,8 @@ with CameraReader.open("head") as reader:
 - `bgra8` and `rgba8` images are `(height, width, 4)`, `gray8` is `(height, width)`; `nv12`
   has two planes, `plane(0)` and `plane(1)`. `data` is the flat bytes of the whole slot.
 - A stream's `intrinsics` and `pose`, and the group's `imu`, are `None` when the camera does
-  not say, and its `shutter` and `capture_moment` are then the string `'unknown'`.
+  not say, and its `shutter`, `capture_moment`, `color_range` and `color_matrix` are then
+  the string `'unknown'`.
   `intrinsics.matrix` is the 3 by 3 camera matrix and `intrinsics.distortion` the
   coefficients, as OpenCV takes them. `frames.imu` is a NumPy array of records, one per
   sample, with the fields `time_ns`, `device_time_ns`, `acceleration` and
@@ -570,7 +576,8 @@ settings its own purpose needs, and what it does about a lost or late frame is i
 the image as the source publishes it: a source that asks its SDK for a scaled, cropped or
 rectified image gives the parameters of that image. A `pose` is relative to the camera's
 reference frame, which the plugin's README names, and one frame serves every camera of a
-device. A `shutter` and a `capture_moment` are what the SDK or the sensor's data sheet says.
+device. A `shutter` and a `capture_moment` are what the SDK or the sensor's data sheet says,
+and a `color_range` and a `color_matrix` what the SDK writes a luma and chroma image in.
 What the SDK does not give stays empty.
 
 **A camera with an inertial sensor** says so in its description (`GroupDescription::imu`, with

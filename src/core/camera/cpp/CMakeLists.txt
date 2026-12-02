@@ -36,6 +36,7 @@ add_library(camera STATIC
     inc/camera/message_socket.hpp
     inc/camera/messages.hpp
     inc/camera/options.hpp
+    inc/camera/pair_matcher.hpp
     inc/camera/publisher.hpp
     inc/camera/types.hpp
     inc/camera/unique_fd.hpp

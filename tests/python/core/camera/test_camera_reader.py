@@ -524,6 +524,8 @@ def test_a_camera_says_what_it_knows_of_its_lenses(plugin):
         assert right.pose.orientation == [0.0, 0.0, 0.0, 1.0]
         # And of its sensors: how they expose, and what the capture time marks.
         assert (left.shutter, left.capture_moment) == ("global", "exposure_end")
+        # Its images are not luma and chroma, so it says nothing of their range or matrix.
+        assert (left.color_range, left.color_matrix) == ("unknown", "unknown")
 
         # A camera without an inertial sensor has no samples.
         assert reader.group.imu is None
