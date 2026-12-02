@@ -513,11 +513,14 @@ export default function App() {
     saveSidebarOpen(open);
     setSidebarNotice(open ? "The side panel is open." : "The side panel is closed. The cameras take the full width.");
   }, []);
-  /** Open or close from the panel's own button. Focus is put on the button, since not every browser focuses a
-   * button that is clicked, and it is the one control that undoes what was just done. */
-  const toggleSidebar = () => {
+  /** Open or close from the panel's own button. Pressed with a mouse or a finger, the button gives focus up:
+   * Space is the page's voice shortcut and yields to a focused button, so a button left focused would take the
+   * operator's next Space and undo the press. Pressed with a key, it keeps focus, as the one control that
+   * undoes what was just done; whoever tabbed to it presses it with Enter or Space like any button. */
+  const toggleSidebar = (byPointer: boolean) => {
     showSidebar(!sidebarOpen);
-    sidebarToggleRef.current?.focus();
+    if (byPointer) sidebarToggleRef.current?.blur();
+    else sidebarToggleRef.current?.focus();
   };
   // The hand view is this browser's choice, flipped by the setting in Settings and by the panel's own Hide button.
   // It is independent of the side panel being open: closing the panel leaves it as it was.

@@ -376,8 +376,8 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
   the side panel scrolls to Details instead).
 - **Closing the side panel.** The button at the top of the divider, *Close side panel*, takes the panel and the
   divider out of the page, and the cameras, the status bar and the controls take the full width. The same button
-  stays as a slim tab down the right edge of the page, now *Open side panel* (`SidebarToggle.tsx`); focus stays on
-  it, and a status line tells a screen reader what happened. *Show the side panel* in Settings, Display, is the same
+  stays as a slim tab down the right edge of the page, now *Open side panel* (`SidebarToggle.tsx`), and a status
+  line tells a screen reader what happened. *Show the side panel* in Settings, Display, is the same
   switch. The choice is remembered in this browser (`sidebarOpen.ts`, `localStorage`, open if storage is blocked), and
   so is the width while the panel is closed. The hand view's own setting is separate and is not changed by it.
   - The panel's content is in the page only while it is open, so a closed panel draws nothing and the 3D view holds
@@ -386,6 +386,10 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
   - There is no keyboard shortcut for it. The recording shortcuts are single unmodified keys that act whenever no
     text field has focus, a take in progress included, so a further key would rearrange the screen on a slip of the
     finger; the button is reached with Tab and pressed with Enter or Space.
+  - Space stays the voice shortcut after the button is clicked. Clicked with a mouse or a finger, in either state,
+    the button gives focus up, so the next Space switches voice commands and does not undo the click. Reached with
+    Tab, it is a button like any other: Enter and Space press it, focus stays on it, and voice is left alone until
+    focus moves off it.
 - **Resizing the side panel.** **Drag the divider** between it and the main column
   to choose its width -- pulling left widens the panel and narrows the cameras, status bar and controls, and the other way
   round. The divider also works from the keyboard (focus it, then Left / Right arrows, Shift for bigger steps, Home / End for
