@@ -6,7 +6,7 @@
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { GloveLabeler, clicksFitted, imagePointFromClick, offsetWords, type GloveSessionChange } from "./GloveLabeler";
+import { GloveLabeler, clicksFitted, imagePointFromClick, nextUnplaced, offsetWords, type GloveSessionChange } from "./GloveLabeler";
 import type { GloveClick, GloveSample, GloveSession } from "./gloveOffsetApi";
 import {
   BATCH_ENDED,
@@ -111,9 +111,19 @@ const frameSrc = () => screen.getByRole("img").getAttribute("src");
 const lines = (selector: string) => Array.from(overlay().querySelectorAll(selector)).map((line) => ["x1", "y1", "x2", "y2"].map((name) => Number(line.getAttribute(name))));
 const handRows = () => within(screen.getByRole("list", { name: "Hands" })).getAllByRole("listitem").map((row) => Array.from(row.children).map((part) => part.textContent));
 
-/** Select a fingertip and place it at a position in image pixels. */
+/** A fingertip's button in the picker beside the picture, by the hand and finger it is for. */
+const pick = (name: string) => screen.getByRole("button", { name: new RegExp(`^Pick ${name.toLowerCase()}, `) }) as HTMLButtonElement;
+const picked = (name: string) => pick(name).getAttribute("aria-pressed") === "true";
+/** The fingertips that are picked, by their buttons' names; at most one ever is. */
+const pickedNow = () =>
+  screen
+    .getAllByRole("button", { name: /^Pick / })
+    .filter((control) => control.getAttribute("aria-pressed") === "true")
+    .map((control) => control.getAttribute("aria-label")?.split(",")[0]);
+
+/** Pick a fingertip, unless the one before it left it picked, and place it at a position in image pixels. */
 function placeTip(name: string, u: number, v: number) {
-  fireEvent.click(tip(name));
+  if (!picked(name)) fireEvent.click(pick(name));
   clickPicture(u, v);
 }
 
@@ -526,7 +536,7 @@ describe("placing clicks", () => {
   it("selects a fingertip, says where to click, and takes the next click on the picture as its true position", async () => {
     const { lists } = renderLabeler();
     await findTip("Left index");
-    expect(instruction()).toMatch(/^Select a fingertip letter/);
+    expect(instruction()).toMatch(/^Pick a fingertip below or with its number key/);
     fireEvent.click(tip("Left index"));
     expect(tip("Left index").getAttribute("aria-pressed")).toBe("true");
     expect(tip("Right index").getAttribute("aria-pressed")).toBe("false");
@@ -534,11 +544,9 @@ describe("placing clicks", () => {
     expect(lists).toEqual([]);
     clickPicture(301.5, 212);
     expect(lists).toEqual([[click(0, "left", 1, 301.5, 212)]]);
-    // The selection is used up: the next click on the picture places nothing.
+    // The click is used up on that fingertip, and the hand's next one is picked for the next click.
     expect(tip("Left index").getAttribute("aria-pressed")).toBe("false");
-    expect(instruction()).toMatch(/^Select a fingertip letter/);
-    clickPicture(10, 10);
-    expect(lists).toHaveLength(1);
+    expect(instruction()).toBe("Click where the left middle fingertip really is");
   });
 
   it("does nothing when the picture is clicked with no fingertip selected", async () => {
@@ -580,7 +588,10 @@ describe("placing clicks", () => {
     fireEvent.click(tip("Left index"));
     clickPicture(200, 180, tip("Left middle"));
     expect(lists).toEqual([[click(0, "left", 1, 200, 180)]]);
-    expect(tip("Left middle").getAttribute("aria-pressed")).toBe("false");
+    // The marker that was clicked took the click for the picked fingertip; it is picked now only as the hand's next.
+    expect(pickedNow()).toEqual(["Pick left middle"]);
+    clickPicture(170, 180, tip("Left index"));
+    expect(lists[lists.length - 1]).toEqual([click(0, "left", 1, 200, 180), click(0, "left", 2, 170, 180)]);
   });
 
   it("selects with Enter or Space on a focused marker, and lets go of it the same way", async () => {
@@ -591,7 +602,7 @@ describe("placing clicks", () => {
     fireEvent.keyDown(tip("Right little"), { key: " " });
     expect(instruction()).toBe("Click where the right little fingertip really is");
     fireEvent.keyDown(tip("Right little"), { key: " " });
-    expect(instruction()).toMatch(/^Select a fingertip letter/);
+    expect(instruction()).toMatch(/^Pick a fingertip below/);
     fireEvent.keyDown(marker, { key: "a" });
     expect(marker.getAttribute("aria-pressed")).toBe("false");
   });
@@ -645,6 +656,287 @@ describe("placing clicks", () => {
     await findTip("Left index");
     expect(overlay().querySelectorAll(".glove-click")).toHaveLength(3);
     expect(lines(".glove-click-link")).toEqual([[170, 180, 180, 190]]);
+  });
+});
+
+describe("picking the fingertip to place", () => {
+  const pickerNames = () => screen.getAllByRole("button", { name: /^Pick / }).map((control) => control.getAttribute("aria-label"));
+  /** Both hands with every fingertip projected onto one pixel each, as a hand that is not fitted yet can be drawn. */
+  const stackedSample = () => {
+    const sample = sampleFixture(0);
+    for (const [side, at] of [["left", [300, 200]] as const, ["right", [304, 203]] as const]) {
+      sample.overlay[side].tips_px = sample.overlay[side].tips_px.map(() => [at[0], at[1]]);
+    }
+    return sample;
+  };
+  /** Where each fingertip's lettered control is drawn, in image pixels. */
+  const controlAt = (name: string): [number, number] => {
+    const marker = tip(name);
+    const [x, y] = (marker.getAttribute("transform") as string).match(/-?[\d.]+/g)!.map(Number);
+    const badge = marker.querySelector(".glove-tip-badge") as SVGCircleElement;
+    return [x + Number(badge.getAttribute("cx")), y + Number(badge.getAttribute("cy"))];
+  };
+  const ALL_TIPS = ["Left", "Right"].flatMap((hand) => ["thumb", "index", "middle", "ring", "little"].map((finger) => `${hand} ${finger}`));
+
+  it("offers a button for every fingertip of both hands outside the picture, with its key and whether it is placed on the frame", async () => {
+    renderLabeler({ clicks: [click(0, "left", 1, 180, 190), click(1, "left", 0, 150, 190)] });
+    await findTip("Left index");
+    expect(pickerNames()).toEqual([
+      "Pick left thumb, key 1, not placed on this frame",
+      "Pick left index, key 2, placed on this frame",
+      "Pick left middle, key 3, not placed on this frame",
+      "Pick left ring, key 4, not placed on this frame",
+      "Pick left little, key 5, not placed on this frame",
+      "Pick right thumb, key 6, not placed on this frame",
+      "Pick right index, key 7, not placed on this frame",
+      "Pick right middle, key 8, not placed on this frame",
+      "Pick right ring, key 9, not placed on this frame",
+      "Pick right little, key 0, not placed on this frame",
+    ]);
+    const picker = screen.getByRole("group", { name: "Fingertip to place" });
+    // Beside the picture, never in it: picking does not depend on what the picture shows.
+    expect(picture()?.contains(picker)).toBe(false);
+    expect(Array.from(pick("Left index").children).map((part) => part.textContent)).toEqual(["I", "2", "✓"]);
+    expect(Array.from(pick("Right little").children).map((part) => part.textContent)).toEqual(["L", "0", ""]);
+  });
+
+  it("picks with a button, lets go when the picked one is pressed again, and marks the same fingertip in the picture", async () => {
+    renderLabeler();
+    await findTip("Left index");
+    fireEvent.click(pick("Right ring"));
+    expect(pickedNow()).toEqual(["Pick right ring"]);
+    expect(tip("Right ring").getAttribute("aria-pressed")).toBe("true");
+    expect(instruction()).toBe("Click where the right ring fingertip really is");
+    fireEvent.click(pick("Left thumb"));
+    expect(pickedNow()).toEqual(["Pick left thumb"]);
+    fireEvent.click(pick("Left thumb"));
+    expect(pickedNow()).toEqual([]);
+  });
+
+  it("picks with the number keys: 1 to 5 the left hand, 6 to 0 the right, thumb to little finger", async () => {
+    renderLabeler();
+    await findTip("Left index");
+    const expected = ["Pick left thumb", "Pick left index", "Pick left middle", "Pick left ring", "Pick left little", "Pick right thumb", "Pick right index", "Pick right middle", "Pick right ring", "Pick right little"];
+    ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"].forEach((key, at) => {
+      fireEvent.keyDown(window, { key });
+      expect(pickedNow()).toEqual([expected[at]]);
+    });
+    // Pressing the picked fingertip's key again keeps it picked: a key never lets go, Escape does.
+    fireEvent.keyDown(window, { key: "0" });
+    expect(pickedNow()).toEqual(["Pick right little"]);
+    // On a keyboard whose number row types other characters, and on the number pad, the key's place decides.
+    fireEvent.keyDown(window, { key: "é", code: "Digit2" });
+    expect(pickedNow()).toEqual(["Pick left index"]);
+    fireEvent.keyDown(window, { key: "!", code: "Digit1", shiftKey: true });
+    expect(pickedNow()).toEqual(["Pick left thumb"]);
+    fireEvent.keyDown(window, { key: "End", code: "Numpad7" });
+    expect(pickedNow()).toEqual(["Pick right index"]);
+  });
+
+  it("leaves the number keys alone with Ctrl, Alt or the command key, and while a field is typed in", async () => {
+    renderLabeler();
+    await findTip("Left index");
+    for (const modifier of ["ctrlKey", "altKey", "metaKey"]) fireEvent.keyDown(window, { key: "3", [modifier]: true });
+    const field = document.createElement("input");
+    document.body.append(field);
+    fireEvent.keyDown(field, { key: "3" });
+    field.remove();
+    expect(pickedNow()).toEqual([]);
+    // The key is taken for the pick, so it does nothing else on the page.
+    expect(fireEvent.keyDown(window, { key: "3" })).toBe(false);
+    expect(pickedNow()).toEqual(["Pick left middle"]);
+    // None of the keys is one the recording page or the take recorder listens for.
+    for (const key of ["s", "w", "a", "t", "r", "S", "W", "A", "T", "R", " "]) expect(fireEvent.keyDown(window, { key })).toBe(true);
+    expect(pickedNow()).toEqual(["Pick left middle"]);
+  });
+
+  it("goes on to the same hand's next fingertip without a click after each placement, so a hand is five clicks in a row", async () => {
+    const { lists } = renderLabeler();
+    await findTip("Left index");
+    fireEvent.keyDown(window, { key: "6" });
+    const places: Array<[number, number]> = [
+      [381, 171],
+      [411, 172],
+      [441, 173],
+      [471, 174],
+      [501, 175],
+    ];
+    const order = ["Pick right index", "Pick right middle", "Pick right ring", "Pick right little"];
+    places.forEach(([u, v], at) => {
+      clickPicture(u, v);
+      expect(pickedNow()).toEqual(at < 4 ? [order[at]] : []);
+    });
+    expect(lists[lists.length - 1]).toEqual(places.map(([u, v], finger) => click(0, "right", finger, u, v)));
+    // The hand is done: a further click places nothing.
+    clickPicture(10, 10);
+    expect(lists).toHaveLength(5);
+    expect(instruction()).toMatch(/^Pick a fingertip below/);
+  });
+
+  it("skips the fingertips that have a click on the frame, going round from the one placed", async () => {
+    renderLabeler({ clicks: [click(0, "left", 0, 150, 190), click(0, "left", 3, 240, 190), click(1, "left", 4, 270, 190)] });
+    await findTip("Left index");
+    placeTip("Left middle", 210, 190);
+    // The ring finger is placed here; the little finger's click is on another frame.
+    expect(pickedNow()).toEqual(["Pick left little"]);
+    clickPicture(270, 190);
+    // Round past the thumb, which is placed, to the index finger.
+    expect(pickedNow()).toEqual(["Pick left index"]);
+    clickPicture(180, 190);
+    expect(pickedNow()).toEqual([]);
+  });
+
+  it("stays on a fingertip that is placed again while the rest of its hand already has clicks", async () => {
+    const clicks = [0, 1, 2, 3, 4].map((finger) => click(0, "left", finger, 150 + 30 * finger, 190));
+    const { lists } = renderLabeler({ clicks });
+    await findTip("Left index");
+    placeTip("Left ring", 243, 187);
+    expect(lists[lists.length - 1]).toContainEqual(click(0, "left", 3, 243, 187));
+    expect(pickedNow()).toEqual([]);
+  });
+
+  it("gives every fingertip a control of its own to read and to click when all five of a hand are drawn on one pixel", async () => {
+    const backend = fakeGloveBackend();
+    backend.sample.mockResolvedValue(stackedSample());
+    renderLabeler({ backend });
+    await findTip("Left index");
+    // The ten rings are on two points three pixels apart; no two of the ten controls are nearer than their own width.
+    expect(new Set(ALL_TIPS.map((name) => tip(name).getAttribute("transform"))).size).toBe(2);
+    const controls = ALL_TIPS.map(controlAt);
+    for (let first = 0; first < controls.length; first++) {
+      for (let second = first + 1; second < controls.length; second++) {
+        expect(Math.hypot(controls[first][0] - controls[second][0], controls[first][1] - controls[second][1])).toBeGreaterThanOrEqual(20 - 1e-6);
+      }
+    }
+    for (const name of ALL_TIPS) {
+      // Fanned out, the ring no longer takes the pointer: a ring under four others would never get it.
+      expect(tip(name).getAttribute("class")).toContain("glove-tip--fanned");
+      expect(tip(name).querySelectorAll(".glove-tip-hit")).toHaveLength(1);
+      expect(tip(name).querySelector(".glove-tip-leader")).not.toBeNull();
+      fireEvent.click(tip(name));
+      expect(pickedNow()).toEqual([`Pick ${name.toLowerCase()}`]);
+      fireEvent.keyDown(window, { key: "Escape" });
+    }
+  });
+
+  it("places all five fingertips of a hand drawn on one pixel, each by its button, by its key and by its control", async () => {
+    const backend = fakeGloveBackend();
+    backend.sample.mockResolvedValue(stackedSample());
+    const { lists } = renderLabeler({ backend });
+    await findTip("Left index");
+    const fingers = ["thumb", "index", "middle", "ring", "little"];
+    // By button, then five clicks in a row.
+    fireEvent.click(pick("Left thumb"));
+    fingers.forEach((_finger, at) => clickPicture(100 + 10 * at, 300));
+    expect(lists[lists.length - 1]).toEqual(fingers.map((_finger, at) => click(0, "left", at, 100 + 10 * at, 300)));
+    // By key, one fingertip at a time, in any order.
+    ["0", "8", "6", "9", "7"].forEach((key, at) => {
+      fireEvent.keyDown(window, { key });
+      clickPicture(400 + 10 * at, 310);
+      fireEvent.keyDown(window, { key: "Escape" });
+    });
+    const right = lists[lists.length - 1].filter((placed) => placed.side === "right");
+    expect(right.map((placed) => [placed.finger, placed.u])).toEqual([
+      [4, 400],
+      [2, 410],
+      [0, 420],
+      [3, 430],
+      [1, 440],
+    ]);
+    // By its control in the picture: each is its own target, and corrects its own fingertip.
+    fingers.forEach((finger, at) => {
+      fireEvent.click(tip(`Left ${finger}`));
+      clickPicture(200 + 10 * at, 320);
+      fireEvent.keyDown(window, { key: "Escape" });
+    });
+    const left = lists[lists.length - 1].filter((placed) => placed.side === "left");
+    expect(left.map((placed) => [placed.finger, placed.u, placed.v])).toEqual(fingers.map((_finger, at) => [at, 200 + 10 * at, 320]));
+    expect(lists[lists.length - 1]).toHaveLength(10);
+  });
+
+  it("keeps a lone fingertip's ring as a target beside its control, which sits beyond the fingertip from the wrist", async () => {
+    renderLabeler();
+    await findTip("Left index");
+    const marker = tip("Left index");
+    expect(marker.getAttribute("class")).not.toContain("glove-tip--fanned");
+    expect(marker.querySelectorAll(".glove-tip-hit")).toHaveLength(2);
+    // The wrist is at (200, 330) and the fingertip at (170, 180): the control is 18 further along that line.
+    const [x, y] = controlAt("Left index");
+    expect(Math.hypot(x - 170, y - 180)).toBeCloseTo(18, 6);
+    expect((x - 170) / (y - 180)).toBeCloseTo(30 / 150, 6);
+    expect(y).toBeLessThan(180);
+  });
+
+  it("holds the buttons and the keys of a hand that was not tracked in the frame, and says so", async () => {
+    const backend = fakeGloveBackend();
+    backend.sample.mockResolvedValue({ ...sampleFixture(0), overlay: { left: sampleFixture(0).overlay.left, right: UNTRACKED_HAND } });
+    renderLabeler({ backend });
+    await findTip("Left index");
+    expect(held(pick("Right thumb"))).toBe(true);
+    expect(held(pick("Left thumb"))).toBe(false);
+    expect(within(screen.getByRole("group", { name: "Right hand fingertips" })).getByText("not tracked in this frame")).toBeTruthy();
+    fireEvent.click(pick("Right thumb"));
+    fireEvent.keyDown(window, { key: "7" });
+    expect(pickedNow()).toEqual([]);
+    // Held, not disabled: the button keeps the focus it has when the frame changes under it.
+    expect(pick("Right thumb").disabled).toBe(false);
+  });
+
+  it("picks a fingertip that has no pixel in the frame all the same, since its button does not depend on the picture", async () => {
+    const backend = fakeGloveBackend();
+    const sample = sampleFixture(0);
+    sample.overlay.left.tips_px[2] = null;
+    backend.sample.mockResolvedValue(sample);
+    const { lists } = renderLabeler({ backend });
+    await findTip("Left index");
+    expect(screen.queryByRole("button", { name: "Left middle fingertip" })).toBeNull();
+    fireEvent.keyDown(window, { key: "3" });
+    clickPicture(205, 185);
+    expect(lists).toEqual([[click(0, "left", 2, 205, 185)]]);
+  });
+
+  it("picks the fingertip of the click Undo took back, and takes the last click back on Backspace too", async () => {
+    const { lists } = renderLabeler();
+    await findTip("Left index");
+    fireEvent.keyDown(window, { key: "1" });
+    clickPicture(150, 190);
+    clickPicture(180, 190);
+    expect(pickedNow()).toEqual(["Pick left middle"]);
+    fireEvent.click(button("Undo"));
+    expect(lists[lists.length - 1]).toEqual([click(0, "left", 0, 150, 190)]);
+    // The index finger's click is gone, and the index finger is the one to place next.
+    expect(pickedNow()).toEqual(["Pick left index"]);
+    expect(fireEvent.keyDown(window, { key: "Backspace" })).toBe(false);
+    expect(lists[lists.length - 1]).toEqual([]);
+    expect(pickedNow()).toEqual(["Pick left thumb"]);
+    // With nothing left on the frame the key changes nothing; in a field it is the field's.
+    const before = lists.length;
+    fireEvent.keyDown(window, { key: "Backspace" });
+    const field = document.createElement("input");
+    document.body.append(field);
+    expect(fireEvent.keyDown(field, { key: "Backspace" })).toBe(true);
+    field.remove();
+    expect(lists).toHaveLength(before);
+  });
+});
+
+describe("the fingertip to place after one was placed", () => {
+  const placed = (...fingers: number[]) => fingers.map((finger) => click(2, "left", finger, 10, 10));
+
+  it("is the next finger of the hand without a click on the frame, going round", () => {
+    expect(nextUnplaced(placed(0), 2, "left", 0, 5)).toBe(1);
+    expect(nextUnplaced(placed(0, 1, 2), 2, "left", 1, 5)).toBe(3);
+    expect(nextUnplaced(placed(4, 0, 1), 2, "left", 4, 5)).toBe(2);
+    expect(nextUnplaced(placed(3, 4), 2, "left", 4, 5)).toBe(0);
+  });
+
+  it("is none once the hand has all its fingertips on the frame", () => {
+    expect(nextUnplaced(placed(0, 1, 2, 3, 4), 2, "left", 2, 5)).toBeNull();
+  });
+
+  it("counts only the clicks of that hand on that frame", () => {
+    const elsewhere = [click(2, "right", 1, 10, 10), click(3, "left", 1, 10, 10), click(2, "left", 0, 10, 10)];
+    expect(nextUnplaced(elsewhere, 2, "left", 0, 5)).toBe(1);
   });
 });
 
@@ -726,7 +1018,7 @@ describe("moving between frames", () => {
     await findTip("Left index");
     fireEvent.click(tip("Left index"));
     fireEvent.keyDown(window, { key: "ArrowRight" });
-    expect(instruction()).toMatch(/^Select a fingertip letter/);
+    expect(instruction()).toMatch(/^Pick a fingertip below/);
     expect(escapeHeld).toHaveBeenLastCalledWith(false);
     await findTip("Left index");
     clickPicture(100, 100);

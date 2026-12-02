@@ -5083,6 +5083,81 @@ from the red, green and blue the axes take. */
   font-weight: 600;
 }
 
+/* The fingertip picker: a row of lettered buttons a hand, in the hand's colour, each with the key that picks it. */
+.glove-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
+  margin: 0 0 var(--space-2);
+}
+
+.glove-pick-hand {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  font-size: 13px;
+}
+
+.glove-pick-name {
+  margin-right: var(--space-1);
+  font-weight: 600;
+  color: var(--glove-hand);
+}
+
+.glove-pick {
+  position: relative;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  min-width: 44px;
+  padding: 3px 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
+  background: transparent;
+  color: var(--text-main);
+  font: inherit;
+  cursor: pointer;
+}
+
+.glove-pick:hover {
+  border-color: var(--glove-hand);
+}
+
+.glove-pick:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.glove-pick[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.glove-pick-letter {
+  font-weight: 700;
+  color: var(--glove-hand);
+}
+
+.glove-pick-key {
+  font-size: 10px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.glove-pick-done {
+  min-width: 10px;
+  font-size: 11px;
+  color: var(--positive);
+}
+
+/* The picked fingertip is the one the next click places: it is filled, not only outlined. */
+.glove-pick--picked {
+  border-color: var(--glove-hand);
+  background: color-mix(in srgb, var(--glove-hand) 28%, transparent);
+  box-shadow: 0 0 0 1px var(--glove-hand);
+}
+
 /* The frame keeps its own proportions, and is no taller than the dialog has room for beside its header, what is
 read before the first click, the lines above the picture and the controls beneath it, so those controls stay in
 view. */
@@ -5144,6 +5219,7 @@ view. */
 .glove-axis,
 .glove-click-link,
 .glove-click-arm,
+.glove-tip-leader,
 .glove-tip-ring {
   vector-effect: non-scaling-stroke;
   fill: none;
@@ -5207,14 +5283,47 @@ view. */
   stroke-width: 2px;
 }
 
+/* The ring marks the fingertip and lets the pointer through: rings drawn on one another would hide each other. */
+.glove-tip-ring,
+.glove-tip-leader {
+  pointer-events: none;
+}
+
+.glove-tip-leader {
+  stroke: var(--glove-hand);
+  stroke-width: 1px;
+  opacity: 0.9;
+}
+
+/* The lettered control: a dark disc edged in the hand's colour, so the letter reads over any picture. */
+.glove-tip-badge {
+  fill: rgb(0 0 0 / 62%);
+  stroke: var(--glove-hand);
+  stroke-width: 1.5px;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
 .glove-tip-letter {
   fill: var(--glove-hand);
   font-weight: 700;
-  paint-order: stroke;
-  stroke: rgb(0 0 0 / 75%);
-  stroke-width: 3px;
-  vector-effect: non-scaling-stroke;
+  pointer-events: none;
   user-select: none;
+}
+
+.glove-tip--selected .glove-tip-badge {
+  fill: var(--glove-hand);
+  stroke: var(--text-main);
+  stroke-width: 2.5px;
+}
+
+.glove-tip--selected .glove-tip-letter {
+  fill: #0b0f14;
+}
+
+.glove-tip:focus-visible .glove-tip-badge {
+  stroke: var(--accent);
+  stroke-width: 2.5px;
 }
 
 .glove-tip--outside .glove-tip-ring {

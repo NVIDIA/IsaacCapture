@@ -113,13 +113,22 @@ async function toLabelling(backend: FakeBackend = fakeGloveBackend(), overrides:
   return rendered;
 }
 
-/** Place one click: select a fingertip, then click the picture at a position in image pixels. */
+/** A fingertip's button in the picker beside the picture. */
+const pick = (name: string) => screen.getByRole("button", { name: new RegExp(`^Pick ${name.toLowerCase()}, `) });
+/** Whether any fingertip is picked, so the next click on the picture places it. */
+const anyPicked = () => screen.getAllByRole("button", { name: /^Pick / }).some((control) => control.getAttribute("aria-pressed") === "true");
+
+/**
+ * Place one click: pick a fingertip, click the picture on the middle of a pixel given in image pixels, and let go
+ * of the fingertip the labelling picked next, as an operator does who places one fingertip and then does something else.
+ */
 function placeTip(name: string, u: number, v: number) {
   const svg = screen.getByRole("group", { name: "Hands and clicks" });
   // jsdom lays nothing out: the picture is given a box the image's own size at the page's corner.
   svg.getBoundingClientRect = () => ({ left: 0, top: 0, width: 640, height: 480, right: 640, bottom: 480, x: 0, y: 0, toJSON: () => ({}) });
-  fireEvent.click(tip(name));
-  fireEvent.click(svg, { clientX: u, clientY: v });
+  fireEvent.click(pick(name));
+  fireEvent.click(svg, { clientX: u + 0.5, clientY: v + 0.5 });
+  if (anyPicked()) fireEvent.keyDown(window, { key: "Escape" });
 }
 
 /** Place the three clicks a fit of the left hand needs. */
@@ -1424,6 +1433,22 @@ describe("Escape while labelling", () => {
     fireEvent.keyDown(window, { key: "Escape" });
     expect(question()).toBeNull();
     expect(tip("Left thumb").getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("lets go of the fingertip the labelling picked after a click before it asks about closing over that click", async () => {
+    const { props } = await toLabelling();
+    fireEvent.keyDown(window, { key: "2" });
+    const svg = screen.getByRole("group", { name: "Hands and clicks" });
+    svg.getBoundingClientRect = () => ({ left: 0, top: 0, width: 640, height: 480, right: 640, bottom: 480, x: 0, y: 0, toJSON: () => ({}) });
+    fireEvent.click(svg, { clientX: 180.5, clientY: 190.5 });
+    // The hand's next fingertip is picked for the next click, and Escape is the labelling's while it is.
+    expect(pick("Left middle").getAttribute("aria-pressed")).toBe("true");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(anyPicked()).toBe(false);
+    expect(question()).toBeNull();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(question()?.textContent).toBe("Discard the clicks that are not fitted?DiscardKeep working");
+    expect(props.onClose).not.toHaveBeenCalled();
   });
 
   it("takes the reset question away instead of closing", async () => {

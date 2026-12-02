@@ -1785,10 +1785,22 @@ takes").
    left glove's skeleton is not in the expected joint order: in most frames its fingers' joints do not lie
    successively further from the wrist. Do not click on it: offsets fitted to this skeleton would be wrong.* The
    check is by take, not by frame, because a fist breaks the order in a sound skeleton.
-   - Click a fingertip letter to select it, then click where that fingertip really is.
-   - A click for the same frame, hand and finger replaces the earlier one. Undo removes the last click on the frame.
-     Escape lets go of a selected fingertip; it does not close the tool.
-   - Previous and Next, or the left and right arrow keys, change frame.
+   - Pick a fingertip, then click where that fingertip really is. Picking never depends on hitting a mark in the
+     picture: above the picture each hand has a row of five buttons, thumb to little finger, each showing its
+     letter, its key and a tick once the fingertip has a click on the frame. The number keys pick as well: 1 to 5
+     for the left hand's thumb to little finger and 6 to 0 for the right hand's. A fingertip's lettered control in
+     the picture picks it too.
+   - After each click the same hand's next fingertip without a click on the frame is picked, so a hand is five
+     clicks in a row: press 1, click the left thumb, index, middle, ring and little fingertips, press 6 and do the
+     same for the right hand. While a fingertip is picked every click on the picture is a placement, on a mark or
+     not; to place another fingertip, pick it.
+   - Before a hand is fitted its fingertips can be drawn on one another. Lettered controls that would overlap are
+     fanned out on a ring round their fingertips, each joined to its fingertip by a line, so every one can be
+     read and clicked; no two controls are ever drawn nearer than their own width.
+   - A click for the same frame, hand and finger replaces the earlier one. Undo, or Backspace, removes the last
+     click on the frame and picks its fingertip again. Escape lets go of a picked fingertip; it does not close
+     the tool.
+   - Previous and Next, or the left and right arrow keys, change frame. A picked fingertip is let go of.
    - Spread the clicks over several frames, both hands and several fingers.
 3. **Fit.** Fit is offered once a hand has three clicks. Each hand with at least three usable clicks is fitted; a
    hand with fewer keeps the offsets it had.

@@ -13,6 +13,10 @@
  *
  * The picture is an image with an SVG laid over it whose view box is the image, so every overlay coordinate is
  * in image pixels whatever size the picture is shown at.
+ *
+ * Which fingertip is placed next never depends on hitting a mark in the picture: before a hand is fitted its
+ * fingertips can be drawn on top of one another. A fingertip is picked with the buttons beside the picture or a
+ * number key, and after each click the next fingertip of the same hand is picked, so a hand is five clicks in a row.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
 import { reasonSentence } from "./calibrationApi";
@@ -32,6 +36,7 @@ import {
   type HandTurn,
   type PixelPoint,
 } from "./gloveOffsetApi";
+import { layoutTipLabels, type TipAnchor, type TipLabel } from "./gloveTipLayout";
 import { sentence } from "./sentence";
 import { SettingsHttpError } from "./settingsApi";
 import { Card, errorMessage, useAction } from "./settingsParts";
@@ -119,6 +124,13 @@ interface Selection {
 
 /** A hand's name where a line starts with it. */
 const SIDE_LABEL: Record<HandSide, string> = { left: "Left", right: "Right" };
+/**
+ * The key that picks each fingertip, thumb to little finger: the number row from left to right, the left hand's
+ * five and then the right hand's. None of them is a key of the recording page or of the take recorder.
+ */
+export const PICK_KEYS: Record<HandSide, readonly string[]> = { left: ["1", "2", "3", "4", "5"], right: ["6", "7", "8", "9", "0"] };
+/** A fingertip control's radius, the least room between two of them, and how far a lone one sits from its fingertip, in marker units. */
+const TIP_CONTROL = { radius: 9, gap: 2, reach: 18 };
 /** The axes of a drawn frame of reference, each in its own colour. */
 const AXES = ["x", "y", "z"] as const;
 /** The quarter turns a hand can be given by hand, with the button each has and what it does to the drawn hand. */
@@ -220,6 +232,27 @@ function startWords(session: GloveSession, installed: boolean, warned: boolean, 
   // the session's warnings: a sentence of the page's beside it would only disagree. With no warning, the page
   // knows only that they were not started from.
   return warned ? null : "The offsets installed on this station could not be started from, so the fit starts from zero.";
+}
+
+/** The fingertip a key press picks, by the character it types or, on a layout where a number needs Shift, by the key's place; null for any other key. */
+function pickedByKey(event: KeyboardEvent): Selection | null {
+  for (const side of HAND_SIDES) {
+    const finger = PICK_KEYS[side].findIndex((key) => event.key === key || event.code === `Digit${key}` || event.code === `Numpad${key}`);
+    if (finger >= 0) return { side, finger };
+  }
+  return null;
+}
+
+/**
+ * The fingertip to place after one of a hand was placed: the next finger of that hand, going round from the one
+ * placed, that has no click on the frame yet. Null when the hand has all its fingertips placed there.
+ */
+export function nextUnplaced(clicks: GloveClick[], sample: number, side: HandSide, finger: number, fingers: number): number | null {
+  for (let step = 1; step <= fingers; step++) {
+    const candidate = (finger + step) % fingers;
+    if (!clicks.some((click) => click.sample === sample && click.side === side && click.finger === candidate)) return candidate;
+  }
+  return null;
 }
 
 /** Whether a key press belongs to a field being typed in, where the arrow keys move the caret or the choice. */
@@ -376,7 +409,7 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
   };
 
   useEffect(() => {
-    /** Escape lets go of what is half done here; the arrow keys change frame. */
+    /** Escape lets go of what is half done here; the arrow keys change frame, a number key picks a fingertip and Backspace takes the last click back. */
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         if (selected !== null) setSelected(null);
@@ -384,9 +417,22 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
         else if (!reset.busy) setConfirmingReset(false);
         return;
       }
-      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || typingIn(event.target)) return;
+      if (event.altKey || event.ctrlKey || event.metaKey || typingIn(event.target)) return;
+      const picked = pickedByKey(event);
+      if (picked !== null) {
+        // Taken here so the key does nothing else on the page; a hand that is not in the frame has nothing to pick.
+        event.preventDefault();
+        if (trackedHand(hands, picked.side) !== null) setSelected(picked);
+        return;
+      }
+      if (event.shiftKey) return;
       if (event.key === "ArrowLeft") move(-1);
       else if (event.key === "ArrowRight") move(1);
+      else if (event.key === "Backspace") {
+        // Not the browser's way back a page, which some still give the key outside a field.
+        event.preventDefault();
+        undo();
+      }
     };
     // Subscribed again after every render, so the handler always sees the frame and selection on screen.
     window.addEventListener("keydown", onKey);
@@ -405,10 +451,32 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
   // Whether the page says the offsets as they stand are installed: not once a later fit or reset changed them.
   const installedShown = installed && install.failure === null;
 
+  // Where each fingertip's lettered control is drawn: beside its fingertip, or fanned out with the others it
+  // would overlap. Both hands are laid out together, since before a fit they can be drawn across one another.
+  const anchors: TipAnchor[] = [];
+  for (const side of HAND_SIDES) {
+    const hand = trackedHand(hands, side);
+    if (hand === null) continue;
+    const wrist = hand.joints_px[0] ?? null;
+    hand.tips_px.forEach((tip, finger) => {
+      if (tip === null) return;
+      const [x, y] = heldInPicture(tip, session.image_size_wh, 12 * unit);
+      // A lone control sits beyond its fingertip, on the far side from the wrist, where it covers no finger.
+      const away = wrist === null ? [0, 0] : [x - wrist[0], y - wrist[1]];
+      anchors.push({ key: `${side}:${finger}`, x, y, awayX: away[0], awayY: away[1] });
+    });
+  }
+  const tipLabels = layoutTipLabels(anchors, {
+    radius: TIP_CONTROL.radius * unit,
+    gap: TIP_CONTROL.gap * unit,
+    reach: TIP_CONTROL.reach * unit,
+    bounds: { left: PICTURE_CORNER_PX, top: PICTURE_CORNER_PX, right: PICTURE_CORNER_PX + width, bottom: PICTURE_CORNER_PX + height },
+  });
+
   /** Choose the fingertip to place next; choosing the chosen one lets go of it. */
   const select = (side: HandSide, finger: number) => setSelected((current) => (current !== null && current.side === side && current.finger === finger ? null : { side, finger }));
 
-  /** Take a click on the picture as the true position of the selected fingertip. */
+  /** Take a click on the picture as the true position of the selected fingertip, and go on to the hand's next one. */
   const place = (event: ReactMouseEvent<SVGSVGElement>) => {
     if (selected === null) return;
     const point = imagePointFromClick(event.clientX, event.clientY, event.currentTarget.getBoundingClientRect(), session.image_size_wh);
@@ -416,8 +484,11 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
     const { side, finger } = selected;
     // One true position per fingertip and frame: a second click corrects the first, and counts as the latest.
     const others = clicks.filter((click) => !(click.sample === index && click.side === side && click.finger === finger));
-    onClicksChange([...others, { sample: index, side, finger, u: point[0], v: point[1] }]);
-    setSelected(null);
+    const next = [...others, { sample: index, side, finger, u: point[0], v: point[1] }];
+    onClicksChange(next);
+    // The same hand's next fingertip without a click here, so a hand is five clicks in a row; none once it has all five.
+    const following = nextUnplaced(next, index, side, finger, session.fingers.length);
+    setSelected(following === null ? null : { side, finger: following });
   };
 
   /** Read again whichever of the picture and the hands could not be read; one that is on screen is left there. */
@@ -434,9 +505,12 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
     }
   };
 
-  /** Remove the click placed last on this frame. */
+  /** Remove the click placed last on this frame, and pick its fingertip again: it is the one to place next. */
   const undo = () => {
-    if (lastHere >= 0) onClicksChange(clicks.filter((_click, at) => at !== lastHere));
+    if (lastHere < 0) return;
+    const { side, finger } = clicks[lastHere];
+    onClicksChange(clicks.filter((_click, at) => at !== lastHere));
+    setSelected({ side, finger });
   };
 
   /** Wait for a change's answer, passing a refusal on before it is shown. */
@@ -558,8 +632,15 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
           <p className="glove-instruction" role="status">
             {selected !== null
               ? `Click where the ${selected.side} ${session.fingers[selected.finger]} fingertip really is`
-              : "Select a fingertip letter, then click where that fingertip really is. Escape lets go of a selected fingertip."}
+              : "Pick a fingertip below or with its number key, then click where that fingertip really is. The hand's next fingertip is then picked for you. Escape lets go of a picked fingertip."}
           </p>
+          <FingertipPicker
+            fingers={session.fingers}
+            tracked={(side) => trackedHand(hands, side) !== null}
+            placed={(side, finger) => clicksHere.some((click) => click.side === side && click.finger === finger)}
+            selected={selected}
+            onPick={select}
+          />
           <div ref={pictureRef} tabIndex={-1} className="glove-picture" style={{ "--glove-aspect": width / height } as CSSProperties}>
             {frameUrl !== null && <img className="glove-frame" src={frameUrl} alt={`Frame ${index + 1} as recorded`} draggable={false} />}
             <svg
@@ -586,6 +667,7 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
                       showAxes={showAxes}
                       selected={selected !== null && selected.side === side ? selected.finger : null}
                       placing={selected !== null}
+                      labels={tipLabels}
                       onSelect={(finger) => select(side, finger)}
                     />
                   )
@@ -659,7 +741,7 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
                 : bold is the wrist as fitted, faint is the controller as tracked
               </span>
             )}
-            <span>Left and right arrow keys change frame</span>
+            <span>Left and right arrow keys change frame; Backspace takes the frame&apos;s last click back</span>
           </p>
         </Card>
       </div>
@@ -766,6 +848,75 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
   );
 }
 
+/**
+ * The fingertip picker beside the picture: for each hand a button a fingertip, with the key that picks it and
+ * whether it has a click on the frame on screen. It works whatever the picture shows, so a fingertip drawn under
+ * another, or outside the picture, is picked as easily as any.
+ */
+function FingertipPicker({
+  fingers,
+  tracked,
+  placed,
+  selected,
+  onPick,
+}: {
+  /** The fingers' names, thumb first. */
+  fingers: string[];
+  /** Whether a hand was tracked in the frame on screen; one that was not has no fingertip to place there. */
+  tracked: (side: HandSide) => boolean;
+  /** Whether a fingertip has a click on the frame on screen. */
+  placed: (side: HandSide, finger: number) => boolean;
+  /** The fingertip picked, or null. */
+  selected: Selection | null;
+  onPick: (side: HandSide, finger: number) => void;
+}) {
+  return (
+    <div className="glove-picker" role="group" aria-label="Fingertip to place">
+      {HAND_SIDES.map((side) => {
+        const present = tracked(side);
+        return (
+          <div key={side} className={`glove-pick-hand glove-hand--${side}`} role="group" aria-label={`${SIDE_LABEL[side]} hand fingertips`}>
+            <span className="glove-pick-name">{SIDE_LABEL[side]} hand</span>
+            {fingers.map((name, finger) => {
+              const done = placed(side, finger);
+              const picked = selected !== null && selected.side === side && selected.finger === finger;
+              const key = PICK_KEYS[side][finger];
+              return (
+                // Held, not disabled, for a hand that is not in the frame: a disabled button would drop the focus it held.
+                <button
+                  key={name}
+                  type="button"
+                  className={`glove-pick${picked ? " glove-pick--picked" : ""}${done ? " glove-pick--placed" : ""}`}
+                  aria-pressed={picked}
+                  aria-disabled={!present}
+                  aria-label={`Pick ${side} ${name}, key ${key}, ${done ? "placed" : "not placed"} on this frame`}
+                  title={`${SIDE_LABEL[side]} ${name} fingertip (key ${key})`}
+                  onClick={() => present && onPick(side, finger)}
+                >
+                  <span className="glove-pick-letter">{name.charAt(0).toUpperCase()}</span>
+                  <span className="glove-pick-key">{key}</span>
+                  {/* The word is in the button's name; the tick only repeats it for the eye. */}
+                  <span className="glove-pick-done" aria-hidden="true">
+                    {done ? "✓" : ""}
+                  </span>
+                </button>
+              );
+            })}
+            {!present && <span className="settings-note">not tracked in this frame</span>}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** A point held a margin inside the picture, and whether it lay outside the picture. */
+function heldInPicture(point: PixelPoint, size: readonly [number, number], margin: number): [number, number, boolean] {
+  const [right, bottom] = [PICTURE_CORNER_PX + size[0], PICTURE_CORNER_PX + size[1]];
+  const outside = point[0] < PICTURE_CORNER_PX || point[0] > right || point[1] < PICTURE_CORNER_PX || point[1] > bottom;
+  return [Math.min(right - margin, Math.max(PICTURE_CORNER_PX + margin, point[0])), Math.min(bottom - margin, Math.max(PICTURE_CORNER_PX + margin, point[1])), outside];
+}
+
 /** One tracked hand: its skeleton, its two frames of reference and a marker on each fingertip. */
 function HandLayer({
   side,
@@ -775,6 +926,7 @@ function HandLayer({
   showAxes,
   selected,
   placing,
+  labels,
   onSelect,
 }: {
   side: HandSide;
@@ -787,6 +939,8 @@ function HandLayer({
   selected: number | null;
   /** Whether any fingertip is selected, so the next click on the picture is a placement. */
   placing: boolean;
+  /** Where each fingertip's lettered control is drawn, keyed by hand and finger. */
+  labels: Map<string, TipLabel>;
   onSelect: (finger: number) => void;
 }) {
   return (
@@ -802,11 +956,13 @@ function HandLayer({
       {showAxes && <AxesMark axes={hand.wrist_axes_px} kind="wrist" />}
       {hand.tips_px.map((tip, finger) => {
         const name = session.fingers[finger];
-        if (tip === null || name === undefined) return null;
+        const label = labels.get(`${side}:${finger}`);
+        if (tip === null || name === undefined || label === undefined) return null;
         return (
           <TipMarker
             key={finger}
             tip={tip}
+            control={label}
             // The fingers' names start with the letters the operator knows them by: T, I, M, R, L.
             letter={name.charAt(0).toUpperCase()}
             label={`${SIDE_LABEL[side]} ${name} fingertip`}
@@ -836,9 +992,14 @@ function AxesMark({ axes, kind }: { axes: AxesPx | null | undefined; kind: "wris
   );
 }
 
-/** A fingertip's marker: a ring on the projected fingertip with its letter, and the control that selects it. */
+/**
+ * A fingertip's marker: a ring on the projected fingertip, and the lettered control that selects it, drawn where
+ * the layout put it and joined to the ring by a line. The control is what takes the pointer. A ring takes it too
+ * while its control sits alone beside it; rings of fingertips drawn on one another would only cover each other.
+ */
 function TipMarker({
   tip,
+  control,
   letter,
   label,
   size,
@@ -848,6 +1009,8 @@ function TipMarker({
   onSelect,
 }: {
   tip: PixelPoint;
+  /** Where the lettered control is drawn, and whether it was fanned out from where it would sit alone. */
+  control: TipLabel;
   letter: string;
   label: string;
   /** The image's width and height, which the marker is kept inside. */
@@ -857,16 +1020,17 @@ function TipMarker({
   placing: boolean;
   onSelect: () => void;
 }) {
-  // A fingertip projected outside the picture still has to be selectable, or a hand that starts far off could
-  // never be corrected: its marker is held at the picture's edge.
-  const margin = 12 * unit;
-  const [right, bottom] = [PICTURE_CORNER_PX + size[0], PICTURE_CORNER_PX + size[1]];
-  const x = Math.min(right - margin, Math.max(PICTURE_CORNER_PX + margin, tip[0]));
-  const y = Math.min(bottom - margin, Math.max(PICTURE_CORNER_PX + margin, tip[1]));
-  const outside = tip[0] < PICTURE_CORNER_PX || tip[0] > right || tip[1] < PICTURE_CORNER_PX || tip[1] > bottom;
+  // A fingertip projected outside the picture is still shown, at the picture's edge, so the operator sees which
+  // way it lies; picking it does not depend on that.
+  const [x, y, outside] = heldInPicture(tip, size, 12 * unit);
+  const [dx, dy] = [control.x - x, control.y - y];
+  const reach = Math.hypot(dx, dy);
+  const radius = TIP_CONTROL.radius * unit;
+  // The line stops at the control's edge, so it does not run under the letter.
+  const short = reach > radius ? (reach - radius) / reach : 0;
   return (
     <g
-      className={`glove-tip${selected ? " glove-tip--selected" : ""}${outside ? " glove-tip--outside" : ""}`}
+      className={`glove-tip${selected ? " glove-tip--selected" : ""}${outside ? " glove-tip--outside" : ""}${control.fanned ? " glove-tip--fanned" : ""}`}
       transform={`translate(${x} ${y})`}
       role="button"
       tabIndex={0}
@@ -886,10 +1050,12 @@ function TipMarker({
         onSelect();
       }}
     >
-      <circle className="glove-tip-hit" r={11 * unit} />
+      <line className="glove-tip-leader" x1={0} y1={0} x2={dx * short} y2={dy * short} />
       <circle className="glove-tip-ring" r={6 * unit} />
-      {/* The letter sits beside the ring, not in it, so the fingertip under the ring stays visible; below it at the top edge. */}
-      <text className="glove-tip-letter" y={y < 24 * unit ? 17 * unit : -9 * unit} fontSize={11 * unit} textAnchor="middle">
+      {!control.fanned && <circle className="glove-tip-hit" r={11 * unit} />}
+      <circle className="glove-tip-hit" cx={dx} cy={dy} r={radius + unit} />
+      <circle className="glove-tip-badge" cx={dx} cy={dy} r={radius} />
+      <text className="glove-tip-letter" x={dx} y={dy} fontSize={11 * unit} textAnchor="middle" dominantBaseline="central">
         {letter}
       </text>
     </g>
