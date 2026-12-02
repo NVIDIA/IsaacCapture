@@ -13,6 +13,7 @@
 #include <remote_plugin_session/protocol_payloads.hpp>
 #include <remote_plugin_session/tcp_transport.hpp>
 #include <sys/mman.h>
+#include <sys/prctl.h>
 #include <sys/wait.h>
 #include <tcp/tcp_socket.hpp>
 
@@ -939,6 +940,15 @@ void send_bridge_full(ITransport& client)
     }
 }
 
+//! Called first in a forked child: the child gets SIGTERM (its normal stop) when the thread that forked it exits, which
+//! is the bridge process dying while run() is on its main thread, so no child keeps serving a client, and holding its
+//! hand, after a SIGKILLed parent. False when `parent` is already gone
+//! (it died between fork() and here); the child must then exit.
+bool follow_parent(pid_t parent)
+{
+    return prctl(PR_SET_PDEATHSIG, SIGTERM) == 0 && getppid() == parent;
+}
+
 double uptime_s(std::chrono::steady_clock::time_point started)
 {
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
@@ -1089,6 +1099,7 @@ void BridgeServer::admit_client(std::unique_ptr<ITransport> client, const std::s
     // A child that exited while the accept loop waited must not count against max_clients (a plugin reconnecting
     // right after it quit).
     reap_finished();
+    const pid_t parent = getpid();
     const uint32_t id = ++m_accepted;
     const auto refusing = static_cast<size_t>(
         std::count_if(m_clients.begin(), m_clients.end(), [](const ClientRecord& c) { return c.refusal; }));
@@ -1105,6 +1116,10 @@ void BridgeServer::admit_client(std::unique_ptr<ITransport> client, const std::s
         const pid_t pid = fork();
         if (pid == 0)
         {
+            if (!follow_parent(parent))
+            {
+                _exit(1);
+            }
             m_listener.close();
             send_bridge_full(*client);
             _exit(0);
@@ -1127,6 +1142,10 @@ void BridgeServer::admit_client(std::unique_ptr<ITransport> client, const std::s
     }
     if (pid == 0)
     {
+        if (!follow_parent(parent))
+        {
+            _exit(1);
+        }
         m_listener.close();
         const bool ok =
             serve_client(std::move(client), id, m_options, m_session_factory, *m_hand_owners, m_csv.get(), stop);

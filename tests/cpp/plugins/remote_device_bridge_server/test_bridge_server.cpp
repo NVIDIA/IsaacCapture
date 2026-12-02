@@ -1268,3 +1268,22 @@ TEST_CASE("A malformed first frame is refused as malformed, not as missing", "[r
               "bad HELLO (malformed frame: bad magic or payload over the size limit)");
     }
 }
+
+TEST_CASE("Killing the bridge process stops the child serving its client", "[remote_device_bridge][unit]")
+{
+    BridgeProcess bridge;
+    RawClient client(bridge.port());
+    REQUIRE(accepted(client));
+    REQUIRE(client.send(protocol::FrameType::OpenHand, 1, protocol::encode_open_hand(XR_HAND_LEFT_EXT)));
+    REQUIRE(bridge.wait_log("open hand left"));
+    const pid_t child = bridge.client_pid("raw");
+    REQUIRE(child > 0);
+
+    REQUIRE(kill(bridge.pid(), SIGKILL) == 0);
+    const bool stopped = wait_until([&] { return !running(child); }, Ms(3000));
+    if (!stopped)
+    {
+        kill(child, SIGKILL); // leave no orphan behind
+    }
+    CHECK(stopped);
+}
