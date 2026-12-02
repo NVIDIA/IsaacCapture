@@ -1196,10 +1196,14 @@ describe("the take keys", () => {
   const asked = (backend: ReturnType<typeof fakeRecorderBackend>) => [backend.start.mock.calls.length, backend.stop.mock.calls.length, backend.cancel.mock.calls.length];
   /** The keys drawn on the page, each with the button it comes straight after. */
   const keysBeside = () => Array.from(document.querySelectorAll("kbd.take-key")).map((key) => [key.previousElementSibling?.textContent, key.textContent]);
+  /** The standing line that says the start key takes two presses; null where it is not shown. */
+  const twice = () => screen.queryByText("Press S twice to start");
 
   it("shows S beside Start recording, and W and A beside Stop and keep and Discard", async () => {
     await renderRecorder();
-    expect(keysBeside()).toEqual([["Start recording", "s s"]]);
+    expect(keysBeside()).toEqual([["Start recording", "s"]]);
+    // The key's two presses are said in words straight after it.
+    expect(twice()?.previousElementSibling?.textContent).toBe("s");
     expect(button("Start recording").getAttribute("aria-keyshortcuts")).toBe("s");
     fireEvent.click(button("Start recording"));
     await settle();
@@ -1207,6 +1211,8 @@ describe("the take keys", () => {
       ["Stop and keep", "w"],
       ["Discard", "a"],
     ]);
+    // No start key is shown while the take records, so nothing is said about one.
+    expect(twice()).toBeNull();
     expect([button("Stop and keep").getAttribute("aria-keyshortcuts"), button("Discard").getAttribute("aria-keyshortcuts")]).toEqual(["w", "a"]);
     // A key adds nothing to its button's name.
     expect(buttons()).toEqual(["Stop and keep", "Discard"]);
@@ -1219,7 +1225,9 @@ describe("the take keys", () => {
     await settle();
     expect(asked(backend)).toEqual([0, 0, 0]);
     // Said straight after the key beside Start recording, where the operator is looking.
-    expect(again()?.previousElementSibling?.textContent).toBe("s s");
+    expect(again()?.previousElementSibling?.textContent).toBe("s");
+    // It takes the standing line's place, so nothing beside the button moves.
+    expect(twice()).toBeNull();
     expect(again()?.getAttribute("role")).toBe("status");
     once("s");
     await settle();
@@ -1301,7 +1309,8 @@ describe("the take keys", () => {
     expect(asked(backend)).toEqual([1, 0, 1]);
     expect(screen.getByRole("alert").textContent).toBe("The take was discarded.");
     expect(props.onSaved).not.toHaveBeenCalled();
-    expect(keysBeside()).toEqual([["Record again", "s s"]]);
+    expect(keysBeside()).toEqual([["Record again", "s"]]);
+    expect(twice()?.previousElementSibling?.textContent).toBe("s");
     press("s");
     await settle();
     expect(asked(backend)).toEqual([2, 0, 1]);

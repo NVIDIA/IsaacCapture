@@ -144,8 +144,11 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
   calibration tool is open. While any dialog is open the page behind it is inert and the recording shortcuts and
   voice commands are suspended; a calibration tool depends on that, since it records a take of its own while it is
   open. On the page a take is started by key with `s` pressed twice in quick succession (`useSecondPress` in
-  `secondPress.ts`, used by `RecordingPanel.tsx` and by the tools alike): the first press starts nothing and the
-  panel says *Press S again to start* under its three buttons for as long as the second press counts; a held
+  `secondPress.ts`, used by `RecordingPanel.tsx` and by the tools alike). The key is shown once wherever it is
+  shown, as `s` (*Record (s)*, and a tool's key cap beside its start button), and the two presses are said in
+  words beside it, worded in one place (`pressTwiceWords`): *Press S twice to start* stands under the panel's
+  three buttons. The first press starts nothing and the
+  panel says *Press S again to start* in that line's place for as long as the second press counts; a held
   key's repeats count as neither, and a first press is forgotten when Record stops being available, when a
   dialog opens and when the task editor opens. `w`, `a`, `t`, `r`, Space and every click stay single.
   A tool's take recorder takes `s`, `w` and `a` for its own Start, Stop and keep and Discard buttons
@@ -153,7 +156,8 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
   listener, so one press never acts on the tool and on the page. S acts on the second of two presses in quick
   succession, by the one rule the recording page starts a take by (`useSecondPress` in `secondPress.ts`, which
   holds the time a second press counts for, never takes a held key's repeats, and forgets a first press when the
-  start stops being available or what it would start changes); the tool says *Press S again…* at the button
+  start stops being available or what it would start changes); the tool says *Press S twice…* beside the key
+  (`StartKeyNote`; in the glove steps the note under the buttons says it), and *Press S again…* at the button
   meanwhile. The keys press nothing while a question is
   open: a tool passes no handlers while it asks one of its own in its header (`keysHeld` of the recorder), and
   the hook itself stands aside while another dialog is open over the tool's (`coveredByDialog`). A calibration tool takes Settings' place, and closing it returns to Settings on the Devices tab. Each dialog
@@ -519,7 +523,7 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
     no connection. The cost is that the 3D view starts again on opening, at its default camera position, and the
     disclosures under Details are collapsed again.
   - There is no keyboard shortcut for it. The recording shortcuts are single unmodified keys (a start alone is
-    its key twice) that act whenever no text field has focus, a take in progress included, so a further key would rearrange the screen on a slip of the
+    its key pressed twice) that act whenever no text field has focus, a take in progress included, so a further key would rearrange the screen on a slip of the
     finger; the button is reached with Tab and pressed with Enter or Space.
 - **Resizing the side panel.** **Drag the divider** between it and the main column
   to choose its width -- pulling left widens the panel and narrows the cameras, status bar and controls, and the other way

@@ -17,7 +17,7 @@ import { RecordingPanel } from "./RecordingPanel";
 import { RecordingCommandUncertainError } from "./useCaptureSession";
 import type { RecordingSnapshot } from "./recordingTypes";
 import { RECORDER_CANNOT_WRITE, takeResult } from "./recordingTestDoubles";
-import { SECOND_PRESS_MS } from "./secondPress";
+import { SECOND_PRESS_MS, pressTwiceWords } from "./secondPress";
 
 afterEach(() => {
   cleanup();
@@ -71,7 +71,7 @@ describe("RecordingPanel", () => {
     // own per-control reasons instead (checked below via title).
     expect(screen.queryByText(/not connected/i)).toBeNull();
     expect(screen.queryByText(/no data is recorded/i)).toBeNull();
-    for (const name of [/record \(s s\)/i, /stop\/save \(w\)/i, /discard \(a\)/i, /edit task \(t\)/i, /new batch \(r\)/i]) {
+    for (const name of [/record \(s\)/i, /stop\/save \(w\)/i, /discard \(a\)/i, /edit task \(t\)/i, /new batch \(r\)/i]) {
       expect((screen.getByRole("button", { name }) as HTMLButtonElement).disabled).toBe(true);
     }
   });
@@ -99,7 +99,7 @@ describe("RecordingPanel", () => {
   it("gives the backend's reason on Record once that take is over and the backend is still not ready", () => {
     const idle = activeSnapshot({ readyToRecord: false, notReadyReason: RECORDER_CANNOT_WRITE });
     render(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={idle} actions={{ onStartEpisode: vi.fn() }} />);
-    const record = screen.getByRole("button", { name: /record \(s s\)/i }) as HTMLButtonElement;
+    const record = screen.getByRole("button", { name: /record \(s\)/i }) as HTMLButtonElement;
     expect(record.disabled).toBe(true);
     expect(record.title).toBe(RECORDER_CANNOT_WRITE);
   });
@@ -112,7 +112,7 @@ describe("RecordingPanel", () => {
         actions={{ onSetTask: noop, onStartEpisode: noop, onStopEpisode: noop, onDiscardEpisode: noop, onNewBatch: noop }}
       />,
     );
-    for (const name of [/record \(s s\)/i, /stop\/save \(w\)/i, /discard \(a\)/i, /edit task \(t\)/i, /new batch \(r\)/i]) {
+    for (const name of [/record \(s\)/i, /stop\/save \(w\)/i, /discard \(a\)/i, /edit task \(t\)/i, /new batch \(r\)/i]) {
       expect((screen.getByRole("button", { name }) as HTMLButtonElement).disabled).toBe(true);
     }
     const status = document.querySelector(".recording-status")?.textContent ?? "";
@@ -130,7 +130,7 @@ describe("RecordingPanel", () => {
         actions={{ onStartEpisode: noop }}
       />,
     );
-    const record = screen.getByRole("button", { name: /record \(s s\)/i }) as HTMLButtonElement;
+    const record = screen.getByRole("button", { name: /record \(s\)/i }) as HTMLButtonElement;
     expect(record.disabled).toBe(true);
     expect(record.title).toBe("An episode is already active");
   });
@@ -143,7 +143,7 @@ describe("RecordingPanel", () => {
         actions={{ onStartEpisode: noop }}
       />,
     );
-    const record = screen.getByRole("button", { name: /record \(s s\)/i }) as HTMLButtonElement;
+    const record = screen.getByRole("button", { name: /record \(s\)/i }) as HTMLButtonElement;
     expect(record.disabled).toBe(true);
     expect(record.title).toBe("Set a task first");
   });
@@ -156,7 +156,7 @@ describe("RecordingPanel", () => {
         actions={{ onStartEpisode: noop }}
       />,
     );
-    const record = screen.getByRole("button", { name: /record \(s s\)/i }) as HTMLButtonElement;
+    const record = screen.getByRole("button", { name: /record \(s\)/i }) as HTMLButtonElement;
     expect(record.disabled).toBe(true);
     expect(record.title).toBe("Set a task first");
   });
@@ -169,7 +169,7 @@ describe("RecordingPanel", () => {
         actions={{ onStartEpisode: noop }}
       />,
     );
-    const record = screen.getByRole("button", { name: /record \(s s\)/i }) as HTMLButtonElement;
+    const record = screen.getByRole("button", { name: /record \(s\)/i }) as HTMLButtonElement;
     expect(record.disabled).toBe(true);
     expect(record.title).toBe("Required sources not ready");
   });
@@ -182,7 +182,7 @@ describe("RecordingPanel", () => {
         actions={{ onStartEpisode: noop }}
       />,
     );
-    const record = screen.getByRole("button", { name: /record \(s s\)/i }) as HTMLButtonElement;
+    const record = screen.getByRole("button", { name: /record \(s\)/i }) as HTMLButtonElement;
     expect(record.disabled).toBe(true);
     expect(record.title).toBe("Station 'Bench A': no camera is assigned to the ego (head) role");
   });
@@ -195,7 +195,7 @@ describe("RecordingPanel", () => {
         actions={{ onStartEpisode: noop, onNewBatch: noop }}
       />,
     );
-    expect((screen.getByRole("button", { name: /record \(s s\)/i }) as HTMLButtonElement).title).toBe(
+    expect((screen.getByRole("button", { name: /record \(s\)/i }) as HTMLButtonElement).title).toBe(
       "A take was interrupted -- recover or discard it first",
     );
     expect((screen.getByRole("button", { name: /new batch \(r\)/i }) as HTMLButtonElement).disabled).toBe(false);
@@ -213,7 +213,7 @@ describe("RecordingPanel", () => {
     const { rerender } = render(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot()} actions={{ onStartEpisode }} />);
 
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: /record \(s s\)/i }));
+      fireEvent.click(screen.getByRole("button", { name: /record \(s\)/i }));
     });
     expect(onStartEpisode).toHaveBeenCalledTimes(1);
     expect(onStartEpisode).toHaveBeenCalledWith({ batchId: "b1" });
@@ -351,7 +351,7 @@ describe("RecordingPanel", () => {
       const { rerender } = render(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot()} actions={{ onStartEpisode, onStopEpisode }} />);
 
       await act(async () => {
-        fireEvent.click(screen.getByRole("button", { name: /record \(s s\)/i }));
+        fireEvent.click(screen.getByRole("button", { name: /record \(s\)/i }));
         rerender(
           <RecordingPanel {...defaultOperatorProps}
             recordingSnapshot={activeSnapshot({ episodePhase: "RECORDING", currentEpisodeId: "e1", currentEpisodeElapsedMs: 0 })}
@@ -447,7 +447,7 @@ describe("RecordingPanel", () => {
     );
     const { rerender } = render(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot()} actions={{ onStartEpisode }} />);
 
-    fireEvent.click(screen.getByRole("button", { name: /record \(s s\)/i }));
+    fireEvent.click(screen.getByRole("button", { name: /record \(s\)/i }));
     expect(statusText()).toMatch(/^Starting/);
 
     // Another viewer wins the race and starts recording first -- this
@@ -481,12 +481,12 @@ describe("RecordingPanel", () => {
     const { rerender } = render(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot()} actions={actions} />);
 
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: /record \(s s\)/i }));
+      fireEvent.click(screen.getByRole("button", { name: /record \(s\)/i }));
     });
 
     // Never silently reverts to idle/recording on an unresolved outcome.
     expect(statusText()).toMatch(/^Outcome unknown/);
-    for (const name of [/record \(s s\)/i, /stop\/save \(w\)/i, /discard \(a\)/i, /edit task \(t\)/i, /new batch \(r\)/i]) {
+    for (const name of [/record \(s\)/i, /stop\/save \(w\)/i, /discard \(a\)/i, /edit task \(t\)/i, /new batch \(r\)/i]) {
       const button = screen.getByRole("button", { name }) as HTMLButtonElement;
       expect(button.disabled).toBe(true);
       expect(button.title).toMatch(/outcome is unknown/i);
@@ -615,7 +615,7 @@ describe("RecordingPanel", () => {
       <RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot()} actions={{ onStartEpisode }} operatorToken={null} setOperatorToken={vi.fn()} />,
     );
 
-    for (const name of [/record \(s s\)/i, /stop\/save \(w\)/i, /discard \(a\)/i, /edit task \(t\)/i, /new batch \(r\)/i]) {
+    for (const name of [/record \(s\)/i, /stop\/save \(w\)/i, /discard \(a\)/i, /edit task \(t\)/i, /new batch \(r\)/i]) {
       expect((screen.getByRole("button", { name }) as HTMLButtonElement).disabled).toBe(true);
     }
     fireEvent.keyDown(window, { key: "s" });
@@ -688,7 +688,7 @@ describe("RecordingPanel", () => {
       />,
     );
 
-    for (const name of [/record \(s s\)/i, /stop\/save \(w\)/i, /discard \(a\)/i, /edit task \(t\)/i, /new batch \(r\)/i]) {
+    for (const name of [/record \(s\)/i, /stop\/save \(w\)/i, /discard \(a\)/i, /edit task \(t\)/i, /new batch \(r\)/i]) {
       expect((screen.getByRole("button", { name }) as HTMLButtonElement).disabled).toBe(true);
     }
     fireEvent.keyDown(window, { key: "s" });
@@ -962,6 +962,23 @@ describe("a take is started by pressing S twice", () => {
     expect(actions.onStartEpisode).toHaveBeenCalledTimes(1);
   });
 
+  it("says under the buttons that S is pressed twice, until a first press takes the line's place and after it is forgotten", () => {
+    vi.useFakeTimers();
+    renderIdle();
+    /** The line that stands under the three buttons; null while a first press waits. */
+    const standing = () => document.querySelector(".recording-press-twice");
+    expect(standing()?.textContent).toBe(pressTwiceWords("to start"));
+    // It stands, and is not announced: only the line a press brings is a status.
+    expect(standing()?.getAttribute("role")).toBeNull();
+    expect(standing()?.previousElementSibling?.classList.contains("recording-actions--primary")).toBe(true);
+    s();
+    expect([standing(), again()]).toEqual([null, "Press S again to start"]);
+    act(() => {
+      vi.advanceTimersByTime(SECOND_PRESS_MS);
+    });
+    expect([standing()?.textContent, again()]).toEqual(["Press S twice to start", null]);
+  });
+
   it("starts nothing on one press, and says under Record that a second press starts", () => {
     const { actions } = renderIdle();
     expect(again()).toBeNull();
@@ -1053,10 +1070,11 @@ describe("a take is started by pressing S twice", () => {
     expect(again()).toBeNull();
   });
 
-  it("starts on one click of Record, and shows the key twice in the button", async () => {
+  it("starts on one click of Record, which shows the key once like the buttons beside it", async () => {
     const { actions } = renderIdle();
-    const record = screen.getByRole("button", { name: /record \(s s\)/i });
-    expect(Array.from(record.querySelectorAll("kbd")).map((key) => key.textContent)).toEqual(["s", "s"]);
+    const record = screen.getByRole("button", { name: /record \(s\)/i });
+    expect(record.textContent).toBe("Record (s)");
+    expect(Array.from(record.querySelectorAll("kbd")).map((key) => key.textContent)).toEqual(["s"]);
     await act(async () => {
       fireEvent.click(record);
     });

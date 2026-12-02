@@ -13,6 +13,14 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 
+/**
+ * What stands where the start key is shown: the key is drawn once, like every other, so the two presses it takes
+ * are said in words. `to` is what the pair of presses does.
+ */
+export function pressTwiceWords(to: string): string {
+  return `Press S twice ${to}`;
+}
+
 /** What is said at a start button while a first press waits for its second; `to` is what the second press does. */
 export function pressAgainWords(to: string): string {
   return `Press S again ${to}`;

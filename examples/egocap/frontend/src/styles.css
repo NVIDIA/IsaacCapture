@@ -2275,6 +2275,13 @@ below for the narrow/stacked layout). */
   color: var(--text-secondary);
 }
 
+/* Stands under the take's buttons: the start key takes two presses. Small, since it is read once and then known. */
+.recording-press-twice {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
 /* A first press of the start key waits for its second: said so that it is seen from where the operator stands. */
 .recording-press-again {
   font-size: 15px;
@@ -3213,7 +3220,8 @@ below for the narrow/stacked layout). */
   font-size: 12px;
 }
 
-.op-dock .recording-feedback {
+.op-dock .recording-feedback,
+.op-dock .recording-press-twice {
   order: 10;
   flex: 1 0 100%;
   margin: 0;
