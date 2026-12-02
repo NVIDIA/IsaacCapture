@@ -145,6 +145,13 @@ struct PublishedPose
     Clock::time_point published;
 };
 
+bool all_finite(const PublishedPose& pose)
+{
+    const auto finite = [](double value) { return std::isfinite(value); };
+    return std::all_of(pose.position.begin(), pose.position.end(), finite) &&
+           std::all_of(pose.orientation.begin(), pose.orientation.end(), finite);
+}
+
 // One run on the plane frames: what it published, and its timings on the control thread.
 struct PlaneRun
 {
@@ -380,6 +387,7 @@ TEST_CASE("PoseProvider publishes the cuVSLAM adapter's track of a moving stereo
     for (auto pose = first; pose != run.published.end(); ++pose)
     {
         CHECK(pose->valid);
+        CHECK(all_finite(*pose));
         const double expected_x = static_cast<double>(pose - first) * kStepM;
         const auto& p = pose->position;
         worst_position = std::max(worst_position, std::hypot(p[0] - expected_x, p[1] - expected_x / 2, p[2]));
