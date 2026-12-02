@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <stdexcept>
 #include <string>
 
 namespace core
@@ -28,6 +29,14 @@ enum class RecvResult
 //! (RecvResult::Closed).
 constexpr std::chrono::milliseconds kMidReadStall{ 3000 };
 
+//! accept() ran out of descriptors or memory, which may pass; the listener is fine, the pending connection stays queued
+//! and the caller may log and keep accepting.
+class TransientAcceptError : public std::runtime_error
+{
+public:
+    using std::runtime_error::runtime_error;
+};
+
 //! Minimal RAII wrapper over a blocking POSIX TCP socket (IPv4/IPv6 via getaddrinfo).
 class TcpSocket
 {
@@ -46,8 +55,9 @@ public:
     static TcpSocket connect(const Endpoint& endpoint, std::chrono::milliseconds timeout);
     //! Throws std::runtime_error when bind/listen fails. Port 0 picks an ephemeral port.
     static TcpSocket listen(const Endpoint& endpoint, int backlog);
-    //! Returns an invalid socket when no connection is taken (timeout, interrupted wait, aborted connection);
-    //! throws on a hard error. `peer`, when given, receives the client's numeric host:port.
+    //! Returns an invalid socket when no connection is taken (timeout, interrupted wait, a connection aborted or lost
+    //! to a network error); throws TransientAcceptError when out of descriptors or memory and std::runtime_error on a
+    //! hard error. `peer`, when given, receives the client's numeric host:port.
     TcpSocket accept(std::chrono::milliseconds timeout, std::string* peer = nullptr);
 
     bool valid() const;

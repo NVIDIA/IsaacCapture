@@ -254,7 +254,27 @@ TcpSocket TcpSocket::accept(std::chrono::milliseconds timeout, std::string* peer
         {
             return TcpSocket();
         }
-        throw std::runtime_error(errno_string("accept"));
+        switch (errno)
+        {
+        // Out of descriptors or memory: the connection stays queued until it can be taken.
+        case EMFILE:
+        case ENFILE:
+        case ENOBUFS:
+        case ENOMEM:
+            throw TransientAcceptError(errno_string("accept"));
+        // The network errors accept(2) says to treat like EAGAIN: that connection is gone, the listener is fine.
+        case ENETDOWN:
+        case EPROTO:
+        case ENOPROTOOPT:
+        case EHOSTDOWN:
+        case ENONET:
+        case EHOSTUNREACH:
+        case EOPNOTSUPP:
+        case ENETUNREACH:
+            return TcpSocket();
+        default:
+            throw std::runtime_error(errno_string("accept"));
+        }
     }
     TcpSocket client(fd);
     configure_stream(fd);

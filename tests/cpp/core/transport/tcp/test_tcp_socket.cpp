@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <catch2/catch_test_macros.hpp>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <tcp/tcp_socket.hpp>
@@ -11,6 +12,8 @@
 #include <condition_variable>
 #include <csignal>
 #include <cstdint>
+#include <exception>
+#include <fcntl.h>
 #include <fstream>
 #include <mutex>
 #include <netdb.h>
@@ -19,6 +22,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <unistd.h>
 #include <vector>
 
 using core::Endpoint;
@@ -448,4 +452,55 @@ TEST_CASE("TcpSocket::connect has one timeout for all resolved addresses", "[tra
                     << " addresses");
     CHECK(elapsed > kTimeout - std::chrono::milliseconds{ 100 }); // timed out, not refused at once
     CHECK(elapsed < kTimeout + std::chrono::milliseconds{ 300 });
+}
+
+TEST_CASE("TcpSocket::accept reports running out of descriptors as transient", "[transport_tcp][unit]")
+{
+    TcpSocket listener = TcpSocket::listen(Endpoint{ "127.0.0.1", 0 }, 1);
+    TcpSocket client = TcpSocket::connect(Endpoint{ "127.0.0.1", listener.local_port() }, kWait);
+
+    // Lower the soft descriptor limit to the lowest free descriptor, so accept4 fails with EMFILE.
+    const int probe = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
+    REQUIRE(probe >= 0);
+    ::close(probe);
+    rlimit previous{};
+    REQUIRE(getrlimit(RLIMIT_NOFILE, &previous) == 0);
+    rlimit lowered = previous;
+    lowered.rlim_cur = static_cast<rlim_t>(probe);
+    REQUIRE(setrlimit(RLIMIT_NOFILE, &lowered) == 0);
+    std::exception_ptr error;
+    try
+    {
+        listener.accept(kWait);
+    }
+    catch (...)
+    {
+        error = std::current_exception();
+    }
+    REQUIRE(setrlimit(RLIMIT_NOFILE, &previous) == 0);
+    // Looked at only now: with no free descriptor, UBSan's vptr check cannot verify the object and reports a false
+    // "invalid vptr".
+    bool transient = false;
+    std::string what;
+    try
+    {
+        if (error)
+        {
+            std::rethrow_exception(error);
+        }
+    }
+    catch (const core::TransientAcceptError& e)
+    {
+        transient = true;
+        what = e.what();
+    }
+    catch (const std::exception& e)
+    {
+        what = e.what();
+    }
+
+    INFO(what);
+    CHECK(transient);
+    // The pending connection was not lost: once descriptors are free again, it is accepted.
+    CHECK(listener.accept(kWait).valid());
 }
