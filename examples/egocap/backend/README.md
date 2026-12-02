@@ -136,7 +136,11 @@ The flow is station, devices, record, wrap-up ([`setup_service.py`](egocap_web/s
 - **Calibration files are optional unless the deployment requires them.** The files of the roles in use are
   looked for under `EGOCAP_CALIBRATION_DIR` (head intrinsics and extrinsics, each wrist's intrinsics, and the
   wrist offsets once a wrist is assigned); calibration is skipped for a mock session. A missing or unreadable
-  file warns. With the operator setting `require_calibration` on, the same item fails and holds recording, except
+  file warns, and so does a head-camera position (`head_camera_extrinsics.json`) that states another pose
+  source than this project's tracking. With the operator setting `require_calibration` on, the same item
+  fails and holds recording. A head-camera position that states no pose source, made before files carried
+  that stamp or by another tool, warns in both positions of the setting and never holds a take; the warning
+  says to calibrate again. A required file that fails holds every take except
   a calibration take started from the calibration tools: that take is what produces the files, so this one item
   never holds it (every other item still does). The item reads the calibration directory, while a session holds
   the copies it was opened with; an install from the calibration tools therefore ends the batch (see
