@@ -165,6 +165,8 @@ class FitResult:
     #: Unweighted pixel distance between each clicked fingertip and its projection, as a root mean square.
     rms_px: float
     n_clicks: int
+    #: How many sampled frames the clicks the fit used lie on.
+    n_frames: int = 0
     #: Whether the fit stopped on ``TRANSLATION_BOUND_M``. The wrist may then lie further from the controller
     #: than is fitted, and the offset is the nearest one allowed, not a solution to trust.
     at_translation_limit: bool = False
@@ -317,17 +319,24 @@ class _ClickSet:
 
 
 def _usable_clicks(
-    samples: Sequence[HandSample], clicks: Sequence[Click], side: str, start: WristOffset
+    samples: Sequence[HandSample], clicks: Sequence[Click], side: str, start: WristOffset | None
 ) -> list[Click]:
-    """The clicks of ``side`` that a fit starting at ``start`` can use."""
+    """The clicks of ``side`` a fit can use: those on a hand whose glove gave a pose, on a fingertip the
+    glove placed. A fit from the one start ``start`` also needs the fingertip to have a pixel there; a fit
+    from many starts, given ``None``, does not, so that which clicks it uses never depends on where it began.
+    """
     usable = []
     for click in clicks:
         sample, finger = samples[click[0]], click[2]
         # A click on a hand whose glove gave no pose in that frame points at a placeholder skeleton.
         if click[1] != side or not sample.hand_valid[side]:
             continue
-        # A fingertip with no pixel at the start gives the solver a constant to chase, not an error to shrink.
-        if np.isfinite(joints_px(sample, side, start)[TIP_SLOTS[finger]]).all():
+        # A fingertip the glove left out has no position under any offset.
+        if not np.isfinite(joints_in_wrist(side, sample.hand_local[side])[TIP_SLOTS[finger]]).all():
+            continue
+        # From one start, a fingertip with no pixel there gives the solver a constant to chase, not an error
+        # to shrink. Among many starts those that cannot see a fingertip pay that constant and lose.
+        if start is None or np.isfinite(joints_px(sample, side, start)[TIP_SLOTS[finger]]).all():
             usable.append(click)
     return usable
 
@@ -427,7 +436,9 @@ def optimize(
     ``earlier`` holds the keys of clicks an earlier optimisation already used, which then share half the
     weight. ``multi_start`` also tries every axis-aligned rotation and keeps the lowest robust cost, so the
     answer does not depend on the start: one start, a zero offset or an installed one the controller no
-    longer sits at, can be too far from the answer in rotation to reach it. With many starts the fit also
+    longer sits at, can be too far from the answer in rotation to reach it. Nor do the clicks it uses: a
+    fit from one start leaves out a click whose fingertip has no pixel at that start, a fit from many keeps
+    it. With many starts the fit also
     says when the clicks have a second answer (``ambiguous``): another start reached a wrist turned another
     way whose error is as good: within half as much again of the chosen answer's, or within
     ``click_error_px``, what the caller takes carefully placed clicks to be off by. Do not pass the error of
@@ -435,7 +446,7 @@ def optimize(
     answer a few times the clicks' own error off, which enough clicks tell apart. A fit that the translation
     bound stopped is returned with ``at_translation_limit`` set.
     """
-    usable = _usable_clicks(samples, clicks, side, start)
+    usable = _usable_clicks(samples, clicks, side, None if multi_start else start)
     # Too few clicks leave the offset free to slide; the caller keeps the offset it had.
     if len(usable) < _MIN_CLICKS:
         return None
@@ -453,6 +464,7 @@ def optimize(
         offset=offset_from_wrist_in_controller(pose),
         rms_px=rms_px,
         n_clicks=len(usable),
+        n_frames=len({click[0] for click in usable}),
         at_translation_limit=on_bound,
         # A few clicks, or one pose seen in every frame, are matched by the hand turned another way too.
         ambiguous=_another_answer(scored, pose, rms_px, [fit[1] for fit in fits], click_error_px),

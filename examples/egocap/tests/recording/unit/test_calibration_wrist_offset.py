@@ -472,6 +472,56 @@ def test_clicks_on_fingertips_with_no_pixel_at_the_start_are_left_out():
     assert fit.rms_px < 0.01 and rotation_apart_deg(fit.offset, truth["left"]) < 0.05
 
 
+def _hand_close_to_the_camera():
+    """Three samples of a left hand 15 cm in front of the camera plane, its fingers across the picture under
+    the zero offset, with a click on each of its true fingertips."""
+    samples = [
+        placed_sample({"left": point, "right": (0.1, 0.0, 0.5)})
+        for point in ((-0.12, 0.0, 0.15), (-0.10, 0.04, 0.16), (-0.14, -0.03, 0.14))
+    ]
+    clicks = []
+    for index, sample in enumerate(samples):
+        for finger, (u, v) in enumerate(joints_px(sample, "left", ZERO)[list(TIP_SLOTS)]):
+            clicks.append((index, "left", finger, float(u), float(v)))
+    return samples, clicks
+
+
+def test_which_clicks_a_fit_from_many_starts_uses_does_not_depend_on_where_the_hand_starts():
+    samples, clicks = _hand_close_to_the_camera()
+    # A start that points the fingers at the camera puts the long fingers' tips behind the camera plane.
+    at_camera = WristOffset(rot_deg=(0.0, 90.0, 0.0))
+    hidden = [
+        np.isnan(joints_px(sample, "left", at_camera)[list(TIP_SLOTS)]).any(axis=1).sum() for sample in samples
+    ]
+    assert len(clicks) == 15 and min(hidden) >= 3
+    # From that one start the fit takes only the clicks whose fingertip it can see there.
+    alone = optimize(samples, clicks, "left", at_camera)
+    assert alone is None or alone.n_clicks < 15
+    # From many starts it takes every click, whichever start it was given, and finds the same answer.
+    fits = [
+        optimize(samples, clicks, "left", start, multi_start=True) for start in (at_camera, ZERO, nominal_start())
+    ]
+    for fit in fits:
+        assert (fit.n_clicks, fit.n_frames) == (15, 3) and fit.rms_px < 0.01
+        assert rotation_apart_deg(fit.offset, ZERO) < 0.05 and translation_apart_m(fit.offset, ZERO) < 1e-4
+
+
+def test_a_fit_counts_the_frames_of_the_clicks_it_used_and_no_others():
+    seen = placed_sample({"left": (-0.1, 0.0, 0.5), "right": (0.1, 0.0, 0.5)})
+    ungloved = placed_sample(
+        {"left": (0.0, 0.1, 0.6), "right": (0.1, 0.0, 0.5)}, valid={"left": False, "right": True}
+    )
+    zeroed = placed_sample({"left": (0.05, 0.05, 0.55), "right": (0.1, 0.0, 0.5)})
+    zeroed.hand_local["left"][TIP_SLOTS[1]] = 0.0
+    samples = [seen, ungloved, zeroed]
+    clicks = [(index, "left", finger, 300.0 + 20.0 * finger, 300.0) for index in range(3) for finger in range(5)]
+    fit = optimize(samples, clicks, "left", ZERO, multi_start=True)
+    # Five clicks on the first frame, none on the frame without a glove pose, four on the frame whose index
+    # fingertip the glove left out: two frames, not the three that were clicked on.
+    assert (fit.n_clicks, fit.n_frames) == (9, 2)
+    assert FitResult(ZERO, rms_px=1.0, n_clicks=3).n_frames == 0
+
+
 def test_a_fingertip_pushed_behind_the_camera_costs_a_large_constant_not_a_nan():
     sample = placed_sample({"left": (-0.1, 0.0, 0.5), "right": (0.1, 0.0, 0.5)})
     clicks = [click for click in true_clicks([sample], {side: ZERO for side in SIDES}) if click[1] == "left"]

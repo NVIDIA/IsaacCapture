@@ -573,8 +573,6 @@ class GloveOffsetSession:
         pin it down; and a settled hand is searched for again only when it cannot explain clicks that pin
         it down. At most two fits a hand.
         """
-        # Clicks on a frame where the glove gave no pose are not fitted, so their frames do not count.
-        valid = {click[0] for click in clicks if click[1] == side and self._samples[click[0]].hand_valid[side]}
         unsettled = side not in progress.settled
         # The nominal says nothing of this station's mounting, so there is no good offset for a search to lose.
         start, searched = progress.offsets[side], unsettled and self._start == START_NOMINAL
@@ -595,12 +593,14 @@ class GloveOffsetSession:
         result = fitted(searched)
         if result is None:
             return None
-        fit = _HandFit(result, len(valid))
+        # The frames are the ones the fit says its clicks lie on: a click it left out brings no frame.
+        fit = _HandFit(result, result.n_frames)
         # Installed offsets may be for another mounting than the take's, and a search can settle on a
         # wrong orientation when its frames show one pose: enough clicks say so, and only they may.
         if not searched and fit.pinned_down and (unsettled or result.rms_px > self._poor_rms_px):
             # The search starts from the offset just tried as well, so it is never the worse of the two.
-            fit, searched = _HandFit(fitted(True) or result, len(valid)), True
+            again = fitted(True) or result
+            fit, searched = _HandFit(again, again.n_frames), True
         return fit, searched
 
     def fit(self, raw_clicks: Any, calibration_dir: Path | None = None) -> dict[str, Any]:

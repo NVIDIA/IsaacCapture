@@ -293,6 +293,7 @@ class FakeFits:
             offset,
             rms_px=self.rms_px,
             n_clicks=len(mine),
+            n_frames=len({click[0] for click in mine if samples[click[0]].hand_valid[side]}),
             at_translation_limit=self.at_limit,
             ambiguous=self.ambiguous and multi_start,
         )
@@ -1378,6 +1379,20 @@ def test_a_hand_refitted_on_too_little_holds_the_install_on_a_station_with_offse
     # One hand fitted on enough and the other still as installed: that may be installed.
     assert session.fit(some_clicks("left", PINNING))["install"] == {"allowed": True, "reason": None}
     assert session.install("alex", station)["installed"] is True
+
+
+def test_the_frames_a_fit_rests_on_are_the_ones_the_fit_says_its_clicks_were_on(recorded, station, monkeypatch):
+    def one_frame_used(samples, clicks, side, start, **options):
+        """The library's fit having left out the clicks of all frames but one."""
+        mine = [click for click in clicks if click[1] == side]
+        return FitResult(WristOffset(), rms_px=1.0, n_clicks=len(mine), n_frames=1) if len(mine) >= 3 else None
+
+    monkeypatch.setattr(glove_offset_session, "optimize", one_frame_used)
+    session = _build(recorded, station)
+    summary = session.fit(some_clicks("left", PINNING) + some_clicks("right", PINNING))
+    # Eleven clicks sent over three frames, and the fit used one frame's: that is what the install is held to.
+    assert summary["fits"]["left"] == fit_entry(clicks=PINNING, frames=1, rms_px=1.0, review=REVIEW_TOO_FEW)
+    assert summary["install"] == {"allowed": False, "reason": f"Label both hands {LABEL_MORE}"}
 
 
 def test_a_fit_the_translation_limit_stopped_is_shown_and_is_not_installed(recorded, station, monkeypatch):
