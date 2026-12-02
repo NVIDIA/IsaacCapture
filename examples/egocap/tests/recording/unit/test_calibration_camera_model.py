@@ -30,6 +30,7 @@ from egocap.calibration import camera_model
 from egocap.calibration.camera_model import (
     field_angle_deg,
     field_limit_deg,
+    in_picture,
     normalised_rays,
     picture_corner_angle_deg,
     posed_projection,
@@ -546,3 +547,22 @@ def test_a_pose_opencv_cannot_find_or_that_cannot_hold_its_own_corners_is_no_pos
     # OpenCV says by its return value that it found none.
     monkeypatch.setattr(cv2, "solvePnP", lambda *args, **kwargs: (False, None, None))
     assert camera_model.board_pose(view, camera) is None
+
+
+def test_a_picture_reaches_half_a_pixel_past_the_centres_of_its_first_and_last_pixels():
+    # A whole number is a pixel's centre, so four pixels across lie from -0.5 up to, and not at, 3.5.
+    across = [[-0.51, 1.0], [-0.5, 1.0], [0.0, 1.0], [3.49, 1.0], [3.5, 1.0], [4.0, 1.0]]
+    assert in_picture(across, (4, 3)).tolist() == [False, True, True, True, False, False]
+    down = [[1.0, -0.51], [1.0, -0.5], [1.0, 2.49], [1.0, 2.5]]
+    assert in_picture(down, (4, 3)).tolist() == [False, True, True, False]
+    # A margin grows the picture by as much on every side, and a pixel that is not a number is never in it.
+    assert in_picture(
+        [[-2.5, -2.5], [5.49, 4.49], [5.5, 1.0], [np.nan, 1.0], [1.0, np.nan]], (4, 3), 2.0
+    ).tolist() == [
+        True,
+        True,
+        False,
+        False,
+        False,
+    ]
+    assert in_picture([1.0, 1.0], (4, 3)).tolist() == [True]

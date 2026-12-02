@@ -95,10 +95,10 @@ function overlay(): SVGSVGElement {
   return svg;
 }
 
-/** Click the picture at a position given in image pixels. */
+/** Click the picture on the middle of a pixel, given in image pixels: half a pixel in from where the pixel starts. */
 const clickPicture = (u: number, v: number, target: Element = overlay()) => {
   overlay();
-  fireEvent.click(target, { clientX: 100 + u / 2, clientY: 50 + v / 2 });
+  fireEvent.click(target, { clientX: 100 + (u + 0.5) / 2, clientY: 50 + (v + 0.5) / 2 });
 };
 const tip = (name: string) => screen.getByRole("button", { name: `${name} fingertip` });
 const findTip = (name: string) => screen.findByRole("button", { name: `${name} fingertip` });
@@ -201,15 +201,23 @@ describe("converting a click to image pixels", () => {
   const box = { left: 100, top: 50, width: 320, height: 240 };
 
   it("scales each axis from the picture's box on screen to the image's size", () => {
-    expect(imagePointFromClick(100, 50, box, [640, 480])).toEqual([0, 0]);
-    expect(imagePointFromClick(260, 170, box, [640, 480])).toEqual([320, 240]);
-    expect(imagePointFromClick(420, 290, box, [640, 480])).toEqual([640, 480]);
+    // The box's corner is the picture's corner, half a pixel before the middle of its first pixel.
+    expect(imagePointFromClick(100, 50, box, [640, 480])).toEqual([-0.5, -0.5]);
+    expect(imagePointFromClick(260, 170, box, [640, 480])).toEqual([319.5, 239.5]);
+    expect(imagePointFromClick(420, 290, box, [640, 480])).toEqual([639.5, 479.5]);
     // The picture can be shown larger than the image, and the axes scale independently.
-    expect(imagePointFromClick(350, 50 + 60, { ...box, width: 1000 }, [640, 480])).toEqual([160, 120]);
+    expect(imagePointFromClick(350, 50 + 60, { ...box, width: 1000 }, [640, 480])).toEqual([159.5, 119.5]);
+  });
+
+  it("gives the middle of a pixel on screen that pixel's whole number, as the backend counts pixels", () => {
+    // Shown at half size, a pixel is half a screen pixel wide: pixel 7 starts 3.5 in and has its middle at 3.75.
+    expect(imagePointFromClick(103.75, 50.25, box, [640, 480])).toEqual([7, 0]);
+    // Shown at four times its size, pixel 3 covers 12 to 16 and pixel 119 covers 476 to 480.
+    expect(imagePointFromClick(14, 478, { left: 0, top: 0, width: 2560, height: 1920 }, [640, 480])).toEqual([3, 119]);
   });
 
   it("keeps a tenth of a pixel", () => {
-    expect(imagePointFromClick(101, 51, { left: 100, top: 50, width: 300, height: 300 }, [640, 480])).toEqual([2.1, 1.6]);
+    expect(imagePointFromClick(101, 51, { left: 100, top: 50, width: 300, height: 300 }, [640, 480])).toEqual([1.6, 1.1]);
   });
 
   it("has no answer while the picture has no size on screen", () => {
@@ -226,7 +234,8 @@ describe("the picture", () => {
     expect(backend.frame).toHaveBeenCalledWith("tok", 0, expect.any(AbortSignal), GLOVE_SESSION_ID);
     expect(backend.sample).toHaveBeenCalledWith("tok", 0, expect.any(AbortSignal), GLOVE_SESSION_ID);
     expect(screen.getByRole("img", { name: "Frame 1 as recorded" }).getAttribute("src")).toBe("blob:frame-0");
-    expect(overlay().getAttribute("viewBox")).toBe("0 0 640 480");
+    // From the picture's corner, half a pixel before the first pixel's middle: a point in image pixels is drawn on its pixel.
+    expect(overlay().getAttribute("viewBox")).toBe("-0.5 -0.5 640 480");
     // Stretched over the picture: the click conversion relies on it.
     expect(overlay().getAttribute("preserveAspectRatio")).toBe("none");
     expect(document.querySelector("canvas")).toBeNull();
@@ -316,10 +325,10 @@ describe("the picture", () => {
     backend.sample.mockResolvedValue(sample);
     renderLabeler({ backend });
     await findTip("Left thumb");
-    expect(tip("Left thumb").getAttribute("transform")).toBe("translate(12 468)");
+    expect(tip("Left thumb").getAttribute("transform")).toBe("translate(11.5 467.5)");
     expect(tip("Left thumb").getAttribute("class")).toContain("glove-tip--outside");
     // A fingertip inside the picture but at its top edge keeps room for its ring, with the letter beneath.
-    expect(tip("Left index").getAttribute("transform")).toBe("translate(320 12)");
+    expect(tip("Left index").getAttribute("transform")).toBe("translate(320 11.5)");
     expect(tip("Left index").getAttribute("class")).not.toContain("glove-tip--outside");
     expect(Number(tip("Left index").querySelector("text")?.getAttribute("y"))).toBeGreaterThan(0);
     expect(Number(tip("Left middle").querySelector("text")?.getAttribute("y"))).toBeLessThan(0);
@@ -329,7 +338,7 @@ describe("the picture", () => {
     const session = { ...GLOVE_SESSION_FIXTURE, image_size_wh: [1280, 960] as [number, number] };
     renderLabeler({ session });
     await findTip("Left index");
-    expect(overlay().getAttribute("viewBox")).toBe("0 0 1280 960");
+    expect(overlay().getAttribute("viewBox")).toBe("-0.5 -0.5 1280 960");
     expect(tip("Left index").querySelector(".glove-tip-ring")?.getAttribute("r")).toBe("12");
   });
 

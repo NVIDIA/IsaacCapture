@@ -17,7 +17,7 @@ from typing import Any
 
 import numpy as np
 
-from egocap.calibration.camera_model import project, project_world, resampled_K
+from egocap.calibration.camera_model import in_picture, project, project_world, resampled_K
 from egocap.calibration.files import Intrinsics
 from egocap.calibration.frames import invert_pose, openxr_poses_to_flu
 from egocap.calibration.wrist_offset import (
@@ -84,12 +84,6 @@ def _world_camera(head_openxr: np.ndarray, T_headset_camera: np.ndarray) -> np.n
     return openxr_poses_to_flu(head_openxr) @ T_headset_camera
 
 
-def _inside(pixels: np.ndarray, size_wh: tuple[int, int], margin_px: float = 0.0) -> np.ndarray:
-    """Which pixels (P, 2) lie in an image grown by a margin on every side; a NaN pixel never does."""
-    u, v = pixels[:, 0], pixels[:, 1]
-    return (u >= -margin_px) & (u < size_wh[0] + margin_px) & (v >= -margin_px) & (v < size_wh[1] + margin_px)
-
-
 def _points(pixels: np.ndarray) -> list[list[float] | None]:
     """Pixels as JSON values: ``[u, v]``, or ``None`` where a point has no finite pixel."""
     return [[float(u), float(v)] if np.isfinite(u) and np.isfinite(v) else None for u, v in pixels]
@@ -131,7 +125,7 @@ def build_samples(
     for side in SIDES:
         wrist = (controllers[side] @ wrist_in_controller(offsets[side]))[:, :3, 3]
         in_camera = np.einsum("nji,nj->ni", world_camera[:, :3, :3], wrist - world_camera[:, :3, 3])
-        near_image = _inside(project(in_camera, camera), frame_size_wh, margin_px)
+        near_image = in_picture(project(in_camera, camera), frame_size_wh, margin_px)
         shows_hand |= near_image & np.asarray(hands_valid[side], dtype=bool)[frames]
     rows = np.flatnonzero(shows_hand)
     needed = max(3, n_samples // 2)
@@ -266,7 +260,7 @@ class HandViewGuide:
         if T_camera_world is not None and controller is not None:
             origin = openxr_poses_to_flu(controller)[:3, 3]
             projected = project_world(origin, T_camera_world, self._camera)
-            pixel, in_view = _points(projected)[0], bool(_inside(projected, self._frame_size_wh)[0])
+            pixel, in_view = _points(projected)[0], bool(in_picture(projected, self._frame_size_wh)[0])
         counted_at = self._counted_at[side]
         # Counting no more often than the gap is what makes the count mean time spent in view.
         due = counted_at is None or now_seconds - counted_at >= self._min_gap_s

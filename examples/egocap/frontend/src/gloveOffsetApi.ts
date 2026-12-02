@@ -28,8 +28,14 @@ export type HandSide = "left" | "right";
 /** The hands in the order they are listed. */
 export const HAND_SIDES: readonly HandSide[] = ["left", "right"];
 
-/** A position in the frame, in image pixels: across, then down. */
+/**
+ * A position in the frame, in image pixels: across, then down. As in the backend's library (`camera_model.py`), a
+ * whole number is the centre of a pixel, so a frame `width` across runs from -0.5 to `width - 0.5`.
+ */
 export type PixelPoint = [number, number];
+
+/** Where the frame's top left corner is, across and down, in those pixels: half a pixel before the first centre. */
+export const PICTURE_CORNER_PX = -0.5;
 
 /** One hand's offset from its controller. */
 export interface HandOffset {

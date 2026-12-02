@@ -11,14 +11,15 @@
  * clicks, so the list has to outlive this component's own state. The requests that change the session (a fit, a
  * reset, an install) are made here so that only one of them is ever on its way.
  *
- * The picture is an image with an SVG laid over it whose view box is the image's size, so every overlay
- * coordinate is in image pixels whatever size the picture is shown at.
+ * The picture is an image with an SVG laid over it whose view box is the image, so every overlay coordinate is
+ * in image pixels whatever size the picture is shown at.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
 import { reasonSentence } from "./calibrationApi";
 import {
   GloveInstallRefusal,
   HAND_SIDES,
+  PICTURE_CORNER_PX,
   WRIST_OFFSETS_FILE,
   gradeLabel,
   type AxesPx,
@@ -94,14 +95,15 @@ export interface PictureBox {
 
 /**
  * Where a pointer position lands in the frame, in image pixels. The overlay is stretched over the picture with
- * no letterboxing, so each axis maps linearly from the box on screen to the image. Null while the picture has
- * no size on screen, where there is nothing to convert.
+ * no letterboxing, so each axis maps linearly from the box on screen to the image, whose corner the box's corner
+ * is: a pointer on the middle of the first pixel is at 0, not at a half. Null while the picture has no size on
+ * screen, where there is nothing to convert.
  */
 export function imagePointFromClick(clientX: number, clientY: number, box: PictureBox, imageSizeWh: readonly [number, number]): PixelPoint | null {
   if (box.width <= 0 || box.height <= 0) return null;
   /** A tenth of a pixel is finer than a pointer aims, and keeps the fit request readable. */
   const tenth = (value: number) => Math.round(value * 10) / 10;
-  return [tenth(((clientX - box.left) / box.width) * imageSizeWh[0]), tenth(((clientY - box.top) / box.height) * imageSizeWh[1])];
+  return [tenth(PICTURE_CORNER_PX + ((clientX - box.left) / box.width) * imageSizeWh[0]), tenth(PICTURE_CORNER_PX + ((clientY - box.top) / box.height) * imageSizeWh[1])];
 }
 
 /** A fingertip chosen to be placed next. */
@@ -542,7 +544,8 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
             <svg
               ref={overlayRef}
               className={`glove-overlay${selected !== null ? " glove-overlay--placing" : ""}`}
-              viewBox={`0 0 ${width} ${height}`}
+              // From the picture's corner, so a point given in image pixels is drawn on the middle of its pixel.
+              viewBox={`${PICTURE_CORNER_PX} ${PICTURE_CORNER_PX} ${width} ${height}`}
               // Stretched, not letterboxed: the click conversion relies on each axis mapping linearly.
               preserveAspectRatio="none"
               role="group"
@@ -814,9 +817,10 @@ function TipMarker({
   // A fingertip projected outside the picture still has to be selectable, or a hand that starts far off could
   // never be corrected: its marker is held at the picture's edge.
   const margin = 12 * unit;
-  const x = Math.min(size[0] - margin, Math.max(margin, tip[0]));
-  const y = Math.min(size[1] - margin, Math.max(margin, tip[1]));
-  const outside = tip[0] < 0 || tip[0] > size[0] || tip[1] < 0 || tip[1] > size[1];
+  const [right, bottom] = [PICTURE_CORNER_PX + size[0], PICTURE_CORNER_PX + size[1]];
+  const x = Math.min(right - margin, Math.max(PICTURE_CORNER_PX + margin, tip[0]));
+  const y = Math.min(bottom - margin, Math.max(PICTURE_CORNER_PX + margin, tip[1]));
+  const outside = tip[0] < PICTURE_CORNER_PX || tip[0] > right || tip[1] < PICTURE_CORNER_PX || tip[1] > bottom;
   return (
     <g
       className={`glove-tip${selected ? " glove-tip--selected" : ""}${outside ? " glove-tip--outside" : ""}`}

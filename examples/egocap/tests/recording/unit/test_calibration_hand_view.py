@@ -25,7 +25,7 @@ from calibration_wrist_helpers import (
 )
 
 from egocap.calibration import rectify
-from egocap.calibration.camera_model import project, project_world, resampled_K
+from egocap.calibration.camera_model import normalised_rays, project, project_world, resampled_K
 from egocap.calibration.files import FISHEYE, PINHOLE, Intrinsics
 from egocap.calibration.frames import invert_pose, openxr_poses_to_flu
 from egocap.calibration.hand_view import (
@@ -336,6 +336,31 @@ def _observe(guide, now, head=True, left=CENTER, right=CENTER, gloves=(True, Tru
         side: None if point is None else placed_controller(point) for side, point in zip(SIDES, (left, right))
     }
     return guide.observe(np.eye(4) if head else None, controllers, dict(zip(SIDES, gloves)), now)
+
+
+def _point_seen_at(pixel, depth_m=0.5):
+    """A point in the camera's optical frame that the pinhole test camera puts on a pixel."""
+    across, down = normalised_rays([pixel], INTRINSICS)[0]
+    return (depth_m * across, depth_m * down, depth_m)
+
+
+@pytest.mark.parametrize(
+    "pixel, in_view",
+    [
+        # The picture's first pixel reaches half a pixel before its centre, and its last half a pixel past it.
+        ((-0.4, 400.0), True),
+        ((-0.6, 400.0), False),
+        ((FRAME_WH[0] - 0.6, 400.0), True),
+        ((FRAME_WH[0] - 0.4, 400.0), False),
+        ((640.0, -0.4), True),
+        ((640.0, FRAME_WH[1] - 0.4), False),
+    ],
+)
+def test_a_controller_is_in_view_as_far_as_the_pictures_edge_which_is_half_a_pixel_past_its_outer_centres(
+    pixel, in_view
+):
+    left = _observe(_guide(), 10.0, left=_point_seen_at(pixel))["hands"]["left"]
+    assert np.allclose(left["pixel"], pixel, atol=1e-6) and left["in_view"] is in_view
 
 
 def test_the_guide_reports_both_hands_in_view_and_asks_for_movement_while_collecting():

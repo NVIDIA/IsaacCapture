@@ -11,6 +11,11 @@ model's coefficients fed to the other's give a plausible wrong answer, so every 
 an ``Intrinsics`` and none calls OpenCV's projection, undistortion or pose functions for a calibrated camera.
 
 Points are in the camera's optical frame (X right, Y down, Z along the view), in meters; pixels are (u, v).
+
+Pixel coordinates are OpenCV's: a whole number is the centre of a pixel, so a picture ``width`` across covers
+``-0.5 <= u < width - 0.5`` and its corner is at ``(-0.5, -0.5)``. Whatever turns a position in a picture into
+a pixel or back keeps to that, here (``in_picture``, ``resampled_K``) and on the page that takes an operator's
+clicks (``PICTURE_CORNER_PX`` in the frontend's ``gloveOffsetApi.ts``).
 """
 
 from __future__ import annotations
@@ -51,14 +56,23 @@ _PINHOLE_POSE_COLUMNS = slice(0, 6)
 def resampled_K(K: Any, scale_x: float, scale_y: float) -> np.ndarray:
     """The camera matrix of a picture resampled to ``scale`` times as many pixels across and down.
 
-    A whole-number pixel coordinate is the centre of a pixel, and a resample keeps the picture's corner in
-    place, not the centre of its first pixel: a centre ``c`` moves to ``scale * (c + 0.5) - 0.5``. Scaling
-    the principal point alone leaves it off by ``(scale - 1) / 2`` pixels.
+    A resample keeps the picture's corner in place, not the centre of its first pixel, so a centre ``c``
+    moves to ``scale * (c + 0.5) - 0.5``. Scaling the principal point alone leaves it off by
+    ``(scale - 1) / 2`` pixels.
     """
     resampled = np.diag([scale_x, scale_y, 1.0]) @ np.asarray(K, dtype=np.float64)
     resampled[0, 2] += (scale_x - 1.0) / 2.0
     resampled[1, 2] += (scale_y - 1.0) / 2.0
     return resampled
+
+
+def in_picture(pixels: Any, size_wh: tuple[int, int], margin_px: float = 0.0) -> np.ndarray:
+    """Which pixels (N, 2) lie in a picture grown by a margin on every side; a NaN pixel never does."""
+    points = np.asarray(pixels, dtype=np.float64).reshape(-1, 2)
+    # The picture starts half a pixel before the centre of its first pixel and ends half a pixel after the
+    # centre of its last.
+    low, high = -0.5 - margin_px, np.asarray(size_wh, dtype=np.float64) - 0.5 + margin_px
+    return ((points >= low) & (points < high)).all(axis=1)
 
 
 def _smallest_positive_root(coefficients: np.ndarray) -> float:
