@@ -362,8 +362,8 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
     Cancel. For a new operator the tool says, over Start, whose name a calibration is saved under
     (`newOperatorHint`), lists the three steps under "Before you start" (`NEW_OPERATOR_STEPS`), and on the
     saved screen says what to do next (`savedHint`): record a first take, which loads the calibration, or
-    nothing more where capture already runs for that operator. `s` presses Ready, or the button that starts a
-    calibration, and `a` presses Cancel, through
+    nothing more where capture already runs for that operator. `s` presses Ready, and on the first screen of an
+    opening that has followed no calibration the button that starts one, and `a` presses Cancel, through
     `useTakeKeys`; `w` is taken and does nothing, since the backend has no call that ends a step early.
   - *Rectification* (`RectificationDialog.tsx`) chooses how each camera's picture is corrected. Above the cards it
     shows the listing's notes on the station as sent (a plan file that cannot be understood, a launcher's report

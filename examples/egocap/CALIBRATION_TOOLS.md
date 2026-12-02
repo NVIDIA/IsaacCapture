@@ -70,12 +70,15 @@ In Glove calibration:
 
 | Key | Does | Button |
 | --- | --- | --- |
-| `s` | Starts the calibration; then, each time a step waits, starts that step. | Start calibration, Calibrate again, Try again; Ready |
+| `s` | On the tool's first screen, starts the calibration; then, each time a step waits, starts that step. | Start calibration, Calibrate again; Ready |
 | `a` | Cancels the calibration. Nothing is saved, and the cameras and tracking come back. | Cancel |
 
 `w` does nothing there. A step ends by itself, when the glove software has read the pose or the movement, and
 there is no call that ends one early. Ready still takes keyboard focus when a step waits, so Enter starts the step
 as well. Mind that `s` on the tool's first screen starts a calibration, which pauses the cameras and tracking.
+Once the tool has followed a calibration, the screen that says how it ended takes no `s`: the key that started
+every step would otherwise start the whole calibration over when it is pressed once too often. **Calibrate again**
+and **Try again** are pressed there, and show no key.
 
 ### A take that holds the recorder
 

@@ -644,7 +644,7 @@ describe("Display tab's keyboard shortcuts", () => {
   it("lists S and A for Glove calibration, and says why W does nothing there", () => {
     renderPanel({ initialTab: "display" });
     expect(listed("In Glove calibration")).toEqual([
-      ["s", "Start the calibration, then start each step when it waits (Ready)"],
+      ["s", "Start the calibration from the tool's first screen, then start each step when it waits (Ready)"],
       ["a", "Cancel the calibration"],
     ]);
     expect(GLOVE_TOOL_SHORTCUTS_WHERE).toBe("A step ends by itself once the glove software has read it, so W does nothing there.");

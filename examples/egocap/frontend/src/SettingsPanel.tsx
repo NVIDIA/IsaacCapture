@@ -492,7 +492,7 @@ export const TAKE_TOOL_SHORTCUTS_WHERE =
 
 /** The keys the Glove calibration tool takes, each with what it does there. */
 const GLOVE_TOOL_SHORTCUTS: ReadonlyArray<[string, string]> = [
-  ["s", "Start the calibration, then start each step when it waits (Ready)"],
+  ["s", "Start the calibration from the tool's first screen, then start each step when it waits (Ready)"],
   ["a", "Cancel the calibration"],
 ];
 

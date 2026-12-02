@@ -22,8 +22,10 @@
  * vanishes without a word still ends it: the backend cancels a calibration no page asks after.
  *
  * Two of the recording page's keys work here, for an operator whose gloved hands are in the pose: S presses
- * Ready, or the button that starts a calibration, and A presses Cancel. W does nothing: a step ends when the
- * glove software has read it, and the backend has no call that ends one early.
+ * Ready, and A presses Cancel. S also presses the button that starts a calibration, but only on the tool's first
+ * screen: once this opening has followed a calibration, the screen that says how it ended offers the button
+ * alone, so one press too many after the last step does not give capture up again. W does nothing: a step ends
+ * when the glove software has read it, and the backend has no call that ends one early.
  */
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { missingCredentials, reasonSentence } from "./calibrationApi";
@@ -382,7 +384,8 @@ export function GloveCalibrationDialog({ onClose, controlToken, operatorName, ba
   // A button that goes away with its press (Start, and Ready while a step is read) takes focus with it. Focus is
   // put back on the dialog at once, so it never leaves the dialog. From there, and only from there, it is handed
   // to Ready when a step waits: the operator starts each step with one key, and focus they moved themselves, to
-  // Cancel say, is never moved for them. Start is never focused for them: a stray key must not pause capture.
+  // Cancel say, is never moved for them. Start is never focused for them, so Enter or Space pressed out of habit
+  // never pauses capture; of the keys only S presses Start, and only before this opening followed a calibration.
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
     if (dialog === null) return;
@@ -444,7 +447,10 @@ export function GloveCalibrationDialog({ onClose, controlToken, operatorName, ba
   // not held; W has no button here, so it is taken and does nothing. None while that question is open.
   const loaded = state.kind === "loaded" && missing === null ? state.value : null;
   const stepWaits = active && run.phase === "awaiting_step" && run.step !== null;
-  const startOffered = loaded !== null && !active && loaded.can_save;
+  // S is the key of every step, so on the screen that says how a calibration ended it must not be Start's as
+  // well: a press meant for a step that is already done would start the whole calibration over.
+  const startByKey = followed.current === null;
+  const startOffered = loaded !== null && !active && loaded.can_save && startByKey;
   const keysFree = sending === null && !questionOpen;
   useTakeKeys(dialogRef, {
     [TAKE_KEYS.start]: !keysFree ? null : stepWaits ? ready : startOffered ? start : null,
@@ -609,10 +615,18 @@ export function GloveCalibrationDialog({ onClose, controlToken, operatorName, ba
           {pendingTakes !== null && <WaitingTake controls={pendingTakes} onQuestionChange={setQuestionOpen} />}
           <div className="settings-actions">
             {/* Held, not disabled, while a request is on its way: disabling the focused button would drop focus out of the dialog. */}
-            <button type="button" className="settings-primary" aria-disabled={sending !== null || !gloves.can_save} aria-busy={sending === "start"} aria-keyshortcuts={TAKE_KEYS.start} onClick={gloves.can_save ? start : undefined}>
+            <button
+              type="button"
+              className="settings-primary"
+              aria-disabled={sending !== null || !gloves.can_save}
+              aria-busy={sending === "start"}
+              aria-keyshortcuts={startByKey ? TAKE_KEYS.start : undefined}
+              onClick={gloves.can_save ? start : undefined}
+            >
               {sending === "start" ? "Starting…" : last !== null && last.phase !== "saved" ? "Try again" : calibrated ? "Calibrate again" : "Start calibration"}
             </button>
-            {gloves.can_save && <KeyHint k={TAKE_KEYS.start} />}
+            {/* The key is shown only where it presses the button. */}
+            {gloves.can_save && startByKey && <KeyHint k={TAKE_KEYS.start} />}
             <button type="button" className="settings-quiet" aria-disabled={sending !== null} aria-busy={sending === "look"} onClick={lookAgain}>
               {sending === "look" ? "Looking…" : "Look for the files again"}
             </button>

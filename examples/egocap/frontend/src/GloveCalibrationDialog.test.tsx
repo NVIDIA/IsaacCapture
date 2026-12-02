@@ -594,6 +594,44 @@ describe("the S and A keys", () => {
     expect(line().textContent).toContain("Pausing the cameras and tracking");
   });
 
+  it.each([
+    ["saved", SAVED, "Calibrate again"],
+    ["failed", "the glove software did not complete the calibration; nothing was saved", "Try again"],
+    ["cancelled", CANCELLED, "Try again"],
+  ] as const)("starts no calibration on S on the screen that says a calibration was %s: only its button does", async (phase, message, label) => {
+    // The last step waits and S starts it, as it started every step before it.
+    const { backend } = await renderDialog(waitingStep());
+    press("s");
+    await settle();
+    expect(asked(backend)).toEqual([0, 1, 0]);
+    // The calibration ends; the tool leads with how, and offers to calibrate again.
+    await becomes(backend, withRun({ phase, active: false, step: null, message, capture_back: true }, { ...GLOVES_LOADED }));
+    expect(within(dialog()).getByRole("region", { name: "Last calibration" })).toBeTruthy();
+    // One press too many, or a second press on the last step: nothing is started and capture is not given up.
+    press("s");
+    press("s");
+    await settle();
+    expect(asked(backend)).toEqual([0, 1, 0]);
+    // The button shows no key and names none, and still starts a calibration when it is pressed.
+    expect(keysBeside()).toEqual([]);
+    expect(button(label).getAttribute("aria-keyshortcuts")).toBeNull();
+    fireEvent.click(button(label));
+    await settle();
+    expect(asked(backend)).toEqual([1, 1, 0]);
+  });
+
+  it("starts no calibration on S for the rest of an opening that followed one, also after its result is no longer the newest", async () => {
+    const { backend } = await renderDialog(waitingStep());
+    await becomes(backend, withRun({ phase: "cancelled", active: false, step: null, message: CANCELLED }));
+    // Another browser's calibration came and went meanwhile: this opening shows no result at its head any more.
+    await becomes(backend, withRun({ id: "c2", phase: "cancelled", active: false, step: null, message: CANCELLED }));
+    expect(within(dialog()).queryByRole("region", { name: "Last calibration" })).toBeNull();
+    press("s");
+    await settle();
+    expect(asked(backend)).toEqual([0, 0, 0]);
+    expect(keysBeside()).toEqual([]);
+  });
+
   it("starts nothing on S where Start is held because the result could not be saved, and shows no key there", async () => {
     const { backend } = await renderDialog(fakeGloves({ ...GLOVES_MISSING, can_save: false }));
     expect(keysBeside()).toEqual([]);
