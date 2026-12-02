@@ -95,6 +95,7 @@ import yaml
 from egocap.calibration.files import (
     HEAD_EXTRINSICS,
     ROLE_INTRINSICS,
+    WRIST_OFFSETS,
     CalibrationFileError,
     absent,
     camera_stamp_note,
@@ -1102,22 +1103,23 @@ def plan_rectifications(
 
 
 def report_pose_sources(directory: Path) -> None:
-    """Print a warning for the station's head-camera position when it does not say its poses are the OpenXR
-    ones this stack records.
+    """Print a warning for the station's head-camera position and wrist offsets when either does not say its
+    poses are the OpenXR ones this stack records.
 
-    Said and not refused: recording does not read it, and the tools that do say the same and build nothing
+    Said and not refused: recording does not read them, and the tools that do say the same and build nothing
     on such a file. A file made from another tracking source reads without complaint and is wrong here.
     """
-    path = directory / HEAD_EXTRINSICS
-    # A station not yet calibrated has none, and the page's checklist is what asks for it.
-    if absent(path):
-        return
-    try:
-        problem = pose_source_problem(read_json_object(path), HEAD_EXTRINSICS)
-    except CalibrationFileError as unreadable:
-        problem = str(unreadable)
-    if problem is not None:
-        print(f"WARNING: {problem}")
+    for name in (HEAD_EXTRINSICS, WRIST_OFFSETS):
+        path = directory / name
+        # A station not yet calibrated has neither, and the page's checklist is what asks for them.
+        if absent(path):
+            continue
+        try:
+            problem = pose_source_problem(read_json_object(path), name)
+        except CalibrationFileError as unreadable:
+            problem = str(unreadable)
+        if problem is not None:
+            print(f"WARNING: {problem}")
 
 
 def bridge_divisor(rectification: StreamRectification | None) -> int:

@@ -60,17 +60,50 @@ def test_a_stamp_states_the_layout_what_made_the_file_its_grade_and_its_rule_bes
     assert json.loads(json.dumps(record)) == record
 
 
-def test_a_stamp_writes_a_closed_set_of_keys_and_its_rule_as_one_line():
+def test_a_stamp_states_what_a_rule_was_held_against_only_when_the_caller_gives_it():
     record: dict = {}
-    stamp(record, tool=CAMERA_CALIBRATION, install_rule="  installed only\nwhen excellent  ")
+    figures = {"left": {"rms_px": 3.5, "clicks": 9, "frames": 4}, "right": None}
+    stamp(record, tool=provenance.WRIST_OFFSET_FIT, install_rule="at least 8 clicks", evidence=figures)
     statement = record[PROVENANCE_KEY]
-    assert sorted(statement) == ["grade", "install_rule", "producer"]
-    assert sorted(statement["producer"]) == ["software", "tool", "version"]
     # A kind of calibration that is not graded says so with a null, never with a made-up grade.
-    assert statement["grade"] is None
+    assert (statement["grade"], statement["evidence"]) == (None, figures)
+    assert statement["evidence"] is not figures
+    assert statement["producer"]["tool"] == "wrist_offset_fit"
+
+
+def test_a_stamp_writes_a_closed_set_of_keys_whatever_a_caller_passes():
+    record: dict = {}
+    passed = {
+        "left": {
+            "rms_px": 3.5,
+            "clicks": 9,
+            "frames": 4,
+            "at_translation_limit": False,
+            # Nothing of these is a figure a rule is held against.
+            "operator": "someone",
+            "path": "/somewhere/else",
+        },
+        "right": None,
+        "host": "a machine",
+        "head": {"rms_px": 1.0},
+    }
+    stamp(record, tool=provenance.WRIST_OFFSET_FIT, install_rule="  at least\n8 clicks  ", evidence=passed)
+    statement = record[PROVENANCE_KEY]
+    assert sorted(statement) == ["evidence", "grade", "install_rule", "producer"]
+    assert sorted(statement["producer"]) == ["software", "tool", "version"]
+    assert statement["evidence"] == {
+        "left": {"rms_px": 3.5, "clicks": 9, "frames": 4, "at_translation_limit": False},
+        "right": None,
+    }
     # The rule is one line of text.
-    assert statement["install_rule"] == "installed only when excellent"
+    assert statement["install_rule"] == "at least 8 clicks"
+    # A figure that is no number is left out, and one that is not finite is a null a strict reader accepts.
+    stamp(record, tool=provenance.WRIST_OFFSET_FIT, evidence={"left": {"rms_px": float("nan"), "clicks": "nine"}})
+    assert record[PROVENANCE_KEY]["evidence"] == {"left": {"rms_px": None}}
     assert json.loads(json.dumps(record, allow_nan=False)) == record
+    # Evidence that is no table of hands says nothing.
+    stamp(record, tool=provenance.WRIST_OFFSET_FIT, evidence={"left": "good"})
+    assert record[PROVENANCE_KEY]["evidence"] == {}
 
 
 @pytest.mark.parametrize(
@@ -91,11 +124,11 @@ def test_a_stamp_refuses_a_solver_a_grade_or_a_rule_that_is_not_one_and_leaves_t
 
 def test_nothing_that_names_the_machine_is_written():
     record: dict = {}
-    stamp(record, tool=CAMERA_CALIBRATION, grade="excellent", install_rule="rule")
+    stamp(record, tool=CAMERA_CALIBRATION, grade="excellent", install_rule="rule", evidence={"n": 1})
     replaced = {"sha256": "ab", "calibrated_at": None}
     statement = with_validity(record, valid_from="2026-01-02T09:00:00+00:00", supersedes=replaced)[PROVENANCE_KEY]
     # A closed set of keys: no host, no account, no path has a place to be written.
-    assert sorted(statement) == ["grade", "install_rule", "producer", "validity"]
+    assert sorted(statement) == ["evidence", "grade", "install_rule", "producer", "validity"]
     assert sorted(statement["producer"]) == ["software", "tool", "version"]
     assert sorted(statement["validity"]) == ["supersedes", "valid_from"]
     assert sorted(statement["validity"]["supersedes"]) == ["calibrated_at", "sha256"]
