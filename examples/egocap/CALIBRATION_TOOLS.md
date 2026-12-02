@@ -1755,7 +1755,8 @@ takes").
    labelled.*): the recorder writes a tracking row only while the headset and both controllers are tracked, and a
    glove row only while both gloves' wrists are. The take is ready when each hand has been counted 40 times. The
    hints name what is missing: the headset or a controller not tracked, a glove not sending joints, the hands out
-   of view.
+   of view. The first and last three seconds of the take are not offered for labelling (see the next step), so
+   there is no hurry to have the hands up as the take starts, or to keep them posed while reaching to stop it.
 2. **Label.** The tool samples 40 frames of the take by one rule (`hand_view.build_samples`):
    - only moments the take holds the headset, both controllers and both gloves for;
    - not the take's first and last 3 seconds, where the hands are still being raised into view or one is reaching
@@ -1852,7 +1853,10 @@ takes").
      whose installed offsets are written in a newer layout, with that file's refusal in the same band, before
      any click: the install would replace a file a newer version of the software wrote. Installed
      offsets that cannot be read are not started from either: *The offsets installed on this station could not be
-     started from, so the fit starts from zero.* Otherwise *The fit starts from the offsets installed on this
+     started from, so the fit starts from zero.* Among them is a file that states another correction
+     (`corr_left_deg`, `corr_right_deg`) than this software's `[0, -90, 0]`: its rotation and translation are
+     only half of the wrist, and finished with this software's correction they would be another wrist than the
+     file's own readers rebuild. Otherwise *The fit starts from the offsets installed on this
      station.*
    - Zero is the wrist at the controller's origin. Left unturned, that draws each hand along its controller's
      pointing direction, which for a controller strapped to the wrist is whatever way the strap leaves it: on a
