@@ -31,7 +31,6 @@ from egocap.calibration.files import (
     HEAD_EXTRINSICS,
     HEAD_INTRINSICS,
     LEFT_WRIST_INTRINSICS,
-    WRIST_OFFSETS,
     load_intrinsics,
 )
 from egocap.calibration.rectification_files import STREAMS_STATE_ENV, plan_path, read_streams_state, write_plan
@@ -1946,7 +1945,6 @@ def _pose_warnings(capsys) -> list[str]:
     return [line for line in capsys.readouterr().out.splitlines() if line.startswith("WARNING: ")]
 
 
-@pytest.mark.parametrize("name", [HEAD_EXTRINSICS, WRIST_OFFSETS])
 @pytest.mark.parametrize(
     "stamp",
     [
@@ -1955,43 +1953,47 @@ def _pose_warnings(capsys) -> list[str]:
         pytest.param({"pose_source": None}, id="null"),
     ],
 )
-def test_a_position_or_offsets_file_not_stamped_for_openxr_poses_is_warned_of_and_the_stack_still_starts(
-    recorded_main, station_calibration, capsys, name, stamp
+def test_a_position_file_not_stamped_for_openxr_poses_is_warned_of_and_the_stack_still_starts(
+    recorded_main, station_calibration, capsys, stamp
 ):
     station_calibration.mkdir(parents=True)
-    (station_calibration / name).write_text(json.dumps({"T_headset_camera": np.eye(4).tolist(), **stamp}))
+    (station_calibration / HEAD_EXTRINSICS).write_text(
+        json.dumps({"T_headset_camera": np.eye(4).tolist(), **stamp})
+    )
     assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 0
     assert _pose_warnings(capsys) == [
-        f"WARNING: {name} was made with another tracking source or another tool: calibrate again"
+        f"WARNING: {HEAD_EXTRINSICS} was made with another tracking source or another tool: calibrate again"
     ]
     assert [child.name for child in recorded_main.children][:3] == ["sender", "livekit", "capture-server"]
 
 
-def test_files_that_say_their_poses_are_the_openxr_ones_and_a_station_without_them_are_not_warned_of(
+def test_a_file_that_says_its_poses_are_the_openxr_ones_and_a_station_without_one_are_not_warned_of(
     recorded_main, station_calibration, capsys
 ):
     assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 0
     assert _pose_warnings(capsys) == []
     station_calibration.mkdir(parents=True)
-    for name in (HEAD_EXTRINSICS, WRIST_OFFSETS):
-        (station_calibration / name).write_text(json.dumps({"pose_source": "openxr"}))
+    (station_calibration / HEAD_EXTRINSICS).write_text(json.dumps({"pose_source": "openxr"}))
     assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 0
     assert _pose_warnings(capsys) == []
 
 
-def test_both_files_are_each_warned_of_and_one_that_cannot_be_read_is_said_as_that(
-    recorded_main, station_calibration, capsys
-):
+def test_the_position_file_is_warned_of_and_a_lens_file_is_not_asked(recorded_main, station_calibration, capsys):
     station_calibration.mkdir(parents=True)
     (station_calibration / HEAD_EXTRINSICS).write_text("{}")
-    (station_calibration / WRIST_OFFSETS).write_text("{not json")
     # A lens file is not asked which tracking it was made with: a lens is a lens.
     (station_calibration / HEAD_INTRINSICS).write_text(json.dumps(rectify_helpers.fisheye_record()))
     assert ss.main(["--mock"]) == 0
     assert _pose_warnings(capsys) == [
         f"WARNING: {HEAD_EXTRINSICS} was made with another tracking source or another tool: calibrate again",
-        f"WARNING: {WRIST_OFFSETS} is not valid JSON",
     ]
+
+
+def test_a_position_file_that_is_not_json_is_said_as_that(recorded_main, station_calibration, capsys):
+    station_calibration.mkdir(parents=True)
+    (station_calibration / HEAD_EXTRINSICS).write_text("{not json")
+    assert ss.main(["--mock"]) == 0
+    assert _pose_warnings(capsys) == [f"WARNING: {HEAD_EXTRINSICS} is not valid JSON"]
 
 
 def test_a_position_file_out_of_reach_is_said_to_be_unreadable_and_is_not_taken_for_none(
