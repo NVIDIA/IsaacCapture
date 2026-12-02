@@ -139,6 +139,44 @@ before any file is written. An existing derived episode is refused, never replac
   is logged and fails neither a take nor a shutdown.
 - Read a session's studio through `egocap.studio.session_studio`, not from the name of its folder.
 
+## Camera roles have one statement
+
+- Which camera fills which role is the station's saved assignment (the station in use, else the page's Camera
+  setup), and `backend/egocap_web/camera_assignment.py` is its one reader outside the running backend. The
+  launcher reads it at every start; `--stream-role` only seeds it or is refused against it. Do not give a program
+  a second statement of the roles, and take none from a stream's name or its place in a profile.
+- The launcher decides its seed while it checks the start and writes it only when nothing can refuse the start
+  any more, before anything is deployed or started. A check added to the launcher goes before that write: a
+  refused start leaves the saved roles and the registry byte for byte as they were.
+- A camera is its stream id. What is printed on a camera board is never known to software: a port label is what
+  a station typed (`camera_labels` of the station in use, else of the Camera setup), and none is guessed,
+  defaulted or shipped.
+- A lens file stamped for a camera follows that camera to the name of the role it is given, and
+  `backend/egocap_web/calibration_moves.py` is the one place that decides and makes the move. Every way the
+  roles in effect change in a running backend goes through `station_service.py`, which asks it. Nothing else
+  moves, renames or stamps a calibration file for a change of roles: the launcher asks `plan_moves` and refuses a
+  seed whose plan holds any step. The head camera's position, the wrist offsets and a role's saved rectification
+  choice never move.
+- A lens file or a head-position file that names no camera warns and holds nothing: no checklist item fails, no
+  take and no start is held merely because a file names none. The wrong lens is kept out where it could arise,
+  at a change of hands: before a role's camera becomes another camera or none, the move engine records such a
+  file as the camera's that had the role, in the same journalled move. The page shows that forecast before
+  every such change: a save, another station put in use, no station, the station in use deleted. Do not add a
+  hold for a file that names no camera, and do not add a way to change the roles in effect that does not ask
+  the engine and show its answer first. The launcher never stamps: its seed fills only free roles, which
+  changes no hands.
+- A stamp still protects: every use holds a file against the camera now in the role (`other_camera_problem`) and
+  refuses one that names another, and a solve is not installed once its role changed hands.
+- A move that stopped is ended by a backend start and by nothing else, and `calibration_moves.standing_move` is
+  the one statement of how: finished, dropped, or left standing with a sentence that says what to do. The
+  launcher prints that sentence and refuses to start; it adds no rule of its own. A guide tells an operator to
+  remove the journal only where that sentence does.
+- A confirmation names the camera it was shown for, and is refused when another camera fills the role by then.
+- A recorded take's roles are its session's (`camera_roles.json`) before they are the station's: what reads a
+  take asks the session first, and a copy that upload sends carries the file.
+- What a run was started with (tracks, correction tables, the role-named files of a session) changes only at the
+  next start; `camera_assignment.launch_roles` is the one rule for what a start gives each stream.
+
 ## Upload values never enter the tree
 
 Where recordings are uploaded to, and the key that may write there, belong to a station and to nobody who reads

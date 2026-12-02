@@ -136,9 +136,11 @@ keep it outside the repository.
 
 ```bash
 uv run python tools/start_system.py --orin user@orin --deploy-script PATH --livekit-server PATH --bridge PATH \
-  --sender-config YOUR_COPY --station-config YOUR_STATION_FILE \
-  --stream-role head=ego --stream-role left_wrist=wrist_left --stream-role right_wrist=wrist_right
+  --sender-config YOUR_COPY --station-config YOUR_STATION_FILE
 ```
+
+At a station's first start no camera has a role yet: every stream is published as received, and the page's
+Settings, Station tab is where the cameras are told apart (see [Which camera is which](#which-camera-is-which)).
 
 The station file is needed as well: the launcher's default one asks CaptureServer for cameras of its own, and the
 launcher refuses to start without them.
@@ -200,16 +202,18 @@ queue and is not applied to an HEVC stream; left out, it is 3, the least the sen
   knows a stream by its place in the profile's list, and the launcher writes the receiver config in that order.
 - **The stream's id is the camera's name** in the receiver, the bridge, the page, the recordings and the
   calibration solved for it. Changing an id after a lens was solved makes that lens another camera's, and the
-  launcher then refuses to correct with it.
-- **Roles are said at every start**, with `--stream-role STREAM=ROLE` for each stream. The launcher takes no role
-  from a stream's id or from its place in the list, and refuses a profile of several streams while one has no
-  role. See [`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md#what-the-launcher-does-at-start) for every refusal.
+  launcher then refuses to correct with it: a lens file follows a camera from role to role, never from one id
+  to another.
+- **Roles are the station's saved assignment**, the one the page's Settings, Station tab shows and changes. The
+  launcher reads it at every start and takes no role from a stream's id or from its place in the list; a stream
+  without a role is published as received. See [Which camera is which](#which-camera-is-which), and
+  [`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md#what-the-launcher-does-at-start) for every refusal.
 - **Each stream states its size.** The sensor size the launcher assumes for a one-stream profile is the head
   camera's; among several streams none is assumed, so set `output.width` and `output.height` on each (the SIPL
   backend accepts them only when they repeat the sensor's size), or pass `--width` and `--height` when all three
   cameras send the same size.
-- **The station's roles on the page** (Settings, Station) are set to the same cameras by their stream ids; the
-  calibration tools, the Devices checklist and the camera grid go by them.
+- **The station's roles on the page** (Settings, Station) name cameras by their stream ids; the launcher, the
+  calibration tools, the Devices checklist and the camera grid all go by them.
 - **The station file** names no CaptureServer camera in `video_sources` when all the video comes from the Orin,
   and what it says about a camera says it by the stream's id: `alignment.index_source` is the head stream's id
   (with another name no take is time-aligned, and only the backend's log says so), and a
@@ -217,9 +221,115 @@ queue and is not applied to an HEVC stream; left out, it is 3, the least the sen
   out so.
 - **A profile cut down to one stream is the head camera again.** A profile's only stream is taken for `ego`
   whatever its id, so the example with only `left_wrist` left in it would be corrected as the head camera. To run
-  one wrist camera alone, say so: `--stream-role left_wrist=wrist_left`.
-- **Lens files name their camera.** Among several bridged streams the launcher refuses a lens file that names no
-  camera, and two roles whose lens files are one file; solve each camera's lens from the page, which stamps it.
+  one wrist camera alone, give that stream the wrist's role on the Station tab, or at a station with no saved
+  roles yet say so once: `--stream-role left_wrist=wrist_left`.
+- **Lens files name their camera.** The launcher refuses a lens file that names another camera than the stream
+  in its role, and two roles whose lens files are one file. A lens file that names no camera is applied, with a
+  warning: solve each camera's lens from the page, which names the camera in the file, or confirm on the Station
+  tab that a file placed by hand is the lens of the camera in its role.
+
+### Which camera is which
+
+A camera is known to every program by its **stream id**, which the profile ties to a device number
+(`cameras[0].device`: an Argus device index, or a SIPL pipeline index). No program knows what is printed beside
+a connector on the camera board: `argus_sender --list-modes` lists device indexes and sensor modes, the SIPL
+sender prints each stream's pipeline index and module name when it starts, and neither names a port. So the
+station states its port labels itself, once, on the page, and nothing ships a label or guesses one.
+
+On the page, Settings, Station, Edit lists the cameras the launcher bridges, each with its live picture, its
+stream id and its device number. A site with no station in use has the same list, with the same two ways, in the
+Camera setup card of that tab:
+
+- **A board whose ports are labelled.** Type each camera's label into its *Port label* box (for instance `J1`):
+  cover a lens, see which picture goes dark, read the label off the connector that camera is plugged into. From
+  then on the label is shown beside the camera, and each camera is given its role from the list.
+- **A board without labels.** *Identify cameras* shows one camera at a time, large and live; press *Ego (head)*,
+  *Left wrist* or *Right wrist* for the one on screen, or *Not one of these*. A last screen shows every picture
+  with its role, and lets one be done again.
+
+Either way the roles are saved with the station in use (with no station in use, in the page's Camera setup), and
+that is the one place they are kept:
+
+- The launcher reads them at every start. A change made while the stack is up reaches the camera bridge at the
+  next start: until then the Station tab says so and no take is recorded, with a station in use and with none.
+  One case is not compared: with no station in use, a Camera setup whose every role is cleared is taken for a
+  site that assigns no camera, unless the run was started with roles for more than one stream.
+- `--stream-role STREAM=ROLE` is for a station whose cameras have no saved role yet. What it says is saved where
+  the page reads it, and the next start no longer needs it. Only a start that goes ahead saves it: the roles are
+  written once every check of the start has passed, before the sender is deployed and before anything is
+  started, so a start that is refused leaves the saved roles as they were. A start whose `--stream-role`
+  contradicts the saved roles is refused; drop the flag, or change the roles on the page.
+
+**A camera's lens file follows the camera.** The calibration directory holds one lens file for each role
+(`head_camera_intrinsics.json`, `left_wrist_camera_intrinsics.json`, `right_wrist_camera_intrinsics.json`), and a
+lens solved from the page names the camera it was solved for. When the roles are saved on the page, each such
+file is moved to the name of the role its camera now fills: exchange the wrists, and the two wrist files
+exchange their names. The next start corrects each camera with its own lens under its new role, with nothing to
+calibrate again.
+
+- **What follows.** A lens file that names a camera, to the role that camera is given. When its camera is left
+  with no role and another camera takes the role, the file is set aside in the calibration history
+  (`history/<date>/` in the calibration directory, from where it can be copied back); when its role is left
+  empty, it stays where it is.
+- **What stays.** The Rectification tool's saved choice for a role stays with the role: it is the view wanted of
+  that role, and the next start judges it against the lens now under the role. `head_camera_extrinsics.json`
+  says where one camera sits on the headset and is never moved: while another camera fills the head role it is
+  refused by the camera it names, so run the headset calibration for the new head camera, and it is used again
+  once the head role returns to the camera it names. `wrist_calibration_offsets.json` belongs to no camera.
+- **A file that names no camera only warns.** A lens file, or `head_camera_extrinsics.json`, may name no
+  camera: one made by another tool, placed by hand, or solved by a version of this software that wrote no
+  camera into it. Such a file holds nothing, with one camera assigned or several, with a station in use and
+  with none: the Devices checklist's Camera calibration item warns, the launcher prints a warning where it
+  corrects with such a lens, and takes are recorded. The Station tab lists the file and asks whether it is the
+  lens (or the head position) of the camera now in its role. Confirming writes that camera's name into the
+  file, after keeping the file as it was in the calibration history; it names the camera the question showed,
+  and confirms nothing when another camera fills the role by then. If unsure, calibrate instead.
+- **A change of hands records such a file first.** When a role's camera becomes another camera, or none, while
+  the role's lens file (for the head role, also the head position) names no camera, the save records the file as
+  that of the camera that fills the role until the change, and then treats it as any file that names its camera:
+  the lens follows that camera, is set aside or stays, and the head position stays and holds takes until the
+  headset calibration is run for the new head camera. The page says so before the save:
+  *left_wrist_camera_intrinsics.json names no camera: it is recorded as the lens of 'cam_b', which fills the
+  left wrist role now*. So no role passes from one camera to another with its file left behind unnamed, and
+  clearing a role before giving it to another camera comes to the same. A role that had no camera records
+  nothing: giving it one leaves its file where it is, with the warning above, so the first camera given a role
+  whose file names none is the station's to get right. A file that cannot be read never moves and is never
+  written.
+- **What stops a save.** A lens that would have to take the place of a file that stays (one that names no camera
+  under a role whose camera does not change or that no camera fills, or one that cannot be read), and a file
+  that would be recorded as the lens of a camera another file already names. The sentence names the file and
+  says what to do first, and nothing is changed.
+- **The page says what a change will do** to the files before it is made, and what was done after it: before a
+  save of the roles, and with *Confirm* and *Cancel* before another station is put in use, before *No station*,
+  and before the station in use is deleted. Where the change would be refused, the reason is shown and it cannot
+  be confirmed.
+- **All or nothing.** Every file a move replaces, takes from a role's name or writes a camera into is first kept
+  in the calibration history, and the move is noted in `role_change_journal.json` in the calibration directory
+  until it is complete. While the note is there no take is recorded, no change of the roles and no calibration
+  install is accepted, and the launcher does not start, since it moves no file itself. A backend start ends
+  it: it finishes the move, or, where the move had changed no file yet and can no longer be finished, drops it
+  and leaves the files and the roles as they were, and the Station tab says which. Where a start can do
+  neither, the note stays and the Station tab and the launcher say what to do (see
+  [`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md#when-the-camera-roles-change)).
+- **A solve belongs to the camera it was made of.** A calibration solved for the camera in a role is not
+  installed once the role has gone to another camera, or to none, and not while a move is unfinished: solve a
+  take of the camera now in the role, or give the role back.
+- **Every change of the roles in effect goes this way**: saving the station in use, putting another station in
+  use or none, deleting the station in use, and saving the Camera setup while no station is in use. The stations
+  of one PC share its calibration directory and a camera is its stream id, so two rigs whose streams carry the
+  same ids need a calibration directory each. Saving a station that is not in use moves nothing. While a take is
+  recorded every such change is refused.
+- **The launcher moves no file and writes a camera into none.** A start whose `--stream-role` would give a
+  camera another role than the one its lens file lies under is refused, with the file's name: assign the cameras
+  on the page, which moves it. A launch script that passes the flag at every start is refused so once its roles
+  cross lens files that name their cameras; drop the flag from it. A lens file that lies under another camera's
+  role without having been moved (a file copied there by hand, a registry edited by hand) is still refused by
+  the camera it names: the Station tab and the Devices checklist say so, no take is recorded, with a station in
+  use and with none, and the launcher does not start with that role's correction switched on.
+- **A session says which camera filled each role.** Every session carries `camera_roles.json`, written as the
+  session opens, so a recording can be read against the roles of its day after the roles, and the files' names,
+  have changed. The take tools give a recorded video its role from that file before they ask the station's
+  roles, and the time-aligned copy of a session carries it.
 
 **Bitrate.** The shipped one-camera profile's 4 Mbit/s is sized for a wireless link between the Orin and the PC.
 Three streams share that link, so what it has to carry is the sum of the three `bitrate_mbps` values. The launcher
