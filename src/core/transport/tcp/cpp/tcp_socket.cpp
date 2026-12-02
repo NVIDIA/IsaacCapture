@@ -165,15 +165,20 @@ void try_listen(int fd, const addrinfo& ai, int backlog)
     set_blocking(fd, false);
 }
 
-//! Runs `attempt` on a fresh socket for each resolved address; the first that does not throw wins. `what` names
-//! the caller.
+//! Runs `attempt(fd, address, untried)` on a fresh socket for each resolved address, where `untried` counts this
+//! address and the ones after it; the first that does not throw wins. `what` names the caller.
 template <typename Attempt>
 TcpSocket for_each_address(const Endpoint& endpoint, bool passive, const char* what, Attempt attempt)
 {
     const AddrInfoList addresses = resolve(endpoint, passive);
     std::string errors;
-
+    size_t untried = 0;
     for (const addrinfo* ai = addresses.get(); ai != nullptr; ai = ai->ai_next)
+    {
+        ++untried;
+    }
+
+    for (const addrinfo* ai = addresses.get(); ai != nullptr; ai = ai->ai_next, --untried)
     {
         try
         {
@@ -183,7 +188,7 @@ TcpSocket for_each_address(const Endpoint& endpoint, bool passive, const char* w
                 throw std::runtime_error(errno_string("socket"));
             }
             TcpSocket socket(fd);
-            attempt(fd, *ai);
+            attempt(fd, *ai, untried);
             return socket;
         }
         catch (const std::runtime_error& e)
@@ -223,17 +228,28 @@ TcpSocket& TcpSocket::operator=(TcpSocket&& other) noexcept
 
 TcpSocket TcpSocket::connect(const Endpoint& endpoint, std::chrono::milliseconds timeout)
 {
-    // One deadline for every resolved address together, not one timeout each.
+    // One deadline for every resolved address together, not one timeout each. Each attempt gets an equal share of
+    // the time left, so an address that hangs cannot leave the ones after it no time at all.
     const std::optional<std::chrono::steady_clock::time_point> deadline =
         timeout.count() < 0 ? std::nullopt : std::optional(std::chrono::steady_clock::now() + timeout);
-    return for_each_address(
-        endpoint, false, "connect", [deadline](int fd, const addrinfo& ai) { try_connect(fd, ai, deadline); });
+    return for_each_address(endpoint, false, "connect",
+                            [deadline](int fd, const addrinfo& ai, size_t untried)
+                            {
+                                std::optional<std::chrono::steady_clock::time_point> attempt_deadline = deadline;
+                                if (deadline)
+                                {
+                                    const auto now = std::chrono::steady_clock::now();
+                                    const auto left = std::max(*deadline - now, std::chrono::steady_clock::duration{});
+                                    attempt_deadline = now + left / static_cast<int64_t>(untried);
+                                }
+                                try_connect(fd, ai, attempt_deadline);
+                            });
 }
 
 TcpSocket TcpSocket::listen(const Endpoint& endpoint, int backlog)
 {
     return for_each_address(
-        endpoint, true, "listen", [backlog](int fd, const addrinfo& ai) { try_listen(fd, ai, backlog); });
+        endpoint, true, "listen", [backlog](int fd, const addrinfo& ai, size_t) { try_listen(fd, ai, backlog); });
 }
 
 TcpSocket TcpSocket::accept(std::chrono::milliseconds timeout, std::string* peer)

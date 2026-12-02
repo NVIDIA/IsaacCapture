@@ -126,6 +126,24 @@ private:
     std::thread m_watchdog;
 };
 
+//! Families of the addresses an empty host resolves to, in the order TcpSocket::connect tries them (same hints).
+std::vector<int> loopback_families()
+{
+    addrinfo hints{};
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    hints.ai_flags = AI_NUMERICSERV;
+    addrinfo* head = nullptr;
+    REQUIRE(getaddrinfo(nullptr, "1", &hints, &head) == 0);
+    std::vector<int> families;
+    for (const addrinfo* ai = head; ai != nullptr; ai = ai->ai_next)
+    {
+        families.push_back(ai->ai_family);
+    }
+    freeaddrinfo(head);
+    return families;
+}
+
 //! Connections that fill `listener`'s accept queue (backlog 0), so the kernel drops the SYN of any further connect and
 //! that connect stays pending until its timeout.
 std::vector<TcpSocket> fill_accept_queue(const TcpSocket& listener, const char* host)
@@ -408,18 +426,7 @@ TEST_CASE("TcpSocket::connect has one timeout for all resolved addresses", "[tra
 {
     // An empty host resolves to the loopback address of each family (::1 and 127.0.0.1); one dual-stack listener with
     // a full accept queue drops the SYN of both.
-    addrinfo hints{};
-    hints.ai_family = AF_UNSPEC;
-    hints.ai_socktype = SOCK_STREAM;
-    hints.ai_flags = AI_NUMERICSERV;
-    addrinfo* head = nullptr;
-    REQUIRE(getaddrinfo(nullptr, "1", &hints, &head) == 0);
-    size_t addresses = 0;
-    for (const addrinfo* ai = head; ai != nullptr; ai = ai->ai_next)
-    {
-        ++addresses;
-    }
-    freeaddrinfo(head);
+    const size_t addresses = loopback_families().size();
     if (addresses < 2)
     {
         SKIP("the loopback name resolves to " << addresses << " address(es)");
@@ -452,6 +459,50 @@ TEST_CASE("TcpSocket::connect has one timeout for all resolved addresses", "[tra
                     << " addresses");
     CHECK(elapsed > kTimeout - std::chrono::milliseconds{ 100 }); // timed out, not refused at once
     CHECK(elapsed < kTimeout + std::chrono::milliseconds{ 300 });
+}
+
+TEST_CASE("TcpSocket::connect leaves each later address its share of the timeout", "[transport_tcp][unit]")
+{
+    // An empty host resolves to the loopback address of each family. The first one hangs (its listener's accept
+    // queue is full, so the SYN is dropped) and the second one accepts, on the same port.
+    const std::vector<int> families = loopback_families();
+    if (families.size() != 2 || families[0] == families[1])
+    {
+        SKIP("the loopback name does not resolve to one address of each family");
+    }
+    const auto loopback = [](int family) { return family == AF_INET6 ? "::1" : "127.0.0.1"; };
+
+    std::optional<TcpSocket> hanging;
+    std::optional<TcpSocket> accepting;
+    for (int attempt = 0; attempt < 20 && !accepting; ++attempt)
+    {
+        try
+        {
+            hanging.emplace(TcpSocket::listen(Endpoint{ loopback(families[0]), 0 }, 0));
+            accepting.emplace(TcpSocket::listen(Endpoint{ loopback(families[1]), hanging->local_port() }, 4));
+        }
+        catch (const std::runtime_error& e)
+        {
+            if (!hanging)
+            {
+                SKIP("no " << loopback(families[0]) << " loopback: " << e.what());
+            }
+            hanging.reset(); // the port is taken in the other family: try another one
+        }
+    }
+    REQUIRE(accepting);
+    const std::vector<TcpSocket> held = fill_accept_queue(*hanging, loopback(families[0]));
+    REQUIRE_FALSE(held.empty());
+
+    constexpr std::chrono::milliseconds kTimeout{ 1000 };
+    const auto start = std::chrono::steady_clock::now();
+    REQUIRE_NOTHROW(TcpSocket::connect(Endpoint{ "", hanging->local_port() }, kTimeout));
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+
+    INFO("connected after " << std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count() << " ms");
+    // The first address got half of the timeout, not all of it: on a real network the second one needs a round trip.
+    CHECK(elapsed > kTimeout / 2 - std::chrono::milliseconds{ 100 });
+    CHECK(elapsed < kTimeout / 2 + std::chrono::milliseconds{ 250 });
 }
 
 TEST_CASE("TcpSocket::accept reports running out of descriptors as transient", "[transport_tcp][unit]")

@@ -51,7 +51,7 @@ public:
     TcpSocket& operator=(const TcpSocket&) = delete;
 
     //! Throws std::runtime_error when no address connects within the timeout, which covers all resolved addresses
-    //! together.
+    //! together; each attempt gets the time left divided by the number of addresses not yet tried.
     static TcpSocket connect(const Endpoint& endpoint, std::chrono::milliseconds timeout);
     //! Throws std::runtime_error when bind/listen fails. Port 0 picks an ephemeral port.
     static TcpSocket listen(const Endpoint& endpoint, int backlog);
