@@ -322,7 +322,12 @@ private:
     void handshake(const SessionFactory& session_factory)
     {
         std::vector<uint8_t> bytes;
-        if (m_transport->receive(bytes, kHandshakeTimeout) != ReceiveResult::Ok)
+        const ReceiveResult received = m_transport->receive(bytes, kHandshakeTimeout);
+        if (received == ReceiveResult::Malformed)
+        {
+            refuse_handshake("bad HELLO (malformed frame: bad magic or payload over the size limit)");
+        }
+        if (received != ReceiveResult::Ok)
         {
             refuse_handshake("bad HELLO (no frame)");
         }

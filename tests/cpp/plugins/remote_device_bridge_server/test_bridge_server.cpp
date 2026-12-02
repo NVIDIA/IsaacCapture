@@ -1243,3 +1243,28 @@ TEST_CASE("BridgeServer takes a wrist rate up to 1000 Hz and refuses more", "[re
     options.wrist_rate_hz = 1001;
     REQUIRE_THROWS_AS(BridgeServer(options, factory), std::invalid_argument);
 }
+
+TEST_CASE("A malformed first frame is refused as malformed, not as missing", "[remote_device_bridge][unit]")
+{
+    BridgeProcess bridge;
+    std::vector<uint8_t> bad_magic = protocol::encode_frame(protocol::FrameType::Hello, protocol::kSessionChannelId, {});
+    bad_magic[0] ^= 0xFF;
+    std::vector<uint8_t> too_long = protocol::encode_frame(protocol::FrameType::Hello, protocol::kSessionChannelId, {});
+    const uint32_t over_limit = protocol::kMaxPayloadSize + 1;
+    for (size_t i = 0; i < sizeof(over_limit); ++i)
+    {
+        too_long[protocol::kPayloadSizeOffset + i] = static_cast<uint8_t>(over_limit >> (8 * i));
+    }
+    for (const std::vector<uint8_t>& frame : { bad_magic, too_long })
+    {
+        auto transport =
+            std::make_unique<TcpTransport>(TcpSocket::connect(Endpoint{ "127.0.0.1", bridge.port() }, kWait));
+        REQUIRE(transport->send(frame.data(), frame.size()));
+        std::vector<uint8_t> bytes;
+        REQUIRE(transport->receive(bytes, kWait) == ReceiveResult::Ok);
+        const protocol::Frame ack = protocol::split_frame(std::move(bytes));
+        REQUIRE(ack.header.type == protocol::FrameType::HelloAck);
+        CHECK(protocol::decode_hello_ack(ack.payload).reason ==
+              "bad HELLO (malformed frame: bad magic or payload over the size limit)");
+    }
+}
