@@ -105,6 +105,8 @@ class PluginType(IntEnum):
 
 class ManusDataset(IntEnum):
     HUMAN = 1
+    #: The gloves' raw fingertip sensors. Off unless requested.
+    SENSORS = 2
 
 
 class ManusCalibrationCatalogStatus(IntEnum):

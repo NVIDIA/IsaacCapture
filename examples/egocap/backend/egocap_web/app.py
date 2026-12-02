@@ -85,6 +85,7 @@ from .operator_settings import router as operator_settings_router
 from .preview_protocol import capture_session_facts
 from .preview_routes import router as preview_router
 from .recording_adapter import (
+    MANUS_GLOVE_SENSORS_SPEC,
     MANUS_GLOVE_SPEC,
     MANUS_POSE_STREAMS,
     PICO_CONTROLLER_SPEC,
@@ -397,6 +398,7 @@ def _recording_config_factory(
     opens_sessions: bool = True,
     glove_assets: Callable[[], tuple[CalibrationAsset, ...]] | None = None,
     roles_record: Callable[[], tuple[CalibrationAsset, ...]] | None = None,
+    manus_sensors: bool = False,
 ):
     """Builds the real ``ServiceConfig`` lazily, read fresh each time the
     coordinator actually opens/reopens a session (not once at import time)
@@ -486,7 +488,10 @@ def _recording_config_factory(
         )
         config = ServiceConfig(
             output_root=output_root,
-            numeric_sources=(PICO_CONTROLLER_SPEC, MANUS_GLOVE_SPEC),
+            numeric_sources=(
+                PICO_CONTROLLER_SPEC,
+                MANUS_GLOVE_SENSORS_SPEC if manus_sensors else MANUS_GLOVE_SPEC,
+            ),
             video_sources=video_sources,
             qc=QcConfig(required_sources=required, capture=capture_qc, not_required_when_exempt=gloves),
             # A take the checks mark bad is finalized apart from its session where the station says so.
@@ -937,6 +942,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             if resolved_station is not None
             else DEFAULT_VIDEO_ENCODER,
             video_encoder_options=resolved_station.video_encoder_options if resolved_station is not None else None,
+            manus_sensors=config.manus_sensors,
             session_files=session_files,
             qc_policy=qc_policy,
             opens_sessions=opens_sessions,
@@ -979,6 +985,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         tracking_latency=resolved_station.latency if resolved_station is not None else None,
         # Written into each take's record when it starts: a take recorded from the mock is never uploaded.
         capture_is_synthetic=lambda: _capture_is_synthetic(monitor),
+        manus_sensors=config.manus_sensors,
         capture_facts=lambda: capture_session_facts(monitor.native),
         # A practice batch stays one across a restart of the backend: nothing recorded after it becomes data
         # until the operator starts a real batch.

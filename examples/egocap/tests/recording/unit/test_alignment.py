@@ -345,6 +345,24 @@ def test_glove_poses_are_elementwise_linear_never_slerped():
 
 
 @pytest.mark.parametrize("side", ["left", "right"])
+def test_a_sensor_stack_is_never_blended_with_an_unreported_one(side):
+    assert FRAME_FIELD_RULES["ManusFrame"][f"{side}_sensor_pose"] == "present"
+
+    reported = np.tile(np.eye(4), (5, 1, 1))
+    later = reported.copy()
+    later[:, 0, 3] = 2.0
+    times = np.array([0.0, 1.0, 2.0, 3.0])
+    values = np.stack([np.zeros((5, 4, 4)), reported, later, np.zeros((5, 4, 4))])
+    out = interpolate_field("present", times, values, np.array([0.4, 0.6, 1.5, 2.4, 2.6]))
+
+    assert not out[0].any() and not out[4].any(), "nearer the unreported sample"
+    np.testing.assert_array_equal(out[1], reported)
+    np.testing.assert_array_equal(out[3], later)
+    np.testing.assert_allclose(out[2][:, 0, 3], 1.0)
+    np.testing.assert_allclose(out[2][:, 3, 3], 1.0)
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
 def test_glove_sensors_are_linear_and_their_counts_nearest(side):
     rules = FRAME_FIELD_RULES["ManusFrame"]
     assert [rules[f"{side}_sensor_{kind}"] for kind in ("position", "orientation", "rotation")] == ["linear"] * 3

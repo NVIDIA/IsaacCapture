@@ -26,6 +26,7 @@ import pytest
 from capture_server import protocol as capture_protocol
 from capture_server.client import CameraImage, CaptureFrame
 from egocap_web.recording_adapter import (
+    MANUS_GLOVE_SENSORS_SPEC,
     MANUS_GLOVE_SPEC,
     PICO_CONTROLLER_SPEC,
     RecordingAdapterError,
@@ -40,6 +41,7 @@ from egocap_web.recording_adapter import (
     convert_hand_pose,
     convert_head_pose,
     convert_raw_item,
+    convert_sensor_pose,
     oxr_fingertips_to_manus_skeleton,
     pose7d_to_matrix,
     validate_tracking_descriptor,
@@ -277,6 +279,51 @@ def test_build_manus_glove_fields_present_when_both_hands_valid():
     assert fields is not None
     assert fields["left_hand_pose"].shape == (25, 4, 4)
     assert fields["right_hand_pose"].shape == (25, 4, 4)
+    assert set(fields) == {spec.name for spec in MANUS_GLOVE_SPEC.fields}, "no sensors unless requested"
+
+
+def test_convert_sensor_pose_is_all_zero_when_the_glove_reported_none():
+    t = tracking_dict(**{"manus_left.sensor_present": 0})
+    assert not convert_sensor_pose(t, "left").any()
+    assert convert_sensor_pose(t, "right")[:, 3, 3].tolist() == [1.0] * 5
+
+
+def test_convert_sensor_pose_is_the_same_for_either_sign_of_a_quaternion():
+    quats = np.tile(np.array([0.0, 0.6, 0.0, 0.8], dtype=np.float32), (5, 1))
+    pose = convert_sensor_pose(tracking_dict(**{"manus_left.sensor_orientations": quats}), "left")
+    flipped = convert_sensor_pose(tracking_dict(**{"manus_left.sensor_orientations": -quats}), "left")
+
+    np.testing.assert_allclose(flipped, pose, atol=1e-7)
+    np.testing.assert_allclose(
+        pose[0, :3, :3], [[0.28, 0.0, 0.96], [0.0, 1.0, 0.0], [-0.96, 0.0, 0.28]], atol=1e-6
+    )
+    np.testing.assert_allclose(pose[2, :3, 3], [0.07, 0.08, 0.09], atol=1e-7)
+
+
+def test_requested_sensors_are_recorded_with_how_many_each_glove_reported():
+    fields = build_manus_glove_fields(tracking_dict(**{"manus_right.sensor_present": 0}), sensors=True)
+
+    assert set(fields) == {spec.name for spec in MANUS_GLOVE_SENSORS_SPEC.fields}
+    assert (fields["left_sensor_count"], fields["right_sensor_count"]) == (5, 0)
+    assert fields["left_sensor_pose"].shape == (5, 4, 4)
+    assert not fields["right_sensor_pose"].any()
+
+
+def test_requested_sensors_are_kept_when_a_hand_skeleton_is_untracked():
+    valid = np.ones(26, dtype=np.uint8)
+    valid[1] = 0  # right wrist untracked
+    fields = build_manus_glove_fields(tracking_dict(**{"hand_right.joint_valid": valid}), sensors=True)
+
+    assert fields["right_sensor_count"] == 5
+    assert not fields["right_hand_pose"].any(), "an untracked hand is all zero, never fabricated"
+    assert fields["left_hand_pose"].any()
+
+
+def test_requested_sensors_row_is_omitted_when_neither_skeleton_nor_sensors_are_there():
+    valid = np.ones(26, dtype=np.uint8)
+    valid[1] = 0
+    absent = {"hand_right.joint_valid": valid, "manus_left.sensor_present": 0, "manus_right.sensor_present": 0}
+    assert build_manus_glove_fields(tracking_dict(**absent), sensors=True) is None
 
 
 # --- descriptor validation ----------------------------------------------------

@@ -94,8 +94,19 @@ MANUS_GLOVE_SPEC = NumericSourceSpec(
         # tells that apart from a genuinely valid pose that is zero. Slots follow the pose's joint order.
         FieldSpec("left_hand_joint_valid", "bool", (25,)),
         FieldSpec("right_hand_joint_valid", "bool", (25,)),
+    ),
+    "ManusFrame",
+)
+#: The glove source of a session that requested the raw fingertip sensors: per hand, the sensor transforms
+#: and how many of them the glove reported.
+MANUS_GLOVE_SENSORS_SPEC = NumericSourceSpec(
+    MANUS_GLOVE_SOURCE,
+    (
+        *MANUS_GLOVE_SPEC.fields,
         FieldSpec("left_sensor_pose", "float64", (5, 4, 4)),
         FieldSpec("right_sensor_pose", "float64", (5, 4, 4)),
+        FieldSpec("left_sensor_count", "int64"),
+        FieldSpec("right_sensor_count", "int64"),
     ),
     "ManusFrame",
 )
@@ -343,32 +354,32 @@ def convert_hand(tracking: dict[str, np.ndarray], side: Side) -> tuple[np.ndarra
 
 def build_manus_glove_row(
     tracking: dict[str, np.ndarray],
+    sensors: bool = False,
 ) -> tuple[dict[str, np.ndarray] | None, tuple[int, int]]:
-    """One ``manus_glove`` row and the per-side skip reasons ``(left, right)``.
+    """One glove row and per-hand reasons when the row is omitted.
 
-    The row is ``None`` unless both wrists are valid this tick. Whole-row validity policy, matching
-    ``pico_controller``'s combined gating: a tick with one untracked hand is omitted ENTIRELY for this source and
-    never backfilled with a stale or fabricated pose. A side that has a pose but is omitted because the other
-    side has none has reason ``SKIP_NONE``.
+    Without sensors both wrist frames are required. Requested sensors keep a row when a glove reports them;
+    a hand without its wrist frame then has zero pose and no valid output joint slots.
     """
-    left, left_valid, left_reason = convert_hand(tracking, "left")
-    right, right_valid, right_reason = convert_hand(tracking, "right")
-    if left is None or right is None:
-        return None, (left_reason, right_reason)
-    row = {
-        "left_hand_pose": left,
-        "right_hand_pose": right,
-        "left_hand_joint_valid": left_valid,
-        "right_hand_joint_valid": right_valid,
-        "left_sensor_pose": convert_sensor_pose(tracking, "left"),
-        "right_sensor_pose": convert_sensor_pose(tracking, "right"),
-    }
+    hands = {side: convert_hand(tracking, side) for side in ("left", "right")}
+    counts = {side: 5 * int(tracking[f"manus_{side}.sensor_present"]) for side in hands} if sensors else {}
+    # Raw sensors remain useful without a hand skeleton; otherwise the existing whole-row gate still holds.
+    if any(hand[0] is None for hand in hands.values()) and not any(counts.values()):
+        return None, (hands["left"][2], hands["right"][2])
+    row: dict[str, np.ndarray] = {}
+    for side, (pose, valid, _) in hands.items():
+        # Without a wrist frame no relative joint pose is valid, even when a native finger is tracked.
+        row[f"{side}_hand_pose"] = pose if pose is not None else np.zeros((25, 4, 4), dtype=np.float64)
+        row[f"{side}_hand_joint_valid"] = valid if pose is not None else np.zeros(25, dtype=bool)
+        if sensors:
+            row[f"{side}_sensor_pose"] = convert_sensor_pose(tracking, side)
+            row[f"{side}_sensor_count"] = np.int64(counts[side])
     return row, (SKIP_NONE, SKIP_NONE)
 
 
 def convert_sensor_pose(tracking: dict[str, np.ndarray], side: Side) -> np.ndarray:
     """One hand's (5,4,4) raw fingertip-sensor transforms in the Manus SDK frame, thumb to little finger; all
-    zero, like an invalid hand joint, when the glove reported none this tick.
+    zero, like an invalid hand joint, when the glove reported none this tick (``{side}_sensor_count`` is 0).
 
     Recorded as transforms, not quaternions: the SDK flips a quaternion's sign between samples, which the
     element-wise interpolation of time alignment cannot cross. A rotation matrix has no second form."""
@@ -383,9 +394,11 @@ def convert_sensor_pose(tracking: dict[str, np.ndarray], side: Side) -> np.ndarr
     return pose
 
 
-def build_manus_glove_fields(tracking: dict[str, np.ndarray]) -> dict[str, np.ndarray] | None:
+def build_manus_glove_fields(
+    tracking: dict[str, np.ndarray], sensors: bool = False
+) -> dict[str, np.ndarray] | None:
     """The ``manus_glove`` row alone, or ``None`` when a hand is omitted; see :func:`build_manus_glove_row`."""
-    return build_manus_glove_row(tracking)[0]
+    return build_manus_glove_row(tracking, sensors)[0]
 
 
 # --- camera conversion --------------------------------------------------------
@@ -467,7 +480,10 @@ class TrackingSkipLog:
 
 
 def convert_capture_frame(
-    frame: CaptureFrame, latency: Mapping[str, float] | None = None, skips: TrackingSkipLog | None = None
+    frame: CaptureFrame,
+    latency: Mapping[str, float] | None = None,
+    skips: TrackingSkipLog | None = None,
+    manus_sensors: bool = False,
 ) -> list[NumericSample]:
     """Decodes one raw tracking payload and converts it into zero, one or
     two ``NumericSample``s (``pico_controller``/``manus_glove``), each
@@ -491,7 +507,7 @@ def convert_capture_frame(
                 PICO_CONTROLLER_SOURCE, capture_time, receive_time, pico_fields, continuity, frame.sequence
             )
         )
-    manus_fields, skip_reasons = build_manus_glove_row(tracking)
+    manus_fields, skip_reasons = build_manus_glove_row(tracking, manus_sensors)
     if manus_fields is None and skips is not None:
         # Deliberate gating, kept with its sequence so it is not mistaken for a gap of unknown cause.
         skips.record(frame.sequence, *skip_reasons)
@@ -531,14 +547,17 @@ def _raw_item_stage(raw_item: RawItem) -> tuple[str, str]:
 
 
 def convert_raw_item(
-    raw_item: RawItem, latency: Mapping[str, float] | None = None, skips: TrackingSkipLog | None = None
+    raw_item: RawItem,
+    latency: Mapping[str, float] | None = None,
+    skips: TrackingSkipLog | None = None,
+    manus_sensors: bool = False,
 ) -> list[NumericSample | VideoSample]:
     """The default, real conversion dispatch -- CPU-bound (JPEG decode,
     pose math), so ``RecordingIngress`` always runs this inside its
     bounded consumer (off the synchronous capture-callback path that
     calls ``offer()``), via a worker executor, never before the queue."""
     if isinstance(raw_item, CaptureFrame):
-        return list(convert_capture_frame(raw_item, latency, skips))
+        return list(convert_capture_frame(raw_item, latency, skips, manus_sensors))
     if isinstance(raw_item, CameraImage):
         return [convert_camera_image(raw_item, raw_item.name)]
     if isinstance(raw_item, VideoSample):

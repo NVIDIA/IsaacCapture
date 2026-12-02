@@ -55,6 +55,26 @@ async def test_monitor_reaches_begun_against_real_mock_server(unused_tcp_port):
         await _stop_server(server)
 
 
+@pytest.mark.parametrize(
+    "datasets",
+    [(p.ManusDataset.HUMAN,), (p.ManusDataset.HUMAN, p.ManusDataset.SENSORS)],
+    ids=["default", "sensors"],
+)
+async def test_monitor_requests_the_configured_manus_datasets(unused_tcp_port, datasets):
+    server = await _start_server(unused_tcp_port)
+    try:
+        config = _config(unused_tcp_port, plugins=(p.PluginType.MANUS,), manus_datasets=datasets)
+        monitor = CaptureStatusMonitor(config, backend_instance_id="b1")
+        await monitor.start()
+        await _poll_until(lambda: monitor.snapshot().running)
+
+        assert monitor.native.started.effective_config.plugins[0].datasets == datasets
+
+        await monitor.stop()
+    finally:
+        await _stop_server(server)
+
+
 async def test_monitor_reports_terminal_on_explicit_stop(unused_tcp_port):
     server = await _start_server(unused_tcp_port)
     try:

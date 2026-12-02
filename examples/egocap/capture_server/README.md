@@ -182,7 +182,7 @@ async def query_devices(self) -> tuple[protocol.DeviceEntry, ...]: ...
 | Constructor `url` | Nonempty `str`, a `ws://` or `wss://` station URL. | Identifies the remote capture server. Construction creates an idle client without connecting. |
 | `sources` | Sequence of unique `SourceType`: `HEAD=1`, `CONTROLLERS=2`, `HANDS=3`. Required; an empty sequence is allowed. | Chooses tracking outputs. CONTROLLERS selects both controller sides; HANDS selects both hand sides. An empty sequence supports camera-only capture. |
 | `cameras` | Sequence of `CameraSelection`, default empty; at most three, with unique names. | Selects station-configured cameras by logical name and type. |
-| `plugins` | Sequence of unique plugins: a `PluginType` (`MANUS=1`) or a `ManusPluginConfig` that also names MCAL files; default empty. | Enables these tracking plugins. Manus uses its HUMAN dataset and is optional: missing plugin discovery does not itself require session failure. This selection does not require connected gloves or filter hands by vendor. |
+| `plugins` | Sequence of unique plugins: a `PluginType` (`MANUS=1`) or a `ManusPluginConfig` that also names MCAL files; default empty. | Enables these tracking plugins. Manus uses its HUMAN dataset unless a `ManusPluginConfig` names others in `datasets`, and is optional: missing plugin discovery does not itself require session failure. This selection does not require connected gloves or filter hands by vendor. |
 | Five `on_...` arguments | `Callback[T] \| None`, default None; argument types appear below. | Registers notifications. None discards that notification; it does not disable acquisition. |
 
 An empty `sources` sequence together with any enabled plugin is rejected as `INVALID_CONFIG`: an enabled plugin needs IC actually entered for discovery to run, but the real IC graph-construction API rejects an empty output mapping outright, so that combination has no valid native graph to build. Plugin requests are otherwise independent of output subscriptions — a session can enable Manus without selecting `HANDS`, and vice versa; only the specific zero-sources-with-an-enabled-plugin combination is rejected, not any particular source choice. Camera-only capture (empty `sources`, no enabled plugin) remains supported and never enters IC.
@@ -390,7 +390,7 @@ The client validates the wire SessionInit notification and converts it to Captur
 | `plugin` | `PluginType`: `MANUS=1`. | Plugin kind. |
 | `enabled` | `bool` | Whether the station launches it; true for a plugin selected through start. |
 | `required` | `bool` | Whether failure to discover the plugin fails startup; false for start selections. It does not require connected gloves. |
-| `datasets` | `tuple[ManusDataset, ...]`: `HUMAN=1`. | Requested live human-skeleton dataset. start selects HUMAN. |
+| `datasets` | `tuple[ManusDataset, ...]`: `HUMAN=1`, `SENSORS=2`. | Requested plugin outputs. start selects HUMAN unless a `ManusPluginConfig` names others. |
 | `left_calibration`, `right_calibration` | `str` or omitted: an `.mcal` basename. | MCAL file for that glove, chosen from the server's MCAL folder (see Device query). Omitted when none was selected. |
 
 #### CaptureClock
@@ -610,7 +610,7 @@ All enums are IntEnum classes. Supply enum members to the Python API; incoming n
 | `CaptureStatusType` | `STARTING=1`, `BEGUN=2`, `STATUS_CHANGE=3` |
 | `SourceType` | `HEAD=1`, `CONTROLLERS=2`, `HANDS=3` |
 | `PluginType` | `MANUS=1` |
-| `ManusDataset` | `HUMAN=1` |
+| `ManusDataset` | `HUMAN=1`, `SENSORS=2` |
 | `CaptureMode` | `MOCK=0`, `LIVE=1` |
 | `StartupStage` | `INITIALIZING=1`, `WAITING_FOR_HEADSET=2`, `CONNECTING=3`, `STARTING_SOURCES=4` |
 | `StopReason` | `REQUESTED=1`, `OWNER_DISCONNECTED=4`, `SERVER_SHUTDOWN=6`, `IC_ERROR=7`, `IC_EXITED=8`, `CAMERA_ERROR=9` |
@@ -694,7 +694,7 @@ The application chooses source nodes and connects their outputs into an OutputCo
 
 Choosing HandsSource does not select Manus. The native hand implementation enumerates XDev candidates, tries non-display devices before display-device candidates, and retains default session hand trackers as a final fallback. At each update it selects the first active successful candidate independently per hand. Neither HandsSource's HandInput nor the current tracking payload contains a device/provider identity. A valid hand can therefore be an OpenXR headset hand when no Manus hand is active.
 
-Manus is configured separately as a plugin. The server maps a Manus plugin request to IC PluginConfig (`plugin_name` is the manifest name `manus_hand_plugin`, matched exactly by the IC plugin manager; the search path is the package's bundled plugins plus `install/plugins` of the source checkout, where IC's `cmake --install --component manus` places the plugin) and launches its human dataset. The plugin injects 26-joint hands into OpenXR. Its manifest declares left/right hand devices; its status publisher reports their actual hardware/data state. This protocol supports the human dataset only; it does not expose raw flex sensors, haptics or calibration commands.
+Manus is configured separately as a plugin. The server maps a Manus plugin request to IC PluginConfig (`plugin_name` is the manifest name `manus_hand_plugin`, matched exactly by the IC plugin manager; the search path is the package's bundled plugins plus `install/plugins` of the source checkout, where IC's `cmake --install --component manus` places the plugin) and launches its human dataset. The plugin injects 26-joint hands into OpenXR. Its manifest declares left/right hand devices; its status publisher reports their actual hardware/data state. This protocol supports the human dataset and, on request, the raw fingertip sensors; it does not expose haptics or calibration commands.
 
 IC PluginConfig.required means discovery of the plugin is required. It does not mean both physical gloves must be connected before session entry returns. A missing required plugin or source initialization error can raise during startup. A running plugin with missing gloves can coexist with a successfully entered session. No automatic switch from a requested plugin to another plugin is promised.
 
@@ -804,14 +804,14 @@ later session's first device can be different.
 
 `plugins` defaults to an empty array. Each entry selects a defined PluginType and supported output settings. A plugin kind occurs at most once. The server assigns IC's internal instance namespace and returns observed provider IDs as opaque identifiers; clients do not choose or construct those IDs. `enabled` and `required` retain the native PluginConfig semantics. The station owns plugin installation, execution and calibration defaults. The plugin list is independent of the tracking source list: enabling an injector does not subscribe its data automatically.
 
-A plugin is a supporting program started by IC, rather than a physical device. Manus's plugin receives glove data and injects hand skeletons into OpenXR, where HandsSource can read them. It also pushes each glove's raw fingertip-sensor poses, which the server reads whenever the plugin is enabled and sends in the `manus_left`/`manus_right` tracking fields. An instance is one configured launch of that program; its ID gives its status records a namespace so records from different providers do not collide.
+A plugin is a supporting program started by IC, rather than a physical device. Manus's plugin receives glove data and injects hand skeletons into OpenXR, where HandsSource can read them. It also pushes each glove's raw fingertip-sensor poses, which the server reads and sends in the `manus_left`/`manus_right` tracking fields only when the request's `datasets` include SENSORS; the plugin is then launched with `--datasets=human,sensors`, and otherwise with its own default datasets. An instance is one configured launch of that program; its ID gives its status records a namespace so records from different providers do not collide.
 
 | Plugin request field | Allowed contents/default | Meaning and effect |
 |---|---|---|
 | `plugin` | `PluginType`: required, currently only `MANUS=1`. | Selects the server's installed Manus adapter. It is not an executable name or path supplied by the client. |
 | `enabled` | Boolean; default true. | True permits launching the requested plugin; false skips it. A disabled entry does not imply its hardware is absent. |
 | `required` | Boolean; default false, matching native PluginConfig. | True makes missing plugin discovery a startup error. False permits IC to skip a plugin it cannot find. Neither value makes physical glove connection a prerequisite for SessionBegun. |
-| `datasets` | `ManusDataset`: unique nonempty array, currently `HUMAN=1` only, so `[1]`; default `[1]`. | HUMAN enables the 26-joint hand-skeleton injection path. A dataset here is a category of live plugin output, not a recorded training dataset or filesystem directory. |
+| `datasets` | `ManusDataset`: unique nonempty array of `HUMAN=1`, `SENSORS=2`; default `[1]`. | HUMAN enables the 26-joint hand-skeleton injection path. SENSORS adds each glove's raw fingertip sensors to the tracking fields; without it they are reported absent. A dataset here is a category of live plugin output, not a recorded training dataset or filesystem directory. |
 
 HANDS selects generic OpenXR hand outputs. A client requiring Manus hardware checks Manus device status. HandsSource does not provide per-sample provider identity or an exclusive Manus filter, so a valid generic hand sample does not certify Manus origin. Recording requirements remain client policy.
 
@@ -1173,7 +1173,7 @@ The following table explains the values packed into the binary fields. These are
 | Hand `joint_orientations` | Float32 array \[26,4\], xyzw quaternions. | Session-space orientation of each joint, in the same index order as positions. |
 | Hand `joint_radii` | Float32 array \[26\], meters. | Runtime-estimated radius associated with each joint, useful for visualizing or modeling its spatial extent. It is not a confidence score. |
 | Hand `joint_valid` | UINT8 array \[26\], each value 0 or 1. | Whether each joint has a valid position and orientation according to IC. Some joints can be invalid while the hand group remains present. This is not a separate per-joint actively-tracked flag. |
-| `manus_left.sensor_present`, `manus_right.sensor_present` | Independent scalar 0 or 1 per side. | Whether the Manus plugin has pushed a complete five-fingertip raw-sensor set for that glove. It stays 1, on the last set, after a glove stops reporting while the plugin keeps running. |
+| `manus_left.sensor_present`, `manus_right.sensor_present` | Independent scalar 0 or 1 per side. | Whether the Manus plugin is pushing a complete five-fingertip raw-sensor set for that glove. Always 0 unless the request's datasets include SENSORS, and 0 again once the set has not changed for 0.5 s: a glove that stops reporting leaves its last set behind, which is not sent as current. |
 | Manus `sensor_positions` | Float32 array \[5,3\], meters. | Raw fingertip-sensor positions, thumb to little finger, in the Manus SDK frame the plugin configures. These are not session-space positions. |
 | Manus `sensor_orientations` | Float32 array \[5,4\], xyzw quaternions. | Raw fingertip-sensor orientations, in the same order and frame as the positions. |
 
@@ -1321,7 +1321,7 @@ Both binary families use `struct.Struct("<4sBBHQQQ")`:
 | 24 | uint64 LE | Capture-host receive/assembly timestamp, ns. |
 | 32 | bytes | Exactly 2277 tracking bytes or one complete JPEG. |
 
-Tracking messages are 2027 bytes. The session ID is supplied by the active SessionBegun association; do not repeat it per sample. No binary data precedes SessionBegun or follows its matching SessionStopped. A rejection for another ID does not disturb the active stream.
+Tracking messages are 2309 bytes. The session ID is supplied by the active SessionBegun association; do not repeat it per sample. No binary data precedes SessionBegun or follows its matching SessionStopped. A rejection for another ID does not disturb the active stream.
 
 ##### CaptureFrame
 
@@ -1336,7 +1336,7 @@ CaptureImage uses BinaryKind.CAPTURE\_IMAGE=2 and the corresponding camera strea
 | Transport setting | Value and interpretation |
 |---|---|
 | Inbound control-message limit | 64 KiB per complete JSON message. An oversized message closes with WebSocket code 1009. |
-| Tracking message size | Exactly 2027 bytes, including its header. |
+| Tracking message size | Exactly 2309 bytes, including its header. |
 | JPEG payload ceiling | 2 MiB; the complete binary image message is at most 2 MiB plus 32 bytes. The client configures its receive limit for the complete message. |
 | Compression | WebSocket per-message compression is disabled; JPEG is already encoded image data. |
 | Ping interval / timeout | 20 seconds / 20 seconds. Ping/Pong tests transport liveness, not device availability or sample age. |
