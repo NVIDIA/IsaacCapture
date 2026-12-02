@@ -1802,14 +1802,24 @@ takes").
      the root-mean-square distance, in pixels, between each clicked fingertip and where the fitted offset draws it.
    - Beside the error stands the backend's word for the fit, **PASS** or **REVIEW**, by one rule. A fit is to be
      reviewed, in this order, when it stopped at the furthest offset the tool fits (*Stopped at the furthest offset
-     this tool fits.*), when it rests on fewer than 8 clicks over 3 frames (*Too few clicks or frames to judge it:
+     this tool fits.*), when its clicks have a second answer (*These clicks fit the hand turned another way as
+     well as this way, so the fit may be the wrong one of the two. Label more frames that show the hand in other
+     poses.*), when it rests on fewer than 8 clicks over 3 frames (*Too few clicks or frames to judge it:
      at least 8 clicks over 3 frames.*), or when it leaves its clicks further off than 1% of the picture's longer
      side, 12.8 px in a picture 1280 px wide (*Does not match the clicks well: check for a click on the wrong
      fingertip, and that the controller axes follow the controllers. If they do not, repeat the headset
      calibration.*). Otherwise it passes. The sentence is shown under a fit to review. The word is advice: no limit
-     on the error is enforced, and what may be installed is decided as before, by the clicks and frames and the
-     translation limit. After a fit the skeletons are drawn again, so page through the frames and check that the
-     fingertips sit on the fingers.
+     on the error is enforced, and what may be installed is decided as before, by the clicks and frames, the
+     translation limit and whether the clicks have a second answer. After a fit the skeletons are drawn again, so
+     page through the frames and check that the fingertips sit on the fingers.
+   - A fit searched for from every orientation compares the answers its starts reached. When a wrist turned more
+     than 30 degrees from the chosen one leaves the clicks an error that is as good (no more than half as much
+     again, or within the 1% above), the clicks do not say which of the two the hand is: the fit is shown for
+     review with the sentence above and cannot be installed (*The clicks on the left hand fit the hand turned
+     another way as well. Label more frames that show the hand in other poses, and fit again.*). Clicks on one
+     frame do this, and so do frames that all show one pose. On synthetic takes with clicks three pixels off, a
+     wrist a quarter or a half turn from the start about any axis was fitted to within 2 degrees and 5 mm; a
+     search takes a few tenths of a second a hand.
    - A station with no offsets installed starts from zero: *No offsets are installed on this station, so the fit
      starts from zero.* So does one whose installed offsets are not stamped with the tracking they were made with,
      and the band of warnings says so: *wrist_calibration_offsets.json was made with another tracking source or

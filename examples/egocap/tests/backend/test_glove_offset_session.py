@@ -256,7 +256,8 @@ class FakeFits:
     """Stands in for the library's fit: records what each call was given and answers at once.
 
     A hand given at least ``enough`` clicks gets an offset numbered by the call; any other is declined.
-    ``rms_px`` and ``at_limit`` are what the fits report, for a test to change between requests.
+    ``rms_px``, ``at_limit`` and ``ambiguous`` are what the fits report, for a test to change between
+    requests; a fit from one start never reports a second answer, as the library's does not.
     """
 
     def __init__(self, enough: int = 3) -> None:
@@ -264,16 +265,30 @@ class FakeFits:
         self.calls: list[dict] = []
         self.rms_px = 2.5
         self.at_limit = False
+        self.ambiguous = False
 
-    def __call__(self, samples, clicks, side, start, *, earlier=frozenset(), multi_start=False):
+    def __call__(self, samples, clicks, side, start, *, earlier=frozenset(), multi_start=False, good_rms_px=0.0):
         mine = [click for click in clicks if click[1] == side]
         self.calls.append(
-            {"side": side, "start": start, "earlier": set(earlier), "multi_start": multi_start, "clicks": mine}
+            {
+                "side": side,
+                "start": start,
+                "earlier": set(earlier),
+                "multi_start": multi_start,
+                "clicks": mine,
+                "good_rms_px": good_rms_px,
+            }
         )
         if len(mine) < self.enough:
             return None
         offset = WristOffset(rot_deg=(float(len(self.calls)), 0.0, 0.0))
-        return FitResult(offset, rms_px=self.rms_px, n_clicks=len(mine), at_translation_limit=self.at_limit)
+        return FitResult(
+            offset,
+            rms_px=self.rms_px,
+            n_clicks=len(mine),
+            at_translation_limit=self.at_limit,
+            ambiguous=self.ambiguous and multi_start,
+        )
 
     def last(self, side: str) -> dict:
         return [call for call in self.calls if call["side"] == side][-1]
@@ -285,6 +300,10 @@ class FakeFits:
 
 #: Why a fit is shown as REVIEW, as the session words each reason.
 REVIEW_AT_LIMIT = "Stopped at the furthest offset this tool fits."
+REVIEW_AMBIGUOUS = (
+    "These clicks fit the hand turned another way as well as this way, so the fit may be the wrong one of the "
+    "two. Label more frames that show the hand in other poses."
+)
 REVIEW_TOO_FEW = "Too few clicks or frames to judge it: at least 8 clicks over 3 frames."
 REVIEW_POOR = (
     "Does not match the clicks well: check for a click on the wrong fingertip, and that the controller axes "
@@ -293,7 +312,12 @@ REVIEW_POOR = (
 
 
 def fit_entry(
-    clicks: int, frames: int, rms_px: float = 2.5, at_limit: bool = False, review: str | None = None
+    clicks: int,
+    frames: int,
+    rms_px: float = 2.5,
+    at_limit: bool = False,
+    review: str | None = None,
+    ambiguous: bool = False,
 ) -> dict:
     """One hand's fit as the summary shows it: PASS unless ``review`` gives the sentence it is to be reviewed
     with."""
@@ -302,6 +326,7 @@ def fit_entry(
         "clicks": clicks,
         "frames": frames,
         "at_translation_limit": at_limit,
+        "ambiguous": ambiguous,
         "grade": "pass" if review is None else "review",
         "review": review,
     }
@@ -1053,9 +1078,10 @@ def test_three_clicks_matched_exactly_by_a_wrong_orientation_do_not_keep_the_lat
     clicks = [click for click in wrist.true_clicks(samples, TRAP, noise_px=2.0, seed=4) if click[1] == "left"]
     session = memory_session(samples, tmp_path)
     first = session.fit(page_clicks([click for click in clicks if click[0] == 0 and click[2] in (0, 2, 4)]))
-    # The trap is set: no error at all on those clicks, with the wrist most of a half turn wrong.
+    # The trap is set: no error at all on those clicks, with the wrist most of a half turn wrong. The fit
+    # says that the clicks have a second answer, which is the true one.
     assert first["fits"]["left"] == fit_entry(
-        clicks=3, frames=1, rms_px=first["fits"]["left"]["rms_px"], review=REVIEW_TOO_FEW
+        clicks=3, frames=1, rms_px=first["fits"]["left"]["rms_px"], ambiguous=True, review=REVIEW_AMBIGUOUS
     )
     assert first["fits"]["left"]["rms_px"] < 0.1
     assert wrist.rotation_apart_deg(offset_of(first, "left"), TRAP["left"]) > 120.0
@@ -1187,9 +1213,9 @@ def test_installing_writes_the_offsets_file_archives_it_and_stamps_the_ledger(re
     assert record["schema_version"] == 1 and stated["producer"]["tool"] == "wrist_offset_fit"
     assert stated["grade"] is None
     assert stated["install_rule"] == (
-        "Wrist offsets are installed once every hand fitted rests on at least 8 clicks over at least 3 frames "
-        "and its fit did not stop at the translation limit. The fit's error is shown to the operator and not "
-        "limited."
+        "Wrist offsets are installed once every hand fitted rests on at least 8 clicks over at least 3 frames, "
+        "its fit did not stop at the translation limit and its clicks do not fit the hand turned another way as "
+        "well. The fit's error is shown to the operator and not limited."
     )
     for side in SIDES:
         assert stated["evidence"][side] == {
@@ -1285,6 +1311,63 @@ def test_a_fit_the_translation_limit_stopped_is_shown_and_is_not_installed(recor
     assert refusal_of(lambda: session.install("alex", station)) == (409, reason)
     fits.at_limit = False
     assert session.fit(some_clicks("left", PINNING))["install"] == {"allowed": True, "reason": None}
+
+
+def test_a_fit_whose_clicks_have_a_second_answer_says_so_is_not_installed_and_is_searched_for_again(
+    recorded, station, monkeypatch
+):
+    fits = FakeFits()
+    monkeypatch.setattr(glove_offset_session, "optimize", fits)
+    session = _build(recorded, station)
+    session.fit(some_clicks("right", PINNING))
+    fits.ambiguous = True
+    summary = session.fit(some_clicks("left", PINNING))
+    # Enough clicks over enough frames, and still not to be believed: the frames can all show one pose.
+    assert summary["fits"]["left"] == fit_entry(clicks=PINNING, frames=3, ambiguous=True, review=REVIEW_AMBIGUOUS)
+    assert summary["fits"]["right"]["ambiguous"] is False
+    reason = (
+        "The clicks on the left hand fit the hand turned another way as well. "
+        "Label more frames that show the hand in other poses, and fit again."
+    )
+    assert summary["install"] == {"allowed": False, "reason": reason}
+    assert refusal_of(lambda: session.install("alex", station)) == (409, reason)
+    assert not (station / WRIST_OFFSETS).exists()
+    # What a second answer is held against is the error this session takes for a good fit.
+    assert fits.last("left")["good_rms_px"] == summary["review_above_rms_px"] == 0.01 * max(VIDEO_WH)
+    # The search did not settle the hand, so the next fit searches again; the right hand's did.
+    fits.ambiguous = False
+    cleared = session.fit(some_clicks("left", PINNING) + some_clicks("right", PINNING))
+    # Each fit asks for both hands: the left was declined once for want of clicks, then searched for twice.
+    assert fits.starts("left") == [True, True, True] and fits.starts("right") == [True, False, False]
+    assert cleared["fits"]["left"] == fit_entry(clicks=PINNING, frames=3)
+    assert cleared["install"] == {"allowed": True, "reason": None}
+    assert session.fit(some_clicks("left", PINNING))["install"]["allowed"] is True
+    assert fits.starts("left") == [True, True, True, False]
+
+
+def test_clicks_on_one_frame_are_said_to_fit_the_hand_another_way_and_clicks_over_the_take_are_not(
+    recorded, station
+):
+    session = _build(recorded, station)
+    frames = [session.sample(index)["frame_index"] for index in range(10)]
+    clicks = true_clicks(frames)
+    one_frame = session.fit([click for click in clicks if click["sample"] == 4])
+    for side in SIDES:
+        # Nothing wrong with the error: it is what makes this the fit to distrust.
+        assert one_frame["fits"][side]["rms_px"] < 1.0 and one_frame["fits"][side]["ambiguous"] is True
+        assert (one_frame["fits"][side]["grade"], one_frame["fits"][side]["review"]) == (
+            "review",
+            REVIEW_AMBIGUOUS,
+        )
+    assert (
+        one_frame["install"]["allowed"] is False
+        and "both hands fit the hand turned" in one_frame["install"]["reason"]
+    )
+    whole_take = session.fit(clicks)
+    for side in SIDES:
+        assert whole_take["fits"][side]["ambiguous"] is False and whole_take["fits"][side]["grade"] == "pass"
+        assert wrist.rotation_apart_deg(offset_of(whole_take, side), TRUTH[side]) < 1.0
+    assert whole_take["install"] == {"allowed": True, "reason": None}
 
 
 def test_offsets_stay_installed_until_a_fit_moves_them_or_a_reset_takes_them_back(recorded, station, monkeypatch):

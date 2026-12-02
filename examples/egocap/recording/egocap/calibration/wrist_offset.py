@@ -92,6 +92,12 @@ _MAX_EVALUATIONS = 400
 _NO_PIXEL_RESIDUAL_PX = 1e4
 #: Fewer clicks than this cannot pin down a hand's six unknowns.
 _MIN_CLICKS = 3
+#: How far apart in rotation, in degrees, two fitted wrists are before they count as two answers. Starts that
+#: stop short of the same answer end within a few degrees of it; a hand the wrong way round is a quarter turn
+#: or more away.
+_DISTINCT_DEG = 30.0
+#: A second answer whose error is within this many times the chosen one's explains the clicks as well.
+_INDISTINCT_RATIO = 1.5
 
 #: A click: the sample's index, the hand, the finger's index in ``FINGERS``, and the true pixel ``u, v``.
 Click = tuple[int, str, int, float, float]
@@ -147,6 +153,9 @@ class FitResult:
     #: Whether the fit stopped on ``TRANSLATION_BOUND_M``. The wrist may then lie further from the controller
     #: than is fitted, and the offset is the nearest one allowed, not a solution to trust.
     at_translation_limit: bool = False
+    #: Whether a fit from many starts found a wrist turned another way that explains the clicks as well: the
+    #: clicks do not say which of the two the hand is, and the offset is one of them, not a solution to trust.
+    ambiguous: bool = False
 
 
 def wrist_in_controller(offset: WristOffset) -> np.ndarray:
@@ -354,6 +363,24 @@ def _solve(clicks: _ClickSet, base: np.ndarray, translation: np.ndarray) -> tupl
     return float(solution.cost), wrist_pose(solution.x), on_bound
 
 
+def _rotation_apart_deg(first: np.ndarray, second: np.ndarray) -> float:
+    """The angle, in degrees, of the turn between two poses' rotations."""
+    cosine = (np.trace(first[:3, :3].T @ second[:3, :3]) - 1.0) / 2.0
+    return float(np.degrees(np.arccos(np.clip(cosine, -1.0, 1.0))))
+
+
+def _another_answer(
+    clicks: _ClickSet, chosen: np.ndarray, chosen_rms_px: float, reached: Sequence[np.ndarray], good_rms_px: float
+) -> bool:
+    """Whether one of the wrist poses the other starts reached is another answer to the same clicks: turned
+    more than ``_DISTINCT_DEG`` from the chosen one, and leaving the clicks an error that is within
+    ``_INDISTINCT_RATIO`` of the chosen one's or no more than ``good_rms_px``."""
+    as_good = max(good_rms_px, _INDISTINCT_RATIO * chosen_rms_px)
+    return any(
+        _rotation_apart_deg(chosen, pose) > _DISTINCT_DEG and clicks.rms_px(pose) <= as_good for pose in reached
+    )
+
+
 def optimize(
     samples: Sequence[HandSample],
     clicks: Sequence[Click],
@@ -362,14 +389,17 @@ def optimize(
     *,
     earlier: Collection[ClickKey] = frozenset(),
     multi_start: bool = False,
+    good_rms_px: float = 0.0,
 ) -> FitResult | None:
     """Fit one hand's offset to its clicked fingertips, or ``None`` with fewer than three usable clicks.
 
     ``earlier`` holds the keys of clicks an earlier optimisation already used, which then share half the
-    weight. ``multi_start`` also tries every axis-aligned rotation and keeps the lowest robust cost: one
-    start, a zero offset or an installed one the controller no longer sits at, can be too far from the
-    answer in rotation to reach it. A fit that the translation bound stopped is returned with
-    ``at_translation_limit`` set.
+    weight. ``multi_start`` also tries every axis-aligned rotation and keeps the lowest robust cost, so the
+    answer does not depend on the start: one start, a zero offset or an installed one the controller no
+    longer sits at, can be too far from the answer in rotation to reach it. With many starts the fit also
+    says when the clicks have a second answer (``ambiguous``): another start reached a wrist turned another
+    way whose error is as good, ``good_rms_px`` being the error the caller takes for a good fit. A fit that
+    the translation bound stopped is returned with ``at_translation_limit`` set.
     """
     usable = _usable_clicks(samples, clicks, side, start)
     # Too few clicks leave the offset free to slide; the caller keeps the offset it had.
@@ -382,14 +412,21 @@ def optimize(
         turns += [homogeneous(rotation, np.zeros(3)) for rotation in AXIS_ALIGNED_ROTATIONS]
     translation = np.asarray(start.trans_m, dtype=np.float64)
     # Every start scores the same clicks with the same weights, so their costs compare directly.
-    _, pose, on_bound = min((_solve(scored, _CORR @ turn, translation) for turn in turns), key=lambda fit: fit[0])
+    fits = [_solve(scored, _CORR @ turn, translation) for turn in turns]
+    _, pose, on_bound = min(fits, key=lambda fit: fit[0])
+    rms_px = scored.rms_px(pose)
     result = FitResult(
         offset=offset_from_wrist_in_controller(pose),
-        rms_px=scored.rms_px(pose),
+        rms_px=rms_px,
         n_clicks=len(usable),
         at_translation_limit=on_bound,
+        # A few clicks, or one pose seen in every frame, are matched by the hand turned another way too.
+        ambiguous=_another_answer(scored, pose, rms_px, [fit[1] for fit in fits], good_rms_px),
     )
     _LOG.info("wrist offset fit, %s hand: %d clicks, %.2f px RMS", side, result.n_clicks, result.rms_px)
+    # The chosen answer reads like any other, so the log says that it was one of two.
+    if result.ambiguous:
+        _LOG.warning("wrist offset fit, %s hand: the clicks fit another orientation of the hand as well", side)
     # The RMS of a fit the bound stopped can look ordinary, so the log names what the number hides.
     if on_bound:
         _LOG.warning(

@@ -98,8 +98,8 @@ MIN_CLICKS_TO_TRUST = 8
 #: The rule an install is held to (``_install_blocker``), as the installed file states it.
 INSTALL_RULE = (
     f"Wrist offsets are installed once every hand fitted rests on at least {MIN_CLICKS_TO_TRUST} clicks over "
-    f"at least {MIN_FRAMES_TO_TRUST} frames and its fit did not stop at the translation limit. The fit's error "
-    "is shown to the operator and not limited."
+    f"at least {MIN_FRAMES_TO_TRUST} frames, its fit did not stop at the translation limit and its clicks do not "
+    "fit the hand turned another way as well. The fit's error is shown to the operator and not limited."
 )
 #: The RMS above which an offset is taken not to explain its clicks, as a share of the picture's longer side.
 #: In the same measurements a fit left on a wrong orientation kept more than this, and a sound one less.
@@ -110,6 +110,10 @@ _POOR_RMS_SHARE = 0.01
 PASS, REVIEW = "pass", "review"
 #: Why a fit is to be reviewed, in the order the reasons are looked for.
 _REVIEW_AT_LIMIT = "Stopped at the furthest offset this tool fits."
+_REVIEW_AMBIGUOUS = (
+    "These clicks fit the hand turned another way as well as this way, so the fit may be the wrong one of the "
+    "two. Label more frames that show the hand in other poses."
+)
 _REVIEW_TOO_FEW = (
     f"Too few clicks or frames to judge it: at least {MIN_CLICKS_TO_TRUST} clicks over "
     f"{MIN_FRAMES_TO_TRUST} frames."
@@ -160,7 +164,8 @@ class _HandFit:
 
 def _fit_figures(fit: _HandFit | None) -> dict[str, Any] | None:
     """What one hand's install was held against, for the installed file to state; None for a hand whose
-    offset was not fitted in this session and is the one the station already had."""
+    offset was not fitted in this session and is the one the station already had. Whether the clicks had a
+    second answer is not among the figures: a fit that has one is never installed."""
     if fit is None:
         return None
     # Plain numbers: the fit's own may be array scalars, which a JSON file cannot hold.
@@ -397,6 +402,13 @@ class GloveOffsetSession:
                 f"The fit of {_hands(limited)} stopped at the furthest offset this tool fits. "
                 "Strap the controller nearer the wrist and record again."
             )
+        # Clicks that the hand turned another way explains as well do not say which way it is worn.
+        undecided = [side for side in fitted if fits[side].result.ambiguous]
+        if undecided:
+            return (
+                f"The clicks on {_hands(undecided)} fit the hand turned another way as well. "
+                "Label more frames that show the hand in other poses, and fit again."
+            )
         # A few clicks on one frame are matched exactly by offsets that are wrong everywhere else.
         loose = [side for side in fitted if not fits[side].pinned_down]
         if loose:
@@ -409,9 +421,13 @@ class GloveOffsetSession:
     def _grade(self, fit: _HandFit) -> tuple[str, str | None]:
         """The word for one hand's fit, and why when the word is ``REVIEW``: the one rule the page's label goes
         by. A fit passes when it rests on enough clicks over enough frames, did not stop at the furthest offset
-        the tool fits, and leaves its clicks no further off than the limit a sound fit keeps within."""
+        the tool fits, has no second answer, and leaves its clicks no further off than the limit a sound fit
+        keeps within."""
         if fit.result.at_translation_limit:
             return REVIEW, _REVIEW_AT_LIMIT
+        # Said ahead of the count of clicks: it names what is wrong with them, and more of the same would not help.
+        if fit.result.ambiguous:
+            return REVIEW, _REVIEW_AMBIGUOUS
         # An error near zero over a few clicks on one frame says nothing: a wrong offset matches those too.
         if not fit.pinned_down:
             return REVIEW, _REVIEW_TOO_FEW
@@ -427,6 +443,8 @@ class GloveOffsetSession:
             "clicks": fit.result.n_clicks,
             "frames": fit.frames,
             "at_translation_limit": fit.result.at_translation_limit,
+            # Whether the clicks fit the hand turned another way as well; the review sentence says so in words.
+            "ambiguous": fit.result.ambiguous,
             "grade": grade,
             # The sentence the page shows under a fit to review; None for one that passes.
             "review": review,
@@ -541,7 +559,21 @@ class GloveOffsetSession:
         unsettled = side not in progress.settled
         # A zero offset says nothing of the orientation, so there is no good offset for a search to lose.
         start, searched = progress.offsets[side], unsettled and self._start == START_ZERO
-        result = optimize(self._samples, clicks, side, start, earlier=earlier, multi_start=searched)
+
+        def fitted(many_starts: bool) -> FitResult | None:
+            """The library's fit of this hand from where it stands, from one start or from many."""
+            # The error this session takes for a good fit is also what a second answer is held against.
+            return optimize(
+                self._samples,
+                clicks,
+                side,
+                start,
+                earlier=earlier,
+                multi_start=many_starts,
+                good_rms_px=self._poor_rms_px,
+            )
+
+        result = fitted(searched)
         if result is None:
             return None
         fit = _HandFit(result, len(valid))
@@ -549,8 +581,7 @@ class GloveOffsetSession:
         # wrong orientation when its frames show one pose: enough clicks say so, and only they may.
         if not searched and fit.pinned_down and (unsettled or result.rms_px > self._poor_rms_px):
             # The search starts from the offset just tried as well, so it is never the worse of the two.
-            again = optimize(self._samples, clicks, side, start, earlier=earlier, multi_start=True)
-            fit, searched = _HandFit(again or result, len(valid)), True
+            fit, searched = _HandFit(fitted(True) or result, len(valid)), True
         return fit, searched
 
     def fit(self, raw_clicks: Any, calibration_dir: Path | None = None) -> dict[str, Any]:
@@ -579,9 +610,9 @@ class GloveOffsetSession:
                     continue
                 fit, searched = outcome
                 offsets[side], fits[side], fitted = fit.result.offset, fit, True
-                # A search over clicks that pin the hand down has found its orientation; over fewer, one
-                # that suits those clicks, and the next fit looks again.
-                if searched and fit.pinned_down:
+                # A search over clicks that pin the hand down has found its orientation; over fewer, or
+                # over clicks with a second answer, one that suits those clicks, and the next fit looks again.
+                if searched and fit.pinned_down and not fit.result.ambiguous:
                     settled.add(side)
                 # Only this hand's remembered clicks are replaced: the other hand's stand until it is
                 # fitted again.

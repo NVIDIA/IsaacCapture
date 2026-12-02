@@ -242,6 +242,87 @@ def test_a_start_half_a_turn_from_the_answer_is_lost_alone_and_found_with_many_s
     assert together.rms_px < 1.5 and rotation_apart_deg(together.offset, TRUTH["left"]) < 1.0
 
 
+#: The error the labelling session takes for a good fit of a picture this wide: one percent of its longer side.
+GOOD_RMS_PX = 0.01 * max(FRAME_WH)
+
+
+@pytest.mark.parametrize("side", SIDES)
+@pytest.mark.parametrize("axis", range(3))
+@pytest.mark.parametrize("angle", [90.0, 180.0, -90.0])
+@pytest.mark.parametrize(
+    "start", [ZERO, WristOffset(rot_deg=(25.0, -40.0, 100.0))], ids=["from zero", "from a turned start"]
+)
+def test_a_wrist_a_quarter_or_half_turn_from_the_start_about_any_axis_is_fitted_as_well_as_one_near_it(
+    side, axis, angle, start
+):
+    turn = [0.0, 0.0, 0.0]
+    turn[axis] = angle
+    far = offset_from_wrist_in_controller(wrist_in_controller(start) @ euler_pose(*turn))
+    truth = {hand: WristOffset(rot_deg=far.rot_deg, trans_m=(0.02, -0.03, 0.08)) for hand in SIDES}
+    assert rotation_apart_deg(start, truth[side]) > 89.0
+    samples = make_take(truth=truth).samples(n_samples=8)
+    # Clicks as an operator places them: three pixels off, each way, in a picture 1280 across.
+    fit = optimize(
+        samples, true_clicks(samples, truth, noise_px=3.0), side, start, multi_start=True, good_rms_px=GOOD_RMS_PX
+    )
+    assert rotation_apart_deg(fit.offset, truth[side]) < 2.0
+    assert translation_apart_m(fit.offset, truth[side]) < 0.005
+    # Inside what the tool calls a good fit, and with nothing held against it.
+    assert fit.rms_px < 0.5 * GOOD_RMS_PX and fit.ambiguous is False and fit.at_translation_limit is False
+
+
+@pytest.mark.parametrize("side", SIDES)
+def test_clicks_on_one_frame_fit_the_hand_turned_another_way_as_well_and_the_fit_says_so(samples, side, caplog):
+    noisy = true_clicks(samples, noise_px=3.0)
+    one_frame = [click for click in noisy if click[0] == 2]
+    with caplog.at_level(logging.WARNING, logger="isaaccapture.egocap.wrist_offset"):
+        fit = optimize(samples, one_frame, side, ZERO, multi_start=True, good_rms_px=GOOD_RMS_PX)
+    # An error an operator would be pleased with, and the fit does not know which way round the hand is.
+    assert fit.n_clicks == 5 and fit.rms_px < 0.5 * GOOD_RMS_PX and fit.ambiguous is True
+    assert caplog.messages == [
+        f"wrist offset fit, {side} hand: the clicks fit another orientation of the hand as well"
+    ]
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="isaaccapture.egocap.wrist_offset"):
+        whole = optimize(samples, noisy, side, ZERO, multi_start=True, good_rms_px=GOOD_RMS_PX)
+    assert whole.ambiguous is False and rotation_apart_deg(whole.offset, TRUTH[side]) < 2.0 and not caplog.messages
+
+
+def test_a_second_answer_is_looked_for_only_among_many_starts_and_held_against_the_error_the_caller_names(
+    samples,
+):
+    exact = [click for click in true_clicks(samples) if click[0] == 2]
+    # One start has nothing to compare its answer with.
+    assert optimize(samples, exact, "left", ZERO, good_rms_px=GOOD_RMS_PX).ambiguous is False
+    # Clicks placed exactly leave the true answer no error at all, and the other one a few pixels: told
+    # apart by their errors alone, and not once a few pixels count as a good fit.
+    assert optimize(samples, exact, "left", ZERO, multi_start=True).ambiguous is False
+    assert optimize(samples, exact, "left", ZERO, multi_start=True, good_rms_px=GOOD_RMS_PX).ambiguous is True
+
+
+def test_another_answer_is_a_wrist_turned_well_away_that_leaves_the_clicks_as_good_an_error():
+    sample = placed_sample({"left": (-0.1, 0.0, 0.5), "right": (0.1, 0.0, 0.5)})
+    exact = [click for click in true_clicks([sample], {side: ZERO for side in SIDES}) if click[1] == "left"]
+    scored = wrist_offset._click_set([sample], exact, "left", frozenset())
+    chosen = wrist_in_controller(ZERO)
+    near, away = chosen @ euler_pose(0.0, 0.0, 29.0), chosen @ euler_pose(0.0, 0.0, 31.0)
+    assert np.isclose(wrist_offset._rotation_apart_deg(chosen, away), 31.0)
+    assert np.isclose(wrist_offset._rotation_apart_deg(chosen, chosen), 0.0)
+    error = scored.rms_px(away)
+    assert error > 20.0
+
+    def another(reached, chosen_rms_px, good_rms_px=0.0):
+        return wrist_offset._another_answer(scored, chosen, chosen_rms_px, reached, good_rms_px)
+
+    # As good an error is one within half as much again of the chosen answer's, or one the caller calls good.
+    assert another([away], error / 1.49) is True and another([away], error / 1.51) is False
+    assert another([away], 0.0, good_rms_px=error + 0.01) is True
+    assert another([away], 0.0, good_rms_px=error - 0.01) is False
+    # A start that stopped a little short of the same answer is not another one, however good its error.
+    assert another([near, chosen], 1.0, good_rms_px=1e6) is False
+    assert another([near, away, chosen], 1.0, good_rms_px=1e6) is True and another([], 1.0, 1e6) is False
+
+
 def test_a_warm_start_reaches_an_answer_on_the_other_side_of_a_half_turn():
     # As Euler angles these are 354 degrees apart; as rotations, six.
     truth = {side: WristOffset(rot_deg=(178.0, 5.0, 10.0), trans_m=(0.02, -0.03, 0.08)) for side in SIDES}
@@ -293,6 +374,7 @@ def test_a_fit_inside_the_bound_logs_no_warning_and_a_result_is_not_at_the_limit
         optimize(samples, clicks, "left", TRUTH["left"])
     assert [record.levelname for record in caplog.records] == ["INFO"]
     assert FitResult(ZERO, rms_px=1.0, n_clicks=3).at_translation_limit is False
+    assert FitResult(ZERO, rms_px=1.0, n_clicks=3).ambiguous is False
 
 
 @pytest.mark.parametrize("side", SIDES)

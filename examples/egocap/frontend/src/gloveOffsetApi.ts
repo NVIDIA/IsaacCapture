@@ -53,6 +53,9 @@ export interface HandFit {
   clicks: number;
   /** How many frames those clicks were spread over; absent from a backend that does not count them. */
   frames?: number;
+  /** Whether the clicks fit the hand turned another way as well, so the fit may be the wrong one of the two. The
+   * backend's `review` sentence says so in words; absent from a backend that does not look for a second answer. */
+  ambiguous?: boolean;
   /** The backend's word for the fit, by its one rule: `pass` for a fit that can be believed, `review` for one to
    * look at again. Absent from a backend that gives none; what may be installed is said apart from it. */
   grade?: FitGrade;
