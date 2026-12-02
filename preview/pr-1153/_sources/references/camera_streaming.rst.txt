@@ -82,7 +82,8 @@ checkout (see :code-file:`scripts/_install_deps.sh
 the choice). It also installs the sample itself there as an editable package, which is what
 ``python -m isaaccapture_examples.camera_viz`` imports. When required system packages are
 missing, it prints the exact ``apt-get`` line to approve — declining, or a non-interactive run,
-aborts.
+aborts. When a source build is selected, this includes the Televiz development headers
+and build tools; setup offers to install them before starting the build.
 
 Setup selects CuPy for the toolkit at ``CUDA_PATH``, if set. Otherwise it takes the first CUDA
 12 or 13 toolkit among those of each ``nvcc`` on ``PATH`` and ``/usr/local/cuda``: first one
@@ -134,8 +135,8 @@ dependencies or vendor SDKs. Flags trim or extend that:
        Python.
    * - ``--build-from-source``
      - Skip the package index and build ``isaaccapture`` from the surrounding checkout without
-       prompting — a full C++ / CUDA / Vulkan build (see
-       :doc:`/development/build_from_source/index`).
+       confirming the build choice — a full C++ / CUDA / Vulkan build (see
+       :doc:`/development/build_from_source/index`). Missing system packages still require approval.
 
 For example, to use a wheel built from this checkout, run from the repository root. Name one
 wheel: ``install/wheels/`` keeps earlier builds, and ``--wheel`` takes a single path. ``X.Y`` is as
@@ -277,15 +278,16 @@ pass ``--accept-eula``). Open the printed client URL in your headset browser, ac
 certificate, and click **Connect**, following :ref:`connect-xr-headset`. On Jetson Orin, select
 **H.264** in the client's **Video Codec** setting before connecting.
 
-**You should see** the terminal report the session and the source coming up::
+**You should see** the terminal report the source coming up, followed by a live status panel
+headed with the display mode, source, and camera count::
 
-   camera_viz: source=local, mode=xr, xr=True, shapes=quad, 1 layer(s)
    [video] opening...
    [video] connected
    [video] streaming
+   camera_viz  xr · local · 1 camera
 
 and the clip looping on a plane in the headset once it connects — or in a desktop window
-(``mode=window, xr=False``) with the ``--mode window`` override, which starts no runtime.
+(``window · local · 1 camera``) with the ``--mode window`` override, which starts no runtime.
 
 .. _camera-streaming-first-session:
 
@@ -357,7 +359,8 @@ The source kind is selected by the ``type`` field of each entry in the YAML ``ca
      - USB / UVC cameras — anything ``v4l2-ctl --list-formats-ext`` reports.
    * - ``oakd``
      - OAK-D RGB / LEFT / RIGHT; mono or ``stereo: true``. Stereo ships GRAY8 over USB to halve
-       bandwidth and is broadcast to RGBA on the GPU; ``stereo_rgb`` keeps color.
+       bandwidth and is broadcast to RGBA on the GPU; ``stereo_rgb`` keeps color. The two eyes of
+       a capture are matched by device timestamp and published together.
    * - ``zed``
      - ZED 2 / Mini / X One; mono or ``stereo: true`` (per-eye SDK retrieve, zero-copy on the GPU).
    * - ``argus``
@@ -369,7 +372,13 @@ The source kind is selected by the ``type`` field of each entry in the YAML ``ca
        :ref:`recorded-camera-streaming`.
    * - ``synthetic``
      - Debugging tool — GPU-generated test pattern, no camera or file required. ``stereo: true`` adds
-       a ``disparity_px`` offset between the eyes.
+       a ``disparity_px`` offset between the eyes; with it, ``scene: room`` shows a furnished room
+       to a slowly turning pair of eyes instead, with real depth. The room is an MJCF scene file
+       that ships with the example, drawn by the MuJoCo renderer in ``isaaccapture``. ``scene``
+       also takes the path of a scene file of your own: the camera rests at its site named
+       ``camera``, looking along the site's -z axis with +y up. Needs Linux and the NVIDIA
+       driver's EGL (``libEGL.so.1``). Local only, like the stereo pattern: ``camera_streamer``
+       does not send it.
 
 .. _camera-streaming-live-camera:
 
@@ -379,7 +388,21 @@ Running with a real camera
 Attach the camera to the machine that runs the viewer, keep ``source: local`` in the config, and
 run with the matching config. First edit its device, resolution, and frame rate to match your
 camera. In particular, ``v4l2.yaml`` defaults to a ZED Mini's 2560×720 UVC mode; a regular webcam
-needs values it supports (inspect them with ``v4l2-ctl --list-formats-ext``):
+needs values it supports (inspect them with ``v4l2-ctl --list-formats-ext``).
+
+``/dev/videoN`` numbering depends on what else is attached, and one camera can expose several
+nodes (a RealSense has separate depth, infrared, and color nodes), so check the ``device:`` in
+``v4l2.yaml`` or ``realsense.yaml`` before running. List the nodes each camera owns, then
+pick the one that offers the configured resolution and frame rate:
+
+.. code-block:: bash
+
+   v4l2-ctl --list-devices
+   v4l2-ctl --device=/dev/videoN --list-formats-ext   # repeat for each node of the camera
+
+A node without that resolution fails to open, and the viewer logs
+``requested 1920x1080, got 1280x720`` (or similar) every few seconds with ``0.0 submit/s``.
+The viewer does not check the frame rate, so confirm it in the ``--list-formats-ext`` output.
 
 .. code-block:: bash
 
@@ -425,7 +448,8 @@ stereo submits, and ``swap_uv: true`` for the observed SHW5G color layout. Some 
 stacks also require running ``nvargus-daemon`` with ``enableCamInfiniteTimeout=1``.
 
 Other ready-to-edit configs include ``realsense.yaml``, ``synthetic.yaml``,
-``synthetic_stereo.yaml``, ``synthetic_xr_3up.yaml``, and ``multi_camera.yaml`` in
+``synthetic_stereo.yaml``, ``synthetic_room.yaml``, ``synthetic_xr_3up.yaml``, and
+``multi_camera.yaml`` in
 :code-dir:`configs/ <examples/camera_viz/configs>`.
 
 Display modes
@@ -763,7 +787,8 @@ Two things to know when running it:
 
 - Use the config that matches the attached camera. ``configs/v4l2.yaml`` is a ZED Mini template
   (``/dev/video0``, 2560x720); on any other camera it fails to open and the viewer reports
-  ``submit/s 0.0``. For a RealSense, run ``configs/realsense.yaml``.
+  ``submit/s 0.0``. For a RealSense, run ``configs/realsense.yaml`` with its ``device:`` set
+  to the color node (see :ref:`camera-streaming-live-camera`).
 - ``loopback`` does not forward ``--mode``, so it opens in the YAML's ``display.mode`` (``xr`` by
   default). Set ``display.mode: window`` in the YAML for a desktop window.
 
@@ -794,6 +819,14 @@ its own plane (and, in split mode, its own RTP port). Abbreviated:
        sensor_mode: 0            # argus only
        repeat_capture: true      # argus only — use repeat requests when supported
        pair_emit_mode: both      # argus independent stereo only: either | both
+       scene: room               # synthetic stereo only, optional — in place of the test pattern,
+                                 # draw a scene for a slowly turning pair of eyes: room, or the
+                                 # path of an MJCF file, relative to this YAML (Linux with EGL;
+                                 # local only: not sent over RTP)
+       exposure: auto            # zed only, optional — auto | 0..100; also gain, white_balance
+                                 # (auto | 2800..6500), brightness, contrast, saturation,
+                                 # sharpness (0..8), gamma (1..9). Absent keys leave the camera
+                                 # as the last application set it.
        rtp:
          port: 5000              # left eye when stereo
          port_right: 5001        # required when stereo + source: rtp
@@ -922,7 +955,7 @@ Troubleshooting
      CUPY_COMPILE_WITH_PTX=1 ./camera_viz.sh run configs/synthetic.yaml
 
   This lets the driver compile the kernel for the GPU (`CuPy PTX option
-  <https://docs.cupy.dev/en/stable/reference/environment.html#cupy-compile-with-ptx>`__).
+  <https://docs.cupy.dev/en/stable/reference/environment.html#envvar-CUPY_COMPILE_WITH_PTX>`__).
 
 - **Not sure which side is stuck?** — set ``verbose: true`` at the top of the YAML for periodic
   per-source breadcrumbs on both ends.
@@ -965,6 +998,14 @@ Televiz as the compositor at the end of the chain:
   BGRA8 stays in VRAM and a CUDA kernel channel-swaps into contiguous RGBA with no host round-trip.
   The optional Argus source consumes Jetson EGLStreams with CUDA and publishes RGBA buffers without a
   CPU readback.
+- **Stereo cameras for code that computes on the pair** — depth or visual tracking, say — come from
+  ``build_stereo_camera(entry)`` in
+  :code-file:`sources/__init__.py <examples/camera_viz/python/isaaccapture_examples/camera_viz/sources/__init__.py>`,
+  which opens one ``cameras:`` entry. Every frame holds both eyes of one capture, in capture order
+  and never twice, and stays intact until the reader asks for the next. ``calibration()`` and
+  ``imu()`` give the stereo calibration and the IMU samples of a camera that has them, and
+  ``check_stereo_camera(entry)`` says why an entry is not a stereo camera. The viewer keeps using
+  ``build_local_camera``, which pairs the newest image of each eye.
 - **The viewer** (:code-file:`camera_viz.py <examples/camera_viz/python/isaaccapture_examples/camera_viz/camera_viz.py>`) creates a
   ``VizSession`` and adds one ``QuadLayer`` per enabled camera, then submits each frame to its layer
   and calls ``render()`` once per frame. Stereo cameras submit both eyes.

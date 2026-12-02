@@ -59,8 +59,8 @@ The current user must be able to open the glove's serial device. On Ubuntu, add 
 Do not run Isaac Capture as root. Check permissions with ``ls -l /dev/ttyUSB*`` and membership with
 ``id -nG``.
 
-Retargeting and calibration
----------------------------
+Calibration
+-----------
 
 Human skeleton calibration describes the device, not a target mechanical hand. One calibration
 can feed any compatible ``HandInput`` retargeter. Wear the glove
@@ -82,7 +82,7 @@ Then lightly touch the thumb tip to the **index, middle, ring, and little finger
 at a time. Keep the unused fingers relaxed, without squeezing. Release and repeat each
 of these four contacts, then repeat the original **open palm** pose. This is one 14-step
 calibration sequence; when both sides are selected, do the same pose with both hands.
-The PC calibration window in the hand demos uses this same sequence, sample reduction,
+The PC calibration window in the hand demo uses this same sequence, sample reduction,
 and fitting. Consuming robots reuse the human calibration without a model-specific step.
 
 Calibration requires NumPy and SciPy in the Isaac Capture interpreter. Fingers remain
@@ -118,7 +118,7 @@ Start the CloudXR runtime, source its OpenXR environment, and launch the install
 
 .. code-block:: console
 
-   $ python -m isaaccapture.cloudxr.service start
+   $ python -m isaaccapture.cloudxr.service start --accept-eula
    $ source ~/.cloudxr/run/cloudxr.env
    $ ./install/plugins/realhand_ffg_glove/realhand_ffg_glove_plugin \
        --calibration=/path/to/ffg_human.yml
@@ -159,7 +159,10 @@ controller mount calibration stays in the device plugin.
 
 The default offsets support PICO 4 Ultra controllers mounted upright on the back of
 each FFG glove using the RealHand bracket, with mirrored left/right installation.
-For a different mount, override them with
+For a different mount, set ``REALHAND_FFG_GLOVE_AIM_TO_WRIST_LEFT`` and
+``REALHAND_FFG_GLOVE_AIM_TO_WRIST_RIGHT``. Both take ``px,py,pz,qx,qy,qz,qw``.
+The same environment variables apply to the CTS recorder and diagnostics tool.
+When launching the plugin directly, the matching flags take precedence:
 ``--left-aim-to-wrist=px,py,pz,qx,qy,qz,qw`` and
 ``--right-aim-to-wrist=px,py,pz,qx,qy,qz,qw``. Translation is in meters in the aim frame;
 quaternions use XYZW order. ``--hand-scale=1.0`` adjusts the estimated hand size
@@ -209,7 +212,7 @@ Troubleshooting
    * - Serial port is already in use
      - Close other glove readers and stop any previously launched plugin.
    * - Missing human calibration for this hand
-     - Capture that side, then pass the YAML with --calibration or REALHAND_FFG_GLOVE_CALIBRATION.
+     - Capture that side, then pass the YAML with ``--calibration`` or ``REALHAND_FFG_GLOVE_CALIBRATION``.
    * - No fresh usable skeleton / no position response
      - Check glove power, USB connection, and the selected baud rates. The plugin reconnects automatically.
    * - Controller wrist unavailable or discontinuous

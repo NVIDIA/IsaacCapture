@@ -515,8 +515,13 @@ touching the parser, schema, or tracker.</p>
 <section id="usage">
 <h2><a class="toc-backref" href="#id4" role="doc-backlink">Usage</a><a class="headerlink" href="#usage" title="Link to this heading">#</a></h2>
 <p>The plugin streams one glove (<code class="docutils literal notranslate"><span class="pre">--side</span></code>) and pushes it via OpenXR for a host
-<code class="docutils literal notranslate"><span class="pre">OgloTactileTracker</span></code> to record:</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="c1"># Push for a host OgloTactileTracker into a shared session MCAP</span>
+<code class="docutils literal notranslate"><span class="pre">OgloTactileTracker</span></code> to record. It opens its OpenXR session once the glove
+connects, so start the CloudXR runtime and source its environment in the shell
+that launches it (see <a class="reference internal" href="../../references/cloudxr.html#load-cloudxr-environment-variables"><span class="std std-ref">Load CloudXR environment variables</span></a>):</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture.cloudxr.service<span class="w"> </span>start<span class="w"> </span>--accept-eula<span class="w">   </span><span class="c1"># runs in the background</span>
+<span class="nb">source</span><span class="w"> </span>~/.cloudxr/run/cloudxr.env
+
+<span class="c1"># Push for a host OgloTactileTracker into a shared session MCAP</span>
 ./build/src/plugins/oglo_tactile/oglo_tactile_plugin<span class="w"> </span>--side<span class="w"> </span>right<span class="w"> </span>--collection-prefix<span class="o">=</span>oglo
 </pre></div>
 </div>
@@ -738,7 +743,7 @@ ctest<span class="w"> </span>--test-dir<span class="w"> </span>build<span class=
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on November 26, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 02, 2026.
       <br/>
     
   </p>

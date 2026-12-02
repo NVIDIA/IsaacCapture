@@ -596,7 +596,7 @@ also <a class="reference internal" href="../../references/mcap_record_replay.htm
 <span class="kn">from</span><span class="w"> </span><span class="nn">isaaccapture.deviceio</span><span class="w"> </span><span class="kn">import</span> <span class="n">FrameMetadataTrackerOak</span><span class="p">,</span> <span class="n">McapRecordingConfig</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">isaaccapture.teleop_session_manager</span><span class="w"> </span><span class="kn">import</span> <span class="n">PluginConfig</span><span class="p">,</span> <span class="n">TeleopSession</span><span class="p">,</span> <span class="n">TeleopSessionConfig</span>
 
-<span class="n">PLUGIN_ROOT</span> <span class="o">=</span> <span class="n">Path</span><span class="p">(</span><span class="s2">"build/src/plugins"</span><span class="p">)</span>  <span class="c1"># or your installed plugin search path</span>
+<span class="n">PLUGIN_ROOT</span> <span class="o">=</span> <span class="n">Path</span><span class="p">(</span><span class="s2">"install/plugins"</span><span class="p">)</span>  <span class="c1"># after a full build and cmake --install build</span>
 <span class="n">COLLECTION_PREFIX</span> <span class="o">=</span> <span class="s2">"oak_camera"</span>
 <span class="n">STREAM_NAMES</span> <span class="o">=</span> <span class="p">[</span><span class="s2">"Color"</span><span class="p">,</span> <span class="s2">"MonoLeft"</span><span class="p">]</span>
 
@@ -637,11 +637,13 @@ also <a class="reference internal" href="../../references/mcap_record_replay.htm
 same SchemaPusher flow with <code class="docutils literal notranslate"><span class="pre">PluginManager</span></code> and <code class="docutils literal notranslate"><span class="pre">DeviceIOSession</span></code> directly.
 It loads the plugin from <code class="docutils literal notranslate"><span class="pre">install/plugins</span></code>, so it needs a full build and install
 of the tree configured above, not only <code class="docutils literal notranslate"><span class="pre">camera_plugin_oak</span></code>. With <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code>
-installed in the active environment (step 4 of <a class="reference internal" href="../../development/build_from_source/index.html"><span class="doc">Build from Source</span></a>)
-and the CloudXR environment loaded (see <a class="reference internal" href="../../references/cloudxr.html#load-cloudxr-environment-variables"><span class="std std-ref">Load CloudXR environment variables</span></a>),
-run from the repository root:</p>
+installed in the active environment (step 4 of <a class="reference internal" href="../../development/build_from_source/index.html"><span class="doc">Build from Source</span></a>),
+start the CloudXR service and load its environment (see
+<a class="reference internal" href="../../references/cloudxr.html#load-cloudxr-environment-variables"><span class="std std-ref">Load CloudXR environment variables</span></a>), then run from the repository root:</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>cmake<span class="w"> </span>--build<span class="w"> </span>build<span class="w"> </span>--parallel
 cmake<span class="w"> </span>--install<span class="w"> </span>build
+python<span class="w"> </span>-m<span class="w"> </span>isaaccapture.cloudxr.service<span class="w"> </span>start<span class="w"> </span>--accept-eula
+<span class="nb">source</span><span class="w"> </span>~/.cloudxr/run/cloudxr.env
 python<span class="w"> </span>tests/python/xr_runtime/test_oak_camera.py<span class="w"> </span>--mode<span class="w"> </span>schema-pusher
 </pre></div>
 </div>
@@ -920,7 +922,7 @@ ffprobe<span class="w"> </span>-show_entries<span class="w"> </span><span class=
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on November 26, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 02, 2026.
       <br/>
     
   </p>
