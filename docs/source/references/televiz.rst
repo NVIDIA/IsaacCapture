@@ -446,8 +446,12 @@ Recentering puts the picture back in front of you. Two inputs do it:
 - **The controller input** bound to ``recenter``: a click of the right stick in the shipped
   configs.
 
-The view also recenters by itself onto the first tracked pose, and when the headset's own origin
-jumps, which is what a recenter on the client looks like to the example.
+The view also recenters by itself onto the first tracked pose.
+
+A recenter on the headset itself moves the headset's own origin, and the picture with it; recenter
+the example afterwards. With ``viewpoint.auto_relatch: true`` the example does so by itself when
+that origin jumps. It is off by default: a pose stream that stalls and catches up while you move
+looks the same, and the recenter then moves a picture that its lock mode holds in place.
 
 .. _televiz-cuvslam:
 
@@ -542,7 +546,7 @@ relative path is resolved against the config file's directory.
 
    viewpoint:
      recenter_on_first_pose: true
-     auto_relatch: true         # recenter when the headset's origin jumps
+     auto_relatch: false        # true: recenter when the headset's origin jumps
      auto_recenter_threshold_m: 0.0
                                 # recenter when the head stays farther than
                                 # this from the anchor; 0: off

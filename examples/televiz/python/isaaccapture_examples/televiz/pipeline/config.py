@@ -287,8 +287,10 @@ class ViewpointConfig:
     # the operator.
     recenter_on_first_pose: bool = True
     # Recenter when the headset's own origin jumps, which is what a
-    # recenter on the client looks like from here.
-    auto_relatch: bool = True
+    # recenter on the client looks like from here. Off: a pose stream that
+    # stalls and catches up while the head moves looks the same, and that
+    # recenter moves a picture its lock mode holds in place.
+    auto_relatch: bool = False
     # Recenter when the head stays farther than this from the anchor. 0 off.
     auto_recenter_threshold_m: float = 0.0
     # gravity: a recenter changes heading and position only, so it can
