@@ -1111,11 +1111,17 @@ describe("the take keys while a calibration tool records", () => {
   }
 
   it("starts, stops and discards the tool's take, and sends the page's recorder nothing", async () => {
-    // The first look for a take in progress finds none; from the start on the backend answers with the take.
+    // The first look for a take in progress finds none. From then on a look is answered with the take as the
+    // last command left it, as a backend answers: recording after a start, ended after a stop or a discard.
+    // A look that always said "recording" would bring the ended take back between two presses of a key.
     const answers = routes();
     const fetched = vi.fn(async (url: string, init?: RequestInit) => {
-      const looking = url === "/api/calibration/recording" && init?.method !== "POST" && !fetched.mock.calls.some(([asked, how]) => asked === url && how?.method === "POST");
-      if (looking) return new Response(JSON.stringify({ detail: "no calibration recording has been started" }), { status: 404 });
+      const [path] = url.split("?");
+      if (path === "/api/calibration/recording" && init?.method !== "POST") {
+        const commands = fetched.mock.calls.filter(([asked, how]) => asked.startsWith("/api/calibration/recording") && how?.method === "POST");
+        if (commands.length === 0) return new Response(JSON.stringify({ detail: "no calibration recording has been started" }), { status: 404 });
+        return new Response(JSON.stringify(answers[commands[commands.length - 1][0]]), { status: 200 });
+      }
       return url in answers ? new Response(JSON.stringify(answers[url]), { status: 200 }) : new Response("{}", { status: 503 });
     });
     vi.stubGlobal("fetch", fetched);
