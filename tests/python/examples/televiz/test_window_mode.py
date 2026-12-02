@@ -595,6 +595,7 @@ class Glfw:
         self.held = set()  # mouse buttons the window system reports down
         self.callbacks = {}  # event -> what the window registered for it
         self.framebuffer = (640, 360)
+        self.window_size = (640, 360)  # in screen coordinates
         self.swaps = 0
 
     def init(self):
@@ -627,6 +628,9 @@ class Glfw:
 
     def get_framebuffer_size(self, window):
         return self.framebuffer
+
+    def get_window_size(self, window):
+        return self.window_size
 
     def swap_buffers(self, window):
         self.swaps += 1
@@ -684,6 +688,21 @@ def test_each_button_makes_its_own_camera_move_only_while_it_is_held(monkeypatch
 
     window._on_button(None, glfw.MOUSE_BUTTON_MIDDLE, glfw.PRESS, 0)
     assert np.allclose(_pose(camera)[0], home[0])
+
+
+def test_a_pan_tracks_the_pointer_on_a_scaled_display(monkeypatch):
+    """The pointer moves in screen coordinates, of which a scaled display
+    has fewer than pixels."""
+    window, _, _ = _window(monkeypatch)
+    glfw, camera = window._glfw, window.camera
+    glfw.framebuffer = (1280, 720)
+    camera.resize(*glfw.framebuffer)
+    eye = _pose(camera)[0].copy()
+    window._on_button(None, glfw.MOUSE_BUTTON_RIGHT, glfw.PRESS, 0)
+    window._on_cursor(None, 0.0, 0.0)
+    window._on_cursor(None, 0.0, 25.0)
+    # As far as on a display that is not scaled: 25 of the window's 360.
+    assert _pose(camera)[0][1] - eye[1] == pytest.approx(25 * _M_PER_PIXEL_AT_2M)
 
 
 def test_releasing_one_of_two_held_buttons_leaves_the_others_move_going(monkeypatch):
@@ -781,11 +800,31 @@ def test_the_window_takes_its_context_from_egl_where_it_can(monkeypatch, has_egl
     # A drawn camera's renderer has an EGL context of its own in this process.
     glfw = Glfw(has_egl=has_egl)
     monkeypatch.setitem(sys.modules, "glfw", glfw)
-    monkeypatch.setattr(wv, "_load_gl", lambda: SimpleNamespace())
+    monkeypatch.setattr(wv, "_load_gl", SimpleNamespace)
     window = wv.DesktopWindow(_camera(), Mailbox("images"))
     window.open()
     wanted = glfw.EGL_CONTEXT_API if has_egl else glfw.NATIVE_CONTEXT_API
     assert glfw.context_api == wanted
+
+
+def test_a_drawn_camera_gets_no_window_from_another_api_than_egl(monkeypatch):
+    """Its renderer's EGL context cannot be made beside a GLX one."""
+    glfw = Glfw(has_egl=False)
+    monkeypatch.setitem(sys.modules, "glfw", glfw)
+    window = wv.DesktopWindow(_camera(), Mailbox("images"), egl_only=True)
+    with pytest.raises(RuntimeError, match="a window with an EGL context"):
+        window.open()
+    assert glfw.context_api is None and glfw.terminated
+
+
+@pytest.mark.parametrize(
+    "config, egl_only",
+    [("synthetic.yaml", True), ("zed.yaml", False)],
+    ids=["drawn", "real"],
+)
+def test_only_a_drawn_camera_holds_the_window_to_egl(config, egl_only):
+    config = AppConfig.load(EXAMPLE_DIR / "configs" / config, display_mode="window")
+    assert televiz._make_window(config)._egl_only is egl_only
 
 
 def test_a_missing_opengl_library_closes_the_window_and_says_so(monkeypatch):

@@ -257,9 +257,9 @@ class SceneRaycaster:
         self._out_key = None
 
     def own(self, color, stream: int):
-        """A copy of the camera image for this stage to keep. The camera
-        reuses its buffers, and the window redraws between images. The copy
-        runs on the producer's stream, after its writes."""
+        """A copy of the camera image for this stage to keep: the window
+        redraws between images. The copy runs on the producer's stream,
+        after its writes."""
         cp = self._cp
         with color.device:
             producer = (
@@ -444,10 +444,19 @@ class DesktopWindow:
     """The GLFW window. Every method runs on the main thread, as GLFW
     requires: ``open``, then ``tick`` repeatedly, then ``close``."""
 
-    def __init__(self, camera: OrbitCamera, images_in: Mailbox, title: str = "televiz"):
+    def __init__(
+        self,
+        camera: OrbitCamera,
+        images_in: Mailbox,
+        title: str = "televiz",
+        egl_only: bool = False,
+    ):
+        """``egl_only``: take no window whose context is not from EGL, as a
+        camera that draws with an EGL context of its own needs."""
         self.camera = camera
         self.images = images_in
         self._title = title
+        self._egl_only = egl_only
         self._glfw = None
         self._gl = None
         self._window = None
@@ -484,13 +493,22 @@ class DesktopWindow:
         glfw.window_hint(glfw.CONTEXT_VERSION_MINOR, 1)
         # From EGL first, where a drawn camera's renderer takes its own
         # context: libglvnd refuses an EGL context while a GLX one of
-        # NVIDIA's driver is current, on any thread.
-        for api in (glfw.EGL_CONTEXT_API, glfw.NATIVE_CONTEXT_API):
+        # NVIDIA's driver is current, on any thread. So a drawn camera gets
+        # no window from GLX.
+        apis = [glfw.EGL_CONTEXT_API]
+        if not self._egl_only:
+            apis.append(glfw.NATIVE_CONTEXT_API)
+        for api in apis:
             glfw.window_hint(glfw.CONTEXT_CREATION_API, api)
             self._window = glfw.create_window(width, height, self._title, None, None)
             if self._window:
                 break
         if not self._window:
+            if self._egl_only:
+                raise RuntimeError(
+                    "display.mode window could not create a window with an EGL "
+                    "context, the only kind a drawn camera can run beside"
+                )
             raise RuntimeError("display.mode window could not create a window")
         glfw.make_context_current(self._window)
         # The view stage paces the images. Waiting for the display here
@@ -565,7 +583,7 @@ class DesktopWindow:
             return
         gestures = {
             glfw.MOUSE_BUTTON_LEFT: self.camera.orbit,
-            glfw.MOUSE_BUTTON_RIGHT: self.camera.pan,
+            glfw.MOUSE_BUTTON_RIGHT: self._pan,
         }
         if button not in gestures:
             return
@@ -581,6 +599,16 @@ class DesktopWindow:
             ]
             self._gesture = held[0] if held else None
         self._last_xy = None
+
+    def _pan(self, dx: float, dy: float) -> None:
+        """Pan by a pointer move. GLFW gives the move in screen coordinates
+        and the camera pans in the framebuffer's pixels, which a scaled
+        display has more of."""
+        glfw = self._glfw
+        window_height = glfw.get_window_size(self._window)[1]
+        pixels_high = glfw.get_framebuffer_size(self._window)[1]
+        scale = pixels_high / window_height if window_height > 0 else 1.0
+        self.camera.pan(dx * scale, dy * scale)
 
     def _on_focus(self, _window, focused) -> None:
         if not focused:

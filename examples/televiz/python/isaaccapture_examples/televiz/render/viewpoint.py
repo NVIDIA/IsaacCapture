@@ -357,6 +357,8 @@ class Viewpoint:
         bridge, handles the operator's actions, applies a recenter and
         steps the lazy-lock. Without ``T_map_from_cam`` the camera sample
         is read from the pose mailbox."""
+        # The pose of the image on display, when the caller hands one in.
+        of_the_image = T_map_from_cam is not None
         if T_map_from_cam is None and self._pose_in is not None:
             got = self._pose_in.latest()
             if got is not None:
@@ -383,10 +385,15 @@ class Viewpoint:
             )
         if T_map_from_cam is not None:
             self._T_map_from_cam = np.asarray(T_map_from_cam, dtype=np.float64)
-        first_pose_ready = self._first_pose_recenter_pending and (
-            self._baseline_known or self._config.anchor_eye == "left"
+        # Not onto the mailbox's newest sample: that can be of an image
+        # that is not shown yet, and the first one shown would sit off to
+        # the side by what the camera moved in between.
+        first_pose_ready = (
+            self._first_pose_recenter_pending
+            and of_the_image
+            and (self._baseline_known or self._config.anchor_eye == "left")
         )
-        if first_pose_ready and self._T_map_from_cam is not None:
+        if first_pose_ready:
             self._recenter_requested = True
 
         # A head rolled onto its side has no heading (pipeline/heading.py).
