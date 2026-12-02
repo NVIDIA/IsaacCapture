@@ -87,8 +87,14 @@ export interface GloveSession {
   fingers: string[];
   /** Pairs of indices into a hand's `joints_px` to join with a line. */
   bones: [number, number][];
-  /** Whether the fit began from the station's installed offsets or from none. */
+  /**
+   * Whether the fit began from the station's installed offsets or from none. From none, each wrist starts at its
+   * controller, turned the way the take suggests the controller is worn: a guess, which the fit does not rest on.
+   */
   start: "installed" | "zero";
+  /** The hands the operator may still turn by hand: those that start from no installed offsets and are not fitted
+   * yet. Absent from a backend that turns none. */
+  turnable?: HandSide[];
   /** Each hand's offset as it stands; the overlays are computed with these. */
   offsets: Record<HandSide, HandOffset>;
   /** Each hand's latest fit, or null while it has none. */
@@ -153,6 +159,12 @@ export interface GloveSample {
   /** Each hand as the current offsets project it; one that is absent or null was not tracked. */
   overlay: Partial<Record<HandSide, HandOverlay | null>>;
 }
+
+/**
+ * A quarter turn of a drawn hand in place: `roll` about its own length, which leaves the fingers pointing where they
+ * did and faces the palm another way, and `swing` end over end, which points the fingers another way.
+ */
+export type HandTurn = "roll" | "swing";
 
 /** Where one fingertip really is in one sampled frame, as the operator clicked it. */
 export interface GloveClick {
@@ -354,6 +366,11 @@ export function fetchGloveFrame(controlToken: string, index: number, signal?: Ab
  */
 export function fitGloveSession(controlToken: string, clicks: GloveClick[], session?: string): Promise<GloveSession> {
   return changeSession(`${ROOT}/glove/session/fit`, controlToken, { clicks, session });
+}
+
+/** Turn one hand a quarter turn in place before it is fitted, when it is drawn the wrong way round; `session` as for a fit. */
+export function turnGloveHand(controlToken: string, side: HandSide, about: HandTurn, session?: string): Promise<GloveSession> {
+  return changeSession(`${ROOT}/glove/session/turn`, controlToken, { side, about, session });
 }
 
 /** Return the session to the offsets it started from and forget its fits; `session` as for a fit. */

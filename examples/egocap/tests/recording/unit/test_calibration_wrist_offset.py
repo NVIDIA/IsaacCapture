@@ -48,6 +48,7 @@ from egocap.calibration.wrist_offset import (
     FINGER_SLOTS,
     FINGERS,
     JOINT_COUNT,
+    QUARTER_TURNS,
     SIDES,
     SKELETON_IN_WRIST,
     TIP_SLOTS,
@@ -63,6 +64,7 @@ from egocap.calibration.wrist_offset import (
     offsets_from_record,
     offsets_record,
     optimize,
+    turned,
     worn_start,
     wrist_in_controller,
 )
@@ -845,6 +847,37 @@ def test_the_guess_is_made_from_the_samples_that_can_be_judged_and_there_is_none
     # The other hand is judged from the same samples by itself.
     assert worn_start(mixed, "right") != worn_start(good, "right") and worn_start(unjudged, "right") is not None
     assert worn_start([], "left") is None
+
+
+def test_a_quarter_turn_turns_the_hand_in_place_and_two_kinds_reach_every_way_round():
+    offset = WristOffset(rot_deg=(25.0, -40.0, 100.0), trans_m=(0.02, -0.03, 0.08))
+    assert set(QUARTER_TURNS) == {"roll", "swing"}
+    rolled, swung = turned(offset, "roll"), turned(offset, "swing")
+    for after in (rolled, swung):
+        assert np.isclose(rotation_apart_deg(after, offset), 90.0) and np.allclose(after.trans_m, offset.trans_m)
+    # A roll is about the hand's length, which the fingers lie along: they keep pointing where they did.
+    fingers = [0.0, 0.0, -1.0]
+    assert np.allclose(
+        wrist_in_controller(rolled)[:3, :3] @ fingers, wrist_in_controller(offset)[:3, :3] @ fingers
+    )
+    # A swing tips them a quarter turn over, and two of them point them the other way.
+    twice = wrist_in_controller(turned(swung, "swing"))[:3, :3] @ fingers
+    assert np.allclose(twice, -(wrist_in_controller(offset)[:3, :3] @ fingers))
+    back = offset
+    for _ in range(4):
+        back = turned(back, "roll")
+    assert np.allclose(wrist_in_controller(back), wrist_in_controller(offset))
+    # Rolls and swings between them reach each of the 24 ways a hand can lie along the axes.
+    reached, frontier = [wrist_in_controller(ZERO)[:3, :3]], [ZERO]
+    while frontier:
+        current = frontier.pop()
+        for about in QUARTER_TURNS:
+            after = turned(current, about)
+            pose = wrist_in_controller(after)[:3, :3]
+            if not any(np.allclose(pose, seen, atol=1e-9) for seen in reached):
+                reached.append(pose)
+                frontier.append(after)
+    assert len(reached) == 24
 
 
 # --- a head camera with a fisheye lens --------------------------------------------------------------------------

@@ -86,6 +86,11 @@ _UP = np.array([0.0, 0.0, 1.0])
 #: Below this length a direction is no direction.
 _NO_LENGTH = 1e-9
 
+#: The quarter turns that carry a drawn hand from any way round to any other, as turns of the wrist frame
+#: about its own axes (fixed-axis xyz Euler, degrees): ``roll`` about the hand's length, ``swing`` end over
+#: end about the axis across the palm.
+QUARTER_TURNS = {"roll": (0.0, 0.0, 90.0), "swing": (90.0, 0.0, 0.0)}
+
 # The fit's limits. The translation bound keeps the hand from being pushed into the camera plane, where a
 # fingertip's pixel runs off to infinity. It is measured from the controller pose's own origin, so a mounting
 # that puts the wrist further out is not fitted: the fit stops on the bound and its result says so.
@@ -306,6 +311,11 @@ def worn_start(samples: Sequence[HandSample], side: str) -> WristOffset | None:
     proper = np.diag([1.0, 1.0, np.linalg.det(left @ right)])
     wrist = homogeneous(left @ proper @ right, np.zeros(3))
     return WristOffset(rot_deg=offset_from_wrist_in_controller(wrist).rot_deg)
+
+
+def turned(offset: WristOffset, about: str) -> WristOffset:
+    """An offset with its hand turned in place by one of ``QUARTER_TURNS``; the wrist origin stays put."""
+    return offset_from_wrist_in_controller(wrist_in_controller(offset) @ euler_pose(*QUARTER_TURNS[about]))
 
 
 def _axis_aligned_rotations() -> tuple[np.ndarray, ...]:

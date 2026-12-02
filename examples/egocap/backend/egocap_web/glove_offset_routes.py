@@ -240,6 +240,19 @@ async def fit_session(request: Request) -> JSONResponse:
     return failed if failed is not None else reply(summary)
 
 
+@router.post("/api/calibration/glove/session/turn")
+async def turn_hand(request: Request) -> JSONResponse:
+    """Turn one hand a quarter turn in place before it is fitted, for an operator who sees it drawn the wrong
+    way round; the body names the hand (``side``) and the turn (``about``), and the reply is the session."""
+    _host, session, body, refusal = await _session_for_change(request)
+    if session is None:
+        return refusal  # type: ignore[return-value]
+    try:
+        return reply(session.turn(body.get("side"), body.get("about")))
+    except CalibrationRefusal as not_turned:
+        return refused(not_turned)
+
+
 @router.post("/api/calibration/glove/session/reset")
 async def reset_session(request: Request) -> JSONResponse:
     """Go back to the offsets the session started from, forgetting its fits; the reply is the session."""

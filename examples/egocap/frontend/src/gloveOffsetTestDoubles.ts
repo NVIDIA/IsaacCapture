@@ -11,7 +11,7 @@ import { vi } from "vitest";
 import { fakeRecorderBackend } from "./calibrationTestDoubles";
 import type { InstallBatchOutcome } from "./calibrationTypes";
 import type { GloveOffsetBackend } from "./GloveOffsetDialog";
-import { GloveInstallRefusal, type GloveClick, type GloveOverview, type GloveSample, type GloveSession, type HandOffset, type HandOverlay, type HandSide, type PixelPoint } from "./gloveOffsetApi";
+import { GloveInstallRefusal, type GloveClick, type GloveOverview, type GloveSample, type GloveSession, type HandOffset, type HandOverlay, type HandSide, type HandTurn, type PixelPoint } from "./gloveOffsetApi";
 import { SettingsHttpError } from "./settingsApi";
 
 /** The take the fixture session was built from. */
@@ -66,6 +66,12 @@ export const NO_OFFSET_WORDS = "Offset from the controller: turned x 0°, y 0°,
 /** How far a fit moves every projected point of the fake backend's overlays, in pixels across. */
 export const FIT_SHIFT_PX = 8;
 
+/** How far a turn of a hand moves them, so a test can tell the hands were read again after one. */
+export const TURN_SHIFT_PX = 3;
+
+/** What the backend refuses a turn of a fitted hand with. */
+export const NOT_TURNED_FITTED = "This hand has been fitted. Reset to turn it by hand.";
+
 /**
  * A session over forty frames that started from no installed offsets, so it cannot be installed until fitted.
  * Its skeleton is the wrist (joint 0) and, per finger, a knuckle and a tip.
@@ -81,6 +87,7 @@ export const GLOVE_SESSION_FIXTURE: GloveSession = {
     [1 + 2 * finger, 2 + 2 * finger],
   ]),
   start: "zero",
+  turnable: ["left", "right"],
   offsets: { left: NO_OFFSET, right: NO_OFFSET },
   fits: { left: null, right: null },
   install: { allowed: false, reason: "fit the left hand first" },
@@ -89,7 +96,7 @@ export const GLOVE_SESSION_FIXTURE: GloveSession = {
 };
 
 /** The fixture session as a station with installed offsets starts it: installable as it stands. */
-export const GLOVE_SESSION_FROM_INSTALLED: GloveSession = { ...GLOVE_SESSION_FIXTURE, start: "installed", install: { allowed: true, reason: null } };
+export const GLOVE_SESSION_FROM_INSTALLED: GloveSession = { ...GLOVE_SESSION_FIXTURE, start: "installed", turnable: [], install: { allowed: true, reason: null } };
 
 /** The headset is calibrated, no wrist offsets are installed, nothing was recorded and no session is open. */
 export const GLOVE_OVERVIEW_FIXTURE: GloveOverview = { headIntrinsics: true, headExtrinsics: true, wristOffsets: false, recording: null, session: null };
@@ -165,7 +172,8 @@ export function click(sample: number, side: HandSide, finger: number, u: number,
 }
 
 /**
- * A backend holding one labelling session. A fit gives each hand with three clicks a fit that states how many
+ * A backend holding one labelling session. A turn of a hand that may still be turned adds a quarter turn to one
+ * of its angles and moves the overlays by `TURN_SHIFT_PX`. A fit gives each hand with three clicks a fit that states how many
  * frames those clicks were on and the offset `FITTED_OFFSET`, lets the session be installed, and moves the
  * overlays by `FIT_SHIFT_PX`; a reset undoes that. An install answers with what became of the recording batch,
  * `NO_BATCH_OPEN` unless `batch` is set. With `unlogged` set, an install puts the offsets in and then fails as
@@ -252,13 +260,23 @@ export function fakeGloveBackend(start: { overview?: GloveOverview; session?: Gl
         offsets[side] = FITTED_OFFSET;
       }
       shift += FIT_SHIFT_PX;
-      session = { ...session, fits, offsets, install: { allowed: true, reason: null }, installed: false };
+      // A fitted hand is where its clicks put it, and is no longer turned by hand.
+      const turnable = (session.turnable ?? []).filter((side) => fits[side] === null);
+      session = { ...session, fits, offsets, turnable, install: { allowed: true, reason: null }, installed: false };
+      return session;
+    }),
+    turn: vi.fn(async (_token: string, side: HandSide, about: HandTurn, held?: string) => {
+      holding(held);
+      if (!(session.turnable ?? []).includes(side)) throw new SettingsHttpError(NOT_TURNED_FITTED, 409);
+      const turned = session.offsets[side].rot_deg.map((angle, axis) => angle + (axis === (about === "roll" ? 2 : 0) ? 90 : 0)) as [number, number, number];
+      shift += TURN_SHIFT_PX;
+      session = { ...session, offsets: { ...session.offsets, [side]: { ...session.offsets[side], rot_deg: turned } } };
       return session;
     }),
     reset: vi.fn(async (_token: string, held?: string) => {
       holding(held);
       shift = 0;
-      session = { ...session, fits: first.fits, offsets: first.offsets, install: first.install, installed: false };
+      session = { ...session, fits: first.fits, offsets: first.offsets, turnable: first.turnable, install: first.install, installed: false };
       return session;
     }),
     install: vi.fn(async (_token: string, _operator: string, held?: string): Promise<GloveSession> => {

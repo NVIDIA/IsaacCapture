@@ -5310,6 +5310,25 @@ view. */
   font-size: 13px;
 }
 
+/* The quarter turns of a hand that is not fitted yet: what they are for, then a row of buttons a hand. */
+.glove-turns {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: var(--space-3) 0;
+  font-size: 13px;
+}
+
+.glove-turns .settings-note {
+  margin: 0;
+}
+
+.glove-turn {
+  justify-content: flex-start;
+  padding-left: var(--space-3);
+  border-left: 3px solid var(--glove-hand);
+}
+
 /* The question that stands in for the Reset button until it is answered. */
 .glove-confirm {
   display: flex;

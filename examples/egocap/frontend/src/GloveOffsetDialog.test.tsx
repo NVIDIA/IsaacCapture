@@ -867,6 +867,43 @@ describe("closing over unfinished work", () => {
     expect(props.onClose).toHaveBeenCalledTimes(1);
   });
 
+  it("takes turning a hand for no unfinished work, and leaves a fit that is not installed as unfinished as it was", async () => {
+    const { props, backend } = await toLabelling();
+    fireEvent.click(button("Roll the right hand"));
+    await waitFor(() => expect(backend.turn).toHaveBeenCalledWith("tok", "right", "roll", GLOVE_SESSION_ID));
+    await waitFor(() => expect(button("Roll the right hand").getAttribute("aria-busy")).toBe("false"));
+    // A turned hand is where the session now starts: there is nothing of it to lose.
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+    cleanup();
+
+    const again = await toLabelling();
+    placeThreeLeft();
+    fireEvent.click(button("Fit"));
+    await screen.findByText("RMS 4.3 px over 3 clicks on 1 frame");
+    fireEvent.click(button("Swing the right hand"));
+    await waitFor(() => expect(again.backend.turn).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(button("Swing the right hand").getAttribute("aria-busy")).toBe("false"));
+    // The left hand's fit is still not installed, and closing still says so.
+    fireEvent.click(button("Close"));
+    expect(question()?.textContent).toBe(FIT_STAYS);
+    expect(again.props.onClose).not.toHaveBeenCalled();
+  });
+
+  it("keeps saying that an earlier fit is kept without its clicks after a hand is turned", async () => {
+    const session = { ...GLOVE_SESSION_FIXTURE, turnable: ["right" as const], fits: { left: { rms_px: 3.1, clicks: 9 }, right: null } };
+    const backend = fakeGloveBackend({ overview: { ...GLOVE_OVERVIEW_FIXTURE, session } });
+    renderDialog({}, backend);
+    fireEvent.click(await screen.findByRole("button", { name: "Continue labelling" }));
+    await screen.findByRole("button", { name: "Left index fingertip" });
+    const carried = /This session was fitted before the tool was closed. That fit is kept, its clicks are not/;
+    expect(screen.getByText(carried)).toBeTruthy();
+    fireEvent.click(button("Roll the right hand"));
+    await waitFor(() => expect(backend.turn).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(button("Roll the right hand").getAttribute("aria-busy")).toBe("false"));
+    expect(screen.getByText(carried)).toBeTruthy();
+  });
+
   it("asks over both when clicks were placed after a fit that is not installed", async () => {
     await toLabelling();
     placeThreeLeft();

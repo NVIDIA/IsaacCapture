@@ -29,6 +29,7 @@ import {
   type HandOffset,
   type HandOverlay,
   type HandSide,
+  type HandTurn,
   type PixelPoint,
 } from "./gloveOffsetApi";
 import { sentence } from "./sentence";
@@ -46,6 +47,8 @@ export interface GloveLabelerBackend {
   frame: (controlToken: string, index: number, signal: AbortSignal, session?: string) => Promise<Blob>;
   /** Fits each hand that has enough clicks and answers with the session's new offsets and fits. */
   fit: (controlToken: string, clicks: GloveClick[], session?: string) => Promise<GloveSession>;
+  /** Turns one hand a quarter turn in place before it is fitted, and answers with the session's new offsets. */
+  turn: (controlToken: string, side: HandSide, about: HandTurn, session?: string) => Promise<GloveSession>;
   /** Returns the session to the offsets it started from. */
   reset: (controlToken: string, session?: string) => Promise<GloveSession>;
   /** Installs the session's offsets on the station under the operator's name. */
@@ -55,7 +58,7 @@ export interface GloveLabelerBackend {
 }
 
 /** What changed the session: a fit names the clicks it was given, so the dialog can tell which of them it covered. */
-export type GloveSessionChange = { kind: "fit"; clicks: GloveClick[] } | { kind: "reset" } | { kind: "install" };
+export type GloveSessionChange = { kind: "fit"; clicks: GloveClick[] } | { kind: "turn" } | { kind: "reset" } | { kind: "install" };
 
 /** What the labelling surface is given by the dialog that holds the session and the click list. */
 export interface GloveLabelerProps {
@@ -118,6 +121,11 @@ interface Selection {
 const SIDE_LABEL: Record<HandSide, string> = { left: "Left", right: "Right" };
 /** The axes of a drawn frame of reference, each in its own colour. */
 const AXES = ["x", "y", "z"] as const;
+/** The quarter turns a hand can be given by hand, with the button each has and what it does to the drawn hand. */
+const HAND_TURNS: readonly { about: HandTurn; label: string; does: string }[] = [
+  { about: "roll", label: "Roll", does: "a quarter turn about its own length: the fingers keep pointing the same way and the palm faces another" },
+  { about: "swing", label: "Swing", does: "a quarter turn end over end: the fingers point another way" },
+];
 /** The clicks a hand needs before the backend fits it. */
 const MIN_CLICKS_TO_FIT = 3;
 /** The image width the marker sizes are written for; they scale with the frame so they look alike on screen. */
@@ -249,12 +257,13 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
   // What the last install here meant for the takes recorded next; null when it said nothing or none was made.
   const [batch, setBatch] = useState<BatchNote | null>(null);
   const [fit, runFit] = useAction();
+  const [turn, runTurn] = useAction();
   const [reset, runReset] = useAction();
   const [install, runInstall] = useAction();
   // Whether the install that failed last may have been carried out all the same, with nothing to tell by.
   const [installUnsure, setInstallUnsure] = useState(false);
   // One change to the session at a time: the answer to each replaces the session the others would act on.
-  const working = fit.busy || reset.busy || install.busy;
+  const working = fit.busy || turn.busy || reset.busy || install.busy;
   const pictureRef = useRef<HTMLDivElement>(null);
   const overlayRef = useRef<SVGSVGElement>(null);
   const resetButton = useRef<HTMLButtonElement>(null);
@@ -275,6 +284,8 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
   // What the backend wants read before the first click; none from a backend that has none to give.
   const warnings = Array.isArray(session.warnings) ? session.warnings : [];
   const start = startWords(session, offsetsInstalled, warnings.length > 0, installedHere);
+  // The hands the backend still lets the operator turn by hand; none from a backend that turns none.
+  const turnable: HandSide[] = Array.isArray(session.turnable) ? session.turnable : [];
 
   useEffect(() => {
     const controller = new AbortController();
@@ -448,6 +459,16 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
       setInstalled(false);
       setOverlayReads((n) => n + 1);
       onSessionChange(next, { kind: "fit", clicks: sent });
+    });
+  };
+
+  /** Turn a hand that is drawn the wrong way round a quarter turn in place, then read this frame's hands again. */
+  const turnNow = (side: HandSide, about: HandTurn) => {
+    if (working) return;
+    runTurn(async () => {
+      const next = await answered(backend.turn(controlToken, side, about, sessionId));
+      setOverlayReads((n) => n + 1);
+      onSessionChange(next, { kind: "turn" });
     });
   };
 
@@ -668,6 +689,27 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
               );
             })}
           </ul>
+          {/* Until a fit places a hand it is drawn by a guess made from the take. The fit does not rest on the guess;
+              the turns are for an operator who would rather click on a hand that is drawn the right way round. */}
+          {turnable.length > 0 && (
+            <div className="glove-turns" role="group" aria-label="Turn a hand drawn the wrong way round">
+              <p className="settings-note">
+                Until it is fitted, a hand is drawn the way this take suggests its controller is worn. The fit tries every way round, so it does not depend on that. A hand drawn the wrong way round can be turned a quarter turn at a
+                time: Roll turns it about its own length, Swing points its fingers another way.
+              </p>
+              {turnable.map((side) => (
+                <div key={side} className={`settings-actions glove-turn glove-hand--${side}`}>
+                  <span className="settings-list-name">{SIDE_LABEL[side]} hand</span>
+                  {HAND_TURNS.map(({ about, label, does }) => (
+                    // Held, not disabled, while a request is on its way: disabling the focused button would drop focus out of the dialog.
+                    <button key={about} type="button" className="settings-quiet" aria-label={`${label} the ${side} hand`} aria-disabled={working} aria-busy={turn.busy} title={`Turn the drawn ${side} hand ${does}`} onClick={() => turnNow(side, about)}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              ))}
+            </div>
+          )}
           <div className="settings-actions">
             {/* Held, not disabled, while a request is on its way: disabling the focused button would drop focus out of the dialog. */}
             <button type="button" className="settings-primary" aria-disabled={!canFit || working} aria-busy={fit.busy} onClick={fitNow}>
@@ -690,6 +732,7 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
             )}
             {!canFit && <span className="settings-note">Place at least three clicks for one hand to fit.</span>}
             {fit.failure !== null && <span className="settings-note tone-warning">Not fitted: {fit.failure}</span>}
+            {turn.failure !== null && <span className="settings-note tone-warning">Not turned: {turn.failure}</span>}
             {reset.failure !== null && <span className="settings-note tone-warning">Not reset: {reset.failure}</span>}
           </div>
         </Card>

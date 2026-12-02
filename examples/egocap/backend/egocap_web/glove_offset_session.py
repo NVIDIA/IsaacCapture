@@ -54,6 +54,7 @@ from egocap.calibration.wrist_offset import (
     BONES,
     FINGERS,
     JOINT_COUNT,
+    QUARTER_TURNS,
     SIDES,
     Click,
     ClickKey,
@@ -63,6 +64,7 @@ from egocap.calibration.wrist_offset import (
     offsets_from_record,
     offsets_record,
     optimize,
+    turned,
     worn_start,
 )
 
@@ -139,6 +141,10 @@ _UNKEPT_OPERATOR = (
 _ALREADY_PREPARING = "a session is already being prepared"
 _BUSY = "a fit or an install of this session is still running; try again in a moment"
 _NO_SUCH_SAMPLE = "there is no such sample in this session"
+_NOT_TURNED_INSTALLED = (
+    "This hand starts from the offsets installed on this station, which are not turned by hand. Fit it to move it."
+)
+_NOT_TURNED_FITTED = "This hand has been fitted. Reset to turn it by hand."
 _HEADSET_CHANGED = "The headset calibration changed since this session was prepared. Prepare the frames again."
 _OFFSETS_CHANGED = "The installed wrist offsets changed since this session was prepared. Prepare the frames again."
 _TAKE_CHANGED = (
@@ -332,7 +338,7 @@ class GloveOffsetSession:
     """One take's sampled frames and the offsets being fitted to the fingertips clicked in them.
 
     Reads answer from memory and are safe from any thread; ``stale_reason`` alone looks at files. ``fit``,
-    ``reset`` and ``install`` exclude one another: each is refused (409) while another is running.
+    ``turn``, ``reset`` and ``install`` exclude one another: each is refused (409) while another is running.
     """
 
     def __init__(
@@ -467,6 +473,9 @@ class GloveOffsetSession:
             "fingers": list(FINGERS),
             "bones": [list(bone) for bone in BONES],
             "start": self._start,
+            # The hands an operator may still turn by hand, and the quarter turns there are (``turn``).
+            "turnable": [side for side in SIDES if self._turn_refusal(side, progress) is None],
+            "turns": list(QUARTER_TURNS),
             # Rounded to a microsecond, so a lag stored in seconds does not show its binary tail.
             "camera_lag_ms": round(self._camera_lag_s * 1000.0, 3),
             # Which description of the head camera the hands are projected with.
@@ -626,6 +635,36 @@ class GloveOffsetSession:
             self._progress = _Progress(
                 offsets, fits, frozenset(used), frozenset(settled), progress.installed and not fitted
             )
+        return self.summary()
+
+    def _turn_refusal(self, side: str, progress: _Progress) -> str | None:
+        """Why a hand may not be turned by hand, or None while it may: only a hand that starts from no
+        installed offsets and has not been fitted is where a guess, and nothing better, put it."""
+        if self._start != START_ZERO:
+            return _NOT_TURNED_INSTALLED
+        return None if progress.fits[side] is None else _NOT_TURNED_FITTED
+
+    def turn(self, side: Any, about: Any) -> dict[str, Any]:
+        """Turn one hand a quarter turn in place, for an operator who sees it drawn the wrong way round
+        before any fit; the summary. ``about`` is one of ``wrist_offset.QUARTER_TURNS``.
+
+        The turn becomes part of where the session starts, so a reset keeps it. Refused (400) for a hand or
+        a turn there is none of, and (409) for a hand that starts from installed offsets or is fitted.
+        """
+        # Compared as text: a list or an object here must be refused, not looked up.
+        if not isinstance(side, str) or side not in SIDES:
+            raise CalibrationRefusal(400, "side must be left or right")
+        if not isinstance(about, str) or about not in QUARTER_TURNS:
+            raise CalibrationRefusal(400, f"about must be one of: {', '.join(QUARTER_TURNS)}")
+        with self._exclusive():
+            progress = self._progress
+            refusal = self._turn_refusal(side, progress)
+            if refusal is not None:
+                raise CalibrationRefusal(409, refusal)
+            offset = turned(progress.offsets[side], about)
+            self._progress = dataclasses.replace(progress, offsets={**progress.offsets, side: offset})
+            # Where the operator put the hand is where the session starts from: a reset goes back to it.
+            self._initial = dataclasses.replace(self._initial, offsets={**self._initial.offsets, side: offset})
         return self.summary()
 
     def reset(self) -> dict[str, Any]:

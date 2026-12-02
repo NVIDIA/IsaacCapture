@@ -35,6 +35,7 @@ import {
   installGloveOffsets,
   resetGloveSession,
   staleReason,
+  turnGloveHand,
   type GloveClick,
   type GloveOverview,
   type GloveSession,
@@ -62,6 +63,7 @@ export const REAL_GLOVE_OFFSET_BACKEND: GloveOffsetBackend = {
   sample: fetchGloveSample,
   frame: fetchGloveFrame,
   fit: fitGloveSession,
+  turn: turnGloveHand,
   reset: resetGloveSession,
   install: installGloveOffsets,
 };
@@ -291,11 +293,14 @@ export function GloveOffsetDialog({ onClose, controlToken, operatorName, backend
     [createSession, controlToken, beginLabelling],
   );
 
-  /** Keep the session a fit, reset or install answered with, and what closing would now leave unfinished. */
+  /** Keep the session a fit, turn, reset or install answered with, and what closing would now leave unfinished. */
   const noteSessionChange = useCallback((session: GloveSession, change: GloveSessionChange) => {
     answers.current += 1;
-    // Only an install leaves an earlier fit as it was; a fit or a reset replaces it.
-    setStep((current) => (current.kind === "label" ? { ...current, session, carriedFit: current.carriedFit && change.kind === "install" } : current));
+    // An install leaves an earlier fit as it was, and so does turning a hand that has none; a fit or a reset replaces it.
+    const fitsKept = change.kind === "install" || change.kind === "turn";
+    setStep((current) => (current.kind === "label" ? { ...current, session, carriedFit: current.carriedFit && fitsKept } : current));
+    // A turn moves only a hand that is not fitted: nothing of what closing would leave unfinished changes with it.
+    if (change.kind === "turn") return;
     // A fit covers only the hands it fitted: the other hand's clicks are still to be fitted, and what an earlier
     // fit covered stays covered.
     if (change.kind === "fit") setFitted((current) => new Set([...current, ...clicksFitted(change.clicks, session)]));

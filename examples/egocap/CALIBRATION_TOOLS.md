@@ -1837,6 +1837,13 @@ takes").
      out to the hand's own side) and the thumb side toward the body's middle and upward. It is a habit of hands,
      not a measurement. On synthetic takes of a wearer's hands in varied poses it came within 25 degrees of every
      mounting tried; a take held in one unusual pose throughout can leave it well off. Nothing rests on it.
+   - A hand that is still drawn the wrong way round can be turned by hand until it is fitted. Under the hands'
+     rows the Fit card offers, for each such hand, **Roll** (a quarter turn about the hand's own length: the
+     fingers keep pointing the same way and the palm faces another) and **Swing** (a quarter turn end over end:
+     the fingers point another way); between them they reach every way round. The fit does not need it: it is
+     for an operator who would rather click on a hand that is drawn the right way round. A turn becomes part of
+     where the session starts, so Reset keeps it. A hand that has been fitted, or that starts from installed
+     offsets, is not turned (*This hand has been fitted. Reset to turn it by hand.*).
    - A controller can be strapped on any way round, so a hand
      at zero is searched for from every axis-aligned orientation, which takes longer, at each fit until one over
      clicks that pin it down (8 clicks over 3 frames) has settled it. A hand with installed offsets is fitted from

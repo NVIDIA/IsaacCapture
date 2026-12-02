@@ -19,7 +19,9 @@ import {
   INSTALLED_UNLOGGED,
   JOINT_ORDER_WARNING,
   NEW_BATCH_NEEDED,
+  NOT_TURNED_FITTED,
   NO_OFFSET_WORDS,
+  TURN_SHIFT_PX,
   UNTRACKED_HAND,
   UNTRUSTED_OFFSETS_WARNING,
   click,
@@ -1108,6 +1110,90 @@ describe("the clicks a fit covered", () => {
   it("leave out a hand the reply holds no fit for", () => {
     expect(clicksFitted(THREE_LEFT, GLOVE_SESSION_FIXTURE)).toEqual([]);
     expect(clicksFitted(THREE_LEFT, { ...GLOVE_SESSION_FIXTURE, fits: {} as GloveSession["fits"] })).toEqual([]);
+  });
+});
+
+describe("turning a hand that is drawn the wrong way round", () => {
+  const turns = () => screen.queryByRole("group", { name: "Turn a hand drawn the wrong way round" });
+  const turnButtons = () => within(turns() as HTMLElement).getAllByRole("button").map((control) => control.getAttribute("aria-label"));
+
+  it("offers a roll and a swing for each hand the session says may still be turned, and says what they are for", async () => {
+    renderLabeler();
+    await findTip("Left index");
+    expect(turnButtons()).toEqual(["Roll the left hand", "Swing the left hand", "Roll the right hand", "Swing the right hand"]);
+    expect(turns()?.querySelector("p")?.textContent).toBe(
+      "Until it is fitted, a hand is drawn the way this take suggests its controller is worn. The fit tries every way round, so it does not depend on that. A hand drawn the wrong way round can be turned a quarter turn at a time: Roll turns it about its own length, Swing points its fingers another way.",
+    );
+    expect(button("Roll the left hand").title).toBe("Turn the drawn left hand a quarter turn about its own length: the fingers keep pointing the same way and the palm faces another");
+    expect(button("Swing the right hand").title).toBe("Turn the drawn right hand a quarter turn end over end: the fingers point another way");
+  });
+
+  it("offers none for a session that starts from installed offsets, or from a backend that turns no hand", async () => {
+    const { unmount } = renderLabeler({ session: GLOVE_SESSION_FROM_INSTALLED, offsetsInstalled: true });
+    await findTip("Left index");
+    expect(turns()).toBeNull();
+    unmount();
+    const { turnable: _turnable, ...silent } = GLOVE_SESSION_FIXTURE;
+    renderLabeler({ session: silent });
+    await findTip("Left index");
+    expect(turns()).toBeNull();
+  });
+
+  it("turns the hand, reads the frame's hands again and keeps every click", async () => {
+    const { backend, lists, changes } = renderLabeler({ clicks: THREE_LEFT });
+    await findTip("Left index");
+    button("Swing the left hand").focus();
+    fireEvent.click(button("Swing the left hand"));
+    await waitFor(() => expect(tip("Left thumb").getAttribute("transform")).toBe(`translate(${140 + TURN_SHIFT_PX} 180)`));
+    expect(backend.turn).toHaveBeenCalledWith("tok", "left", "swing", GLOVE_SESSION_ID);
+    expect(changes).toHaveLength(1);
+    expect(changes[0].change).toEqual({ kind: "turn" });
+    expect(changes[0].session.offsets.left.rot_deg).toEqual([90, 0, 0]);
+    // A click says where a fingertip is in the picture, whichever way the hand was drawn when it was placed.
+    expect(lists).toEqual([]);
+    expect(overlay().querySelectorAll(".glove-click")).toHaveLength(3);
+    // The button that was used is still there and still holds the focus: the next quarter turn is one more press.
+    expect(document.activeElement).toBe(button("Swing the left hand"));
+  });
+
+  it("no longer offers to turn a hand once a fit has placed it", async () => {
+    renderLabeler({ clicks: THREE_LEFT });
+    await findTip("Left index");
+    fireEvent.click(button("Fit"));
+    await waitFor(() => expect(turnButtons()).toEqual(["Roll the right hand", "Swing the right hand"]));
+  });
+
+  it("keeps the buttons focusable and held while a turn is on its way, sends it once, and holds Fit meanwhile", async () => {
+    const backend = fakeGloveBackend();
+    let finish: (session: GloveSession) => void = () => undefined;
+    backend.turn.mockImplementation(() => new Promise<GloveSession>((resolve) => (finish = resolve)));
+    renderLabeler({ backend, clicks: THREE_LEFT });
+    await findTip("Left index");
+    const roll = button("Roll the left hand");
+    roll.focus();
+    fireEvent.click(roll);
+    fireEvent.click(roll);
+    fireEvent.click(button("Swing the right hand"));
+    fireEvent.click(button("Fit"));
+    expect(backend.turn).toHaveBeenCalledTimes(1);
+    expect(backend.fit).not.toHaveBeenCalled();
+    expect(roll.disabled).toBe(false);
+    expect(held(roll)).toBe(true);
+    expect(roll.getAttribute("aria-busy")).toBe("true");
+    expect(document.activeElement).toBe(roll);
+    await act(async () => finish(GLOVE_SESSION_FIXTURE));
+    expect(held(button("Roll the left hand"))).toBe(false);
+  });
+
+  it("shows the backend's reason when a turn is refused, and passes a conflict on", async () => {
+    const backend = fakeGloveBackend();
+    backend.turn.mockRejectedValueOnce(new SettingsHttpError(NOT_TURNED_FITTED, 409));
+    const { conflict, changes } = renderLabeler({ backend });
+    await findTip("Left index");
+    fireEvent.click(button("Roll the left hand"));
+    expect(await screen.findByText(`Not turned: ${NOT_TURNED_FITTED}`)).toBeTruthy();
+    expect(conflict).toHaveBeenCalledTimes(1);
+    expect(changes).toEqual([]);
   });
 });
 

@@ -15,6 +15,7 @@ import {
   installGloveOffsets,
   resetGloveSession,
   staleReason,
+  turnGloveHand,
 } from "./gloveOffsetApi";
 import {
   GLOVE_SESSION_FIXTURE,
@@ -137,6 +138,17 @@ describe("the labelling session", () => {
     expect(fn).toHaveBeenLastCalledWith("/api/calibration/glove/session/reset", { signal: expect.any(AbortSignal), method: "POST", headers: JSON_AUTH, body: "{}" });
     await expect(installGloveOffsets("tok", "alex")).resolves.toEqual(GLOVE_SESSION_FIXTURE);
     expect(fn).toHaveBeenLastCalledWith("/api/calibration/glove/session/install", { signal: expect.any(AbortSignal), method: "POST", headers: JSON_AUTH, body: JSON.stringify({ operator: "alex" }) });
+  });
+
+  it("names the hand and the quarter turn when a hand is turned by hand, and answers with the session", async () => {
+    const fn = stubFetch(200, GLOVE_SESSION_FIXTURE);
+    await expect(turnGloveHand("tok", "left", "roll")).resolves.toEqual(GLOVE_SESSION_FIXTURE);
+    expect(fn).toHaveBeenLastCalledWith("/api/calibration/glove/session/turn", { signal: expect.any(AbortSignal), method: "POST", headers: JSON_AUTH, body: JSON.stringify({ side: "left", about: "roll" }) });
+    await turnGloveHand("tok", "right", "swing", GLOVE_SESSION_ID);
+    expect(fn).toHaveBeenLastCalledWith("/api/calibration/glove/session/turn", expect.objectContaining({ body: JSON.stringify({ side: "right", about: "swing", session: GLOVE_SESSION_ID }) }));
+    // A hand that is fitted is not turned: the backend's reason comes with its status.
+    stubFetch(409, { detail: "This hand has been fitted. Reset to turn it by hand." });
+    await expect(turnGloveHand("tok", "left", "roll")).rejects.toMatchObject({ message: "This hand has been fitted. Reset to turn it by hand.", status: 409 });
   });
 
   it("names the session a change is for when given its id, so that a session built since can refuse it", async () => {

@@ -434,6 +434,9 @@ def test_a_session_built_from_a_take_starts_from_zero_with_nothing_fitted_or_ins
         "fingers": ["thumb", "index", "middle", "ring", "little"],
         "bones": [list(bone) for bone in BONES],
         "start": "zero",
+        # Neither hand is fitted, so either may still be turned by hand, a quarter turn of either kind.
+        "turnable": ["left", "right"],
+        "turns": ["roll", "swing"],
         "camera_lag_ms": 0.0,
         # The take was recorded as received, so the hands are projected with the installed lens.
         "camera": {"rectified": False, "model": "pinhole"},
@@ -1210,12 +1213,13 @@ def test_fit_reset_and_install_are_refused_while_a_fit_is_running_and_allowed_af
         during.append(refusal_of(lambda: session.fit(some_clicks("left", 3))))
         during.append(refusal_of(session.reset))
         during.append(refusal_of(lambda: session.install("alex", station)))
+        during.append(refusal_of(lambda: session.turn("right", "roll")))
         return answer(*arguments, **options)
 
     monkeypatch.setattr(glove_offset_session, "optimize", fitting)
     session.fit(some_clicks("left", 5) + some_clicks("right", 5))
     busy = (409, "a fit or an install of this session is still running; try again in a moment")
-    assert during == [busy] * 6 and not (station / WRIST_OFFSETS).exists()
+    assert during == [busy] * 8 and not (station / WRIST_OFFSETS).exists()
     monkeypatch.setattr(glove_offset_session, "optimize", answer)
     assert session.fit(some_clicks("left", 5) + some_clicks("right", 5))["fits"]["left"]["clicks"] == 5
     # A fit that breaks lets go of the session too.
@@ -1223,6 +1227,77 @@ def test_fit_reset_and_install_are_refused_while_a_fit_is_running_and_allowed_af
     with pytest.raises(ZeroDivisionError):
         session.fit(some_clicks("left", 5))
     assert session.reset()["fits"] == {"left": None, "right": None}
+
+
+NOT_TURNED_FITTED = "This hand has been fitted. Reset to turn it by hand."
+NOT_TURNED_INSTALLED = (
+    "This hand starts from the offsets installed on this station, which are not turned by hand. Fit it to move it."
+)
+
+
+def test_a_hand_drawn_the_wrong_way_round_is_turned_a_quarter_turn_in_place_before_it_is_fitted(
+    recorded, station, monkeypatch
+):
+    fits = FakeFits()
+    monkeypatch.setattr(glove_offset_session, "optimize", fits)
+    session = _build(recorded, station)
+    start, drawn = session.summary(), session.sample(4)["overlay"]
+    rolled = session.turn("left", "roll")
+    assert np.isclose(wrist.rotation_apart_deg(offset_of(rolled, "left"), offset_of(start, "left")), 90.0)
+    assert offset_of(rolled, "left").trans_m == (0.0, 0.0, 0.0) and offset_of(rolled, "right") == offset_of(
+        start, "right"
+    )
+    assert rolled == {**start, "offsets": rolled["offsets"]} == session.summary()
+    # The hand is drawn where the turn put it: its wrist where it was, its fingertips elsewhere.
+    after = session.sample(4)["overlay"]
+    assert after["left"]["joints_px"][0] == drawn["left"]["joints_px"][0]
+    assert not np.allclose(after["left"]["tips_px"], drawn["left"]["tips_px"], atol=1.0)
+    assert after["right"] == drawn["right"]
+    # A swing tips the fingers over, and the two kinds add up.
+    swung = session.turn("left", "swing")
+    turned_twice = wrist_in_controller(offset_of(start, "left")) @ euler_pose(0, 0, 90) @ euler_pose(90, 0, 0)
+    assert np.allclose(wrist_in_controller(offset_of(swung, "left")), turned_twice)
+
+    # A fit starts from where the operator put the hand, and searches every way round as before.
+    session.fit(some_clicks("left", PINNING))
+    assert fits.last("left")["start"] == offset_of(swung, "left") and fits.last("left")["multi_start"] is True
+    # Fitted, the hand is where clicks put it, and is not turned by hand; the other still may be.
+    assert session.summary()["turnable"] == ["right"]
+    assert refusal_of(lambda: session.turn("left", "roll")) == (409, NOT_TURNED_FITTED)
+    assert session.turn("right", "swing")["turnable"] == ["right"]
+    # A reset goes back to the start as the operator turned it, where both hands may be turned again.
+    reset = session.reset()
+    assert reset["turnable"] == ["left", "right"] and reset["fits"] == {"left": None, "right": None}
+    assert offset_of(reset, "left") == offset_of(swung, "left") != offset_of(start, "left")
+    assert np.isclose(wrist.rotation_apart_deg(offset_of(reset, "right"), offset_of(start, "right")), 90.0)
+
+
+def test_a_hand_that_starts_from_installed_offsets_is_not_turned_by_hand(recorded, station):
+    install_wrist_offsets(station, near_truth())
+    session = _build(recorded, station)
+    start = session.summary()
+    assert start["turnable"] == [] and start["turns"] == ["roll", "swing"]
+    for side in SIDES:
+        assert refusal_of(lambda: session.turn(side, "roll")) == (409, NOT_TURNED_INSTALLED)
+    assert session.summary() == start
+
+
+@pytest.mark.parametrize(
+    ("side", "about", "reason"),
+    [
+        ("both", "roll", "side must be left or right"),
+        (None, "roll", "side must be left or right"),
+        (["left"], "roll", "side must be left or right"),
+        ("left", "flip", "about must be one of: roll, swing"),
+        ("left", None, "about must be one of: roll, swing"),
+        ("left", {"roll": 1}, "about must be one of: roll, swing"),
+    ],
+)
+def test_a_turn_of_no_hand_or_of_no_kind_is_refused_as_malformed(recorded, station, side, about, reason):
+    session = _build(recorded, station)
+    start = session.summary()
+    assert refusal_of(lambda: session.turn(side, about)) == (400, reason)
+    assert session.summary() == start
 
 
 def test_installing_writes_the_offsets_file_archives_it_and_stamps_the_ledger(recorded, station, monkeypatch):

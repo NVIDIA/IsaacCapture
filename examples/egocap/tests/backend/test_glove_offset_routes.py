@@ -76,6 +76,7 @@ ROUTES = [
     ("get", f"{SESSION}/samples/0"),
     ("get", f"{SESSION}/samples/0/frame"),
     ("post", f"{SESSION}/fit"),
+    ("post", f"{SESSION}/turn"),
     ("post", f"{SESSION}/reset"),
     ("post", f"{SESSION}/install"),
 ]
@@ -227,6 +228,9 @@ def test_a_session_is_built_from_the_last_glove_take_and_shown_as_the_contract_d
         "fingers": ["thumb", "index", "middle", "ring", "little"],
         "bones": [list(bone) for bone in BONES],
         "start": "zero",
+        # The hands that may still be turned by hand, and the quarter turns there are.
+        "turnable": ["left", "right"],
+        "turns": ["roll", "swing"],
         "camera_lag_ms": 0.0,
         # Which description of the head camera the hands are projected with: here the installed lens.
         "camera": {"rectified": False, "model": "pinhole"},
@@ -612,6 +616,30 @@ def test_a_reset_takes_the_offsets_back_and_a_later_fit_or_reset_ends_installed(
     assert fits.last("left")["earlier"] == set() and fits.starts("left") == [True, False, True]
 
 
+def test_a_hand_is_turned_by_hand_through_its_route_until_it_is_fitted(tmp_path, recorded, monkeypatch):
+    monkeypatch.setattr(glove_offset_session, "optimize", FakeFits())
+    client, _ = _app(tmp_path, recorded)
+    start = _create(client).json()
+    turned = _post(client, "turn", side="left", about="roll", session=start["id"])
+    assert turned.status_code == 200 and turned.headers["cache-control"] == "no-store"
+    before, after = offset_of(start, "left"), offset_of(turned.json(), "left")
+    assert np.isclose(wrist.rotation_apart_deg(before, after), 90.0)
+    assert (
+        turned.json() == {**start, "offsets": turned.json()["offsets"]} == client.get(SESSION, headers=AUTH).json()
+    )
+    # The overlay the page reads next is drawn where the turn put the hand.
+    assert _refusal(_post(client, "turn", side="left", about="flip")) == (400, "about must be one of: roll, swing")
+    assert _refusal(_post(client, "turn", side="both", about="roll")) == (400, "side must be left or right")
+    # A turn meant for a session that was replaced is refused like any change to it.
+    assert _post(client, "turn", side="left", about="roll", session="0123456789abcdef").status_code == 409
+    assert _fit(client, some_clicks("left", PINNING)).json()["turnable"] == ["right"]
+    assert _refusal(_post(client, "turn", side="left", about="roll")) == (
+        409,
+        "This hand has been fitted. Reset to turn it by hand.",
+    )
+    assert _post(client, "turn", side="right", about="swing").status_code == 200
+
+
 def test_a_second_fit_a_reset_and_an_install_are_refused_while_a_fit_is_running(tmp_path, recorded, monkeypatch):
     client, host = _app(tmp_path, recorded)
     _create(client)
@@ -625,12 +653,13 @@ def test_a_second_fit_a_reset_and_an_install_are_refused_while_a_fit_is_running(
         during.append(_refusal(_fit(client, some_clicks("left", 3))))
         during.append(_refusal(_post(client, "reset")))
         during.append(_refusal(_post(client, "install", operator="alex")))
+        during.append(_refusal(_post(client, "turn", side="right", about="roll")))
         return answer(*arguments, **options)
 
     monkeypatch.setattr(glove_offset_session, "optimize", fitting)
     both = some_clicks("left", PINNING) + some_clicks("right", PINNING)
     assert _fit(client, both).status_code == 200
-    assert during == [(409, BUSY)] * 6 and not (host.calibration / WRIST_OFFSETS).exists()
+    assert during == [(409, BUSY)] * 8 and not (host.calibration / WRIST_OFFSETS).exists()
     # The solver runs in a worker thread, never on the event loop.
     assert len(threads) == 2 and all("asyncio_" in name for name in threads)
     # Reads are answered while it runs, and everything is allowed again once it is done.
