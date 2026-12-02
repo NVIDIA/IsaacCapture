@@ -5,6 +5,7 @@
 #include <remote_plugin_session/clock_offset_estimator.hpp>
 
 #include <cstdint>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -196,4 +197,27 @@ TEST_CASE("PingScheduler gives up once when no PONG arrives within 2 s", "[remot
     REQUIRE(given_up == 1);
     REQUIRE(sent_after == 0);
     REQUIRE_FALSE(pings.active());
+}
+
+TEST_CASE("Clock arithmetic on extreme wire times clamps instead of overflowing", "[remote_device_bridge][unit]")
+{
+    constexpr int64_t kMin = std::numeric_limits<int64_t>::min();
+    constexpr int64_t kMax = std::numeric_limits<int64_t>::max();
+
+    // A frame whose t_send is the most negative value: local - remote does not fit in int64.
+    ClockOffsetEstimator one_way;
+    one_way.add_sample(kMin, 1000);
+    CHECK(one_way.offset_ns() == kMax);
+    CHECK(one_way.remote_to_local(kMax) == kMax);
+    CHECK(one_way.remote_to_local(-5) == kMax - 5);
+
+    // A sample stamped at the most negative time is as old as it gets, not in the future.
+    CHECK(should_drop_stale(kMin + 5, 1'000'000'000, 250'000'000));
+
+    // A PONG carrying extreme times still gives a non-negative RTT and a clamped offset.
+    ClockOffsetEstimator two_way;
+    two_way.add_two_way_sample(kMin, kMax, kMax, 0);
+    CHECK(two_way.offset_source() == ClockOffsetEstimator::Source::TwoWay);
+    CHECK(two_way.rtt_last_ns() == kMax);
+    CHECK(two_way.offset_ns() == kMin / 2);
 }

@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <limits>
 
 namespace remote_plugin_session
 {
@@ -108,11 +109,40 @@ private:
     State m_state = State::Waiting;
 };
 
+//! a + b clamped to the int64_t range. Clock arithmetic uses it because times come off the wire, where a peer may
+//! send any value.
+inline int64_t saturating_add(int64_t a, int64_t b)
+{
+    if (b > 0 && a > std::numeric_limits<int64_t>::max() - b)
+    {
+        return std::numeric_limits<int64_t>::max();
+    }
+    if (b < 0 && a < std::numeric_limits<int64_t>::min() - b)
+    {
+        return std::numeric_limits<int64_t>::min();
+    }
+    return a + b;
+}
+
+//! a - b clamped to the int64_t range; see saturating_add.
+inline int64_t saturating_sub(int64_t a, int64_t b)
+{
+    if (b < 0 && a > std::numeric_limits<int64_t>::max() + b)
+    {
+        return std::numeric_limits<int64_t>::max();
+    }
+    if (b > 0 && a < std::numeric_limits<int64_t>::min() + b)
+    {
+        return std::numeric_limits<int64_t>::min();
+    }
+    return a - b;
+}
+
 //! True when a mapped sample time is older than now - max_age; max_age <= 0 disables the guard. After a link
 //! stall the backlog arrives in a burst; pushing it into OpenXR would replay old motion instead of skipping it.
 inline bool should_drop_stale(int64_t mapped_sample_ns, int64_t now_ns, int64_t max_age_ns)
 {
-    return max_age_ns > 0 && now_ns - mapped_sample_ns > max_age_ns;
+    return max_age_ns > 0 && saturating_sub(now_ns, mapped_sample_ns) > max_age_ns;
 }
 
 } // namespace remote_plugin_session

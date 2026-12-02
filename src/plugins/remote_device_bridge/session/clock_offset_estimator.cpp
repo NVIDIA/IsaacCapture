@@ -20,7 +20,7 @@ ClockOffsetEstimator::ClockOffsetEstimator(size_t max_samples, int64_t window_ns
 
 void ClockOffsetEstimator::add_sample(int64_t remote_t_send_ns, int64_t local_t_recv_ns)
 {
-    m_samples.push_back(Sample{ local_t_recv_ns, local_t_recv_ns - remote_t_send_ns });
+    m_samples.push_back(Sample{ local_t_recv_ns, saturating_sub(local_t_recv_ns, remote_t_send_ns) });
 
     while (m_samples.size() > m_max_samples)
     {
@@ -38,13 +38,13 @@ void ClockOffsetEstimator::add_sample(int64_t remote_t_send_ns, int64_t local_t_
 
 void ClockOffsetEstimator::add_two_way_sample(int64_t t1_ns, int64_t t2_ns, int64_t t3_ns, int64_t t4_ns)
 {
-    const int64_t rtt_ns = (t4_ns - t1_ns) - (t3_ns - t2_ns);
+    const int64_t rtt_ns = saturating_sub(saturating_sub(t4_ns, t1_ns), saturating_sub(t3_ns, t2_ns));
     if (rtt_ns < 0)
     {
         return;
     }
     // local - remote, the same sign as the one-way offset.
-    const int64_t offset_ns = ((t1_ns - t2_ns) + (t4_ns - t3_ns)) / 2;
+    const int64_t offset_ns = saturating_add(saturating_sub(t1_ns, t2_ns), saturating_sub(t4_ns, t3_ns)) / 2;
     m_exchanges.push_back(Exchange{ rtt_ns, offset_ns });
     if (m_exchanges.size() > m_two_way_window)
     {
@@ -65,7 +65,7 @@ int64_t ClockOffsetEstimator::offset_ns() const
 
 int64_t ClockOffsetEstimator::remote_to_local(int64_t remote_ns) const
 {
-    return remote_ns + offset_ns();
+    return saturating_add(remote_ns, offset_ns());
 }
 
 int64_t ClockOffsetEstimator::rtt_min_ns() const
