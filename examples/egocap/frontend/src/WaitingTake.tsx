@@ -13,7 +13,9 @@
  * sentences for the take, the same two commands on the same connection, under the page's rule of when they may be
  * sent, and the same question before anything is removed. That rule is asked when a button is pressed and again
  * when the question is answered, as the page asks it: what held when the question was put may hold no longer.
- * Nothing here decides what can be done with a take.
+ * Nothing here decides what can be done with a take. A take the backend gives neither button, because only its
+ * own restart lets go of the take, is shown with the backend's sentences and no button, and the tool says its
+ * start waits for that restart.
  */
 import { createContext, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
@@ -38,6 +40,12 @@ export type HeldStart = "take" | "calibration";
 export const HOLDS_THE_RECORDER: Record<HeldStart, string> = {
   take: "The recorder starts no take, this tool's included, until this one is recovered or discarded. These are the recording page's own buttons for it.",
   calibration: "No glove calibration starts until this take is recovered or discarded. These are the recording page's own buttons for it.",
+};
+
+/** The same over a take neither button can end, so none is drawn: what the tool would start waits for a restart. */
+export const HELD_UNTIL_RESTART: Record<HeldStart, string> = {
+  take: "The recorder starts no take, this tool's included, until the backend is restarted.",
+  calibration: "No glove calibration starts until the backend is restarted.",
 };
 
 /** What the tool is given to show the take that holds the recorder. */
@@ -133,7 +141,7 @@ export function WaitingTake({ controls, holds = "take", onQuestionChange, onComm
             <span className="settings-note">{[take.sessionId, take.task, take.operator].filter((fact) => fact !== "").join(" · ")}</span>
           </h4>
           {take.reason !== "" && <p className="pending-take-reason">{take.reason}</p>}
-          <p className="settings-note">{HOLDS_THE_RECORDER[holds]}</p>
+          <p className="settings-note">{(take.needsRestart ? HELD_UNTIL_RESTART : HOLDS_THE_RECORDER)[holds]}</p>
           <PendingTakeActions
             take={take}
             blockedReason={controls.blockedReason}

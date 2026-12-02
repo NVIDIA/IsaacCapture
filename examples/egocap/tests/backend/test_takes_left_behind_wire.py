@@ -1024,6 +1024,7 @@ async def test_a_take_rejected_for_integrity_is_listed_with_its_state_offers_dis
         "recoverable": False,
         "recoverable_known": True,
         "discardable": True,
+        "needs_restart": False,
         "current": False,
         "reason": "This take failed its integrity check; its data was kept on disk.",
         "recover_note": "This take failed its integrity check and cannot be recovered. Discard removes its data.",

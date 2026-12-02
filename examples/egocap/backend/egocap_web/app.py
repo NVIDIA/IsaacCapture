@@ -50,9 +50,9 @@ from .calibration_check_pictures import VideoRoom
 from .calibration_frames import NewestFrames, WatchedLiveKitSource
 from .calibration_routes import router as calibration_router
 from .calibration_service import (
-    INTERRUPTED_TAKE_WAITS,
     TAKE_BEING_WRITTEN,
     CalibrationService,
+    interrupted_take_waits,
     stored_camera_roles,
     stored_camera_type,
 )
@@ -322,9 +322,10 @@ def _held_while_capture_changes(
 def _capture_change_blocked(coordinator: RecordingSessionCoordinator) -> str | None:
     """Why capture may not be restarted or given up now, in the calibration tools' own words: a take is being
     recorded, a recording command is still running, or an interrupted take waits to be dealt with."""
+    waits = interrupted_take_waits(coordinator)
+    if waits is not None:
+        return waits
     snapshot = coordinator.snapshot()
-    if interrupted_take(snapshot.service):
-        return INTERRUPTED_TAKE_WAITS
     writing = snapshot.service is not None and snapshot.service.episode is not None
     return TAKE_BEING_WRITTEN if writing or snapshot.active_operation is not None else None
 

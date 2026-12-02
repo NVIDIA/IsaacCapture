@@ -947,7 +947,8 @@ def test_capture_is_never_restarted_or_given_up_under_a_take_being_recorded_or_o
 ):
     service_snapshot = SimpleNamespace(phase=phase, episode=SimpleNamespace(episode_id="e1") if episode else None)
     coordinator = SimpleNamespace(
-        snapshot=lambda: SimpleNamespace(service=service_snapshot, active_operation=operation)
+        snapshot=lambda: SimpleNamespace(service=service_snapshot, active_operation=operation),
+        pending_takes=lambda: (),
     )
     assert app_module._capture_change_blocked(coordinator) == blocked
     # Before any session was opened there is no take at all.

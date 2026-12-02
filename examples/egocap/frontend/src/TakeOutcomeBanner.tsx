@@ -16,7 +16,7 @@ import { formatElapsed } from "./formatElapsed";
 import { OutcomeIcon } from "./outcomeMarks";
 import { PendingTakeActions, type PendingAction } from "./PendingTakeActions";
 import type { EpisodeResultSummary, PendingTake, RecordingSnapshot } from "./recordingTypes";
-import { OUTCOME_VIEW, counted, outcomeEffect, outcomeHeadline, takeNumber } from "./takeOutcomeText";
+import { OUTCOME_VIEW, counted, holdsRecordWords, outcomeEffect, outcomeHeadline, takeNumber } from "./takeOutcomeText";
 
 /** The two commands as the place showing a pending take is given them. */
 export interface PendingTakeCommands {
@@ -47,11 +47,11 @@ function ActionsFor({ take, commands }: { take: PendingTake; commands: PendingTa
 }
 
 /** The sentence under a pending take that holds Record. */
-const HOLDS_RECORD = "Record is held until this take is recovered or discarded.";
 
 /** The result's own text: headline, the backend's reasons, what follows from the outcome, the recorder's notes,
- * where the data is when that is somewhere unusual, and the warnings behind a disclosure. */
-export function TakeResultBody({ result, holdsRecord = false }: { result: EpisodeResultSummary; holdsRecord?: boolean }) {
+ * where the data is when that is somewhere unusual, and the warnings behind a disclosure. `holdsRecord` is what is
+ * said of a take that still holds Record; null for one that does not. */
+export function TakeResultBody({ result, holdsRecord = null }: { result: EpisodeResultSummary; holdsRecord?: string | null }) {
   const effect = outcomeEffect(result);
   // The recorder's notes are an interrupted take's reasons already; only a note not yet said is added. A note
   // stays with a take after it is recovered, so it is labelled: beside "kept" it must not read as the outcome's reason.
@@ -73,7 +73,7 @@ export function TakeResultBody({ result, holdsRecord = false }: { result: Episod
         </ul>
       )}
       {effect !== null && <p className="take-outcome-effect">{effect}</p>}
-      {holdsRecord && <p className="take-outcome-effect">{HOLDS_RECORD}</p>}
+      {holdsRecord !== null && <p className="take-outcome-effect">{holdsRecord}</p>}
       {notes.length > 0 && (
         <ul className="take-outcome-notes" aria-label="Recorder notes">
           {notes.map((note, index) => (
@@ -107,7 +107,7 @@ function ResultBlock({ result, pending, commands }: { result: EpisodeResultSumma
   return (
     <section className={`take-outcome take-outcome--${shape}`} aria-label="Last take">
       <OutcomeIcon shape={shape} className="take-outcome-icon" />
-      <TakeResultBody result={result} holdsRecord={pending?.current === true} />
+      <TakeResultBody result={result} holdsRecord={pending?.current === true ? holdsRecordWords(pending) : null} />
       {pending !== null && <ActionsFor take={pending} commands={commands} />}
     </section>
   );
@@ -132,7 +132,7 @@ function HeldBlock({ take, commands }: { take: PendingTake; commands: PendingTak
             <li>{take.reason}</li>
           </ul>
         )}
-        <p className="take-outcome-effect">{HOLDS_RECORD}</p>
+        <p className="take-outcome-effect">{holdsRecordWords(take)}</p>
       </div>
       <ActionsFor take={take} commands={commands} />
     </section>

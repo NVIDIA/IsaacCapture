@@ -17,10 +17,12 @@ import pytest
 from egocap.recording.dataset_check import CheckResult, Outcome, QualityReport, report_to_dict
 from egocap.recording.episode_layout import EpisodeManifest
 from egocap_web.take_outcome import (
+    NEEDS_RESTART,
     OUTCOMES,
     describe_manifest,
     describe_pending,
     describe_result,
+    encoder_held,
     public_notes,
 )
 from recording_service import Disposition, EpisodeResult, PendingEpisode, QcDecision
@@ -511,6 +513,7 @@ def test_a_pending_take_cut_off_while_writing_can_only_be_discarded_and_says_why
         "recoverable": False,
         "recoverable_known": True,
         "discardable": True,
+        "needs_restart": False,
         "current": True,
         "reason": "A capture source stopped while the take was recording: capture is not running.",
         "recover_note": "This take was cut off while it was being written, so it is incomplete. "
@@ -704,6 +707,60 @@ def test_a_note_about_an_encoder_is_said_as_well_as_the_note_it_was_appended_to(
         )
     )
     assert described["reasons"][-1] == restart and described["issues"][-1] == restart
+
+
+# --- a take whose video encoder did not stop ----------------------------------------------------
+
+#: The recorder's note of a discard that could not stop the take's encoder, and the page's sentence for it.
+_DISCARD_HELD = "encoder release unconfirmed; data kept, restart the recorder; encoder release unconfirmed"
+_ENCODER = "A video encoder did not confirm that it stopped; restart the backend before recording again."
+_CUT_OFF = "interrupted while writing; completeness cannot be established"
+
+
+@pytest.mark.parametrize(
+    "why_pending_now",
+    [
+        # A discard, of a take being recorded or of one that waited, that the encoder did not answer.
+        (_DISCARD_HELD, _CUT_OFF),
+        # A take that failed to start with one camera's encoder already running.
+        ("start failed: camera encoder could not open; encoder release unconfirmed", _CUT_OFF),
+        ("write failed: boom; encoder release failed: [Errno 5] /data/x",),
+    ],
+)
+def test_a_take_whose_encoder_this_backend_still_holds_is_given_neither_command_and_says_to_restart(
+    why_pending_now,
+):
+    """Every discard asks the encoder to stop again and it never confirms, so a Discard here cannot work."""
+    pending = _pending("WRITING", recoverable=False, recorded=why_pending_now[:1], issues=why_pending_now)
+    assert encoder_held(pending)
+    row = describe_pending(pending, current=True)
+    assert (row["needs_restart"], row["recoverable"], row["discardable"]) == (True, False, False)
+    # The one thing to do is said first, whatever else the recorder noted, and then what it does for the take.
+    assert (row["reason"], row["recover_note"]) == (_ENCODER, NEEDS_RESTART)
+    assert "Restart the backend." in NEEDS_RESTART and "can be discarded" in NEEDS_RESTART
+
+
+def test_a_take_is_never_offered_recover_while_its_encoder_is_held_whatever_the_recorder_says_of_it():
+    held = _pending("CHECKED", recoverable=True, issues=("checked step failed: io; encoder release unconfirmed",))
+    row = describe_pending(held, current=True)
+    assert (row["needs_restart"], row["recoverable"], row["discardable"]) == (True, False, False)
+
+
+def test_after_the_restart_the_same_take_is_one_to_discard_and_is_not_told_to_restart_again():
+    """The take's record keeps the note; the encoder went with the backend that held it."""
+    pending = _pending("WRITING", recoverable=False, recorded=(_DISCARD_HELD,), issues=(_CUT_OFF,))
+    assert not encoder_held(pending)
+    row = describe_pending(pending, current=False)
+    assert (row["needs_restart"], row["recoverable"], row["discardable"]) == (False, False, True)
+    assert row["reason"] == "The recorder stopped while this take was being written."
+    assert row["recover_note"].endswith("It can only be discarded.")
+    # Nor is it said of the take once it was discarded, on the page or in the day's summary.
+    discarded = describe_result(_result(Disposition.DISCARDED, issues=(_DISCARD_HELD, _CUT_OFF)))
+    assert discarded["issues"] == ["The recorder stopped while this take was being written."]
+    summary = describe_manifest(_manifest("DISCARDED", issues=[_DISCARD_HELD, _CUT_OFF]))
+    assert summary["issues"] == ["The recorder stopped while this take was being written."]
+    # While the take waits unresolved its record cannot tell which backend reads it, so the note stays.
+    assert _ENCODER in describe_manifest(_manifest("WRITING", issues=[_DISCARD_HELD]))["reasons"]
 
 
 # --- the rows that are not an ordinary pending take ---------------------------------------------

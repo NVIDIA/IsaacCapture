@@ -10,7 +10,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { RecordingPanel, type RecordingPanelProps } from "./RecordingPanel";
-import { RECOVER_RUNS_CHECKS, SESSION, earlierTake, heldSnapshot, pendingTake, recordingSnapshot, takeResult } from "./recordingTestDoubles";
+import { RECOVER_RUNS_CHECKS, SESSION, earlierTake, heldSnapshot, pendingTake, recordingSnapshot, takeHeldByEncoder, takeResult } from "./recordingTestDoubles";
 import type { RecordingActions, RecordingCommandResult } from "./recordingTypes";
 import { RecordingCommandUncertainError } from "./useCaptureSession";
 
@@ -268,5 +268,25 @@ describe("where the last take's outcome is drawn", () => {
     panel({ recordingSnapshot: recordingSnapshot({ pendingTakes: [earlierTake()] }), onReviewEarlier });
     fireEvent.click(button("Review in End of day"));
     expect(onReviewEarlier).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a take whose video encoder did not stop", () => {
+  const RESTART = "A video encoder did not stop -- restart the backend to record again";
+
+  it("holds Record and New batch with the sentence that says to restart the backend, and sends neither by key", () => {
+    const given = actions();
+    panel({ recordingSnapshot: heldSnapshot(takeHeldByEncoder()), actions: given });
+    // A new batch cannot close the session of such a take: the backend would refuse it and fail the session.
+    for (const name of [/record \(s s\)/i, /new batch \(r\)/i]) expect([button(name).disabled, button(name).title]).toEqual([true, RESTART]);
+    for (const key of ["s", "s", "r"]) fireEvent.keyDown(window, { key });
+    expect(given.onStartEpisode).not.toHaveBeenCalled();
+    expect(given.onNewBatch).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: /^(Discard|Recover) take/ })).toBeNull();
+  });
+
+  it("still offers New batch for an interrupted take that can be resolved", () => {
+    panel({ recordingSnapshot: heldSnapshot(pendingTake()) });
+    expect(button(/new batch \(r\)/i).disabled).toBe(false);
   });
 });

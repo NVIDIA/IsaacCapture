@@ -18,7 +18,7 @@ import { OutcomeMark } from "./outcomeMarks";
 import type { EpisodeResultSummary, RecordingSnapshot } from "./recordingTypes";
 import type { RecordingPhase } from "./recordingUiReducer";
 import { sentence } from "./sentence";
-import { OUTCOME_VIEW, counted, type OutcomeShape } from "./takeOutcomeText";
+import { OUTCOME_VIEW, RESTART_THE_BACKEND, counted, takeNeedingRestart, type OutcomeShape } from "./takeOutcomeText";
 
 /** How the recording indicator is drawn. */
 export type RecVariant = "recording" | "busy" | "ready" | "idle" | "warning" | "stale";
@@ -84,6 +84,8 @@ export function deriveRecIndicator(
     case "FINALIZING":
       return { label: "SAVING", variant: "busy", hint: "Do not unplug anything yet" };
     case "RECOVERY_REQUIRED":
+      // A take neither command can end is not one to recover: the word and the sentence say what does end it.
+      if (takeNeedingRestart(snapshot.pendingTakes) !== null) return { label: "RESTART", variant: "warning", hint: RESTART_THE_BACKEND };
       return { label: "RECOVERY", variant: "warning", hint: "An interrupted take is holding Record -- recover or discard it" };
     case "IDLE": {
       if (!snapshot.readyToRecord) {

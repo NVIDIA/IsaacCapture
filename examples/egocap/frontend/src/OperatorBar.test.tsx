@@ -9,7 +9,7 @@ import { DeviceState } from "./captureStatus";
 import type { CaptureStatusResponse } from "./captureStatus";
 import { OperatorBar, STILL_RECORDING, deriveRecIndicator } from "./OperatorBar";
 import type { RecordingSnapshot } from "./recordingTypes";
-import { CAMERA_SLOW, DROP_WARNINGS, RECORDER_CANNOT_WRITE, takeResult } from "./recordingTestDoubles";
+import { CAMERA_SLOW, DROP_WARNINGS, RECORDER_CANNOT_WRITE, pendingTake, takeHeldByEncoder, takeResult } from "./recordingTestDoubles";
 
 afterEach(cleanup);
 
@@ -57,6 +57,14 @@ describe("deriveRecIndicator", () => {
 
   it("tells the operator to recover or discard an interrupted take, not to start a new batch", () => {
     expect(deriveRecIndicator(snap({ episodePhase: "RECOVERY_REQUIRED", readyToRecord: false }), true).hint).toBe("An interrupted take is holding Record -- recover or discard it");
+  });
+
+  it("tells the operator to restart the backend when the take holding Record can be neither recovered nor discarded", () => {
+    const held = snap({ episodePhase: "RECOVERY_REQUIRED", readyToRecord: false, pendingTakes: [takeHeldByEncoder()] });
+    expect(deriveRecIndicator(held, true)).toEqual({ label: "RESTART", variant: "warning", hint: "A video encoder did not stop -- restart the backend to record again" });
+    // Only the open session's take holds Record: an earlier session's row changes nothing here.
+    const earlier = snap({ episodePhase: "RECOVERY_REQUIRED", readyToRecord: false, pendingTakes: [pendingTake(), takeHeldByEncoder({ current: false })] });
+    expect(deriveRecIndicator(earlier, true).label).toBe("RECOVERY");
   });
 
   it("shows a pending take being resolved at once, before the backend's snapshot changes", () => {

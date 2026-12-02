@@ -6,9 +6,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { PendingTakeControls } from "./PendingTakesCard";
-import { CAMERA_STOPPED, ONLY_DISCARD, RECOVER_RUNS_CHECKS, SESSION, earlierTake, pendingTake, rejectedDataTake, takeResult } from "./recordingTestDoubles";
+import { CAMERA_STOPPED, ENCODER_NOT_STOPPED, ONLY_DISCARD, RECOVER_RUNS_CHECKS, RESTART_NOTE, SESSION, earlierTake, pendingTake, rejectedDataTake, takeHeldByEncoder, takeResult } from "./recordingTestDoubles";
 import type { PendingTake, RecordingCommandResult } from "./recordingTypes";
-import { HOLDS_THE_RECORDER, WaitingTake, takeHoldingRecorder } from "./WaitingTake";
+import { HELD_UNTIL_RESTART, HOLDS_THE_RECORDER, WaitingTake, takeHoldingRecorder } from "./WaitingTake";
 
 afterEach(cleanup);
 
@@ -63,6 +63,18 @@ describe("the take that holds the recorder", () => {
     render(<WaitingTake controls={controlsOf([pendingTake()])} holds="calibration" onQuestionChange={vi.fn()} />);
     expect(within(block()).getByText(HOLDS_THE_RECORDER.calibration)).toBeTruthy();
     expect(block().textContent).not.toContain("this tool's included");
+  });
+
+  it.each(["take", "calibration"] as const)("offers no button for a take whose video encoder did not stop, and says the %s waits for a restart of the backend", (holds) => {
+    render(<WaitingTake controls={controlsOf([takeHeldByEncoder()])} holds={holds} onQuestionChange={vi.fn()} />);
+    expect(HELD_UNTIL_RESTART).toEqual({
+      take: "The recorder starts no take, this tool's included, until the backend is restarted.",
+      calibration: "No glove calibration starts until the backend is restarted.",
+    });
+    // The backend's two sentences, and the tool's own of what it holds back: none speaks of buttons.
+    expect(Array.from(block().querySelectorAll("p")).map((line) => line.textContent)).toEqual([ENCODER_NOT_STOPPED, HELD_UNTIL_RESTART[holds], RESTART_NOTE]);
+    expect(within(block()).queryByRole("button")).toBeNull();
+    expect(block().textContent).not.toContain("recovered or discarded");
   });
 
   it("offers Recover as well for a take that can be finished, and sends it for that take", async () => {

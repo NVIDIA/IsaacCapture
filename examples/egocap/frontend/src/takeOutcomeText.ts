@@ -9,7 +9,7 @@
  * pending takes and the day's summary cannot disagree.
  */
 
-import type { EpisodeResultSummary, ShownOutcome } from "./recordingTypes";
+import type { EpisodeResultSummary, PendingTake, ShownOutcome } from "./recordingTypes";
 
 /** The mark drawn beside an outcome's word. Each has its own outline, so an outcome is never told by colour alone. */
 export type OutcomeShape = "kept" | "flagged" | "quarantined" | "rejected" | "discarded" | "pending" | "recording" | "unknown";
@@ -73,4 +73,19 @@ export function outcomeEffect(result: EpisodeResultSummary): string | null {
 /** A count with its noun, as in "2 warnings". */
 export function counted(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+/** What follows from `take` holding Record: until when it is held, which for a take neither command can end is
+ * the backend's restart. */
+export function holdsRecordWords(take: PendingTake): string {
+  return take.needsRestart ? "Record is held until the backend is restarted." : "Record is held until this take is recovered or discarded.";
+}
+
+/** What is said wherever a take, a new batch or a tool's start is held back by a take only a restart lets go of. */
+export const RESTART_THE_BACKEND = "A video encoder did not stop -- restart the backend to record again";
+
+/** The open session's take that only a restart of the backend lets go of; null when the one holding Record, if
+ * any, can be recovered or discarded. */
+export function takeNeedingRestart(takes: readonly PendingTake[]): PendingTake | null {
+  return takes.find((take) => take.current && take.needsRestart) ?? null;
 }

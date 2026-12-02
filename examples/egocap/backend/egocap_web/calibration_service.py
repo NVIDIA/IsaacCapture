@@ -103,7 +103,13 @@ from .recording_adapter import (
     convert_controller_aim_pose,
     convert_head_pose,
 )
-from .recording_command import RECORDER_REFUSALS, interrupted_take, normalize_operator, refusal_sentence
+from .recording_command import (
+    RECORDER_REFUSALS,
+    interrupted_take,
+    normalize_operator,
+    refusal_sentence,
+    restart_needed,
+)
 from .recording_session import CoordinatorBusyError
 from .rectification_service import (
     RECTIFIED_NOW,
@@ -160,6 +166,12 @@ TAKE_DAMAGED = "the take could not be opened: its recorded data is damaged"
 CANCELLED = "cancelled"
 TAKE_INTERRUPTED = (
     "the take was interrupted and waits unfinished; recover or discard it on the recording page to go on"
+)
+#: Said in place of both when the take is one this backend cannot let go of: the recording page offers neither
+#: command for it, and sending the operator there would send them to a row with no button.
+TAKE_NEEDS_RESTART = (
+    "a video encoder of the interrupted take did not stop, so the take can be neither recovered nor discarded; "
+    "restart the backend before recording again"
 )
 #: Said in place of a readiness reason the recorder did not give.
 SOURCES_NOT_READY = "required sources are not ready"
@@ -526,6 +538,14 @@ def described_outcome(described: Mapping[str, Any], tracking_rows: int | None = 
     record ``take_outcome.describe_result`` makes, which the recording context keeps of the last take."""
     reasons = tuple(reason for reason in described.get("reasons", ()) if isinstance(reason, str))
     return _Outcome(described.get("outcome", ""), described.get("location"), reasons, tracking_rows)
+
+
+def interrupted_take_waits(coordinator: Any) -> str | None:
+    """Why nothing can be started while an interrupted take holds the recorder, or None when none does: what
+    the operator does about it on the recording page, or that only a restart of the backend lets go of it."""
+    if not interrupted_take(coordinator.snapshot().service):
+        return None
+    return TAKE_NEEDS_RESTART if restart_needed(coordinator) else INTERRUPTED_TAKE_WAITS
 
 
 def outcome_of(result: Any) -> _Outcome:
@@ -1027,8 +1047,9 @@ class CalibrationService:
 
     def _refuse_unless_recorder_free(self) -> None:
         """Refuse while the recorder cannot take a new take, or still carries the last calibration task text."""
-        if interrupted_take(self._context.coordinator.snapshot().service):
-            raise CalibrationRefusal(409, INTERRUPTED_TAKE_WAITS)
+        waits = interrupted_take_waits(self._context.coordinator)
+        if waits is not None:
+            raise CalibrationRefusal(409, waits)
         blocked = self.take_in_progress()
         # A task text not yet put back would be taken for the operator's own and restored in its place.
         if blocked is not None or self._swap is not None:
@@ -1181,7 +1202,7 @@ class CalibrationService:
         if current == recording.episode_id:
             # Still the recorder's take. One that was interrupted waits there for the operator, not for this tool.
             if interrupted_take(service):
-                self._finish(recording, FAILED, problem=TAKE_INTERRUPTED)
+                self._finish(recording, FAILED, problem=self._interrupted())
             return
         outcome = self._recorded_outcome(recording, service)
         if outcome is None:
@@ -1221,9 +1242,16 @@ class CalibrationService:
             # The integrity check names a source with no rows, which says nothing to an operator; this says why.
             problem = f"{NO_TRACKING_RECORDED}; {DATA_KEPT}"
         # An interrupted take waits on the recording page, which says why beside the buttons that resolve it.
-        # Any other take's reasons are that page's own sentences, so the tool and the page never disagree.
-        reasons = () if outcome.word == take_outcome.INTERRUPTED else outcome.reasons
-        self._finish(recording, FAILED, problem=with_sentences(problem, reasons))
+        if outcome.word == take_outcome.INTERRUPTED:
+            self._finish(recording, FAILED, problem=self._interrupted())
+            return
+        # Any other take's reasons are the recording page's own sentences, so the tool and the page never disagree.
+        self._finish(recording, FAILED, problem=with_sentences(problem, outcome.reasons))
+
+    def _interrupted(self) -> str:
+        """What is said of the tool's own take once it was interrupted: where it is resolved, or that only a
+        restart of the backend lets go of it."""
+        return TAKE_NEEDS_RESTART if restart_needed(self._context.coordinator) else TAKE_INTERRUPTED
 
     @staticmethod
     def _without_tracking(recording: _Recording, outcome: _Outcome) -> bool:

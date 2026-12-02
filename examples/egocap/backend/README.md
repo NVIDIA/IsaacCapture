@@ -144,7 +144,10 @@ and the note stays in the backend log.
   A record found in a session folder it was not written for (a folder copied or renamed by hand) is listed too,
   with neither command offered. Each row has the `reason` it waits, a `recover_note` saying what Recover would do or what the take
   needs, and which commands it is given: `recoverable`, `discardable`, and `recoverable_known`, which is false
-  while no camera has been accepted and nothing can be said either way.
+  while no camera has been accepted and nothing can be said either way. `needs_restart` is true for a take whose
+  video encoder did not stop (`take_outcome.encoder_held`): this process can neither remove nor finish it, so
+  both commands and `start_episode` are refused for it with a sentence that says to restart the backend, and
+  neither command is offered. After the restart the take is an earlier session's, and can be discarded.
 - `recover_pending` and `discard_pending` take `{batch_id, episode_id}`, the current batch and the take's id from
   `pending_takes`. "ok" means the recording service ran the step; what became of the take is `last_result`, which
   can again be `interrupted`. Both are refused while a take is being recorded or another recording command runs.

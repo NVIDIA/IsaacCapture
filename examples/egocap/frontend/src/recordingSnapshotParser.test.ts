@@ -158,6 +158,7 @@ describe("the recording snapshot's counts and pending takes", () => {
         recoverable: false,
         recoverableKnown: true,
         discardable: true,
+        needsRestart: false,
         current: true,
         reason: CAMERA_STOPPED,
         recoverNote: ONLY_DISCARD,
@@ -184,6 +185,13 @@ describe("the recording snapshot's counts and pending takes", () => {
   it("reads a complete take whose recovery is not known yet as exactly that, not as one that cannot be recovered", () => {
     const waiting = wirePendingTake({ phase: "CHECKED", current: false, recoverable_known: false, recover_note: NOT_KNOWN_YET });
     expect(parseRecordingSnapshot(wireSnapshot({ pending_takes: [waiting] }))?.pendingTakes[0]).toMatchObject({ recoverable: false, recoverableKnown: false, discardable: true, unreadable: null });
+  });
+
+  it("reads a take the backend cannot let go of while it runs, and takes no word of it for a take that can be resolved", () => {
+    const held = wirePendingTake({ discardable: false, needs_restart: true });
+    expect(parseRecordingSnapshot(wireSnapshot({ pending_takes: [held] }))?.pendingTakes[0]).toMatchObject({ needsRestart: true, recoverable: false, discardable: false, unreadable: null });
+    // A backend that predates the field says nothing of it, and its row is read whole.
+    expect(parseRecordingSnapshot(wireSnapshot({ pending_takes: [wirePendingTake()] }))?.pendingTakes[0]).toMatchObject({ needsRestart: false, discardable: true, unreadable: null });
   });
 
   it("reads a record found in a folder it was not written for: neither command is offered", () => {

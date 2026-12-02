@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import dataclasses
 import errno
 import json
@@ -33,7 +34,8 @@ from egocap.calibration.frames import R_OPENXR_FROM_FLU
 from egocap.calibration.grading import field_of_view_line, grade_calibration
 from egocap.calibration.guidance import CaptureGuide
 from egocap.calibration.rectification_files import RECORD_UNREADABLE, TAKE_RECORDED_CORRECTED, write_plan
-from egocap_web import calibration_common, calibration_service
+from egocap.recording import episode_store
+from egocap_web import calibration_common, calibration_service, take_outcome
 from egocap_web.calibration_common import (
     INSTALLED_UNLOGGED,
     NO_OPERATOR,
@@ -62,10 +64,13 @@ from egocap_web.calibration_service import (
     SOLVE_FAILED,
     TAKE_DAMAGED,
     TAKE_INTERRUPTED,
+    TAKE_NEEDS_RESTART,
+    TAKE_NOT_STARTED,
     VIEWS_NOT_COUNTED,
     CalibrationService,
     LiveTracking,
     head_track,
+    interrupted_take_waits,
     live_tracking,
     parse_recording_request,
     stored_camera_roles,
@@ -74,6 +79,7 @@ from egocap_web.calibration_service import (
 from egocap_web.capture_preview import TRACKING_HISTORY_SECONDS, LatestPreviewCache, TrackingSlot
 from egocap_web.operator_settings import OperatorSettingsStore
 from egocap_web.recording_command import (
+    RESTART_BEFORE_RECORDING,
     RecordingContext,
     handle_recording_command,
     normalize_operator,
@@ -114,6 +120,7 @@ from recording_service import (
     SourceCounts,
     StateError,
     VideoSample,
+    VideoSourceSpec,
     storage_problem,
 )
 from tests.backend import test_setup_checks as day_checks
@@ -229,6 +236,10 @@ class Recorder:
         #: Set to make a stop or discard wait, as a take being finalized would.
         self.hold: asyncio.Event | None = None
         self.started = 0
+
+    def pending_takes(self) -> tuple:
+        """The takes that wait, as the coordinator lists them: none here, so no take is one a restart must free."""
+        return ()
 
     def snapshot(self):
         service = None
@@ -451,8 +462,8 @@ async def world(tmp_path):
     await made.service.aclose()
 
 
-@pytest.fixture
-async def real(tmp_path):
+@contextlib.asynccontextmanager
+async def real_station(tmp_path, video_sources: tuple[VideoSourceSpec, ...] = ()):
     """A station over the real recording coordinator and recording context, wired as the application wires
     them: every session copies whichever calibration files exist, and the page settles the tool first."""
 
@@ -461,7 +472,9 @@ async def real(tmp_path):
         return ServiceConfig(
             output_root=tmp_path / "recordings",
             numeric_sources=(NUMERIC,),
-            video_sources=(),
+            video_sources=video_sources,
+            # Short, for the station whose recorder is left holding an encoder: its close waits this long.
+            close_deadline_seconds=1.0,
             calibration_assets=tuple(
                 CalibrationAsset(name, tmp_path / "calibration" / name, required=False) for name in files
             ),
@@ -472,9 +485,46 @@ async def real(tmp_path):
     context = RecordingContext(coordinator=coordinator, control_token=TOKEN)
     made = World(tmp_path, context=context)
     context.settle_tools = made.service.settle
-    yield made
-    await made.service.aclose()
-    await coordinator.close(final=True)
+    try:
+        yield made
+    finally:
+        await made.service.aclose()
+        await coordinator.close(final=True)
+
+
+@pytest.fixture
+async def real(tmp_path):
+    """The real station with no camera recorded."""
+    async with real_station(tmp_path) as made:
+        yield made
+
+
+#: Two cameras the recorder encodes, for what an encoder that does not stop leaves behind.
+RECORDED_CAMERAS = tuple(VideoSourceSpec(name, 64, 48, 30.0, "opencv_mp4v", False) for name in ("cam_a", "cam_b"))
+
+
+class EncoderThatDoesNotStop:
+    """A real video writer whose release finishes the file and then reports that the encoder failed, as an
+    encoder that exits abnormally does."""
+
+    def __init__(self, writer):
+        self._writer = writer
+
+    def write(self, frame) -> None:
+        """Pass a frame on to the real writer."""
+        self._writer.write(frame)
+
+    def release(self) -> None:
+        """Finish the file, then fail."""
+        self._writer.release()
+        raise RuntimeError("encoder exited abnormally")
+
+
+@pytest.fixture
+async def real_with_cameras(tmp_path):
+    """The real station recording two cameras."""
+    async with real_station(tmp_path, RECORDED_CAMERAS) as made:
+        yield made
 
 
 def page_command(world: World, action: str, **payload):
@@ -3129,6 +3179,79 @@ async def test_a_tools_take_interrupted_at_its_stop_waits_and_the_pages_discard_
     again = await world.service.start_recording(CAMERA_TAKE)
     assert again["phase"] == "recording"
     await world.service.cancel_recording()
+
+
+def needing_restart(world: World) -> dict:
+    """The page's row of the one take that waits, checked to be a row for which nothing is offered and whose
+    two sentences say to restart the backend."""
+    [row] = world.context.snapshot()["pending_takes"]
+    assert (row["current"], row["needs_restart"], row["recoverable"], row["discardable"]) == (
+        True,
+        True,
+        False,
+        False,
+    )
+    assert row["reason"].endswith("restart the backend before recording again.")
+    assert row["recover_note"] == take_outcome.NEEDS_RESTART
+    return row
+
+
+async def held_for_good(world: World, episode_id: str) -> None:
+    """Every command the page and the tools have is refused in a sentence that says to restart the backend, and
+    none of them changes anything: the take still waits, with its data on disk."""
+    for action in ("discard_pending", "recover_pending"):
+        reply = await handle_recording_command(page_command(world, action, episode_id=episode_id), world.context)
+        assert (reply["outcome"], reply["reason"]) == ("rejected", take_outcome.NEEDS_RESTART)
+    start = await handle_recording_command(page_command(world, "start_episode"), world.context)
+    assert (start["outcome"], start["reason"]) == ("rejected", RESTART_BEFORE_RECORDING)
+    for take in (CAMERA_TAKE, {**CAMERA_TAKE, "role": "wrist_left", "mode": "intrinsic"}):
+        await refused(world.service.start_recording(take), 409, TAKE_NEEDS_RESTART)
+    assert interrupted_take_waits(world.context.coordinator) == TAKE_NEEDS_RESTART
+    row = needing_restart(world)
+    assert row["episode_id"] == episode_id and world.context.snapshot()["episode_phase"] == "RECOVERY_REQUIRED"
+    session, _, take = episode_id.partition("/")
+    assert (world.root / session / f"{take}.pending").is_dir()
+
+
+async def test_a_tools_take_whose_encoder_does_not_stop_at_its_discard_says_everywhere_to_restart_the_backend(
+    real_with_cameras, monkeypatch
+):
+    """The recorder asks the encoder to stop again at every discard and it never confirms, so no button of this
+    backend ends the take: the page's row, both commands, a start and the tools all say to restart."""
+    world = real_with_cameras
+    create = episode_store.create_video_writer
+    monkeypatch.setattr(
+        episode_store, "create_video_writer", lambda *a, **k: EncoderThatDoesNotStop(create(*a, **k))
+    )
+    assert (await world.service.start_recording(CAMERA_TAKE))["phase"] == "recording"
+    episode_id = world.context.snapshot()["current_episode_id"]
+    # The operator discards the take from the tool: the tool says what ends it, not to go to a row with no button.
+    cancelled = await world.service.cancel_recording()
+    assert (cancelled["phase"], cancelled["problem"]) == ("failed", TAKE_NEEDS_RESTART)
+    assert world.context.snapshot()["last_result"]["reasons"] == [needing_restart(world)["reason"]]
+    await held_for_good(world, episode_id)
+
+
+async def test_a_take_that_fails_to_start_with_an_encoder_left_running_says_everywhere_to_restart_the_backend(
+    real_with_cameras, monkeypatch
+):
+    """One camera's encoder opens, the next does not, and the first does not stop: the take that never started
+    holds the recorder. No result is published for it, so the row and the refusals are all that say so."""
+    world = real_with_cameras
+    create = episode_store.create_video_writer
+    opened: list[str] = []
+
+    def one_opens(*args, **kwargs):
+        """Open the first camera's encoder, which will not stop, and fail to open any after it."""
+        if opened:
+            raise RuntimeError("camera encoder could not open")
+        opened.append("first")
+        return EncoderThatDoesNotStop(create(*args, **kwargs))
+
+    monkeypatch.setattr(episode_store, "create_video_writer", one_opens)
+    await refused(world.service.start_recording(CAMERA_TAKE), 409, TAKE_NOT_STARTED)
+    assert world.context.snapshot()["last_result"] is None
+    await held_for_good(world, needing_restart(world)["episode_id"])
 
 
 async def test_a_take_started_right_after_a_calibration_take_is_recorded_under_the_operators_task(real):

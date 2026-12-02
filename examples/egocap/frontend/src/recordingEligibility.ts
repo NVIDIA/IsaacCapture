@@ -12,6 +12,7 @@
 import type { RecordingPhase } from "./recordingUiReducer";
 import { sentence } from "./sentence";
 import type { RecordingActions, RecordingSnapshot } from "./recordingTypes";
+import { RESTART_THE_BACKEND, takeNeedingRestart } from "./takeOutcomeText";
 
 export type RecordingActionKind = "startEpisode" | "stopEpisode" | "discardEpisode" | "taskEdit" | "newBatch" | "resolvePending";
 
@@ -62,6 +63,9 @@ export function computeEligibility(
   const episodePhase = snapshot?.episodePhase ?? null;
   const busyKind = BUSY_KIND[phase];
   const busy = phase !== "idle" && phase !== "recording";
+  // A take the backend cannot let go of holds Record, and a new batch cannot close its session: the backend
+  // refuses both, the second by failing the session. Neither is sent.
+  const needsRestart = snapshot !== null && takeNeedingRestart(snapshot.pendingTakes) !== null;
 
   function result(kind: RecordingActionKind, compute: () => Eligibility): Eligibility {
     // A command's real outcome is unresolved -- block everything until an
@@ -76,6 +80,7 @@ export function computeEligibility(
       if (!connected) return blocked("Recording backend not connected yet");
       if (actions.onStartEpisode === undefined) return blocked("Start is not available yet");
       // The more specific reason first: while an episode is active, "already active" is the true one.
+      if (needsRestart) return blocked(RESTART_THE_BACKEND);
       if (episodePhase === "RECOVERY_REQUIRED") return blocked("A take was interrupted -- recover or discard it first");
       if (episodePhase !== "IDLE") return blocked("An episode is already active");
       if (snapshot.taskText === null || snapshot.taskText.trim() === "") return blocked("Set a task first");
@@ -128,6 +133,7 @@ export function computeEligibility(
       if (phase === "uncertain") return blocked("Previous command's outcome is unknown -- waiting to confirm");
       if (phase === "recording") return blocked("Stop/save or discard the current take first");
       if (phase !== "idle") return blocked("Another action is still in progress");
+      if (needsRestart) return blocked(RESTART_THE_BACKEND);
       return eligible();
     })(),
   };

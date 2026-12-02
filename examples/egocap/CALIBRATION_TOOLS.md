@@ -108,9 +108,18 @@ Which of the two a take is offered is the backend's to say: a take cut off while
 discarded; a complete one can be recovered. Once the take is resolved the tool says what became of it (*Take 3
 discarded*), and its own take, or the glove calibration, can be started without closing the tool.
 
-A take the backend then refuses to recover and to discard, with its reason beside the buttons, is not cleared by
-any page: that is the recorder's own state, and the reason names it (one such reason ends *restart the
-recorder*).
+One kind of interrupted take has no button, on the page or in a tool: a take whose video encoder did not stop.
+It comes from a discard, or a stop, that an encoder did not answer, and from a take that failed to start with one
+camera's encoder already running; the last publishes no result, so the status bar still shows the take before
+it. The recorder asks the encoder to stop again at every discard and an encoder that failed once never confirms,
+so the backend that recorded the take can neither remove nor finish it, and a new batch cannot close its session.
+Every place says so in place of offering what cannot work: the take's row and the tool's block read *A video
+encoder did not confirm that it stopped; restart the backend before recording again*, then *Nothing can be done
+with this take while this backend runs: ... Restart the backend. The take is then listed among the takes waiting
+for a decision, where it can be discarded*; the status bar reads `RESTART`; Record and New batch are held with
+the same reason; and a tool refuses its start with *a video encoder of the interrupted take did not stop, so the
+take can be neither recovered nor discarded; restart the backend before recording again*. After the restart the
+take holds nothing, and its row offers Discard.
 
 ## The calibration directory
 
