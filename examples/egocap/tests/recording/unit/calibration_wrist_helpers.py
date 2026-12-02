@@ -101,10 +101,6 @@ class Take:
     hands: dict[str, np.ndarray]
     hands_valid: dict[str, np.ndarray]
 
-    def over(self, seconds: float) -> np.ndarray:
-        """The take's frame times when it lasted ``seconds``, its frames evenly spaced."""
-        return np.linspace(0.0, seconds, len(self.frame_valid))
-
     def samples(self, intrinsics=INTRINSICS, **options):
         return build_samples(
             self.frame_valid,

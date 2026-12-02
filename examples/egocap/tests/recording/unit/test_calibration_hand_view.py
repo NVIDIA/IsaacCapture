@@ -29,8 +29,6 @@ from egocap.calibration.camera_model import normalised_rays, project, project_wo
 from egocap.calibration.files import FISHEYE, PINHOLE, Intrinsics
 from egocap.calibration.frames import invert_pose, openxr_poses_to_flu
 from egocap.calibration.hand_view import (
-    EDGE_MARGIN_S,
-    EDGE_MARGIN_SHARE,
     JOINT_ORDER_PROBLEM,
     HandViewError,
     HandViewGuide,
@@ -165,6 +163,7 @@ def test_a_size_of_another_shape_is_refused_in_words_for_the_operator_and_never_
 def test_samples_are_spread_evenly_over_a_take_that_shows_the_hands_throughout():
     take = make_take(60)
     samples = take.samples(n_samples=8)
+    # From the take's first frame to its last: no part of a take is left out.
     assert [sample.frame_index for sample in samples] == [0, 8, 17, 25, 34, 42, 51, 59]
     assert all(sample.hand_valid == {"left": True, "right": True} for sample in samples)
     # A take with fewer frames than asked for, but enough of them, is used whole.
@@ -200,79 +199,6 @@ def test_only_frames_with_tracking_and_a_gloved_hand_near_the_image_are_sampled(
     assert samples[4].hand_valid == {"left": True, "right": False}
     spread = take.samples(n_samples=6)
     assert [sample.frame_index for sample in spread] == [3, 19, 21, 24, 26, 29]
-
-
-def test_the_first_and_last_seconds_of_a_take_are_not_sampled():
-    take = make_take(60)
-    # Thirty seconds at two frames a second: the three seconds at either end are six frames each.
-    samples = take.samples(n_samples=8, frame_times=take.over(29.5))
-    assert EDGE_MARGIN_S == 3.0
-    assert [sample.frame_index for sample in samples] == [6, 13, 19, 26, 33, 40, 46, 53]
-    # Without the frames' times there are no ends to tell, and the whole take is chosen from.
-    assert [sample.frame_index for sample in take.samples(n_samples=8)][::7] == [0, 59]
-    # A margin of the caller's own: a second and a half is three frames.
-    wider = take.samples(n_samples=60, frame_times=take.over(29.5), edge_margin_s=1.5)
-    assert [sample.frame_index for sample in wider] == list(range(3, 57))
-
-
-def test_a_short_take_gives_up_a_share_of_its_length_at_either_end_and_keeps_its_middle():
-    take = make_take(61)
-    # Four seconds: 15 percent of them is 0.6 s, nine frames of a fifteenth of a second.
-    samples = take.samples(n_samples=61, frame_times=take.over(4.0))
-    assert EDGE_MARGIN_SHARE == 0.15
-    assert [sample.frame_index for sample in samples] == list(range(9, 52))
-    # A sixty-second take gives up the three seconds and no more.
-    long = take.samples(n_samples=61, frame_times=take.over(60.0))
-    assert [sample.frame_index for sample in long] == list(range(3, 58))
-
-
-def test_a_take_whose_ends_are_bad_is_sampled_from_its_good_middle_only():
-    take = make_take(60)
-    times = take.over(29.5)
-    # Recording starts before the headset tracks and the gloves send; the hands come up while the first
-    # seconds run. At the end a hand goes down to stop the take, and its glove's last rows are missing.
-    take.frame_valid[:3] = False
-    take.hands_valid["left"][:5] = False
-    take.hands_valid["right"][56:] = False
-    samples = take.samples(n_samples=60, frame_times=times)
-    assert [sample.frame_index for sample in samples] == list(range(6, 54))
-    assert all(sample.hand_valid == {"left": True, "right": True} for sample in samples)
-
-
-def test_frames_whose_time_is_not_a_number_are_left_out_with_the_ends_and_a_take_without_times_has_none():
-    take = make_take(20)
-    times = take.over(1.9)
-    times[[4, 11]] = np.nan
-    samples = take.samples(n_samples=20, frame_times=times)
-    # Fifteen percent of 1.9 s is 0.285 s: two frames at either end.
-    assert [sample.frame_index for sample in samples] == [3, 5, 6, 7, 8, 9, 10, 12, 13, 14, 15, 16]
-    with pytest.raises(HandViewError, match="Only 0 head-camera frames"):
-        take.samples(n_samples=20, frame_times=np.full(20, np.nan))
-
-
-def test_frames_that_show_both_hands_are_chosen_from_when_there_are_enough_of_them():
-    # The left hand is in view throughout; the right comes into view for frames 10 to 29.
-    take = placed_take(left=[CENTER] * 40, right=[OUTSIDE] * 10 + [CENTER] * 20 + [OUTSIDE] * 10)
-    samples = take.samples(n_samples=8)
-    assert [sample.frame_index for sample in samples] == [10, 13, 15, 18, 21, 24, 26, 29]
-    # A glove that sent no pose does not show its hand, wherever the controller is.
-    take.hands_valid["right"][10:20] = False
-    assert [sample.frame_index for sample in take.samples(n_samples=8)][::7] == [20, 29]
-
-
-def test_frames_that_show_either_hand_are_fallen_back_on_and_say_which_hand_gave_a_pose(caplog):
-    # Both hands show in three frames only, one fewer than eight samples need to fit from.
-    take = placed_take(left=[CENTER] * 40, right=[OUTSIDE] * 10 + [CENTER] * 3 + [OUTSIDE] * 27)
-    take.hands_valid["right"][20:] = False
-    with caplog.at_level(logging.INFO, logger="isaaccapture.egocap.hand_view"):
-        samples = take.samples(n_samples=8)
-    assert [sample.frame_index for sample in samples] == [0, 6, 11, 17, 22, 28, 33, 39]
-    assert [sample.hand_valid["right"] for sample in samples] == [True] * 4 + [False] * 4
-    assert all(sample.hand_valid["left"] for sample in samples)
-    assert caplog.messages == [
-        "wrist offset sampling: of 40 frames away from the take's ends, 3 show both gloved hands and 40 "
-        "either; choosing among those that show either"
-    ]
 
 
 def test_a_wrist_just_outside_the_image_counts_within_the_margin_only():

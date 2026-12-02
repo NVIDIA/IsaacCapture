@@ -1755,20 +1755,14 @@ takes").
    labelled.*): the recorder writes a tracking row only while the headset and both controllers are tracked, and a
    glove row only while both gloves' wrists are. The take is ready when each hand has been counted 40 times. The
    hints name what is missing: the headset or a controller not tracked, a glove not sending joints, the hands out
-   of view. The first and last three seconds of the take are not offered for labelling (see the next step), so
-   there is no hurry to have the hands up as the take starts, or to keep them posed while reaching to stop it.
-2. **Label.** The tool samples 40 frames of the take by one rule (`hand_view.build_samples`):
-   - only moments the take holds the headset, both controllers and both gloves for;
-   - not the take's first and last 3 seconds, where the hands are still being raised into view or one is reaching
-     to stop the take. A take shorter than 20 seconds gives up 15% of its length at either end instead, so it
-     keeps its middle;
-   - a hand shows in a frame when its glove sent a pose there and its wrist is in the picture or within 200 px of
-     it. The 40 frames are spread evenly over those that show both hands. Where fewer than 20 frames show both,
-     they are spread over the frames that show either hand, and a hand whose glove sent no pose in a frame is not
-     drawn there and takes no clicks.
-
-   A take with fewer than 20 frames to choose from is refused. The installed intrinsics are scaled to the take's
-   picture when it is the calibrated picture
+   of view.
+2. **Label.** The tool samples 40 frames of the take, spread evenly over every frame that shows a gloved hand,
+   from the first of them to the last (`hand_view.build_samples`). A frame shows a hand when the take holds the
+   headset, both controllers and both gloves for its moment, and a wrist is in the picture or within 200 px of
+   it. No part of the take is left out: its first and last moments are sampled like any other. A take with fewer
+   than 20 such frames is refused. Skip a frame where the hands are not yet up, not posed or out of view: a frame
+   with no click on it takes no part in the fit. The installed intrinsics are scaled to the take's picture when
+   it is the calibrated picture
    at another size; a picture of another shape is refused, since no scaling describes a crop or a stretch. Each
    frame shows the picture as recorded, the skeleton of each hand where the current offsets put it, the fingertip
    letters T I M R L (thumb, index, middle, ring, little), the calibrated wrist axes and the raw controller axes.

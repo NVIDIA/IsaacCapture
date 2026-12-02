@@ -34,11 +34,6 @@ from egocap.calibration.wrist_offset import (
 _LOG = logging.getLogger("isaaccapture.egocap.hand_view")
 
 _AXIS_NAMES = ("origin", "x", "y", "z")
-#: How much of each end of a take is not sampled, in seconds. An operator starts a take and then raises the
-#: hands into view, and lowers one to stop it: the frames there show hands that are not posed yet or no longer.
-EDGE_MARGIN_S = 3.0
-#: The most of a take's length either end's margin takes, so a take of a few seconds keeps its middle.
-EDGE_MARGIN_SHARE = 0.15
 #: A hand whose fingers run outward from the wrist in fewer than this share of its frames is taken for one
 #: whose joints arrive in another order. One frame says nothing, since a curled finger breaks the order in a
 #: sound skeleton; a wrong order breaks it in every frame.
@@ -94,21 +89,6 @@ def _points(pixels: np.ndarray) -> list[list[float] | None]:
     return [[float(u), float(v)] if np.isfinite(u) and np.isfinite(v) else None for u, v in pixels]
 
 
-def _away_from_the_ends(frame_times: np.ndarray, edge_margin_s: float) -> np.ndarray:
-    """Which frames of a take lie further from its first and its last frame than the margin its ends are
-    given: ``edge_margin_s``, and at most ``EDGE_MARGIN_SHARE`` of the take's length."""
-    times = np.asarray(frame_times, dtype=np.float64)
-    known = np.isfinite(times)
-    # A take with no frame time to go by has no ends to keep away from, and no frame to choose either.
-    if not known.any():
-        return known
-    first, last = times[known].min(), times[known].max()
-    margin = min(edge_margin_s, EDGE_MARGIN_SHARE * (last - first))
-    # A time that is not a number compares false, so its frame is left out with the ends.
-    with np.errstate(invalid="ignore"):
-        return (times - first >= margin) & (last - times >= margin)
-
-
 def build_samples(
     frame_valid: np.ndarray,
     head_world: np.ndarray,
@@ -122,22 +102,14 @@ def build_samples(
     n_samples: int = 40,
     margin_px: float = 200.0,
     start_offsets: Mapping[str, WristOffset] | None = None,
-    frame_times: np.ndarray | None = None,
-    edge_margin_s: float = EDGE_MARGIN_S,
 ) -> list[HandSample]:
-    """Choose the frames of a take to click fingertips in.
+    """Choose the frames of a take to click fingertips in: spread evenly over every frame that shows a gloved
+    hand, the first and the last of them included. No part of the take is left out: a frame that turns out to
+    show hands not yet posed is one the operator leaves unclicked, and a frame without clicks is not fitted.
 
-    The rule, in order:
-
-    - only frames the tracking covers (``frame_valid``: the headset and both controllers);
-    - not the ends of the take: with ``frame_times``, the frames' times in seconds, a frame nearer the
-      take's first or last frame than ``edge_margin_s`` is left out, the margin being at most
-      ``EDGE_MARGIN_SHARE`` of the take's length;
-    - a hand shows in a frame when its glove delivered a pose there and its wrist, under the start offsets,
-      projects within ``margin_px`` of the picture;
-    - the frames that show both hands are spread evenly over; when they are too few to fit from, the frames
-      that show either hand are, and a hand whose glove gave no pose in a chosen frame is marked invalid
-      there, which keeps it from being drawn or fitted in that frame.
+    A frame shows a hand when the tracking covers it (``frame_valid``), the hand's glove delivered a pose there
+    and its wrist, under the start offsets, projects within ``margin_px`` of the picture. A hand whose glove
+    gave no pose in a chosen frame is marked invalid there, which keeps it from being drawn or fitted in it.
 
     The arrays hold the take's tracking at each head-camera frame's time, in OpenXR axes as recorded: head
     and controller poses (N, 4, 4), skeletons (N, 25, 4, 4) and per-hand validity (N,), keyed by hand.
@@ -147,36 +119,22 @@ def build_samples(
     offsets = {side: WristOffset() for side in SIDES} if start_offsets is None else start_offsets
     # Refused here, before any frame is chosen, when the video is another shape than the calibrated picture.
     camera = _camera_at(intrinsics, frame_size_wh)
-    usable = np.asarray(frame_valid, dtype=bool)
-    # The first and last seconds show the operator starting and stopping the take, not posed hands.
-    if frame_times is not None:
-        usable = usable & _away_from_the_ends(frame_times, edge_margin_s)
     # A frame the tracking does not cover holds placeholder poses, so those are dropped before any math.
-    frames = np.flatnonzero(usable)
+    frames = np.flatnonzero(frame_valid)
     world_camera = _world_camera(np.asarray(head_world)[frames], T_headset_camera)
     controllers = {side: openxr_poses_to_flu(np.asarray(controllers_world[side])[frames]) for side in SIDES}
 
     # There is something to click only where a glove gave a pose and its wrist is near the image. The margin
     # allows for the start offset being wrong: the hand can be in view while its assumed wrist is not.
-    shows = {}
+    shows_hand = np.zeros(len(frames), dtype=bool)
     for side in SIDES:
         wrist = (controllers[side] @ wrist_in_controller(offsets[side]))[:, :3, 3]
         in_camera = np.einsum("nji,nj->ni", world_camera[:, :3, :3], wrist - world_camera[:, :3, 3])
         near_image = in_picture(project(in_camera, camera), frame_size_wh, margin_px)
-        shows[side] = near_image & np.asarray(hands_valid[side], dtype=bool)[frames]
-    shows_both, shows_either = np.logical_and(*shows.values()), np.logical_or(*shows.values())
+        shows_hand |= near_image & np.asarray(hands_valid[side], dtype=bool)[frames]
+    rows = np.flatnonzero(shows_hand)
     needed = max(3, n_samples // 2)
-    # A frame with one hand in it is half a frame's labelling, so those are fallen back on, not mixed in.
-    both_suffice = int(shows_both.sum()) >= needed
-    rows = np.flatnonzero(shows_both if both_suffice else shows_either)
-    _LOG.info(
-        "wrist offset sampling: of %d frames away from the take's ends, %d show both gloved hands and %d "
-        "either; choosing among those that show %s",
-        len(frames),
-        int(shows_both.sum()),
-        int(shows_either.sum()),
-        "both" if both_suffice else "either",
-    )
+    _LOG.info("wrist offset sampling: %d of %d frames show a gloved hand", len(rows), len(shows_hand))
     # A handful of frames cannot show the hands in enough different poses to fit from.
     if len(rows) < needed:
         raise HandViewError(

@@ -19,7 +19,6 @@ import re
 import shutil
 import sys
 import threading
-from collections.abc import Collection
 from pathlib import Path
 
 import cv2
@@ -84,9 +83,8 @@ TAKE = "session_a/episode_0"
 TRUTH = wrist.TRUTH
 ZERO = {side: WristOffset() for side in SIDES}
 MOTION = wrist.make_take(FRAMES)
-#: The ten frames sampled by default from a take of ``FRAMES``: its ends are not sampled, and 15 percent of
-#: these two seconds are nine frames at either end.
-SPREAD = [9, 14, 18, 23, 27, 32, 36, 41, 45, 50]
+#: The ten frames sampled by default from a take of ``FRAMES``: spread evenly from its first frame to its last.
+SPREAD = [0, 7, 13, 20, 26, 33, 39, 46, 52, 59]
 KEYS_OF_THE_SAVED_FILE = [
     "calibrated_at",
     "pose_source",
@@ -105,7 +103,7 @@ KEYS_OF_THE_SAVED_FILE = [
 OPENXR = {"pose_source": "openxr"}
 ANOTHER_TRACKING = "{name} was made with another tracking source or another tool: calibrate again"
 TOO_FEW_FRAMES = (
-    "Only 2 head-camera frames show a gloved hand and the fit needs at least 5. "
+    "Only 4 head-camera frames show a gloved hand and the fit needs at least 5. "
     "Record a take with both hands held where the head camera can see them."
 )
 NO_TRACKING = (
@@ -145,8 +143,8 @@ def write_take(
     frames: int = FRAMES,
     gloves: bool = True,
     tracking: bool = True,
-    untracked: Collection[int] = (),
-    ungloved: Collection[int] = (),
+    untracked: range = range(0),
+    ungloved: range = range(0),
     camera_lag_s: float = 0.0,
     tracking_latency_s: float = 0.0,
     timing: dict | None = None,
@@ -488,12 +486,10 @@ def test_every_session_has_an_id_of_its_own_that_stays_with_it(recorded, station
 def test_by_default_forty_frames_are_sampled_and_a_shorter_take_gives_what_it_has(recorded, station, tmp_path):
     default = build_session(recorded / TAKE, take=TAKE, camera=CAMERA, calibration_dir=station)
     assert default.summary()["samples"] == 40
-    # Half as many frames as were asked for is the least the library samples from: this take has 28 between
-    # the six frames left out at either end.
-    write_take(tmp_path / "short", frames=40)
+    # Half as many frames as were asked for is the least the library samples from.
+    write_take(tmp_path / "short", frames=25)
     short = build_session(tmp_path / "short", take="short", camera=CAMERA, calibration_dir=station)
-    assert short.summary()["samples"] == 28
-    assert (short.sample(0)["frame_index"], short.sample(27)["frame_index"]) == (6, 33)
+    assert short.summary()["samples"] == 25 and short.sample(24)["frame_index"] == 24
 
 
 def test_samples_are_spread_over_the_take_and_each_frame_is_the_recorded_picture(recorded, station):
@@ -612,16 +608,6 @@ def test_without_a_usable_head_camera_calibration_the_operator_is_sent_to_calibr
     assert refusal_of(lambda: _build(recorded, station)) == (409, f"{reason}; calibrate the headset first")
 
 
-def test_a_take_with_bad_first_and_last_frames_is_sampled_away_from_its_ends(station, tmp_path):
-    # The recorder ran before the headset tracked and the gloves sent, and a glove fell silent before it stopped.
-    write_take(tmp_path / TAKE, untracked=range(0, 4), ungloved=[*range(0, 6), *range(55, FRAMES)])
-    session = _build(tmp_path, station)
-    frames = [session.sample(index)["frame_index"] for index in range(10)]
-    # The same frames as from a take that is sound throughout: none of its first or last nine.
-    assert frames == SPREAD
-    assert all(session.sample(index)["overlay"][side]["valid"] for index in range(10) for side in SIDES)
-
-
 def test_a_station_with_no_calibration_directory_at_all_is_sent_to_calibrate_the_headset(recorded, tmp_path):
     status, detail = refusal_of(lambda: _build(recorded, tmp_path / "never_made"))
     assert (status, detail) == (409, f"{HEAD_INTRINSICS} is not installed; calibrate the headset first")
@@ -654,7 +640,7 @@ def test_a_take_recorded_without_gloves_or_without_tracking_says_which_is_missin
 
 
 def test_frames_inside_a_long_hole_in_the_tracking_or_the_glove_rows_are_not_offered(station, tmp_path):
-    kept = [*range(9, 20), *range(40, 51)]
+    kept = [*range(20), *range(40, 60)]
     for name, lost in (
         ("lost_headset", {"untracked": range(20, 40)}),
         ("lost_gloves", {"ungloved": range(20, 40)}),
@@ -667,9 +653,7 @@ def test_frames_inside_a_long_hole_in_the_tracking_or_the_glove_rows_are_not_off
     # A hole shorter than the library's bound is bridged, and its frames are offered like any other.
     write_take(tmp_path / "blink", untracked=range(20, 26), ungloved=range(30, 36))
     bridged = build_session(tmp_path / "blink", take="blink", camera=CAMERA, calibration_dir=station, n_samples=80)
-    assert [bridged.sample(index)["frame_index"] for index in range(42)] == list(range(9, 51))
-    # Frames 22 and 31 lie in the bridged holes.
-    assert bridged.sample(13)["overlay"]["left"]["valid"] is True
+    assert [bridged.sample(index)["frame_index"] for index in range(60)] == list(range(60))
     assert bridged.sample(22)["overlay"]["left"]["valid"] is True
 
 
@@ -784,7 +768,7 @@ def test_a_lag_stored_with_the_headset_calibration_pairs_each_frame_with_the_tra
     # Every frame has the tracking of the moment it shows, so the whole take is offered as before.
     frames = [session.sample(index)["frame_index"] for index in range(10)]
     assert frames == SPREAD
-    drawn, expected = session.sample(4)["overlay"], overlay(true_sample(SPREAD[4]), near_truth())
+    drawn, expected = session.sample(4)["overlay"], overlay(true_sample(26), near_truth())
     assert np.allclose(drawn["left"]["joints_px"], expected["left"]["joints_px"], atol=1e-6)
     summary = session.fit(true_clicks(frames))
     for side in SIDES:
@@ -803,9 +787,8 @@ def test_without_the_stored_lag_the_same_take_is_paired_late_and_no_offset_expla
     )
     assert session.summary()["camera_lag_ms"] == 0.0
     frames = [session.sample(index)["frame_index"] for index in range(10)]
-    # The take's ends are not offered; among them are the frames stamped after the last tracking row, which
-    # have no pose at all.
-    assert frames[0] == 9 and frames[-1] == 50
+    # The frames stamped after the last tracking row have no pose at all and are not offered.
+    assert frames[0] == 0 and frames[-1] == 55
     drawn, shown = session.sample(4)["overlay"], overlay(true_sample(frames[4]), near_truth())
     assert not np.allclose(drawn["left"]["joints_px"], shown["left"]["joints_px"], atol=1.0)
     # The clicks are where the fingertips were; the poses are where the hands went an eighth of a second
@@ -911,7 +894,7 @@ def test_a_stored_lag_is_moved_by_what_the_tracking_latency_has_changed_by_since
     # Every frame has the tracking of the moment it shows, to the last bit, so the whole take is offered.
     frames = [session.sample(index)["frame_index"] for index in range(10)]
     assert frames == SPREAD
-    drawn, expected = session.sample(4)["overlay"], overlay(true_sample(SPREAD[4]), near_truth())
+    drawn, expected = session.sample(4)["overlay"], overlay(true_sample(26), near_truth())
     for side in SIDES:
         assert np.allclose(drawn[side]["joints_px"], expected[side]["joints_px"], atol=1e-6)
     summary = session.fit(true_clicks(frames))
@@ -1470,18 +1453,19 @@ def test_clicks_on_one_frame_are_said_to_fit_the_hand_another_way_and_clicks_ove
     session = _build(recorded, station)
     frames = [session.sample(index)["frame_index"] for index in range(10)]
     clicks = true_clicks(frames)
-    one_frame = session.fit([click for click in clicks if click["sample"] == 0])
-    for side in SIDES:
+    for sample, side in ((2, "left"), (0, "right")):
+        session.reset()
+        one_frame = session.fit([click for click in clicks if click["sample"] == sample])
         fit = one_frame["fits"][side]
         # Nothing wrong with the error: it is what makes this the fit to distrust.
         assert fit["rms_px"] < 1.0 and fit["ambiguous"] is True
         assert (fit["grade"], fit["review"]) == ("review", REVIEW_AMBIGUOUS)
-    assert one_frame["install"]["allowed"] is False
-    assert "both hands fit the hand turned" in one_frame["install"]["reason"]
+        assert one_frame["install"]["allowed"] is False
+        assert f"the {side} hand fit the hand turned" in one_frame["install"]["reason"]
     # Clicks on another single frame have no second answer within what clicks are off by. They are still one
     # frame's clicks: the count of clicks and frames holds the install, in its own words.
     session.reset()
-    elsewhere = session.fit([click for click in clicks if click["sample"] == 6])
+    elsewhere = session.fit([click for click in clicks if click["sample"] == 7])
     for side in SIDES:
         assert (
             elsewhere["fits"][side]["ambiguous"] is False and elsewhere["fits"][side]["review"] == REVIEW_TOO_FEW
@@ -1652,7 +1636,7 @@ def test_a_session_is_not_fitted_or_installed_once_the_headset_calibration_it_wa
     # The page shows an install's reason beside its button, so the reason is there too.
     assert summary["install"] == {"allowed": False, "reason": HEADSET_CHANGED}
     # What it holds can still be looked at and taken back; only fitting and installing are over.
-    assert session.sample(0)["frame_index"] == SPREAD[0] and session.reset()["stale"] == HEADSET_CHANGED
+    assert session.sample(0)["frame_index"] == 0 and session.reset()["stale"] == HEADSET_CHANGED
     # The very files it was built from, put back, are what it was built from.
     for name in (HEAD_INTRINSICS, HEAD_EXTRINSICS):
         (station / name).write_bytes(kept[name])
