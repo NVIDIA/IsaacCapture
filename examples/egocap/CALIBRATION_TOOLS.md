@@ -54,18 +54,21 @@ everything installed remain. The Rectification tool holds its unsaved choices in
 ### Keys in the tools
 
 The recording page's own shortcuts are suspended while a tool is open. On the page itself a take is started the
-same way as in the tools: S twice in quick succession, with *Press S again to start* under the Record button after
-the first press. A tool that offers the same actions takes the same keys, for an operator whose hands hold the controllers, and shows each key beside the button it presses.
+same way as in the tools: S pressed twice in quick succession. Record shows the key once, as `s`; *Press S twice to
+start* stands under the buttons, and *Press S again to start* takes its place after the first press. A tool that
+offers the same actions takes the same keys, for an operator whose hands hold the controllers, and shows each key
+beside the button it presses: one letter each, with *Press S twice to start* beside the start key.
 
 On the Record step of Headset calibration, of Wrist camera calibration and of Controller–glove offset:
 
 | Key | Does | Button |
 | --- | --- | --- |
-| `s` `s` | Starts the calibration take, or records again after one was discarded or not kept. | Start recording, Record again |
+| `s`, pressed twice | Starts the calibration take, or records again after one was discarded or not kept. | Start recording, Record again |
 | `w` | Stops the take and keeps it. | Stop and keep |
 | `a` | Discards the take being recorded. Nothing of it is kept. | Discard |
 
-**A start by key is S pressed twice in quick succession.** One press starts nothing: the tool says *Press S again
+**A start by key is S pressed twice in quick succession.** The key is shown once beside its button, and the tool
+says *Press S twice to start* there. One press starts nothing: the tool says *Press S again
 to start* at the button for the short moment the second press counts, and a second press in that moment starts
 the take exactly as the button does. When the moment has passed the line goes and the next press is a first press
 again. A key held down does not count as the second press, and a first press is forgotten when the button is held
@@ -82,11 +85,12 @@ In Glove calibration:
 
 | Key | Does | Button |
 | --- | --- | --- |
-| `s` `s` | On the tool's first screen, starts the calibration; then, each time a step waits, starts that step. | Start calibration, Calibrate again; Ready |
+| `s`, pressed twice | On the tool's first screen, starts the calibration; then, each time a step waits, starts that step. | Start calibration, Calibrate again; Ready |
 | `a` | Cancels the calibration. Nothing is saved, and the cameras and tracking come back. | Cancel |
 
 `w` does nothing there. A step ends by itself, when the glove software has read the pose or the movement, and
-there is no call that ends one early. Every start is S twice here too, the start of each step included: the tool
+there is no call that ends one early. Every start is S pressed twice here too, the start of each step included:
+*Press S twice for Ready* stands under the buttons while a calibration runs, the tool
 says *Press S again for Ready* after the first press, and a first press made for one step is not completed on the
 next. Ready still takes keyboard focus when a step waits, so one press of Enter starts the step as well. Mind that `s` on the tool's first screen starts a calibration, which pauses the cameras and tracking.
 Once the tool has followed a calibration, the screen that says how it ended takes no `s`: the key that started
@@ -1579,6 +1583,24 @@ take its file is then named in the tool (see "A glove that does not accept its f
 in words when one is missing, is not named `.mcal`, is empty or is larger than 1 MiB, and, as it refuses a
 calibration, without an operator name, while a take is being recorded or waits, while a calibration runs, and at a
 backend that was not given the folder; nothing is stored then. No key presses this action.
+
+**Taking the files out.** Where the tool shows an operator's pair as *found*, *Take these calibration files out*
+gives the two files, to move the calibration to another station or to keep a copy. They are used as they are: the
+other station takes them with *Use calibration files made with the glove software* above. **Download the
+calibration files** has the browser save both, on the computer the browser runs on, as `<operator>_left.mcal` and
+`<operator>_right.mcal`. The operator is written as in the folder's own file names (see "Whose files, and where they are kept"):
+a name of letters, digits and `_` as it is, any other character by its number, so the names are safe on every
+disk. A pair kept under the other spelling leaves under these names too. **Save a copy to a folder** has the
+backend write the same two files into a folder on the station computer, the computer the station's software runs
+on, which need not be the one the browser is on. Type the folder's full path (one that begins with `/`); the
+browser remembers the folder typed last. The folder must be there already, since the tool makes none, and it may be
+neither the glove calibration folder (or a folder in it) nor anywhere in the recordings; a link is followed first,
+so one that leads there is refused too. Files of the same names already in the folder are left alone and the tool
+asks *Left and right files for <operator> are already in that folder. Replace them?*; a folder or a link under
+such a name is never replaced. Both copies are written or neither, and the tool then says where they are. Both
+actions are refused in words while a calibration runs, for an operator without a whole pair, and at a backend that
+was not given the folder. A take being recorded does not hold them: they read the files and change none. No key
+presses either action.
 
 ### Making the files: the guided calibration
 
@@ -3315,7 +3337,7 @@ start its children with. What that leaves unknown:
   guided calibration.
 - **One glove is never calibrated alone.** The tool always calibrates the left glove and then the right, and saves
   both or neither.
-- **A step cannot be started by voice.** Ready is pressed, with the mouse, with Enter or with `s` twice (see "Keys
+- **A step cannot be started by voice.** Ready is pressed, with the mouse, with Enter or with S pressed twice (see "Keys
   in the tools"); the recording page's own shortcuts and voice commands are suspended while the tool is open, like
   in every dialog.
 - **The launcher gives no camera its role by itself: the roles are the station's.** The launcher bridges every

@@ -526,8 +526,11 @@ function PreselectedTask({
 
 // --- Display ---------------------------------------------------------------------------------------------------
 
+/** How the start key is pressed, said after what it starts: the list shows the key once, like every other. */
+const START_KEY_TWICE = "press S twice in quick succession";
+
 const SHORTCUTS: ReadonlyArray<[string, string]> = [
-  ["s s", "Record: S twice in quick succession"],
+  ["s", `Record: ${START_KEY_TWICE}`],
   ["w", "Stop and save"],
   ["a", "Discard"],
   ["t", "Edit task"],
@@ -539,7 +542,7 @@ const SHORTCUTS: ReadonlyArray<[string, string]> = [
 /** The same three keys inside a calibration tool that records a take, each with what it does there. A tool shows
  * the key beside the button it presses. */
 const TAKE_TOOL_SHORTCUTS: ReadonlyArray<[string, string]> = [
-  ["s s", "Start recording the calibration take: S twice in quick succession"],
+  ["s", `Start recording the calibration take: ${START_KEY_TWICE}`],
   ["w", "Stop the calibration take and keep it"],
   ["a", "Discard the calibration take"],
 ];
@@ -550,7 +553,7 @@ export const TAKE_TOOL_SHORTCUTS_WHERE =
 
 /** The keys the Glove calibration tool takes, each with what it does there. */
 const GLOVE_TOOL_SHORTCUTS: ReadonlyArray<[string, string]> = [
-  ["s s", "Start the calibration from the tool's first screen, then start each step when it waits (Ready): S twice in quick succession"],
+  ["s", `Start the calibration from the tool's first screen, then start each step when it waits (Ready): ${START_KEY_TWICE}`],
   ["a", "Cancel the calibration"],
 ];
 

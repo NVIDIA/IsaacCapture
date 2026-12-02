@@ -29,6 +29,8 @@ page that went away. What the calibration made is saved under the operator's nam
 
 A pair made with the glove maker's own software can be given in its place (``use_files``): it is stored under
 the same names in the same way, never read for what it holds, and loaded like any pair found in the folder.
+A pair is handed out the other way, to be carried to another station or kept: its bytes to a page
+(``stored_file``), or copies of both files into a folder somebody names on this computer (``copy_out``).
 
 Everything is asked on the event loop and answers from memory, except what is marked as awaiting CaptureServer
 or the folder, and every such wait is bounded. Every sentence here is written for the operator, as in
@@ -81,10 +83,13 @@ from .glove_pairs import (
     SIDES,
     TOO_LONG,
     Choice,
+    CopyExists,
     FolderLook,
+    NoPairToTake,
     Pair,
     SaveError,
     choose,
+    copy_destination,
     given_files,
     look,
     offered_by,
@@ -92,6 +97,8 @@ from .glove_pairs import (
     refused_hands,
     save,
     save_given,
+    stored_files,
+    write_copies,
 )
 from .glove_step_words import station_title
 from .reasons import SEE_LOG, quoted
@@ -212,6 +219,24 @@ FILES_GONE = (
     "{names} is no longer in the glove calibration folder, so takes cannot keep a copy; calibrate the gloves "
     "again or put it back"
 )
+NO_FOLDER_TO_TAKE = (
+    "glove calibration files cannot be taken from this page: the backend was not told where they are kept; "
+    "whoever looks after the station sets that when starting it"
+)
+WHICH_GLOVE = "name the glove whose file is wanted: left or right"
+TAKE_NO_ANSWER = (
+    "the glove calibration folder is not answering, so the files could not be read; whoever looks after the "
+    "station checks that folder"
+)
+COPY_SLOW = (
+    "that folder did not take the copy in time; the files may still arrive there, so look in the folder before "
+    "trying again"
+)
+COPY_STILL_OUT = (
+    "a copy sent to a folder earlier has still not been answered, so no other is sent after it; check that "
+    "folder, or restart the backend"
+)
+COPY_STOPPING = "the backend is stopping, so no copy was written"
 ALREADY_CALIBRATING = "the gloves are already being calibrated"
 NO_RUN = "no glove calibration has been started"
 ANOTHER_RUN = "another glove calibration has taken the place of the one this page shows"
@@ -296,11 +321,13 @@ _NO_ANSWER: Any = object()
 class GloveRefusal(Exception):
     """Why a request about the gloves is not carried out: an HTTP status and the operator's sentence."""
 
-    def __init__(self, status: int, detail: str) -> None:
-        """Keep the status and the sentence."""
+    def __init__(self, status: int, detail: str, exists: tuple[str, ...] = ()) -> None:
+        """Keep the status and the sentence; ``exists`` names the hands whose files a copy found in its folder
+        already, which a page may ask to replace."""
         super().__init__(detail)
         self.status = status
         self.detail = detail
+        self.exists = exists
 
 
 @dataclass(eq=False)
@@ -402,6 +429,24 @@ def _given_said(folder: Path, pair: Pair, files: dict[str, bytes]) -> str | None
     except SaveError as unsaved:
         return str(unsaved)
     return None
+
+
+def _taken(folder: Path, operator: str) -> dict[str, bytes] | SaveError:
+    """Read an operator's pair to hand it out: its bytes per hand, or the refusal; for a worker thread."""
+    try:
+        return stored_files(folder, operator)
+    except SaveError as nothing:
+        return nothing
+
+
+def _copied(
+    destination: Path, pair: Pair, files: dict[str, bytes], replace: bool, station: Path, recordings: Path | None
+) -> Path | SaveError:
+    """Write copies of a pair into a named folder: the folder they are in, or the refusal; for a worker thread."""
+    try:
+        return write_copies(destination, pair, files, replace=replace, station=station, recordings=recordings)
+    except SaveError as unwritten:
+        return unwritten
 
 
 def _folder_look(folder: Path, own: Pair, entry: p.DeviceEntry | None) -> FolderLook:
@@ -566,6 +611,7 @@ class GloveService:
         session_open: Callable[[], bool],
         rotate_batch: Callable[[], Awaitable[Any]],
         monotonic: Callable[[], float] = time.monotonic,
+        recordings: Path | None = None,
     ) -> None:
         """``plugins`` are the plugins the deployment asks capture for; the station uses gloves when the glove
         plugin is among them. ``folder`` is the folder of calibration files when the backend was given it
@@ -575,12 +621,14 @@ class GloveService:
         it is asked in a worker thread (by ``settle``, and as a take is asked for) and remembered.
         ``change_blocked`` says why capture must not be restarted or given up now (a take is being recorded
         or waits), ``session_open`` whether the recorder holds an open session, and ``rotate_batch`` ends the
-        batch so the next session copies the files then loaded."""
+        batch so the next session copies the files then loaded. ``recordings`` is the recordings output, into
+        which a copy of an operator's files is never written."""
         self._monitor = monitor
         self._plugins = tuple(plugins)
         self._uses_gloves = p.PluginType.MANUS in self._plugins
         self._url = capture_server_url
         self._folder = folder
+        self._recordings = recordings
         self._require = required
         # As last read; not required until then. A read that fails or does not answer leaves it as it was.
         self._required = False
@@ -646,6 +694,10 @@ class GloveService:
         # neither the event loop, nor the threads the rest of the backend works in, nor the process's exit.
         self._folder_thread = _FolderThread()
         self._folder_stuck: asyncio.Future[Any] | None = None
+        # Copies go to a folder somebody typed, which may hang as any folder may: it has a thread of its own, so
+        # it never holds up the glove calibration folder's work.
+        self._copy_thread = _FolderThread()
+        self._copy_stuck: asyncio.Future[Any] | None = None
         # A save the folder did not take in time, and the pair it is of: it may still go through later.
         self._late_save: tuple[asyncio.Future[Any], Pair] | None = None
         # Why capture is still to be started again with what is chosen, as the sentence said meanwhile: the
@@ -1540,6 +1592,83 @@ class GloveService:
         await self._see_copy()
         return await self.look_up(operator)
 
+    # --- handing a pair out ---------------------------------------------------------------------------------
+
+    async def _take_out(self, raw: Any) -> tuple[Pair, dict[str, bytes]]:
+        """Read the pair of the operator a page names, to hand it out: the names its copies carry, which are the
+        ones a calibration is saved under, and each hand's bytes as the folder holds them.
+
+        Refused without an operator, where the backend was not given the folder, while a calibration runs (it
+        is about to replace a pair), and where the operator has no whole pair. Nothing is changed.
+        """
+        operator = normalize_operator(raw)
+        if operator is None:
+            raise GloveRefusal(400, ENTER_OPERATOR)
+        pair = pair_for(operator)
+        if pair is None:
+            raise GloveRefusal(400, TOO_LONG.format(operator=operator))
+        if self._folder is None:
+            raise GloveRefusal(409, NO_FOLDER_TO_TAKE)
+        # Held for the check and the read together, so no pair is stored or saved between the two files.
+        async with self._lock:
+            if self._calibrating():
+                raise GloveRefusal(409, ALREADY_CALIBRATING)
+            found = await self._in_folder(_FOLDER_SECONDS, _taken, self._folder, operator)
+        if found is _NO_ANSWER:
+            raise GloveRefusal(503, TAKE_NO_ANSWER)
+        if isinstance(found, SaveError):
+            raise GloveRefusal(404 if isinstance(found, NoPairToTake) else 409, str(found))
+        return pair, found
+
+    async def stored_file(self, raw: Any, side: Any) -> tuple[str, bytes]:
+        """One hand's calibration file of the operator a page names, for that page to download: the name to
+        save it under and its bytes as they are. The name comes from the operator and the hand."""
+        if side not in SIDES:
+            raise GloveRefusal(400, WHICH_GLOVE)
+        pair, files = await self._take_out(raw)
+        return pair.name(side), files[side]
+
+    async def copy_out(self, raw: Any, folder: Any, replacing: Any = False) -> dict[str, str]:
+        """Write copies of an operator's two files into a folder on this computer that a page names, both or
+        neither; returns that folder with its links resolved and the two names written there.
+
+        The folder is the only thing taken from the page, and ``glove_pairs.write_copies`` holds it to its
+        rules: a full path, there already, and neither the glove calibration folder nor the recordings. Files
+        already there are replaced only when ``replacing`` is exactly true; otherwise the refusal names the hands
+        (``GloveRefusal.exists``) for the page to ask. Refused as ``_take_out`` refuses.
+        """
+        try:
+            destination = copy_destination(folder)
+        except SaveError as wrong:
+            raise GloveRefusal(400, str(wrong)) from None
+        pair, files = await self._take_out(raw)
+        stuck = self._copy_stuck
+        # A folder that hangs holds the one thread copies have; nothing more is queued behind it.
+        if stuck is not None and not stuck.done():
+            raise GloveRefusal(503, COPY_STILL_OUT)
+        # The pair is in memory by now, so nothing is held while a slow folder takes it.
+        answer = self._copy_thread.submit(
+            _copied, destination, pair, files, replacing is True, self._folder, self._recordings
+        )
+        if answer is None:
+            # Shutdown closed the thread while the pair was being read.
+            raise GloveRefusal(503, COPY_STOPPING)
+        # Read when it comes, however late, so a failure nobody waits for any more is not reported as lost.
+        answer.add_done_callback(lambda done: done.cancelled() or done.exception())
+        try:
+            written = await asyncio.wait_for(asyncio.shield(answer), timeout=_SAVE_SECONDS)
+        except TimeoutError:
+            logger.warning("a folder named for a copy of glove calibration files did not answer in time")
+            self._copy_stuck = answer
+            raise GloveRefusal(503, COPY_SLOW) from None
+        if isinstance(written, CopyExists):
+            raise GloveRefusal(409, str(written), written.sides)
+        if isinstance(written, SaveError):
+            raise GloveRefusal(409, str(written))
+        # The folder is the operator's own choice on their own station, and says where the files went.
+        logger.info("an operator's glove calibration files were copied to the folder %s", written)
+        return {"folder": str(written), **pair.to_json()}
+
     async def _drive(self, run: _Run) -> None:
         """One calibration from giving capture up to bringing it back. Capture comes back on every path."""
         try:
@@ -1782,3 +1911,4 @@ class GloveService:
         self._out.clear()
         # Folder work still out is left behind with its thread, which does not hold the process.
         self._folder_thread.close()
+        self._copy_thread.close()

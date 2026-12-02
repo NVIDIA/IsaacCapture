@@ -14,7 +14,7 @@
  * (`secondPress.ts`). W and A act on one press.
  */
 import { useEffect, useRef, type RefObject } from "react";
-import { pressAgainWords, useSecondPress } from "./secondPress";
+import { pressAgainWords, pressTwiceWords, useSecondPress } from "./secondPress";
 import { coveredByDialog } from "./settingsParts";
 
 /** The three keys, by what each does to a take on the recording page. */
@@ -90,14 +90,23 @@ export function useTakeKeys(owner: RefObject<HTMLElement | null>, actions: TakeK
   return { startWaits: second.waiting };
 }
 
-/** A key shown beside the button it presses, twice for the key that is pressed twice. The button names the key
- * itself, so this is not read out again. */
+/** A key shown beside the button it presses: one letter for every key, the start key included, whose two presses
+ * are said in words beside it (`StartKeyNote`). The button names the key itself, so this is not read out again. */
 export function KeyHint({ k }: { k: TakeKey }) {
   return (
     <kbd className="take-key" aria-hidden="true">
-      {k === TAKE_KEYS.start ? `${k} ${k}` : k}
+      {k}
     </kbd>
   );
+}
+
+/**
+ * What is said beside a start key: that it is pressed twice, and, while a first press waits, that the next one
+ * starts. The two share one place, so nothing moves when the first press lands. `to` is what the presses do.
+ */
+export function StartKeyNote({ to, waits }: { to: string; waits: boolean }) {
+  if (waits) return <PressAgain to={to} />;
+  return <span className="settings-note take-key-twice">{pressTwiceWords(to)}</span>;
 }
 
 /** What is said at a start button while a first press of S waits for its second; `to` is what the second does. */

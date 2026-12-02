@@ -31,6 +31,11 @@
  * An operator whose gloves were calibrated with the glove maker's own software can give its two files here instead:
  * one picker for each hand, since a file's name is never read for which hand it is. The files are stored as they
  * are; whether a glove takes its file shows only once capture runs with it. No key is bound to that action.
+ *
+ * Where the operator's two files were found they can be taken out as well, to be carried to another station or
+ * kept: downloaded by this browser, or copied by the backend into a folder of the station computer that the
+ * operator types. The folder typed last is remembered in this browser. The backend never replaces a file in that
+ * folder unasked, so the tool asks first. No key is bound to these either.
  */
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { missingCredentials, reasonSentence } from "./calibrationApi";
@@ -41,11 +46,18 @@ import {
   GloveRefusal,
   cancelGloveCalibration,
   confirmGloveStep,
+  copyGloveFiles,
+  fetchGloveFiles,
   fetchGloves,
+  loadCopyFolder,
   lookUpGloveFiles,
+  saveCopyFolder,
+  saveInBrowser,
   sendGloveFiles,
   startGloveCalibration,
   type GloveCalibration,
+  type GloveCopy,
+  type GloveFileOut,
   type GloveFiles,
   type GloveSide,
   type GloveState,
@@ -53,7 +65,8 @@ import {
   namedByStation,
 } from "./glovesApi";
 import { Card, coveredByDialog, errorMessage, useEscapeToClose, useModalFocus, type Loaded } from "./settingsParts";
-import { KeyHint, PressAgain, TAKE_KEYS, useTakeKeys } from "./takeKeys";
+import { pressTwiceWords } from "./secondPress";
+import { KeyHint, PressAgain, StartKeyNote, TAKE_KEYS, useTakeKeys } from "./takeKeys";
 import { PendingTakesContext, WaitingTake } from "./WaitingTake";
 
 /** How often the state is read while the dialog is open: fast enough for a timed step's progress to move, and
@@ -71,6 +84,12 @@ export interface GloveCalibrationBackend {
   start: (controlToken: string, operator: string) => Promise<GloveState>;
   /** Stores two files made with the glove software as the operator's, the left glove's first. */
   giveFiles: (controlToken: string, operator: string, left: File, right: File) => Promise<GloveState>;
+  /** Reads the operator's two files to download them, the left glove's first: both or a refusal. */
+  download: (controlToken: string, operator: string) => Promise<GloveFileOut[]>;
+  /** Has the browser save one downloaded file under its name. */
+  saveInBrowser: (file: GloveFileOut) => void;
+  /** Has the backend write copies of the operator's two files into a folder of its own computer. */
+  copy: (controlToken: string, operator: string, folder: string, replace: boolean) => Promise<GloveCopy>;
   /** Starts the step the operator confirmed. */
   confirm: (controlToken: string, operator: string, calibration: string, token: string) => Promise<GloveState>;
   /** Cancels a calibration; `leaving` when the page is going away with it. */
@@ -83,6 +102,9 @@ export const REAL_GLOVE_CALIBRATION_BACKEND: GloveCalibrationBackend = {
   lookUp: lookUpGloveFiles,
   start: startGloveCalibration,
   giveFiles: sendGloveFiles,
+  download: fetchGloveFiles,
+  saveInBrowser,
+  copy: copyGloveFiles,
   confirm: confirmGloveStep,
   cancel: cancelGloveCalibration,
 };
@@ -155,11 +177,42 @@ export function givenFileTooLarge(side: GloveSide): string {
 /** What marks the glove software's instruction where the station's own name leads the step. */
 export const SOFTWARE_SAYS = "The glove software says:";
 
-/** What the keys do while a calibration runs, said under its buttons: W is named so that nobody waits on it. */
-export const GLOVE_KEYS_NOTE = "With your hands in the gloves: S pressed twice is Ready, A cancels. A step ends by itself, so no key stops one.";
+/** What the keys do while a calibration runs, said under its buttons, where it stands through every step: the
+ * two presses Ready takes, in the words every start key is given, and W named so that nobody waits on it. */
+export const GLOVE_KEYS_NOTE = `With your hands in the gloves: ${pressTwiceWords("for Ready")}. A cancels. A step ends by itself, so no key stops one.`;
+
+/** The actions offered where an operator's two files were found: taking them out of the station. */
+export const TAKE_OUT_TITLE = "Take these calibration files out";
+
+/** What the files are for and how they are used, said before either action. */
+export function takeOutNote(operator: string): string {
+  return `Download or copy ${operator}'s two files to move this calibration to another station, or to keep a copy: they are used as they are, and another station takes them under "${GIVEN_FILES_TITLE}".`;
+}
+
+/** The label of the folder a copy goes into: whose computer the path is on, since the browser may be on another. */
+export const COPY_FOLDER_LABEL = "Folder on the station computer (the computer the station's software runs on, which may not be the one this browser is on)";
+
+/** What is asked before files already in the folder are replaced. */
+export function replaceQuestion(operator: string, sides: readonly GloveSide[]): string {
+  if (sides.length === 1) return `A ${sides[0]} file for ${operator} is already in that folder. Replace it?`;
+  return `Left and right files for ${operator} are already in that folder. Replace them?`;
+}
+
+/** What is said once the browser was handed both files. */
+export function downloadedWords(files: readonly GloveFileOut[]): string {
+  return `Downloaded ${files.map((file) => file.name).join(" and ")}. Your browser put them where it keeps downloads.`;
+}
+
+/** What is said once the copies are written: what they are called and where they are. */
+export function copiedWords(copy: GloveCopy): string {
+  return `Saved ${copy.left} and ${copy.right} in ${copy.folder} on the station computer.`;
+}
 
 /** A change the dialog sends, by what it is. */
-type Change = "start" | "confirm" | "cancel" | "look" | "files";
+type Change = "start" | "confirm" | "cancel" | "look" | "files" | "download" | "copy";
+
+/** The changes that take the operator's files out, whose refusal is said beside them. */
+const TAKING_OUT: readonly (Change | null)[] = ["download", "copy"];
 
 /** A hand's name where a line starts with it. */
 const SIDE_LABEL: Record<GloveSide, string> = { left: "Left", right: "Right" };
@@ -343,6 +396,11 @@ export function GloveCalibrationDialog({ onClose, controlToken, operatorName, ba
   const [givenSaved, setGivenSaved] = useState(false);
   // The two pickers, emptied once their files are stored.
   const pickers = useRef<Record<GloveSide, HTMLInputElement | null>>({ left: null, right: null });
+  // The folder typed for a copy, starting from the one this browser remembers; what the last download or copy
+  // came to; and the question before files already in the folder are replaced, with the folder it is about.
+  const [copyFolder, setCopyFolder] = useState(loadCopyFolder);
+  const [takenOut, setTakenOut] = useState<string | null>(null);
+  const [replacing, setReplacing] = useState<{ folder: string; sides: readonly GloveSide[] } | null>(null);
   // The calibration this dialog started, which it therefore cancels when it goes away.
   const startedHere = useRef<string | null>(null);
   // The calibration the reads name, so the backend keeps it going: the one shown, started here or found running.
@@ -442,27 +500,40 @@ export function GloveCalibrationDialog({ onClose, controlToken, operatorName, ba
     if (document.activeElement === dialog) readyButton.current?.focus();
   });
 
-  /** Send one change, show the state it left, and keep the backend's sentence when it refuses. */
-  const send = (what: Change, request: () => Promise<GloveState>, after?: (next: GloveState) => void) => {
+  /**
+   * Make one request, one at a time, hand its answer to `done`, and keep the backend's sentence when it refuses.
+   * `unlessRefused` may take a refusal for itself (it returns true), as the question before a replacement does.
+   */
+  const request = <Answer,>(what: Change, ask: () => Promise<Answer>, done: (answer: Answer) => void, unlessRefused?: (error: unknown) => boolean) => {
     if (sending !== null) return;
     setSending(what);
     setRefusal(null);
     setGivenProblem(null);
     setGivenSaved(false);
-    request().then(
-      (next) => {
+    setTakenOut(null);
+    setReplacing(null);
+    ask().then(
+      (answer) => {
         setSending(null);
-        take(next);
-        after?.(next);
+        done(answer);
       },
       (error: unknown) => {
         setSending(null);
-        setRefusal(errorMessage(error));
-        setRefused(what);
         // A refusal says how things stand beside its sentence; that is shown too.
         if (error instanceof GloveRefusal && error.gloves !== null) take(error.gloves);
+        if (unlessRefused?.(error)) return;
+        setRefusal(errorMessage(error));
+        setRefused(what);
       },
     );
+  };
+
+  /** Send one change, show the state it left, and keep the backend's sentence when it refuses. */
+  const send = (what: Change, change: () => Promise<GloveState>, after?: (next: GloveState) => void) => {
+    request(what, change, (next) => {
+      take(next);
+      after?.(next);
+    });
   };
 
   // A calibration is refused while an interrupted take holds the recorder. The recording page's two buttons for
@@ -520,6 +591,37 @@ export function GloveCalibrationDialog({ onClose, controlToken, operatorName, ba
       },
     );
   };
+  /** Download the operator's two files: both are read before either is saved, so half a pair is never left. */
+  const download = () => {
+    if (controlToken === null || operator === "") return;
+    request(
+      "download",
+      () => backend.download(controlToken, operator),
+      (files) => {
+        for (const file of files) backend.saveInBrowser(file);
+        setTakenOut(downloadedWords(files));
+      },
+    );
+  };
+  /** Have copies of the two files written into the typed folder; `replace` once the operator said so. */
+  const copyTo = (folder: string, replace: boolean) => {
+    if (controlToken === null || operator === "") return;
+    request(
+      "copy",
+      () => backend.copy(controlToken, operator, folder, replace),
+      (copy) => {
+        // Remembered once it worked, so a mistyped folder is not what the box starts from next time.
+        saveCopyFolder(folder);
+        setTakenOut(copiedWords(copy));
+      },
+      (error) => {
+        // Files are there already: nothing was written, and the operator is asked before anything is replaced.
+        if (!(error instanceof GloveRefusal) || error.exists.length === 0) return false;
+        setReplacing({ folder, sides: error.exists });
+        return true;
+      },
+    );
+  };
   const ready = () => {
     if (controlToken === null || run === null || run.step === null) return;
     const { id } = run;
@@ -541,7 +643,7 @@ export function GloveCalibrationDialog({ onClose, controlToken, operatorName, ba
   // well: a press meant for a step that is already done would start the whole calibration over.
   const startByKey = followed.current === null;
   const startOffered = loaded !== null && !active && loaded.can_save && startByKey;
-  const keysFree = sending === null && !questionOpen && !confirmingClose;
+  const keysFree = sending === null && !questionOpen && !confirmingClose && replacing === null;
   // What S would press is named, so a first press made for one step is not completed on the next, or on Start.
   const startOf = stepWaits ? `ready:${run.step?.token ?? ""}` : "start";
   const { startWaits } = useTakeKeys(
@@ -722,13 +824,13 @@ export function GloveCalibrationDialog({ onClose, controlToken, operatorName, ba
             >
               {sending === "start" ? "Starting…" : last !== null && last.phase !== "saved" ? "Try again" : calibrated ? "Calibrate again" : "Start calibration"}
             </button>
-            {/* The key is shown only where it presses the button. */}
+            {/* The key is shown only where it presses the button, and its two presses are said only beside it. */}
             {gloves.can_save && startByKey && <KeyHint k={TAKE_KEYS.start} />}
-            {startWaits && <PressAgain to="to start" />}
+            {gloves.can_save && startByKey && <StartKeyNote to="to start" waits={startWaits} />}
             <button type="button" className="settings-quiet" aria-disabled={sending !== null} aria-busy={sending === "look"} onClick={lookAgain}>
               {sending === "look" ? "Looking…" : "Look for the files again"}
             </button>
-            {refusal !== null && refused !== "files" && (
+            {refusal !== null && refused !== "files" && !TAKING_OUT.includes(refused) && (
               <span className="settings-note tone-warning" role="alert">
                 {said(refusal)}
               </span>
@@ -771,6 +873,60 @@ export function GloveCalibrationDialog({ onClose, controlToken, operatorName, ba
               {givenSaved && (
                 <p className="settings-note tone-positive" role="status">
                   {givenFilesSaved(forOperator)}
+                </p>
+              )}
+            </section>
+          )}
+          {/* Offered only where the two files were found. No key presses anything here. */}
+          {gloves.found === true && (
+            <section className="glovecal-given glovecal-out" aria-label={TAKE_OUT_TITLE}>
+              <h4 className="check-group">{TAKE_OUT_TITLE}</h4>
+              <p className="settings-note">{takeOutNote(forOperator)}</p>
+              <div className="settings-actions">
+                {/* Held, not disabled, as the other buttons are: disabling the focused button would drop focus out of the dialog. */}
+                <button type="button" className="settings-quiet" aria-disabled={sending !== null} aria-busy={sending === "download"} onClick={download}>
+                  {sending === "download" ? "Downloading…" : "Download the calibration files"}
+                </button>
+              </div>
+              <div className="settings-actions glovecal-out-copy">
+                <label className="glovecal-given-file glovecal-out-folder">
+                  {COPY_FOLDER_LABEL}
+                  <input
+                    type="text"
+                    value={copyFolder}
+                    placeholder="/media/usb-stick/glove-calibration"
+                    spellCheck={false}
+                    autoComplete="off"
+                    onChange={(event) => {
+                      setCopyFolder(event.target.value);
+                      // The question was about the folder as it stood.
+                      setReplacing(null);
+                    }}
+                  />
+                </label>
+                <button type="button" className="settings-quiet" aria-disabled={sending !== null || copyFolder.trim() === ""} aria-busy={sending === "copy"} onClick={() => copyFolder.trim() !== "" && copyTo(copyFolder.trim(), false)}>
+                  {sending === "copy" ? "Saving…" : "Save a copy to a folder"}
+                </button>
+              </div>
+              {replacing !== null && (
+                <div className="wrap-up-discard" role="group" aria-label="Replace the files in that folder?">
+                  <span role="alert">{replaceQuestion(forOperator, replacing.sides)}</span>
+                  <button type="button" className="settings-danger" onClick={() => copyTo(replacing.folder, true)}>
+                    Replace
+                  </button>
+                  <button type="button" className="settings-quiet" onClick={() => setReplacing(null)}>
+                    Keep them
+                  </button>
+                </div>
+              )}
+              {refusal !== null && TAKING_OUT.includes(refused) && (
+                <p className="settings-note tone-warning" role="alert">
+                  {said(refusal)}
+                </p>
+              )}
+              {takenOut !== null && (
+                <p className="settings-note tone-positive" role="status">
+                  {takenOut}
                 </p>
               )}
             </section>

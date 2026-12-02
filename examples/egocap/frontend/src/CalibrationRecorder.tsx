@@ -48,7 +48,7 @@ import { formatElapsed } from "./RecordingPanel";
 import { sentence } from "./sentence";
 import { SettingsHttpError } from "./settingsApi";
 import { errorMessage } from "./settingsParts";
-import { KeyHint, PressAgain, TAKE_KEYS, useTakeKeys } from "./takeKeys";
+import { KeyHint, StartKeyNote, TAKE_KEYS, useTakeKeys } from "./takeKeys";
 import { PendingTakesContext, WaitingTake } from "./WaitingTake";
 
 /** The calls the recorder makes; the real routes unless a test passes fakes. */
@@ -1010,7 +1010,7 @@ export function CalibrationRecorder({
             {starting ? "Starting…" : shown === null ? "Start recording" : "Record again"}
           </button>
           <KeyHint k={TAKE_KEYS.start} />
-          {startWaits && <PressAgain to="to start" />}
+          <StartKeyNote to="to start" waits={startWaits} />
           {startFailure !== null && (
             <span className="settings-note tone-warning" role="alert">
               Not started: {startFailure}

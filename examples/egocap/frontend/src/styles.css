@@ -2657,6 +2657,13 @@ below for the narrow/stacked layout). */
   color: var(--text-secondary);
 }
 
+/* Stands under the take's buttons: the start key takes two presses. Small, since it is read once and then known. */
+.recording-press-twice {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
 /* A first press of the start key waits for its second: said so that it is seen from where the operator stands. */
 .recording-press-again {
   font-size: 15px;
@@ -3595,7 +3602,8 @@ below for the narrow/stacked layout). */
   font-size: 12px;
 }
 
-.op-dock .recording-feedback {
+.op-dock .recording-feedback,
+.op-dock .recording-press-twice {
   order: 10;
   flex: 1 0 100%;
   margin: 0;
@@ -5623,6 +5631,30 @@ view. The frame is fitted whole into it, or magnified and moved inside it; what 
   display: grid;
   gap: var(--space-1);
   font-size: 13px;
+}
+
+/* The folder a copy of the two files goes into: its label says whose computer the path is on, so the box takes the
+   row's width and the button stays beside it. */
+.glovecal-out-copy {
+  align-items: flex-end;
+  margin-top: var(--space-2);
+}
+
+.glovecal-out-folder {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.glovecal-out-folder input {
+  width: 100%;
+  box-sizing: border-box;
+  height: 32px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
+  background: var(--canvas);
+  color: var(--text-main);
+  font: inherit;
 }
 
 /* The glove software's instruction under a step the station names itself: smaller than the name, still read from

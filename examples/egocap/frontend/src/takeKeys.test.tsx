@@ -8,8 +8,8 @@ import { createPortal } from "react-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useModalFocus } from "./settingsParts";
-import { SECOND_PRESS_MS } from "./secondPress";
-import { KeyHint, PressAgain, TAKE_KEYS, typingInField, useTakeKeys, type TakeKeyActions } from "./takeKeys";
+import { SECOND_PRESS_MS, pressTwiceWords } from "./secondPress";
+import { KeyHint, PressAgain, StartKeyNote, TAKE_KEYS, typingInField, useTakeKeys, type TakeKeyActions } from "./takeKeys";
 
 afterEach(cleanup);
 
@@ -394,7 +394,7 @@ describe("S pressed twice", () => {
     expect(calls(actions)).toEqual([2, 0, 0]);
   });
 
-  it("shows the key twice beside the button it is pressed twice for, and once beside the others", () => {
+  it("shows every key as one letter, the key that is pressed twice included", () => {
     const { container } = render(
       <>
         <KeyHint k="s" />
@@ -402,7 +402,20 @@ describe("S pressed twice", () => {
         <KeyHint k="a" />
       </>,
     );
-    expect(Array.from(container.querySelectorAll("kbd.take-key")).map((key) => key.textContent)).toEqual(["s s", "w", "a"]);
+    expect(Array.from(container.querySelectorAll("kbd.take-key")).map((key) => key.textContent)).toEqual(["s", "w", "a"]);
+  });
+
+  it("says beside a start key that it is pressed twice, and in the same place that a first press waits", () => {
+    const { container, rerender } = render(<StartKeyNote to="to start" waits={false} />);
+    expect(pressTwiceWords("to start")).toBe("Press S twice to start");
+    expect(pressTwiceWords("for Ready")).toBe("Press S twice for Ready");
+    expect(container.textContent).toBe("Press S twice to start");
+    // The standing line is not announced; the one a press brings is.
+    expect(container.querySelector(".take-key-twice")?.getAttribute("role")).toBeNull();
+    rerender(<StartKeyNote to="to start" waits />);
+    expect(container.textContent).toBe("Press S again to start");
+    expect(container.querySelector(".take-key-again")?.getAttribute("role")).toBe("status");
+    expect(container.querySelector(".take-key-twice")).toBeNull();
   });
 });
 

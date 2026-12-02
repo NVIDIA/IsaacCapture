@@ -630,10 +630,10 @@ describe("Display tab's keyboard shortcuts", () => {
   it("lists the recording page's shortcuts, then the same three keys in a tool that records a take, with where they apply", () => {
     renderPanel({ initialTab: "display" });
     const card = screen.getByRole("region", { name: "Keyboard shortcuts" });
-    expect(listed("On the recording page").map(([key]) => key)).toEqual(["s s", "w", "a", "t", "r", "Space", "Enter / Esc"]);
-    expect(listed("On the recording page")[0]).toEqual(["s s", "Record: S twice in quick succession"]);
+    expect(listed("On the recording page").map(([key]) => key)).toEqual(["s", "w", "a", "t", "r", "Space", "Enter / Esc"]);
+    expect(listed("On the recording page")[0]).toEqual(["s", "Record: press S twice in quick succession"]);
     expect(listed("In a calibration tool that records a take")).toEqual([
-      ["s s", "Start recording the calibration take: S twice in quick succession"],
+      ["s", "Start recording the calibration take: press S twice in quick succession"],
       ["w", "Stop the calibration take and keep it"],
       ["a", "Discard the calibration take"],
     ]);
@@ -643,10 +643,21 @@ describe("Display tab's keyboard shortcuts", () => {
     expect(within(card).getByText(TAKE_TOOL_SHORTCUTS_WHERE)).toBeTruthy();
   });
 
+  it("shows every key of every list once, and says the start key's two presses in words", () => {
+    renderPanel({ initialTab: "display" });
+    const card = screen.getByRole("region", { name: "Keyboard shortcuts" });
+    const rows = Array.from(card.querySelectorAll("dl > div")).map((row) => [row.querySelector("kbd")?.textContent ?? "", row.querySelector("dt")?.textContent ?? ""]);
+    const starts = rows.filter(([key]) => key === "s");
+    expect(starts).toHaveLength(3);
+    for (const [, action] of starts) expect(action).toMatch(/: press S twice in quick succession$/);
+    // No key cap holds a letter twice, with or without a space between.
+    for (const [key] of rows) expect(key).not.toMatch(/^(\w) ?\1$/i);
+  });
+
   it("lists S and A for Glove calibration, and says why W does nothing there", () => {
     renderPanel({ initialTab: "display" });
     expect(listed("In Glove calibration")).toEqual([
-      ["s s", "Start the calibration from the tool's first screen, then start each step when it waits (Ready): S twice in quick succession"],
+      ["s", "Start the calibration from the tool's first screen, then start each step when it waits (Ready): press S twice in quick succession"],
       ["a", "Cancel the calibration"],
     ]);
     expect(GLOVE_TOOL_SHORTCUTS_WHERE).toBe("A step ends by itself once the glove software has read it, so W does nothing there.");
