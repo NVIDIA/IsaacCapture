@@ -54,6 +54,7 @@ from egocap.calibration.wrist_offset import (
     TIP_SLOTS,
     TRANSLATION_BOUND_M,
     FitResult,
+    HandSample,
     WristOffset,
     export_offset,
     fingers_run_outward,
@@ -792,8 +793,9 @@ def test_a_file_with_a_number_too_large_for_a_float_is_refused_as_read_from_its_
 
 NOMINAL = nominal_start()
 #: The default transform from a controller's aim pose to the wrist joint that this repository's glove plugin
-#: ships for a controller on the glove maker's mount, as XYZW quaternions in OpenXR axes: ``kLeftHandOffset``
-#: and ``kRightHandOffset`` in ``src/plugins/manus/core/inc/manus/manus_hand_tracking_plugin.hpp``.
+#: ships for another headset's controller on the glove maker's mount, as XYZW quaternions in OpenXR axes:
+#: ``kLeftHandOffset`` and ``kRightHandOffset`` in
+#: ``src/plugins/manus/core/inc/manus/manus_hand_tracking_plugin.hpp``.
 PLUGIN_AIM_TO_WRIST_XYZW = {"left": (-0.744, -0.445, -0.282, 0.411), "right": (-0.744, 0.445, 0.282, 0.411)}
 
 
@@ -809,18 +811,20 @@ def _apart_deg(first, second):
     return float(np.degrees(np.arccos(np.clip((np.trace(first.T @ second) - 1.0) / 2.0, -1.0, 1.0))))
 
 
-def test_the_nominal_mounting_is_the_controllers_frame_turned_half_round_its_up_axis_for_either_hand():
-    assert NOMINAL == WristOffset(rot_deg=(180.0, -90.0, 0.0), trans_m=(0.0, 0.0, 0.0))
-    assert wrist_offset.NOMINAL_START_ROT_DEG == (180.0, -90.0, 0.0) and nominal_start() == NOMINAL
-    nominal = wrist_in_controller(NOMINAL)
-    # In the controller's forward-left-up axes: forward and left reversed, up kept, the origin where it was.
-    assert np.allclose(nominal, np.diag([-1.0, -1.0, 1.0, 1.0]))
-    # In the OpenXR aim pose's axes (X right, Y up, -Z along the pointing ray): the fingers hang below the
-    # controller, the thumb is behind the pointing ray, and the wrist's Y lies along the controller's right.
+def test_the_nominal_mounting_is_the_untouched_frame_turned_half_round_the_back_of_hand_normal():
+    assert NOMINAL == WristOffset(rot_deg=(0.0, 180.0, 0.0), trans_m=(0.0, 0.0, 0.0))
+    assert wrist_offset.NOMINAL_START_ROT_DEG == (0.0, 180.0, 0.0) and nominal_start() == NOMINAL
+    nominal, untouched = wrist_in_controller(NOMINAL), wrist_in_controller(ZERO)
+    # The wrist's Y is the back-of-hand normal: it stays where the untouched frame has it, and the fingers
+    # and the thumb side are both reversed. The origin is where it was.
+    assert np.allclose(nominal, untouched @ np.diag([-1.0, 1.0, -1.0, 1.0]))
+    assert np.isclose(rotation_apart_deg(ZERO, NOMINAL), 180.0)
+    # In the OpenXR aim pose's axes (X right, Y up, -Z along the pointing ray): the fingers run back along
+    # the pointing ray, the thumb side lies below the controller, so its top faces the little-finger side.
     in_aim = R_FLU_FROM_OPENXR.T @ nominal[:3, :3]
     fingers, thumb, wrist_y = in_aim @ [0.0, 0.0, -1.0], in_aim @ [1.0, 0.0, 0.0], in_aim @ [0.0, 1.0, 0.0]
-    assert np.allclose(fingers, [0.0, -1.0, 0.0]) and np.allclose(thumb, [0.0, 0.0, 1.0])
-    assert np.allclose(wrist_y, [1.0, 0.0, 0.0])
+    assert np.allclose(fingers, [0.0, 0.0, 1.0]) and np.allclose(thumb, [0.0, -1.0, 0.0])
+    assert np.allclose(wrist_y, [-1.0, 0.0, 0.0])
 
 
 def test_the_nominal_mounting_holds_the_two_hands_as_mirror_images():
@@ -829,31 +833,95 @@ def test_the_nominal_mounting_holds_the_two_hands_as_mirror_images():
     # A mirror across the body turns a left wrist frame into a right one: X and Z mirrored, Y mirrored and
     # reversed, since a right wrist's Y leaves the palm where a left one's leaves the back of the hand.
     assert np.allclose(across @ nominal @ across, nominal)
-    # So the back of each hand faces its controller's outer side: mirror images of one another.
+    # So the back of the left hand faces its controller's left and the back of the right hand its right.
     back_of_hand = {"left": nominal @ [0.0, 1.0, 0.0], "right": nominal @ [0.0, -1.0, 0.0]}
-    assert np.allclose(back_of_hand["left"], [0.0, -1.0, 0.0]) and np.allclose(
-        back_of_hand["right"], [0.0, 1.0, 0.0]
+    assert np.allclose(back_of_hand["left"], [0.0, 1.0, 0.0]) and np.allclose(
+        back_of_hand["right"], [0.0, -1.0, 0.0]
     )
-    # The skeletons seated in those frames are mirror images too: the fingers of both run the same way, and
-    # their palms face opposite sides of the controller.
-    for side, palm in (("left", [0.0, 1.0, 0.0]), ("right", [0.0, -1.0, 0.0])):
+    # The skeletons seated in those frames are mirror images too: the fingers of both run back along the
+    # pointing ray, and their palms face opposite sides of the controller.
+    for side, palm in (("left", [0.0, -1.0, 0.0]), ("right", [0.0, 1.0, 0.0])):
         seated = nominal @ SKELETON_IN_WRIST[side][:3, :3]
-        assert np.allclose(seated @ [0.0, 0.0, 1.0], [0.0, 0.0, -1.0]) and np.allclose(
+        assert np.allclose(seated @ [0.0, 0.0, 1.0], [-1.0, 0.0, 0.0]) and np.allclose(
             seated @ [1.0, 0.0, 0.0], palm
         )
 
 
 @pytest.mark.parametrize("side", SIDES)
-def test_the_nominal_mounting_is_the_quarter_turn_nearest_the_glove_plugins_default_mounting(side):
+def test_the_nominal_mounting_is_not_the_glove_plugins_default_which_is_for_another_headsets_mount(side):
+    # The plugin's default is for a controller of another headset on the glove maker's mount for it. The
+    # nominal here is for a controller strapped on pointing back along the forearm: most of a half turn away.
     plugin = _plugin_wrist_in_controller(side)
-    nominal = wrist_in_controller(NOMINAL)[:3, :3]
-    by_distance = sorted(AXIS_ALIGNED_ROTATIONS, key=lambda rotation: _apart_deg(rotation, plugin))
-    assert np.allclose(by_distance[0], nominal)
-    # Well inside half a quarter turn, with the next orientation well outside it: not a toss-up.
-    assert 39.0 < _apart_deg(by_distance[0], plugin) < 41.0 and _apart_deg(by_distance[1], plugin) > 65.0
-    # An untouched controller frame is the hand of someone holding the controller: about half a turn away.
+    assert 150.0 < _apart_deg(wrist_in_controller(NOMINAL)[:3, :3], plugin) < 160.0
+    # Neither is near the untouched frame, the hand of someone holding the controller.
     assert _apart_deg(wrist_in_controller(ZERO)[:3, :3], plugin) > 165.0
-    assert np.isclose(rotation_apart_deg(ZERO, NOMINAL), 180.0)
+
+
+def _seen_from_above(side, mount_tilt_deg=(0.0, 0.0, 0.0)):
+    """A hand held palm down in front of its wearer, fingers pointing away, seen by a camera looking straight
+    down with the wearer at the bottom of the picture; its controller is strapped on pointing back along the
+    forearm with its top toward the little-finger side, tilted from that by ``mount_tilt_deg``."""
+    away, up = np.array([1.0, 0.0, 0.0]), np.array([0.0, 0.0, 1.0])
+    # The left hand is on the wearer's left, and either thumb points to the body's middle.
+    to_own_side = np.array([0.0, 1.0, 0.0]) if side == "left" else np.array([0.0, -1.0, 0.0])
+    # The controller's axes, forward-left-up: pointing back at the wearer, its top to the little-finger side.
+    forward, top = -away, to_own_side
+    controller = homogeneous(
+        np.column_stack([forward, np.cross(top, forward), top]), 0.4 * away + 0.15 * to_own_side
+    )
+    controller = controller @ euler_pose(*mount_tilt_deg)
+    # The camera's optical axes in the world: X to the wearer's right, Y toward the wearer, Z straight down.
+    world_camera = homogeneous(np.column_stack([[0.0, -1.0, 0.0], -away, -up]), 0.5 * up + 0.4 * away)
+    return HandSample(
+        frame_index=0,
+        intrinsics=INTRINSICS,
+        T_camera_world=np.linalg.inv(world_camera),
+        controller_world={hand: controller for hand in SIDES},
+        hand_local={hand: splayed_hand(hand, curl_deg=0.0) for hand in SIDES},
+        hand_valid={hand: True for hand in SIDES},
+    )
+
+
+def _drawn(sample, side, offset):
+    """Where a hand is drawn in the picture: how far its middle fingertip lies above its wrist, and how far
+    its thumb tip lies toward the body's middle from its little fingertip, in pixels."""
+    joints = joints_px(sample, side, offset)
+    wrist, thumb, middle, little = joints[0], joints[TIP_SLOTS[0]], joints[TIP_SLOTS[2]], joints[TIP_SLOTS[4]]
+    # The wearer is at the bottom of the picture and the left hand on its left: the middle is to the right of
+    # a left hand and to the left of a right one.
+    toward_middle = 1.0 if side == "left" else -1.0
+    return wrist[1] - middle[1], toward_middle * (thumb[0] - little[0])
+
+
+@pytest.mark.parametrize("side", SIDES)
+def test_a_palm_down_hand_seen_from_above_is_drawn_the_right_way_round_from_the_nominal_and_not_from_untouched(
+    side,
+):
+    sample = _seen_from_above(side)
+    # The mount in words is the nominal in numbers: the hand is drawn where it is, back of the hand up.
+    wrist = sample.controller_world[side] @ wrist_in_controller(NOMINAL)
+    fingers, thumb_side, wrist_y = wrist[:3, :3] @ [0.0, 0.0, -1.0], wrist[:3, 0], wrist[:3, 1]
+    inward = [0.0, -1.0, 0.0] if side == "left" else [0.0, 1.0, 0.0]
+    assert np.allclose(fingers, [1.0, 0.0, 0.0]) and np.allclose(thumb_side, inward)
+    assert np.allclose(wrist_y, [0.0, 0.0, 1.0] if side == "left" else [0.0, 0.0, -1.0])
+    fingers_up, thumb_inside = _drawn(sample, side, NOMINAL)
+    # Fingers away from the wearer, up the picture, and the thumb on the inner side: as the real hand is.
+    assert fingers_up > 100.0 and thumb_inside > 50.0
+    # From the untouched frame both are reversed: fingers toward the wearer, thumb on the outer side.
+    fingers_up, thumb_inside = _drawn(sample, side, ZERO)
+    assert fingers_up < -100.0 and thumb_inside < -50.0
+
+
+@pytest.mark.parametrize("side", SIDES)
+@pytest.mark.parametrize("axis", range(3))
+@pytest.mark.parametrize("tilt", [-35.0, 35.0])
+def test_a_mount_tilted_some_tens_of_degrees_from_the_nominal_is_still_drawn_the_right_way_round(side, axis, tilt):
+    turn = [0.0, 0.0, 0.0]
+    turn[axis] = tilt
+    # The start is the right way round, not exact: the drawn hand is tilted by what the mount is, and its
+    # fingers still point up the picture with the thumb on the inner side.
+    fingers_up, thumb_inside = _drawn(_seen_from_above(side, tuple(turn)), side, NOMINAL)
+    assert fingers_up > 50.0 and thumb_inside > 20.0
 
 
 #: A mount a few tens of degrees from the nominal one, and some centimeters through the back of the hand.

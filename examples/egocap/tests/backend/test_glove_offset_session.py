@@ -243,7 +243,7 @@ def true_clicks(frame_indices: list[int], sides: tuple[str, ...] = SIDES) -> lis
 #: The offsets a session with nothing installed starts from: the nominal mounting of a controller on a glove,
 #: the same for both hands and for every take.
 NOMINAL = {side: nominal_start() for side in SIDES}
-NOMINAL_SHOWN = {side: {"rot_deg": [180.0, -90.0, 0.0], "trans_m": [0.0, 0.0, 0.0]} for side in SIDES}
+NOMINAL_SHOWN = {side: {"rot_deg": [0.0, 180.0, 0.0], "trans_m": [0.0, 0.0, 0.0]} for side in SIDES}
 
 
 def offset_of(summary: dict, side: str) -> WristOffset:

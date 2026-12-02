@@ -1859,18 +1859,20 @@ takes").
      file's own readers rebuild. Otherwise *The fit starts from the offsets installed on this
      station.*
    - The nominal mounting is one fixed orientation, the same for both hands and for every take
-     (`wrist_offset.NOMINAL_START_ROT_DEG`, `[180, -90, 0]`), with the wrist origin at the controller's. Under
-     it the wrist frame is the controller's frame turned half a turn about the controller's up axis. In the
-     terms of the OpenXR aim pose (X right, Y up, -Z along the pointing ray) the fingers run along the
-     controller's -Y, so the hand hangs below the controller; the thumb side lies along its +Z, so the pointing
-     ray leaves the hand on the little-finger side; and the back of the left hand faces the controller's right
-     side, the back of the right hand its left: a controller lying across the back of the hand, the two hands
-     mirror images. It is the quarter-turn orientation nearest the default transform this repository's glove
-     plugin ships for a controller on the glove maker's mount (`kLeftHandOffset`, `kRightHandOffset`): 40
-     degrees from it, the next nearest 66. An untouched controller frame is the hand of someone holding the
-     controller, 170 degrees from that transform: started from, it draws a mounted hand about half a turn
-     from the glove. The nominal only says how a hand is first drawn. A mount it does not suit is drawn wrong
-     until the first fit, and is fitted all the same.
+     (`wrist_offset.NOMINAL_START_ROT_DEG`, `[0, 180, 0]`), with the wrist origin at the controller's. It is the
+     untouched controller frame turned half a turn about the back-of-hand normal: the controller points back
+     along the forearm with its top toward the little-finger side. In the terms of the OpenXR aim pose (X right,
+     Y up, -Z along the pointing ray) the fingers run along the controller's +Z, away from the pointing ray; the
+     thumb side lies along its -Y; and the back of the left hand faces the controller's left side, the back of
+     the right hand its right, so the two hands are mirror images. An untouched controller frame is the hand of
+     someone holding the controller, fingers along the pointing ray: started from, it draws a hand held palm
+     down with its fingers toward the wearer and its thumb on the outer side, half a turn from the glove. The
+     nominal draws such a hand the right way round, and no closer than that. A real mount also tilts out of that
+     orientation by some tens of degrees, so the drawn hand leans away from the real one until the first fit.
+     The nominal is not the default this repository's glove plugin ships (`kLeftHandOffset`,
+     `kRightHandOffset`), which is for another headset's controller on the glove maker's mount and lies about
+     156 degrees from it. The nominal only says how a hand is first drawn. A mount it does not suit is drawn
+     wrong until the first fit, or until it is turned by hand, and is fitted all the same.
    - A hand that is still drawn the wrong way round can be turned by hand until it is fitted. Under the hands'
      rows the Fit card offers, for each such hand, **Roll** (a quarter turn about the hand's own length: the
      fingers keep pointing the same way and the palm faces another) and **Swing** (a quarter turn end over end:

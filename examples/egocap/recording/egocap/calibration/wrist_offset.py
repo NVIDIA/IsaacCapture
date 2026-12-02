@@ -71,25 +71,14 @@ SKELETON_IN_WRIST = {
     side: euler_pose(0.0, 0.0, turn) @ _SKELETON_FLIP for side, turn in _SKELETON_Z_TURN_DEG.items()
 }
 
-#: How a controller is taken to be worn on a glove before any fit has said how it is: the offset a hand with
-#: no installed offsets starts from, the same for both hands. Under it the wrist frame is the controller's
-#: own frame turned half a turn about the controller's up axis, with the wrist origin left at the
-#: controller's. In the terms of the OpenXR aim pose (X right, Y up, -Z along the pointing ray):
-#:
-#: - the fingers, the wrist's -Z, run along the controller's -Y: the hand hangs below the controller;
-#: - the thumb side, the wrist's +X, lies along the controller's +Z: the thumb is behind the pointing ray,
-#:   which leaves the hand on its little-finger side;
-#: - the wrist's +Y lies along the controller's +X: out of the back of a left hand and out of the palm of a
-#:   right one, so the two hands are mirror images under the one offset, as their wrist frames are.
-#:
-#: That is a controller lying across the back of the hand. It is the quarter-turn orientation nearest the
-#: default aim-to-wrist transform this repository's glove plugin ships for a controller on the glove
-#: maker's mount (``kLeftHandOffset`` and ``kRightHandOffset`` in
-#: ``src/plugins/manus/core/inc/manus/manus_hand_tracking_plugin.hpp``): 40 degrees from it for either hand,
-#: the next nearest 66. An untouched controller frame, the hand of someone holding the controller, is 170
-#: degrees from that transform. It is a starting point for drawing and nothing more: a fit from many starts
-#: does not rest on it, and a mount it does not suit is what the fit is for.
-NOMINAL_START_ROT_DEG = (180.0, -90.0, 0.0)
+#: How a controller is taken to be worn before any fit: where a hand with no installed offsets starts, the
+#: same for both hands. It is the untouched controller frame turned half a turn about the back-of-hand normal:
+#: the controller points back along the forearm (the fingers run along the OpenXR aim pose's +Z, away from the
+#: pointing ray) with its top toward the little-finger side (the thumb side along the aim pose's -Y), and the
+#: two hands mirror one another. Under it a hand held palm down is drawn with its fingers and its thumb the
+#: right way round, and no closer than that: a real mount also tilts by some tens of degrees, which only a
+#: fit finds. It says how a hand is first drawn; a fit from many starts does not rest on it.
+NOMINAL_START_ROT_DEG = (0.0, 180.0, 0.0)
 
 #: The quarter turns that carry a drawn hand from any way round to any other, as turns of the wrist frame
 #: about its own axes (fixed-axis xyz Euler, degrees): ``roll`` about the hand's length, ``swing`` end over
