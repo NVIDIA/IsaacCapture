@@ -336,9 +336,11 @@ can hold recording.
    station records from mock capture, and lists such a batch as "Mock capture". A take whose record does not
    say where it came from (one recorded before this mark existed, or by a recorder that was not told) is
    treated as a real take and uploaded, so do not set a destination up on a computer that holds old
-   demonstration recordings you do not want sent. One case is not known to the station: camera pictures arrive
-   from the video sender, which does not say whether it plays made-up frames. A mock video sender behind a live
-   capture server gives takes that count as real and are uploaded; do not run one on a station that uploads.
+   demonstration recordings you do not want sent. While such takes are still to send, the Upload tab says how
+   many there are and that they are sent as real takes, before it sends them. One case is not known to the
+   station: camera pictures arrive from the video sender, which does not say whether it plays made-up frames.
+   A mock video sender behind a live capture server gives takes that count as real and are uploaded; do not
+   run one on a station that uploads.
 3. **One login for the station.** The destination and the key belong to the login the station's services run
    under. Another login of the same computer has neither, and can be given a key of its own.
 4. **The login's configuration folder is in its usual place.** The settings are kept in

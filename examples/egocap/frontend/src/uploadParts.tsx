@@ -109,6 +109,8 @@ export function UploadStateText({ status, headingRef }: { status: UploadStatus; 
       <div ref={headingRef} tabIndex={-1} className="upload-state-text">
         <h4 className="upload-state-headline">{status.headline}</h4>
         {status.detail !== "" && <p className="upload-state-detail">{status.detail}</p>}
+        {/* With the state and above its buttons, so it is read before Upload now is pressed. */}
+        {status.unmarked_note !== null && <p className="upload-state-detail">{status.unmarked_note}</p>}
         {status.steps.length > 0 && (
           <ol className="upload-steps" aria-label="What to check">
             {status.steps.map((step) => (

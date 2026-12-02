@@ -84,6 +84,8 @@ class BatchRow:
     never: dict[str, int] = field(default_factory=dict)
     takes: int = 0
     takes_uploaded: int = 0
+    #: Of the takes still to send, those whose record does not say whether their capture was synthetic.
+    unmarked: int = 0
     #: Time-aligned copies the station has made of this batch's kept takes, and how many of them were sent.
     copies: int = 0
     copies_uploaded: int = 0
@@ -793,6 +795,8 @@ def describe(snap: Snapshot, at_station: bool, station_problem: str | None = Non
         notices.append({"id": "mock", **text.MOCK_NOTICE})
     ready = state in _READY
     on = bool(snap.state["auto"])
+    # Counted over every batch, an open one too: its takes are sent once it has ended.
+    unmarked = sum(row.unmarked for row in snap.rows)
     aligned_set = snap.settings is not None and bool(snap.settings.folder(ALIGNED))
     return {
         "at_station": at_station,
@@ -820,6 +824,9 @@ def describe(snap: Snapshot, at_station: bool, station_problem: str | None = Non
         "batches_note": "A batch can be uploaded once it has ended.",
         "waiting": _waiting_totals(snap.rows),
         "takes_held": held,
+        # Said while such takes are still to send, so it is read before they leave the station.
+        "unmarked_takes": unmarked,
+        "unmarked_note": text.unmarked_takes(unmarked) if unmarked else None,
         "older_uploaded": snap.older_uploaded,
         "never_note": text.NEVER_UPLOADED,
         "what_goes_where": [{"take": take, "to": to} for take, to in text.WHAT_GOES_WHERE],

@@ -88,6 +88,9 @@ class PlannedTake:
     #: The take's directory, relative to the recording output: its name under the destination folder too.
     location: str
     directory: Path
+    #: True when the take's record does not say whether its capture was synthetic: it was recorded before
+    #: takes were marked, or by a recorder that was not told. Such a take is sent as a real one.
+    unmarked: bool = False
 
     @property
     def folder(self) -> str:
@@ -265,7 +268,9 @@ def _uploadable(
     rule = NAMED if has_control_character(location) else why_held(directory)
     if rule is not None:
         return None, ODD, (directory, rule)
-    return PlannedTake(manifest.episode_id, manifest.episode_index, outcome, location, directory), MISSING, None
+    unmarked = manifest.synthetic_capture is None
+    take = PlannedTake(manifest.episode_id, manifest.episode_index, outcome, location, directory, unmarked)
+    return take, MISSING, None
 
 
 def plan_batch(root: Path, session_path: Path) -> BatchPlan:
