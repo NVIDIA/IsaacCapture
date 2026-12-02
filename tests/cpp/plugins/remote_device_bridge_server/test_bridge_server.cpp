@@ -6,6 +6,7 @@
 // logs every call, so no OpenXR runtime is involved. Bridge and fake output share one log file.
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 #include <oxr_utils/os_time.hpp>
 #include <remote_device_bridge/bridge_server.hpp>
 #include <remote_plugin_session/protocol_frame.hpp>
@@ -484,6 +485,12 @@ public:
     {
         const std::array<XrHandJointLocationEXT, XR_HAND_JOINT_COUNT_EXT> joints{};
         return send_frame(protocol::encode_hand_sample_frame(channel_id, joints, capture_ns));
+    }
+
+    bool send_schema_sample(uint16_t channel_id, size_t size, int64_t capture_ns, int64_t raw_device_ns)
+    {
+        const std::vector<uint8_t> bytes(size, 0x5A);
+        return send_frame(protocol::encode_schema_sample_frame(channel_id, bytes, capture_ns, raw_device_ns));
     }
 
     //! Next frame of `type`; frames of other types are counted and skipped.
@@ -1201,4 +1208,27 @@ TEST_CASE("Running out of descriptors in the accept loop does not end the bridge
     REQUIRE(first.send_hand_sample(1, core::os_monotonic_now_ns()));
     REQUIRE(bridge.wait_log("push hand left", 2));
     CHECK(bridge.count("still accepting") == 1);
+}
+
+TEST_CASE("A schema sample the plugin session rejects refuses that channel only", "[remote_device_bridge][unit]")
+{
+    BridgeProcess bridge;
+    RawClient client(bridge.port());
+    REQUIRE(accepted(client));
+    REQUIRE(client.send(protocol::FrameType::OpenSchema, 1, protocol::encode_open_schema(schema_config("small", 64))));
+    REQUIRE(client.send(protocol::FrameType::OpenHand, 2, protocol::encode_open_hand(XR_HAND_LEFT_EXT)));
+    REQUIRE(bridge.wait_log("open hand left"));
+
+    REQUIRE(client.send_schema_sample(1, 1000, core::os_monotonic_now_ns(), 0));
+    const auto error = client.wait_for(protocol::FrameType::Error);
+    REQUIRE(error.has_value());
+    CHECK(error->header.channel_id == 1);
+    CHECK_THAT(protocol::decode_error(error->payload),
+               Catch::Matchers::ContainsSubstring("exceeds max_flatbuffer_size (64 bytes); channel refused"));
+
+    // The session and its hand channel go on; the refused schema channel was closed.
+    REQUIRE(client.send_hand_sample(2, core::os_monotonic_now_ns()));
+    REQUIRE(bridge.wait_log("push hand left"));
+    CHECK(bridge.count("close schema small") == 1);
+    CHECK(bridge.count("closing connection") == 0);
 }

@@ -135,7 +135,8 @@ void detail::HandOwnersUnmap::operator()(HandOwners* owners) const noexcept
 namespace
 {
 
-//! Refuses one OPEN_*: answered with ERROR on that channel id, the session and its other channels continue.
+//! Refuses one channel (an OPEN_*, or a schema sample its push would reject): answered with ERROR on that channel id,
+//! the session and its other channels continue.
 class ChannelRefused : public std::runtime_error
 {
 public:
@@ -295,6 +296,7 @@ private:
     {
         std::unique_ptr<core::ISchemaPushChannel> channel;
         std::string collection_id;
+        size_t max_flatbuffer_size = 0;
         uint64_t pushes = 0;
     };
 
@@ -542,7 +544,8 @@ private:
                     throw ChannelRefused(*error);
                 }
                 auto channel = m_session->create_schema_push_channel(config);
-                m_schema_channels.emplace(header.channel_id, SchemaChannel{ std::move(channel), config.collection_id });
+                m_schema_channels.emplace(header.channel_id, SchemaChannel{ std::move(channel), config.collection_id,
+                                                                            config.max_flatbuffer_size });
                 logger()->info("{} channel {}: schema '{}' opened", m_tag, header.channel_id, config.collection_id);
                 break;
             }
@@ -607,6 +610,26 @@ private:
                     throw std::runtime_error("SCHEMA_SAMPLE on unknown channel " + std::to_string(header.channel_id));
                 }
                 const protocol::SchemaSample sample = protocol::decode_schema_sample(payload);
+                // A sample the channel's push would reject, in its words, ends that channel, not the session; any
+                // other push failure still ends the session. Checked before staleness, so the refusal does not depend
+                // on the sample's age.
+                std::optional<std::string> rejected;
+                if (sample.bytes.size() > it->second.max_flatbuffer_size)
+                {
+                    rejected = "Serialized data size (" + std::to_string(sample.bytes.size()) +
+                               " bytes) exceeds max_flatbuffer_size (" +
+                               std::to_string(it->second.max_flatbuffer_size) + " bytes)";
+                }
+                else if (sample.sample_time_raw_device_clock_ns < 0)
+                {
+                    rejected = "push_buffer: sample_time_raw_device_clock_ns is negative (" +
+                               std::to_string(sample.sample_time_raw_device_clock_ns) + ")";
+                }
+                if (rejected)
+                {
+                    m_schema_channels.erase(it);
+                    throw ChannelRefused(*rejected + "; channel refused");
+                }
                 const int64_t t_ns = m_clock.remote_to_local(sample.sample_time_local_common_clock_ns);
                 if (stale(t_ns, core::os_monotonic_now_ns()))
                 {
