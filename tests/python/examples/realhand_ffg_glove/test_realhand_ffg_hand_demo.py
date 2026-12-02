@@ -41,12 +41,13 @@ def test_demo_forwards_optional_ports_without_an_implicit_single_glove(tmp_path,
     args = _VIEWER.parse_args(argv)
     assert args.ports == ports
     worker = _VIEWER.worker_command(args, tmp_path)
-    native = _BRIDGE.plugin_arguments(args.ports, args.calibration)
+    native = _BRIDGE.plugin_arguments(args.ports, None)
     assert "--wrist-source=auto" in native
     assert "--wrist-source=controller" not in native
+    assert "--calibration=" in native
     if ports is None:
         assert "--ports" not in worker
-        assert not any(value.startswith("--ports=") for value in native)
+        assert "--ports=" in native
     else:
         assert worker[worker.index("--ports") + 1] == ports
         assert f"--ports={ports}" in native
@@ -233,7 +234,7 @@ def test_opposed_thumb_preserves_endpoints_and_bone_lengths_throughout_joint_ran
 
 
 @pytest.mark.parametrize(
-    "mcp,ip", ((0.2, 0.3), (0.9, 0.0), (0.0, 0.6), (1.1, 1.2), (1.8, 1.8))
+    "mcp,ip", ((0.2, 0.3), (0.9, 0.0), (0.0, 0.6), (1.1, 1.2), (1.8, np.pi / 2))
 )
 def test_thumb_bone_posture_uses_its_chord_and_radial_plane(mcp, ip):
     for a, b in np.random.default_rng(30).uniform(
@@ -295,9 +296,9 @@ def test_mcp_heavy_thumb_flexion_is_shared_without_moving_endpoint(mcp, ip):
 
 
 def test_thumb_posture_regularization_preserves_ip_only_motion_and_stays_continuous():
-    for ip in np.linspace(0, 1.8, 50):
+    for ip in np.linspace(0, np.pi / 2, 50):
         assert _THUMB.regularized_thumb_flexion(0, ip) == (0, ip)
-    for ip in (0.0, 0.5, 1.8):
+    for ip in (0.0, 0.5, np.pi / 2):
         points = np.array(
             [
                 _THUMB.thumb_joints((0.2, -0.4, mcp, ip))
@@ -305,6 +306,25 @@ def test_thumb_posture_regularization_preserves_ip_only_motion_and_stays_continu
             ]
         )
         assert np.max(np.linalg.norm(np.diff(points, axis=0), axis=-1)) < 0.0002
+
+
+def test_thumb_ip_saturates_at_ninety_before_and_after_posture_regularization():
+    coefficients = np.zeros((4, 15))
+    coefficients[3, 0] = 1.3
+    coefficients[3, 4] = 0.5
+    mapping = {
+        "input_min": [0.0] * 4,
+        "input_max": [1.0] * 4,
+        "input_scale": [1.0] * 4,
+        "input_origin": [0.0] * 4,
+        "coefficients": coefficients,
+    }
+    raw = np.zeros(21)
+    assert _THUMB.mapped_angles(mapping, raw)[3] == pytest.approx(1.3)
+    raw[4] = 1.0
+    assert _THUMB.mapped_angles(mapping, raw)[3] == pytest.approx(np.pi / 2)
+    _, ip = _THUMB.regularized_thumb_flexion(1.6, 1.3)
+    assert ip == pytest.approx(np.pi / 2)
 
 
 def test_sensor_gain_constraint_invalidates_cached_coefficients(
@@ -328,9 +348,43 @@ def test_invalid_saved_calibration_is_not_rewritten(human_calibration):
     calibration["hands"]["left"]["fist"] = [0.0] * 21
     human_calibration.write_text(yaml.safe_dump(calibration), encoding="utf-8")
     before = human_calibration.read_bytes()
-    with pytest.raises(ValueError, match="insufficient"):
-        _BRIDGE.validate_saved_calibration(human_calibration, _CALIBRATION)
+    capture = _BRIDGE.CalibrationCapture(human_calibration, _CALIBRATION)
+    assert capture.active_calibration() is None
+    assert "--calibration=" in _BRIDGE.plugin_arguments(None, None)
+    assert "insufficient" in capture.message
+    assert capture.repair_sides == ("left",)
+    connected = {"left": True, "right": True}
+    capture.command({"action": "begin", "sides": ["right"]}, connected, 0)
+    assert capture.state == "error"
+    capture.command({"action": "begin", "sides": ["left"]}, connected, 0)
+    assert capture.state == "ready"
     assert human_calibration.read_bytes() == before
+
+
+@pytest.mark.parametrize("content", ("broken: [", "format: wrong\n", "- wrong\n"))
+def test_unreadable_calibration_prompts_for_new_path_without_starting_capture(
+    human_calibration, content
+):
+    human_calibration.write_text(content, encoding="utf-8")
+    capture = _BRIDGE.CalibrationCapture(human_calibration, _CALIBRATION)
+    assert capture.active_calibration() is None
+    capture.command({"action": "begin", "sides": ["left"]}, {"left": True}, 0)
+    assert capture.state == "error"
+    assert "new --calibration path" in capture.message
+    assert human_calibration.read_text(encoding="utf-8") == content
+
+
+def test_invalid_mapping_coefficients_are_not_passed_to_plugin(
+    human_calibration, fitted_thumb
+):
+    calibration = yaml.safe_load(human_calibration.read_text())
+    calibration["hands"]["left"] = deepcopy(fitted_thumb)
+    calibration["hands"]["left"]["thumb_mapping"]["coefficients"][0][0] = 9.0
+    human_calibration.write_text(yaml.safe_dump(calibration), encoding="utf-8")
+    capture = _BRIDGE.CalibrationCapture(human_calibration, _CALIBRATION)
+    assert capture.active_calibration() is None
+    assert "coefficients" in capture.message
+    assert capture.repair_sides == ("left",)
 
 
 @pytest.mark.parametrize("boundary,direction", (("input_min", -1), ("input_max", 1)))
@@ -359,11 +413,9 @@ def test_preview_preserves_saved_calibration_without_fitting(
         pytest.fail("Loading a calibration must not refit it")
 
     monkeypatch.setattr(_THUMB, "fit_thumb_mapping", unexpected_fit)
+    capture = _BRIDGE.CalibrationCapture(human_calibration, _CALIBRATION)
     for _ in range(2):
-        assert (
-            _BRIDGE.validate_saved_calibration(human_calibration, _CALIBRATION)
-            == calibration
-        )
+        assert capture.active_calibration() == human_calibration
     assert human_calibration.read_bytes() == before
     assert list(human_calibration.parent.iterdir()) == [human_calibration]
 
@@ -400,11 +452,10 @@ def test_native_thumb_matches_fitter_for_every_pose_and_trajectory(
 def test_multivariate_mapping_accepts_a_small_legacy_opposition_span(fitted_thumb):
     poses = deepcopy(fitted_thumb)
     poses["thumb_opposition"][0] = poses["open"][0] + 0.049
-    example = _BRIDGE.load_calibration_example()
-    example._validate_calibration({"hands": {"left": poses}}, ("left",))
+    _CALIBRATION._validate_calibration({"hands": {"left": poses}}, ("left",))
     del poses["thumb_mapping"]
     with pytest.raises(ValueError, match="insufficient calibration motion"):
-        example._validate_calibration({"hands": {"left": poses}}, ("left",))
+        _CALIBRATION._validate_calibration({"hands": {"left": poses}}, ("left",))
 
 
 def test_multivariate_mapping_still_rejects_motionless_inputs(fitted_thumb):
@@ -412,9 +463,7 @@ def test_multivariate_mapping_still_rejects_motionless_inputs(fitted_thumb):
     poses["thumb_mapping"]["input_min"] = [0.0] * 4
     poses["thumb_mapping"]["input_max"] = [0.0] * 4
     with pytest.raises(ValueError, match="invalid thumb mapping input ranges"):
-        _BRIDGE.load_calibration_example()._validate_calibration(
-            {"hands": {"left": poses}}, ("left",)
-        )
+        _CALIBRATION._validate_calibration({"hands": {"left": poses}}, ("left",))
 
 
 @pytest.mark.parametrize("side", ("left", "right"))
@@ -562,9 +611,7 @@ def capture_all(capture, *, connected=None, identical=False, sides=("left",)):
 
 def test_ui_uses_full_shared_calibration_and_preserves_other_side(human_calibration):
     before = yaml.safe_load(human_calibration.read_text())["hands"]["right"]
-    capture = _BRIDGE.CalibrationCapture(
-        human_calibration, _BRIDGE.load_calibration_example()
-    )
+    capture = _BRIDGE.CalibrationCapture(human_calibration, _CALIBRATION)
     reloads = capture_all(capture)
     assert sum(reloads) == 1
     assert capture.state == "complete"
@@ -581,9 +628,7 @@ def test_ui_uses_full_shared_calibration_and_preserves_other_side(human_calibrat
 
 def test_invalid_captures_do_not_overwrite_working_calibration(human_calibration):
     before = human_calibration.read_bytes()
-    capture = _BRIDGE.CalibrationCapture(
-        human_calibration, _BRIDGE.load_calibration_example()
-    )
+    capture = _BRIDGE.CalibrationCapture(human_calibration, _CALIBRATION)
     assert not any(capture_all(capture, identical=True))
     assert capture.state == "error"
     assert capture.message
@@ -592,9 +637,7 @@ def test_invalid_captures_do_not_overwrite_working_calibration(human_calibration
 
 def test_disconnection_and_cancel_keep_existing_calibration(human_calibration):
     before = human_calibration.read_bytes()
-    capture = _BRIDGE.CalibrationCapture(
-        human_calibration, _BRIDGE.load_calibration_example()
-    )
+    capture = _BRIDGE.CalibrationCapture(human_calibration, _CALIBRATION)
     connected = {"left": True, "right": False}
     capture.command({"action": "begin", "sides": ["right"]}, connected, 0.0)
     assert capture.state == "idle"
@@ -607,7 +650,7 @@ def test_disconnection_and_cancel_keep_existing_calibration(human_calibration):
     assert human_calibration.read_bytes() == before
 
 
-def test_cached_raw_values_are_not_used_after_device_disconnect():
+def test_cached_raw_values_are_not_used_after_device_disconnect(monkeypatch):
     report = SimpleNamespace(
         schema_version=1,
         report_time_ns=time.monotonic_ns(),
@@ -626,13 +669,13 @@ def test_cached_raw_values_are_not_used_after_device_disconnect():
     )
     tracker = SimpleNamespace(get_device_status_snapshot=lambda session: report)
     session = SimpleNamespace(deviceio_session=object())
-    example = SimpleNamespace(_sample_group=lambda result, name: np.ones(21))
-    raw, errors = _BRIDGE.sample_glove_inputs(session, {}, example, tracker)
+    monkeypatch.setattr(_CALIBRATION, "_sample_group", lambda result, name: np.ones(21))
+    raw, errors = _CALIBRATION.sample_glove_inputs(session, {}, tracker)
     assert raw["left"] is None
     assert raw["right"].shape == (21,)
     assert errors["left"] == "USB disconnected"
     report.report_time_ns -= 3_000_000_000
-    raw, _ = _BRIDGE.sample_glove_inputs(session, {}, example, tracker)
+    raw, _ = _CALIBRATION.sample_glove_inputs(session, {}, tracker)
     assert raw == {"left": None, "right": None}
 
 
@@ -644,7 +687,7 @@ def test_cached_raw_values_are_not_used_after_device_disconnect():
         "controller wrist unavailable or discontinuous; awaiting stable tracking",
     ),
 )
-def test_connected_glove_reports_unavailable_hand_stream(side, reason):
+def test_connected_glove_reports_unavailable_hand_stream(side, reason, monkeypatch):
     report = SimpleNamespace(
         schema_version=1,
         report_time_ns=time.monotonic_ns(),
@@ -663,13 +706,13 @@ def test_connected_glove_reports_unavailable_hand_stream(side, reason):
     )
     tracker = SimpleNamespace(get_device_status_snapshot=lambda session: report)
     session = SimpleNamespace(deviceio_session=object())
-    example = SimpleNamespace(_sample_group=lambda result, name: np.ones(21))
-    raw, errors = _BRIDGE.sample_glove_inputs(session, {}, example, tracker)
+    monkeypatch.setattr(_CALIBRATION, "_sample_group", lambda result, name: np.ones(21))
+    raw, errors = _CALIBRATION.sample_glove_inputs(session, {}, tracker)
     assert raw[side].shape == (21,)
     assert errors[side] == reason
     report.devices[1].state.name = "CONNECTED"
     report.devices[1].error = ""
-    _, errors = _BRIDGE.sample_glove_inputs(session, {}, example, tracker)
+    _, errors = _CALIBRATION.sample_glove_inputs(session, {}, tracker)
     assert errors[side] == ""
 
 
@@ -742,9 +785,7 @@ def test_pc_and_cli_share_pose_order_timing_and_sampling(tmp_path):
 
 
 def test_both_hands_complete_in_one_workflow(human_calibration):
-    capture = _BRIDGE.CalibrationCapture(
-        human_calibration, _BRIDGE.load_calibration_example()
-    )
+    capture = _BRIDGE.CalibrationCapture(human_calibration, _CALIBRATION)
     assert sum(capture_all(capture, sides=("left", "right"))) == 1
     data = yaml.safe_load(human_calibration.read_text())
     for side in ("left", "right"):
@@ -754,9 +795,7 @@ def test_both_hands_complete_in_one_workflow(human_calibration):
 @pytest.mark.parametrize("bad", (np.zeros(20), np.full(21, np.nan)))
 def test_invalid_live_samples_do_not_replace_calibration(human_calibration, bad):
     before = human_calibration.read_bytes()
-    capture = _BRIDGE.CalibrationCapture(
-        human_calibration, _BRIDGE.load_calibration_example()
-    )
+    capture = _BRIDGE.CalibrationCapture(human_calibration, _CALIBRATION)
     capture.command({"action": "begin", "sides": ["left"]}, {"left": True}, 0)
     capture.command({"action": "capture"}, {"left": True}, 0)
     assert not capture.update({"left": bad}, capture.prepare_seconds)
@@ -766,9 +805,7 @@ def test_invalid_live_samples_do_not_replace_calibration(human_calibration, bad)
 
 def test_cancel_during_contacts_does_not_save_partial_calibration(human_calibration):
     before = human_calibration.read_bytes()
-    capture = _BRIDGE.CalibrationCapture(
-        human_calibration, _BRIDGE.load_calibration_example()
-    )
+    capture = _BRIDGE.CalibrationCapture(human_calibration, _CALIBRATION)
     capture.command({"action": "begin", "sides": ["left"]}, {"left": True}, 0)
     for step in range(6):
         now = step * 20

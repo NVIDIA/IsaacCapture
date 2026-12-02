@@ -108,21 +108,45 @@ def _wait_for_sides(
         raise RuntimeError(f"No RealHand FFG Glove data received for: {names}")
 
 
+def _device_status(session, status_tracker):
+    report = status_tracker.get_device_status_snapshot(session.deviceio_session)
+    if (
+        report is not None
+        and report.schema_version == 1
+        and 0 <= time.monotonic_ns() - report.report_time_ns < 2_000_000_000
+    ):
+        return {device.path: device for device in report.devices}
+    return {}
+
+
+def _glove_status(devices, side):
+    return devices.get(f"/glove/realhand_ffg_glove_{side}")
+
+
+def _connected(device):
+    return device is not None and device.state.name == "CONNECTED"
+
+
 def _current_sample(session, result, side, status_tracker):
-    if status_tracker is not None:
-        report = status_tracker.get_device_status_snapshot(session.deviceio_session)
-        if (
-            report is None
-            or report.schema_version != 1
-            or not 0 <= time.monotonic_ns() - report.report_time_ns < 2_000_000_000
-            or not any(
-                device.path == f"/glove/realhand_ffg_glove_{side}"
-                and device.state.name == "CONNECTED"
-                for device in report.devices
-            )
-        ):
-            return None
+    if status_tracker is not None and not _connected(
+        _glove_status(_device_status(session, status_tracker), side)
+    ):
+        return None
     return _sample_group(result, side)
+
+
+def sample_glove_inputs(session, result, status_tracker):
+    devices = _device_status(session, status_tracker)
+    raw, errors = {}, {}
+    for side in _COLLECTIONS:
+        device = _glove_status(devices, side)
+        # JointStateSource may retain its last tensor after USB disconnection.
+        raw[side] = _sample_group(result, f"raw_{side}") if _connected(device) else None
+        errors[side] = device.error if device is not None else ""
+        hand = devices.get(f"/hand/{side}")
+        if raw[side] is not None and hand is not None and not _connected(hand):
+            errors[side] = hand.error
+    return raw, errors
 
 
 def _capture_pose(
@@ -237,29 +261,63 @@ def _fit_and_save(path, captured):
     return candidate
 
 
+def _validate_thumb_mapping(mapping, side):
+    from ._thumb_calibration import BASE, LENGTHS
+
+    if (
+        not isinstance(mapping, dict)
+        or mapping.get("format") != "realhand-ffg-thumb-quadratic-v1"
+    ):
+        raise ValueError(f"{side}: invalid thumb mapping format")
+
+    def values(key, shape):
+        field = np.asarray(mapping.get(key), dtype=np.float32)
+        if field.shape != shape or not np.all(np.isfinite(field)):
+            raise ValueError(f"{side}: invalid thumb mapping {key}")
+        return field
+
+    # Match the native loader before passing the saved file to the plugin.
+    values("input_origin", (4,))
+    scale = values("input_scale", (4,))
+    minimum = values("input_min", (4,))
+    maximum = values("input_max", (4,))
+    base = values("base_position", (3,))
+    lengths = values("lengths", (3,))
+    coefficients = values("coefficients", (4, 15))
+    if (
+        np.any(scale < 0.10 - 1e-6)
+        or np.any(scale > np.pi)
+        or np.any(minimum > 0)
+        or np.any(maximum < 0)
+        or np.any(maximum - minimum >= np.pi)
+        or np.any(np.maximum(np.abs(minimum), np.abs(maximum)) > scale + 1e-5)
+        or np.max(maximum - minimum) < 0.05
+    ):
+        raise ValueError(f"{side}: invalid thumb mapping input ranges")
+    if np.any(np.abs(coefficients) > 1.76):
+        raise ValueError(
+            f"{side}: thumb mapping coefficients exceed the bounded fit range"
+        )
+    if (
+        np.any(np.abs(base - BASE) > 0.0081)
+        or np.any(lengths < LENGTHS * 0.849)
+        or np.any(lengths > LENGTHS * 1.151)
+    ):
+        raise ValueError(
+            f"{side}: thumb mapping geometry exceeds the bounded fit range"
+        )
+
+
 def _validate_calibration(calibration: dict, sides: tuple[str, ...]) -> None:
     for side in sides:
         poses = calibration["hands"][side]
         for _, key in _POSES:
-            values = np.asarray(poses[key], dtype=float)
+            values = np.asarray(poses[key], dtype=np.float32)
             if values.shape != (21,) or not np.all(np.isfinite(values)):
                 raise ValueError(f"{side}.{key} must contain 21 finite angles")
         spans = [(0, "thumb_opposition"), (2, "thumb_curl"), (4, "thumb_curl")]
         if "thumb_mapping" in poses:
-            mapping = poses["thumb_mapping"]
-            minimum = np.asarray(mapping.get("input_min"), dtype=float)
-            maximum = np.asarray(mapping.get("input_max"), dtype=float)
-            if (
-                mapping.get("format") != "realhand-ffg-thumb-quadratic-v1"
-                or minimum.shape != (4,)
-                or maximum.shape != (4,)
-                or not np.all(np.isfinite((minimum, maximum)))
-                or np.any(minimum > 0)
-                or np.any(maximum < 0)
-                or np.any(maximum - minimum >= np.pi)
-                or np.max(maximum - minimum) < 0.05
-            ):
-                raise ValueError(f"{side}: invalid thumb mapping input ranges")
+            _validate_thumb_mapping(poses["thumb_mapping"], side)
             # Full multivariate captures replace the legacy single-pose thumb span check.
             spans = []
         spans.extend(

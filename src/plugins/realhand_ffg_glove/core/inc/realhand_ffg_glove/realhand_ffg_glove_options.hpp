@@ -5,6 +5,8 @@
 
 #include "realhand_ffg_glove_plugin.hpp"
 
+#include <plugin_utils/wrist_source_config.hpp>
+
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -49,54 +51,26 @@ inline std::vector<int> parse_baudrates(const std::string& value)
         if (parsed.ec != std::errc{} || parsed.ptr != item.data() + item.size() ||
             std::find(kDefaultBaudrates.begin(), kDefaultBaudrates.end(), baudrate) == kDefaultBaudrates.end())
         {
-            throw std::invalid_argument("--baudrates supports 2000000,1000000,921600,460800");
+            throw std::invalid_argument("--baudrates supports 2000000,1000000,921600,460800; got '" + item + "'");
         }
         result.push_back(baudrate);
     }
     if (result.empty())
     {
-        throw std::invalid_argument("--baudrates requires a supported baud rate");
+        throw std::invalid_argument("--baudrates requires a supported baud rate; got '" + value + "'");
     }
     return result;
 }
 
 inline plugin_utils::WristSourceMode parse_wrist_source(const std::string& source)
 {
-    if (source == "auto")
-        return plugin_utils::WristSourceMode::Auto;
-    if (source == "controller")
-        return plugin_utils::WristSourceMode::Controller;
-    if (source == "hand_tracking" || source == "handtracking")
-        return plugin_utils::WristSourceMode::HandTracking;
-    throw std::invalid_argument(
-        "--wrist-source / REALHAND_FFG_GLOVE_WRIST_SOURCE must be auto, controller, or hand_tracking");
-}
-
-inline XrPosef parse_wrist_offset(const std::string& value)
-{
-    const auto fields = split_csv(value);
-    if (fields.size() != 7)
+    using plugin_utils::WristSourceMode;
+    for (const auto mode : { WristSourceMode::Auto, WristSourceMode::Controller, WristSourceMode::HandTracking })
     {
-        throw std::invalid_argument("wrist offset must be px,py,pz,qx,qy,qz,qw (meters, XYZW)");
+        if (source == plugin_utils::to_string(mode))
+            return mode;
     }
-    std::array<float, 7> numbers{};
-    for (std::size_t i = 0; i < numbers.size(); ++i)
-    {
-        std::size_t consumed = 0;
-        numbers[i] = std::stof(fields[i], &consumed);
-        if (consumed != fields[i].size() || !std::isfinite(numbers[i]))
-        {
-            throw std::invalid_argument("wrist offset must contain finite numbers");
-        }
-    }
-    const float norm =
-        std::sqrt(numbers[3] * numbers[3] + numbers[4] * numbers[4] + numbers[5] * numbers[5] + numbers[6] * numbers[6]);
-    if (!std::isfinite(norm) || norm < 1e-6f)
-    {
-        throw std::invalid_argument("wrist offset quaternion must have nonzero finite norm");
-    }
-    return { { numbers[3] / norm, numbers[4] / norm, numbers[5] / norm, numbers[6] / norm },
-             { numbers[0], numbers[1], numbers[2] } };
+    throw std::invalid_argument("--wrist-source must be auto, controller, or hand_tracking; got '" + source + "'");
 }
 
 inline PluginOptions parse_options(const std::vector<std::string>& arguments)
@@ -106,8 +80,10 @@ inline PluginOptions parse_options(const std::vector<std::string>& arguments)
         options.config.calibration_path = value;
     if (const char* value = std::getenv("REALHAND_FFG_GLOVE_PORTS"); value && *value)
         options.ports = split_csv(value);
-    if (const char* value = std::getenv("REALHAND_FFG_GLOVE_WRIST_SOURCE"); value && *value)
-        options.config.wrist.mode = parse_wrist_source(value);
+    auto& wrist = options.config.wrist;
+    bool explicit_mode = false;
+    bool explicit_left = false;
+    bool explicit_right = false;
     for (const auto& argument : arguments)
     {
         if (argument.starts_with("--ports="))
@@ -119,22 +95,40 @@ inline PluginOptions parse_options(const std::vector<std::string>& arguments)
         else if (argument.starts_with("--calibration="))
             options.config.calibration_path = argument.substr(14);
         else if (argument.starts_with("--wrist-source="))
-            options.config.wrist.mode = parse_wrist_source(argument.substr(15));
+        {
+            wrist.mode = parse_wrist_source(argument.substr(15));
+            explicit_mode = true;
+        }
         else if (argument.starts_with("--left-aim-to-wrist="))
-            options.config.wrist.left_aim_to_wrist = parse_wrist_offset(argument.substr(20));
+        {
+            wrist.left_aim_to_wrist = plugin_utils::parse_pose("--left-aim-to-wrist", argument.substr(20));
+            explicit_left = true;
+        }
         else if (argument.starts_with("--right-aim-to-wrist="))
-            options.config.wrist.right_aim_to_wrist = parse_wrist_offset(argument.substr(21));
+        {
+            wrist.right_aim_to_wrist = plugin_utils::parse_pose("--right-aim-to-wrist", argument.substr(21));
+            explicit_right = true;
+        }
         else if (argument.starts_with("--hand-scale="))
         {
             const auto value = argument.substr(13);
-            std::size_t consumed = 0;
-            options.config.hand_scale = std::stof(value, &consumed);
-            if (consumed != value.size() || !std::isfinite(options.config.hand_scale) || options.config.hand_scale <= 0)
-                throw std::invalid_argument("--hand-scale must be finite and positive");
+            const auto* end = value.data() + value.size();
+            const auto parsed = std::from_chars(value.data(), end, options.config.hand_scale);
+            if (parsed.ec != std::errc{} || parsed.ptr != end || !std::isfinite(options.config.hand_scale) ||
+                options.config.hand_scale < 0.5f || options.config.hand_scale > 2.0f)
+                throw std::invalid_argument("--hand-scale must be finite and between 0.5 and 2.0; got '" + value + "'");
         }
         else
             throw std::invalid_argument("unknown argument: " + argument);
     }
+    if (!explicit_mode)
+        wrist.mode = plugin_utils::wrist_source_mode_from_env("REALHAND_FFG_GLOVE_WRIST_SOURCE", wrist.mode);
+    if (!explicit_left)
+        wrist.left_aim_to_wrist =
+            plugin_utils::pose_from_env("REALHAND_FFG_GLOVE_AIM_TO_WRIST_LEFT", wrist.left_aim_to_wrist);
+    if (!explicit_right)
+        wrist.right_aim_to_wrist =
+            plugin_utils::pose_from_env("REALHAND_FFG_GLOVE_AIM_TO_WRIST_RIGHT", wrist.right_aim_to_wrist);
     return options;
 }
 } // namespace plugins::realhand_ffg_glove

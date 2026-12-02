@@ -7,6 +7,7 @@
 #include <realhand_ffg_glove/realhand_ffg_glove_skeleton.hpp>
 #include <realhand_ffg_test_support/calibration.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -416,7 +417,8 @@ TEST_CASE("Geometric thumb chain preserves endpoints and rigid bone frames", "[r
                                     { root.orientation, { 0, 0, 0 } });
                                 const auto& q = relative.orientation;
                                 const float angle = 2.0f * std::atan2(std::hypot(q.x, q.y), q.w);
-                                check(angle <= 1.8f + 1e-6f && q.x <= 1e-6f && mirror * q.y >= -1e-6f &&
+                                const float flexion_limit = bone == 1 ? 1.8f : std::numbers::pi_v<float> / 2.0f;
+                                check(angle <= flexion_limit + 1e-6f && q.x <= 1e-6f && mirror * q.y >= -1e-6f &&
                                           std::abs(q.z) < 1e-6f,
                                       "thumb flexes around the mirrored hinge in the published nail frame without twist");
                                 check(bone == 1 ? angle <= c + 1e-6f : angle >= d - 1e-6f,
@@ -455,6 +457,51 @@ TEST_CASE("Geometric thumb chain preserves endpoints and rigid bone frames", "[r
                 }
             }
         }
+    }
+}
+
+
+TEST_CASE("Fitted thumb IP bends up to ninety degrees on both hands", "[realhand_ffg_skeleton]")
+{
+    CalibrationFile file;
+    auto data = calibration();
+    auto mapping = YAML::Load(R"(
+format: realhand-ffg-thumb-quadratic-v1
+input_origin: [0, 0, 0, 0]
+input_scale: [1, 1, 1, 1]
+input_min: [0, 0, 0, 0]
+input_max: [1, 1, 1, 1]
+base_position: [0.025, -0.005, -0.020]
+lengths: [0.035, 0.030, 0.026]
+coefficients:
+  - [-0.55, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  - [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  - [0, 0, 0, 1.6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  - [1.3, 0, 0, 0, 0.5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+)");
+    data["hands"]["left"]["thumb_mapping"] = mapping;
+    data["hands"]["right"]["thumb_mapping"] = mapping;
+    file.save(data);
+    const HumanHandSkeleton model(file.path.string());
+    constexpr float ninety = std::numbers::pi_v<float> / 2;
+    for (const auto side : { HandSide::Left, HandSide::Right })
+    {
+        const auto ip_angle = [&](float mcp, float ip)
+        {
+            std::array<float, kNumSensors> sensors{};
+            sensors[2] = mcp;
+            sensors[4] = ip;
+            const auto hand = model.reconstruct(sensors, side);
+            REQUIRE(hand.has_value());
+            const auto& a = (*hand)[XR_HAND_JOINT_THUMB_PROXIMAL_EXT].pose.position;
+            const auto& b = (*hand)[XR_HAND_JOINT_THUMB_DISTAL_EXT].pose.position;
+            const auto& c = (*hand)[XR_HAND_JOINT_THUMB_TIP_EXT].pose.position;
+            const float dot = (b.x - a.x) * (c.x - b.x) + (b.y - a.y) * (c.y - b.y) + (b.z - a.z) * (c.z - b.z);
+            return std::acos(std::clamp(dot / (distance(a, b) * distance(b, c)), -1.0f, 1.0f));
+        };
+        check(std::abs(ip_angle(0.0f, 0.0f) - 1.3f) < 1e-5f, "IP motion below the cap is unchanged");
+        check(std::abs(ip_angle(0.0f, 1.0f) - ninety) < 1e-5f, "fitted IP overshoot saturates at ninety");
+        check(std::abs(ip_angle(1.0f, 0.0f) - ninety) < 1e-5f, "redistributed MCP flexion also respects the cap");
     }
 }
 

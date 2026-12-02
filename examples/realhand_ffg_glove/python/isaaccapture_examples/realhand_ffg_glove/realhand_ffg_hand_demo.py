@@ -73,7 +73,9 @@ def parse_args(argv=None):
             "Live mode requires --capture-python, --capture-package, and --plugin-path"
         )
     if args.capture_python and not args.capture_python.is_file():
-        parser.error(f"Capture Python interpreter not found: {args.capture_python}")
+        parser.error(
+            f"Isaac Capture Python interpreter not found: {args.capture_python}"
+        )
     return args
 
 

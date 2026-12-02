@@ -18,7 +18,7 @@ if(BUILD_PLUGIN_OGLO)
     add_subdirectory(oglo_tactile)
 endif()
 
-if(BUILD_PLUGIN_REALHAND_FFG_GLOVE)
+if(TARGET isaac::realhand_ffg_glove)
     add_subdirectory(realhand_ffg_glove)
 endif()
 

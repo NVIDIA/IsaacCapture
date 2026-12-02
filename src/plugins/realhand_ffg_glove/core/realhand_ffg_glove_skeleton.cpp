@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 RealHand. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-#include "realhand_ffg_glove_skeleton.hpp"
+#include "inc/realhand_ffg_glove/realhand_ffg_glove_skeleton.hpp"
 
 #include <oxr_utils/math.hpp>
 
@@ -19,6 +19,7 @@ namespace
 constexpr auto kValid = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
 constexpr auto kTracked = XR_SPACE_LOCATION_POSITION_TRACKED_BIT | XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
 constexpr float kPi = std::numbers::pi_v<float>;
+constexpr double kMaxThumbIpFlexion = std::numbers::pi / 2.0;
 
 template <std::size_t N>
 std::array<float, N> read_values(const YAML::Node& node, const std::string& label)
@@ -133,21 +134,20 @@ std::array<double, 2> regularized_thumb_flexion(double mcp, double ip, const std
     // Preserve reach and independent digits rather than concentrating the bend in MCP with a straight IP.
     const double target = deficit(mcp, ip);
     double selected = mcp / std::pow(1.0 + std::pow(mcp / 1.1, 8.0), 0.125);
-    constexpr double max_ip = 1.8;
-    if (deficit(selected, max_ip) < target)
+    if (deficit(selected, kMaxThumbIpFlexion) < target)
     {
         double low = selected, high = mcp;
         for (int i = 0; i < 40; ++i)
         {
             const double mid = (low + high) * 0.5;
-            if (deficit(mid, max_ip) < target)
+            if (deficit(mid, kMaxThumbIpFlexion) < target)
                 low = mid;
             else
                 high = mid;
         }
         selected = high;
     }
-    double low = ip, high = max_ip;
+    double low = ip, high = kMaxThumbIpFlexion;
     for (int i = 0; i < 40; ++i)
     {
         const double mid = (low + high) * 0.5;
@@ -349,7 +349,8 @@ std::optional<HandJoints> HumanHandSkeleton::reconstruct(const std::array<float,
             }
         }
         // One continuous thumb-only polynomial: no pose lookup, live contact target, or other-digit input.
-        constexpr float lower[4] = { -1.25f, -1.2f, 0.0f, 0.0f }, upper[4] = { 1.0f, 1.2f, 1.8f, 1.8f };
+        constexpr float lower[4] = { -1.25f, -1.2f, 0.0f, 0.0f };
+        constexpr float upper[4] = { 1.0f, 1.2f, 1.8f, static_cast<float>(kMaxThumbIpFlexion) };
         for (std::size_t axis = 0; axis < 4; ++axis)
         {
             float angle = 0.0f;

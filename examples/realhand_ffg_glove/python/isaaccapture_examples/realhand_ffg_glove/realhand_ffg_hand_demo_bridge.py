@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import argparse
-import importlib
 import json
 import signal
 import socket
@@ -16,16 +15,8 @@ from pathlib import Path
 import numpy as np
 import yaml
 
-
-def load_calibration_example():
-    return importlib.import_module(".realhand_ffg_glove_calibration", __package__)
-
-
-def validate_saved_calibration(path, example):
-    # Previewing CTS calibration must never refit or rewrite the user's measurements.
-    calibration = example._load_output(path)
-    example._validate_calibration(calibration, tuple(calibration["hands"]))
-    return calibration
+from . import realhand_ffg_glove_calibration as calibration_example
+from .realhand_ffg_glove_calibration import sample_glove_inputs
 
 
 class CalibrationCapture:
@@ -42,7 +33,53 @@ class CalibrationCapture:
         self.deadline = 0.0
         self.samples = {}
         self.captured = {}
+        self.output_error = None
+        self.repair_sides = ()
         self.message = "Select the connected glove side, then start calibration."
+
+    def active_calibration(self):
+        """Validate before starting the plugin; never load an invalid file into it."""
+        self.output_error = None
+        self.repair_sides = ()
+        try:
+            if not self.path.exists():
+                return None
+            saved = self.example._load_output(self.path)
+        except (OSError, ValueError, yaml.YAMLError) as error:
+            self.output_error = (
+                f"Cannot use the existing calibration: {error}. "
+                "Choose a new --calibration path and restart the demo."
+            )
+            self.state = "error"
+            self.message = self.output_error
+            return None
+
+        errors = {}
+        for side in ("left", "right"):
+            if side not in saved["hands"]:
+                continue
+            try:
+                self.example._validate_calibration(saved, (side,))
+            except (
+                AttributeError,
+                KeyError,
+                TypeError,
+                ValueError,
+                OverflowError,
+            ) as error:
+                errors[side] = str(error)
+        if errors:
+            self.repair_sides = tuple(errors)
+            self.state = "error"
+            self.message = (
+                f"Invalid calibration ({'; '.join(f'{side}: {error}' for side, error in errors.items())}). "
+                f"Start calibration for {' and '.join(self.repair_sides)} to replace it."
+            )
+            return None
+        if not any(side in saved["hands"] for side in ("left", "right")):
+            self.message = "No saved hand calibration. Select connected gloves and start calibration."
+            return None
+        return self.path
 
     def command(self, command, connected, now):
         action = command.get("action")
@@ -52,6 +89,9 @@ class CalibrationCapture:
             self.samples.clear()
             self.message = "Calibration cancelled. Existing calibration is unchanged."
         elif action == "begin":
+            if self.output_error:
+                self.message = self.output_error
+                return
             sides = command.get("sides")
             if (
                 not isinstance(sides, list)
@@ -59,6 +99,9 @@ class CalibrationCapture:
                 or any(side not in ("left", "right") for side in sides)
             ):
                 self.message = "Choose Left, Right, or Both."
+                return
+            if any(side not in sides for side in self.repair_sides):
+                self.message = f"Include {' and '.join(self.repair_sides)} to replace the invalid calibration."
                 return
             if not all(connected.get(side, False) for side in sides):
                 self.message = "Requested glove is not connected. Check its USB port and permissions."
@@ -188,44 +231,13 @@ def hand_positions(group):
     return local.tolist()
 
 
-def sample_glove_inputs(session, result, example, status_tracker):
-    report = status_tracker.get_device_status_snapshot(session.deviceio_session)
-    devices = {}
-    if (
-        report is not None
-        and report.schema_version == 1
-        and 0 <= time.monotonic_ns() - report.report_time_ns < 2_000_000_000
-    ):
-        devices = {device.path: device for device in report.devices}
-    raw = {}
-    errors = {}
-    for side in ("left", "right"):
-        device = devices.get(f"/glove/realhand_ffg_glove_{side}")
-        # JointStateSource may retain its last tensor after USB disconnection.
-        raw[side] = (
-            example._sample_group(result, f"raw_{side}")
-            if device is not None and device.state.name == "CONNECTED"
-            else None
-        )
-        errors[side] = device.error if device is not None else ""
-        hand = devices.get(f"/hand/{side}")
-        if (
-            raw[side] is not None
-            and hand is not None
-            and hand.state.name != "CONNECTED"
-        ):
-            errors[side] = hand.error
-    return raw, errors
-
-
 def plugin_arguments(ports, calibration):
     # Fixed-wrist previews accept local, untracked skeletons; CTS still requires a tracked wrist.
-    arguments = ["--wrist-source=auto"]
-    if ports:
-        arguments.append(f"--ports={ports}")
-    if calibration.is_file():
-        arguments.append(f"--calibration={calibration.resolve()}")
-    return arguments
+    return [
+        "--wrist-source=auto",
+        f"--ports={ports or ''}",
+        f"--calibration={calibration.resolve() if calibration is not None else ''}",
+    ]
 
 
 def main():
@@ -256,14 +268,7 @@ def main():
         value is None for value in (args.ipc_dir, args.plugin_path, args.calibration)
     ):
         parser.error("Live mode requires --ipc-dir, --plugin-path, and --calibration")
-    example = load_calibration_example()
-    capture = CalibrationCapture(args.calibration, example)
-    try:
-        validate_saved_calibration(args.calibration, example)
-    except ValueError as error:
-        capture.message = (
-            f"Existing calibration invalid: {error}. Start calibration to replace it."
-        )
+    capture = CalibrationCapture(args.calibration, calibration_example)
     running = True
 
     def stop(signum, frame):
@@ -281,8 +286,7 @@ def main():
         try:
             with CloudXRLauncher.launch_context(args, host_client=False):
                 while running:
-                    if args.calibration.is_file():
-                        example._load_output(args.calibration)
+                    active_calibration = capture.active_calibration()
                     status_tracker = PluginDeviceStatusTracker(
                         "realhand_ffg_glove/device_status"
                     )
@@ -296,7 +300,7 @@ def main():
                                 plugin_root_id="realhand_ffg_glove",
                                 search_paths=[args.plugin_path],
                                 plugin_args=plugin_arguments(
-                                    args.ports, args.calibration
+                                    args.ports, active_calibration
                                 ),
                                 required=True,
                             )
@@ -313,7 +317,7 @@ def main():
                                 break
                             result = session.step()
                             raw, errors = sample_glove_inputs(
-                                session, result, example, status_tracker
+                                session, result, status_tracker
                             )
                             connected = {
                                 side: values is not None for side, values in raw.items()

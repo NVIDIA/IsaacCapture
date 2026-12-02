@@ -143,8 +143,24 @@ def test_fit_failure_keeps_file_and_other_side_unchanged(
     assert "thumb_mapping" not in captured["left"]
 
 
+@pytest.fixture
+def fitted_mapping():
+    from isaaccapture_examples.realhand_ffg_glove import _thumb_calibration as fitter
+
+    return {
+        "format": fitter.FORMAT,
+        "input_origin": [0.0] * 4,
+        "input_scale": [0.2] * 4,
+        "input_min": [-0.2] * 4,
+        "input_max": [0.2] * 4,
+        "coefficients": [[0.0] * 15 for _ in range(4)],
+        "base_position": fitter.BASE.tolist(),
+        "lengths": fitter.LENGTHS.tolist(),
+    }
+
+
 def test_refit_replaces_stale_coefficients_only_on_selected_side(
-    human_calibration, monkeypatch
+    human_calibration, monkeypatch, fitted_mapping
 ):
     from isaaccapture_examples.realhand_ffg_glove import _thumb_calibration as fitter
 
@@ -156,24 +172,22 @@ def test_refit_replaces_stale_coefficients_only_on_selected_side(
         for key, value in original["hands"]["left"].items()
         if key != "thumb_mapping"
     }
-    mapping = {"format": fitter.FORMAT, "input_min": [-0.2] * 4, "input_max": [0.2] * 4}
-    monkeypatch.setattr(fitter, "fit_thumb_mapping", lambda poses, side: mapping)
+    monkeypatch.setattr(fitter, "fit_thumb_mapping", lambda poses, side: fitted_mapping)
     _CALIBRATION._fit_and_save(human_calibration, {"left": captured})
     saved = _CALIBRATION._load_output(human_calibration)
-    assert saved["hands"]["left"]["thumb_mapping"] == mapping
+    assert saved["hands"]["left"]["thumb_mapping"] == fitted_mapping
     assert saved["hands"]["right"] == original["hands"]["right"]
     assert "thumb_mapping" not in captured
 
 
 def test_failed_atomic_replace_preserves_existing_calibration(
-    human_calibration, monkeypatch
+    human_calibration, monkeypatch, fitted_mapping
 ):
     from isaaccapture_examples.realhand_ffg_glove import _thumb_calibration as fitter
 
     before = human_calibration.read_bytes()
     captured = _CALIBRATION._load_output(human_calibration)["hands"]
-    mapping = {"format": fitter.FORMAT, "input_min": [-0.2] * 4, "input_max": [0.2] * 4}
-    monkeypatch.setattr(fitter, "fit_thumb_mapping", lambda *_: mapping)
+    monkeypatch.setattr(fitter, "fit_thumb_mapping", lambda *_: fitted_mapping)
 
     def fail(*_):
         raise OSError("replace failed")

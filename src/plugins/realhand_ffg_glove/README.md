@@ -50,7 +50,7 @@ Pose instructions and troubleshooting are on the
 After calibration, start the runtime and the plugin:
 
 ```bash
-python -m isaaccapture.cloudxr.service start
+python -m isaaccapture.cloudxr.service start --accept-eula
 source ~/.cloudxr/run/cloudxr.env
 ./install/plugins/realhand_ffg_glove/realhand_ffg_glove_plugin \
   --calibration=/path/to/ffg_human.yml \
@@ -71,8 +71,11 @@ Robot hands consume the standard `HandsSource` output, not these raw sensors.
 `--wrist-source=auto` prefers optical hand tracking, then controller aim pose.
 `controller` and `hand_tracking` select one source explicitly. The default
 controller-to-wrist transforms assume mirrored PICO 4 Ultra controllers upright
-on the RealHand hand-back bracket. Other mounts can use
-`--left-aim-to-wrist=px,py,pz,qx,qy,qz,qw` and `--right-aim-to-wrist=...`.
+on the RealHand hand-back bracket. For other mounts, set
+`REALHAND_FFG_GLOVE_AIM_TO_WRIST_LEFT` and `REALHAND_FFG_GLOVE_AIM_TO_WRIST_RIGHT`
+to `px,py,pz,qx,qy,qz,qw` (meters, XYZW). These also apply to the CTS recorder
+and diagnostics. The corresponding `--left-aim-to-wrist` and
+`--right-aim-to-wrist` plugin flags take precedence over the environment.
 
 The CTS recorder starts plugins without command-line flags. Set these defaults
 in its shell; explicit plugin flags take precedence:

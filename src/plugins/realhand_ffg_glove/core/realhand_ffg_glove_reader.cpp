@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 RealHand. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-#include "realhand_ffg_glove_reader.hpp"
+#include "inc/realhand_ffg_glove/realhand_ffg_glove_reader.hpp"
 
 #include <log_bridge/logger.hpp>
 
@@ -24,8 +24,8 @@ auto logger()
 }
 } // namespace
 
-GloveReader::GloveReader(std::vector<std::string> ports, std::vector<int> baudrates)
-    : configured_ports_(std::move(ports)), baudrates_(std::move(baudrates))
+GloveReader::GloveReader(std::vector<std::string> ports, std::vector<int> baudrates, PortInUseCheck port_in_use)
+    : configured_ports_(std::move(ports)), baudrates_(std::move(baudrates)), port_in_use_(std::move(port_in_use))
 {
     if (baudrates_.empty())
     {
@@ -90,7 +90,7 @@ void GloveReader::discover(Clock::time_point now)
         }
     }
     const auto& port = candidates_[candidate_index_];
-    if (occupied(port))
+    if (!pending_open_.valid() && (occupied(port) || duplicate_ports_.contains(port)))
     {
         ++candidate_index_;
         baud_index_ = 0;
@@ -101,10 +101,26 @@ void GloveReader::discover(Clock::time_point now)
     {
         if (!probe_)
         {
-            // Busyness belongs to the candidate, not each baud-rate attempt.
+            const auto baudrate = baudrates_[baud_index_];
+            // /proc may be large or slow. Check and claim the first baud on a worker;
+            // only consume the result when ready, and never block the publish tick on it.
             if (!checked_port_ || *checked_port_ != port)
             {
-                if (serial_port_is_open(port))
+                if (!pending_open_.valid())
+                {
+                    pending_open_ = std::async(std::launch::async,
+                                               [port, baudrate, check = port_in_use_]() -> std::unique_ptr<SerialGlove>
+                                               {
+                                                   if (check(port))
+                                                       return nullptr;
+                                                   return std::make_unique<SerialGlove>(port, baudrate, false);
+                                               });
+                    return;
+                }
+                if (pending_open_.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready)
+                    return;
+                probe_ = pending_open_.get();
+                if (!probe_)
                 {
                     ++candidate_index_;
                     baud_index_ = 0;
@@ -116,7 +132,10 @@ void GloveReader::discover(Clock::time_point now)
                 }
                 checked_port_ = port;
             }
-            probe_ = std::make_unique<SerialGlove>(port, baudrates_[baud_index_], false);
+            else
+            {
+                probe_ = std::make_unique<SerialGlove>(port, baudrate, false);
+            }
             probe_started_ = now;
             probe_->send(Command::Version);
             probe_last_query_ = now;
@@ -141,6 +160,7 @@ void GloveReader::discover(Clock::time_point now)
                 else
                 {
                     logger()->warn("Ignoring duplicate {} glove on {}", side == 0 ? "left" : "right", port);
+                    duplicate_ports_.emplace(port, side);
                     probe_.reset();
                 }
                 ++candidate_index_;
@@ -176,6 +196,7 @@ void GloveReader::drop_endpoint(std::size_t side, const std::string& error)
 {
     logger()->warn("Disconnected {} glove: {}", side == 0 ? "left" : "right", error);
     endpoints_[side].reset();
+    std::erase_if(duplicate_ports_, [side](const auto& entry) { return entry.second == side; });
     errors_[side] = error;
     last_discovery_.reset();
 }

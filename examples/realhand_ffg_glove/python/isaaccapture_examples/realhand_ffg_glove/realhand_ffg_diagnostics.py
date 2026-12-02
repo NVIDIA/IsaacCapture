@@ -28,11 +28,7 @@ from isaaccapture.teleop_session_manager import (
     TeleopSessionConfig,
 )
 
-from .realhand_ffg_glove_calibration import _POSES
-from .realhand_ffg_hand_demo_bridge import (
-    load_calibration_example,
-    sample_glove_inputs,
-)
+from .realhand_ffg_glove_calibration import _POSES, sample_glove_inputs
 
 SIDES = ("left", "right")
 POSES = (
@@ -83,14 +79,14 @@ def summarize_samples(samples):
     }
 
 
-def pump(session, tracker, example, seconds, collect=False):
+def pump(session, tracker, seconds, collect=False):
     samples = {side: [] for side in SIDES}
     missing = dict.fromkeys(SIDES, 0)
     start = time.monotonic_ns()
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         result = session.step()
-        raw, _ = sample_glove_inputs(session, result, example, tracker)
+        raw, _ = sample_glove_inputs(session, result, tracker)
         if collect:
             for side in SIDES:
                 if raw[side] is None:
@@ -103,6 +99,10 @@ def pump(session, tracker, example, seconds, collect=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.epilog = (
+        "For a custom controller mount, set REALHAND_FFG_GLOVE_AIM_TO_WRIST_LEFT "
+        "and REALHAND_FFG_GLOVE_AIM_TO_WRIST_RIGHT (px,py,pz,qx,qy,qz,qw)."
+    )
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--calibration", type=Path, required=True)
     parser.add_argument("--plugin-path", type=Path, required=True)
@@ -153,7 +153,6 @@ def main():
         "completed": False,
         "windows": [],
     }
-    example = load_calibration_example()
     try:
         with CloudXRLauncher.launch_context(args):
             input(
@@ -164,7 +163,7 @@ def main():
                 deadline = time.monotonic() + 20
                 while True:
                     result = session.step()
-                    raw, errors = sample_glove_inputs(session, result, example, tracker)
+                    raw, errors = sample_glove_inputs(session, result, tracker)
                     if all(raw[s] is not None for s in SIDES):
                         break
                     if time.monotonic() > deadline:
@@ -182,10 +181,10 @@ def main():
                             f"Prepare for {args.prepare_seconds:g} seconds...",
                             flush=True,
                         )
-                        pump(session, tracker, example, args.prepare_seconds)
+                        pump(session, tracker, args.prepare_seconds)
                         print(f"\aHOLD for {args.hold_seconds:g} seconds.", flush=True)
                         start, end, samples, missing = pump(
-                            session, tracker, example, args.hold_seconds, True
+                            session, tracker, args.hold_seconds, True
                         )
                         window = {
                             "cycle": cycle + 1,

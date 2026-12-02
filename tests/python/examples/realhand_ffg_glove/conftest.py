@@ -21,15 +21,25 @@ def pytest_addoption(parser):
 def calibrated_skeleton_samples(request, tmp_path_factory):
     calibration = request.config.getoption("--ffg-human-calibration")
     executable = request.config.getoption("--ffg-skeleton-executable")
-    if calibration is None or executable is None:
+    if executable is None:
         pytest.skip(
-            "Pass --ffg-human-calibration and --ffg-skeleton-executable for local replay"
+            "Pass --ffg-skeleton-executable for native calibration verification"
         )
-    assert Path(calibration).is_file()
     assert Path(executable).is_file()
     output = tmp_path_factory.mktemp("calibrated_ffg_skeleton") / "samples.yml"
+    calibration = (
+        Path(calibration)
+        if calibration is not None
+        else _write_human_calibration(output.with_name("ffg_human.yml"))
+    )
+    assert calibration.is_file()
     subprocess.run(
-        [executable, "--write-calibrated-skeleton-fixtures", calibration, str(output)],
+        [
+            executable,
+            "--write-calibrated-skeleton-fixtures",
+            str(calibration),
+            str(output),
+        ],
         check=True,
     )
     return yaml.safe_load(output.read_text(encoding="utf-8"))
@@ -51,6 +61,10 @@ def skeleton_samples(request, tmp_path_factory):
 @pytest.fixture
 def human_calibration(tmp_path):
     """Device measurements have no target robot model or joint names."""
+    return _write_human_calibration(tmp_path / "ffg_human.yml")
+
+
+def _write_human_calibration(path):
     data = {
         "format": "realhand-ffg-glove-human-calibration-v1",
         "hands": {
@@ -64,6 +78,5 @@ def human_calibration(tmp_path):
             for side in ("left", "right")
         },
     }
-    path = tmp_path / "ffg_human.yml"
     path.write_text(yaml.safe_dump(data), encoding="utf-8")
     return path

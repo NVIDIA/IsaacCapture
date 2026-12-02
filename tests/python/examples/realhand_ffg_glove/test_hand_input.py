@@ -72,6 +72,7 @@ def test_existing_human_calibration_produces_finite_26_joint_hands(
     side, calibrated_skeleton_samples
 ):
     samples = calibrated_skeleton_samples["poses"][side]
+    assert {sample["name"] for sample in samples} >= {"open", "fist", "thumb_curl"}
     for sample in samples:
         xyz = np.asarray([joint["position"] for joint in sample["joints"]])
         assert xyz.shape == (26, 3)

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 RealHand. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-#include "realhand_ffg_glove_serial.hpp"
+#include "inc/realhand_ffg_glove/realhand_ffg_glove_serial.hpp"
 
 #include <algorithm>
 #include <cctype>

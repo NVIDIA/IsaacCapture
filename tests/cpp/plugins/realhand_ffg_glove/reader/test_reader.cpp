@@ -4,11 +4,14 @@
 #include <catch2/catch_test_macros.hpp>
 #include <realhand_ffg_glove/realhand_ffg_glove_reader.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <future>
+#include <initializer_list>
 #include <stdexcept>
 #include <termios.h>
 #include <thread>
@@ -90,21 +93,39 @@ private:
     FrameParser parser_;
 };
 
-void pump(GloveReader& reader,
-          std::initializer_list<FakeGlove*> gloves,
-          std::chrono::milliseconds duration,
-          GloveReader::Clock::time_point& now)
+using FakeGloves = std::initializer_list<FakeGlove*>;
+
+void tick(GloveReader& reader, FakeGloves gloves, GloveReader::Clock::time_point& now)
+{
+    reader.update(now);
+    for (auto* glove : gloves)
+    {
+        glove->reply();
+    }
+    now += 2ms;
+    std::this_thread::sleep_for(50us);
+}
+
+void pump(GloveReader& reader, FakeGloves gloves, std::chrono::milliseconds duration, GloveReader::Clock::time_point& now)
 {
     const auto until = now + duration;
     while (now < until)
-    {
-        reader.update(now);
-        for (auto* glove : gloves)
-        {
-            glove->reply();
-        }
-        now += 2ms;
-    }
+        tick(reader, gloves, now);
+}
+
+void pump_until(GloveReader& reader, FakeGloves gloves, GloveReader::Clock::time_point& now, const auto& ready)
+{
+    // The protocol clock is simulated, but scheduling the discovery worker takes real time.
+    const auto deadline = GloveReader::Clock::now() + 2s;
+    while (!ready() && GloveReader::Clock::now() < deadline)
+        tick(reader, gloves, now);
+    REQUIRE(ready());
+}
+
+bool test_port_in_use(const std::string&)
+{
+    // Exercise the real occupancy check separately from protocol timing.
+    return false;
 }
 
 TEST_CASE("cold_start_and_silent_port", "[realhand_ffg_reader]")
@@ -113,18 +134,20 @@ TEST_CASE("cold_start_and_silent_port", "[realhand_ffg_reader]")
     FakeGlove left;
     FakeGlove silent;
     silent.respond = false;
-    GloveReader reader({ left.port, silent.port }, { 460800, 921600 });
+    GloveReader reader({ left.port, silent.port }, { 460800, 921600 }, test_port_in_use);
+    const auto left_has_positions = [&] { return reader.endpoints()[0] && reader.endpoints()[0]->has_positions; };
+    pump_until(reader, { &left, &silent }, now, left_has_positions);
+    const auto queries_before = left.position_queries;
     pump(reader, { &left, &silent }, 650ms, now);
-    check(reader.endpoints()[0] && reader.endpoints()[0]->has_positions, "cold start discovers and queries left glove");
+    check(left_has_positions(), "cold start discovers and queries left glove");
     check(!reader.endpoints()[1], "one glove never populates opposite side");
-    check(left.position_queries >= 25, "silent probes must not stall connected glove queries");
+    check(left.position_queries - queries_before >= 25, "silent probes must not stall connected glove queries");
     check(reader.endpoints()[0]->positions[0] > 0, "live position data decoded");
     left.respond = false;
     pump(reader, { &left, &silent }, 1100ms, now);
     check(!reader.endpoints()[0], "stale glove disconnected");
     left.respond = true;
-    pump(reader, { &left, &silent }, 2100ms, now);
-    check(reader.endpoints()[0] && reader.endpoints()[0]->has_positions, "disconnected glove rediscovered");
+    pump_until(reader, { &left, &silent }, now, left_has_positions);
 }
 
 TEST_CASE("discovery_stops_with_two_gloves", "[realhand_ffg_reader]")
@@ -133,10 +156,34 @@ TEST_CASE("discovery_stops_with_two_gloves", "[realhand_ffg_reader]")
     FakeGlove left;
     FakeGlove right(HandSide::Right);
     FakeGlove unused;
-    GloveReader reader({ left.port, right.port, unused.port }, { 460800 });
-    pump(reader, { &left, &right, &unused }, 100ms, now);
-    check(reader.endpoints()[0] && reader.endpoints()[1], "both sides identified");
+    GloveReader reader({ left.port, right.port, unused.port }, { 460800 }, test_port_in_use);
+    pump_until(reader, { &left, &right, &unused }, now, [&] { return reader.endpoints()[0] && reader.endpoints()[1]; });
+    pump(reader, { &left, &right, &unused }, 2200ms, now);
     check(unused.version_queries == 0, "no extra serial ports probed after both gloves connect");
+}
+
+TEST_CASE("duplicate_side_is_skipped_until_the_active_glove_disconnects", "[realhand_ffg_reader]")
+{
+    GloveReader::Clock::time_point now{ 1s };
+    FakeGlove primary;
+    FakeGlove spare;
+    GloveReader reader({ primary.port, spare.port }, { 460800 }, test_port_in_use);
+    pump_until(reader, { &primary, &spare }, now, [&] { return spare.version_queries > 0; });
+    pump(reader, { &primary, &spare }, 4300ms, now);
+    REQUIRE(reader.endpoints()[0]);
+    CHECK(reader.endpoints()[0]->serial->port() == primary.port);
+    CHECK(spare.version_queries == 1);
+    primary.respond = false;
+    pump_until(reader, { &primary, &spare }, now,
+               [&]
+               {
+                   const auto& endpoint = reader.endpoints()[0];
+                   return endpoint && endpoint->serial->port() == spare.port && endpoint->has_positions;
+               });
+    REQUIRE(reader.endpoints()[0]);
+    CHECK(reader.endpoints()[0]->serial->port() == spare.port);
+    CHECK(reader.endpoints()[0]->has_positions);
+    CHECK(spare.version_queries > 1);
 }
 
 TEST_CASE("busy_port_is_not_modified", "[realhand_ffg_reader]")
@@ -166,6 +213,41 @@ TEST_CASE("busy_port_is_not_modified", "[realhand_ffg_reader]")
     {
         SerialGlove glove(device.port, 460800);
     }
+}
+
+TEST_CASE("slow_candidate_occupancy_check_does_not_pause_connected_glove", "[realhand_ffg_reader]")
+{
+    GloveReader::Clock::time_point now{ 1s };
+    FakeGlove left;
+    FakeGlove busy(HandSide::Right);
+    std::atomic<bool> started{ false }, finished{ false };
+    std::promise<void> release;
+    const auto released = release.get_future().share();
+    GloveReader reader({ left.port, busy.port }, { 460800 },
+                       [&](const std::string& path)
+                       {
+                           if (path != busy.port)
+                               return false;
+                           started = true;
+                           released.wait_for(2s);
+                           finished = true;
+                           return true;
+                       });
+    // Give discovery time to start, then keep polling the live glove while the worker is held.
+    pump_until(reader, { &left, &busy }, now, [&] { return started.load(); });
+    const bool scan_pending = started && !finished;
+    const auto queries_before = left.position_queries;
+    pump(reader, { &left, &busy }, 400ms, now);
+    const bool still_pending = !finished;
+    release.set_value();
+    REQUIRE(scan_pending);
+    CHECK(still_pending);
+    CHECK(left.position_queries - queries_before >= 20);
+    CHECK(busy.version_queries == 0);
+    const auto error = "serial port is already in use: " + busy.port;
+    pump_until(reader, { &left, &busy }, now, [&] { return reader.errors()[1] == error; });
+    CHECK(reader.endpoints()[0]);
+    CHECK_FALSE(reader.endpoints()[1]);
 }
 
 TEST_CASE("writes_timeout_when_device_stalls", "[realhand_ffg_reader]")
