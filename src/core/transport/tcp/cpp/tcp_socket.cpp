@@ -122,8 +122,8 @@ AddrInfoList resolve(const Endpoint& endpoint, bool passive)
     return AddrInfoList(head, &freeaddrinfo);
 }
 
-//! Non-blocking connect with a deadline. Throws std::runtime_error with the reason.
-void try_connect(int fd, const addrinfo& ai, std::chrono::milliseconds timeout)
+//! Non-blocking connect that must finish by `deadline` (none: wait forever). Throws std::runtime_error with the reason.
+void try_connect(int fd, const addrinfo& ai, std::optional<std::chrono::steady_clock::time_point> deadline)
 {
     set_blocking(fd, false);
     const int rc = ::connect(fd, ai.ai_addr, ai.ai_addrlen);
@@ -133,7 +133,7 @@ void try_connect(int fd, const addrinfo& ai, std::chrono::milliseconds timeout)
     }
     if (rc < 0)
     {
-        const int ready = poll_fd(fd, POLLOUT, timeout);
+        const int ready = poll_until(fd, POLLOUT, deadline);
         if (ready <= 0)
         {
             throw std::runtime_error(ready == 0 ? "connect timed out" : errno_string("poll"));
@@ -223,8 +223,11 @@ TcpSocket& TcpSocket::operator=(TcpSocket&& other) noexcept
 
 TcpSocket TcpSocket::connect(const Endpoint& endpoint, std::chrono::milliseconds timeout)
 {
+    // One deadline for every resolved address together, not one timeout each.
+    const std::optional<std::chrono::steady_clock::time_point> deadline =
+        timeout.count() < 0 ? std::nullopt : std::optional(std::chrono::steady_clock::now() + timeout);
     return for_each_address(
-        endpoint, false, "connect", [timeout](int fd, const addrinfo& ai) { try_connect(fd, ai, timeout); });
+        endpoint, false, "connect", [deadline](int fd, const addrinfo& ai) { try_connect(fd, ai, deadline); });
 }
 
 TcpSocket TcpSocket::listen(const Endpoint& endpoint, int backlog)

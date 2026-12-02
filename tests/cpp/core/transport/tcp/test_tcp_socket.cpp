@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <catch2/catch_test_macros.hpp>
+#include <sys/socket.h>
 #include <sys/time.h>
 #include <tcp/tcp_socket.hpp>
 
@@ -10,7 +11,10 @@
 #include <condition_variable>
 #include <csignal>
 #include <cstdint>
+#include <fstream>
 #include <mutex>
+#include <netdb.h>
+#include <optional>
 #include <pthread.h>
 #include <stdexcept>
 #include <string>
@@ -394,4 +398,54 @@ TEST_CASE("TcpSocket::recv_until ends at its deadline even when bytes are buffer
     // A peer that keeps bytes coming must not stretch the read past its one deadline.
     CHECK(server.recv_until(received.data() + 1, 3, std::chrono::steady_clock::now() - std::chrono::milliseconds{ 1 }) ==
           RecvResult::Closed);
+}
+
+TEST_CASE("TcpSocket::connect has one timeout for all resolved addresses", "[transport_tcp][unit]")
+{
+    // An empty host resolves to the loopback address of each family (::1 and 127.0.0.1); one dual-stack listener with
+    // a full accept queue drops the SYN of both.
+    addrinfo hints{};
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    hints.ai_flags = AI_NUMERICSERV;
+    addrinfo* head = nullptr;
+    REQUIRE(getaddrinfo(nullptr, "1", &hints, &head) == 0);
+    size_t addresses = 0;
+    for (const addrinfo* ai = head; ai != nullptr; ai = ai->ai_next)
+    {
+        ++addresses;
+    }
+    freeaddrinfo(head);
+    if (addresses < 2)
+    {
+        SKIP("the loopback name resolves to " << addresses << " address(es)");
+    }
+    std::optional<TcpSocket> listener;
+    try
+    {
+        listener.emplace(TcpSocket::listen(Endpoint{ "::", 0 }, 0));
+    }
+    catch (const std::runtime_error& e)
+    {
+        SKIP("no IPv6 loopback: " << e.what());
+    }
+    // The listener takes IPv4 connections only while IPv6 sockets are dual-stack by default.
+    std::ifstream bindv6only("/proc/sys/net/ipv6/bindv6only");
+    int v6only = 0;
+    if (bindv6only >> v6only && v6only != 0)
+    {
+        SKIP("net.ipv6.bindv6only=1: an IPv6 listener takes no IPv4 connections");
+    }
+    const std::vector<TcpSocket> held = fill_accept_queue(*listener, "127.0.0.1");
+    REQUIRE_FALSE(held.empty());
+
+    constexpr std::chrono::milliseconds kTimeout{ 1000 };
+    const auto start = std::chrono::steady_clock::now();
+    REQUIRE_THROWS_AS(TcpSocket::connect(Endpoint{ "", listener->local_port() }, kTimeout), std::runtime_error);
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+
+    INFO("elapsed " << std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count() << " ms for " << addresses
+                    << " addresses");
+    CHECK(elapsed > kTimeout - std::chrono::milliseconds{ 100 }); // timed out, not refused at once
+    CHECK(elapsed < kTimeout + std::chrono::milliseconds{ 300 });
 }
