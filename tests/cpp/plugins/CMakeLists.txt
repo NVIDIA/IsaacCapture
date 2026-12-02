@@ -19,6 +19,10 @@ if(BUILD_PLUGIN_OGLO)
     add_subdirectory(oglo_tactile)
 endif()
 
+if(TARGET isaac::realhand_ffg_glove)
+    add_subdirectory(realhand_ffg_glove)
+endif()
+
 # Defined on Linux whether or not the Manus SDK is present (see src/plugins/manus_calibration/CMakeLists.txt).
 if(TARGET manus_calibration_core)
     add_subdirectory(manus_calibration)
