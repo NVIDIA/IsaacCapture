@@ -312,10 +312,17 @@ def test_resume_refuses_a_missing_run_and_a_tampered_manifest_and_a_locked_run(t
     manifest_path.write_text(json.dumps({**manifest, "targets": ["ghost"]}))
     code, message = resume_run("r1", tmp_path / "work", registry, progress=quiet_progress())
     assert code == EXIT_USAGE and "ghost" in message
+    for malformed in ([], {key: value for key, value in manifest.items() if key != "targets"}):
+        manifest_path.write_text(json.dumps(malformed))
+        code, message = resume_run("r1", tmp_path / "work", registry, progress=quiet_progress())
+        assert code == EXIT_USAGE and "cannot be resumed" in message
     manifest_path.write_text(json.dumps(manifest))
+    root = tmp_path / "recordings"
     with run_lock(run_dir(tmp_path / "work", "r1")):
-        with pytest.raises(Exception, match="already in progress"):
-            resume_run("r1", tmp_path / "work", registry, progress=quiet_progress())
+        code, message = resume_run("r1", tmp_path / "work", registry, progress=quiet_progress())
+        assert code == EXIT_USAGE and "already in progress" in message
+        code, message, _ = go(tmp_path, root, ["base"], recorder)
+        assert code == EXIT_USAGE and "already in progress" in message
 
 
 def test_start_run_rejects_bad_requests_before_scanning(tmp_path):

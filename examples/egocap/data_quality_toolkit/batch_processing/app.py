@@ -29,6 +29,7 @@ from .runstate import (
     RUN_MANIFEST,
     SUMMARY,
     EventLog,
+    RunLockedError,
     read_events,
     run_dir,
     run_lock,
@@ -104,15 +105,19 @@ def start_run(
     work_dir.mkdir(parents=True, exist_ok=True)
     run_id = run_id or new_run_id()
     directory = run_dir(work_dir, run_id)
-    if (directory / RUN_MANIFEST).exists():
-        return EXIT_USAGE, f"run {run_id} already exists; use resume to continue it"
     plan = build_plan(found.episodes, registry, targets, overrides)
     manifest = _manifest(run_id, source, registry, plan, found, overrides or {})
-    with run_lock(directory):
-        write_json_atomic(directory / RUN_MANIFEST, manifest)
-        return _execute(
-            run_id, work_dir, registry, plan, found.episodes, scan_record(found), {}, settings, progress
-        )
+    try:
+        with run_lock(directory):
+            # Checked under the lock so two starts of one id cannot both pass it before either writes the manifest.
+            if (directory / RUN_MANIFEST).exists():
+                return EXIT_USAGE, f"run {run_id} already exists; use resume to continue it"
+            write_json_atomic(directory / RUN_MANIFEST, manifest)
+            return _execute(
+                run_id, work_dir, registry, plan, found.episodes, scan_record(found), {}, settings, progress
+            )
+    except RunLockedError as exc:
+        return EXIT_USAGE, str(exc)
 
 
 def _overlaps(work_dir: Path, episode: Path) -> bool:
@@ -135,7 +140,9 @@ def resume_run(
     directory = run_dir(work_dir, run_id)
     try:
         manifest = json.loads((directory / RUN_MANIFEST).read_text())
-    except (OSError, ValueError) as exc:
+        for key in ("process_revisions", "episodes", "targets", "overrides", "scan"):
+            manifest[key]  # a run.json that parses but lacks a part of the plan is unusable, not a crash
+    except (OSError, ValueError, KeyError, TypeError) as exc:
         return EXIT_USAGE, f"run {run_id} cannot be resumed: {exc}"
     changed = [
         n for n in manifest["process_revisions"] if _revision_of(registry, n) != manifest["process_revisions"][n]
@@ -147,9 +154,14 @@ def resume_run(
         plan = build_plan(episodes, registry, manifest["targets"], manifest["overrides"])
     except (RegistryError, ValueError) as exc:
         return EXIT_USAGE, str(exc)
-    with run_lock(directory):
-        states = _replay(plan, ArtifactStore(work_dir), read_events(directory / EVENT_LOG), episodes)
-        return _execute(run_id, work_dir, registry, plan, episodes, manifest["scan"], states, settings, progress)
+    try:
+        with run_lock(directory):
+            states = _replay(plan, ArtifactStore(work_dir), read_events(directory / EVENT_LOG), episodes)
+            return _execute(
+                run_id, work_dir, registry, plan, episodes, manifest["scan"], states, settings, progress
+            )
+    except RunLockedError as exc:
+        return EXIT_USAGE, str(exc)
 
 
 def _revision_of(registry: Registry, name: str) -> str | None:
