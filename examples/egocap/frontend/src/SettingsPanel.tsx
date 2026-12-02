@@ -490,6 +490,15 @@ const TAKE_TOOL_SHORTCUTS: ReadonlyArray<[string, string]> = [
 export const TAKE_TOOL_SHORTCUTS_WHERE =
   "On the Record step of Headset calibration. The recording page's own shortcuts are suspended while a tool is open, so a key pressed there acts on the tool's take only.";
 
+/** The keys the Glove calibration tool takes, each with what it does there. */
+const GLOVE_TOOL_SHORTCUTS: ReadonlyArray<[string, string]> = [
+  ["s", "Start the calibration, then start each step when it waits (Ready)"],
+  ["a", "Cancel the calibration"],
+];
+
+/** What is said over that list: why the third key is missing from it. */
+export const GLOVE_TOOL_SHORTCUTS_WHERE = "A step ends by itself once the glove software has read it, so W does nothing there.";
+
 /** A list of keys, each beside what it does. */
 function ShortcutList({ label, shortcuts }: { label: string; shortcuts: ReadonlyArray<[string, string]> }) {
   return (
@@ -551,6 +560,9 @@ function DisplayTab({
         <h4 className="check-group">In a calibration tool that records a take</h4>
         <p className="settings-note">{TAKE_TOOL_SHORTCUTS_WHERE}</p>
         <ShortcutList label="In a calibration tool that records a take" shortcuts={TAKE_TOOL_SHORTCUTS} />
+        <h4 className="check-group">In Glove calibration</h4>
+        <p className="settings-note">{GLOVE_TOOL_SHORTCUTS_WHERE}</p>
+        <ShortcutList label="In Glove calibration" shortcuts={GLOVE_TOOL_SHORTCUTS} />
       </Card>
     </>
   );

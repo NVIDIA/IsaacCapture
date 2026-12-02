@@ -58,6 +58,17 @@ start or an end already on its way), and a take that was kept is not discarded b
 text field has focus, with Ctrl, Alt, Shift or the command key held, while a held key repeats, and while the 3D
 view has the keyboard. Settings, Display lists the keys.
 
+In Glove calibration:
+
+| Key | Does | Button |
+| --- | --- | --- |
+| `s` | Starts the calibration; then, each time a step waits, starts that step. | Start calibration, Calibrate again, Try again; Ready |
+| `a` | Cancels the calibration. Nothing is saved, and the cameras and tracking come back. | Cancel |
+
+`w` does nothing there. A step ends by itself, when the glove software has read the pose or the movement, and
+there is no call that ends one early. Ready still takes keyboard focus when a step waits, so Enter starts the step
+as well. Mind that `s` on the tool's first screen starts a calibration, which pauses the cameras and tracking.
+
 ## The calibration directory
 
 One flat directory for the machine the backend runs on: `EGOCAP_CALIBRATION_DIR`, else `<data root>/calibration`
@@ -2740,8 +2751,9 @@ start its children with. What that leaves unknown:
   guided calibration.
 - **One glove is never calibrated alone.** The tool always calibrates the left glove and then the right, and saves
   both or neither.
-- **A step cannot be started by voice.** Ready is pressed; the recording shortcuts are suspended while the tool is
-  open, like in every dialog.
+- **A step cannot be started by voice.** Ready is pressed, with the mouse, with Enter or with `s` (see "Keys in
+  the tools"); the recording page's own shortcuts and voice commands are suspended while the tool is open, like
+  in every dialog.
 - **The launcher gives no camera its role by itself, and the page's roles are set apart from it.** The launcher
   bridges every stream of its sender profile, up to one for each camera role, and corrects each with its own
   role's calibration and saved choice; which stream is which camera is said with `--stream-role` at every start of

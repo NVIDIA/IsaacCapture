@@ -7,7 +7,7 @@
  * here is what the dialog gives it. */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
-import { SettingsPanel, TAKE_TOOL_SHORTCUTS_WHERE, type SettingsBackend, type StationSetup } from "./SettingsPanel";
+import { GLOVE_TOOL_SHORTCUTS_WHERE, SettingsPanel, TAKE_TOOL_SHORTCUTS_WHERE, type SettingsBackend, type StationSetup } from "./SettingsPanel";
 import { SettingsHttpError, type OperatorSettings, type TaskFileListing } from "./settingsApi";
 import { KITCHEN_FIXTURE, OPERATOR_SETTINGS_FIXTURE, SETTINGS_FIXTURE, STATIONS_FIXTURE, TASK_FILES_FIXTURE, TOOLS_FIXTURE, fakeStationRegistry, outlastRenderSlice } from "./settingsTestDoubles";
 import type { SetupStatus } from "./setupApi";
@@ -625,6 +625,16 @@ describe("Display tab's keyboard shortcuts", () => {
       "On the Record step of Headset calibration. The recording page's own shortcuts are suspended while a tool is open, so a key pressed there acts on the tool's take only.",
     );
     expect(within(card).getByText(TAKE_TOOL_SHORTCUTS_WHERE)).toBeTruthy();
+  });
+
+  it("lists S and A for Glove calibration, and says why W does nothing there", () => {
+    renderPanel({ initialTab: "display" });
+    expect(listed("In Glove calibration")).toEqual([
+      ["s", "Start the calibration, then start each step when it waits (Ready)"],
+      ["a", "Cancel the calibration"],
+    ]);
+    expect(GLOVE_TOOL_SHORTCUTS_WHERE).toBe("A step ends by itself once the glove software has read it, so W does nothing there.");
+    expect(within(screen.getByRole("region", { name: "Keyboard shortcuts" })).getByText(GLOVE_TOOL_SHORTCUTS_WHERE)).toBeTruthy();
   });
 });
 

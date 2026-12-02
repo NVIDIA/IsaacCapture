@@ -329,7 +329,8 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
     calibration's id, which is what keeps the calibration going on the backend. It asks before it closes over a
     calibration it started, then cancels it, and cancels it too when the page itself goes away (`pagehide`, with
     `keepalive`). Focus is handed to Ready when a step waits and focus rests on the dialog, never to Start or
-    Cancel.
+    Cancel. `s` presses Ready, or the button that starts a calibration, and `a` presses Cancel, through
+    `useTakeKeys`; `w` is taken and does nothing, since the backend has no call that ends a step early.
   - *Rectification* (`RectificationDialog.tsx`) chooses how each camera's picture is corrected. Above the cards it
     shows the listing's notes on the station as sent (a plan file that cannot be understood, a launcher's report
     that could not be read, a run started with rectification switched off, a backend with no report of the camera
