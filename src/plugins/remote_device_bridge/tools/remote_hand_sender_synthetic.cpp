@@ -251,7 +251,9 @@ try
         core::PluginSessionRequirements{
             .schema_push = options.schema_bytes > 0,
             .hand_tracking_push = options.hands,
-            .wrist_tracking_pull = options.wrist ? std::optional(core::WristTrackingSourceConfig{}) : std::nullopt });
+            .wrist_tracking_pull = options.wrist ? std::optional(core::WristTrackingSourceConfig{}) : std::nullopt },
+        // Ctrl+C also ends the wait for HELLO_ACK.
+        [] { return g_stop_requested.load(std::memory_order_relaxed); });
 
     // Session-owned; null when --wrist=0.
     core::IPluginPullChannel* pull_channel = options.wrist ? &session.pull_channel() : nullptr;
