@@ -139,11 +139,6 @@ void print_capabilities(const std::shared_ptr<ob::Device>& device)
               << " firmware=" << info->getFirmwareVersion() << " vid=0x" << std::hex << info->getVid() << " pid=0x"
               << info->getPid() << std::dec << " usb=" << info->getConnectionType()
               << " global_timestamp_supported=" << std::boolalpha << device->isGlobalTimestampSupported() << std::endl;
-    std::cout << "Profiles are per-sensor advertisements; capture validates the exact simultaneous combination."
-              << std::endl;
-    std::cout << "Certification policy: encoded profiles above 30 FPS are advertised but rejected by this build; "
-                 "sustained recording validation must pass before they are enabled."
-              << std::endl;
     const auto sensors = device->getSensorList();
     for (uint32_t sensor_index = 0; sensor_index < sensors->getCount(); ++sensor_index)
     {
@@ -193,14 +188,23 @@ void print_capabilities(const std::shared_ptr<ob::Device>& device)
                 const auto range = device->getFloatPropertyRange(item.id);
                 std::cout << " range=[" << range.min << "," << range.max << "] step=" << range.step;
             }
-            if ((item.permission & OB_PERMISSION_READ) != 0 &&
-                (item.type == OB_BOOL_PROPERTY || item.type == OB_INT_PROPERTY || item.type == OB_FLOAT_PROPERTY))
-            {
-                std::cout << " value=" << read_property(device, item);
-            }
         }
         catch (const ob::Error&)
         {
+            std::cout << " range=unavailable";
+        }
+        if ((item.permission & OB_PERMISSION_READ) != 0 &&
+            (item.type == OB_BOOL_PROPERTY || item.type == OB_INT_PROPERTY || item.type == OB_FLOAT_PROPERTY))
+        {
+            try
+            {
+                const auto value = read_property(device, item);
+                std::cout << " value=" << value;
+            }
+            catch (const ob::Error&)
+            {
+                std::cout << " value=unavailable";
+            }
         }
         std::cout << std::endl;
     }

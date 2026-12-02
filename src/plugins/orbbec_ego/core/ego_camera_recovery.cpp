@@ -36,8 +36,10 @@ bool EgoCamera::Impl::device_list_contains_uid(const std::shared_ptr<ob::DeviceL
             if (candidate_uid && uid == candidate_uid)
                 return true;
         }
-        catch (const std::exception&)
+        catch (const std::exception& error)
         {
+            detail::log_warning()
+                << "Ego could not read UID for removed device at index " << index << ": " << error.what();
         }
     }
     return false;
@@ -89,6 +91,16 @@ void EgoCamera::Impl::stop_capture_for_reconnect(bool device_removal_confirmed)
 {
     accepting_callbacks_.store(false, std::memory_order_release);
     capture_active_.store(false, std::memory_order_release);
+    const auto report_cleanup_error = [this](const std::string& error)
+    {
+        if (!error.empty())
+        {
+            cleanup_error_ += error + "; ";
+            detail::log_warning() << error;
+        }
+    };
+    const auto report_callback_clear_error = [&report_cleanup_error](const char* reason)
+    { report_cleanup_error(std::string("Ego device-state callback clear during reconnect failed: ") + reason); };
     try
     {
         if (device_)
@@ -102,31 +114,19 @@ void EgoCamera::Impl::stop_capture_for_reconnect(bool device_removal_confirmed)
         }
         else
         {
-            cleanup_error_ +=
-                std::string("Ego device-state callback clear during reconnect failed: ") + error.what() + "; ";
-            detail::log_warning() << cleanup_error_;
+            report_callback_clear_error(error.what());
         }
     }
     catch (const std::exception& error)
     {
-        cleanup_error_ += std::string("Ego device-state callback clear during reconnect failed: ") + error.what() + "; ";
-        detail::log_warning() << cleanup_error_;
+        report_callback_clear_error(error.what());
     }
     catch (...)
     {
-        cleanup_error_ += "Ego device-state callback clear during reconnect failed: unknown error; ";
-        detail::log_warning() << cleanup_error_;
+        report_callback_clear_error("unknown error");
     }
-    const auto report_stop_error = [this](const std::string& error)
-    {
-        if (!error.empty())
-        {
-            cleanup_error_ += error + "; ";
-            detail::log_warning() << "Warning: " << error << std::endl;
-        }
-    };
-    report_stop_error(stop_pipeline_noexcept(pipeline_, video_pipeline_started_, "video", device_removal_confirmed));
-    report_stop_error(stop_pipeline_noexcept(imu_pipeline_, imu_pipeline_started_, "IMU", device_removal_confirmed));
+    report_cleanup_error(stop_pipeline_noexcept(pipeline_, video_pipeline_started_, "video", device_removal_confirmed));
+    report_cleanup_error(stop_pipeline_noexcept(imu_pipeline_, imu_pipeline_started_, "IMU", device_removal_confirmed));
     drain_video_frames(false);
     flush_imu(core::OrbbecEgoImuSensor_Accel);
     flush_imu(core::OrbbecEgoImuSensor_Gyro);
@@ -154,8 +154,8 @@ void EgoCamera::Impl::begin_recovery(const std::string& reason)
     next_reconnect_attempt_ = now;
     publish_recovery_event(core::OrbbecEgoRecoveryStage_Started, reason);
     detail::log_error() << "Ego device serial=" << selected_device_serial_ << " uid=" << selected_device_uid_
-                        << " disconnected; waiting up to " << config_.reconnect_timeout_seconds
-                        << " seconds for the same physical device" << std::endl;
+                        << " capture interrupted (" << reason << "); waiting up to "
+                        << config_.reconnect_timeout_seconds << " seconds for the same physical device" << std::endl;
     stop_capture_for_reconnect(device_removed_.load(std::memory_order_acquire));
 }
 
