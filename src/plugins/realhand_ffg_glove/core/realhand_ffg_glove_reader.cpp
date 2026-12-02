@@ -47,6 +47,17 @@ bool GloveReader::occupied(const std::string& port) const
                        });
 }
 
+bool GloveReader::is_cached_duplicate(const std::string& port)
+{
+    const auto cached = duplicate_ports_.find(port);
+    if (cached == duplicate_ports_.end())
+        return false;
+    if (SerialGlove::device_identity(port) == cached->second.identity)
+        return true;
+    duplicate_ports_.erase(cached);
+    return false;
+}
+
 void GloveReader::advance_probe()
 {
     probe_.reset();
@@ -90,7 +101,7 @@ void GloveReader::discover(Clock::time_point now)
         }
     }
     const auto& port = candidates_[candidate_index_];
-    if (!pending_open_.valid() && (occupied(port) || duplicate_ports_.contains(port)))
+    if (!pending_open_.valid() && (occupied(port) || is_cached_duplicate(port)))
     {
         ++candidate_index_;
         baud_index_ = 0;
@@ -160,7 +171,9 @@ void GloveReader::discover(Clock::time_point now)
                 else
                 {
                     logger()->warn("Ignoring duplicate {} glove on {}", side == 0 ? "left" : "right", port);
-                    duplicate_ports_.emplace(port, side);
+                    // Cache the probed device, not what the path may point to after a hotplug.
+                    if (const auto identity = probe_->device_identity())
+                        duplicate_ports_.emplace(port, DuplicatePort{ side, *identity });
                     probe_.reset();
                 }
                 ++candidate_index_;
@@ -196,7 +209,7 @@ void GloveReader::drop_endpoint(std::size_t side, const std::string& error)
 {
     logger()->warn("Disconnected {} glove: {}", side == 0 ? "left" : "right", error);
     endpoints_[side].reset();
-    std::erase_if(duplicate_ports_, [side](const auto& entry) { return entry.second == side; });
+    std::erase_if(duplicate_ports_, [side](const auto& entry) { return entry.second.side == side; });
     errors_[side] = error;
     last_discovery_.reset();
 }

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <realhand_ffg_glove/realhand_ffg_glove_reader.hpp>
 
 #include <atomic>
@@ -10,6 +11,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <filesystem>
 #include <future>
 #include <initializer_list>
 #include <stdexcept>
@@ -184,6 +186,60 @@ TEST_CASE("duplicate_side_is_skipped_until_the_active_glove_disconnects", "[real
     CHECK(reader.endpoints()[0]->serial->port() == spare.port);
     CHECK(reader.endpoints()[0]->has_positions);
     CHECK(spare.version_queries > 1);
+}
+
+TEST_CASE("duplicate_port_is_reprobed_when_its_device_changes", "[realhand_ffg_reader]")
+{
+    enum class Replacement
+    {
+        AfterDisconnect,
+        BetweenScans,
+        DuringProbe,
+    };
+    const auto replacement = GENERATE(Replacement::AfterDisconnect, Replacement::BetweenScans, Replacement::DuringProbe);
+    CAPTURE(static_cast<int>(replacement));
+    char path[] = "/tmp/ffg-duplicate-port.XXXXXX";
+    REQUIRE(::mkdtemp(path) != nullptr);
+    const struct TempDirectory
+    {
+        std::filesystem::path path;
+        ~TempDirectory()
+        {
+            std::error_code error;
+            std::filesystem::remove_all(path, error);
+        }
+    } directory{ path };
+    const auto port = directory.path / "ttyUSB1";
+    GloveReader::Clock::time_point now{ 1s };
+    FakeGlove left;
+    FakeGlove duplicate;
+    FakeGlove right(HandSide::Right);
+    std::filesystem::create_symlink(duplicate.port, port);
+    GloveReader reader({ left.port, port.string() }, { 460800 }, test_port_in_use);
+    pump_until(reader, { &left, &duplicate }, now, [&] { return duplicate.version_queries > 0; });
+    REQUIRE(reader.endpoints()[0]);
+    REQUIRE_FALSE(reader.endpoints()[1]);
+    if (replacement != Replacement::DuringProbe)
+    {
+        pump(reader, { &left, &duplicate }, 2200ms, now);
+        REQUIRE(duplicate.version_queries == 1);
+    }
+    if (replacement == Replacement::AfterDisconnect)
+    {
+        std::filesystem::remove(port);
+        pump(reader, { &left }, 2400ms, now);
+    }
+    const auto next_port = directory.path / "replacement";
+    std::filesystem::create_symlink(right.port, next_port);
+    std::filesystem::rename(next_port, port);
+
+    const auto left_queries = left.position_queries;
+    pump_until(
+        reader, { &left, &right }, now, [&] { return reader.endpoints()[1] && reader.endpoints()[1]->has_positions; });
+    CHECK(reader.endpoints()[1]->serial->port() == port.string());
+    REQUIRE(reader.endpoints()[0]);
+    CHECK(reader.endpoints()[0]->serial->port() == left.port);
+    CHECK(left.position_queries > left_queries);
 }
 
 TEST_CASE("busy_port_is_not_modified", "[realhand_ffg_reader]")

@@ -47,9 +47,16 @@ public:
     }
 
 private:
+    struct DuplicatePort
+    {
+        std::size_t side;
+        SerialGlove::DeviceIdentity identity;
+    };
+
     void discover(Clock::time_point now);
     void poll_endpoint(std::size_t side, Clock::time_point now);
     bool occupied(const std::string& port) const;
+    bool is_cached_duplicate(const std::string& port);
     void drop_endpoint(std::size_t side, const std::string& error);
     void advance_probe();
 
@@ -65,7 +72,7 @@ private:
     Clock::time_point probe_started_{};
     Clock::time_point probe_last_query_{};
     std::optional<Clock::time_point> last_discovery_;
-    std::unordered_map<std::string, std::size_t> duplicate_ports_;
+    std::unordered_map<std::string, DuplicatePort> duplicate_ports_;
     std::array<std::unique_ptr<Endpoint>, 2> endpoints_;
     std::array<std::string, 2> errors_;
 };

@@ -7,6 +7,7 @@
 
 #include <array>
 #include <chrono>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -17,6 +18,17 @@ namespace plugins::realhand_ffg_glove
 class SerialGlove
 {
 public:
+    struct DeviceIdentity
+    {
+        std::uintmax_t filesystem;
+        std::uintmax_t inode;
+        std::uintmax_t device;
+        std::int64_t change_seconds;
+        std::int64_t change_nanoseconds;
+
+        bool operator==(const DeviceIdentity&) const = default;
+    };
+
     SerialGlove(const std::string& port, int baudrate, bool check_existing_users = true);
     ~SerialGlove();
 
@@ -25,6 +37,8 @@ public:
 
     void send(Command command, const std::vector<uint8_t>& payload = {});
     std::vector<Frame> read_available(int timeout_ms);
+    std::optional<DeviceIdentity> device_identity() const;
+    static std::optional<DeviceIdentity> device_identity(const std::string& port);
     const std::string& port() const
     {
         return port_;

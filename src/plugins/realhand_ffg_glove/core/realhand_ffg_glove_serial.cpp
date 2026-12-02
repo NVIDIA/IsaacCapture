@@ -68,6 +68,16 @@ void append_glob(const char* pattern, std::vector<std::string>& paths)
     ::globfree(&matches);
 }
 
+#    ifdef __linux__
+std::optional<SerialGlove::DeviceIdentity> device_identity_from(const struct stat& info)
+{
+    if (!S_ISCHR(info.st_mode))
+        return std::nullopt;
+    return SerialGlove::DeviceIdentity{ info.st_dev, info.st_ino, info.st_rdev, info.st_ctim.tv_sec,
+                                        info.st_ctim.tv_nsec };
+}
+#    endif
+
 } // namespace
 #endif
 
@@ -174,6 +184,32 @@ SerialGlove::~SerialGlove()
         ::close(fd_);
     }
 #endif
+}
+
+std::optional<SerialGlove::DeviceIdentity> SerialGlove::device_identity() const
+{
+#ifdef __linux__
+    struct stat info
+    {
+    };
+    if (::fstat(fd_, &info) == 0)
+        return device_identity_from(info);
+#endif
+    return std::nullopt;
+}
+
+std::optional<SerialGlove::DeviceIdentity> SerialGlove::device_identity(const std::string& port)
+{
+#ifdef __linux__
+    struct stat info
+    {
+    };
+    if (::stat(port.c_str(), &info) == 0)
+        return device_identity_from(info);
+#else
+    (void)port;
+#endif
+    return std::nullopt;
 }
 
 void SerialGlove::send(Command command, const std::vector<uint8_t>& payload)
