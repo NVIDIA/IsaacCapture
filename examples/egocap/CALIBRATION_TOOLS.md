@@ -1789,7 +1789,11 @@ takes").
    - Pick a fingertip, then click where that fingertip really is. Picking never depends on hitting a mark in the
      picture: above the picture each hand has a row of five buttons, thumb to little finger, each showing its
      letter, its key and a tick once the fingertip has a click on the frame. The number keys pick as well: 1 to 5
-     for the left hand's thumb to little finger and 6 to 0 for the right hand's. A fingertip's lettered control in
+     for the left hand's thumb to little finger and 6 to 0 for the right hand's. The number row's keys pick by
+     their place, whatever they type: on a keyboard whose digits need Shift the row picks without it, and its
+     keys that type a minus or an underscore pick too (there the number pad's minus, the wheel or the button
+     zooms out). The number pad picks by the digit it types; with NumLock off its keys are arrows, and the tool
+     takes none of them, so a number meant as a pick never changes the frame. A fingertip's lettered control in
      the picture picks it too.
    - After each click the same hand's next fingertip without a click on the frame is picked, so a hand is five
      clicks in a row: press 1, click the left thumb, index, middle, ring and little fingertips, press 6 and do the
@@ -1798,9 +1802,10 @@ takes").
    - Before a hand is fitted its fingertips can be drawn on one another. Lettered controls that would overlap are
      fanned out on a ring round their fingertips, each joined to its fingertip by a line, so every one can be
      read and clicked; no two controls are ever drawn nearer than their own width.
-   - A click for the same frame, hand and finger replaces the earlier one. Undo, or Backspace, removes the last
-     click on the frame and picks its fingertip again. Escape lets go of a picked fingertip; it does not close
-     the tool.
+   - A click for the same frame, hand and finger replaces the earlier one. Undo, or Backspace, takes back the
+     last click on the frame and picks its fingertip again: a click that replaced an earlier one gives way to
+     that earlier click, and any other is removed. A Backspace held down takes back one click, not one for
+     every repeat. Escape lets go of a picked fingertip; it does not close the tool.
    - Previous and Next, or the left and right arrow keys, change frame. A picked fingertip is let go of.
    - The picture has the room the dialog can give it, with the picker and the view's controls in a strip beside
      it; a frame of another shape than that room is shown whole with bars beside it. **Zoom** with the wheel
@@ -1811,7 +1816,7 @@ takes").
    - The marks drawn over the picture (lines, rings, letters, axes) keep their size on screen at every zoom.
      *Skeleton* draws the skeleton's lines as they are, faint, or not at all, so the real fingers under them can
      be seen; H steps through the three. The fingertips' rings and controls stay.
-   - Spread the clicks over several frames, both hands and several fingers.
+   - Spread the clicks over frames that show the hand held in different ways, both hands and several fingers.
 3. **Fit.** Fit is offered once a hand has three clicks. Each hand with at least three usable clicks is fitted; a
    hand with fewer keeps the offsets it had.
    - Three clicks are the least that can fix a hand's six unknowns, and clicks on one frame, however many, can be

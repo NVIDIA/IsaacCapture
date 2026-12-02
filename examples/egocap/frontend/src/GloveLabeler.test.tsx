@@ -647,6 +647,56 @@ describe("placing clicks", () => {
     expect(lists).toHaveLength(before);
   });
 
+  it("puts back the earlier click of a fingertip that was clicked again, where it stood, and then takes the clicks back one by one", async () => {
+    const { lists } = renderLabeler();
+    await findTip("Left index");
+    const last = () => lists[lists.length - 1];
+    fireEvent.keyDown(window, { key: "1" });
+    clickPicture(150, 190);
+    clickPicture(180, 190);
+    // The thumb again, twice: each click corrects the one before it and counts as the latest.
+    fireEvent.keyDown(window, { key: "1" });
+    clickPicture(155, 195);
+    fireEvent.keyDown(window, { key: "1" });
+    clickPicture(160, 200);
+    expect(last()).toEqual([click(0, "left", 1, 180, 190), click(0, "left", 0, 160, 200)]);
+    // Undo steps back through the corrections, the thumb picked each time, to the first click in its first place.
+    fireEvent.click(button("Undo"));
+    expect(last()).toEqual([click(0, "left", 1, 180, 190), click(0, "left", 0, 155, 195)]);
+    expect(pickedNow()).toEqual(["Pick left thumb"]);
+    fireEvent.keyDown(window, { key: "Backspace" });
+    expect(last()).toEqual([click(0, "left", 0, 150, 190), click(0, "left", 1, 180, 190)]);
+    // From there the clicks go in the order they came: the index finger's, then the thumb's first.
+    fireEvent.click(button("Undo"));
+    expect(last()).toEqual([click(0, "left", 0, 150, 190)]);
+    fireEvent.click(button("Undo"));
+    expect(last()).toEqual([]);
+  });
+
+  it("puts nothing back for a click placed after the list was emptied, and takes one click back for a Backspace held down", async () => {
+    const backend = fakeGloveBackend();
+    const { lists } = renderLabeler({ backend });
+    await findTip("Left index");
+    fireEvent.keyDown(window, { key: "1" });
+    clickPicture(150, 190);
+    fireEvent.keyDown(window, { key: "1" });
+    clickPicture(155, 195);
+    // Reset empties the list; the thumb's click after it corrects nothing.
+    fireEvent.click(button("Reset"));
+    fireEvent.click(within(screen.getByRole("group", { name: "Reset the fit?" })).getByRole("button", { name: "Reset" }));
+    await waitFor(() => expect(lists[lists.length - 1]).toEqual([]));
+    await findTip("Left index");
+    fireEvent.keyDown(window, { key: "1" });
+    clickPicture(160, 200);
+    clickPicture(185, 195);
+    // The key held down sends repeats: the page takes the press and none of them.
+    fireEvent.keyDown(window, { key: "Backspace" });
+    for (let n = 0; n < 4; n++) expect(fireEvent.keyDown(window, { key: "Backspace", repeat: true })).toBe(false);
+    expect(lists[lists.length - 1]).toEqual([click(0, "left", 0, 160, 200)]);
+    fireEvent.keyDown(window, { key: "Backspace" });
+    expect(lists[lists.length - 1]).toEqual([]);
+  });
+
   it("draws a click without its link while the hand is not tracked or its fingertip has no pixel", async () => {
     const backend = fakeGloveBackend();
     const sample = { ...sampleFixture(0), overlay: { left: sampleFixture(0).overlay.left, right: UNTRACKED_HAND } };
@@ -724,13 +774,57 @@ describe("picking the fingertip to place", () => {
     // Pressing the picked fingertip's key again keeps it picked: a key never lets go, Escape does.
     fireEvent.keyDown(window, { key: "0" });
     expect(pickedNow()).toEqual(["Pick right little"]);
-    // On a keyboard whose number row types other characters, and on the number pad, the key's place decides.
+    // On a keyboard whose number row types other characters the key's place decides, with Shift or without.
     fireEvent.keyDown(window, { key: "é", code: "Digit2" });
     expect(pickedNow()).toEqual(["Pick left index"]);
     fireEvent.keyDown(window, { key: "!", code: "Digit1", shiftKey: true });
     expect(pickedNow()).toEqual(["Pick left thumb"]);
-    fireEvent.keyDown(window, { key: "End", code: "Numpad7" });
+    // The number pad picks by the digit it types.
+    fireEvent.keyDown(window, { key: "7", code: "Numpad7" });
     expect(pickedNow()).toEqual(["Pick right index"]);
+  });
+
+  it("picks all ten fingertips with the number row where two of its keys type a minus and an underscore, and zooms out with the other minus keys", async () => {
+    renderLabeler();
+    await findTip("Left index");
+    const zoom = () => screen.getByRole("status", { name: "Zoom" }).textContent;
+    fireEvent.click(button("Zoom in"));
+    // The row of a keyboard whose digits need Shift, unshifted: what it types is not asked.
+    const row: Array<[string, string]> = [["&", "Digit1"], ["é", "Digit2"], ['"', "Digit3"], ["'", "Digit4"], ["(", "Digit5"], ["-", "Digit6"], ["è", "Digit7"], ["_", "Digit8"], ["ç", "Digit9"], ["à", "Digit0"]];
+    const expected = ["Pick left thumb", "Pick left index", "Pick left middle", "Pick left ring", "Pick left little", "Pick right thumb", "Pick right index", "Pick right middle", "Pick right ring", "Pick right little"];
+    row.forEach(([key, code], at) => {
+      expect(fireEvent.keyDown(window, { key, code })).toBe(false);
+      expect(pickedNow()).toEqual([expected[at]]);
+    });
+    // The minus and the underscore of that row picked; they did not zoom.
+    expect(zoom()).toBe("150%");
+    // A minus typed with any other key shows less of the picture, as it says.
+    fireEvent.keyDown(window, { key: "-", code: "NumpadSubtract" });
+    expect(zoom()).toBe("100%");
+    fireEvent.click(button("Zoom in"));
+    fireEvent.keyDown(window, { key: "-", code: "Minus" });
+    expect(zoom()).toBe("100%");
+    expect(screen.getByText(/the number row's 1 to 5 and 6 to 0 pick a fingertip, whatever those keys type on this keyboard/)).toBeTruthy();
+  });
+
+  it("takes nothing from the number pad with NumLock off: its digits are arrows then, and neither pick nor change the frame", async () => {
+    const { lists } = renderLabeler({ clicks: [click(1, "left", 0, 10, 10)] });
+    await findTip("Left index");
+    fireEvent.keyDown(window, { key: "ArrowRight", code: "ArrowRight" });
+    expect(screen.getByText("Frame 2 of 40")).toBeTruthy();
+    await findTip("Left index");
+    const unlocked: Array<[string, string]> = [["ArrowLeft", "Numpad4"], ["ArrowRight", "Numpad6"], ["End", "Numpad1"], ["Home", "Numpad7"], ["ArrowUp", "Numpad8"], ["Clear", "Numpad5"], ["Insert", "Numpad0"]];
+    // Left to the browser, and nothing here answers them: not with Shift either, which moves a magnified picture.
+    for (const [key, code] of unlocked) expect(fireEvent.keyDown(window, { key, code })).toBe(true);
+    fireEvent.keyDown(window, { key: "ArrowLeft", code: "Numpad4", shiftKey: true });
+    expect(screen.getByText("Frame 2 of 40")).toBeTruthy();
+    expect(pickedNow()).toEqual([]);
+    expect(lists).toEqual([]);
+    // With NumLock on the same key types its digit and picks; the arrow keys themselves still change frame.
+    fireEvent.keyDown(window, { key: "4", code: "Numpad4" });
+    expect(pickedNow()).toEqual(["Pick left ring"]);
+    fireEvent.keyDown(window, { key: "ArrowLeft", code: "ArrowLeft" });
+    expect(screen.getByText("Frame 1 of 40")).toBeTruthy();
   });
 
   it("leaves the number keys alone with Ctrl, Alt or the command key, and while a field is typed in", async () => {
@@ -1132,6 +1226,51 @@ describe("zooming and moving the picture", () => {
     fireEvent.mouseDown(svg(), { button: 2, clientX: 500, clientY: 300 });
     fireEvent.mouseMove(window, { clientX: 300, clientY: 100 });
     expect(laidOut()).toEqual(moved);
+  });
+
+  it("does not hold a drag let go of outside the picture against the next key or the next click", async () => {
+    renderLabeler();
+    await findTip("Left index");
+    fireEvent.click(button("Zoom in"));
+    const drag = () => {
+      fireEvent.mouseDown(svg(), { button: 0, clientX: 500, clientY: 300 });
+      fireEvent.mouseMove(window, { clientX: 1500, clientY: 900 });
+      // Released over the rest of the page: the browser sends the picture no click.
+      fireEvent.mouseUp(window, { clientX: 1500, clientY: 900 });
+    };
+    drag();
+    // A key was never the end of a drag: Enter on a fingertip's control picks it at once.
+    fireEvent.keyDown(tip("Left ring"), { key: "Enter" });
+    expect(pickedNow()).toEqual(["Pick left ring"]);
+    fireEvent.keyDown(window, { key: "Escape" });
+    drag();
+    // Nor is a click that comes later, with no press of its own on the picture, as one from a screen reader.
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    fireEvent.click(tip("Left ring"));
+    expect(pickedNow()).toEqual(["Pick left ring"]);
+  });
+
+  it("lays the frame out in the room inside the picture's border, so its last pixels are not cut off", async () => {
+    // A border of one pixel a side, as the page styles it: the box measured is two pixels larger than the room.
+    const sizes: Record<string, number> = { offsetWidth: 1002, clientWidth: 1000, offsetHeight: 602, clientHeight: 600, clientLeft: 1, clientTop: 1 };
+    for (const [name, size] of Object.entries(sizes)) {
+      vi.spyOn(HTMLElement.prototype, name as "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
+        return this.classList.contains("glove-picture") ? size : 0;
+      });
+    }
+    room = { left: 40, top: 30, width: 1002, height: 602 };
+    renderLabeler();
+    await findTip("Left index");
+    expect(laidOut()).toEqual({ left: 100, top: 0, width: 800, height: 600 });
+    // The wheel zooms about the pixel under the pointer, counted from the room's corner inside the border.
+    const at = { clientX: 40 + 1 + 600, clientY: 30 + 1 + 350 };
+    const under = [((at.clientX - 41 - 100) / 800) * 640 - 0.5, ((at.clientY - 31) / 600) * 480 - 0.5];
+    fireEvent.wheel(viewport(), { deltaY: -500, ...at });
+    const box = laidOut();
+    // Magnified past its room both ways, so the frame is free to keep the pixel under the pointer.
+    expect(box.width).toBeGreaterThan(1200);
+    expect(((at.clientX - 41 - box.left) / box.width) * 640 - 0.5).toBeCloseTo(under[0]);
+    expect(((at.clientY - 31 - box.top) / box.height) * 480 - 0.5).toBeCloseTo(under[1]);
   });
 
   it("takes a press and a shaky release on a frame shown whole for a click, since it has nowhere to move to", async () => {

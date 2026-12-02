@@ -256,13 +256,44 @@ const VIEW_KEYS: Record<string, "in" | "out" | "fit" | "bones"> = { "+": "in", "
 /** How each arrow key, held with Shift, moves a magnified picture: the picture follows the arrow, by a share of its room. */
 const PAN_KEYS: Record<string, [number, number]> = { ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
 
-/** The fingertip a key press picks, by the character it types or, on a layout where a number needs Shift, by the key's place; null for any other key. */
+/**
+ * The digit a key press stands for: a key of the number row by its place, whatever it types, so a layout whose
+ * digits need Shift picks with the same keys; any other key, the number pad's among them, by the digit it types.
+ * Null for a key that is neither.
+ */
+function digitOf(event: KeyboardEvent): string | null {
+  const row = /^Digit(\d)$/.exec(event.code);
+  if (row !== null) return row[1];
+  return /^\d$/.test(event.key) ? event.key : null;
+}
+
+/**
+ * The room an element gives the picture, in screen pixels: the box inside its border, which is the box the frame
+ * laid out in it is placed in. Null while it has no size, as in a test without layout.
+ */
+function roomOf(element: HTMLElement): Extent | null {
+  const box = element.getBoundingClientRect();
+  const [width, height] = [box.width - (element.offsetWidth - element.clientWidth), box.height - (element.offsetHeight - element.clientHeight)];
+  return width > 0 && height > 0 ? { width, height } : null;
+}
+
+/** The fingertip a key press picks; null for any other key. */
 function pickedByKey(event: KeyboardEvent): Selection | null {
+  const digit = digitOf(event);
+  if (digit === null) return null;
   for (const side of HAND_SIDES) {
-    const finger = PICK_KEYS[side].findIndex((key) => event.key === key || event.code === `Digit${key}` || event.code === `Numpad${key}`);
+    const finger = PICK_KEYS[side].indexOf(digit);
     if (finger >= 0) return { side, finger };
   }
   return null;
+}
+
+/**
+ * Whether a key press is the number pad's with NumLock off: its digits are then arrows, Home and the like. The
+ * page takes none of them: a number meant as a pick must not change the frame under the operator.
+ */
+function numberPadUnlocked(event: KeyboardEvent): boolean {
+  return event.code.startsWith("Numpad") && event.key.length > 1;
 }
 
 /**
@@ -329,6 +360,9 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
   const overlayRef = useRef<SVGSVGElement>(null);
   // Set by a drag that moved the picture, so the click the browser sends at its end places nothing.
   const dragged = useRef(false);
+  // For a click that corrected an earlier one of the same fingertip and frame: that earlier click and where it
+  // stood in the list, so Undo puts it back. By the click itself, so a list emptied since has nothing to put back.
+  const corrected = useRef(new WeakMap<GloveClick, { click: GloveClick; at: number }>());
   const resetButton = useRef<HTMLButtonElement>(null);
   const keepButton = useRef<HTMLButtonElement>(null);
   // Whether keyboard focus was last seen on the button that reads a failed frame again.
@@ -398,18 +432,14 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
   }, [loadFrame, controlToken, index, frameReads, sessionId]);
 
   /** The room the picture has on screen right now; the frame's own size while there is none to measure, as in a test without layout. */
-  const roomNow = (): Extent => {
-    const box = pictureRef.current?.getBoundingClientRect();
-    return box !== undefined && box.width > 0 && box.height > 0 ? { width: box.width, height: box.height } : { width, height };
-  };
+  const roomNow = (): Extent => (pictureRef.current === null ? null : roomOf(pictureRef.current)) ?? { width, height };
 
   useLayoutEffect(() => {
     const element = pictureRef.current;
     if (element === null) return;
     /** Keep the room's size, so the picture is laid out again when the dialog or the window changes size. */
     const measure = () => {
-      const box = element.getBoundingClientRect();
-      const next = box.width > 0 && box.height > 0 ? { width: box.width, height: box.height } : null;
+      const next = roomOf(element);
       setRoom((current) => (current?.width === next?.width && current?.height === next?.height ? current : next));
     };
     measure();
@@ -440,7 +470,9 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
       const box = element.getBoundingClientRect();
-      zoomBy(wheelFactor(event.deltaY, event.deltaMode), box.width > 0 && box.height > 0 ? { x: event.clientX - box.left, y: event.clientY - box.top } : undefined);
+      // Measured from the room's corner, which lies inside the element's border.
+      const at = { x: event.clientX - box.left - element.clientLeft, y: event.clientY - box.top - element.clientTop };
+      zoomBy(wheelFactor(event.deltaY, event.deltaMode), box.width > 0 && box.height > 0 ? at : undefined);
     };
     // Not through React: its wheel listeners are passive, and a passive listener cannot keep the dialog from scrolling.
     element.addEventListener("wheel", onWheel, { passive: false });
@@ -467,6 +499,9 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
       setMoving(false);
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
+      // The click that ends a drag comes straight after the release, when it comes: a drag let go of outside
+      // the picture sends none, and the mark must not wait for whatever is clicked next.
+      window.setTimeout(() => (dragged.current = false), 0);
     };
     // On the window, so the picture keeps following a pointer that leaves it with the button down.
     window.addEventListener("mousemove", onMove);
@@ -530,8 +565,17 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
         else if (!reset.busy) setConfirmingReset(false);
         return;
       }
-      if (event.altKey || event.ctrlKey || event.metaKey || typingIn(event.target)) return;
-      // By the character typed, ahead of the number keys' places: on some keyboards a plus or a minus is typed with a number key.
+      if (event.altKey || event.ctrlKey || event.metaKey || typingIn(event.target) || numberPadUnlocked(event)) return;
+      // The number row ahead of the characters typed: where its digits need Shift the row types punctuation, a
+      // minus among it, and all ten fingertips must still have a key. Such a keyboard zooms out with the number
+      // pad's minus, the wheel or the button.
+      const picked = pickedByKey(event);
+      if (picked !== null) {
+        // Taken here so the key does nothing else on the page; a hand that is not in the frame has nothing to pick.
+        event.preventDefault();
+        if (trackedHand(hands, picked.side) !== null) setSelected(picked);
+        return;
+      }
       const viewKey = VIEW_KEYS[event.key];
       if (viewKey !== undefined) {
         event.preventDefault();
@@ -539,13 +583,6 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
         else if (viewKey === "out") zoomBy(1 / ZOOM_STEP);
         else if (viewKey === "fit") fitPicture();
         else setBones((current) => BONES_SHOWN[(BONES_SHOWN.indexOf(current) + 1) % BONES_SHOWN.length]);
-        return;
-      }
-      const picked = pickedByKey(event);
-      if (picked !== null) {
-        // Taken here so the key does nothing else on the page; a hand that is not in the frame has nothing to pick.
-        event.preventDefault();
-        if (trackedHand(hands, picked.side) !== null) setSelected(picked);
         return;
       }
       if (event.shiftKey) {
@@ -561,7 +598,8 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
       else if (event.key === "Backspace") {
         // Not the browser's way back a page, which some still give the key outside a field.
         event.preventDefault();
-        undo();
+        // One press, one click taken back: a key held down would empty the frame.
+        if (!event.repeat) undo();
       }
     };
     // Subscribed again after every render, so the handler always sees the frame and selection on screen.
@@ -618,10 +656,12 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
    */
   const pictureOnScreen = (drawn: Element): PictureBox => {
     const own = drawn.getBoundingClientRect();
-    const around = pictureRef.current?.getBoundingClientRect();
-    if ((own.width > 0 && own.height > 0) || around === undefined || around.width <= 0 || around.height <= 0) return own;
+    const element = pictureRef.current;
+    const around = element === null ? null : roomOf(element);
+    if ((own.width > 0 && own.height > 0) || element === null || around === null) return own;
+    const corner = element.getBoundingClientRect();
     const placed = pictureBox(around, [width, height], view);
-    return { left: around.left + placed.left, top: around.top + placed.top, width: placed.width, height: placed.height };
+    return { left: corner.left + element.clientLeft + placed.left, top: corner.top + element.clientTop + placed.top, width: placed.width, height: placed.height };
   };
 
   /** Take a click on the picture as the true position of the selected fingertip, and go on to the hand's next one. */
@@ -632,8 +672,10 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
     if (point === null) return;
     const { side, finger } = selected;
     // One true position per fingertip and frame: a second click corrects the first, and counts as the latest.
-    const others = clicks.filter((click) => !(click.sample === index && click.side === side && click.finger === finger));
-    const next = [...others, { sample: index, side, finger, u: point[0], v: point[1] }];
+    const earlier = clicks.findIndex((click) => click.sample === index && click.side === side && click.finger === finger);
+    const placed: GloveClick = { sample: index, side, finger, u: point[0], v: point[1] };
+    if (earlier >= 0) corrected.current.set(placed, { click: clicks[earlier], at: earlier });
+    const next = [...clicks.filter((_click, at) => at !== earlier), placed];
     onClicksChange(next);
     // The same hand's next fingertip without a click here, so a hand is five clicks in a row; none once it has all five.
     const following = nextUnplaced(next, index, side, finger, session.fingers.length);
@@ -654,12 +696,18 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
     }
   };
 
-  /** Remove the click placed last on this frame, and pick its fingertip again: it is the one to place next. */
+  /**
+   * Take back the click placed last on this frame, and pick its fingertip again: it is the one to place next.
+   * A click that corrected an earlier one gives way to that earlier click, where it stood; any other is removed.
+   */
   const undo = () => {
     if (lastHere < 0) return;
-    const { side, finger } = clicks[lastHere];
-    onClicksChange(clicks.filter((_click, at) => at !== lastHere));
-    setSelected({ side, finger });
+    const taken = clicks[lastHere];
+    const before = corrected.current.get(taken);
+    const rest = clicks.filter((_click, at) => at !== lastHere);
+    if (before !== undefined) rest.splice(Math.min(before.at, rest.length), 0, before.click);
+    onClicksChange(rest);
+    setSelected({ side: taken.side, finger: taken.finger });
   };
 
   /** Wait for a change's answer, passing a refusal on before it is shown. */
@@ -871,7 +919,8 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
                           selected={selected !== null && selected.side === side ? selected.finger : null}
                           placing={selected !== null}
                           labels={tipLabels}
-                          onSelect={(finger) => !endsDrag() && select(side, finger)}
+                          // A key was never the end of a drag; a click may be.
+                          onSelect={(finger, byKey) => (byKey || !endsDrag()) && select(side, finger)}
                         />
                       )
                     );
@@ -942,7 +991,7 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
                 : bold is the wrist as fitted, faint is the controller as tracked
               </span>
             )}
-            <span>Keys: 1 to 5 and 6 to 0 pick a fingertip, Escape lets go of it, Backspace takes the last click back; left and right arrows change frame; + and − or the wheel zoom, F shows the whole frame, a drag or Shift with an arrow moves it; H fades or hides the skeleton</span>
+            <span>Keys: the number row&apos;s 1 to 5 and 6 to 0 pick a fingertip, whatever those keys type on this keyboard; Escape lets go of it, Backspace takes the last click back; left and right arrows change frame; + and − or the wheel zoom, F shows the whole frame, a drag or Shift with an arrow moves it; H fades or hides the skeleton</span>
           </p>
         </Card>
       </div>
@@ -1147,7 +1196,8 @@ function HandLayer({
   placing: boolean;
   /** Where each fingertip's lettered control is drawn, keyed by hand and finger. */
   labels: Map<string, TipLabel>;
-  onSelect: (finger: number) => void;
+  /** Called with whether a key, not a click, chose the fingertip. */
+  onSelect: (finger: number, byKey: boolean) => void;
 }) {
   return (
     <g className={`glove-hand glove-hand--${side}`}>
@@ -1176,7 +1226,7 @@ function HandLayer({
             unit={unit}
             selected={selected === finger}
             placing={placing}
-            onSelect={() => onSelect(finger)}
+            onSelect={(byKey) => onSelect(finger, byKey)}
           />
         );
       })}
@@ -1224,7 +1274,7 @@ function TipMarker({
   unit: number;
   selected: boolean;
   placing: boolean;
-  onSelect: () => void;
+  onSelect: (byKey: boolean) => void;
 }) {
   // A fingertip projected outside the picture is still shown, at the picture's edge, so the operator sees which
   // way it lies; picking it does not depend on that.
@@ -1247,13 +1297,13 @@ function TipMarker({
         // fingertips are under the markers.
         if (placing) return;
         event.stopPropagation();
-        onSelect();
+        onSelect(false);
       }}
       onKeyDown={(event) => {
         if (event.key !== "Enter" && event.key !== " ") return;
         // Only a native button turns these keys into a click.
         event.preventDefault();
-        onSelect();
+        onSelect(true);
       }}
     >
       <line className="glove-tip-leader" x1={0} y1={0} x2={dx * short} y2={dy * short} />
