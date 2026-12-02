@@ -27,6 +27,11 @@ add_subdirectory(manus)
 add_subdirectory(manus_calibration)
 add_subdirectory(haptikos)
 add_subdirectory(jmex)
+add_subdirectory(camera_synthetic)
+
+if(BUILD_PLUGIN_REMOTE_DEVICE_BRIDGE)
+    add_subdirectory(remote_device_bridge)
+endif()
 
 if(BUILD_PLUGIN_NOITOM_MOCAP)
     add_subdirectory(noitom_mocap)
@@ -47,4 +52,15 @@ endif()
 # Gated: Linux + Avatar SDK under /opt/avatar-sdk. Missing SDK skips the plugin.
 if(BUILD_PLUGIN_SHARPA_AVATAR)
     add_subdirectory(sharpa_avatar)
+endif()
+# Gated: Linux + the ZED SDK and the CUDA Toolkit. A missing one skips the plugin.
+if(BUILD_PLUGIN_CAMERA_ZED)
+    add_subdirectory(camera_zed)
+endif()
+# Gated: Linux + an installed DepthAI 3. A missing one skips the plugin.
+if(BUILD_PLUGIN_CAMERA_OAK)
+    add_subdirectory(camera_oak)
+endif()
+if(BUILD_PLUGIN_POSE_PROVIDER)
+    add_subdirectory(pose_provider)
 endif()

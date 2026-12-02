@@ -11,6 +11,7 @@ endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_subdirectory(spacemouse)
     add_subdirectory(gamepad)
+    add_subdirectory(camera_synthetic)
 endif()
 
 if(BUILD_PLUGIN_OGLO)
@@ -28,4 +29,24 @@ endif()
 
 if(TARGET jmex_plugin_core)
     add_subdirectory(jmex)
+endif()
+
+# The camera plugins for real cameras: each is defined where its build option is on and its SDK
+# was found, and their tests share camera_support.
+if(TARGET camera_zed_core OR TARGET camera_oak_core)
+    add_subdirectory(camera_support)
+endif()
+if(TARGET camera_zed_core)
+    add_subdirectory(camera_zed)
+endif()
+if(TARGET camera_oak_core)
+    add_subdirectory(camera_oak)
+endif()
+
+if(TARGET Teleop::remote_plugin_session)
+    add_subdirectory(remote_device_bridge)
+endif()
+
+if(BUILD_PLUGIN_POSE_PROVIDER)
+    add_subdirectory(pose_provider)
 endif()

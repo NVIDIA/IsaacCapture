@@ -16,6 +16,7 @@ Pytest and Catch2/CTest suites generally live under this tree:
 tests/
   cpp/       ← Catch2 executables (one target per module leaf)
   python/    ← pytest suites (one pyproject.toml per leaf)
+  cmake/     ← configure-time tests: each runs cmake on a fixture project
 ```
 
 Organize by **product area**, mirroring `src/` and `examples/`:
@@ -37,6 +38,8 @@ Shared C++ fixtures (not executables) live under `tests/cpp/viz/support/`
 - **CTest name prefixes** stay stable: `schema_*`, `retargeting_*`,
   `viz_python_*`, etc.
 - **Catch2 tags** → CTest labels via `ADD_TAGS_AS_LABELS` (`unit`, `gpu`, `xr`).
+- **`camera_tests`, `camera_synthetic_tests`, `camera_synthetic_plugin` and `camera_bench`**
+  are copied by name, from their build directories, into the package the GPU job runs.
 
 ## Python conventions
 

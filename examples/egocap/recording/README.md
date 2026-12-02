@@ -172,8 +172,15 @@ Recorded numeric sources, exactly as written by `backend/egocap_web/recording_ad
 | `manus_glove` | `left_sensor_pose`, `right_sensor_pose` | `(5, 4, 4)` | `float64` | Raw fingertip-sensor transforms in the Manus SDK frame, thumb to little finger; all zero when none were reported. |
 
 Both groups carry `capture_time`/`receive_time` as seconds (converted from CaptureServer's
-nanosecond timestamps). Camera groups each have a matching `.mp4`, plus capture time, receive
-time, and intrinsics when provided. A `manus_glove` row is omitted entirely for a tick where
+nanosecond timestamps) and `source_sequence` (int64), the producer's own count for that row, or
+`-1` when it gave none. Tracking rows share the sequence of the tracking frame they came from, so
+a gap in `manus_glove` may be a tick the validity gate dropped, not a loss. Camera groups each
+have a matching `.mp4`, plus capture time, receive time, sequence and intrinsics when provided.
+A kept take's attributes also carry `capture_session` (the capture session's clock, configuration,
+streams and device status, listing what the protocol does not report) and its `pipeline` block:
+the LiveKit receiver's loss counters since the take began and the ingress queue's offered count
+(raw items, so it does not reconcile one-to-one with rows). Episodes recorded before these fields
+existed have no `source_sequence` array and are still accepted by the integrity check. A `manus_glove` row is omitted entirely for a tick where
 either hand's wrist is untracked — never backfilled with a stale or fabricated zero pose. The
 OpenXR-to-this-skeleton hand-joint mapping is implemented but not yet validated against real
 hardware (see `capture_server/README.md`'s "implemented but not exercised on hardware" note).

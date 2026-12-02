@@ -328,9 +328,16 @@ def test_validate_tracking_descriptor_rejects_mismatched_fields():
 
 class _FakeCameraImage:
     def __init__(
-        self, rgb: np.ndarray, capture_time_ns: int, receive_time_ns: int, name: str = "cam", session_id: str = "s"
+        self,
+        rgb: np.ndarray,
+        capture_time_ns: int,
+        receive_time_ns: int,
+        name: str = "cam",
+        session_id: str = "s",
+        sequence: int = 0,
     ):
         self.session_id = session_id
+        self.sequence = sequence
         self._rgb = rgb
         self.capture_time_ns = capture_time_ns
         self.receive_time_ns = receive_time_ns
@@ -355,6 +362,11 @@ def test_convert_camera_image_records_the_transport_session_as_its_continuity():
     image = _FakeCameraImage(np.zeros((4, 4, 3), dtype=np.uint8), 1, 2, session_id="sess-a")
     sample = convert_camera_image(image, "head_human_camera")  # type: ignore[arg-type]
     assert sample.continuity == ("capture_session", "sess-a")
+
+
+def test_convert_camera_image_carries_the_image_sequence():
+    image = _FakeCameraImage(np.zeros((4, 4, 3), dtype=np.uint8), 1, 2, sequence=42)
+    assert convert_camera_image(image, "head_human_camera").source_sequence == 42  # type: ignore[arg-type]
 
 
 # --- bounded ingress -----------------------------------------------------------
@@ -741,6 +753,13 @@ def _tracking_frame(capture_time_ns: int, receive_time_ns: int) -> CaptureFrame:
         receive_time_ns=receive_time_ns,
         payload=capture_protocol.encode_tracking_frame(default_tracking_values()),
     )
+
+
+def test_tracking_samples_carry_the_frame_sequence():
+    frame = _tracking_frame(capture_time_ns=5_000_000_000, receive_time_ns=5_000_100_000)
+    frame = dataclasses.replace(frame, sequence=9)
+    samples = convert_capture_frame(frame, None)
+    assert len(samples) == 2 and {s.source_sequence for s in samples} == {9}
 
 
 def test_pico_and_manus_samples_are_both_stamped_with_the_one_host_poll_frame_time():
