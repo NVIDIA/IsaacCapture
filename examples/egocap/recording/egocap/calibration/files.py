@@ -54,9 +54,9 @@ ROLE_LENS_INTRINSICS = {
     "wrist_right": RIGHT_WRIST_LENS_INTRINSICS,
 }
 
-#: Which tracking the poses behind a head-camera position or a pair of wrist offsets came from, as those two
-#: kinds of file state it. This project's head and controller poses are the OpenXR ones. A file made from
-#: another source's poses carries the same keys and holds transforms for other poses.
+#: Which tracking the poses behind a head-camera position came from, as that file states it. This project's
+#: head poses are the OpenXR ones. A file made from another source's poses carries the same keys and holds a
+#: transform for other poses.
 POSE_SOURCE_KEY = "pose_source"
 OPENXR_POSES = "openxr"
 
@@ -297,10 +297,9 @@ def picture_size_note(
 
 
 def pose_source_problem(record: Mapping[str, Any], name: str) -> str | None:
-    """Why the head-camera position or the wrist offsets in the file ``name`` must not be built on; None when
-    they may.
+    """Why the head-camera position in the file ``name`` must not be built on; None when it may.
 
-    Both are transforms between tracked poses, right only for the poses they were made with. A record this
+    It is a transform between tracked poses, right only for the poses it was made with. A record this
     project's tools write says its poses are the OpenXR ones. One that does not was made with another
     tracking source or by another tool: it reads without complaint and is wrong here by a fixed transform
     nothing shows. A lens file is not asked: a lens is the same whatever tracks the headset.

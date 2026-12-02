@@ -402,7 +402,7 @@ def test_the_headset_tools_take_starts_for_an_operator_without_a_pair_and_change
     station = StationThread(tmp_path, monkeypatch, unused_tcp_port)
     write_pair(station.directory, "Alex", PAIR[LEFT], PAIR[RIGHT])
     _station_environment(monkeypatch, tmp_path, station)
-    # The controller-glove offset tool builds on the head camera's installed calibration.
+    # Calibration is required at this station, and the head camera's is installed.
     calibration = tmp_path / "calibration"
     calibration.mkdir()
     (calibration / "head_camera_intrinsics.json").write_text(json.dumps(good_record()))
@@ -424,12 +424,9 @@ def test_the_headset_tools_take_starts_for_an_operator_without_a_pair_and_change
             capture, loaded = _capture_session(client), _loaded_by_capture(client)
             assert loaded == ("Alex_left.mcal", "Alex_right.mcal")
 
-            # Sam has no pair, and one is required. Record is refused, and so is the take of the tool that
-            # records with the gloves, in the gloves' own sentence.
+            # Sam has no pair, and one is required. Record is refused, in the gloves' own sentence.
             missing = pairs.NO_PAIR.format(operator="Sam")
             assert _command(client, "Sam", "start_episode") == ("rejected", missing)
-            gloved = client.post(tool, json={"tool": "glove", "operator": "Sam"}, headers=auth)
-            assert (gloved.status_code, gloved.json()) == (409, {"detail": missing})
 
             # The headset calibration records with no glove: Sam's take of it starts, exempt from the capture
             # checks, and is kept.
