@@ -331,10 +331,9 @@ Troubleshooting
        It installs to ``~/.local/bin``, so also add that to ``PATH`` for the
        current shell (and ``~/.bashrc``, to make it stick):
        ``export PATH="$HOME/.local/bin:$PATH"``.
-   * - ``Missing build tools: ... patchelf ...``
+   * - ``Missing build tools: ...``
      - CMake's dependency preflight lists every missing tool and the exact
-       install command in the same message, e.g.
-       ``sudo apt-get install -y patchelf``. Run the printed command and
+       install command in the same message. Run the printed command and
        re-run the install script.
    * - Manus SDK not found at build time
      - With manual installation, ensure ``ManusSDK`` is inside
