@@ -139,7 +139,7 @@ write nowhere else, and never inside a recording.
 
 | File | Holds | Installed by |
 | --- | --- | --- |
-| `head_camera_intrinsics.json` | The head camera's matrix `K`, its lens model (`model`) and that model's distortion coefficients, the image size they were solved at, the board and the solve's error. A solve from the page also states the stream it was made on (`stream`) when the launcher bridges the camera. | Headset calibration, head camera |
+| `head_camera_intrinsics.json` | The head camera's matrix `K`, its lens model (`model`) and that model's distortion coefficients, the image size they were solved at, the board and the solve's error. A solve from the page also states the stream it was made on (`stream`) when the launcher bridges the camera, and one from the command line when it is told the stream. | Headset calibration, head camera |
 | `head_camera_extrinsics.json` | `T_headset_camera`: the camera's optical frame in the headset frame (X forward, Y left, Z up, meters), with each hand-eye solver's result, the camera lag it was solved under (`camera_latency_s`), when the take states it the tracking latency that lag was measured against (`tracking_latency_s`), the tracking its head poses came from (`pose_source`) and what became of the head tracking during the take (`head_tracking`). | Headset calibration, head camera |
 | `left_wrist_camera_intrinsics.json` | As the head intrinsics, for the left wrist camera. | Wrist camera calibration, left wrist camera |
 | `right_wrist_camera_intrinsics.json` | As the head intrinsics, for the right wrist camera. | Wrist camera calibration, right wrist camera |
@@ -797,7 +797,8 @@ the figures above it holds:
   `"stream": {"divisor": 2, "source_size_wh": [2560, 1984]}`, the whole number the bridge divided the picture by
   and the size it receives. It is written only when the take's picture is that stream's published one, and the
   solve's log says which way it went (`Stream: ...`). Rectification scales the lens by that declared number (see
-  "The picture the calibration is for"). The command line writes no such stamp.
+  "The picture the calibration is for"). The command line writes the same entry when it is given the stream's two
+  numbers (`--stream-divisor`, `--stream-source-size`; see "Command line").
 
 ### When the headset loses its position
 
@@ -2149,7 +2150,8 @@ image size and the source picture:
 
 Anything else is refused (*the calibration was solved at 1280x992, which is not the 2560x1984 picture*): no scale,
 crop or orientation is guessed. The divisor is declared by the intrinsics file's `stream` stamp, which a solve
-from the page writes (see "What the solve does"); the `table` command also takes it as `--calibration-divisor`.
+from the page writes (see "What the solve does") and a solve from the command line writes when given
+`--stream-divisor` and `--stream-source-size`; the `table` command also takes it as `--calibration-divisor`.
 
 #### What a plan reports
 
@@ -2438,6 +2440,7 @@ This runs the solve the Headset calibration tool runs. `--camera` is the camera'
 | `--picks 30` | How many frames to solve from. |
 | `--out DIR` | The review folder. Default `<calibration dir>/runs/<time>_camera_<role>`. It must be new or empty: a run only adds files, so an earlier run's would be taken for its own. It must not be the take's recorded session, inside it or around it. |
 | `--install --operator NAME` | Install what the grade allows, archived and stamped in the ledger as the page does. The name is spelled as takes and the page's installs spell it, each run of spaces an underscore, so one person is one name in the ledger. A name the station's rule refuses (blank, holding a control character, or longer than `MAX_OPERATOR_LENGTH`) is an argument error. Refused when the calibration directory is the take's recorded session or inside it: the files there are the copies frozen with the take. |
+| `--stream-divisor D --stream-source-size WxH` | The stream the take was recorded from: the whole number the camera bridge divided the camera's picture by, and the size of the picture it receives. Written into the solved intrinsics as their `stream` entry, as the page's solve writes it. Needed when the take was recorded from a bridged camera and the launcher is to rectify with the result. Given together; an argument error with `--mode extrinsic`, which solves no intrinsics. Refused before the solve when the take's picture is not that size divided by `D`. |
 
 It prints progress to stderr and then a summary. The numbers below are from a synthetic take whose frames were
 stamped 20 ms late, solved under the default model:
@@ -2506,9 +2509,19 @@ needs no installed intrinsics, and says so in the second line of its summary: `C
 recorded already corrected, so the position is solved against the corrected picture's camera and not the
 installed head_camera_intrinsics.json`. A take whose record cannot be read is refused in every mode.
 
-Intrinsics installed from the command line carry no `stream` stamp. The launcher then takes them only for a
-picture of their own size, so a lens solved here from a take of a stream the bridge had divided cannot drive the
-launcher's rectification; solve such a take from the page, which knows the stream.
+The command line does not know the stream a take was recorded from, so it is told: `--stream-divisor D
+--stream-source-size WxH` writes into the solved intrinsics the `stream` entry a solve from the page writes, by the
+same code, and the summary says so (`Stream: solved on the 1280x992 picture the camera bridge receives, divided by
+2; the calibration records that for rectification.`). Give them whenever the take was recorded from a camera the
+bridge publishes divided and the launcher is to rectify with the result: intrinsics without the entry are taken
+only for a picture of their own size, and the launcher refuses to start on a divided one (*the calibration was
+solved at 640x496, which is not the 1280x992 picture*). Both numbers are on the camera's card in the Rectification
+tool (*The camera bridge receives 1280 × 992 px and publishes 640 × 496 px, the picture divided by 2.*) and in the
+run's `streams_state.json`. When the take's picture is not the stated size divided by `D` the run is refused
+before the solve and nothing is written: `not solved: the take's 640x496 picture is not the 1920x1080 picture the
+camera bridge receives divided by 2; give the stream's own --stream-divisor and --stream-source-size, or leave
+both out for a take that was not recorded from a divided stream`. Leave both out for a take of a camera the
+bridge does not carry.
 
 Exit status: 0 when the take was solved, whatever its grade; 1 when it could not be solved, a file could not be
 written or a place it was told to write was refused; 2 for an argument error. The reason for a 1 is one line on

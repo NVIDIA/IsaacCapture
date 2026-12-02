@@ -66,7 +66,7 @@ from egocap.calibration.files import (
 )
 from egocap.calibration.grading import field_of_view_line
 from egocap.calibration.guidance import HEAD_TRACKING_HINT, CaptureGuide, annotate
-from egocap.calibration.rectification_files import TAKE_RECORDED_CORRECTED, StreamsState
+from egocap.calibration.rectification_files import TAKE_RECORDED_CORRECTED, StreamsState, stamp_stream
 from egocap.calibration.take import SIDES, CalibrationTake
 from egocap.recording.constants import PENDING_SUFFIX
 from egocap.recording.episode_layout import write_json_atomic
@@ -1732,22 +1732,9 @@ class CalibrationService:
         record, stamp = result.intrinsics, self._streams.stamp(camera)
         if record is None or stamp is None:
             return
-        (width, height), divisor = record["image_size_wh"], stamp["divisor"]
-        received = stamp["source_size_wh"]
-        # Only when the take's picture is this stream's published one: a take recorded under another divisor
-        # would be declared against a picture it was not made from.
-        if [width * divisor, height * divisor] == received:
-            record["stream"] = stamp
-            result.log.append(
-                f"Stream: solved on the {received[0]}x{received[1]} picture the camera bridge receives, "
-                f"divided by {divisor}; the calibration records that for rectification."
-            )
-        else:
-            result.log.append(
-                f"Stream: the take's {width}x{height} picture is not the {received[0]}x{received[1]} picture "
-                f"the camera bridge receives divided by {divisor}, so the calibration records no stream; "
-                "rectification will take it only for a picture of its own size."
-            )
+        # The library decides whether the take's picture is this stream's, as it does for the command line.
+        _written, said = stamp_stream(record, stamp)
+        result.log.append(said)
 
     def job_status(self) -> dict[str, Any]:
         """The camera solve the service holds, as the page reads it."""

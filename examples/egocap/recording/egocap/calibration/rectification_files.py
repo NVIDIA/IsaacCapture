@@ -206,7 +206,7 @@ class StreamsState:
         stream = self.camera(name)
         if stream is None or stream.rectified or stream.divisor is None or stream.source_size_wh is None:
             return None
-        return {"divisor": stream.divisor, "source_size_wh": list(stream.source_size_wh)}
+        return stream_stamp(stream.divisor, stream.source_size_wh)
 
     def corrected_camera(self, name: str | None) -> Intrinsics | None:
         """The ideal pinhole camera the corrected video of ``name`` is a picture of; None when its video is not
@@ -221,6 +221,48 @@ class StreamsState:
         record of its rectification. None when no camera is corrected, and a session then carries no record."""
         corrected = {name: dict(stream.rectification) for name, stream in self.cameras.items() if stream.rectified}
         return {"version": RECORD_VERSION, "cameras": corrected} if corrected else None
+
+
+#: What a solve's log says of the stream a lens was solved on, whichever program solved it.
+STREAM_RECORDED = (
+    "Stream: solved on the {source[0]}x{source[1]} picture the camera bridge receives, divided by {divisor}; the "
+    "calibration records that for rectification."
+)
+STREAM_NOT_RECORDED = (
+    "Stream: the take's {size[0]}x{size[1]} picture is not the {source[0]}x{source[1]} picture the camera bridge "
+    "receives divided by {divisor}, so the calibration records no stream; rectification will take it only for a "
+    "picture of its own size."
+)
+
+
+def stream_stamp(divisor: int, source_size_wh: Iterable[int]) -> dict[str, Any]:
+    """The ``stream`` entry of a lens calibration solved on a bridged camera's published picture: the whole
+    number the bridge divides the picture by and the size of the picture it receives."""
+    return {"divisor": divisor, "source_size_wh": list(source_size_wh)}
+
+
+def published_by(stamp: Mapping[str, Any], size_wh: Iterable[int]) -> bool:
+    """Whether a picture of ``size_wh`` is the one a stream with this stamp publishes: the picture the bridge
+    receives, divided by the stamp's divisor."""
+    width, height = size_wh
+    divisor = stamp["divisor"]
+    return [width * divisor, height * divisor] == list(stamp["source_size_wh"])
+
+
+def stamp_stream(record: dict[str, Any], stamp: Mapping[str, Any]) -> tuple[bool, str]:
+    """Record in solved intrinsics the stream they were solved on, so that a rectification planned from them
+    brings the lens to the bridge's picture by a declared divisor and never a guessed one. Whether the entry
+    was written, and the sentence for the solve's log either way.
+
+    Written only when the take's picture is this stream's published one: a take recorded under another divisor
+    would be declared against a picture it was not made from. The page's solve and the command line's both
+    stamp here, so the launcher reads one entry whoever installed the file.
+    """
+    size, said = record["image_size_wh"], {"source": stamp["source_size_wh"], "divisor": stamp["divisor"]}
+    if not published_by(stamp, size):
+        return False, STREAM_NOT_RECORDED.format(size=size, **said)
+    record["stream"] = dict(stamp)
+    return True, STREAM_RECORDED.format(**said)
 
 
 def declared_divisor(intrinsics: Intrinsics) -> Any:
