@@ -183,16 +183,15 @@ def test_an_unusable_file_shows_defaults_so_the_form_can_repair_it(tmp_path):
     assert "invalid" in response.json()["warning"]
 
 
-def test_the_three_calibration_tools_are_listed_as_launchable_for_every_camera_type(tmp_path):
+def test_the_two_calibration_tools_are_listed_as_launchable_for_every_camera_type(tmp_path):
     body = _client(tmp_path).get("/api/tools").json()
-    assert [tool["id"] for tool in body["tools"]] == ["headset_calibration", "glove_offset", "rectification"]
+    assert [tool["id"] for tool in body["tools"]] == ["headset_calibration", "rectification"]
     assert [tool["name"] for tool in body["tools"]] == [
         "Headset calibration",
-        "Controller–glove offset",
         "Rectification",
     ]
-    # The third tool saves a choice as well as showing one.
-    assert "save how each camera's picture is corrected" in body["tools"][2]["description"]
+    # The second tool saves a choice as well as showing one.
+    assert "save how each camera's picture is corrected" in body["tools"][1]["description"]
     for tool in body["tools"]:
         assert tool["available"] is True and tool["unavailable_reason"] is None and tool["applies_to"] is None
         # One sentence the page shows beside the name.

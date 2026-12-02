@@ -7,9 +7,8 @@ SPDX-License-Identifier: Apache-2.0
 # Calibration tools
 
 A station's recordings can be related to the tracked headset and hands only when the station is calibrated: each
-camera's intrinsics, where the head camera sits on the headset, and where each glove's wrist sits relative to the
-controller strapped to it. The tools on the recording page make those calibrations from ordinary recorded takes
-and install them into the station's calibration directory. A further tool chooses how each camera's picture is
+camera's intrinsics and where the head camera sits on the headset. The tools on the recording page make those
+calibrations from ordinary recorded takes and install them into the station's calibration directory. A further tool chooses how each camera's picture is
 corrected into the picture of an ideal pinhole camera (rectified); the capture stack applies that choice to the
 video when it starts, before the video is shown and recorded. A command-line tool runs the same camera solve
 offline, writes rectified copies of takes and builds the remap table a camera bridge corrects with.
@@ -25,7 +24,6 @@ Open Settings, the Devices tab, then "Calibration tools".
 | Tool | What it does | Installs |
 | --- | --- | --- |
 | Headset calibration | Records a take of a ChArUco board with live guidance, solves a camera's intrinsics (head or wrist camera) and the head camera's position on the headset, grades the result. | A camera's intrinsics file; the head camera's extrinsics file. |
-| Controller–glove offset | Records a take of both gloved hands in the head camera's view, then has you click the true fingertips on frames from it and fits where each glove's wrist sits relative to its controller. | The wrist-offsets file. |
 | Rectification | Chooses, previews and saves how each camera's picture is corrected into an ideal pinhole picture. The capture stack applies what is saved the next time it starts. | No calibration file; it saves the station's rectification plan. |
 
 Every tool needs the run's control token, and the tools that record a take or install a file need an operator
@@ -35,9 +33,8 @@ stored with every calibration take and every install. An install records it as t
 white space an underscore, and every install refuses a name the station's rule refuses: one longer than
 `MAX_OPERATOR_LENGTH` characters or holding a control character.
 
-The station is one physical place, so at most one calibration recording, one camera solve and one labelling session
-exist at a time, whichever browser started them. A tool that is closed and opened again resumes; a labelling
-session whose calibration or take changed meanwhile says that it is over (see "Controller–glove offset"). That
+The station is one physical place, so at most one calibration recording and one camera solve exist at a time,
+whichever browser started them. A tool that is closed and opened again resumes. That
 state lives in the backend's memory: a restarted backend has forgotten it, while the takes, the review files and
 everything installed remain. The Rectification tool holds its unsaved choices in the page alone.
 
@@ -54,21 +51,19 @@ write nowhere else, and never inside a recording.
 | `head_camera_extrinsics.json` | `T_headset_camera`: the camera's optical frame in the headset frame (X forward, Y left, Z up, meters), with each hand-eye solver's result, the camera lag it was solved under (`camera_latency_s`), when the take states it the tracking latency that lag was measured against (`tracking_latency_s`), the tracking its head poses came from (`pose_source`) and what became of the head tracking during the take (`head_tracking`). | Headset calibration, head camera |
 | `left_wrist_camera_intrinsics.json` | As the head intrinsics, for the left wrist camera. | Headset calibration, left wrist camera |
 | `right_wrist_camera_intrinsics.json` | As the head intrinsics, for the right wrist camera. | Headset calibration, right wrist camera |
-| `wrist_calibration_offsets.json` | Per hand, the fixed transform from the controller to the glove's wrist, and the tracking its controller poses came from (`pose_source`). The file's `note` says how a reader applies it. | Controller–glove offset |
+| `wrist_calibration_offsets.json` | Per hand, the fixed transform from the controller to the glove's wrist. | None of these tools: the station keeps the file here, and every session carries it like the others. |
 
-**The tracking a pose file was made with.** The head camera's position and the wrist offsets are transforms between
-tracked poses, right only for the poses they were made with, so both files state `"pose_source": "openxr"`. A file
+**The tracking a pose file was made with.** The head camera's position is a transform between tracked poses,
+right only for the poses it was made with, so the file states `"pose_source": "openxr"`. A file
 without that stamp reads like any other and is wrong here by a fixed transform nothing shows, so nothing builds
 on it, and each reader says *head_camera_extrinsics.json was made with another tracking source or another tool:
-calibrate again* (or the same of `wrist_calibration_offsets.json`):
+calibrate again*:
 
 - the checklist's calibration item reports the file as it reports a missing one;
 - the tools' overview lists the sentence as the file's problem, and Headset calibration's Set up shows it under
   the file among those installed;
-- the Controller–glove offset tool records no take and prepares no labelling against such a position, and does not
-  start its fit from such offsets (see "Controller–glove offset");
 - the launcher prints the sentence as a `WARNING:` line when the capture stack starts, and starts all the same,
-  since recording reads neither file;
+  since recording does not read the file;
 - the time aligner takes no camera lag from such a position file (see "Camera lag in aligned takes").
 
 A lens file is not asked for the stamp: a lens is the same whatever tracks the headset.
@@ -136,7 +131,7 @@ the tools say why when one cannot be had (see "What is recorded").
 The setting is on the same Devices tab. Off, which is the default, a missing file is a warning. On, the checklist's
 calibration item fails and holds every take until the files of the roles in use exist: the head camera's intrinsics
 and extrinsics, each assigned wrist camera's intrinsics, and the wrist offsets once a wrist camera is assigned. A
-position file or an offsets file that is there and is not stamped with the tracking it was made with, or cannot be
+position file that is there and is not stamped with the tracking it was made with, or cannot be
 read, counts like a missing one, and the item says which.
 
 A calibration take is never held for that item, since the take is what produces the files. Everything else that
@@ -232,7 +227,7 @@ loses its position").
    button which take that is:
    - *Solve the last take* when a camera take was kept that has not been solved. The camera, the parts and the lens
      model on the form are set from what that take was recorded for. The backend remembers the camera take kept
-     last, whatever the glove tool recorded after it, until it is restarted.
+     last until it is restarted.
    - *Solve the last take again* once a solve has finished or failed and no newer camera take was kept.
 2. **Record.** Start the recording and move the camera for 30 to 60 seconds:
    - slowly, so the picture stays sharp;
@@ -310,8 +305,7 @@ camera, for every tool and mode.
   then stop and keep it.*, with the guide's reason in the middle.
 - **The picture**, with the clock on it and what the guide found drawn in. Over it lies the grid of how many views
   of the board sampled each area: *Each area of the picture shows how many views of the board sampled it.*
-- **The measures**, under *Board*, *Picture*, *Head* and *Hands* (the glove take's *Left hand seen* and *Right
-  hand seen*): each a name, a figure and a bar. The figure carries what the guide asks of it: *Views of the board*
+- **The measures**, under *Board*, *Picture* and *Head*: each a name, a figure and a bar. The figure carries what the guide asks of it: *Views of the board*
   reads *12 of 30*, *Picture covered* reads *60% of at least 80%*, *Head moved* reads *3.4 of at least 4.5 cm*,
   *Position uncertainty* reads *0.9 of at most 0.67 times the board's wander*, and *Tilt between the counted
   views* reads *40% of what is needed*. Under the fisheye model *Reach into each corner* reads *at least 82% of
@@ -327,8 +321,7 @@ camera, for every tool and mode.
   head pose a picture: it shows only a position that stands still.* The measure *Position lost* says when and how
   often: *now; once in this take*, *12 s ago; 3 times in this take*. What a loss costs, and what to do about one,
   the page leaves to the guide's hints.
-- **The devices**, as chips: *Headset tracked* or *Headset not tracked*, and likewise each controller, each glove
-  (*delivering*) and each hand (*in view*).
+- **The devices**, as chips: *Headset tracked* or *Headset not tracked*, and likewise each controller.
 - **What comes next**: the next two hints, numbered, under *After that*.
 
 The list of how to record is shown before the take and for a take without a live guide; while a guide leads, its
@@ -725,117 +718,6 @@ The command line's `camera` treats a take recorded corrected the same way, with 
 "Start the capture stack without rectification" means the launcher's `--no-rectify`, or switching the camera's
 correction off in the Rectification tool before the next start.
 
-## Controller–glove offset
-
-The controllers are tracked in the room and the gloves give the fingers relative to the wrist. This tool finds, for
-each hand, the fixed transform from the controller to the glove's wrist, by matching the glove's fingertips, drawn
-through the head camera's calibration, to where the fingertips really are in the head camera's picture.
-
-It needs the head camera's intrinsics and extrinsics installed; without them it says to calibrate the headset first
-and offers nothing else. It refuses them too when they were solved for another camera than the one that fills the
-head role now, and it refuses a position file that is not stamped with the tracking it was made with (see "The
-calibration directory"): *calibrate the headset first: head_camera_extrinsics.json was made with another tracking
-source or another tool: calibrate again*. When it pairs each frame with the tracking, it takes off the camera lag
-stored in those extrinsics (none, when the file states none). So calibrate the headset and install the result
-before fitting the glove offsets. The headset, both controllers and both gloves must be on and tracked. Strap the
-controllers on the way they are worn for recording: the offset holds for that mounting only.
-
-The hands are projected through the camera as the take saw it. For a take recorded corrected that is the corrected
-pinhole camera its session's `rectification.json` describes, and the labelling step says so: *This take was
-recorded corrected, so the hands are projected with the corrected picture's camera.* Otherwise it is the installed
-lens: *The hands are projected with the head camera as calibrated, with the ... lens model.* While a run corrects
-the head camera's video, the live guide projects through the corrected camera as well.
-
-The stored lag was measured against the tracking times of the headset take, and the recorder moves tracking times
-earlier by the station's `alignment.tracking_latency_s`. The headset solve writes the latency its take was recorded
-under into the extrinsics file (`tracking_latency_s`) whenever the take states it. A file that has it has the lag
-moved by what that latency has changed by in the take being labelled, and a take that does not say its own latency
-is then refused. A file without it (placed by hand, or solved from a take that does not say) has its lag used as
-stored: after changing `alignment.tracking_latency_s` on such a station, calibrate the headset again before fitting
-the glove offsets. The time aligner applies the same rule to the takes it aligns (see "Camera lag in aligned
-takes").
-
-1. **Record.** 30 to 60 seconds with both gloved hands where the head camera sees them, slowly through varied poses
-   (open hands, fists, pinches, palms up and palms down), near the headset and far from it. The guide counts a hand
-   at most every half second, while its controller is tracked, its glove sends finger joints and the controller is
-   inside the picture. It counts neither hand in a moment the take stores no rows for, and says so (*Neither hand
-   is counted meanwhile: only a moment the take holds the headset, both controllers and both gloves for can be
-   labelled.*): the recorder writes a tracking row only while the headset and both controllers are tracked, and a
-   glove row only while both gloves' wrists are. The take is ready when each hand has been counted 40 times. The
-   hints name what is missing: the headset or a controller not tracked, a glove not sending joints, the hands out
-   of view.
-2. **Label.** The tool samples 40 frames spread over those that show a gloved hand; a take with fewer than 20 such
-   frames is refused. The installed intrinsics are scaled to the take's picture when it is the calibrated picture
-   at another size; a picture of another shape is refused, since no scaling describes a crop or a stretch. Each
-   frame shows the picture as recorded, the skeleton of each hand where the current offsets put it, the fingertip
-   letters T I M R L (thumb, index, middle, ring, little), the calibrated wrist axes and the raw controller axes.
-   The axes can be switched off.
-
-   Before any click, a band across the top of the labelling surface shows what the session warns of
-   (`warnings`), then what to check first: *Before the first click, go through a few frames with the axes shown
-   and check that the faint controller axes sit on the real controllers and move with them. If they do not, the
-   head camera's position on the headset is off: repeat the headset calibration first, because offsets fitted here
-   would only hide it.*
-
-   A click is matched to a fingertip by that fingertip's place in the glove's skeleton, so the session checks that
-   the recorded skeleton runs as a hand does: each finger's joints successively further from the wrist. A hand
-   whose joints do not, in most of the sampled frames where they can be judged, is named in the warnings: *The
-   left glove's skeleton is not in the expected joint order: in most frames its fingers' joints do not lie
-   successively further from the wrist. Do not click on it: offsets fitted to this skeleton would be wrong.* The
-   check is by take, not by frame, because a fist breaks the order in a sound skeleton.
-   - Click a fingertip letter to select it, then click where that fingertip really is.
-   - A click for the same frame, hand and finger replaces the earlier one. Undo removes the last click on the frame.
-     Escape lets go of a selected fingertip; it does not close the tool.
-   - Previous and Next, or the left and right arrow keys, change frame.
-   - Spread the clicks over several frames, both hands and several fingers.
-3. **Fit.** Fit is offered once a hand has three clicks. Each hand with at least three usable clicks is fitted; a
-   hand with fewer keeps the offsets it had.
-   - Three clicks are the least that can fix a hand's six unknowns, and clicks on one frame, however many, can be
-     matched exactly by an offset that is wrong everywhere else. So an install needs at least 8 clicks over 3
-     frames for each hand it fitted; until then Install is held with the backend's reason beside it (*Label both
-     hands in more frames before installing: at least 8 clicks over 3 frames*).
-   - Each fitted hand's row reads *RMS N px over N clicks on N frames*, the clicks and the frames as the backend
-     counted them, and under it the offset the fit left: *Offset from the controller: turned x N°, y N°, z N°;
-     shifted x N mm, y N mm, z N mm.*, so an offset no strap would leave is seen before it is installed. The RMS is
-     the root-mean-square distance, in pixels, between each clicked fingertip and where the fitted offset draws it.
-     No limit is enforced on it, though the page flags a fit above 20 px (*Does not match the clicks well: check
-     for a click on the wrong fingertip, and that the controller axes follow the controllers. If they do not,
-     repeat the headset calibration.*): after a fit the skeletons are drawn again, so page through the frames and
-     check that the fingertips sit on the fingers.
-   - A station with no offsets installed starts from zero: *No offsets are installed on this station, so the fit
-     starts from zero.* So does one whose installed offsets are not stamped with the tracking they were made with,
-     and the band of warnings says so: *wrist_calibration_offsets.json was made with another tracking source or
-     another tool: calibrate again. The fit starts from zero, and installing replaces that file.* Installed
-     offsets that cannot be read are not started from either: *The offsets installed on this station could not be
-     started from, so the fit starts from zero.* Otherwise *The fit starts from the offsets installed on this
-     station.* A controller can be strapped on any way round, so a hand
-     at zero is searched for from every axis-aligned orientation, which takes longer, at each fit until one over
-     clicks that pin it down (8 clicks over 3 frames) has settled it. A hand with installed offsets is fitted from
-     them, and searched for once when its clicks pin it down. After that a hand is searched for again only when its
-     offset leaves such clicks further off than 1% of the picture's longer side.
-   - Clicks an earlier fit already used and new ones share the weight equally, and a click far off (beyond about
-     50 px) counts for less than its distance. Replace a wrong click all the same.
-   - A fitted wrist lies within `TRANSLATION_BOUND_M` (20 cm) of the controller's origin along each of its axes. A
-     fit that stopped on that limit is not the offset the clicks ask for and cannot be installed: strap the
-     controller nearer the wrist and record again.
-   - Reset returns to the starting offsets and clears every click and fit.
-4. **Install.** Allowed once both hands have a fit, or when the fit started from installed offsets (one hand may
-   then be fitted again alone), and once each fitted hand rests on enough clicks and frames; the tool says what is
-   missing. It writes `wrist_calibration_offsets.json`, archives it and stamps the ledger under `wrist`, and ends
-   the open recording batch as the headset install does. When the file went in and the ledger could not be
-   written, the offsets are installed and the batch is ended all the same. The tool then shows *✓
-   wrist_calibration_offsets.json was installed.* beside the backend's sentence, *wrist_calibration_offsets.json is
-   installed, but the calibration log was not updated*, with what became of the batch, and the warning stays until
-   an install that is logged.
-
-A labelling session stands for what it was prepared from. When the head camera's calibration, the installed offsets
-it started from, the take or the calibration directory has changed since, the tool refuses to fit or install, says
-which (*The headset calibration changed since this session was prepared. Prepare the frames again.*) and offers
-*Prepare the frames again*. A tool that is closed and opened again finds the session it left; when that session is
-over, its first step says so and offers *Prepare the frames again* in place of *Continue labelling*. When another
-browser has prepared a newer session, the older page is told its session was replaced and offers to open the newer
-one; nothing placed in the older one is fitted or installed.
-
 ## Rectification
 
 Rectifying a picture resamples it into the picture an ideal pinhole camera would have taken from the same place:
@@ -854,8 +736,8 @@ The order of work on a station whose camera's picture is to be corrected:
 2. Calibrate the camera's lens with Headset calibration and install the result.
 3. In the Rectification tool, switch the camera's correction on, choose the corrected picture, preview it (the
    calibration take just kept serves as the picture) and save.
-4. Start the capture stack again. The video is corrected from then on, and the tools that look through the
-   camera (a position-only solve, the glove tool) use the corrected camera.
+4. Start the capture stack again. The video is corrected from then on, and a position-only solve, which
+   looks through the camera, uses the corrected camera.
 
 Calibrating that lens again later needs a run started as in step 1.
 
@@ -1149,8 +1031,8 @@ fisheye model, while a radial-tangential model of a wide lens turns over inside 
    reads the file once at startup. A file it was named and cannot use (missing, damaged, of another version, or
    one that corrects a camera as no role or two cameras as one role) leaves the run unknown: no take is recorded
    until the capture stack is started again (see "Notes on the station").
-6. **Says when a pose file was made with other tracking.** For an installed `head_camera_extrinsics.json` or
-   `wrist_calibration_offsets.json` that is not stamped `"pose_source": "openxr"`, or cannot be read, it prints a
+6. **Says when a pose file was made with other tracking.** For an installed `head_camera_extrinsics.json`
+   that is not stamped `"pose_source": "openxr"`, or cannot be read, it prints a
    `WARNING:` line and starts all the same (see "The calibration directory").
 
 It prints what becomes of each stream:
@@ -1251,7 +1133,7 @@ the sentence says which:
 
 The time aligner carries them into the aligned session as they are.
 
-The calibration tools read the same record. A position-only solve and the glove tool take the corrected camera for
+The calibration tools read the same record. A position-only solve takes the corrected camera for
 a take recorded corrected, a lens solve of such a take is refused (see "A camera whose video is being corrected"),
 and the offline `rectify` leaves such a video out. The offline `rectify` finds a role's lens under its lens name
 where the session holds one, and under the role's own name otherwise.
@@ -1522,9 +1404,6 @@ start its children with. What that leaves unknown:
   board is: a lens much softer at its rim than at its centre could have every frame at the rim called blurred, and
   the picture's corners never counted as reached. The guide only advises: the take can be stopped and solved all
   the same.
-- **No real gloves.** The fit, its translation bound and the check of the skeleton's joint order were run on
-  simulated hands. A take in which a sound hand is a fist in most of the sampled frames would be named by that
-  check wrongly.
 - **No live LiveKit room.** Live guidance from the frames a take is fed over LiveKit was run against the recorder's
   source in tests, not against a room.
 - **No headset.** How a lost position is told (see "When the headset loses its position") rests on things not
@@ -1550,15 +1429,15 @@ start its children with. What that leaves unknown:
   `wrist_left` and `wrist_right` entries and the wrist intrinsics files are in place for it. The camera sender is
   not part of this tree: where it corrects a wrist picture itself, that has to be switched off first, because a
   picture corrected twice is bent again.
-- **Calibration takes are the recorder's takes, exempt from the capture checks.** A take either tool records is
-  never judged by the capture checks: a board waved at one camera and hands held still are what those checks
+- **Calibration takes are the recorder's takes, exempt from the capture checks.** A calibration take is
+  never judged by the capture checks: a board waved at one camera is what those checks
   reject or set aside. It is never rejected for its camera's rate, flagged or quarantined; its record says why
   (`capture_checks_exempt` in its manifest, `capture_qc_exempt` in its metadata), and the recording page shows it
   as kept with *The capture checks did not run on this take.* The tools start their takes that way themselves:
   nothing a request carries decides it, and no take started from the recording page is exempt. In every other
   respect they are takes like any other: kept, counted, handed to time alignment, and listed in the day's
   recordings and in the end-of-day report. Their task text is `Calibration: head camera` (or
-  `left wrist camera`, `right wrist camera`, `controller–glove offset`), which is how to tell them apart; the
+  `left wrist camera`, `right wrist camera`), which is how to tell them apart; the
   operator's own task text is put back when the take ends.
 - **A calibration take can still fail, and then it waits on the recording page.** Storage integrity is checked
   as for any take: one in which no tracking row was recorded fails it and is not kept, and the tool says so (*no
@@ -1586,8 +1465,8 @@ start its children with. What that leaves unknown:
   step, only when the head moved enough for a wrong lag to set the board wandering, and only inside the range
   searched: a lag found at or next to the end of that range is said to be doubtful. A number can be forced from
   the command line with `--camera-latency-ms`, and the range widened with `--latency-search-ms`.
-- **One camera lag for every camera.** The lag a headset calibration measures is the head camera's. The glove tool
-  and the time aligner take it off every camera of a take, which is right while the station's cameras stamp their
+- **One camera lag for every camera.** The lag a headset calibration measures is the head camera's. The time
+  aligner takes it off every camera of a take, which is right while the station's cameras stamp their
   pictures the same way; nothing measures a lag for each camera.
 - **The correction is one bilinear pass.** Undistorting, cropping and resizing are a single remap with no filtering
   first, so a corrected picture much smaller than its source is aliased unless the plan states an oversample. The
@@ -1606,17 +1485,16 @@ start its children with. What that leaves unknown:
   were recorded under), `rectify` (gates, plan, remap table file), `rectification_files` (the files that carry a
   rectification from one program to the next: the plan, the launcher's streams state, the record of what was done
   to a take's pictures, each with its name, layout and reader), `rectify_take` (the offline copy), `station_store`
-  (install, history, ledger, the operator-name rule), `wrist_offset` (the fit), `hand_view` (frame sampling,
-  overlay, the glove take's live guide), `files` (file names and readers), `frames` (axis conventions). It imports nothing from the
+  (install, history, ledger, the operator-name rule), `files` (file names and readers), `frames` (axis conventions). It imports nothing from the
   backend and is held to full branch coverage by `tests/recording/unit/test_calibration_*.py`, which build their
   takes in the test.
-- **Backend:** the `calibration_*`, `glove_offset_*` and `rectification_*` modules and `streams_state` of
+- **Backend:** the `calibration_*` and `rectification_*` modules and `streams_state` of
   [`backend/egocap_web/`](backend/egocap_web/), with routes under `/api/calibration`; see
   [`backend/README.md`](backend/README.md). `calibration_frames` notes the frames a take is fed over LiveKit for
   the live guide, and `streams_state` holds what the run's sessions carry.
 - **Time aligner:** `recording/egocap/recording/aligned_writer.py` reads the session's stored camera lag through
   `camera_lag` and carries the session's calibration files, the lens files among them.
-- **Page:** `HeadsetCalibrationDialog`, `GloveOffsetDialog` with `GloveLabeler`, `RectificationDialog`, the shared
+- **Page:** `HeadsetCalibrationDialog`, `RectificationDialog`, the shared
   `CalibrationRecorder` and its sounds (`calibrationCues`) in [`frontend/src/`](frontend/src/).
 - **Command line:** [`recording/tools/calibrate_station.py`](recording/tools/calibrate_station.py), tested by
   `tests/tools/test_calibrate_station.py`.
@@ -1636,10 +1514,8 @@ What holds everywhere:
   backend's tools, the command line and the offline copy all ask that module whether a take was recorded
   corrected.
 - Each limit has one home: grades and the install policy in `grading.py`, the measures they judge the views by and
-  the fewest views and corners in `intrinsics.py` and `extrinsics.py`, "ready" in `guidance.py` and
-  `hand_view.py`, the rectification gates and plan checks in `rectify.py`, frame picking and the tracking gap in
-  `camera_pipeline.py`, what the head must have done and the lag search in `extrinsics.py`, the fit's bounds in
-  `wrist_offset.py`, what a glove fit must rest on to be installed in `glove_offset_session.py`. This guide
+  the fewest views and corners in `intrinsics.py` and `extrinsics.py`, "ready" in `guidance.py`, the rectification gates and plan checks in `rectify.py`, frame picking and the tracking gap in
+  `camera_pipeline.py`, what the head must have done and the lag search in `extrinsics.py`. This guide
   repeats them for the operator; change both.
 - What the page's tools, the launcher and the command line must agree on is defined once, in the library, and each
   imports it: the ledger kinds (`station_store.ROLE_KINDS`), the `runs/` folder and its naming

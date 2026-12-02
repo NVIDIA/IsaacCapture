@@ -102,8 +102,6 @@ function saysTakeLost(error: unknown): error is SettingsHttpError & { status: nu
   return error instanceof SettingsHttpError && error.status !== undefined && TAKE_LOST_STATUSES.includes(error.status);
 }
 
-/** Each tool as the operator knows it, for a take that another tool started. */
-const TOOL_NAMES: Record<CalibrationRecording["tool"], string> = { camera: "headset calibration", glove: "controller–glove offset" };
 
 /** A request the operator made that has not answered yet, or the one that last failed. */
 type Action = "start" | "stop" | "cancel";
@@ -400,11 +398,6 @@ function uncountedWords(head: Record<string, unknown>, guide: CalibrationGuide):
   return guide.headset_tracked !== true ? "Head tracking is not arriving, so head movement is not counted." : `Head movement is not counted while ${trackingGap(guide)}.`;
 }
 
-/** One hand in the glove take: how often the camera has seen it against the times needed. */
-function handMeasure(name: string, hand: Record<string, unknown>, needed: number | null): Measure | null {
-  return counted(name, numberOf(hand.observations), needed);
-}
-
 /** One thing the take needs to be there, as the guide last saw it. */
 interface Presence {
   /** What it says of the device, as the chip reads. */
@@ -413,19 +406,14 @@ interface Presence {
   good: boolean;
 }
 
-/** Whether each device the take needs is tracked, delivering or in view; one the guide says nothing of is left out. */
+/** Whether each device the take needs is tracked; one the guide says nothing of is left out. */
 function presenceOf(guide: CalibrationGuide): Presence[] {
   const controllers = fieldsOf(guide.controllers_tracked);
-  const hands = fieldsOf(guide.hands);
   // Each device with what is said of it when it is there and when it is not.
   const devices: Array<[unknown, string, string]> = [
-    [guide.headset_tracked ?? guide.head_tracked, "Headset tracked", "Headset not tracked"],
+    [guide.headset_tracked, "Headset tracked", "Headset not tracked"],
     [controllers?.left, "Left controller tracked", "Left controller not tracked"],
     [controllers?.right, "Right controller tracked", "Right controller not tracked"],
-    [fieldsOf(hands?.left)?.glove_present, "Left glove delivering", "Left glove not delivering"],
-    [fieldsOf(hands?.right)?.glove_present, "Right glove delivering", "Right glove not delivering"],
-    [fieldsOf(hands?.left)?.in_view, "Left hand in view", "Left hand out of view"],
-    [fieldsOf(hands?.right)?.in_view, "Right hand in view", "Right hand out of view"],
   ];
   return devices.flatMap(([state, there, gone]) => (typeof state === "boolean" ? [{ words: state ? there : gone, good: state }] : []));
 }
@@ -514,19 +502,6 @@ function LiveTake({ recording, state, pollFailure }: { recording: CalibrationRec
   const density = fieldsOf(coverage?.density);
   const head = fieldsOf(guide.head);
   const health = fieldsOf(head?.health);
-  const hands = fieldsOf(guide.hands);
-  const needed = numberOf(guide.needed);
-  const handMeasures = (
-    [
-      ["Left hand seen", "left"],
-      ["Right hand seen", "right"],
-    ] as const
-  )
-    .map(([name, side]) => {
-      const hand = fieldsOf(hands?.[side]);
-      return hand === null ? null : handMeasure(name, hand, needed);
-    })
-    .filter((measure) => measure !== null);
   const said = health === null ? null : healthWords(health);
   const uncounted = head === null ? null : uncountedWords(head, guide);
   const devices = presenceOf(guide);
@@ -553,7 +528,6 @@ function LiveTake({ recording, state, pollFailure }: { recording: CalibrationRec
           <Measures title="Board" measures={boardMeasures(guide)} />
           {coverage !== null && <Measures title="Picture" measures={pictureMeasures(coverage, guide)} />}
           {head !== null && <Measures title="Head" measures={headMeasures(head)} basis={headBasis(health)} />}
-          <Measures title="Hands" measures={handMeasures} />
           {said !== null && <p className={`settings-note calib-health${said.trouble ? " tone-critical" : ""}`}>{said.words}</p>}
           {uncounted !== null && <p className="settings-note tone-warning calib-health">{uncounted}</p>}
           {devices.length > 0 && (
@@ -627,8 +601,6 @@ export function CalibrationRecorder({
   // The phase the last cue was judged from, so each ending is said once however it was reached.
   const cuedPhase = useRef<CalibrationRecording["phase"] | null>(null);
   const active = recording !== null && isActive(recording.phase);
-  // A take the other tool started is shown and can be ended here, but it is not this tool's to solve.
-  const foreign = recording !== null && recording.tool !== request.tool;
   const { poll } = backend;
   /** Take the backend's newest description of the recording. */
   const accept = (next: CalibrationRecording) => {
@@ -760,7 +732,7 @@ export function CalibrationRecorder({
     else if (discarded) playCue("discarded");
   }, [phase, discarded]);
 
-  const savedTake = recording !== null && !foreign && recording.phase === "saved" && typeof recording.take === "string" ? recording.take : null;
+  const savedTake = recording !== null && recording.phase === "saved" && typeof recording.take === "string" ? recording.take : null;
   useEffect(() => {
     // The saved state is rendered more than once; the dialog starts its next step from this call.
     if (savedTake === null || told.current.saved) return;
@@ -768,11 +740,9 @@ export function CalibrationRecorder({
     onSaved(savedTake);
   }, [savedTake, onSaved]);
 
-  // A take that ended under the other tool leaves this one where it began.
-  const shown = foreign && !active ? null : recording;
   // Which buttons are offered: to end the take, none while a take the dialog knows of is still to be read or once
   // the take is handed on, to start, or to record again.
-  const stage = active ? "recording" : unread ? "looking" : savedTake !== null ? "saved" : shown === null ? "before" : "ended";
+  const stage = active ? "recording" : unread ? "looking" : savedTake !== null ? "saved" : recording === null ? "before" : "ended";
   useEffect(() => {
     // The button that was pressed went with the stage it belonged to, and keyboard focus with it. It goes to the
     // stage's first button, so a take started from the keyboard can be stopped from the keyboard.
@@ -843,17 +813,16 @@ export function CalibrationRecorder({
     >
       {/* While the guide leads, its one instruction is what to read; the list is for before the take, and for a
           take the guide cannot see. */}
-      {instructions.length > 0 && !(active && shown !== null && shown.guide.available) && (
+      {instructions.length > 0 && !(active && recording !== null && recording.guide.available) && (
         <ul className="calib-instructions" aria-label="How to record">
           {instructions.map((line, index) => (
             <li key={`${index}:${line}`}>{line}</li>
           ))}
         </ul>
       )}
-      {shown !== null && active && (
+      {recording !== null && active && (
         <>
-          {foreign && <p className="settings-note tone-warning">This take was started from the {TOOL_NAMES[shown.tool]} tool. Stop or discard it before recording here.</p>}
-          <LiveTake recording={shown} state={clock} pollFailure={pollFailure} />
+          <LiveTake recording={recording} state={clock} pollFailure={pollFailure} />
           <div className="settings-actions">
             {/* Marked busy, not disabled, while a request is on its way: a disabled button gives up keyboard focus. */}
             <button type="button" className="settings-primary" aria-busy={pending === "stop"} aria-disabled={ending} onClick={() => end("stop")}>
@@ -881,24 +850,24 @@ export function CalibrationRecorder({
             A take is being recorded, but where it stands could not be read: {lookFailure}. Asking again.
           </p>
         ))}
-      {shown !== null && shown.phase === "saved" && savedTake !== null && (
+      {recording !== null && recording.phase === "saved" && savedTake !== null && (
         <p className="settings-note tone-positive" role="status">
           Take saved: {savedTake}
         </p>
       )}
-      {shown !== null && !active && savedTake === null && (
+      {recording !== null && !active && savedTake === null && (
         <p className="settings-note tone-warning" role="alert">
-          {shown.phase === "saved"
+          {recording.phase === "saved"
             ? "The take was kept, but the backend did not say where."
-            : shown.problem === CANCELLED
+            : recording.problem === CANCELLED
               ? "The take was discarded."
-              : `The take was not kept: ${shown.problem ?? "the recorder gave no reason"}`}
+              : `The take was not kept: ${recording.problem ?? "the recorder gave no reason"}`}
         </p>
       )}
       {(stage === "before" || stage === "ended") && (
         <div className="settings-actions">
           <button type="button" className="settings-primary" aria-busy={starting} aria-disabled={starting} onClick={start}>
-            {starting ? "Starting…" : shown === null ? "Start recording" : "Record again"}
+            {starting ? "Starting…" : recording === null ? "Start recording" : "Record again"}
           </button>
           {startFailure !== null && (
             <span className="settings-note tone-warning" role="alert">
