@@ -6,6 +6,7 @@
 #include <array>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <limits>
 #include <utility>
@@ -220,9 +221,17 @@ std::string decode_remap_table(const uint8_t* bytes, size_t size, const std::str
 std::string load_remap_table(const std::string& path, RemapTable& table)
 {
     const std::string name = remap_table_name(path);
+    const std::string unopened = "cannot open remap table '" + name + "'";
+    // Asked before the open: opening a named pipe waits for a writer, which would hold the bridge's start.
+    std::error_code error;
+    const std::filesystem::file_status status = std::filesystem::status(path, error);
+    if (!std::filesystem::exists(status))
+        return unopened;
+    if (!std::filesystem::is_regular_file(status))
+        return "remap table '" + name + "' is not a regular file";
     std::ifstream file(path, std::ios::binary);
     if (!file)
-        return "cannot open remap table '" + name + "'";
+        return unopened;
     const std::string unreadable = "cannot read remap table '" + name + "'";
     // The header first, then no further than one piece past the length it gives: a wrong file, a device or a
     // directory is refused without being read whole, and no size a file merely claims is allocated.
@@ -234,6 +243,12 @@ std::string load_remap_table(const std::string& path, RemapTable& table)
     if (!refused.empty())
         return file.bad() ? unreadable : refused;
     const uint64_t expected = kHeaderBytes + payload_size(header);
+    // The file's own length before its payload is buffered, so a header that names more than the file holds costs
+    // no read. The loop keeps its own bound for a file that changes while it is read.
+    const std::uintmax_t length = std::filesystem::file_size(path, error);
+    if (!error && length != expected)
+        return "remap table '" + name + "' is " + std::to_string(length) + " bytes, which is not the length of a " +
+               dimensions(header.output) + " table";
     std::array<char, 1 << 16> piece{};
     while (file && bytes.size() <= expected)
     {
