@@ -1549,6 +1549,24 @@ a station that does not. A take left pending (interrupted) across a change of th
 only discarded. So resolve pending takes before a station that runs the glove plugin is upgraded to a version of
 this software that keeps these copies, and before the glove plugin is switched on or off.
 
+### Using files made with the glove software
+
+An operator whose gloves were already calibrated with the glove maker's own software has its two `.mcal` files, and
+can use them in place of the guided calibration: in the Glove calibration tool, under **Start calibration**, *Use
+calibration files made with the glove software* has one picker for the **Left glove** and one for the **Right
+glove** (a file's name is never read for which hand it is, nor for anything but its extension), and **Use these
+files** sends the two from the computer the browser runs on. The backend stores them as that operator's pair under
+the names above, both or neither, in the way a guided calibration is saved, and replaces a pair the operator had.
+The tool then shows the pair as *found*, and it is loaded when the operator next records, as any pair is; where it
+replaces the pair capture runs with, capture restarts between takes to load it (see "Files changed in the folder by
+hand"). The files are tried as they are: they must have been made by the glove software for this operator's hands
+with the gloves this station uses, and the backend does not read them, so it cannot tell whether they are a
+calibration at all. The gloves decide that when capture loads them. Record a take afterwards: a glove that did not
+take its file is then named in the tool (see "A glove that does not accept its file"). The tool refuses the files
+in words when one is missing, is not named `.mcal`, is empty or is larger than 1 MiB, and, as it refuses a
+calibration, without an operator name, while a take is being recorded or waits, while a calibration runs, and at a
+backend that was not given the folder; nothing is stored then. No key presses this action.
+
 ### Making the files: the guided calibration
 
 Open Settings, Devices, "Calibration tools", Glove calibration. Opening the tool has the operator's files looked

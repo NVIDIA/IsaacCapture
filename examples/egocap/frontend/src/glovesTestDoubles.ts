@@ -17,6 +17,7 @@ export const RIGHT_REFUSED = "the right glove did not accept Alex_right.mcal: a 
 export const SAVED = "Alex's glove calibration is saved for both gloves; capture loads it whenever Alex records";
 export const CANCELLED = "the calibration was cancelled; nothing was saved, and the calibration there was before stays";
 export const STALE_STEP = "that step is no longer the one waiting for you; the page shows the current step";
+export const NOT_MCAL = "the file chosen for the left glove is not a glove calibration file: its name must end in .mcal";
 export const TAKE_FIRST = "finish the take being recorded first";
 export const KEPT = "the capture server could not say which glove calibration files it has now (it did not answer in time); capture keeps the files it loaded, and the capture server is asked again";
 export const RESTARTING = "capture is restarting to load the operator's glove calibration";
@@ -110,6 +111,12 @@ export function fakeGloves(initial: GloveState = GLOVES_MISSING): FakeGloves {
   fake.start = vi.fn((_token: string, _operator: string) =>
     changed(() => {
       fake.state = withRun({ phase: "starting", step: null, offered: [], gloves: [] }, fake.state);
+    })(),
+  );
+  fake.giveFiles = vi.fn((_token: string, _operator: string, _left: File, _right: File) =>
+    changed(() => {
+      // Stored and looked for: the operator now has a pair to load.
+      fake.state = { ...fake.state, found: true, problem: null };
     })(),
   );
   fake.confirm = vi.fn((_token: string, _operator: string, _calibration: string, _stepToken: string) => changed(() => undefined)());

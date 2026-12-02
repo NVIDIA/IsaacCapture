@@ -5069,6 +5069,20 @@ view count as in view and are fetched. */
   font-size: 13px;
 }
 
+/* The two files of a calibration made with the glove software, under the buttons of one made here: set apart by
+   a rule, with each glove's picker under its own label. */
+.glovecal-given {
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+
+.glovecal-given-file {
+  display: grid;
+  gap: var(--space-1);
+  font-size: 13px;
+}
+
 /* The glove software's instruction under a step the station names itself: smaller than the name, still read from
    where the operator stands. */
 .glovecal-software {

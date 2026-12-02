@@ -27,17 +27,23 @@
  * alone, so one press too many after the last step does not give capture up again. Whatever S presses, it
  * presses on the second of two presses in quick succession, as every start by key is made. W does nothing: a
  * step ends when the glove software has read it, and the backend has no call that ends one early.
+ *
+ * An operator whose gloves were calibrated with the glove maker's own software can give its two files here instead:
+ * one picker for each hand, since a file's name is never read for which hand it is. The files are stored as they
+ * are; whether a glove takes its file shows only once capture runs with it. No key is bound to that action.
  */
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { missingCredentials, reasonSentence } from "./calibrationApi";
 import type { CalibrationDialogProps } from "./calibrationTypes";
 import {
+  GLOVE_FILE_MAX_BYTES,
   GLOVE_SIDES,
   GloveRefusal,
   cancelGloveCalibration,
   confirmGloveStep,
   fetchGloves,
   lookUpGloveFiles,
+  sendGloveFiles,
   startGloveCalibration,
   type GloveCalibration,
   type GloveFiles,
@@ -63,6 +69,8 @@ export interface GloveCalibrationBackend {
   lookUp: (controlToken: string, operator: string) => Promise<GloveState>;
   /** Starts a calibration for the operator. */
   start: (controlToken: string, operator: string) => Promise<GloveState>;
+  /** Stores two files made with the glove software as the operator's, the left glove's first. */
+  giveFiles: (controlToken: string, operator: string, left: File, right: File) => Promise<GloveState>;
   /** Starts the step the operator confirmed. */
   confirm: (controlToken: string, operator: string, calibration: string, token: string) => Promise<GloveState>;
   /** Cancels a calibration; `leaving` when the page is going away with it. */
@@ -74,6 +82,7 @@ export const REAL_GLOVE_CALIBRATION_BACKEND: GloveCalibrationBackend = {
   read: fetchGloves,
   lookUp: lookUpGloveFiles,
   start: startGloveCalibration,
+  giveFiles: sendGloveFiles,
   confirm: confirmGloveStep,
   cancel: cancelGloveCalibration,
 };
@@ -124,11 +133,33 @@ export function savedHint(operator: string, current: boolean): string {
   return `Next: record your first take as ${operator} to apply it. The first press of Record restarts the cameras and tracking to load your calibration; press Record again when they are back.`;
 }
 
+/** The action beside a calibration made here: the two files of one made with the glove maker's own software. */
+export const GIVEN_FILES_TITLE = "Use calibration files made with the glove software";
+
+/** What the operator is told before choosing files: what they must be, that they are tried as they are, and that
+ * only a take shows whether the gloves took them. */
+export function givenFilesNote(operator: string): string {
+  return `If the glove software has already calibrated these gloves to ${operator}'s hands, choose its two .mcal files here, one for each glove, in place of the steps above. They are saved under ${operator}'s name and tried as they are, and they replace a calibration ${operator} has. This page cannot tell whether a file is a calibration: the gloves decide that when capture loads it, so record a take afterwards, and this tool then says if a glove did not accept its file.`;
+}
+
+/** What is said once the two files are stored. */
+export function givenFilesSaved(operator: string): string {
+  return `The two files are saved under ${operator}'s name. Record a take as ${operator}: it shows whether the gloves accept them.`;
+}
+
+/** The sentence for a chosen file too large to be a calibration file, said before anything is sent. */
+export function givenFileTooLarge(side: GloveSide): string {
+  return `The file chosen for the ${side} glove is larger than ${GLOVE_FILE_MAX_BYTES / (1024 * 1024)} MiB, which is more than this page takes for a glove calibration file.`;
+}
+
 /** What marks the glove software's instruction where the station's own name leads the step. */
 export const SOFTWARE_SAYS = "The glove software says:";
 
 /** What the keys do while a calibration runs, said under its buttons: W is named so that nobody waits on it. */
 export const GLOVE_KEYS_NOTE = "With your hands in the gloves: S pressed twice is Ready, A cancels. A step ends by itself, so no key stops one.";
+
+/** A change the dialog sends, by what it is. */
+type Change = "start" | "confirm" | "cancel" | "look" | "files";
 
 /** A hand's name where a line starts with it. */
 const SIDE_LABEL: Record<GloveSide, string> = { left: "Left", right: "Right" };
@@ -301,9 +332,17 @@ export function GloveCalibrationDialog({ onClose, controlToken, operatorName, ba
   // Bumped to read the state again after a read failed.
   const [reads, setReads] = useState(0);
   // A change on its way to the backend, by what it is; the button that sent it is held, not disabled, meanwhile.
-  const [sending, setSending] = useState<"start" | "confirm" | "cancel" | "look" | null>(null);
-  // The backend's sentence for the last change it refused, until the next change.
+  const [sending, setSending] = useState<Change | null>(null);
+  // The backend's sentence for the last change it refused, until the next change, and which change that was.
   const [refusal, setRefusal] = useState<string | null>(null);
+  const [refused, setRefused] = useState<Change | null>(null);
+  // The file chosen for each glove, until they are stored; what is wrong with them, said before anything is sent;
+  // and whether the pair chosen last was stored.
+  const [given, setGiven] = useState<Record<GloveSide, File | null>>({ left: null, right: null });
+  const [givenProblem, setGivenProblem] = useState<string | null>(null);
+  const [givenSaved, setGivenSaved] = useState(false);
+  // The two pickers, emptied once their files are stored.
+  const pickers = useRef<Record<GloveSide, HTMLInputElement | null>>({ left: null, right: null });
   // The calibration this dialog started, which it therefore cancels when it goes away.
   const startedHere = useRef<string | null>(null);
   // The calibration the reads name, so the backend keeps it going: the one shown, started here or found running.
@@ -404,10 +443,12 @@ export function GloveCalibrationDialog({ onClose, controlToken, operatorName, ba
   });
 
   /** Send one change, show the state it left, and keep the backend's sentence when it refuses. */
-  const send = (what: "start" | "confirm" | "cancel" | "look", request: () => Promise<GloveState>, after?: (next: GloveState) => void) => {
+  const send = (what: Change, request: () => Promise<GloveState>, after?: (next: GloveState) => void) => {
     if (sending !== null) return;
     setSending(what);
     setRefusal(null);
+    setGivenProblem(null);
+    setGivenSaved(false);
     request().then(
       (next) => {
         setSending(null);
@@ -417,6 +458,7 @@ export function GloveCalibrationDialog({ onClose, controlToken, operatorName, ba
       (error: unknown) => {
         setSending(null);
         setRefusal(errorMessage(error));
+        setRefused(what);
         // A refusal says how things stand beside its sentence; that is shown too.
         if (error instanceof GloveRefusal && error.gloves !== null) take(error.gloves);
       },
@@ -443,6 +485,40 @@ export function GloveCalibrationDialog({ onClose, controlToken, operatorName, ba
   const lookAgain = () => {
     if (controlToken === null || operator === "") return;
     send("look", () => backend.lookUp(controlToken, operator));
+  };
+  /** Take the file chosen for one glove; what was said of the pair chosen before no longer holds. */
+  const choose = (side: GloveSide, file: File | null) => {
+    setGiven((chosen) => ({ ...chosen, [side]: file }));
+    setGivenProblem(null);
+    setGivenSaved(false);
+  };
+  /** Send the two chosen files to be stored as the operator's, unless one is missing or cannot be a calibration file. */
+  const giveFiles = () => {
+    const { left, right } = given;
+    if (controlToken === null || operator === "" || resolving || sending !== null) return;
+    if (left === null || right === null) {
+      setGivenProblem("Choose a file for the left glove and a file for the right glove.");
+      return;
+    }
+    // Before a file is read: one chosen by mistake may be far larger than the page should hold.
+    const tooLarge = GLOVE_SIDES.find((side) => (given[side]?.size ?? 0) > GLOVE_FILE_MAX_BYTES);
+    if (tooLarge !== undefined) {
+      setGivenProblem(givenFileTooLarge(tooLarge));
+      return;
+    }
+    send(
+      "files",
+      () => backend.giveFiles(controlToken, operator, left, right),
+      () => {
+        // Stored: the pickers start over, so the same pair is not sent twice by a second press.
+        for (const side of GLOVE_SIDES) {
+          const picker = pickers.current[side];
+          if (picker !== null) picker.value = "";
+        }
+        setGiven({ left: null, right: null });
+        setGivenSaved(true);
+      },
+    );
   };
   const ready = () => {
     if (controlToken === null || run === null || run.step === null) return;
@@ -652,12 +728,53 @@ export function GloveCalibrationDialog({ onClose, controlToken, operatorName, ba
             <button type="button" className="settings-quiet" aria-disabled={sending !== null} aria-busy={sending === "look"} onClick={lookAgain}>
               {sending === "look" ? "Looking…" : "Look for the files again"}
             </button>
-            {refusal !== null && (
+            {refusal !== null && refused !== "files" && (
               <span className="settings-note tone-warning" role="alert">
                 {said(refusal)}
               </span>
             )}
           </div>
+          {/* Offered only where the backend could store the files. No key presses anything here. */}
+          {gloves.can_save && (
+            <section className="glovecal-given" aria-label={GIVEN_FILES_TITLE}>
+              <h4 className="check-group">{GIVEN_FILES_TITLE}</h4>
+              <p className="settings-note">{givenFilesNote(forOperator)}</p>
+              <div className="settings-actions">
+                {GLOVE_SIDES.map((side) => (
+                  <label key={side} className="glovecal-given-file">
+                    {SIDE_LABEL[side]} glove
+                    <input
+                      ref={(element) => {
+                        pickers.current[side] = element;
+                      }}
+                      type="file"
+                      accept=".mcal"
+                      onChange={(event) => choose(side, event.target.files?.[0] ?? null)}
+                    />
+                  </label>
+                ))}
+                {/* Held, not disabled, as the other buttons are: disabling the focused button would drop focus out of the dialog. */}
+                <button type="button" className="settings-quiet" aria-disabled={sending !== null || resolving} aria-busy={sending === "files"} onClick={giveFiles}>
+                  {sending === "files" ? "Saving…" : "Use these files"}
+                </button>
+              </div>
+              {givenProblem !== null && (
+                <p className="settings-note tone-warning" role="alert">
+                  {givenProblem}
+                </p>
+              )}
+              {refusal !== null && refused === "files" && (
+                <p className="settings-note tone-warning" role="alert">
+                  {said(refusal)}
+                </p>
+              )}
+              {givenSaved && (
+                <p className="settings-note tone-positive" role="status">
+                  {givenFilesSaved(forOperator)}
+                </p>
+              )}
+            </section>
+          )}
         </Card>
         <Card title="Before you start">
           <h4 className="check-group">{NEW_OPERATOR_STEPS_TITLE}</h4>
