@@ -2,15 +2,14 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""HTTP surface of the calibration tools: the overview, the calibration recording shared by the headset and
-glove tools, the camera solve with its cancel, picked frames and install, and the live check of the installed
-head-camera calibration, which records and writes nothing.
+"""HTTP surface of the calibration tools: the overview, the calibration recording, the camera solve with its
+cancel, picked frames and install, and the live check of the installed head-camera calibration, which
+records and writes nothing.
 
 Every route needs the run's control token, reads too: they return camera pictures and who calibrated what. The
 handlers only admit the request and hand it to the one ``CalibrationService`` (calibration_service.py), which
-decides everything and refuses with a sentence for the operator. The glove tool's labelling session and the
-rectification tool have route modules of their own; the overview only carries that session's summary and
-whether a saved rectification waits for a restart.
+decides everything and refuses with a sentence for the operator. The rectification tool has a route module
+of its own; the overview only carries whether a saved rectification waits for a restart.
 """
 
 from __future__ import annotations
@@ -40,14 +39,12 @@ async def read_overview(request: Request) -> JSONResponse:
     host, refusal = admitted(request)
     if host is None:
         return refusal  # type: ignore[return-value]
-    # Owned by the glove tool's routes; absent in an application built without them, and before a session.
-    session = getattr(request.app.state, "glove_session", None)
-    return await _answer(host.overview(None if session is None else session.summary()))
+    return await _answer(host.overview())
 
 
 @router.post("/recording")
 async def start_recording(request: Request) -> JSONResponse:
-    """Start a calibration take for the camera tool or the glove tool."""
+    """Start a calibration take."""
     host, body, refusal = await admitted_body(request)
     if body is None:
         return refusal  # type: ignore[return-value]

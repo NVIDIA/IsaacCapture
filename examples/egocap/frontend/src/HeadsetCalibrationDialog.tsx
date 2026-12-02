@@ -242,12 +242,12 @@ function keptIn(overview: CalibrationOverview): KeptTake | null {
     return named !== null && named !== undefined && typeof named.take === "string" ? named : null;
   }
   const { recording } = overview;
-  if (recording === null || recording.tool !== "camera" || recording.phase !== "saved" || typeof recording.take !== "string") return null;
+  if (recording === null || recording.phase !== "saved" || typeof recording.take !== "string") return null;
   return { take: recording.take, role: recording.role, mode: recording.mode, model: recording.model };
 }
 
 /** Whether the overview leaves open which camera take was kept last. One that does not name that take shows one
- * calibration recording, the one started last by either tool; when that is not a kept camera take, one may have
+ * calibration recording, the one started last; when that is not a kept camera take, one may have
  * been kept before it. */
 function hidesKeptTake(overview: CalibrationOverview): boolean {
   return !namesKeptTake(overview) && overview.recording !== null && keptIn(overview) === null;
@@ -270,7 +270,7 @@ function solveKey(job: CameraJob): string {
 function initialForm(overview: CalibrationOverview): SetupForm {
   const { board, recording, camera_job: job } = overview;
   // A take or a solve in progress was started with its own choices; the dialog carries on with those.
-  const inProgress = recording !== null && recording.tool === "camera" && recordingNow(overview) ? recording : job.state === "idle" ? null : job;
+  const inProgress = recording !== null && recordingNow(overview) ? recording : job.state === "idle" ? null : job;
   const role = inProgress?.role ?? overview.cameras.find((camera) => camera.camera !== null)?.role ?? "ego";
   return {
     role,
@@ -327,7 +327,6 @@ const KIND_NAMES: Record<string, string> = {
   headset: "Head camera calibration",
   wrist_left_camera: "Left wrist camera calibration",
   wrist_right_camera: "Right wrist camera calibration",
-  wrist: "Controller–glove offset",
 };
 
 /** Who last installed each kind of calibration, and when, one line a kind. The ledger keeps one operator and one

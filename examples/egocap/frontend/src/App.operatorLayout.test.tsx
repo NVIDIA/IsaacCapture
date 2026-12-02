@@ -10,7 +10,6 @@ import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import App from "./App";
 import { OVERVIEW_FIXTURE, RECTIFICATION_FIXTURE } from "./calibrationTestDoubles";
-import type { CalibrationDialogProps } from "./calibrationTypes";
 import type { PreviewSnapshot } from "./captureProtocol";
 import { DAY_REPORT_FIXTURE, UPTIME_FIXTURE } from "./dayReportTestDoubles";
 import { GLOVES_MISSING } from "./glovesTestDoubles";
@@ -24,15 +23,6 @@ import { useCaptureSession, type CaptureSessionState } from "./useCaptureSession
 vi.mock("./useCaptureSession", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./useCaptureSession")>();
   return { ...actual, useCaptureSession: vi.fn() };
-});
-
-// The glove tool has its own tests; the page's part is only to mount it and what it hands it, shown here as text.
-vi.mock("./GloveOffsetDialog", async () => {
-  const { createElement } = await import("react");
-  return {
-    GloveOffsetDialog: ({ onClose, controlToken, operatorName }: CalibrationDialogProps) =>
-      createElement("div", { role: "dialog", "aria-label": "Controller–glove offset" }, createElement("p", null, `token ${controlToken} operator ${operatorName}`), createElement("button", { type: "button", onClick: onClose }, "Close")),
-  };
 });
 
 afterEach(() => {
@@ -848,17 +838,6 @@ describe("calibration tools", () => {
     await screen.findByRole("button", { name: "Continue to recording" });
     fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.getAllByRole("dialog").map((dialog) => dialog.getAttribute("aria-label"))).toEqual(["Settings"]);
-  });
-
-  it("hands the glove tool the control token and the operator's name, and a way back to Settings", async () => {
-    stubRoutes(ROUTES);
-    mount({ controlToken: "token", operatorToken: "alex" });
-    await openTool("Controller–glove offset");
-    const tool = screen.getByRole("dialog", { name: "Controller–glove offset" });
-    expect(screen.getAllByRole("dialog")).toHaveLength(1);
-    expect(within(tool).getByText("token token operator alex")).toBeTruthy();
-    fireEvent.click(within(tool).getByRole("button", { name: "Close" }));
-    expect(screen.getByRole("dialog", { name: "Settings" }).querySelector(".settings-tab--on")?.textContent).toBe("Devices");
   });
 
   it("opens a tool without an operator name or a control token, which then says what to enter", async () => {

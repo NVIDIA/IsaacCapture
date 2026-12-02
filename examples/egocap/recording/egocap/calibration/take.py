@@ -29,6 +29,8 @@ from .board import CalibrationError
 #: The group holding head and controller poses, and the group holding glove joints.
 TRACKING_SOURCE = "pico_controller"
 GLOVE_SOURCE = "manus_glove"
+#: The two hands, as every reader of controllers and gloves here keys them.
+SIDES = ("left", "right")
 
 #: Where an episode says what its tracking times are: the recorder's timing evidence, an attribute of the
 #: episode, has an entry for each source, and that entry states the latency taken off the source's times, if
@@ -262,7 +264,7 @@ class CalibrationTake:
         self, times: np.ndarray, *, max_gap_s: float | None = None
     ) -> tuple[dict[str, np.ndarray], np.ndarray]:
         """Both controllers' poses at each time as ``{"left", "right"}`` of (M, 4, 4), and the validity mask."""
-        fields = {"left": "left_pose", "right": "right_pose"}
+        fields = {side: f"{side}_pose" for side in SIDES}
         return self._poses_at(TRACKING_SOURCE, "PicoTrackingFrame", fields, (4, 4), times, max_gap_s)
 
     def hand_poses_at(
@@ -273,5 +275,5 @@ class CalibrationTake:
         Joints are interpolated element by element, as the aligner does for glove frames. An episode with no
         glove rows gives an all-invalid mask.
         """
-        fields = {"left": "left_hand_pose", "right": "right_hand_pose"}
+        fields = {side: f"{side}_hand_pose" for side in SIDES}
         return self._poses_at(GLOVE_SOURCE, "ManusFrame", fields, (25, 4, 4), times, max_gap_s)

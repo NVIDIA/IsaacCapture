@@ -35,7 +35,7 @@ import { SettingsHttpError, SettingsParseError } from "./settingsApi";
 const ROOT = "/api/calibration";
 
 const RECORDING_PHASES: readonly unknown[] = ["recording", "stopping", "saved", "failed"];
-const RECORDING_TOOLS: readonly unknown[] = ["camera", "glove"];
+const RECORDING_TOOLS: readonly unknown[] = ["camera"];
 const JOB_STATES: readonly unknown[] = ["idle", "running", "done", "failed"];
 
 /** A refusal to save the rectification plans, with the camera role it is about when the backend names one. */
