@@ -17,7 +17,6 @@ namespace plugins::ego
 using detail::describe_profiles;
 using detail::FatalReconnectError;
 using detail::make_video_config;
-using detail::to_ob_frame;
 
 void EgoCamera::Impl::reapply_controls(std::string_view operation)
 {
@@ -79,112 +78,23 @@ void EgoCamera::Impl::prepare_controls(const std::vector<PropertySetting>& setti
         }
     }
 
-    struct PreflightProfile
-    {
-        OBFrameType frame_type;
-        uint32_t width;
-        uint32_t height;
-        uint32_t fps;
-        OBFormat format;
-        std::string name;
-    };
-    std::vector<PreflightProfile> expected_profiles;
-    expected_profiles.reserve(active_profiles_.size());
-    for (const auto& [stream, profile] : active_profiles_)
-    {
-        expected_profiles.push_back({ to_ob_frame(stream), profile->getWidth(), profile->getHeight(), profile->getFps(),
-                                      profile->getFormat(), core::EnumNameOrbbecEgoCameraStream(stream) });
-    }
-    struct PreflightState
-    {
-        std::mutex mutex;
-        std::condition_variable wake;
-        std::vector<bool> seen;
-        std::string error;
-        bool accepting = true;
-    };
-    auto preflight_state = std::make_shared<PreflightState>();
-    preflight_state->seen.resize(expected_profiles.size());
+    const auto readiness = std::make_shared<detail::VideoStartupReadiness>(initial_video_profiles_);
     auto preflight = std::make_unique<ob::Pipeline>(device_);
     bool preflight_started = false;
     try
     {
-        // EGO encoded streams can time out in SDK pull mode while callback delivery works,
-        // so control preflight mirrors the capture callback path.
-        preflight->start(
-            make_video_config(active_profiles_, streams_),
-            [preflight_state, expected_profiles](std::shared_ptr<ob::FrameSet> frame_set)
-            {
-                if (!frame_set)
-                    return;
-                std::lock_guard<std::mutex> lock(preflight_state->mutex);
-                if (!preflight_state->accepting)
-                    return;
-                try
-                {
-                    for (size_t index = 0; index < expected_profiles.size(); ++index)
-                    {
-                        const auto& expected = expected_profiles[index];
-                        const auto raw_frame = frame_set->getFrame(expected.frame_type);
-                        if (!raw_frame)
-                            continue;
-                        const auto frame = raw_frame->as<ob::VideoFrame>();
-                        if (!frame)
-                            continue;
-                        const auto profile = frame->getStreamProfile()->as<ob::VideoStreamProfile>();
-                        if (!profile || frame->getFormat() != expected.format || frame->getWidth() != expected.width ||
-                            frame->getHeight() != expected.height || profile->getFps() != expected.fps)
-                        {
-                            preflight_state->error = "SDK returned a different profile for " + expected.name;
-                            break;
-                        }
-                        preflight_state->seen[index] = true;
-                    }
-                }
-                catch (const std::exception& error)
-                {
-                    preflight_state->error = error.what();
-                }
-                const bool complete = std::all_of(
-                    preflight_state->seen.begin(), preflight_state->seen.end(), [](bool seen) { return seen; });
-                if (complete || !preflight_state->error.empty())
-                    preflight_state->wake.notify_one();
-            });
+        // EGO encoded streams can time out in SDK pull mode while callback delivery works.
+        preflight->start(make_video_config(active_profiles_, streams_),
+                         [readiness](std::shared_ptr<ob::FrameSet> frame_set)
+                         {
+                             if (frame_set)
+                                 readiness->observe(*frame_set);
+                         });
         preflight_started = true;
-        std::string preflight_error;
-        {
-            std::unique_lock<std::mutex> lock(preflight_state->mutex);
-            const bool finished = wait_capture_ready(
-                preflight_state->wake, lock, std::chrono::seconds(10),
-                [&preflight_state]
-                {
-                    return !preflight_state->error.empty() ||
-                           std::all_of(preflight_state->seen.begin(), preflight_state->seen.end(),
-                                       [](bool seen) { return seen; });
-                },
-                config_.stop_requested);
-            if (!finished)
-            {
-                preflight_error = "timed out waiting for";
-                for (size_t index = 0; index < expected_profiles.size(); ++index)
-                {
-                    if (!preflight_state->seen[index])
-                        preflight_error += " " + expected_profiles[index].name;
-                }
-            }
-            else
-                preflight_error = preflight_state->error;
-            preflight_state->accepting = false;
-        }
-        if (!preflight_error.empty())
-            throw std::runtime_error(preflight_error);
+        readiness->wait(config_.stop_requested);
     }
     catch (const std::exception& error)
     {
-        {
-            std::lock_guard<std::mutex> lock(preflight_state->mutex);
-            preflight_state->accepting = false;
-        }
         const auto stop_error = stop_pipeline_noexcept(preflight, preflight_started, "control preflight");
         original_properties_.clear();
         // Ctrl-C during the preflight wait is a cancellation, not a rejected profile.
@@ -200,10 +110,6 @@ void EgoCamera::Impl::prepare_controls(const std::vector<PropertySetting>& setti
         if (!stop_error.empty())
             message += "; " + stop_error;
         throw std::runtime_error(message);
-    }
-    {
-        std::lock_guard<std::mutex> lock(preflight_state->mutex);
-        preflight_state->accepting = false;
     }
     if (const auto error = stop_pipeline_noexcept(preflight, preflight_started, "control preflight"); !error.empty())
     {

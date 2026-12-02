@@ -6,6 +6,7 @@
 #include "device_diagnostics.hpp"
 #include "frame_liveness.hpp"
 #include "inc/ego_camera/ego_camera.hpp"
+#include "video_profile.hpp"
 
 #include <libobsensor/ObSensor.hpp>
 
@@ -64,6 +65,7 @@ std::shared_ptr<ob::VideoStreamProfile> select_profile(const std::shared_ptr<ob:
                                                        const StreamConfig& stream,
                                                        const CaptureConfig& config);
 std::shared_ptr<ob::Config> make_video_config(const ActiveProfiles& profiles, const std::vector<StreamConfig>& streams);
+VideoProfiles video_profiles(const ActiveProfiles& profiles);
 std::string describe_profiles(const ActiveProfiles& profiles);
 } // namespace detail
 
@@ -120,13 +122,8 @@ private:
     void shutdown_noexcept(bool completed_capture) noexcept;
 
     // Video capture.
-    struct VideoStartupReadiness;
-    std::shared_ptr<VideoStartupReadiness> prepare_video_startup_readiness() const;
-    void start_initial_video(const std::shared_ptr<ob::Config>& pipeline_config,
-                             const std::shared_ptr<VideoStartupReadiness>& readiness);
-    void wait_for_video_readiness(const std::shared_ptr<VideoStartupReadiness>& readiness);
-    void start_recovered_video(const std::shared_ptr<ob::Config>& pipeline_config);
-    void wait_for_recovered_video_readiness();
+    void start_video(const std::shared_ptr<ob::Config>& pipeline_config);
+    void wait_for_video_delivery();
     void validate_video_liveness() const;
     void receive_video_frame_set(std::shared_ptr<ob::FrameSet> frame_set);
     void drain_video_frames(bool wait_for_frame = true);
@@ -215,7 +212,7 @@ private:
     uint16_t selected_device_vid_ = 0;
     uint16_t selected_device_pid_ = 0;
     std::string selected_firmware_;
-    std::string initial_profile_description_;
+    detail::VideoProfiles initial_video_profiles_;
     std::string recovery_reason_;
     std::string recovery_last_error_;
     std::chrono::steady_clock::time_point last_device_poll_{};

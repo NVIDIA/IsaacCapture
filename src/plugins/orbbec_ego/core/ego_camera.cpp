@@ -138,7 +138,7 @@ EgoCamera::Impl::Impl(const CaptureConfig& config, const std::vector<StreamConfi
         const auto profile = select_profile(device_, stream, config);
         active_profiles_.emplace(stream.camera, profile);
     }
-    initial_profile_description_ = describe_profiles(active_profiles_);
+    initial_video_profiles_ = detail::video_profiles(active_profiles_);
     try
     {
         for (const auto& stream : streams_)
@@ -157,7 +157,6 @@ EgoCamera::Impl::Impl(const CaptureConfig& config, const std::vector<StreamConfi
         settings.push_back({ "OB_PROP_COLOR_BITRATE_INT", static_cast<double>(config.bitrate) });
     if (config.dynamic_bitrate_set)
         settings.push_back({ "OB_PROP_COLOR_DYNAMIC_BITRATE_ENABLE_BOOL", config.dynamic_bitrate ? 1.0 : 0.0 });
-    const auto readiness = prepare_video_startup_readiness();
     try
     {
         if (!settings.empty())
@@ -188,8 +187,7 @@ EgoCamera::Impl::Impl(const CaptureConfig& config, const std::vector<StreamConfi
         if (config_.enable_imu)
             start_imu();
         wait_for_auxiliary_readiness();
-        start_initial_video(pipeline_config, readiness);
-        wait_for_video_readiness(readiness);
+        start_video(pipeline_config);
         // SDK stream startup can reset image controls; reapply before capture begins.
         reapply_controls("startup");
         verify_active_controls();

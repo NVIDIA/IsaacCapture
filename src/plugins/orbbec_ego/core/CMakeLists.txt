@@ -6,6 +6,7 @@ set(ego_camera_core_sources
     ego_camera_impl.hpp
     cancellation.hpp
     ego_camera_video.cpp
+    video_profile.hpp
     ego_camera_recovery.cpp
     ego_camera_controls.cpp
     ego_camera_auxiliary.cpp

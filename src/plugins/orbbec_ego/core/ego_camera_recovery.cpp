@@ -233,7 +233,7 @@ void EgoCamera::Impl::attempt_reconnect()
             validate_resolved_stream_config(stream, profile->getFps());
             active_profiles_.emplace(stream.camera, profile);
         }
-        if (describe_profiles(active_profiles_) != initial_profile_description_)
+        if (detail::video_profiles(active_profiles_) != initial_video_profiles_)
         {
             throw FatalReconnectError("resolved profiles changed to [" + describe_profiles(active_profiles_) + "]");
         }
@@ -245,7 +245,8 @@ void EgoCamera::Impl::attempt_reconnect()
         if (config_.enable_imu)
             start_imu();
         wait_for_auxiliary_readiness();
-        start_recovered_video(pipeline_config);
+        pipeline_ = std::make_unique<ob::Pipeline>(device_);
+        start_video(pipeline_config);
         wait_for_recovery_stability();
         reapply_controls();
         verify_active_controls();
@@ -259,7 +260,8 @@ void EgoCamera::Impl::attempt_reconnect()
         sink_->begin_capture_epoch();
         capture_epoch_started_ns_ = core::os_monotonic_now_ns();
         capture_active_.store(true, std::memory_order_release);
-        wait_for_recovered_video_readiness();
+        // Startup readiness sees SDK frames before capture is enabled.
+        wait_for_video_delivery();
         wait_for_active_auxiliary_readiness();
         publish_periodic_device_state();
         ++auxiliary_stats_.successful_reconnects;

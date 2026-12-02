@@ -153,6 +153,15 @@ std::shared_ptr<ob::Config> make_video_config(const ActiveProfiles& profiles, co
     return config;
 }
 
+VideoProfiles video_profiles(const ActiveProfiles& profiles)
+{
+    VideoProfiles result;
+    for (const auto& [stream, profile] : profiles)
+        result.emplace(
+            stream, VideoProfile{ profile->getWidth(), profile->getHeight(), profile->getFps(), profile->getFormat() });
+    return result;
+}
+
 std::string describe_profiles(const ActiveProfiles& profiles)
 {
     std::ostringstream output;
@@ -169,121 +178,104 @@ std::string describe_profiles(const ActiveProfiles& profiles)
     return output.str();
 }
 
-} // namespace detail
-
-struct EgoCamera::Impl::VideoStartupReadiness
+std::shared_ptr<ob::VideoFrame> matching_video_frame(const ob::FrameSet& frames,
+                                                     core::OrbbecEgoCameraStream stream,
+                                                     const VideoProfile& expected)
 {
-    struct ExpectedFrame
+    const auto raw_frame = frames.getFrame(to_ob_frame(stream));
+    if (!raw_frame)
+        return {};
+    const std::string_view name = core::EnumNameOrbbecEgoCameraStream(stream);
+    if (!raw_frame->is<ob::VideoFrame>())
+        throw std::runtime_error("Ego " + std::string(name) + " delivered a non-video frame");
+    auto frame = raw_frame->as<ob::VideoFrame>();
+    const auto raw_profile = frame->getStreamProfile();
+    if (!raw_profile || !raw_profile->is<ob::VideoStreamProfile>())
+        throw std::runtime_error("Ego " + std::string(name) + " delivered a frame without a video profile");
+    const auto profile = raw_profile->as<ob::VideoStreamProfile>();
+    const VideoProfile actual{ frame->getWidth(), frame->getHeight(), profile->getFps(), frame->getFormat() };
+    if (actual != expected)
     {
-        OBFrameType frame_type;
-        uint32_t width;
-        uint32_t height;
-        uint32_t fps;
-        OBFormat format;
-        std::string name;
-    };
-
-    std::mutex mutex;
-    std::condition_variable wake;
-    std::vector<bool> seen;
-    std::string error;
-    std::atomic<bool> complete{ false };
-    std::vector<ExpectedFrame> expected_frames;
-};
-
-std::shared_ptr<EgoCamera::Impl::VideoStartupReadiness> EgoCamera::Impl::prepare_video_startup_readiness() const
-{
-    std::vector<VideoStartupReadiness::ExpectedFrame> expected_frames;
-    expected_frames.reserve(active_profiles_.size());
-    for (const auto& [stream, profile] : active_profiles_)
-    {
-        expected_frames.push_back({ to_ob_frame(stream), profile->getWidth(), profile->getHeight(), profile->getFps(),
-                                    profile->getFormat(), core::EnumNameOrbbecEgoCameraStream(stream) });
+        const auto describe = [](const VideoProfile& value)
+        {
+            return std::to_string(value.width) + "x" + std::to_string(value.height) + "@" + std::to_string(value.fps) +
+                   " " + ob::TypeHelper::convertOBFormatTypeToString(value.format);
+        };
+        throw std::runtime_error("Ego " + std::string(name) +
+                                 " delivered a frame outside the selected active profile: " + "expected " +
+                                 describe(expected) + ", actual " + describe(actual));
     }
-    auto readiness = std::make_shared<VideoStartupReadiness>();
-    readiness->seen.resize(expected_frames.size());
-    readiness->expected_frames = std::move(expected_frames);
-    return readiness;
+    return frame;
 }
 
-void EgoCamera::Impl::start_initial_video(const std::shared_ptr<ob::Config>& pipeline_config,
-                                          const std::shared_ptr<VideoStartupReadiness>& readiness)
+VideoStartupReadiness::VideoStartupReadiness(const VideoProfiles& profiles)
+    : profiles_(profiles), seen_(profiles_.size(), false), complete_(profiles_.empty())
 {
-    const auto& expected_frames = readiness->expected_frames;
+}
+
+void VideoStartupReadiness::observe(const ob::FrameSet& frames)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (complete_ || !error_.empty())
+        return;
     try
     {
-        pipeline_->start(
-            pipeline_config,
-            [this, readiness, expected_frames](std::shared_ptr<ob::FrameSet> frame_set)
-            {
-                if (!frame_set || !accepting_callbacks_.load(std::memory_order_acquire))
-                    return;
-                const bool active_capture = capture_active_.load(std::memory_order_acquire);
-                std::vector<bool> observed(expected_frames.size());
-                std::string observation_error;
-                if (!readiness->complete.load(std::memory_order_acquire))
-                {
-                    try
-                    {
-                        for (size_t index = 0; index < expected_frames.size(); ++index)
-                        {
-                            const auto& expected = expected_frames[index];
-                            const auto raw_frame = frame_set->getFrame(expected.frame_type);
-                            if (!raw_frame)
-                                continue;
-                            const auto frame = raw_frame->as<ob::VideoFrame>();
-                            const auto profile =
-                                frame ? frame->getStreamProfile()->as<ob::VideoStreamProfile>() : nullptr;
-                            if (!frame || !profile || frame->getWidth() != expected.width ||
-                                frame->getHeight() != expected.height || frame->getFormat() != expected.format ||
-                                profile->getFps() != expected.fps)
-                            {
-                                observation_error = "SDK returned a different active profile for " + expected.name;
-                                if (frame && profile)
-                                {
-                                    observation_error +=
-                                        ": actual=" + std::to_string(frame->getWidth()) + "x" +
-                                        std::to_string(frame->getHeight()) + "@" + std::to_string(profile->getFps()) +
-                                        " " + ob::TypeHelper::convertOBFormatTypeToString(frame->getFormat());
-                                }
-                                break;
-                            }
-                            observed[index] = true;
-                        }
-                    }
-                    catch (const std::exception& error)
-                    {
-                        observation_error = error.what();
-                    }
-                    catch (...)
-                    {
-                        observation_error = "unknown error while inspecting a frameset";
-                    }
-                }
-                if (!observation_error.empty())
-                {
-                    std::lock_guard<std::mutex> lock(readiness->mutex);
-                    readiness->error = std::move(observation_error);
-                    readiness->wake.notify_one();
-                    return;
-                }
-                if (!active_capture)
-                {
-                    if (readiness->complete.load(std::memory_order_relaxed))
-                        return;
-                    std::lock_guard<std::mutex> lock(readiness->mutex);
-                    auto& seen = readiness->seen;
-                    for (size_t index = 0; index < observed.size(); ++index)
-                        seen[index] = seen[index] || observed[index];
-                    if (std::all_of(seen.begin(), seen.end(), [](bool value) { return value; }))
-                    {
-                        readiness->complete.store(true, std::memory_order_release);
-                        readiness->wake.notify_one();
-                    }
-                    return;
-                }
-                receive_video_frame_set(std::move(frame_set));
-            });
+        size_t index = 0;
+        for (const auto& [stream, profile] : profiles_)
+        {
+            if (matching_video_frame(frames, stream, profile))
+                seen_[index] = true;
+            ++index;
+        }
+        complete_ = std::all_of(seen_.begin(), seen_.end(), [](bool seen) { return seen; });
+    }
+    catch (const std::exception& error)
+    {
+        error_ = error.what();
+    }
+    catch (...)
+    {
+        error_ = "unknown error while inspecting a frameset";
+    }
+    if (complete_ || !error_.empty())
+        wake_.notify_one();
+}
+
+void VideoStartupReadiness::wait(const std::function<bool()>& cancelled)
+{
+    std::unique_lock<std::mutex> lock(mutex_);
+    if (!wait_capture_ready(
+            wake_, lock, std::chrono::seconds(10), [this] { return complete_ || !error_.empty(); }, cancelled))
+    {
+        error_ = "timed out waiting for";
+        size_t index = 0;
+        for (const auto& [stream, _] : profiles_)
+        {
+            if (!seen_[index++])
+                error_ += " " + std::string(core::EnumNameOrbbecEgoCameraStream(stream));
+        }
+    }
+    if (!error_.empty())
+        throw std::runtime_error(error_);
+}
+
+} // namespace detail
+
+void EgoCamera::Impl::start_video(const std::shared_ptr<ob::Config>& pipeline_config)
+{
+    const auto readiness = std::make_shared<detail::VideoStartupReadiness>(initial_video_profiles_);
+    try
+    {
+        pipeline_->start(pipeline_config,
+                         [this, readiness](std::shared_ptr<ob::FrameSet> frame_set)
+                         {
+                             if (!frame_set || !accepting_callbacks_.load(std::memory_order_acquire))
+                                 return;
+                             if (capture_active_.load(std::memory_order_acquire))
+                                 receive_video_frame_set(std::move(frame_set));
+                             else
+                                 readiness->observe(*frame_set);
+                         });
         video_pipeline_started_ = true;
     }
     catch (const ob::Error& error)
@@ -292,47 +284,23 @@ void EgoCamera::Impl::start_initial_video(const std::shared_ptr<ob::Config>& pip
                                  " rejected simultaneous profiles [" + describe_profiles(active_profiles_) +
                                  "]: " + error.what());
     }
-}
-
-void EgoCamera::Impl::wait_for_video_readiness(const std::shared_ptr<VideoStartupReadiness>& readiness)
-{
-    const auto& expected_frames = readiness->expected_frames;
-    std::string readiness_error;
+    try
     {
-        std::unique_lock<std::mutex> lock(readiness->mutex);
-        const bool ready = wait_capture_ready(
-            readiness->wake, lock, std::chrono::seconds(10),
-            [&readiness] { return readiness->complete.load(std::memory_order_acquire) || !readiness->error.empty(); },
-            config_.stop_requested);
-        if (!ready)
-        {
-            readiness_error = "timed out waiting for";
-            for (size_t index = 0; index < expected_frames.size(); ++index)
-            {
-                if (!readiness->seen[index])
-                    readiness_error += " " + expected_frames[index].name;
-            }
-        }
-        else
-            readiness_error = readiness->error;
+        readiness->wait(config_.stop_requested);
     }
-    if (!readiness_error.empty())
+    catch (const CaptureCancelled&)
+    {
+        throw;
+    }
+    catch (const std::runtime_error& error)
     {
         throw std::runtime_error("Ego uid=" + selected_device_uid_ + " firmware=" + selected_firmware_ +
                                  " active profiles [" + describe_profiles(active_profiles_) +
-                                 "] failed readiness: " + readiness_error);
+                                 "] failed readiness: " + error.what());
     }
 }
 
-void EgoCamera::Impl::start_recovered_video(const std::shared_ptr<ob::Config>& pipeline_config)
-{
-    pipeline_ = std::make_unique<ob::Pipeline>(device_);
-    pipeline_->start(pipeline_config, [this](std::shared_ptr<ob::FrameSet> frame_set)
-                     { receive_video_frame_set(std::move(frame_set)); });
-    video_pipeline_started_ = true;
-}
-
-void EgoCamera::Impl::wait_for_recovered_video_readiness()
+void EgoCamera::Impl::wait_for_video_delivery()
 {
     const auto ready = [this]
     {
@@ -450,30 +418,16 @@ void EgoCamera::Impl::process_frame_set(const std::shared_ptr<ob::FrameSet>& fra
         return;
     for (const auto& stream : streams_)
     {
-        const auto raw_frame = frame_set->getFrame(to_ob_frame(stream.camera));
-        if (!raw_frame)
-            continue;
-        const auto frame = raw_frame->as<ob::VideoFrame>();
+        const auto& expected = initial_video_profiles_.at(stream.camera);
+        const auto frame = detail::matching_video_frame(*frame_set, stream.camera, expected);
         if (!frame)
-            throw std::runtime_error("Ego video frameset contained a non-video frame");
-
-        const auto profile = frame->getStreamProfile()->as<ob::VideoStreamProfile>();
-        const auto expected = active_profiles_.at(stream.camera);
-        if (!profile || frame->getWidth() != expected->getWidth() || frame->getHeight() != expected->getHeight() ||
-            frame->getFormat() != expected->getFormat() || profile->getFps() != expected->getFps())
-        {
-            throw std::runtime_error("Ego " + std::string(core::EnumNameOrbbecEgoCameraStream(stream.camera)) +
-                                     " delivered a frame outside the selected active profile " +
-                                     std::to_string(expected->getWidth()) + "x" +
-                                     std::to_string(expected->getHeight()) + "@" + std::to_string(expected->getFps()) +
-                                     " " + ob::TypeHelper::convertOBFormatTypeToString(expected->getFormat()));
-        }
+            continue;
         CapturedFrame captured;
         captured.metadata.stream = stream.camera;
         captured.metadata.sequence_number = frame->getIndex();
-        captured.metadata.width = frame->getWidth();
-        captured.metadata.height = frame->getHeight();
-        captured.metadata.fps = profile->getFps();
+        captured.metadata.width = expected.width;
+        captured.metadata.height = expected.height;
+        captured.metadata.fps = expected.fps;
         captured.metadata.pixel_format = stream.pixel_format;
         captured.metadata.encoded_bytes = frame->getDataSize();
         captured.metadata.capture_epoch = capture_epoch_;
