@@ -326,6 +326,14 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
     how to record is hidden while a live guide leads. A take's start, its being kept and its being discarded make
     a sound (`calibrationCues.ts`: spoken where the browser has a voice, tones where it has none); a checkbox
     under the buttons switches the sounds off, kept per browser in `localStorage` under `egocap.calibrationCues`.
+  - *The take that holds the recorder* (`WaitingTake.tsx`). An interrupted take keeps the recorder from starting
+    any other, and the recording page's Recover and Discard for it are behind a tool's dialog. The page provides
+    its pending takes and its two commands around every tool (`PendingTakesContext`, the same
+    `PendingTakeControls` End of day is handed), and the take recorder and the Glove calibration tool draw the
+    open session's take with them wherever they offer a start: `PendingTakeActions` for the buttons and the
+    backend's note, `DiscardTakeDialog` for the question, `TakeResultBody` for what became of a take resolved
+    there. Escape over the question keeps the take and does not reach the tool under it, and the take keys do
+    nothing while it is open.
   - *Glove calibration* (`GloveCalibrationDialog.tsx`, `glovesApi.ts`) runs the glove maker's own calibration
     for the operator. Every call names the page's operator, and each reply is the state as it stands for that
     operator. Opening the tool has the operator's files looked for (`POST /api/gloves/operator`) and changes

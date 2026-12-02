@@ -1151,6 +1151,104 @@ describe("the take keys while a calibration tool records", () => {
   });
 });
 
+describe("an interrupted take while a calibration tool is open", () => {
+  const WAITS = "an interrupted take is waiting; recover or discard it on the recording page first";
+  /** What Settings and the headset tool read. The recorder refuses a calibration take while `refusing` is set, and
+   * has one to read about once a start was accepted. */
+  function station(state: { refusing: boolean; started?: boolean }) {
+    const answers: Record<string, unknown> = {
+      "/api/setup": SETUP_READY,
+      "/api/stations": STATIONS_FIXTURE,
+      "/api/operator-settings": OPERATOR_WITH_CAMERAS_FIXTURE,
+      "/api/tools": { tools: TOOLS_FIXTURE },
+      "/api/task-files": { files: [], imported: [] },
+      "/api/calibration": OVERVIEW_FIXTURE,
+    };
+    const fetched = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/calibration/recording" && init?.method === "POST") {
+        if (state.refusing) return new Response(JSON.stringify({ detail: WAITS }), { status: 409 });
+        state.started = true;
+        return new Response(JSON.stringify(CAMERA_RECORDING_FIXTURE), { status: 200 });
+      }
+      // Until a calibration take was started in this run, a look for one finds none.
+      if (url.startsWith("/api/calibration/recording")) {
+        return state.started === true ? new Response(JSON.stringify(CAMERA_RECORDING_FIXTURE), { status: 200 }) : new Response(JSON.stringify({ detail: "no calibration recording has been started" }), { status: 404 });
+      }
+      return url in answers ? new Response(JSON.stringify(answers[url]), { status: 200 }) : new Response("{}", { status: 503 });
+    });
+    vi.stubGlobal("fetch", fetched);
+    return fetched;
+  }
+  /** The recorder with an interrupted take of the open session, which can only be discarded. */
+  const interrupted = () => recording({ episodePhase: "RECOVERY_REQUIRED", readyToRecord: false, lastResult: takeResult("interrupted"), pendingTakes: [pendingTake()] });
+
+  /** Open the headset tool from Settings and go to its Record step. */
+  async function toRecordStep() {
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Settings" })).getByRole("button", { name: "Devices" }));
+    const tools = await screen.findByRole("region", { name: "Calibration tools" });
+    const row = within(tools).getAllByRole("listitem").find((item) => item.querySelector(".settings-list-name")?.textContent === "Headset calibration") as HTMLElement;
+    fireEvent.click(within(row).getByRole("button", { name: "Open" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Continue to recording" }));
+    return screen.getByRole("dialog", { name: "Headset calibration" });
+  }
+
+  it("is cleared from the tool: the page's own Discard is offered in the dialog, sends the page's command, and the start then works without closing it", async () => {
+    const state = { refusing: true };
+    station(state);
+    const send = vi.fn().mockResolvedValue({ outcome: "ok", reason: null });
+    const { container, rerender } = mount({ controlToken: "token", operatorToken: "alex", sendRecordingCommand: send, recordingSnapshot: interrupted() });
+    const tool = await toRecordStep();
+    // The page's own buttons for the take are behind the tool, on a page that takes no input: the dead end.
+    const behind = container.querySelector(".op-body") as HTMLElement;
+    expect(behind.hasAttribute("inert")).toBe(true);
+    expect(within(behind).getByRole("button", { name: "Discard take 1", hidden: true })).toBeTruthy();
+    // The tool names the take and offers the same button.
+    const waiting = within(tool).getByRole("region", { name: "Take holding the recorder" });
+    expect(within(waiting).getByRole("heading").textContent).toMatch(/^Take 1 was interrupted and is waiting/);
+    expect(within(waiting).getByText(CAMERA_STOPPED)).toBeTruthy();
+    fireEvent.click(within(tool).getByRole("button", { name: "Start recording" }));
+    expect(await within(tool).findByText(`Not started: ${WAITS}`)).toBeTruthy();
+    fireEvent.click(within(waiting).getByRole("button", { name: "Discard take 1" }));
+    const question = screen.getByRole("alertdialog", { name: "Discard take 1?" });
+    // Escape over the question keeps the take and leaves the tool open.
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Headset calibration" })).toBeTruthy();
+    expect(send).not.toHaveBeenCalled();
+    expect(question.isConnected).toBe(false);
+    fireEvent.click(within(waiting).getByRole("button", { name: "Discard take 1" }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Discard take 1" }));
+    // The same command, for the same take and batch, on the page's own connection.
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith("discard_pending", { batch_id: "b1", episode_id: `${SESSION}/episode_1` });
+    // The recorder lets go of the take; the page's next snapshot says so, and the tool is still open.
+    state.refusing = false;
+    stubSession({ controlToken: "token", operatorToken: "alex", sendRecordingCommand: send, recordingSnapshot: recording({ lastResult: takeResult("discarded") }) });
+    rerender(<App />);
+    await act(async () => {});
+    // The tool says what became of the take, in the page's words for a result, and offers nothing more for it.
+    const cleared = within(screen.getByRole("dialog", { name: "Headset calibration" })).getByRole("region", { name: "Take holding the recorder" });
+    expect(within(cleared).getByRole("heading").textContent).toMatch(/^Take 1 discarded/);
+    expect(within(cleared).queryByRole("button")).toBeNull();
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Headset calibration" })).getByRole("button", { name: "Start recording" }));
+    expect(await screen.findByRole("button", { name: "Stop and keep" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Take holding the recorder" })).toBeNull();
+  });
+
+  it("offers Recover in the tool for a take that can be finished, and sends the page's Recover for it", async () => {
+    station({ refusing: true });
+    const send = vi.fn().mockResolvedValue({ outcome: "ok", reason: null });
+    const sealed = pendingTake({ phase: "SEALED", recoverable: true, recoverNote: RECOVER_RUNS_CHECKS, durationMs: 2000 });
+    const held = recording({ episodePhase: "RECOVERY_REQUIRED", readyToRecord: false, lastResult: takeResult("interrupted"), pendingTakes: [sealed] });
+    mount({ controlToken: "token", operatorToken: "alex", sendRecordingCommand: send, recordingSnapshot: held });
+    const tool = await toRecordStep();
+    const waiting = within(tool).getByRole("region", { name: "Take holding the recorder" });
+    fireEvent.click(within(waiting).getByRole("button", { name: "Recover take 1" }));
+    expect(send).toHaveBeenCalledWith("recover_pending", { batch_id: "b1", episode_id: `${SESSION}/episode_1` });
+  });
+});
+
 describe("resizing the side panel", () => {
   const widthOf = (container: HTMLElement) =>
     (container.querySelector(".op-body") as HTMLElement).style.getPropertyValue("--op-sidebar-width");

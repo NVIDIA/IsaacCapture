@@ -18,7 +18,11 @@ import {
   fakeRecorderBackend,
 } from "./calibrationTestDoubles";
 import type { CalibrationRecording, CalibrationRecordingRequest, LiveCheckRecord, LiveCheckStatus } from "./calibrationTypes";
+import type { PendingTakeControls } from "./PendingTakesCard";
+import { earlierTake, pendingTake, rejectedDataTake, takeResult } from "./recordingTestDoubles";
+import type { PendingTake, RecordingCommandResult } from "./recordingTypes";
 import { SettingsHttpError } from "./settingsApi";
+import { PendingTakesContext } from "./WaitingTake";
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => {
@@ -1330,6 +1334,98 @@ describe("the take keys", () => {
     expect(page).not.toHaveBeenCalled();
     // One take was started, and then stopped: each press acted once, here.
     expect(asked(backend)).toEqual([1, 1, 0]);
+  });
+});
+
+describe("a take that holds the recorder", () => {
+  const WAITS = "an interrupted take is waiting; recover or discard it on the recording page first";
+  /** The page's takes and commands around the recorder, as the page provides them around a tool. */
+  function pageWith(takes: PendingTake[], overrides: Partial<Pick<PendingTakeControls, "lastResult" | "blockedReason">> = {}) {
+    const ok: RecordingCommandResult = { outcome: "ok", reason: null };
+    return { takes, lastResult: null, blockedReason: null, recover: vi.fn(async (_take: PendingTake) => ok), discard: vi.fn(async (_take: PendingTake) => ok), ...overrides };
+  }
+  /** The recorder inside a page that hands it those takes. */
+  async function renderInPage(page: PendingTakeControls, backend = fakeRecorderBackend()) {
+    const props = { request: CAMERA_REQUEST, controlToken: "tok", instructions: [], onSaved: vi.fn(), onRecordingChange: vi.fn(), backend };
+    const tree = (controls: PendingTakeControls) => (
+      <PendingTakesContext.Provider value={controls}>
+        <CalibrationRecorder {...props} />
+      </PendingTakesContext.Provider>
+    );
+    const utils = render(tree(page));
+    await settle();
+    return { backend, show: (next: PendingTakeControls) => utils.rerender(tree(next)) };
+  }
+  const waitingTake = () => screen.queryByRole("region", { name: "Take holding the recorder" });
+
+  it("shows the take that would have a start refused, with the page's buttons for it, beside Start recording", async () => {
+    await renderInPage(pageWith([pendingTake()]));
+    expect(within(waitingTake() as HTMLElement).getByRole("heading").textContent).toMatch(/^Take 1 was interrupted and is waiting/);
+    expect(buttons()).toEqual(["Discard take 1", "Start recording"]);
+  });
+
+  it("shows nothing of it without a page around, where no take holds the recorder, and for takes that hold nothing", async () => {
+    await renderRecorder();
+    expect(waitingTake()).toBeNull();
+    cleanup();
+    await renderInPage(pageWith([]));
+    expect(waitingTake()).toBeNull();
+    cleanup();
+    await renderInPage(pageWith([rejectedDataTake(), earlierTake()]));
+    expect(waitingTake()).toBeNull();
+    expect(buttons()).toEqual(["Start recording"]);
+  });
+
+  it("clears the way from the tool: the refused start, the discard through the page's command, and a start that then works", async () => {
+    const backend = fakeRecorderBackend();
+    backend.start.mockRejectedValueOnce(new SettingsHttpError(WAITS, 409));
+    const page = pageWith([pendingTake()], { lastResult: takeResult("interrupted") });
+    const { show } = await renderInPage(page, backend);
+    fireEvent.click(button("Start recording"));
+    await settle();
+    // The refusal sends the operator to the recording page; the same two buttons are right here.
+    expect(screen.getByText(`Not started: ${WAITS}`)).toBeTruthy();
+    fireEvent.click(button("Discard take 1"));
+    fireEvent.click(within(screen.getByRole("alertdialog", { name: "Discard take 1?" })).getByRole("button", { name: "Discard take 1" }));
+    expect(page.discard).toHaveBeenCalledWith(page.takes[0]);
+    await settle();
+    // The page's next snapshot has the take gone; the tool says what became of it and starts its own.
+    show({ ...page, takes: [], lastResult: takeResult("discarded") });
+    expect(within(waitingTake() as HTMLElement).getByRole("heading").textContent).toMatch(/^Take 1 discarded/);
+    fireEvent.click(button("Start recording"));
+    await settle();
+    expect(backend.start).toHaveBeenCalledTimes(2);
+    expect(buttons()).toEqual(["Stop and keep", "Discard"]);
+    // While the tool's own take records, nothing is said of takes that wait.
+    expect(waitingTake()).toBeNull();
+  });
+
+  it("shows it again once the tool's own take was interrupted, where Record again is offered", async () => {
+    const page = pageWith([]);
+    const { backend, show } = await renderInPage(page);
+    fireEvent.click(button("Start recording"));
+    await settle();
+    backend.recording = { ...CAMERA_RECORDING_FIXTURE, phase: "failed", problem: "the take was interrupted and waits unfinished; recover or discard it on the recording page to go on" };
+    show({ ...page, takes: [pendingTake()], lastResult: takeResult("interrupted") });
+    await settle(RECORDER_POLL_MS);
+    expect(screen.getByText(/^The take was not kept: the take was interrupted and waits unfinished/)).toBeTruthy();
+    expect(buttons()).toEqual(["Discard take 1", "Record again"]);
+  });
+
+  it("gives the take keys to nothing while the discard question is open, and Escape there keeps the take", async () => {
+    const page = pageWith([pendingTake()]);
+    const { backend } = await renderInPage(page);
+    fireEvent.click(button("Discard take 1"));
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "s" });
+    await settle();
+    expect(backend.start).not.toHaveBeenCalled();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(page.discard).not.toHaveBeenCalled();
+    // With the question answered, S is Start recording's again.
+    fireEvent.keyDown(document.body, { key: "s" });
+    await settle();
+    expect(backend.start).toHaveBeenCalledTimes(1);
   });
 });
 

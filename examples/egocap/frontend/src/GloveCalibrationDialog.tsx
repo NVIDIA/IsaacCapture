@@ -25,7 +25,7 @@
  * Ready, or the button that starts a calibration, and A presses Cancel. W does nothing: a step ends when the
  * glove software has read it, and the backend has no call that ends one early.
  */
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { missingCredentials, reasonSentence } from "./calibrationApi";
 import type { CalibrationDialogProps } from "./calibrationTypes";
 import {
@@ -45,6 +45,7 @@ import {
 } from "./glovesApi";
 import { Card, errorMessage, useEscapeToClose, useModalFocus, type Loaded } from "./settingsParts";
 import { KeyHint, TAKE_KEYS, useTakeKeys } from "./takeKeys";
+import { PendingTakesContext, WaitingTake } from "./WaitingTake";
 
 /** How often the state is read while the dialog is open: fast enough for a timed step's progress to move, and
  * well inside the time the backend allows a calibration to go unasked after. */
@@ -435,15 +436,20 @@ export function GloveCalibrationDialog({ onClose, controlToken, operatorName, ba
     send("cancel", () => backend.cancel(controlToken, operator, id));
   };
 
+  // A calibration is refused while an interrupted take holds the recorder. The recording page's two buttons for
+  // that take are behind this dialog, so it shows them itself; the question before a discard opens over it.
+  const pendingTakes = useContext(PendingTakesContext);
+  const [questionOpen, setQuestionOpen] = useState(false);
   // What S and A press right now. Each is its button's own handler, offered only while that button is shown and
-  // not held; W has no button here, so it is taken and does nothing.
+  // not held; W has no button here, so it is taken and does nothing. None while that question is open.
   const loaded = state.kind === "loaded" && missing === null ? state.value : null;
   const stepWaits = active && run.phase === "awaiting_step" && run.step !== null;
   const startOffered = loaded !== null && !active && loaded.can_save;
+  const keysFree = sending === null && !questionOpen;
   useTakeKeys(dialogRef, {
-    [TAKE_KEYS.start]: sending !== null ? null : stepWaits ? ready : startOffered ? start : null,
+    [TAKE_KEYS.start]: !keysFree ? null : stepWaits ? ready : startOffered ? start : null,
     [TAKE_KEYS.stop]: null,
-    [TAKE_KEYS.discard]: loaded !== null && active && sending === null && run.phase !== "stopping" ? cancel : null,
+    [TAKE_KEYS.discard]: loaded !== null && active && keysFree && run.phase !== "stopping" ? cancel : null,
   });
 
   /** Close the dialog; over a calibration it started, ask first, since closing cancels it. */
@@ -599,6 +605,8 @@ export function GloveCalibrationDialog({ onClose, controlToken, operatorName, ba
           {/* Said only at a station with gloves: elsewhere capture loads nobody's files, which the note above says. */}
           {gloves.uses_gloves && !gloves.current && <p className="settings-note">{elsewhereWords(gloves, forOperator)}</p>}
           {!gloves.can_save && <p className="settings-note tone-warning">A calibration made here could not be saved: the backend was not told where the glove calibration files are kept. Whoever looks after the station sets that when starting it.</p>}
+          {/* The take that would have the start refused, with the way to clear it. */}
+          {pendingTakes !== null && <WaitingTake controls={pendingTakes} onQuestionChange={setQuestionOpen} />}
           <div className="settings-actions">
             {/* Held, not disabled, while a request is on its way: disabling the focused button would drop focus out of the dialog. */}
             <button type="button" className="settings-primary" aria-disabled={sending !== null || !gloves.can_save} aria-busy={sending === "start"} aria-keyshortcuts={TAKE_KEYS.start} onClick={gloves.can_save ? start : undefined}>

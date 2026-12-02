@@ -49,10 +49,12 @@ import type { UploadLine } from "./uploadApi";
 import { UploadMark, markShape } from "./uploadMarks";
 import { useUploadStatus } from "./useUploadStatus";
 import { useSetup } from "./useSetup";
+import { PendingTakesContext } from "./WaitingTake";
 import { WrapUpDialog } from "./WrapUpDialog";
 import { useOperatorSettings } from "./useOperatorSettings";
 import { buildRecordingActions } from "./recordingActions";
 import { computeEligibility, withOperatorGate } from "./recordingEligibility";
+import type { PendingTakeControls } from "./PendingTakesCard";
 import type { PendingTake, RecordingActions } from "./recordingTypes";
 import type { RecordingPhase } from "./recordingUiReducer";
 
@@ -647,6 +649,17 @@ export default function App() {
   /** One of the two commands for a pending take, against the batch that is current when it is sent. */
   const pendingCommand = (send: RecordingActions["onRecoverPending"]) => (take: PendingTake) =>
     send === undefined || recordingSnapshot === null ? Promise.reject(new Error("not connected")) : send({ batchId: recordingSnapshot.batchId, episodeId: take.episodeId });
+  // The takes that wait and the two commands, as End of day and the calibration tools are handed them.
+  const pendingControls: PendingTakeControls | null =
+    recordingSnapshot === null
+      ? null
+      : {
+          takes: recordingSnapshot.pendingTakes,
+          lastResult: recordingSnapshot.lastResult,
+          blockedReason: resolveBlocked,
+          recover: pendingCommand(recordingActions.onRecoverPending),
+          discard: pendingCommand(recordingActions.onDiscardPending),
+        };
   /** Open the place a step of the start-of-day flow is dealt with. */
   const openStep = (step: OpenableStep) => {
     if (step === "wrap_up") setDialog("wrap_up");
@@ -676,25 +689,19 @@ export default function App() {
             openSettings("upload");
           }}
           controlToken={controlToken}
-          pending={
-            recordingSnapshot === null
-              ? null
-              : {
-                  takes: recordingSnapshot.pendingTakes,
-                  lastResult: recordingSnapshot.lastResult,
-                  blockedReason: resolveBlocked,
-                  recover: pendingCommand(recordingActions.onRecoverPending),
-                  discard: pendingCommand(recordingActions.onDiscardPending),
-                }
-          }
+          pending={pendingControls}
         />
       )}
-      {/* A tool is mounted only while open too: each opening reads afresh what is installed and what is in progress. */}
-      {/* One camera calibration tool behind two entries of the list, each set to its cameras. */}
-      {dialog === "headset_calibration" && <HeadsetCalibrationDialog subject="head" onClose={closeTool} controlToken={controlToken} operatorName={operatorToken} />}
-      {dialog === "wrist_camera_calibration" && <HeadsetCalibrationDialog subject="wrist" onClose={closeTool} controlToken={controlToken} operatorName={operatorToken} />}
-      {dialog === "glove_calibration" && <GloveCalibrationDialog onClose={closeTool} controlToken={controlToken} operatorName={operatorToken} />}
-      {dialog === "rectification" && <RectificationDialog onClose={closeTool} controlToken={controlToken} operatorName={operatorToken} />}
+      {/* A tool is mounted only while open too: each opening reads afresh what is installed and what is in progress.
+          Each is given the takes that wait and the two commands for them: a tool's take cannot start while one
+          holds the recorder, and the page's own buttons for it are behind the tool. */}
+      <PendingTakesContext.Provider value={pendingControls}>
+        {/* One camera calibration tool behind two entries of the list, each set to its cameras. */}
+        {dialog === "headset_calibration" && <HeadsetCalibrationDialog subject="head" onClose={closeTool} controlToken={controlToken} operatorName={operatorToken} />}
+        {dialog === "wrist_camera_calibration" && <HeadsetCalibrationDialog subject="wrist" onClose={closeTool} controlToken={controlToken} operatorName={operatorToken} />}
+        {dialog === "glove_calibration" && <GloveCalibrationDialog onClose={closeTool} controlToken={controlToken} operatorName={operatorToken} />}
+        {dialog === "rectification" && <RectificationDialog onClose={closeTool} controlToken={controlToken} operatorName={operatorToken} />}
+      </PendingTakesContext.Provider>
       <SettingsPanel
         key={settingsOpenings}
         initialTab={settingsTab}

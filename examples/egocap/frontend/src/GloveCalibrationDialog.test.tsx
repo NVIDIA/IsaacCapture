@@ -8,7 +8,9 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { GLOVE_CALIBRATION_NOTES, GLOVE_KEYS_NOTE, GLOVE_REFRESH_MS, GloveCalibrationDialog, NEW_OPERATOR_STEPS_TITLE, REAL_GLOVE_CALIBRATION_BACKEND, SOFTWARE_SAYS, newOperatorHint, outcomeLines, savedHint, type GloveCalibrationDialogProps } from "./GloveCalibrationDialog";
 import { cancelGloveCalibration, confirmGloveStep, fetchGloves, lookUpGloveFiles, startGloveCalibration, type GloveState } from "./glovesApi";
 import { CANCELLED, COMING_BACK, GLOVES_ELSEWHERE, GLOVES_LOADED, GLOVES_MISSING, KEPT, NO_PAIR, RESTARTING, RIGHT_REFUSED, SAVED, STALE_STEP, TAKE_FIRST, fakeGloves, refusal, step, withRun, type FakeGloves } from "./glovesTestDoubles";
+import { pendingTake } from "./recordingTestDoubles";
 import { SettingsHttpError } from "./settingsApi";
+import { PendingTakesContext } from "./WaitingTake";
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => {
@@ -652,6 +654,40 @@ describe("the S and A keys", () => {
     expect(page).not.toHaveBeenCalled();
     // S started the step; W did nothing; A found the change still on its way.
     expect(asked(backend)).toEqual([0, 1, 0]);
+  });
+});
+
+describe("a take that holds the recorder", () => {
+  it("shows the take that has a calibration refused with the page's buttons for it, over Start, and sends the page's Discard", async () => {
+    const take = pendingTake();
+    const page = { takes: [take], lastResult: null, blockedReason: null, recover: vi.fn(async () => ({ outcome: "ok" as const, reason: null })), discard: vi.fn(async () => ({ outcome: "ok" as const, reason: null })) };
+    const backend = fakeGloves();
+    render(
+      <PendingTakesContext.Provider value={page}>
+        <GloveCalibrationDialog onClose={vi.fn()} controlToken="tok" operatorName="Alex" backend={backend} />
+      </PendingTakesContext.Provider>,
+    );
+    await settle();
+    // The recorder holds the take, so the backend refuses the calibration in its own sentence.
+    backend.refuse = refusal("an interrupted take is waiting; recover or discard it on the recording page first");
+    const waiting = within(dialog()).getByRole("region", { name: "Take holding the recorder" });
+    expect(waiting.compareDocumentPosition(button("Start calibration")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(button("Start calibration"));
+    await settle();
+    expect(within(dialog()).getByRole("alert").textContent).toBe("An interrupted take is waiting; recover or discard it on the recording page first.");
+    // The question opens over the tool; S does not start a calibration under it, and Escape keeps the take and the tool.
+    fireEvent.click(within(waiting).getByRole("button", { name: "Discard take 1" }));
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "s" });
+    await settle();
+    expect(backend.start).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Discard take 1" }));
+    expect(page.discard).toHaveBeenCalledWith(take);
+    await settle();
+  });
+
+  it("shows nothing of it without a page around or while no take holds the recorder", async () => {
+    await renderDialog();
+    expect(within(dialog()).queryByRole("region", { name: "Take holding the recorder" })).toBeNull();
   });
 });
 

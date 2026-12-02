@@ -3045,6 +3045,55 @@ async def test_a_calibration_take_stopped_on_the_recording_page_gives_the_task_b
     assert (await world.service.poll_recording())["phase"] == "saved"
 
 
+async def test_a_tools_take_interrupted_at_its_stop_waits_and_the_pages_discard_frees_the_tool(real, monkeypatch):
+    """The whole path of a calibration take that is interrupted, on the real recorder: how it comes to wait,
+    where it is listed, which of the page's two commands it takes, and that the tool starts again after."""
+    world = real
+    stale = "tracking source is stale or has no sample yet"
+    coordinator = world.context.coordinator
+    started = await world.service.start_recording(CAMERA_TAKE)
+    assert started["phase"] == "recording"
+    episode_id = world.context.snapshot()["current_episode_id"]
+    # A source the take needs goes stale, and the operator stops the take: the recorder keeps no take whose
+    # source it lost, and does not remove it either.
+    monkeypatch.setattr(coordinator, "_readiness_check", lambda: (False, stale))
+    stopped = await world.service.stop_recording()
+    assert (stopped["phase"], stopped["problem"]) == ("failed", TAKE_INTERRUPTED)
+    # The page lists it as the open session's take that holds Record, under the calibration task it was
+    # recorded for, with the recorder's reason; its own task text is back.
+    snapshot = world.context.snapshot()
+    assert (snapshot["episode_phase"], snapshot["current_episode_id"]) == ("RECOVERY_REQUIRED", episode_id)
+    assert (
+        snapshot["last_result"]["outcome"] == "interrupted" and snapshot["last_result"]["episode_id"] == episode_id
+    )
+    [waiting] = snapshot["pending_takes"]
+    assert (waiting["episode_id"], waiting["current"], waiting["task"]) == (episode_id, True, CALIBRATION_TASK)
+    # Cut off while it was being written, it can only be discarded, which the row says.
+    assert (waiting["phase"], waiting["recoverable"], waiting["discardable"]) == ("WRITING", False, True)
+    assert waiting["recover_note"].endswith("It can only be discarded.")
+    assert snapshot["task_text"] == "Pour water."
+    # With the source back, the tool is still refused: the take waits, whatever the devices do.
+    monkeypatch.setattr(coordinator, "_readiness_check", lambda: (True, None))
+    await refused(world.service.start_recording(CAMERA_TAKE), 409, INTERRUPTED_TAKE_WAITS)
+    # The page's Recover is refused for it in the page's own sentence, and changes nothing.
+    recover = await handle_recording_command(
+        page_command(world, "recover_pending", episode_id=episode_id), world.context
+    )
+    assert recover["outcome"] == "rejected" and "discard it" in recover["reason"]
+    await refused(world.service.start_recording(CAMERA_TAKE), 409, INTERRUPTED_TAKE_WAITS)
+    # The page's Discard removes it: the recorder is idle, nothing waits, and no restart was needed.
+    discard = await handle_recording_command(
+        page_command(world, "discard_pending", episode_id=episode_id), world.context
+    )
+    assert (discard["outcome"], discard["snapshot"]["episode_phase"]) == ("ok", "IDLE")
+    assert (
+        discard["snapshot"]["pending_takes"] == [] and discard["snapshot"]["last_result"]["outcome"] == "discarded"
+    )
+    again = await world.service.start_recording(CAMERA_TAKE)
+    assert again["phase"] == "recording"
+    await world.service.cancel_recording()
+
+
 async def test_a_take_started_right_after_a_calibration_take_is_recorded_under_the_operators_task(real):
     world = real
     await world.service.start_recording(CAMERA_TAKE)

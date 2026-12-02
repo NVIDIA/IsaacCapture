@@ -3956,6 +3956,40 @@ below for the narrow/stacked layout). */
   color: var(--text-secondary);
 }
 
+/* The take that holds the recorder, in a tool: set apart from the tool's own take by a warning edge, as the
+   recording page marks a take that waits. */
+.calib-waiting-take {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--warning);
+  border-radius: var(--radius-chip);
+  background: var(--surface-raised);
+}
+
+.calib-waiting-take-name {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-3);
+  font-size: 15px;
+}
+
+.calib-waiting-take .settings-note,
+.calib-waiting-take .pending-take-reason {
+  margin: 0;
+}
+
+/* The page lays the take's buttons beside its result, so their box has a width to grow to; under one another,
+   as here, that width would be read as a height. */
+.calib-waiting-take .pending-take-actions {
+  flex: none;
+  max-width: 520px;
+}
+
 /* The key that presses a button, shown close beside it: drawn as the Settings list of shortcuts draws a key. */
 .take-key {
   padding: 2px 6px;

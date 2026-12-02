@@ -77,6 +77,28 @@ In Glove calibration:
 there is no call that ends one early. Ready still takes keyboard focus when a step waits, so Enter starts the step
 as well. Mind that `s` on the tool's first screen starts a calibration, which pauses the cameras and tracking.
 
+### A take that holds the recorder
+
+The recorder keeps no take whose capture source it lost, and does not remove one either: a take that is stopped,
+or is being recorded, while a source it needs has gone stale becomes an **interrupted** take, and waits. Until the
+operator recovers or discards it the recorder starts no other take, a calibration tool's included: the tool says
+*Not started: an interrupted take is waiting; recover or discard it on the recording page first*, and of its own
+take that was interrupted, *The take was not kept: the take was interrupted and waits unfinished; recover or
+discard it on the recording page to go on*. Devices that come back do not clear it.
+
+The recording page shows that take above the cameras with its two buttons, but a tool is a dialog over the page,
+so those buttons are behind it. A tool that records a take, and the Glove calibration tool, therefore show the
+same take wherever they offer to start: *Take 3 was interrupted and is waiting*, the session it is in, the task
+it was recorded for, the recorder's reason, and the recording page's own **Recover take 3** and **Discard take
+3**. They are the same two commands, with the same sentences and the same question before anything is removed.
+Which of the two a take is offered is the backend's to say: a take cut off while it was being written can only be
+discarded; a complete one can be recovered. Once the take is resolved the tool says what became of it (*Take 3
+discarded*) and its own take starts, without closing the tool.
+
+A take the backend then refuses to recover and to discard, with its reason beside the buttons, is not cleared by
+any page: that is the recorder's own state, and the reason names it (one such reason ends *restart the
+recorder*).
+
 ## The calibration directory
 
 One flat directory for the machine the backend runs on: `EGOCAP_CALIBRATION_DIR`, else `<data root>/calibration`

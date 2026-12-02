@@ -23,10 +23,14 @@
  * The recording page's keys work here as well, for an operator whose hands are full: S starts the take, W stops
  * and keeps it, A discards it. Each key calls the handler of the button it is shown beside.
  *
+ * A take that was interrupted holds the recorder until it is recovered or discarded, and a start is refused
+ * meanwhile. The recording page's two buttons for that take are behind the tool's dialog, so the recorder shows
+ * the take with the same two buttons wherever it offers to start one (`WaitingTake`).
+ *
  * The dialog around it guards its close by what the recorder tells it: that a take is being recorded, and that
  * a start is on its way, which the backend finishes whether or not the page waits for it.
  */
-import { useEffect, useReducer, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useContext, useEffect, useReducer, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import {
   cancelCalibrationRecording,
   fetchCalibrationCheck,
@@ -44,6 +48,7 @@ import { sentence } from "./sentence";
 import { SettingsHttpError } from "./settingsApi";
 import { errorMessage } from "./settingsParts";
 import { KeyHint, TAKE_KEYS, useTakeKeys } from "./takeKeys";
+import { PendingTakesContext, WaitingTake } from "./WaitingTake";
 
 /** The calls the recorder makes; the real routes unless a test passes fakes. */
 export interface CalibrationRecorderBackend {
@@ -866,12 +871,16 @@ export function CalibrationRecorder({
       .finally(() => setPending(null));
   };
 
+  // The page's takes that wait, and whether the question before one is discarded is open over the tool.
+  const pendingTakes = useContext(PendingTakesContext);
+  const [questionOpen, setQuestionOpen] = useState(false);
   // Each key is its button's: offered only in the stage that shows the button, and guarded by the same handler.
+  // None while the discard question is open: it is a dialog over this one, and the keys are not its answers.
   const startOffered = stage === "before" || stage === "ended";
   useTakeKeys(section, {
-    [TAKE_KEYS.start]: startOffered ? start : null,
-    [TAKE_KEYS.stop]: active ? () => end("stop") : null,
-    [TAKE_KEYS.discard]: active ? () => end("cancel") : null,
+    [TAKE_KEYS.start]: startOffered && !questionOpen ? start : null,
+    [TAKE_KEYS.stop]: active && !questionOpen ? () => end("stop") : null,
+    [TAKE_KEYS.discard]: active && !questionOpen ? () => end("cancel") : null,
   });
 
   const ending = pending === "stop" || pending === "cancel" || recording?.phase === "stopping";
@@ -954,6 +963,8 @@ export function CalibrationRecorder({
               : `The take was not kept: ${shown.problem ?? "the recorder gave no reason"}`}
         </p>
       )}
+      {/* Wherever a take could be started: the take that would have the start refused, with the way to clear it. */}
+      {startOffered && pendingTakes !== null && <WaitingTake controls={pendingTakes} onQuestionChange={setQuestionOpen} />}
       {startOffered && (
         <div className="settings-actions">
           <button type="button" className="settings-primary" aria-busy={starting} aria-disabled={starting} aria-keyshortcuts={TAKE_KEYS.start} onClick={start}>
