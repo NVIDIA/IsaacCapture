@@ -110,6 +110,7 @@ TOOLS: tuple[dict[str, Any], ...] = (
             "then fit and install where each glove's wrist sits relative to its controller."
         ),
         "applies_to": None,
+        "camera_roles": None,
         "available": True,
         "unavailable_reason": None,
     },

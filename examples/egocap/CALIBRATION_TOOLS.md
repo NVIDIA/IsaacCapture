@@ -57,7 +57,7 @@ The recording page's own shortcuts are suspended while a tool is open. On the pa
 same way as in the tools: S twice in quick succession, with *Press S again to start* under the Record button after
 the first press. A tool that offers the same actions takes the same keys, for an operator whose hands hold the controllers, and shows each key beside the button it presses.
 
-On the Record step of Headset calibration and of Wrist camera calibration:
+On the Record step of Headset calibration, of Wrist camera calibration and of Controller–glove offset:
 
 | Key | Does | Button |
 | --- | --- | --- |

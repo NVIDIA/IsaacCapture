@@ -653,16 +653,17 @@ def head_track(
     return track
 
 
-def _with_controller_dots(frame: np.ndarray, record: Mapping[str, Any]) -> np.ndarray:
-    """A copy of the head camera's picture with a dot where each controller appears in it."""
-    shown = frame.copy()
-    radius = max(4, round(min(frame.shape[:2]) / 60))
+def _with_controller_dots(picture: np.ndarray, record: Mapping[str, Any], scale: float = 1.0) -> np.ndarray:
+    """A copy of the head camera's picture with a dot where each controller appears in it. ``scale`` is the
+    size of ``picture`` over the size the record's pixels are of, for a picture that was shrunk to be sent."""
+    shown = picture.copy()
+    radius = max(4, round(min(picture.shape[:2]) / 60))
     for side in SIDES:
         hand = record["hands"][side]
         # A controller outside the picture has a pixel too; only one inside it can be drawn.
         if hand["in_view"]:
             u, v = hand["pixel"]
-            cv2.circle(shown, (round(u), round(v)), radius, _SIDE_COLOURS[side], -1, cv2.LINE_AA)
+            cv2.circle(shown, (round(u * scale), round(v * scale)), radius, _SIDE_COLOURS[side], -1, cv2.LINE_AA)
     return shown
 
 
@@ -1665,7 +1666,8 @@ class CalibrationService:
         if not stored:
             hands = record["hands"]
             record["hands"] = {side: {**hands[side], "glove_present": tracking.gloves[side]} for side in SIDES}
-        return record, _with_controller_dots(frame, record)
+        shown, scale = live_preview(frame)
+        return record, _with_controller_dots(shown, record, scale)
 
     # --- the camera solve --------------------------------------------------------------------------------------
 

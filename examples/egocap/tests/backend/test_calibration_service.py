@@ -2215,6 +2215,32 @@ def hands_of(guide: dict, key: str) -> list:
     return [guide["hands"][side][key] for side in ("left", "right")]
 
 
+async def test_the_glove_guide_marks_the_controllers_where_they_are_in_a_picture_sent_shrunk(world, monkeypatch):
+    # The same station with its picture sent at half its size: each dot is drawn at half the pixel the guide
+    # reports, which stays in the camera's own pixels.
+    monkeypatch.setattr(calibration_common, "LIVE_PREVIEW_SIDE", 320)
+    world.calibrate_headset()
+    world.show(HEAD, synthetic.blank_frame())
+    world.track(
+        **{
+            "controller_left.aim_position": seen_by_the_head_camera(-0.1, 0.0, 0.5),
+            "controller_right.aim_position": seen_by_the_head_camera(0.1, 0.0, 0.5),
+        }
+    )
+    status = await world.service.start_recording(GLOVE_TAKE)
+    shown = image_of(status["preview"]["jpeg"])
+    assert (
+        (status["preview"]["width"], status["preview"]["height"]) == (320, 240) == (shown.shape[1], shown.shape[0])
+    )
+    for side, channel in (("left", 0), ("right", 2)):
+        u, v = status["guide"]["hands"][side]["pixel"]
+        assert (
+            shown[round(v / 2), round(u / 2), channel] > 200
+            and shown[round(v / 2), round(u / 2), 2 - channel] < 80
+        )
+    await world.service.cancel_recording()
+
+
 async def test_the_glove_guide_counts_a_hand_only_in_moments_the_take_stores_tracking_and_both_gloves_for(world):
     world.calibrate_headset()
     picture = synthetic.blank_frame()
@@ -3552,7 +3578,7 @@ async def held_until_restart(world: World, episode_id: str, monkeypatch) -> None
         # A new batch is not tried: it could not close the take's session, and would leave the session failed.
         for action in ("start_episode", "new_batch"):
             assert await page(world, action) == ("rejected", RESTART_BEFORE_RECORDING)
-        for tool_take in (CAMERA_TAKE, {**CAMERA_TAKE, "role": "wrist_left", "mode": "intrinsic"}):
+        for tool_take in (CAMERA_TAKE, {**CAMERA_TAKE, "role": "wrist_left", "mode": "intrinsic"}, GLOVE_TAKE):
             await refused(world.service.start_recording(tool_take), 409, TAKE_NEEDS_RESTART)
         assert interrupted_take_waits(world.context.coordinator) == TAKE_NEEDS_RESTART
         assert await station_change(world) == app_module.RESTART_FOR_INTERRUPTED_TAKE

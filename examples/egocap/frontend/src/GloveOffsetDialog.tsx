@@ -42,7 +42,7 @@ import {
 } from "./gloveOffsetApi";
 import { lensModelName } from "./calibrationTypes";
 import { sentence } from "./sentence";
-import { Card, errorMessage, useAction, useEscapeToClose, useModalFocus, type Loaded } from "./settingsParts";
+import { Card, coveredByDialog, errorMessage, useAction, useEscapeToClose, useModalFocus, type Loaded } from "./settingsParts";
 
 /** The calls the tool makes; the page uses the real ones and tests pass fakes. */
 export interface GloveOffsetBackend extends GloveLabelerBackend {
@@ -234,7 +234,8 @@ export function GloveOffsetDialog({ onClose, controlToken, operatorName, backend
   useEffect(() => {
     // A step that ends takes its controls with it; focus left on one of them would fall out of the dialog.
     const dialog = dialogRef.current;
-    if (dialog !== null && !dialog.contains(document.activeElement)) dialog.focus();
+    // Not while a question is open over this dialog, drawn outside it: focus is then that question's to hold.
+    if (dialog !== null && !dialog.contains(document.activeElement) && !coveredByDialog(dialog)) dialog.focus();
   });
 
   useEffect(() => {
@@ -373,6 +374,9 @@ export function GloveOffsetDialog({ onClose, controlToken, operatorName, backend
             // What the overview read that led here found, so the recorder counts the take as recording before it
             // has read it. Not what an overview read earlier says: that take may have been saved since.
             takeInProgress={step.takeFound}
+            // The tool's own question about closing holds the take keys: a key meant for the question's answer
+            // must not start, stop or discard a take behind it.
+            keysHeld={confirmingClose}
             backend={recorder}
           />
           {/* No way back while a take is starting or recording: leaving would take the recorder, the only way to end it here, away. */}

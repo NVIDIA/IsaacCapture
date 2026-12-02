@@ -223,7 +223,11 @@ def test_the_head_camera_and_the_wrist_cameras_are_calibrated_from_two_entries(t
     assert (head["camera_roles"], wrist["camera_roles"]) == (["ego"], ["wrist_left", "wrist_right"])
     assert sorted(head["camera_roles"] + wrist["camera_roles"]) == sorted(CAMERA_ROLES)
     # A tool that is not about one camera names none, and is offered whatever cameras the station has.
-    assert [tools[name]["camera_roles"] for name in ("glove_calibration", "rectification")] == [None, None]
+    assert [tools[name]["camera_roles"] for name in ("glove_calibration", "glove_offset", "rectification")] == [
+        None,
+        None,
+        None,
+    ]
 
 
 def test_the_real_application_honors_the_settings_path_override(monkeypatch, unused_tcp_port, tmp_path):
