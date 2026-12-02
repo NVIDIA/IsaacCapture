@@ -300,7 +300,7 @@ describe("the checklist", () => {
   it("offers nothing that runs a test", async () => {
     await renderTab(SETUP_HELD);
     expect(within(screen.getByRole("region", { name: "Checklist" })).queryByRole("button")).toBeNull();
-    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Open", "Open", "Open"]);
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Open", "Open", "Open", "Open"]);
   });
 
   it("does not fall back to the page's older flow once its own read has answered and then fails", async () => {
@@ -339,20 +339,21 @@ describe("the calibration tools", () => {
       .getAllByRole("listitem")
       .map((row) => [row.querySelector(".settings-list-name")?.textContent, row.querySelector(".settings-note")?.textContent, !(within(row).getByRole("button", { name: "Open" }) as HTMLButtonElement).disabled]);
 
-  it("lists the headset calibration and the wrist camera calibration as two entries, then the rectification tool, each with its description and an Open button", async () => {
+  it("lists the headset calibration and the wrist camera calibration as two entries, then the controller–glove offset and the rectification tool, each with its description and an Open button", async () => {
     await renderTab(SETUP_READY);
     const tools = screen.getByRole("region", { name: "Calibration tools" });
     expect(within(tools).getAllByRole("listitem").map((row) => row.querySelector(".settings-list-name")?.textContent)).toEqual([
       "Headset calibration",
       "Wrist camera calibration",
+      "Controller–glove offset",
       "Rectification",
     ]);
     expect(within(tools).getByText(TOOLS_FIXTURE[0].description).textContent).toMatch(/the head camera's intrinsics and its position on the headset\.$/);
     expect(within(tools).getByText(TOOLS_FIXTURE[1].description).textContent).toMatch(/a wrist camera's intrinsics; the left or the right camera is chosen in the tool\.$/);
     // The last tool chooses and saves a correction; it is no longer a preview only.
-    expect(within(tools).getByText(TOOLS_FIXTURE[2].description).textContent).toMatch(/^Choose, preview and save how each camera's picture is corrected/);
+    expect(within(tools).getByText(TOOLS_FIXTURE[3].description).textContent).toMatch(/^Choose, preview and save how each camera's picture is corrected/);
     const buttons = within(tools).getAllByRole("button", { name: "Open" }) as HTMLButtonElement[];
-    expect(buttons.map((button) => button.disabled)).toEqual([false, false, false]);
+    expect(buttons.map((button) => button.disabled)).toEqual([false, false, false, false]);
     expect(buttons.slice(0, 2).map((button) => button.getAttribute("aria-describedby"))).toEqual(["tool-headset_calibration-why", "tool-wrist_camera_calibration-why"]);
   });
 
@@ -362,7 +363,7 @@ describe("the calibration tools", () => {
       { ego: "head_cam", wrist_left: null, wrist_right: "right_cam" },
     ]) {
       await renderTab(SETUP_READY, { stationSetup: withTools(TOOLS_FIXTURE, null, cameraRoles) });
-      expect(rows().map(([, , opens]) => opens)).toEqual([true, true, true]);
+      expect(rows().map(([, , opens]) => opens)).toEqual([true, true, true, true]);
       cleanup();
     }
   });
@@ -374,9 +375,9 @@ describe("the calibration tools", () => {
       `${TOOLS_FIXTURE[1].description} — this station assigns no camera to the Left wrist or the Right wrist role; assign one on the Station tab to use this tool.`,
       false,
     ]);
-    expect(rows().map(([, , opens]) => opens)).toEqual([true, false, true]);
+    expect(rows().map(([, , opens]) => opens)).toEqual([true, false, true, true]);
     for (const button of screen.getAllByRole("button", { name: "Open" })) fireEvent.click(button);
-    expect(onOpenTool.mock.calls).toEqual([["headset_calibration"], ["rectification"]]);
+    expect(onOpenTool.mock.calls).toEqual([["headset_calibration"], ["glove_offset"], ["rectification"]]);
   });
 
   it("says that a station without a head camera has none to calibrate, and does not open the headset calibration", async () => {
@@ -386,16 +387,16 @@ describe("the calibration tools", () => {
       `${TOOLS_FIXTURE[0].description} — this station assigns no camera to the Ego (head) role; assign one on the Station tab to use this tool.`,
       false,
     ]);
-    expect(rows().map(([, , opens]) => opens)).toEqual([false, true, true]);
+    expect(rows().map(([, , opens]) => opens)).toEqual([false, true, true, true]);
   });
 
   it("offers a tool that is not about one camera, and a tool of a backend that names no roles, whatever cameras the station has", async () => {
     const unnamed = TOOLS_FIXTURE.map(({ camera_roles: _roles, ...tool }) => tool);
     await renderTab(SETUP_READY, { stationSetup: withTools(unnamed, null, OPERATOR_SETTINGS_FIXTURE.camera_roles) });
-    expect(rows().map(([, , opens]) => opens)).toEqual([true, true, true]);
+    expect(rows().map(([, , opens]) => opens)).toEqual([true, true, true, true]);
     cleanup();
     await renderTab(SETUP_READY, { stationSetup: withTools(TOOLS_FIXTURE, null, OPERATOR_SETTINGS_FIXTURE.camera_roles) });
-    expect(rows().map(([, , opens]) => opens)).toEqual([false, false, true]);
+    expect(rows().map(([, , opens]) => opens)).toEqual([false, false, true, true]);
     expect(noCameraReason(TOOLS_FIXTURE[2], OPERATOR_SETTINGS_FIXTURE.camera_roles)).toBeNull();
   });
 
@@ -409,7 +410,7 @@ describe("the calibration tools", () => {
     const { onOpenTool } = await renderTab(SETUP_READY);
     const buttons = within(screen.getByRole("region", { name: "Calibration tools" })).getAllByRole("button", { name: "Open" });
     for (const button of buttons) fireEvent.click(button);
-    expect(onOpenTool.mock.calls).toEqual([["headset_calibration"], ["wrist_camera_calibration"], ["rectification"]]);
+    expect(onOpenTool.mock.calls).toEqual([["headset_calibration"], ["wrist_camera_calibration"], ["glove_offset"], ["rectification"]]);
   });
 
   it("says why a tool this build cannot launch is unavailable, and does not open it", async () => {
@@ -417,17 +418,17 @@ describe("the calibration tools", () => {
     const { onOpenTool } = await renderTab(SETUP_READY, { stationSetup: withTools(tools) });
     expect(screen.getByText(`${TOOLS_FIXTURE[0].description} — the calibration directory is not writable.`)).toBeTruthy();
     const buttons = screen.getAllByRole("button", { name: "Open" }) as HTMLButtonElement[];
-    expect(buttons.map((button) => button.disabled)).toEqual([true, false, false]);
+    expect(buttons.map((button) => button.disabled)).toEqual([true, false, false, false]);
     fireEvent.click(buttons[0]);
     expect(onOpenTool).not.toHaveBeenCalled();
   });
 
   it("does not open a tool that is for another camera type than the station's, and says which it is for", async () => {
-    const tools = TOOLS_FIXTURE.map((tool, index) => (index === 2 ? { ...tool, applies_to: "sensing_gmsl" } : tool));
+    const tools = TOOLS_FIXTURE.map((tool, index) => (index === 3 ? { ...tool, applies_to: "sensing_gmsl" } : tool));
     await renderTab(SETUP_READY, { stationSetup: withTools(tools, "oak_d") });
     const buttons = screen.getAllByRole("button", { name: "Open" }) as HTMLButtonElement[];
-    expect(buttons.map((button) => button.disabled)).toEqual([false, false, true]);
-    expect(screen.getByText(`${TOOLS_FIXTURE[2].description} — for SENSING GMSL cameras stations.`)).toBeTruthy();
+    expect(buttons.map((button) => button.disabled)).toEqual([false, false, false, true]);
+    expect(screen.getByText(`${TOOLS_FIXTURE[3].description} — for SENSING GMSL cameras stations.`)).toBeTruthy();
   });
 
   it("says why the tools cannot be listed and still shows the checklist", async () => {
@@ -460,14 +461,14 @@ describe("coming back from a calibration tool", () => {
   const openButtons = () => within(screen.getByRole("region", { name: "Calibration tools" })).getAllByRole("button", { name: "Open" });
 
   it("puts focus on the Open button of the tool the operator came back from, once the tools are listed", async () => {
-    const { dialog, rerender } = await renderInDialog({ focusTool: "rectification" });
+    const { dialog, rerender } = await renderInDialog({ focusTool: "glove_offset" });
     expect(document.activeElement).toBe(dialog);
     rerender({ stationSetup: TOOLS });
     expect(document.activeElement).toBe(openButtons()[2]);
   });
 
   it("does so once: a later change to the station setup leaves focus where it then is", async () => {
-    const { dialog, rerender } = await renderInDialog({ focusTool: "rectification" });
+    const { dialog, rerender } = await renderInDialog({ focusTool: "glove_offset" });
     rerender({ stationSetup: TOOLS });
     dialog.focus();
     rerender({ stationSetup: withRequirement(true) });
@@ -475,30 +476,30 @@ describe("coming back from a calibration tool", () => {
   });
 
   it("leaves focus on the dialog when there is no tool to go back to, or it is not listed or cannot be opened", async () => {
-    const unavailable = TOOLS_FIXTURE.map((tool) => (tool.id === "rectification" ? { ...tool, available: false, unavailable_reason: "the calibration directory is not writable" } : tool));
+    const unavailable = TOOLS_FIXTURE.map((tool) => (tool.id === "glove_offset" ? { ...tool, available: false, unavailable_reason: "the calibration directory is not writable" } : tool));
     const cases: Array<Partial<DevicesTabProps>> = [
       { stationSetup: TOOLS },
       { stationSetup: TOOLS, focusTool: null },
       { stationSetup: TOOLS, focusTool: "a_tool_this_build_lacks" },
-      { stationSetup: { kind: "loaded", value: { tools: unavailable, operator: OPERATOR_WITH_CAMERAS_FIXTURE } }, focusTool: "rectification" },
+      { stationSetup: { kind: "loaded", value: { tools: unavailable, operator: OPERATOR_WITH_CAMERAS_FIXTURE } }, focusTool: "glove_offset" },
       // A camera tool at a station that has since lost its cameras cannot be opened either.
       { stationSetup: { kind: "loaded", value: { tools: TOOLS_FIXTURE, operator: OPERATOR_SETTINGS_FIXTURE } }, focusTool: "wrist_camera_calibration" },
     ];
     for (const listed of cases) {
       const { dialog, rerender } = await renderInDialog({ focusTool: listed.focusTool });
       rerender(listed);
-      expect(openButtons()).toHaveLength(3);
+      expect(openButtons()).toHaveLength(4);
       expect(document.activeElement).toBe(dialog);
       cleanup();
     }
   });
 
   it("leaves focus where the operator has moved it while the tools were being read", async () => {
-    const { rerender } = await renderInDialog({ focusTool: "rectification" });
+    const { rerender } = await renderInDialog({ focusTool: "glove_offset" });
     const close = screen.getByRole("button", { name: "Close" });
     close.focus();
     rerender({ stationSetup: TOOLS });
-    expect(openButtons()).toHaveLength(3);
+    expect(openButtons()).toHaveLength(4);
     expect(document.activeElement).toBe(close);
   });
 });

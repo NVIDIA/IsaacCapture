@@ -10,6 +10,7 @@ import {
   BOARD_FIXTURE,
   CAMERA_RECORDING_FIXTURE,
   FISHEYE_INTRINSICS_FIXTURE,
+  GLOVE_RECORDING_FIXTURE,
   JOB_DONE_FIXTURE,
   JOB_FAILED_FIXTURE,
   JOB_RUNNING_FIXTURE,
@@ -1518,6 +1519,16 @@ describe("opening the tool again", () => {
     expect(backend.solve).toHaveBeenCalledWith("tok", { role: "ego", mode: "extrinsic", take: SAVED_TAKE, camera_latency_ms: null, board: BOARD_FIXTURE, model: null });
   });
 
+  it("shows a take the glove tool is recording so it can be ended, and solves nothing from it", async () => {
+    const { backend } = await renderDialog({}, fakeHeadsetBackend({ recording: GLOVE_RECORDING_FIXTURE }));
+    expect(currentStep()).toBe("Record");
+    expect(screen.getByText(/This take was started from the controller–glove offset tool\./)).toBeTruthy();
+    fireEvent.click(button("Stop and keep"));
+    await settle();
+    expect(backend.solve).not.toHaveBeenCalled();
+    expect(button("Start recording")).toBeTruthy();
+  });
+
   it("offers on Set up to solve the last take again once a solve has finished, with the choices on Set up", async () => {
     const { backend } = await renderDialog({}, fakeHeadsetBackend({ camera_job: JOB_DONE_FIXTURE }));
     fireEvent.click(button("Back to set up"));
@@ -1562,6 +1573,15 @@ describe("opening the tool again", () => {
     fireEvent.click(button("Solve the last take"));
     await settle();
     expect(backend.solve.mock.calls[0][1].take).toBe(SAVED_TAKE);
+    cleanup();
+    // A kept glove take is not a camera take to solve: it is neither named as the take waiting nor sent. A camera
+    // take may have been kept before it, though, and that one is the backend's to pick.
+    const glove = await renderDialog({}, fakeHeadsetBackend({ recording: { ...GLOVE_RECORDING_FIXTURE, phase: "saved", take: SAVED_TAKE } }));
+    expect(screen.queryByText(/has not been solved/)).toBeNull();
+    expect(screen.getByRole("dialog").textContent).not.toContain(SAVED_TAKE);
+    fireEvent.click(button("Solve the last take"));
+    await settle();
+    expect(glove.backend.solve.mock.calls[0][1].take).toBeNull();
   });
 
   it("opens Set up on the camera a kept, unsolved take was recorded for, and solves it for that camera", async () => {
@@ -1714,7 +1734,8 @@ describe("a kept take that another calibration take was recorded after", () => {
   /** What the overview shows instead of it: the one calibration take recorded last, which was not a kept camera take. */
   const RECORDED_AFTER: Array<[string, CalibrationRecording]> = [
     ["a camera take that was discarded", { ...CAMERA_RECORDING_FIXTURE, phase: "failed", problem: "cancelled" }],
-    ["a camera take that is being recorded", CAMERA_RECORDING_FIXTURE],
+    ["a glove take that was kept", { ...GLOVE_RECORDING_FIXTURE, phase: "saved", take: "session_20261124-113000_glv333/episode_2" }],
+    ["a glove take that is being recorded", GLOVE_RECORDING_FIXTURE],
   ];
   const unnamedNote = "This page is shown only the calibration take recorded last, which is not a camera take that was kept. The backend solves the camera take it kept last, for the camera chosen above, and the solve says which take that is.";
 
@@ -1803,7 +1824,7 @@ describe("a kept take that another calibration take was recorded after", () => {
   });
 
   it("is offered on a station that has solved nothing too", async () => {
-    const { backend } = await renderDialog({}, backendAfter(RECORDED_AFTER[0][1], { state: "idle" }));
+    const { backend } = await renderDialog({}, backendAfter(RECORDED_AFTER[1][1], { state: "idle" }));
     expect(currentStep()).toBe("Set up");
     expect(screen.getByText(unnamedNote)).toBeTruthy();
     fireEvent.click(button("Solve the last take"));
@@ -1861,8 +1882,7 @@ describe("a kept take that another calibration take was recorded after", () => {
 describe("a backend that names the camera take kept last", () => {
   /** Take B, kept for the head camera's intrinsics alone with the fisheye model after take A was solved for both parts. */
   const KEPT = { ...CAMERA_RECORDING_FIXTURE, role: "ego", mode: "intrinsic", model: "fisheye", phase: "saved", take: NEW_TAKE } as const;
-  /** A calibration take recorded after it that is no kept camera take. */
-  const DISCARDED: CalibrationRecording = { ...CAMERA_RECORDING_FIXTURE, phase: "failed", problem: "cancelled" };
+  const GLOVE_KEPT: CalibrationRecording = { ...GLOVE_RECORDING_FIXTURE, phase: "saved", take: "session_20261124-113000_glv333/episode_2" };
 
   /** A backend that solved take A, kept take B, then recorded `after`, and says in its overview which camera take it kept last. */
   function backendAfter(after: CalibrationRecording | null, job: CameraJob = { ...JOB_DONE_FIXTURE, take: OLD_TAKE }) {
@@ -1872,8 +1892,11 @@ describe("a backend that names the camera take kept last", () => {
     return backend;
   }
 
-  it("solves that take by its path, for the camera, the parts and the lens model it was recorded for, after a camera take that was discarded", async () => {
-    const { backend } = await renderDialog({}, backendAfter(DISCARDED));
+  it.each([
+    ["a camera take that was discarded", { ...CAMERA_RECORDING_FIXTURE, phase: "failed", problem: "cancelled" } as CalibrationRecording],
+    ["a glove take that was kept", GLOVE_KEPT],
+  ])("solves that take by its path, for the camera, the parts and the lens model it was recorded for, after %s", async (_what, after) => {
+    const { backend } = await renderDialog({}, backendAfter(after));
     // Said beside the earlier solve's result: the newest kept take is not the one that result is of.
     expect(screen.getByText(`The last take kept has not been solved: Ego (head) · Fisheye lens model · ${NEW_TAKE}. Back to set up offers to solve it.`)).toBeTruthy();
     fireEvent.click(button("Back to set up"));
@@ -1890,7 +1913,7 @@ describe("a backend that names the camera take kept last", () => {
 
   it("offers nothing to solve where no camera take was kept, whatever calibration take was recorded last", async () => {
     const backend = fakeHeadsetBackend({}, { namesKeptTake: true });
-    backend.recorder.recording = DISCARDED;
+    backend.recorder.recording = GLOVE_KEPT;
     await renderDialog({}, backend);
     expect(currentStep()).toBe("Set up");
     expect((await backend.loadOverview.mock.results[0].value).last_camera_take).toBeNull();
@@ -1900,7 +1923,7 @@ describe("a backend that names the camera take kept last", () => {
   });
 
   it("offers the solved take again, by its path, once the take kept last is the one that was solved", async () => {
-    const { backend } = await renderDialog({}, backendAfter(DISCARDED, { ...JOB_FAILED_FIXTURE, role: "ego", mode: "intrinsic", model: "fisheye", take: NEW_TAKE }));
+    const { backend } = await renderDialog({}, backendAfter(GLOVE_KEPT, { ...JOB_FAILED_FIXTURE, role: "ego", mode: "intrinsic", model: "fisheye", take: NEW_TAKE }));
     fireEvent.click(button("Back to set up"));
     await settle();
     expect(solveLastNote()).toBe(`The last solve was of: Ego (head) · Fisheye lens model · ${NEW_TAKE}.`);
@@ -1913,7 +1936,7 @@ describe("a backend that names the camera take kept last", () => {
     const backend = fakeHeadsetBackend({ camera_job: { ...JOB_DONE_FIXTURE, take: OLD_TAKE } }, { namesKeptTake: true });
     await renderDialog({}, backend);
     backend.recorder.recording = KEPT;
-    backend.recorder.recording = DISCARDED;
+    backend.recorder.recording = GLOVE_KEPT;
     fireEvent.click(button("Back to set up"));
     await settle();
     expect(solveLastNote()).toBe(`The last take kept has not been solved: Ego (head) · Fisheye lens model · ${NEW_TAKE}.`);

@@ -9,7 +9,7 @@
  */
 
 /** The calibration tools, by the id `GET /api/tools` lists each under and the page opens it by. */
-export const CALIBRATION_TOOL_IDS = ["headset_calibration", "wrist_camera_calibration", "glove_calibration", "rectification"] as const;
+export const CALIBRATION_TOOL_IDS = ["headset_calibration", "wrist_camera_calibration", "glove_calibration", "glove_offset", "rectification"] as const;
 
 /** The id of one calibration tool. */
 export type CalibrationToolId = (typeof CALIBRATION_TOOL_IDS)[number];
@@ -72,20 +72,27 @@ export function lensModelName(value: unknown): string | null {
 }
 
 /** The body of `POST /api/calibration/recording`: what the calibration take is for. */
-export interface CalibrationRecordingRequest {
-  /** A take of the camera calibration tool: Headset calibration's or Wrist camera calibration's, by its role. */
-  tool: "camera";
-  /** The camera role to calibrate. */
-  role: CameraRole;
-  /** What the take is to be solved for. */
-  mode: CameraSolveMode;
-  /** The board the take shows. */
-  board: BoardSpec;
-  /** The operator's name, which the take carries. */
-  operator: string;
-  /** The lens model the take is recorded for; null or absent leaves it to the default for the station's camera type. */
-  model?: LensModel | null;
-}
+export type CalibrationRecordingRequest =
+  | {
+      /** A take of the camera calibration tool: Headset calibration's or Wrist camera calibration's, by its role. */
+      tool: "camera";
+      /** The camera role to calibrate. */
+      role: CameraRole;
+      /** What the take is to be solved for. */
+      mode: CameraSolveMode;
+      /** The board the take shows. */
+      board: BoardSpec;
+      /** The operator's name, which the take carries. */
+      operator: string;
+      /** The lens model the take is recorded for; null or absent leaves it to the default for the station's camera type. */
+      model?: LensModel | null;
+    }
+  | {
+      /** The controller–glove offset tool's take. */
+      tool: "glove";
+      /** The operator's name, which the take carries. */
+      operator: string;
+    };
 
 /** Where a calibration recording stands. */
 export type CalibrationRecordingPhase = "recording" | "stopping" | "saved" | "failed";
@@ -109,14 +116,14 @@ export interface CalibrationGuide {
   headset_tracked?: boolean;
   /** Whether each controller is tracked now, by side. */
   controllers_tracked?: { left?: boolean; right?: boolean };
-  /** The tool's own figures (views, coverage, head motion), drawn when recognised. */
+  /** The tool's own figures (views, coverage, head motion, hands in view), drawn when recognised. */
   [detail: string]: unknown;
 }
 
 /** `GET /api/calibration/recording` and the replies of start, stop and cancel. */
 export interface CalibrationRecording {
   /** The tool the take is for. */
-  tool: "camera";
+  tool: "camera" | "glove";
   /** The role being calibrated, for the camera tool. */
   role?: CameraRole;
   /** The camera whose picture the guide follows. */
@@ -242,7 +249,7 @@ export interface CalibrationFile {
   /** The figures that say how good the calibration is, by name; absent when the file states none. */
   quality?: Record<string, number>;
   /** Why an installed file is not trusted as it stands, as a sentence; absent when nothing is wrong with it. A
-   * position file made with another tracking source is one. */
+   * position or offsets file made with another tracking source is one. */
   problem?: string;
 }
 
@@ -481,6 +488,8 @@ export interface CalibrationOverview {
   recording: CalibrationRecording | null;
   /** Where the camera solve stands. */
   camera_job: CameraJob;
+  /** The glove tool's labelling session, which that tool reads for itself. */
+  glove_session?: unknown;
   /** Whether a rectification change is saved that this run does not apply; absent from a backend that does not say. */
   rectification?: {
     /** Whether any camera's saved choice waits for the capture stack's next start: `rectification_waits` says which. */

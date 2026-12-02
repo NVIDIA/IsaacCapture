@@ -104,6 +104,23 @@ export const CAMERA_GUIDE_FIXTURE: CalibrationGuide = {
   controllers_tracked: { left: true, right: true },
 };
 
+/** The glove tool's guide part-way through a take: the left hand is seen, the right glove is not delivering. */
+export const GLOVE_GUIDE_FIXTURE: CalibrationGuide = {
+  available: true,
+  unavailable_reason: null,
+  ready: false,
+  hints: ["The right glove is not delivering: check it is on and connected."],
+  head_tracked: true,
+  needed: 30,
+  hands: {
+    left: { controller_tracked: true, glove_present: true, in_view: true, pixel: [301.5, 212.0], observations: 18 },
+    right: { controller_tracked: true, glove_present: false, in_view: false, pixel: null, observations: 4 },
+  },
+  tracking_recorded: true,
+  headset_tracked: true,
+  controllers_tracked: { left: true, right: true },
+};
+
 /** A head camera take being recorded for both intrinsics and position. */
 export const CAMERA_RECORDING_FIXTURE: CalibrationRecording = {
   tool: "camera",
@@ -114,6 +131,18 @@ export const CAMERA_RECORDING_FIXTURE: CalibrationRecording = {
   elapsed_s: 12.4,
   guide: CAMERA_GUIDE_FIXTURE,
   preview: { jpeg: "Zm9v", width: 640, height: 480 },
+  take: null,
+  problem: null,
+};
+
+/** A glove take being recorded. */
+export const GLOVE_RECORDING_FIXTURE: CalibrationRecording = {
+  tool: "glove",
+  camera: "head_cam",
+  phase: "recording",
+  elapsed_s: 7.9,
+  guide: GLOVE_GUIDE_FIXTURE,
+  preview: { jpeg: "YmFy", width: 640, height: 480 },
   take: null,
   problem: null,
 };
@@ -208,6 +237,7 @@ export const OVERVIEW_FIXTURE: CalibrationOverview = {
   board: BOARD_FIXTURE,
   recording: null,
   camera_job: { state: "idle" },
+  glove_session: null,
   rectification: { restart_needed: false },
 };
 
@@ -357,7 +387,7 @@ export function fakeRecorderBackend(initial: CalibrationRecording | null = null)
     recording = next;
     if (next !== null && next.phase === "saved" && typeof next.take === "string") {
       kept[next.tool] = next.take;
-      keptCamera = { take: next.take, role: next.role, mode: next.mode, model: next.model ?? null };
+      if (next.tool === "camera") keptCamera = { take: next.take, role: next.role, mode: next.mode, model: next.model ?? null };
     }
     return next;
   };
@@ -370,7 +400,7 @@ export function fakeRecorderBackend(initial: CalibrationRecording | null = null)
     set recording(next: CalibrationRecording | null) {
       become(next);
     },
-    /** The take each tool kept last, by tool: what a solve that names no take is of. */
+    /** The take each tool kept last, by tool: what a solve or a fit that names no take is of. */
     kept,
     /** The camera take kept last with what it was recorded for; null while none was kept. */
     get keptCamera() {
@@ -378,7 +408,7 @@ export function fakeRecorderBackend(initial: CalibrationRecording | null = null)
     },
     start: vi.fn(async (_token: string, request: CalibrationRecordingRequest) => {
       if (active(recording)) throw new SettingsHttpError("a take is in progress", 409);
-      return become<CalibrationRecording>({ ...CAMERA_RECORDING_FIXTURE, role: request.role, mode: request.mode, elapsed_s: 0 });
+      return become<CalibrationRecording>(request.tool === "camera" ? { ...CAMERA_RECORDING_FIXTURE, role: request.role, mode: request.mode, elapsed_s: 0 } : { ...GLOVE_RECORDING_FIXTURE, elapsed_s: 0 });
     }),
     poll: vi.fn(async (_token: string, _signal: AbortSignal) => {
       if (recording === null) throw new SettingsHttpError("no calibration recording was started", 404);

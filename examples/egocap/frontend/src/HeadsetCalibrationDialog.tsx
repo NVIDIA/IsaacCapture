@@ -300,7 +300,7 @@ function keptIn(overview: CalibrationOverview): KeptTake | null {
     return named !== null && named !== undefined && typeof named.take === "string" ? named : null;
   }
   const { recording } = overview;
-  if (recording === null || recording.phase !== "saved" || typeof recording.take !== "string") return null;
+  if (recording === null || recording.tool !== "camera" || recording.phase !== "saved" || typeof recording.take !== "string") return null;
   return { take: recording.take, role: recording.role, mode: recording.mode, model: recording.model };
 }
 
@@ -311,7 +311,7 @@ function ownKeptIn(overview: CalibrationOverview, subject: CameraSubject): KeptT
 }
 
 /** Whether the overview leaves open which camera take was kept last. One that does not name that take shows one
- * calibration recording, the one started last; when that is not a kept camera take, one may have
+ * calibration recording, the one started last by either tool; when that is not a kept camera take, one may have
  * been kept before it. */
 function hidesKeptTake(overview: CalibrationOverview): boolean {
   return !namesKeptTake(overview) && overview.recording !== null && keptIn(overview) === null;
@@ -336,7 +336,7 @@ function initialForm(overview: CalibrationOverview, subject: CameraSubject): Set
   const job = ownJob(overview.camera_job, subject);
   // A take or a solve in progress was started with its own choices; the dialog carries on with those. One of
   // the other name's cameras is not this opening's to carry on with.
-  const taken = recording !== null && recordingNow(overview) && ownRole(recording.role, subject) ? recording : null;
+  const taken = recording !== null && recording.tool === "camera" && recordingNow(overview) && ownRole(recording.role, subject) ? recording : null;
   const inProgress = taken ?? (job.state === "idle" ? null : job);
   const role = inProgress?.role ?? overview.cameras.find((camera) => camera.camera !== null && ownRole(camera.role, subject))?.role ?? SUBJECT_ROLES[subject][0];
   return {
@@ -396,6 +396,7 @@ const KIND_NAMES: Record<string, string> = {
   headset: "Head camera calibration",
   wrist_left_camera: "Left wrist camera calibration",
   wrist_right_camera: "Right wrist camera calibration",
+  wrist: "Controller–glove offset",
 };
 
 /** Who last installed each kind of calibration, and when, one line a kind. The ledger keeps one operator and one
@@ -421,7 +422,7 @@ function InstalledFile({ file }: { file: CalibrationFile }) {
       <div className="settings-list-main settings-list-main--stacked">
         <span className="settings-list-name">{file.name}</span>
         <span className="settings-note">{!file.present ? "Not installed" : file.readable === false ? "Installed, but it cannot be read" : facts.length === 0 ? "Installed" : sentence(facts.join(" · "))}</span>
-        {/* The backend's sentence, which leads with the file's name: a position file made with another
+        {/* The backend's sentence, which leads with the file's name: a position or offsets file made with another
             tracking source reads like any other and is wrong here. */}
         {typeof file.problem === "string" && file.problem !== "" && <span className="settings-note tone-warning">{reasonSentence(file.problem.replace(/\.$/, ""))}.</span>}
       </div>

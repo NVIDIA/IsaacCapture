@@ -23,6 +23,7 @@ import { CALIBRATION_TOOL_IDS, type CalibrationToolId } from "./calibrationTypes
 import { CaptureTree } from "./CaptureTree";
 import { CameraGrid } from "./CameraGrid";
 import { GloveCalibrationDialog } from "./GloveCalibrationDialog";
+import { GloveOffsetDialog } from "./GloveOffsetDialog";
 import { HeadsetCalibrationDialog } from "./HeadsetCalibrationDialog";
 import { OperatorBar } from "./OperatorBar";
 import { SidebarResizer } from "./SidebarResizer";
@@ -700,6 +701,7 @@ export default function App() {
         {dialog === "headset_calibration" && <HeadsetCalibrationDialog subject="head" onClose={closeTool} controlToken={controlToken} operatorName={operatorToken} />}
         {dialog === "wrist_camera_calibration" && <HeadsetCalibrationDialog subject="wrist" onClose={closeTool} controlToken={controlToken} operatorName={operatorToken} />}
         {dialog === "glove_calibration" && <GloveCalibrationDialog onClose={closeTool} controlToken={controlToken} operatorName={operatorToken} />}
+        {dialog === "glove_offset" && <GloveOffsetDialog onClose={closeTool} controlToken={controlToken} operatorName={operatorToken} />}
         {dialog === "rectification" && <RectificationDialog onClose={closeTool} controlToken={controlToken} operatorName={operatorToken} />}
       </PendingTakesContext.Provider>
       <SettingsPanel
