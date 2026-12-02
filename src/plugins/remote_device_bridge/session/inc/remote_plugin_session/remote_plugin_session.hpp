@@ -9,6 +9,7 @@
 #include <pusherio/plugin_session.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -50,10 +51,12 @@ public:
     };
 
     //! Sends HELLO over a connected transport (see connect_transport()) and waits for HELLO_ACK; throws
-    //! std::runtime_error on any failure.
+    //! std::runtime_error on any failure. The wait ends early, with that error, once `stop_requested` (when given)
+    //! returns true; it is polled during the wait, so a plugin's Ctrl+C is not held up by a bridge that never answers.
     RemotePluginSession(std::unique_ptr<ITransport> transport,
                         std::string app_name,
-                        core::PluginSessionRequirements requirements);
+                        core::PluginSessionRequirements requirements,
+                        std::function<bool()> stop_requested = {});
     ~RemotePluginSession() override;
 
     core::IPluginPullChannel& pull_channel() override;
@@ -74,6 +77,9 @@ private:
 
 //! Connects each session it builds to `remote`. The remote session exposes no trackers, so the factory throws
 //! std::logic_error when handed any.
-core::PluginSessionFactory make_remote_plugin_session_factory(std::string app_name, RemoteAddress remote);
+//! `stop_requested` is passed to each session's constructor.
+core::PluginSessionFactory make_remote_plugin_session_factory(std::string app_name,
+                                                              RemoteAddress remote,
+                                                              std::function<bool()> stop_requested = {});
 
 } // namespace remote_plugin_session

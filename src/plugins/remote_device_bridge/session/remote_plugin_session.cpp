@@ -16,6 +16,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <deque>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -73,7 +74,8 @@ class detail::RemotePluginSessionImpl
 public:
     RemotePluginSessionImpl(std::unique_ptr<ITransport> transport,
                             std::string app_name,
-                            core::PluginSessionRequirements requirements)
+                            core::PluginSessionRequirements requirements,
+                            const std::function<bool()>& stop_requested)
         : m_requirements(requirements), m_transport(std::move(transport))
     {
         if (!m_transport)
@@ -91,8 +93,23 @@ public:
             throw std::runtime_error("RemotePluginSession: failed to send HELLO");
         }
 
+        // Waited for in kReceivePoll slices, so a stop request (the plugin's Ctrl+C) ends the wait.
         FrameBytes bytes;
-        const ReceiveResult result = m_transport->receive(bytes, kHandshakeTimeout);
+        ReceiveResult result = ReceiveResult::Timeout;
+        const auto deadline = std::chrono::steady_clock::now() + kHandshakeTimeout;
+        for (auto now = std::chrono::steady_clock::now(); now < deadline; now = std::chrono::steady_clock::now())
+        {
+            if (stop_requested && stop_requested())
+            {
+                throw std::runtime_error("RemotePluginSession: stopped while waiting for HELLO_ACK");
+            }
+            result = m_transport->receive(
+                bytes, std::min(kReceivePoll, std::chrono::ceil<std::chrono::milliseconds>(deadline - now)));
+            if (result != ReceiveResult::Timeout)
+            {
+                break;
+            }
+        }
         if (result != ReceiveResult::Ok)
         {
             throw std::runtime_error(result == ReceiveResult::Timeout ?
@@ -711,8 +728,10 @@ private:
 
 RemotePluginSession::RemotePluginSession(std::unique_ptr<ITransport> transport,
                                          std::string app_name,
-                                         core::PluginSessionRequirements requirements)
-    : m_impl(std::make_unique<detail::RemotePluginSessionImpl>(std::move(transport), std::move(app_name), requirements)),
+                                         core::PluginSessionRequirements requirements,
+                                         std::function<bool()> stop_requested)
+    : m_impl(std::make_unique<detail::RemotePluginSessionImpl>(
+          std::move(transport), std::move(app_name), requirements, stop_requested)),
       m_pull_channel(std::make_unique<RemotePluginPullChannel>(*m_impl))
 {
 }
@@ -762,9 +781,11 @@ RemotePluginSession::Stats RemotePluginSession::stats() const
     return m_impl->stats();
 }
 
-core::PluginSessionFactory make_remote_plugin_session_factory(std::string app_name, RemoteAddress remote)
+core::PluginSessionFactory make_remote_plugin_session_factory(std::string app_name,
+                                                              RemoteAddress remote,
+                                                              std::function<bool()> stop_requested)
 {
-    return [app_name = std::move(app_name), remote = std::move(remote)](
+    return [app_name = std::move(app_name), remote = std::move(remote), stop_requested = std::move(stop_requested)](
                const core::PluginSessionRequirements& requirements,
                std::vector<std::shared_ptr<core::ITracker>> trackers) -> std::unique_ptr<core::IPluginSession>
     {
@@ -772,7 +793,7 @@ core::PluginSessionFactory make_remote_plugin_session_factory(std::string app_na
         {
             throw std::logic_error("RemotePluginSession exposes no trackers; " + app_name + " passed some");
         }
-        return std::make_unique<RemotePluginSession>(connect_transport(remote), app_name, requirements);
+        return std::make_unique<RemotePluginSession>(connect_transport(remote), app_name, requirements, stop_requested);
     };
 }
 

@@ -399,6 +399,51 @@ TEST_CASE("RemotePluginSession fails fast when the bridge refuses or is absent",
     }
 }
 
+TEST_CASE("RemotePluginSession stops waiting for HELLO_ACK once a stop is requested", "[remote_device_bridge][unit]")
+{
+    // A bridge that accepts the connection and never answers. It reads until the plugin hangs up, and hangs up itself
+    // after 5 s so the test ends even if the stop request is ignored.
+    TcpSocket listener = TcpSocket::listen(Endpoint{ "127.0.0.1", 0 }, 1);
+    std::thread silent_bridge(
+        [&listener]
+        {
+            TcpSocket client = listener.accept(kWait);
+            const auto hang_up = std::chrono::steady_clock::now() + std::chrono::seconds{ 5 };
+            uint8_t byte = 0;
+            while (client.valid() && std::chrono::steady_clock::now() < hang_up &&
+                   client.recv_all(&byte, 1, std::chrono::milliseconds{ 100 }) != core::RecvResult::Closed)
+            {
+            }
+        });
+
+    std::atomic<bool> stop{ false };
+    std::thread ctrl_c(
+        [&stop]
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds{ 300 });
+            stop = true;
+        });
+    const core::PluginSessionFactory factory = make_remote_plugin_session_factory(
+        "test_app", RemoteAddress{ Endpoint{ "127.0.0.1", listener.local_port() } }, [&stop] { return stop.load(); });
+    const auto start = std::chrono::steady_clock::now();
+    std::string error;
+    try
+    {
+        factory({}, {});
+    }
+    catch (const std::runtime_error& e)
+    {
+        error = e.what();
+    }
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    ctrl_c.join();
+    silent_bridge.join();
+
+    INFO("elapsed " << std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count() << " ms: " << error);
+    CHECK(error == "RemotePluginSession: stopped while waiting for HELLO_ACK");
+    CHECK(elapsed < std::chrono::milliseconds{ 1000 });
+}
+
 TEST_CASE("RemotePluginSession enforces declared requirements", "[remote_device_bridge][unit]")
 {
     FakeBridge bridge;
