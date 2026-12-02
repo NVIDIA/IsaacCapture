@@ -1053,6 +1053,9 @@ void BridgeServer::stop_and_reap_all()
 
 void BridgeServer::admit_client(std::unique_ptr<ITransport> client, const std::string& peer, const std::atomic<bool>& stop)
 {
+    // A child that exited while the accept loop waited must not count against max_clients (a plugin reconnecting
+    // right after it quit).
+    reap_finished();
     const uint32_t id = ++m_accepted;
     const auto refusing = static_cast<size_t>(
         std::count_if(m_clients.begin(), m_clients.end(), [](const ClientRecord& c) { return c.refusal; }));

@@ -372,6 +372,11 @@ public:
         return m_port;
     }
 
+    pid_t pid() const
+    {
+        return m_pid;
+    }
+
     std::string log() const
     {
         std::ifstream file(m_log_path);
@@ -590,6 +595,28 @@ private:
     std::atomic<bool> m_stop{ false };
     std::thread m_thread;
 };
+
+//! True while `pid` exists and has not exited (a zombie has).
+bool running(pid_t pid)
+{
+    std::ifstream stat("/proc/" + std::to_string(pid) + "/stat");
+    std::string text;
+    std::getline(stat, text);
+    const size_t close = text.rfind(')');
+    return close != std::string::npos && close + 2 < text.size() && text[close + 2] != 'Z';
+}
+
+//! Child processes of `pid`.
+std::vector<pid_t> children_of(pid_t pid)
+{
+    std::ifstream file("/proc/" + std::to_string(pid) + "/task/" + std::to_string(pid) + "/children");
+    std::vector<pid_t> children;
+    for (pid_t child = 0; file >> child;)
+    {
+        children.push_back(child);
+    }
+    return children;
+}
 
 //! Largest "queue_max=<n>" on the bridge's status lines.
 uint64_t queue_max(const std::string& log)
@@ -1105,4 +1132,35 @@ TEST_CASE("A client sending faster than the bridge pushes keeps one queued sampl
     CHECK(queue_max(log) <= 6);
     CHECK(status_sum(log, "coalesced") == kSamples - applied);
     CHECK(applied < kSamples / 10);
+}
+
+TEST_CASE("A client reconnecting right after the only client left is admitted", "[remote_device_bridge][unit]")
+{
+    BridgeOptions options;
+    options.max_clients = 1;
+    BridgeProcess bridge(options);
+
+    for (int trial = 0; trial < 5; ++trial)
+    {
+        INFO("trial " << trial);
+        // Admitted once the previous trial's child is gone (it may still be closing).
+        std::unique_ptr<RawClient> first;
+        REQUIRE(wait_until(
+            [&]
+            {
+                first = std::make_unique<RawClient>(bridge.port());
+                return accepted(*first);
+            }));
+        first.reset();
+        // Every child has exited; the bridge may not have reaped them yet. Connect at once.
+        REQUIRE(wait_until(
+            [&]
+            {
+                const std::vector<pid_t> children = children_of(bridge.pid());
+                return std::none_of(children.begin(), children.end(), running);
+            },
+            Ms(5000)));
+        RawClient second(bridge.port());
+        CHECK(accepted(second));
+    }
 }
