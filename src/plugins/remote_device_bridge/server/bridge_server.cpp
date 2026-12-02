@@ -594,8 +594,9 @@ private:
                 ++m_counts.applied;
                 if (m_csv &&
                     !m_csv->write({ core::os_monotonic_now_ns(), received.t_recv_ns,
-                                    sample.sample_time_local_common_clock_ns, t_ns, now_ns - t_ns,
-                                    hand_side(it->second.hand), header.seq, index_curl_m(sample.joints.data()) }) &&
+                                    sample.sample_time_local_common_clock_ns, t_ns,
+                                    remote_plugin_session::saturating_sub(now_ns, t_ns), hand_side(it->second.hand),
+                                    header.seq, index_curl_m(sample.joints.data()) }) &&
                     !m_csv_failed)
                 {
                     m_csv_failed = true;
@@ -687,7 +688,7 @@ private:
     //! True (and counted) when the mapped sample time is older than max_sample_age. Records the age either way.
     bool stale(int64_t mapped_t_ns, int64_t now_ns)
     {
-        m_ages_ns.push_back(now_ns - mapped_t_ns);
+        m_ages_ns.push_back(remote_plugin_session::saturating_sub(now_ns, mapped_t_ns));
         if (!m_options.max_sample_age ||
             !remote_plugin_session::should_drop_stale(
                 mapped_t_ns, now_ns, std::chrono::nanoseconds(*m_options.max_sample_age).count()))

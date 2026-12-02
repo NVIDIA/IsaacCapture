@@ -30,6 +30,7 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -1107,6 +1108,66 @@ TEST_CASE("The 5 s status line carries age, RTT, offset and clock", "[remote_dev
         "offset_ms=-?[0-9.]+ clock=two-way\n");
     std::smatch match;
     REQUIRE(std::regex_search(log, match, pattern));
+}
+
+TEST_CASE("A sample time near INT64_MIN gives a clamped age, not an overflowed one", "[remote_device_bridge][unit]")
+{
+    BridgeOptions options;
+    options.stats_period = Ms(200);
+    BridgeProcess bridge(options);
+    RawClient client(bridge.port());
+    REQUIRE(accepted(client));
+    REQUIRE(client.send(protocol::FrameType::OpenHand, 1, protocol::encode_open_hand(XR_HAND_LEFT_EXT)));
+    REQUIRE(bridge.wait_log("open hand left"));
+
+    // The age is now minus the mapped time; with a time this far in the past it saturates at INT64_MAX instead of
+    // wrapping to a negative age.
+    REQUIRE(client.send_hand_sample(1, std::numeric_limits<int64_t>::min() + 1));
+    REQUIRE(bridge.wait_log("stale=1 "));
+    const std::string log = bridge.log();
+    std::smatch match;
+    REQUIRE(std::regex_search(log, match, std::regex("stale=1 [^\n]* age_ms p50=[^ ]+ p99=[^ ]+ max=(-?[0-9.]+)")));
+    INFO(match[0].str());
+    CHECK(std::stod(match[1].str()) > 0);
+}
+
+TEST_CASE("A pushed sample stamped near INT64_MIN gets a clamped age in the stats CSV", "[remote_device_bridge][unit]")
+{
+    const std::filesystem::path csv =
+        std::filesystem::temp_directory_path() / ("bridge_age_" + std::to_string(getpid()) + ".csv");
+    BridgeOptions options;
+    options.max_sample_age = std::nullopt; // pushed, not dropped as stale, so a CSV row is written
+    options.stats_csv = csv.string();
+    {
+        BridgeProcess bridge(options);
+        RawClient client(bridge.port());
+        REQUIRE(accepted(client));
+        REQUIRE(client.send(protocol::FrameType::OpenHand, 1, protocol::encode_open_hand(XR_HAND_LEFT_EXT)));
+        REQUIRE(bridge.wait_log("open hand left"));
+        REQUIRE(client.send_hand_sample(1, std::numeric_limits<int64_t>::min() + 1));
+        REQUIRE(bridge.wait_log("push hand left"));
+    }
+    // push_mono_ns,recv_mono_ns,capture_sender_ns,capture_mapped_ns,age_ms,side,seq,curl_m
+    std::ifstream in(csv);
+    std::string line;
+    std::string row;
+    while (std::getline(in, line))
+    {
+        if (!line.empty() && line.front() != 'p')
+        {
+            row = line;
+        }
+    }
+    std::filesystem::remove(csv);
+    INFO(row);
+    std::vector<std::string> fields;
+    std::stringstream split(row);
+    for (std::string field; std::getline(split, field, ',');)
+    {
+        fields.push_back(field);
+    }
+    REQUIRE(fields.size() == 8);
+    CHECK(std::stod(fields[4]) > 0);
 }
 
 TEST_CASE("A client sending faster than the bridge pushes keeps one queued sample per channel",
