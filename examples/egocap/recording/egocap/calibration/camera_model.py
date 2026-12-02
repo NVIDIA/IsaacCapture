@@ -48,6 +48,19 @@ _FISHEYE_POSE_COLUMNS = slice(8, 14)
 _PINHOLE_POSE_COLUMNS = slice(0, 6)
 
 
+def resampled_K(K: Any, scale_x: float, scale_y: float) -> np.ndarray:
+    """The camera matrix of a picture resampled to ``scale`` times as many pixels across and down.
+
+    A whole-number pixel coordinate is the centre of a pixel, and a resample keeps the picture's corner in
+    place, not the centre of its first pixel: a centre ``c`` moves to ``scale * (c + 0.5) - 0.5``. Scaling
+    the principal point alone leaves it off by ``(scale - 1) / 2`` pixels.
+    """
+    resampled = np.diag([scale_x, scale_y, 1.0]) @ np.asarray(K, dtype=np.float64)
+    resampled[0, 2] += (scale_x - 1.0) / 2.0
+    resampled[1, 2] += (scale_y - 1.0) / 2.0
+    return resampled
+
+
 def _smallest_positive_root(coefficients: np.ndarray) -> float:
     """The smallest positive real root of a polynomial given lowest power first; infinity when it has none."""
     roots = np.roots(coefficients[::-1])

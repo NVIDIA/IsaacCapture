@@ -17,7 +17,7 @@ from typing import Any
 
 import numpy as np
 
-from egocap.calibration.camera_model import project, project_world
+from egocap.calibration.camera_model import project, project_world, resampled_K
 from egocap.calibration.files import Intrinsics
 from egocap.calibration.frames import invert_pose, openxr_poses_to_flu
 from egocap.calibration.wrist_offset import (
@@ -50,7 +50,8 @@ class HandViewError(ValueError):
 
 
 def scale_K(K: np.ndarray, from_wh: tuple[int, int], to_wh: tuple[int, int]) -> np.ndarray:
-    """A camera matrix solved at one image size, for the same picture delivered at another scale.
+    """A camera matrix solved at one image size, for the same picture delivered at another scale, by the
+    package's one rule for a resampled picture (``camera_model.resampled_K``).
 
     Raises ``HandViewError`` for a size of any other shape: that is a crop or a stretch of the calibrated
     picture, which no scaling of the matrix describes.
@@ -62,7 +63,7 @@ def scale_K(K: np.ndarray, from_wh: tuple[int, int], to_wh: tuple[int, int]) -> 
             f"The head camera's installed intrinsics are for a {from_w}x{from_h} image but its picture is "
             f"{to_w}x{to_h}, which is not that image at another scale. Calibrate the headset again at this size."
         )
-    return np.diag([to_w / from_w, to_h / from_h, 1.0]) @ np.asarray(K, dtype=np.float64)
+    return resampled_K(K, to_w / from_w, to_h / from_h)
 
 
 def _camera_at(intrinsics: Intrinsics, frame_size_wh: tuple[int, int]) -> Intrinsics:

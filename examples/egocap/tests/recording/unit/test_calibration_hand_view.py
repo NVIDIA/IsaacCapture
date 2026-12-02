@@ -24,7 +24,8 @@ from calibration_wrist_helpers import (
     splayed_hand,
 )
 
-from egocap.calibration.camera_model import project, project_world
+from egocap.calibration import rectify
+from egocap.calibration.camera_model import project, project_world, resampled_K
 from egocap.calibration.files import FISHEYE, PINHOLE, Intrinsics
 from egocap.calibration.frames import invert_pose, openxr_poses_to_flu
 from egocap.calibration.hand_view import (
@@ -62,6 +63,11 @@ def _pixel(point):
     return project([point], INTRINSICS)[0]
 
 
+def _halved(pixel):
+    """Where a pixel of the full picture lies in the picture at half the size."""
+    return (np.asarray(pixel) + 0.5) / 2.0 - 0.5
+
+
 def test_the_edge_point_is_outside_the_image_but_within_the_default_margin():
     assert FRAME_WH[0] < _pixel(EDGE)[0] < FRAME_WH[0] + 200.0 and _pixel(OUTSIDE)[0] > FRAME_WH[0] + 200.0
     assert np.allclose(_pixel(CENTER), [640.0, 400.0]) and np.isnan(_pixel(BEHIND)).all()
@@ -80,8 +86,31 @@ def _refusal(from_wh, to_wh):
 
 def test_a_camera_matrix_is_scaled_with_the_image_it_describes():
     scaled = scale_K(SKEWED_K, (1280, 800), (320, 200))
-    assert np.allclose(scaled, [[175.0, 0.5, 160.0], [0.0, 177.5, 100.0], [0.0, 0.0, 1.0]])
+    # A quarter of the pixels each way: the principal point's pixel centre moves three eighths of a pixel
+    # short of a quarter of where it was, since the corner of the picture and not its first centre stays put.
+    assert np.allclose(scaled, [[175.0, 0.5, 159.625], [0.0, 177.5, 99.625], [0.0, 0.0, 1.0]])
     assert np.array_equal(scale_K(SKEWED_K, (1280, 800), (1280, 800)), SKEWED_K) and SKEWED_K[0, 0] == 700.0
+
+
+def test_the_shared_rule_for_a_resampled_picture_keeps_its_corner_and_is_undone_by_its_inverse():
+    doubled = resampled_K(SKEWED_K, 2.0, 3.0)
+    assert np.allclose(doubled, [[1400.0, 4.0, 1280.5], [0.0, 2130.0, 1201.0], [0.0, 0.0, 1.0]])
+    # The corner of the picture, half a pixel before its first centre, is the corner at any scale.
+    corner = np.linalg.inv(SKEWED_K) @ [-0.5, -0.5, 1.0]
+    assert np.allclose(doubled @ corner, [-0.5, -0.5, 1.0])
+    assert np.allclose(resampled_K(doubled, 0.5, 1.0 / 3.0), SKEWED_K)
+
+
+def test_a_picture_halved_by_a_box_filter_is_scaled_as_the_corrected_pictures_tables_scale_it():
+    halved = scale_K(SKEWED_K, (1280, 800), (640, 400))
+    # The principal point alone, scaled, would sit a quarter of a pixel off.
+    assert np.allclose(halved[:2, 2], [319.75, 199.75])
+    assert np.allclose(rectify._before_box_filter(halved, 2), SKEWED_K)
+    # A point of the scene lands on the same spot of the picture at either size: the centre of the halved
+    # picture's pixel (i, j) is the middle of the block of four it is the mean of.
+    point = np.array([0.1, -0.05, 1.0])
+    full, small = SKEWED_K @ point, halved @ point
+    assert np.allclose(full[:2] / full[2], 2.0 * (small[:2] / small[2]) + 0.5)
 
 
 @pytest.mark.parametrize(
@@ -102,7 +131,11 @@ def test_a_size_within_a_pixel_of_the_same_shape_is_the_same_picture_and_each_si
 ):
     across, down = to_wh[0] / from_wh[0], to_wh[1] / from_wh[1]
     assert across != down
-    expected = [[700.0 * across, 2.0 * across, 640.0 * across], [0.0, 710.0 * down, 400.0 * down], [0.0, 0.0, 1.0]]
+    expected = [
+        [700.0 * across, 2.0 * across, 640.5 * across - 0.5],
+        [0.0, 710.0 * down, 400.5 * down - 0.5],
+        [0.0, 0.0, 1.0],
+    ]
     assert np.allclose(scale_K(SKEWED_K, from_wh, to_wh), expected)
 
 
@@ -408,7 +441,8 @@ def test_the_guide_scales_intrinsics_solved_at_another_size_to_the_live_image():
     # at one size is in view at the other.
     small = HandViewGuide(HALF_SIZE_INTRINSICS, T_HEADSET_CAMERA, HALF_WH)
     halved = _observe(small, 0.0, left=(0.1, 0.05, 0.5), right=EDGE)["hands"]
-    assert np.allclose(halved["left"]["pixel"], _pixel((0.1, 0.05, 0.5)) / 2)
+    # The same spot of the picture at half the pixels: a pixel's centre is a quarter of a pixel short of half.
+    assert np.allclose(halved["left"]["pixel"], _halved(_pixel((0.1, 0.05, 0.5))))
     assert halved["left"]["in_view"] is True and halved["right"]["in_view"] is False
     assert HALF_WH[0] < halved["right"]["pixel"][0] < FRAME_WH[0]
 
@@ -515,8 +549,8 @@ def test_the_guide_sees_a_controller_far_to_the_side_through_a_fisheye_lens():
 def test_the_fisheye_guide_scales_its_matrix_to_the_live_image_and_keeps_the_lens():
     small = HandViewGuide(FISHEYE_INTRINSICS, T_HEADSET_CAMERA, HALF_WH, needed=2)
     halved = _observe(small, 0.0, left=WIDE, right=(0.1, 0.05, 0.5))["hands"]
-    assert np.allclose(halved["left"]["pixel"], _fisheye_pixel(WIDE) / 2, atol=1e-6)
-    assert np.allclose(halved["right"]["pixel"], _fisheye_pixel((0.1, 0.05, 0.5)) / 2, atol=1e-6)
+    assert np.allclose(halved["left"]["pixel"], _halved(_fisheye_pixel(WIDE)), atol=1e-6)
+    assert np.allclose(halved["right"]["pixel"], _halved(_fisheye_pixel((0.1, 0.05, 0.5))), atol=1e-6)
     assert halved["left"]["in_view"] is True
     with pytest.raises(HandViewError):
         HandViewGuide(FISHEYE_INTRINSICS, T_HEADSET_CAMERA, (640, 480))
