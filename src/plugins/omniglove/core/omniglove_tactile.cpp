@@ -216,8 +216,14 @@ TactileConfig TactileConfig::load(const std::string& path, bool is_left)
     return result;
 }
 
-TactileSource::TactileSource(TactileConfig config, bool is_left, const std::string& collection_id)
-    : m_config(std::move(config)), m_is_left(is_left), m_collection_id(collection_id)
+TactileSource::TactileSource(TactileConfig config,
+                             bool is_left,
+                             const std::string& collection_id,
+                             std::mutex& collection_creation_mutex)
+    : m_config(std::move(config)),
+      m_is_left(is_left),
+      m_collection_id(collection_id),
+      m_collection_creation_mutex(collection_creation_mutex)
 {
 }
 
@@ -381,17 +387,22 @@ void TactileSource::pump(const core::OpenXRSessionHandles& handles, omniglove_de
         }
         if (!m_data_pusher)
         {
-            m_metadata_pusher = std::make_unique<core::SchemaPusher>(
-                handles,
-                core::SchemaPusherConfig{ .collection_id = core::tracker_metadata_collection_id(m_collection_id),
-                                          .max_flatbuffer_size = m_config.metadata.size(),
-                                          .tensor_identifier = std::string(core::TRACKER_METADATA_TENSOR_IDENTIFIER),
-                                          .localized_name = "OmniGlove tactile layout" });
-            m_data_pusher = std::make_unique<core::SchemaPusher>(
-                handles, core::SchemaPusherConfig{ .collection_id = m_collection_id,
-                                                   .max_flatbuffer_size = 16384,
-                                                   .tensor_identifier = "tactile",
-                                                   .localized_name = "OmniGlove tactile forces" });
+            {
+                // Both workers create collections on the same XrSession. Keep USB reads
+                // and writes to individual collection handles outside the session lock.
+                const std::lock_guard lock(m_collection_creation_mutex);
+                m_metadata_pusher = std::make_unique<core::SchemaPusher>(
+                    handles,
+                    core::SchemaPusherConfig{ .collection_id = core::tracker_metadata_collection_id(m_collection_id),
+                                              .max_flatbuffer_size = m_config.metadata.size(),
+                                              .tensor_identifier = std::string(core::TRACKER_METADATA_TENSOR_IDENTIFIER),
+                                              .localized_name = "OmniGlove tactile layout" });
+                m_data_pusher = std::make_unique<core::SchemaPusher>(
+                    handles, core::SchemaPusherConfig{ .collection_id = m_collection_id,
+                                                       .max_flatbuffer_size = 16384,
+                                                       .tensor_identifier = "tactile",
+                                                       .localized_name = "OmniGlove tactile forces" });
+            }
             logger->info(
                 "{} active: generation {}, calibration {}", m_collection_id, m_generation, m_config.calibration_id);
         }

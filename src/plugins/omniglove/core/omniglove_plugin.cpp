@@ -95,7 +95,8 @@ OmniglovePlugin::OmniglovePlugin(const std::string& plugin_root_id)
         if (path != nullptr && *path != '\0')
         {
             hand_state(is_left).tactile = std::make_unique<TactileSource>(
-                TactileConfig::load(path, is_left), is_left, std::string("/glove/omniglove_") + hand_name(is_left));
+                TactileConfig::load(path, is_left), is_left, std::string("/glove/omniglove_") + hand_name(is_left),
+                m_collection_creation_mutex);
         }
     }
     m_sdk_session = create_sdk_session(m_logger);

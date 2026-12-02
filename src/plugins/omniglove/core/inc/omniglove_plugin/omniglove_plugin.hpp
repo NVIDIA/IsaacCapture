@@ -104,6 +104,7 @@ private:
     std::optional<plugin_utils::PluginDeviceStatusPublisher> m_status_publisher;
 
     std::mutex m_frame_mutex;
+    std::mutex m_collection_creation_mutex;
     std::array<HandState, 2> m_hands;
     std::array<CallbackState, 2> m_inputs;
     std::exception_ptr m_callback_error;

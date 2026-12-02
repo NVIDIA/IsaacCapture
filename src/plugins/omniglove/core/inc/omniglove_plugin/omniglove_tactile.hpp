@@ -52,7 +52,10 @@ struct TactileConfig
 class TactileSource
 {
 public:
-    TactileSource(TactileConfig config, bool is_left, const std::string& collection_id);
+    TactileSource(TactileConfig config,
+                  bool is_left,
+                  const std::string& collection_id,
+                  std::mutex& collection_creation_mutex);
     // Returns false if the BONE read needs a retry. Confirmed mismatches throw.
     bool check_device(omniglove_device_t* device) const;
     void on_sample(const omniglove_stream_sample_t& sample);
@@ -73,6 +76,7 @@ private:
     TactileConfig m_config;
     bool m_is_left;
     std::string m_collection_id;
+    std::mutex& m_collection_creation_mutex;
     std::mutex m_mutex;
     std::array<TactileFrame, kCapacity> m_frames{};
     size_t m_head = 0;

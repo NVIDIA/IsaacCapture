@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <barrier>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
@@ -109,6 +110,7 @@ struct Push
 std::map<XrPushTensorCollectionNV, std::string> collections;
 std::vector<Push> pushed;
 std::mutex publication_mutex;
+std::mutex collection_creation_mutex;
 uintptr_t next_handle = 10;
 std::string device_token = "test-token";
 bool bone_matches = true;
@@ -123,11 +125,27 @@ struct BlockedBoneRead
 };
 BlockedBoneRead* blocked_bone_read = nullptr;
 
+struct CollectionCreationProbe
+{
+    std::atomic<int> in_flight{ 0 };
+    std::atomic<bool> overlapped{ false };
+};
+CollectionCreationProbe* collection_creation_probe = nullptr;
+
 XrResult XRAPI_PTR create_collection(XrSession,
                                      const XrPushTensorCollectionCreateInfoNV* info,
                                      XrPushTensorCollectionCreateResultNV*,
                                      XrPushTensorCollectionNV* output)
 {
+    if (auto* probe = collection_creation_probe)
+    {
+        if (probe->in_flight.fetch_add(1) != 0)
+        {
+            probe->overlapped.store(true);
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(15));
+        probe->in_flight.fetch_sub(1);
+    }
     const std::lock_guard lock(publication_mutex);
     *output = reinterpret_cast<XrPushTensorCollectionNV>(++next_handle);
     collections[*output] = info->data.identifier;
@@ -317,7 +335,7 @@ TEST_CASE("publisher announces metadata, retains SDK times and expires on silenc
     pushed.clear();
     collections.clear();
     device_token = "test-token";
-    TactileSource source(config(), true, "/test/left");
+    TactileSource source(config(), true, "/test/left", collection_creation_mutex);
     Sample s;
     s.sample.flags = OMNIGLOVE_STREAM_SAMPLE_DEVICE_TIME_VALID;
     s.sample.device_time_ms = 1'700'000'000'000;
@@ -351,7 +369,7 @@ TEST_CASE("invalid samples withdraw collections and reconnect checks BONE", "[un
     bone_reads = 0;
     auto cfg = config();
     cfg.bone.assign(OMNIGLOVE_BONE_MAX_SIZE, 7);
-    TactileSource source(std::move(cfg), true, "/test/left");
+    TactileSource source(std::move(cfg), true, "/test/left", collection_creation_mutex);
     Sample s;
     source.on_sample(s.sample);
     source.pump(handles(), device(), core::os_monotonic_now_ns());
@@ -385,8 +403,8 @@ TEST_CASE("a BONE read timeout withholds only the reconnecting tactile source", 
     bone_timeouts = 0;
     auto cfg = config();
     cfg.bone.assign(OMNIGLOVE_BONE_MAX_SIZE, 7);
-    TactileSource reconnecting(std::move(cfg), true, "/test/reconnecting");
-    TactileSource unaffected(config(), true, "/test/unaffected");
+    TactileSource reconnecting(std::move(cfg), true, "/test/reconnecting", collection_creation_mutex);
+    TactileSource unaffected(config(), true, "/test/unaffected", collection_creation_mutex);
     Sample input;
     auto& sample = input.sample;
     reconnecting.on_sample(sample);
@@ -435,8 +453,8 @@ TEST_CASE("a blocked BONE read leaves the other tactile worker publishing", "[un
     bone_matches = true;
     auto cfg = config();
     cfg.bone.assign(OMNIGLOVE_BONE_MAX_SIZE, 7);
-    TactileSource reconnecting(std::move(cfg), true, "/test/reconnecting");
-    TactileSource healthy(config(), false, "/test/healthy");
+    TactileSource reconnecting(std::move(cfg), true, "/test/reconnecting", collection_creation_mutex);
+    TactileSource healthy(config(), false, "/test/healthy", collection_creation_mutex);
     const auto xr_handles = handles();
     Sample reconnect_sample;
     reconnecting.on_sample(reconnect_sample.sample);
@@ -500,12 +518,53 @@ TEST_CASE("a blocked BONE read leaves the other tactile worker publishing", "[un
                             [](const Push& entry) { return entry.collection == "/test/healthy/metadata"; }) == 1);
     }
 }
+TEST_CASE("tactile sources serialize collection creation on their shared session", "[unit][omniglove]")
+{
+    pushed.clear();
+    collections.clear();
+    device_token = "test-token";
+    TactileSource left(config(), true, "/test/left", collection_creation_mutex);
+    TactileSource right(config(), false, "/test/right", collection_creation_mutex);
+    Sample left_sample;
+    Sample right_sample(false);
+    const auto xr_handles = handles();
+    const auto publish_both = [&]
+    {
+        left_sample.sample.sample_monotonic_ns = static_cast<uint64_t>(core::os_monotonic_now_ns());
+        right_sample.sample.sample_monotonic_ns = left_sample.sample.sample_monotonic_ns;
+        left.on_sample(left_sample.sample);
+        right.on_sample(right_sample.sample);
+        std::barrier start(2);
+        std::jthread left_worker(
+            [&]
+            {
+                start.arrive_and_wait();
+                left.pump(xr_handles, device(), core::os_monotonic_now_ns());
+            });
+        start.arrive_and_wait();
+        right.pump(xr_handles, device(false), core::os_monotonic_now_ns());
+    };
+
+    CollectionCreationProbe probe;
+    collection_creation_probe = &probe;
+    publish_both();
+    ++left_sample.sample.connection_generation;
+    ++right_sample.sample.connection_generation;
+    publish_both();
+    collection_creation_probe = nullptr;
+
+    CHECK_FALSE(probe.overlapped.load());
+    CHECK(left.active());
+    CHECK(right.active());
+    CHECK(collections.size() == 4);
+    CHECK(pushed.size() == 8);
+}
 TEST_CASE("bounded queues, future frames, metadata refresh and dual collection isolation", "[unit][omniglove]")
 {
     pushed.clear();
     collections.clear();
     device_token = "test-token";
-    TactileSource first(config(), true, "/test/left");
+    TactileSource first(config(), true, "/test/left", collection_creation_mutex);
     Sample s;
     for (uint64_t i = 0; i < 70; ++i)
     {
@@ -532,7 +591,7 @@ TEST_CASE("bounded queues, future frames, metadata refresh and dual collection i
     REQUIRE(pushed.size() == 78);
     CHECK(std::count_if(pushed.begin(), pushed.end(),
                         [](const Push& entry) { return entry.collection == "/test/left/metadata"; }) == 2);
-    TactileSource second(config(), true, "/test/other");
+    TactileSource second(config(), true, "/test/other", collection_creation_mutex);
     s.sample.sample_monotonic_ns = static_cast<uint64_t>(core::os_monotonic_now_ns());
     second.on_sample(s.sample);
     second.pump(handles(), device(), core::os_monotonic_now_ns());
