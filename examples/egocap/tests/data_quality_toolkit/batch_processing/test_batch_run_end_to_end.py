@@ -4,6 +4,7 @@
 
 import dataclasses
 import json
+import pathlib
 import re
 import shutil
 import threading
@@ -25,6 +26,7 @@ from batch_processing.app import (
     start_run,
 )
 from batch_processing.artifacts import ArtifactStore
+from batch_processing.episodes import source_revision
 from batch_processing.planner import build_plan
 from batch_processing.progress import Progress
 from batch_processing.registry import ProcessUnavailable, Registry
@@ -490,3 +492,179 @@ def test_progress_denominators_are_fixed_and_the_final_line_matches_the_summary(
     for outcome in OUTCOMES:
         assert f"{summary['outcomes'][outcome]} {outcome}" in final
     assert "Plan  base → mid → top" in stream.getvalue()
+
+
+def manifest_of(tmp_path, names):
+    """A collection manifest giving every listed folder the same episode id."""
+    paths = [make_episode(tmp_path / "pool" / name) for name in names]
+    manifest = tmp_path / "list.json"
+    manifest.write_text(json.dumps([{"source": str(p), "id": "dup"} for p in paths]))
+    return manifest, paths
+
+
+def test_duplicate_episode_ids_are_refused_before_anything_runs(tmp_path):
+    manifest, (first, second) = manifest_of(tmp_path, ("one", "two"))
+    code, message, recorder = go(tmp_path, manifest, ["base"])
+    assert code == EXIT_USAGE and "ambiguous episode ids" in message and "dup" in message
+    assert str(first) in message and str(second) in message
+    assert recorder.calls == []
+    assert not run_dir(tmp_path / "work", "r1").exists()
+
+
+def test_build_plan_rejects_episodes_sharing_an_id(tmp_path):
+    from batch_processing.episodes import Episode
+
+    episodes = [
+        Episode("dup", tmp_path / "a", "r"),
+        Episode("dup", tmp_path / "b", "r"),
+        Episode("ok", tmp_path, "r"),
+    ]
+    with pytest.raises(ValueError, match="ambiguous episode ids: dup$"):
+        build_plan(episodes, make_registry(Recorder()), ["base"])
+
+
+def test_resume_refuses_a_hand_edited_manifest_with_duplicate_ids(tmp_path):
+    recorder = Recorder()
+    registry = make_registry(recorder)
+    go(tmp_path, tree(tmp_path, ("e1", "e2")), ["base"], recorder)
+    manifest_path = run_dir(tmp_path / "work", "r1") / "run.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["episodes"][1]["episode_id"] = manifest["episodes"][0]["episode_id"]
+    manifest_path.write_text(json.dumps(manifest))
+    code, message = resume_run("r1", tmp_path / "work", registry, progress=quiet_progress())
+    assert code == EXIT_USAGE and "ambiguous episode ids: e1" in message
+    assert recorder.count("base") == 2
+
+
+def edit_chunk(episode):
+    chunk = episode / "hand" / "capture_time" / "c" / "0"
+    chunk.write_bytes(b"edited sample data, longer than before")
+
+
+def test_an_edited_chunk_reruns_that_episode_and_reuses_the_untouched_one(tmp_path):
+    root = tree(tmp_path, ("e1", "e2"))
+    revision = source_revision(root / "e1")
+    _, _, recorder = go(tmp_path, root, ["mid"])
+    edit_chunk(root / "e1")
+    assert source_revision(root / "e1") != revision
+    code, _, _ = go(tmp_path, root, ["mid"], recorder=recorder, run_id="r2")
+    assert code == EXIT_OK
+    assert recorder.count("base") == 3 and recorder.count("mid") == 3
+    jobs = summary_of(tmp_path / "work", "r2")["episodes"]
+    assert [jobs["e1"]["jobs"][p]["outcome"] for p in ("base", "mid")] == ["produced", "produced"]
+    assert [jobs["e2"]["jobs"][p]["outcome"] for p in ("base", "mid")] == ["reused", "reused"]
+
+
+def test_resume_after_a_chunk_edit_fails_outstanding_jobs_with_the_source_changed_reason(tmp_path):
+    recorder = Recorder()
+    root = interrupted_run(tmp_path, recorder)
+    edit_chunk(root / "e3")
+    code, _ = resume_run("r1", tmp_path / "work", make_registry(recorder), progress=quiet_progress())
+    assert code == EXIT_PROBLEMS
+    jobs = summary_of(tmp_path / "work", "r1")["episodes"]["e3"]["jobs"]
+    assert jobs["base"]["outcome"] == "failed"
+    assert jobs["base"]["reason"] == "source changed since the run was planned"
+    assert ("base", "e3") not in recorder.calls
+
+
+def liar_registry(omit):
+    from batch_processing.registry import Payload, ProcessDefinition, ProcessResult
+
+    def body(context):
+        (context.output_dir / "a.txt").write_text("a")
+        return ProcessResult((Payload("a.txt", "text"),))
+
+    return Registry((ProcessDefinition("liar", "1", "s", body, outputs=("text", omit)),))
+
+
+def test_a_process_that_omits_a_declared_output_fails_and_publishes_nothing(tmp_path):
+    code, _, _ = go(tmp_path, tree(tmp_path, ("e1",)), ["liar"], registry=liar_registry("table"))
+    assert code == EXIT_PROBLEMS
+    job = summary_of(tmp_path / "work", "r1")["episodes"]["e1"]["jobs"]["liar"]
+    assert job["outcome"] == "failed" and "declared outputs: table" in job["reason"]
+    assert list((tmp_path / "work" / "artifacts").rglob("manifest.json")) == []
+    assert list((tmp_path / "work" / "staging").iterdir()) == []
+
+
+def test_a_same_size_corrupted_artifact_is_rerun_and_republished(tmp_path):
+    root = tree(tmp_path, ("e1",))
+    _, _, recorder = go(tmp_path, root, ["base"])
+    artifact = summary_of(tmp_path / "work", "r1")["episodes"]["e1"]["jobs"]["base"]["artifact"]
+    payload = pathlib.Path(artifact) / "base.txt"
+    good = payload.read_bytes()
+    payload.write_bytes(bytes([good[0] ^ 1]) + good[1:])
+    code, _, _ = go(tmp_path, root, ["base"], recorder=recorder, run_id="r2")
+    assert code == EXIT_OK and recorder.count("base") == 2
+    assert summary_of(tmp_path / "work", "r2")["episodes"]["e1"]["jobs"]["base"]["outcome"] == "produced"
+    assert payload.read_bytes() == good
+
+
+def test_two_paths_claiming_one_recorder_identity_make_the_run_conflicting(tmp_path):
+    root = tmp_path / "recordings"
+    make_episode(root / "x", attrs={"recording_episode_id": "same"})
+    make_episode(root / "y", attrs={"recording_episode_id": "same"})
+    code, message, recorder = go(tmp_path, root, ["base"])
+    assert code == EXIT_PROBLEMS == exit_code({"status": "conflicting_identities"})
+    assert "conflicting_identities" in message and recorder.count("base") == 2
+    summary = summary_of(tmp_path / "work", "r1")
+    assert summary["status"] == "conflicting_identities" and summary["outcomes"]["produced"] == 2
+    assert summary["scan"]["conflicts"][0]["identity"] == "same"
+
+
+class Watch(InterruptWhen):
+    """An interrupting progress display that remembers the episode counts it was shown."""
+
+    def __init__(self, condition=lambda c: False):
+        super().__init__(condition)
+        self.seen = []
+
+    def run(self, counts, *, final=False):
+        self.seen.append(counts.episodes_settled)
+        super().run(counts, final=final)
+
+
+def episodes_settled_in(summary):
+    return sum(all(j["outcome"] != "unsettled" for j in e["jobs"].values()) for e in summary["episodes"].values())
+
+
+def test_episodes_settled_matches_the_summary_on_mixed_outcomes(tmp_path):
+    root = tree(tmp_path, video=())
+    recorder = Recorder()
+    recorder.hooks["mid"] = lambda c: (
+        (_ for _ in ()).throw(RuntimeError("x")) if c.episode.episode_id == "e2" else None
+    )
+    watch = Watch()
+    go(tmp_path, root, ["top", "after_video"], recorder, progress=watch, settings=RunSettings(2))
+    summary = summary_of(tmp_path / "work", "r1")
+    outcomes = {j["outcome"] for e in summary["episodes"].values() for j in e["jobs"].values()}
+    assert {"produced", "failed", "unavailable"} <= outcomes
+    assert watch.seen[-1] == episodes_settled_in(summary) == 3
+    assert watch.seen == sorted(watch.seen) and max(watch.seen) <= 3
+
+
+def test_episodes_settled_matches_the_summary_after_an_interrupt_and_on_resume(tmp_path):
+    root = tree(tmp_path)
+    recorder = Recorder()
+    watch = Watch(lambda c: c.jobs_settled >= 4)
+    go(tmp_path, root, ["top"], recorder, progress=watch, settings=RunSettings(1))
+    partial = summary_of(tmp_path / "work", "r1")
+    assert partial["status"] == "interrupted" and 0 < episodes_settled_in(partial) < 3
+    assert watch.seen[-1] == episodes_settled_in(partial)
+    resumed = Watch()
+    code, _ = resume_run("r1", tmp_path / "work", make_registry(recorder), progress=resumed)
+    assert code == EXIT_OK
+    # The first display already counts the episodes settled before the resume; the last counts all of them.
+    assert resumed.seen[0] == episodes_settled_in(partial)
+    assert resumed.seen[-1] == episodes_settled_in(summary_of(tmp_path / "work", "r1")) == 3
+
+
+def test_unfinished_jobs_are_tracked_per_episode(tmp_path):
+    plan, registry = plan_for(tmp_path, ["solo"])
+    runner, log = runner_for(tmp_path, registry)
+    assert runner.run(plan).unfinished == {}
+    job = plan.jobs["e1"][0]
+    ghost = dataclasses.replace(job, process="late", requires=("ghost",))
+    stuck = dataclasses.replace(plan, jobs={"e1": (ghost, job)})
+    result = runner.run(stuck, {})
+    log.close()
+    assert result.unfinished == {"e1": 1} and list(result.states) == [job.ident]

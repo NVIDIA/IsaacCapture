@@ -60,7 +60,9 @@ def test_scan_flags_two_paths_claiming_one_recorder_identity(tmp_path):
     make_episode(tmp_path / "y", attrs={"recording_episode_id": "same"})
     make_episode(tmp_path / "z", attrs={"recording_episode_id": 7})
     result = scan(tmp_path)
-    assert result.conflicts == [{"identity": "same", "episodes": ["x", "y"]}]
+    assert result.conflicts == [
+        {"identity": "same", "episodes": ["x", "y"], "paths": [str(tmp_path / "x"), str(tmp_path / "y")]}
+    ]
     assert len(result.episodes) == 3
 
 
@@ -70,7 +72,7 @@ def test_scan_flags_duplicate_episode_ids_from_a_manifest(tmp_path):
     manifest = tmp_path / "list.json"
     manifest.write_text(json.dumps([{"source": str(first), "id": "dup"}, {"source": str(second), "id": "dup"}]))
     result = scan(manifest)
-    assert result.conflicts == [{"episode_id": "dup", "count": 2}]
+    assert result.conflicts == [{"episode_id": "dup", "paths": [str(first), str(second)]}]
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
@@ -182,14 +184,29 @@ def test_is_episode_tolerates_bad_metadata_and_unlistable_directories(tmp_path, 
     assert not is_episode(good)
 
 
-def test_source_revision_tracks_file_changes_but_not_chunk_contents(tmp_path):
+def test_source_revision_tracks_file_and_chunk_changes(tmp_path):
     ep = make_episode(tmp_path / "ep")
     before = source_revision(ep)
     assert source_revision(ep) == before
-    (ep / "hand" / "capture_time" / "c" / "0").write_bytes(b"rewritten chunk contents")
-    assert source_revision(ep) == before
+    chunk = ep / "hand" / "capture_time" / "c" / "0"
+    original = chunk.read_bytes()
+    chunk.write_bytes(b"rewritten chunk contents")
+    edited = source_revision(ep)
+    assert edited != before
+    # Same size, later modification time: still a change.
+    chunk.write_bytes(bytes([original[0] ^ 1]) + original[1:])
+    os.utime(chunk, ns=(0, chunk.stat().st_mtime_ns + 10_000_000_000))
+    assert source_revision(ep) != edited
     (ep / "cam.mp4").write_bytes(b"x")
-    assert source_revision(ep) != before
+    assert source_revision(ep) not in (before, edited)
+
+
+def test_source_revision_ignores_links_that_are_not_files(tmp_path):
+    ep = make_episode(tmp_path / "ep")
+    before = source_revision(ep)
+    (ep / "dangling").symlink_to(tmp_path / "nowhere")
+    (ep / "loop").symlink_to(ep, target_is_directory=True)
+    assert source_revision(ep) == before
 
 
 def test_episode_json_scan_result_and_safe_name(tmp_path):

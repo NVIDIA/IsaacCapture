@@ -2,7 +2,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+import hashlib
 import json
+import os
 import threading
 
 import pytest
@@ -47,7 +49,8 @@ def test_publish_is_atomic_and_lookup_returns_the_product(tmp_path):
     found = store.lookup("ep/1", "proc", "k1")
     assert found is not None and found.manifest["coverage"] == {"c": 1}
     assert found.manifest["revision"] == "r"
-    assert found.manifest["payloads"] == [{"path": "out.txt", "type": "text", "bytes": 5}]
+    digest = hashlib.sha256(b"hello").hexdigest()
+    assert found.manifest["payloads"] == [{"path": "out.txt", "type": "text", "bytes": 5, "sha256": digest}]
 
 
 def test_lookup_rejects_unusable_manifests_and_payloads(tmp_path):
@@ -171,3 +174,66 @@ def test_run_lock_is_exclusive_and_released(tmp_path):
                 pass
     with run_lock(directory):
         pass
+
+
+def test_a_manifest_without_payloads_or_a_declared_output_type_is_not_reusable(tmp_path):
+    store = ArtifactStore(tmp_path)
+    handle = publish(store, stage_text(store))
+    manifest_path = handle.directory / MANIFEST_NAME
+    good = json.loads(manifest_path.read_text())
+    assert store.lookup("ep/1", "proc", "k1", ("text",)) is not None
+    # A declared type the product never published makes it unusable, even though its files are intact.
+    assert store.lookup("ep/1", "proc", "k1", ("text", "table")) is None
+    without_list = {k: v for k, v in good.items() if k != "payloads"}
+    manifest_path.write_text(json.dumps(without_list))
+    assert store.lookup("ep/1", "proc", "k1", ("text",)) is None
+    assert store.lookup("ep/1", "proc", "k1") is None
+    manifest_path.write_text(json.dumps({**good, "payloads": {"path": "out.txt"}}))
+    assert store.lookup("ep/1", "proc", "k1") is None
+
+
+def test_publish_refuses_a_product_missing_a_declared_output_and_publishes_nothing(tmp_path):
+    store = ArtifactStore(tmp_path)
+    staged = stage_text(store)
+    with pytest.raises(ValueError, match="declared outputs: table"):
+        store.publish(
+            staged,
+            episode_id="ep/1",
+            process="proc",
+            key="k1",
+            result=ProcessResult((Payload("out.txt", "text"),)),
+            outputs=("text", "table"),
+            details={},
+        )
+    assert not store.directory("ep/1", "proc", "k1").exists()
+    assert store.lookup("ep/1", "proc", "k1") is None
+
+
+def corrupt_same_size(path, mtime_shift_ns=0):
+    data = path.read_bytes()
+    stat = path.stat()
+    path.write_bytes(bytes([data[0] ^ 1]) + data[1:])
+    # Writing moves the modification time; a shift makes the change independent of the clock's granularity.
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + mtime_shift_ns))
+
+
+def test_a_same_size_corruption_is_caught_by_the_digest(tmp_path):
+    store = ArtifactStore(tmp_path)
+    handle = publish(store, stage_text(store))
+    corrupt_same_size(handle.directory / "out.txt", mtime_shift_ns=10_000_000_000)
+    assert (handle.directory / "out.txt").stat().st_size == 5
+    assert ArtifactStore(tmp_path).lookup("ep/1", "proc", "k1") is None
+
+
+def test_the_verified_digest_memo_does_not_mask_a_later_same_size_change(tmp_path):
+    store = ArtifactStore(tmp_path)
+    handle = publish(store, stage_text(store))
+    payload = handle.directory / "out.txt"
+    assert store.lookup("ep/1", "proc", "k1") is not None
+    # Served from the memo: the unchanged file is not hashed again.
+    assert store.lookup("ep/1", "proc", "k1") is not None
+    corrupt_same_size(payload, mtime_shift_ns=10_000_000_000)
+    assert store.lookup("ep/1", "proc", "k1") is None
+    # Restoring the original bytes makes the same store accept the product again.
+    payload.write_text("hello")
+    assert store.lookup("ep/1", "proc", "k1") is not None
