@@ -583,6 +583,18 @@ def streams_reported(streams: StreamsState) -> bool:
     return not streams_unknown(streams) and (streams.path is not None or bool(streams.cameras))
 
 
+def camera_streams(streams: StreamsState) -> dict[str, dict[str, bool]]:
+    """For each camera the launcher reported it bridges in this run, by camera name: whether the bridge corrects
+    its picture before it is shown and recorded. Empty when the report could not be read or names no camera.
+
+    Read from the report alone, never from the saved plan: a choice that is saved and not applied yet must not
+    be shown as a corrected picture. Answers from memory."""
+    # Unknown is not "as received": nothing is said of any camera of a run whose report could not be read.
+    if streams_unknown(streams):
+        return {}
+    return {name: {"corrected": stream.rectified} for name, stream in streams.cameras.items()}
+
+
 def run_notes(roles: Sequence[tuple[str, str | None]], streams: StreamsState) -> list[str]:
     """What every calibration tool is told of this run's camera streams: a report that could not be read, else
     each role the launcher took another camera for than the station assigns it. Answers from memory."""
@@ -638,6 +650,8 @@ def _summary(
         "restart_needed": any(state.row["restart_needed"] for state in states),
         "plan_file_usable": unusable is None,
         "streams_reported": streams_reported(streams),
+        # By camera, not by role: the live tiles name cameras, and a stream may be bridged under no role.
+        "streams": camera_streams(streams),
         "notes": notes,
     }
 
@@ -646,8 +660,9 @@ def standing(directory: Path, roles: Sequence[tuple[str, str | None]], streams: 
     """For each role with the camera its correction is about: its calibration, what is saved for it with the
     planner's refusal or warnings, what this run applies and whether starting the capture stack again would
     change that (``restart_needed``, also for the station as a whole); whether the plan file could be understood
-    and the launcher's report was at hand; and the notes that say so. ``roles`` is the station's assignment of
-    a camera to each role. File work and planning, for the planning worker."""
+    and the launcher's report was at hand; what ``camera_streams`` says of each bridged camera; and the notes
+    that say so. ``roles`` is the station's assignment of a camera to each role. File work and planning, for the
+    planning worker."""
     states, unusable = _roles(directory, roles, streams)
     return _summary(states, unusable, roles, streams)
 

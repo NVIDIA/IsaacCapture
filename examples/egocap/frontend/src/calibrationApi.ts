@@ -340,6 +340,24 @@ export function fetchRectification(controlToken: string, signal?: AbortSignal): 
   return read("/rectification", controlToken, signal, async (response) => parseRectification(await response.json()));
 }
 
+/** For each camera the reply names, whether the run corrects it; a camera whose entry does not say is left out. */
+function parseRunStreams(value: unknown): Record<string, boolean> {
+  const said: Record<string, boolean> = {};
+  for (const [camera, stream] of Object.entries(fieldsOf(fieldsOf(value).streams))) {
+    const corrected = fieldsOf(stream).corrected;
+    // Only a real true or false is taken: text such as "false" would pass for corrected.
+    if (typeof corrected === "boolean") said[camera] = corrected;
+  }
+  return said;
+}
+
+/** Read, by camera name, whether this run's camera bridge corrects each camera it carries: true for a corrected
+ * picture, false for one published as received. A camera the run says nothing of is absent. It is the
+ * rectification listing's own word on the run, so the live tiles and the Rectification tool cannot disagree. */
+export function fetchRunStreams(controlToken: string, signal?: AbortSignal): Promise<Record<string, boolean>> {
+  return read("/rectification", controlToken, signal, async (response) => parseRunStreams(await response.json()));
+}
+
 /** Plan a correction of one role's picture with the geometry given and render a picture before and after; rejects
  * with the planner's own sentence and a 409 when it refuses the plan. Nothing is saved. */
 export function previewRectification(controlToken: string, request: RectificationPreviewRequest, signal?: AbortSignal): Promise<RectificationPreview> {

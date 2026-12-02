@@ -505,6 +505,27 @@ width, so a long line wraps inside it instead of pushing the row's buttons onto 
   letter-spacing: 0.04em;
 }
 
+/* Whether the run corrects a camera's picture, beside its name. Told apart by the words and by a filled against an
+   outlined chip, not by colour alone. */
+.camera-correction {
+  margin-left: var(--space-2);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-chip);
+  border: 1px solid var(--text-secondary);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.camera-correction--corrected {
+  border-color: var(--positive);
+  background: var(--positive);
+  color: var(--canvas);
+}
+
 .visually-hidden {
   position: absolute;
   width: 1px;
@@ -3098,6 +3119,15 @@ below for the narrow/stacked layout). */
 .op-stage .camera-tile figcaption .camera-role {
   margin-left: 0;
   white-space: nowrap;
+}
+
+.op-stage .camera-tile figcaption .camera-correction {
+  margin-left: 0;
+}
+
+.op-stage .camera-tile figcaption .camera-correction--received {
+  border-color: #cbd5e1;
+  color: #cbd5e1;
 }
 
 .op-stage .camera-tile.tone-warning {

@@ -55,6 +55,7 @@ from egocap_web.rectification_service import (
     RectificationService,
     bridged_stream,
     camera_as_recorded,
+    camera_streams,
     declared_divisor,
     newest_uncorrected_takes,
     planned,
@@ -571,7 +572,14 @@ def test_with_nothing_installed_saved_or_applied_every_role_is_listed_and_nothin
         ("ego", "wrist_left", "wrist_right"), False
     )
     assert (listing["plan_file_usable"], listing["streams_reported"], listing["notes"]) == (True, True, [])
-    assert sorted(listing) == ["cameras", "notes", "plan_file_usable", "restart_needed", "streams_reported"]
+    assert sorted(listing) == [
+        "cameras",
+        "notes",
+        "plan_file_usable",
+        "restart_needed",
+        "streams",
+        "streams_reported",
+    ]
     stream = {"source_size_wh": list(SOURCE), "divisor": 2, "published_size_wh": list(FISHEYE_SIZE)}
     assert listing["cameras"] == [
         {
@@ -610,6 +618,37 @@ def test_without_the_launchers_report_nothing_is_said_to_wait_and_a_note_says_wh
     assert streams_reported(bridging_none) and streams_reported(streams(head_stream()))
     listing = standing(station, ROLES, bridging_none)
     assert (listing["streams_reported"], listing["restart_needed"], listing["notes"]) == (True, False, [])
+
+
+def test_each_bridged_camera_is_listed_as_corrected_or_as_received_whatever_role_it_has(station):
+    applied = launcher_applied(head_record(), SOURCE, HEAD_CHOICE)
+    # One corrected, one bridged as received, one bridged under no camera role at all.
+    received = CameraStream(WRIST, "left_wrist", "wrist_left", (640, 480), 2, (320, 240), None)
+    unassigned = CameraStream("spare_camera", "spare", None, (640, 480), 2, (320, 240), None)
+    state = streams(head_stream(applied), received, unassigned)
+    said = {HEAD: {"corrected": True}, WRIST: {"corrected": False}, "spare_camera": {"corrected": False}}
+    assert camera_streams(state) == said
+    # No station role names any of them, and the listing still says the same of each.
+    unfilled = [("ego", None), ("wrist_left", None), ("wrist_right", None)]
+    assert standing(station, unfilled, state)["streams"] == said
+    assert camera_streams(streams(head_stream())) == {HEAD: {"corrected": False}}
+
+
+def test_a_saved_correction_this_run_did_not_start_with_is_never_listed_as_corrected(station, tmp_path):
+    install(station, HEAD_FILE, head_record())
+    write_plan(station, {"ego": {"enabled": True, **HEAD_CHOICE}})
+    # Saved and switched on, and the run publishes the camera as received: it waits for the next start.
+    listing = standing(station, ROLES, streams(head_stream()))
+    assert listing["cameras"][0]["plan"]["enabled"] is True
+    assert listing["streams"] == {HEAD: {"corrected": False}}
+    # Without the launcher's report, and with one that could not be read, nothing is said of any camera.
+    assert standing(station, ROLES, StreamsState())["streams"] == {}
+    unknown = UnreadStreams(path=tmp_path / "streams_state.json", problem="streams_state.json is not valid JSON")
+    assert standing(station, ROLES, unknown)["streams"] == {}
+    # A report that names no camera bridges none: a camera CaptureServer opens itself is not in it.
+    assert standing(station, ROLES, StreamsState(path=tmp_path / "streams_state.json"))["streams"] == {}
+    held = UnreadStreams(cameras={HEAD: head_stream(launcher_applied(head_record(), SOURCE, HEAD_CHOICE))})
+    assert camera_streams(held) == {}
 
 
 def test_a_report_that_could_not_be_read_is_said_first_and_alone_and_nothing_is_promised(station, tmp_path):
@@ -1230,7 +1269,14 @@ async def test_the_listing_says_where_each_roles_preview_picture_would_come_from
     write_take(output / "session_a" / "episode_1", WRIST, smooth_image())
     listing = await service.listing()
     assert [row["preview_source"] for row in listing["cameras"]] == ["take", "live", None]
-    assert sorted(listing) == ["cameras", "notes", "plan_file_usable", "restart_needed", "streams_reported"]
+    assert sorted(listing) == [
+        "cameras",
+        "notes",
+        "plan_file_usable",
+        "restart_needed",
+        "streams",
+        "streams_reported",
+    ]
     assert sorted(listing["cameras"][0]) == [
         "applied",
         "camera",
