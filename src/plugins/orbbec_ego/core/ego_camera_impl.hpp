@@ -189,7 +189,7 @@ private:
     std::vector<StreamConfig> streams_;
     detail::ActiveProfiles active_profiles_;
     std::unique_ptr<FrameSink> sink_;
-#if defined(ORBBEC_EGO_ENABLE_PREVIEW)
+#if ORBBEC_EGO_ENABLE_PREVIEW
     std::unique_ptr<Preview> preview_;
 #endif
     std::map<core::OrbbecEgoCameraStream, StreamStats> stats_;

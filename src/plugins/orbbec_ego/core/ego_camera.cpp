@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 ORBBEC INC. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-#if defined(ORBBEC_EGO_ENABLE_PREVIEW)
+#if ORBBEC_EGO_ENABLE_PREVIEW
 #    include "preview.hpp"
 #endif
 
@@ -87,7 +87,7 @@ EgoCamera::Impl::Impl(const CaptureConfig& config, const std::vector<StreamConfi
       streams_(streams),
       sink_(std::move(sink))
 {
-#if !defined(ORBBEC_EGO_ENABLE_PREVIEW)
+#if !ORBBEC_EGO_ENABLE_PREVIEW
     if (config_.preview)
     {
         throw std::runtime_error(
@@ -178,7 +178,7 @@ EgoCamera::Impl::Impl(const CaptureConfig& config, const std::vector<StreamConfi
         }
         capture_device_snapshot();
         pipeline_ = std::make_unique<ob::Pipeline>(device_);
-#if defined(ORBBEC_EGO_ENABLE_PREVIEW)
+#if ORBBEC_EGO_ENABLE_PREVIEW
         if (config_.preview)
             preview_ = std::make_unique<Preview>();
 #endif
@@ -429,6 +429,14 @@ void EgoCamera::Impl::shutdown_noexcept(bool completed_capture) noexcept
 
 void EgoCamera::Impl::update()
 {
+#if ORBBEC_EGO_ENABLE_PREVIEW
+    if (preview_)
+    {
+        preview_->update();
+        if (preview_->closed())
+            return;
+    }
+#endif
     try
     {
         update_capture();
@@ -524,7 +532,7 @@ const AuxiliaryStats& EgoCamera::Impl::auxiliary_stats() const
 
 bool EgoCamera::Impl::preview_closed() const
 {
-#if defined(ORBBEC_EGO_ENABLE_PREVIEW)
+#if ORBBEC_EGO_ENABLE_PREVIEW
     return preview_ && preview_->closed();
 #else
     return false;

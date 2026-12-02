@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 ORBBEC INC. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-#if defined(ORBBEC_EGO_ENABLE_PREVIEW)
+#if ORBBEC_EGO_ENABLE_PREVIEW
 #    include "preview.hpp"
 #endif
 
@@ -450,7 +450,7 @@ void EgoCamera::Impl::process_frame_set(const std::shared_ptr<ob::FrameSet>& fra
                                      " current=" + std::to_string(captured.sample_time_raw_device_clock_ns));
         }
         std::function<void(const CapturedFrame&)> accepted_frame;
-#if defined(ORBBEC_EGO_ENABLE_PREVIEW)
+#if ORBBEC_EGO_ENABLE_PREVIEW
         if (preview_)
             accepted_frame = [this](const CapturedFrame& accepted) { preview_->submit(accepted); };
 #endif

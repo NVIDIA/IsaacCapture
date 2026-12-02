@@ -19,6 +19,7 @@ public:
     Preview& operator=(const Preview&) = delete;
 
     void submit(const CapturedFrame& frame) noexcept;
+    void update() noexcept;
     bool closed() const;
 
 private:

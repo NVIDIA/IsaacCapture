@@ -57,8 +57,12 @@ target_link_libraries(ego_camera_core
         Teleop::plugin_device_status_publisher
 )
 
+target_compile_definitions(ego_camera_core
+    PRIVATE
+        ORBBEC_EGO_ENABLE_PREVIEW=$<BOOL:${ORBBEC_EGO_ENABLE_PREVIEW}>
+)
+
 if(ORBBEC_EGO_ENABLE_PREVIEW)
-    target_compile_definitions(ego_camera_core PRIVATE ORBBEC_EGO_ENABLE_PREVIEW=1)
     target_link_libraries(ego_camera_core PRIVATE PkgConfig::EGO_PREVIEW)
 endif()
 

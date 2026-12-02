@@ -24,7 +24,16 @@ target_link_libraries(ego_camera_tests
         ob::OrbbecSDK
 )
 
-catch_discover_tests(ego_camera_tests TEST_SPEC "~[hardware]" ADD_TAGS_AS_LABELS)
+catch_discover_tests(ego_camera_tests TEST_SPEC "~[hardware]~[preview-init]" ADD_TAGS_AS_LABELS)
+
+if(ORBBEC_EGO_ENABLE_PREVIEW)
+    target_sources(ego_camera_tests PRIVATE test_preview.cpp)
+    add_test(
+        NAME ego_preview_init_failure
+        COMMAND "${CMAKE_COMMAND}" -E env SDL_VIDEODRIVER=ego-test-invalid
+            $<TARGET_FILE:ego_camera_tests> "[preview-init]"
+    )
+endif()
 
 add_test(
     NAME ego_script_tests
