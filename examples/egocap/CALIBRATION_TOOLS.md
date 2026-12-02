@@ -50,8 +50,9 @@ everything installed remain. The Rectification tool holds its unsaved choices in
 
 ### Keys in the tools
 
-The recording page's own shortcuts are suspended while a tool is open. A tool that offers the same actions takes
-the same keys, for an operator whose hands hold the controllers, and shows each key beside the button it presses.
+The recording page's own shortcuts are suspended while a tool is open. On the page itself a take is started the
+same way as in the tools: S twice in quick succession, with *Press S again to start* under the Record button after
+the first press. A tool that offers the same actions takes the same keys, for an operator whose hands hold the controllers, and shows each key beside the button it presses.
 
 On the Record step of Headset calibration and of Wrist camera calibration:
 
@@ -2853,8 +2854,8 @@ start its children with. What that leaves unknown:
   guided calibration.
 - **One glove is never calibrated alone.** The tool always calibrates the left glove and then the right, and saves
   both or neither.
-- **A step cannot be started by voice.** Ready is pressed, with the mouse, with Enter or with `s` (see "Keys in
-  the tools"); the recording page's own shortcuts and voice commands are suspended while the tool is open, like
+- **A step cannot be started by voice.** Ready is pressed, with the mouse, with Enter or with `s` twice (see "Keys
+  in the tools"); the recording page's own shortcuts and voice commands are suspended while the tool is open, like
   in every dialog.
 - **The launcher gives no camera its role by itself, and the page's roles are set apart from it.** The launcher
   bridges every stream of its sender profile, up to one for each camera role, and corrects each with its own

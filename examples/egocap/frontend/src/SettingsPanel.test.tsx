@@ -629,7 +629,8 @@ describe("Display tab's keyboard shortcuts", () => {
   it("lists the recording page's shortcuts, then the same three keys in a tool that records a take, with where they apply", () => {
     renderPanel({ initialTab: "display" });
     const card = screen.getByRole("region", { name: "Keyboard shortcuts" });
-    expect(listed("On the recording page").map(([key]) => key)).toEqual(["s", "w", "a", "t", "r", "Space", "Enter / Esc"]);
+    expect(listed("On the recording page").map(([key]) => key)).toEqual(["s s", "w", "a", "t", "r", "Space", "Enter / Esc"]);
+    expect(listed("On the recording page")[0]).toEqual(["s s", "Record: S twice in quick succession"]);
     expect(listed("In a calibration tool that records a take")).toEqual([
       ["s s", "Start recording the calibration take: S twice in quick succession"],
       ["w", "Stop the calibration take and keep it"],

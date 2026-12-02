@@ -243,7 +243,9 @@ The data recording page is the operator's primary screen, and the one place a de
 session is actually run from start to finish. It shows the live camera grid and the current
 tracked pose, the task description, and the recording controls: start, stop, discard, and rotate
 to a new batch, available as on-screen buttons and keyboard shortcuts alike, usable with hands busy
-demonstrating a task. Buttons and keyboard shortcuts use the same readiness checks. A command that
+demonstrating a task. Buttons and keyboard shortcuts use the same readiness checks. A take is started
+by key with S pressed twice in quick succession, so that a stray key starts none; stopping and
+discarding are one press, and so is a click on any button. A command that
 cannot run — no operator entered, no camera ready, no task set — is rejected with the specific
 reason, and a take's outcome is
 reported once its check actually completes, not assumed from the stop command alone. The outcome

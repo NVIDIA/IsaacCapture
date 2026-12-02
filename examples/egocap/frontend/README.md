@@ -143,7 +143,12 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
   them, and so does the question before a pending take is discarded. At most one of Settings, End of day and a
   calibration tool is open. While any dialog is open the page behind it is inert and the recording shortcuts and
   voice commands are suspended; a calibration tool depends on that, since it records a take of its own while it is
-  open. A tool's take recorder takes `s`, `w` and `a` for its own Start, Stop and keep and Discard buttons
+  open. On the page a take is started by key with `s` pressed twice in quick succession (`useSecondPress` in
+  `secondPress.ts`, used by `RecordingPanel.tsx` and by the tools alike): the first press starts nothing and the
+  panel says *Press S again to start* under its three buttons for as long as the second press counts; a held
+  key's repeats count as neither, and a first press is forgotten when Record stops being available, when a
+  dialog opens and when the task editor opens. `w`, `a`, `t`, `r`, Space and every click stay single.
+  A tool's take recorder takes `s`, `w` and `a` for its own Start, Stop and keep and Discard buttons
   (`useTakeKeys` in `takeKeys.tsx`): it listens in the capture phase and keeps a key it may act on from every other
   listener, so one press never acts on the tool and on the page. S acts on the second of two presses in quick
   succession, by the one rule the recording page starts a take by (`useSecondPress` in `secondPress.ts`, which
@@ -513,8 +518,8 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
   - The panel's content is in the page only while it is open, so a closed panel draws nothing and the 3D view holds
     no connection. The cost is that the 3D view starts again on opening, at its default camera position, and the
     disclosures under Details are collapsed again.
-  - There is no keyboard shortcut for it. The recording shortcuts are single unmodified keys that act whenever no
-    text field has focus, a take in progress included, so a further key would rearrange the screen on a slip of the
+  - There is no keyboard shortcut for it. The recording shortcuts are single unmodified keys (a start alone is
+    its key twice) that act whenever no text field has focus, a take in progress included, so a further key would rearrange the screen on a slip of the
     finger; the button is reached with Tab and pressed with Enter or Space.
 - **Resizing the side panel.** **Drag the divider** between it and the main column
   to choose its width -- pulling left widens the panel and narrows the cameras, status bar and controls, and the other way
@@ -773,7 +778,8 @@ The recording strip supports hands-free voice control via the browser's [SpeechR
 API](https://developer.mozilla.org/en-US/docs/Web/API/SpeechRecognition) -- a fixed phrase
 grammar routed through the SAME command handlers, eligibility checks and task-draft editor the
 Record/Stop/Discard buttons and `t` shortcut already use; there is no second recording command
-path or backend endpoint for this.
+path or backend endpoint for this. The spoken command that starts a take is said once: only the S key is
+pressed twice.
 
 - Press **Space** (outside any text field) to enable voice mode, or click the Voice toggle.
   Listening stays on across utterances and recording start/stop cycles until you press Space

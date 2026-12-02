@@ -2254,6 +2254,13 @@ below for the narrow/stacked layout). */
   color: var(--text-secondary);
 }
 
+/* A first press of the start key waits for its second: said so that it is seen from where the operator stands. */
+.recording-press-again {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
 .recording-voice-status {
   display: flex;
   align-items: center;

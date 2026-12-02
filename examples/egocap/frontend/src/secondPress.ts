@@ -13,6 +13,11 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 
+/** What is said at a start button while a first press waits for its second; `to` is what the second press does. */
+export function pressAgainWords(to: string): string {
+  return `Press S again ${to}`;
+}
+
 /** How long after a first press of the start key a second one still counts as its pair. */
 export const SECOND_PRESS_MS = 600;
 

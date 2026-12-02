@@ -14,7 +14,7 @@
  * (`secondPress.ts`). W and A act on one press.
  */
 import { useEffect, useRef, type RefObject } from "react";
-import { useSecondPress } from "./secondPress";
+import { pressAgainWords, useSecondPress } from "./secondPress";
 import { coveredByDialog } from "./settingsParts";
 
 /** The three keys, by what each does to a take on the recording page. */
@@ -104,7 +104,7 @@ export function KeyHint({ k }: { k: TakeKey }) {
 export function PressAgain({ to }: { to: string }) {
   return (
     <span className="settings-note take-key-again" role="status">
-      Press S again {to}
+      {pressAgainWords(to)}
     </span>
   );
 }

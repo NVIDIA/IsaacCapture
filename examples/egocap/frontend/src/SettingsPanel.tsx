@@ -469,7 +469,7 @@ function PreselectedTask({
 // --- Display ---------------------------------------------------------------------------------------------------
 
 const SHORTCUTS: ReadonlyArray<[string, string]> = [
-  ["s", "Record"],
+  ["s s", "Record: S twice in quick succession"],
   ["w", "Stop and save"],
   ["a", "Discard"],
   ["t", "Edit task"],

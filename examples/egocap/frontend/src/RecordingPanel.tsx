@@ -34,6 +34,7 @@ import { NO_CONTROL_TOKEN_REASON, NO_OPERATOR_REASON, computeEligibility, withOp
 import { canMaskText, secretBoxProps } from "./secretBox";
 import { MAX_TASK_DETAILS_CHARS } from "./recordingTypes";
 import { INITIAL_RECORDING_UI_STATE, recordingUiReducer, type CommandPhase, type RecordingPhase } from "./recordingUiReducer";
+import { pressAgainWords, useSecondPress } from "./secondPress";
 import { RecordingCommandUncertainError } from "./useCaptureSession";
 import { useVoiceRecognition, type VoiceRecognitionStatus } from "./useVoiceRecognition";
 import { parseVoicePhrase } from "./voiceCommands";
@@ -651,6 +652,13 @@ export function RecordingPanel({
   }, [interactionBlocked, voiceToggle, voiceStatus]);
 
 
+  // A take is started by key with S pressed twice in quick succession, by the rule the calibration tools start
+  // theirs by (`secondPress.ts`): a take started by a stray key has to be discarded. The first press starts
+  // nothing and is forgotten when its time runs out, or when Record stops being available meanwhile: a dialog
+  // opens, the task editor opens, or the recorder would refuse the start.
+  const startByKeyAvailable = !interactionBlocked && eligibility.startEpisode.allowed && ui.phase !== "editingTask" && ui.phase !== "savingTask";
+  const { waiting: startWaits, press: pressStart } = useSecondPress(startByKeyAvailable);
+
   // Buttons and shortcuts call the same guarded handlers above; this
   // listener only decides whether a shortcut is allowed to fire at all
   // right now (focus ownership), not whether the action itself is allowed
@@ -665,7 +673,8 @@ export function RecordingPanel({
       if (ui.phase === "editingTask" || ui.phase === "savingTask" || focusOwnedByInput()) return;
       switch (event.key) {
         case "s":
-          handleStart();
+          // Only the second press of a pair starts; the handler asks the recorder's own rule again then.
+          if (pressStart(event)) handleStart();
           break;
         case "w":
           handleStopSave();
@@ -686,7 +695,7 @@ export function RecordingPanel({
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [interactionBlocked, ui.phase, handleStart, handleStopSave, handleDiscard, beginTaskEdit, handleNewBatch]);
+  }, [interactionBlocked, ui.phase, handleStart, handleStopSave, handleDiscard, beginTaskEdit, handleNewBatch, pressStart]);
 
   // Live elapsed = the backend's own monotonic figure as of its snapshot,
   // plus local time elapsed since THIS browser received that snapshot --
@@ -881,7 +890,7 @@ export function RecordingPanel({
             disabled={!eligibility.startEpisode.allowed}
             title={eligibility.startEpisode.reason ?? undefined}
           >
-            Record (<kbd>s</kbd>)
+            Record (<kbd>s</kbd> <kbd>s</kbd>)
           </button>
           <button
             type="button"
@@ -902,6 +911,12 @@ export function RecordingPanel({
             Discard (<kbd>a</kbd>)
           </button>
         </div>
+        {/* Said under the three buttons while a first press of S waits for its second, so that nothing moves. */}
+        {startWaits && (
+          <p className="recording-feedback recording-press-again" role="status">
+            {pressAgainWords("to start")}
+          </p>
+        )}
         <div className="recording-actions-divider" />
         <div className="recording-actions recording-actions--secondary">
           {!editingTask ? (
