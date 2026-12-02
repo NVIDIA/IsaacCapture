@@ -488,11 +488,13 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
     hands are projected with: the corrected picture's for a take recorded corrected, else the camera as calibrated.
     Before any click, a band across the top of the labelling surface shows the session's `warnings` as sent and
     the instruction to check that the controller axes sit on the real controllers. Each fitted hand's row shows
-    the clicks and frames its fit rests on, as the backend counted them, the backend's word for the fit beside
+    the clicks and frames its fit rests on, as the backend counted them, how firmly those clicks hold the
+    fingertips (`fingertip_sigma_mm`, beside what an install needs), the backend's word for the fit beside
     its error (**PASS** or **REVIEW**, with the backend's sentence under a fit to review; the page judges no fit
     itself) and the offset the fit left. The Fit
-    card says where the fit starts: from the installed offsets, from zero because none are installed (by the
-    overview's list of files), or from zero because the installed ones could not be started from; where the
+    card says where the fit starts: from the installed offsets, or with each hand first drawn as a controller is
+    usually worn on a glove, because none are installed (by the overview's list of files) or because the
+    installed ones could not be started from; where the
     session warns of its offsets, the warning is the only statement. An install
     whose file went in while the calibration log could not be written (a 503 that carries `installed: true`) is
     shown as installed, with the backend's sentence beside it.

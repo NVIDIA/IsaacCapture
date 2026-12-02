@@ -825,7 +825,7 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
       </div>
       {/* The picture beside the fit and the install, so a fit's result is in view without scrolling away from the frame. */}
       <div className="glove-labeler-main">
-        <Card title="Label the fingertips" lead="Each hand is drawn where the current offsets put it. Where a fingertip letter is not on the real fingertip, say where the fingertip is.">
+        <Card title="Label the fingertips" lead="Each hand is drawn where the current offsets put it, a ring on each fingertip. Where a ring is not on the real fingertip, say where the fingertip is.">
           <p className="glove-instruction" role="status">
             {selected !== null
               ? `Click where the ${selected.side} ${session.fingers[selected.finger]} fingertip really is`

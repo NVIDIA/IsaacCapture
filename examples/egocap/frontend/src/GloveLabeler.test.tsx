@@ -896,6 +896,10 @@ describe("picking the fingertip to place", () => {
     await findTip("Left index");
     // The ten rings are on two points three pixels apart; no two of the ten controls are nearer than their own width.
     expect(new Set(ALL_TIPS.map((name) => tip(name).getAttribute("transform"))).size).toBe(2);
+    // So what is compared with the real fingertip is the ring: a fanned letter stands away from its fingertip.
+    expect(screen.getByRole("region", { name: "Label the fingertips" }).querySelector(".settings-lead")?.textContent).toBe(
+      "Each hand is drawn where the current offsets put it, a ring on each fingertip. Where a ring is not on the real fingertip, say where the fingertip is.",
+    );
     const controls = ALL_TIPS.map(controlAt);
     for (let first = 0; first < controls.length; first++) {
       for (let second = first + 1; second < controls.length; second++) {

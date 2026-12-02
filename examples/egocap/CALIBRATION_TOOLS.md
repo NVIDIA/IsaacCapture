@@ -193,7 +193,7 @@ others; a reader finds every key by its name:
   length is refused in the same sentence, as *a layout far newer than any this software knows*, and never
   fails a reader. The refusal shows wherever the file is looked at: the start-of-day calibration item and the file's
   row in the calibration overview say the sentence, the glove tool shows it in its band of warnings before any
-  click and starts from zero, and the time aligner refuses the take (see "Camera lag in aligned takes"). The
+  click and starts from its nominal mounting, and the time aligner refuses the take (see "Camera lag in aligned takes"). The
   rectification tool says it for a station file it would plan with. Of a take's own lens file it says it in place
   of the corrected views (*the take's own calibration cannot be used: head_camera_intrinsics.json is written in
   layout 2, ...*), names the file with nothing else known of it, not even the camera it is stamped for, and
