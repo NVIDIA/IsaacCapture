@@ -571,8 +571,9 @@ def test_offsets_read_back_from_a_record_are_the_ones_saved():
 def test_a_record_is_read_through_its_exported_pair_and_nothing_else():
     offsets = {"left": OFFSETS[1], "right": OFFSETS[2]}
     record = offsets_record(offsets, n_samples=12)
-    # Another tool's file carries angles relative to its own base, its own correction and no timestamp.
-    record["corr_left_deg"] = [10, 20, 30]
+    # Another tool's file carries angles relative to its own base, no timestamp and, from an older one, no
+    # correction; the correction it does state is the same turn written with other angles.
+    record["corr_left_deg"] = [180.0, -90.0, 180.0]
     del record["calibrated_at"], record["note"], record["n_samples"], record["corr_right_deg"]
     for side in SIDES:
         record[side]["rot_about_origin_deg"] = [1.0, 2.0, 3.0]
@@ -580,6 +581,26 @@ def test_a_record_is_read_through_its_exported_pair_and_nothing_else():
     read = offsets_from_record(record)
     for side in SIDES:
         assert np.allclose(wrist_in_controller(read[side]), wrist_in_controller(offsets[side]))
+
+
+@pytest.mark.parametrize("key", ["corr_left_deg", "corr_right_deg"])
+@pytest.mark.parametrize(
+    "stated, reason",
+    [
+        ([0.0, 0.0, 0.0], "is [0.0, 0.0, 0.0], and this software reads offsets made with [0.0, -90.0, 0.0]"),
+        ([0.0, 90.0, 0.0], "is [0.0, 90.0, 0.0], and this software reads offsets made with [0.0, -90.0, 0.0]"),
+        ([0.0, -90.0], "must hold 3 finite numbers"),
+        ("quarter turn", "is not numeric"),
+        (None, "must hold 3 finite numbers"),
+    ],
+)
+def test_a_record_that_states_another_correction_than_this_softwares_is_refused(key, stated, reason):
+    record = offsets_record({"left": OFFSETS[1], "right": OFFSETS[2]}, n_samples=12)
+    record[key] = stated
+    # The exported pair alone would read back as a wrist the file's own readers do not rebuild.
+    with pytest.raises(CalibrationFileError) as refused:
+        offsets_from_record(record)
+    assert str(refused.value).startswith(f"{WRIST_OFFSETS}: {key} ") and reason in str(refused.value)
 
 
 def _record_with(side, key, value):

@@ -459,12 +459,28 @@ def _numbers(entry: Mapping[str, Any], key: str, shape: tuple[int, ...], name: s
     return values
 
 
+def _refuse_other_correction(record: Mapping[str, Any], key: str, name: str) -> None:
+    """Refuse a saved file whose correction under ``key`` is stated and is not ``CORR_DEG``."""
+    # A file from before the correction was written down, or from a tool that never wrote it, has the one
+    # correction there has been.
+    if key not in record:
+        return
+    stated = _numbers(record, key, (3,), name)
+    # Compared as rotations: angles that differ can still be the same turn.
+    if not np.allclose(euler_pose(*stated)[:3, :3], _CORR[:3, :3], atol=1e-9):
+        raise CalibrationFileError(
+            f"{name}: {key} is {stated.tolist()}, and this software reads offsets made with {list(CORR_DEG)}"
+        )
+
+
 def offsets_from_record(record: Mapping[str, Any], name: str = WRIST_OFFSETS) -> dict[str, WristOffset]:
     """Both hands' offsets from a saved file's record; ``name`` is the file named in an error.
 
     They are read through the exported rotation and translation, which mean the same whatever produced the
     file; its ``rot_about_origin_deg`` and ``trans_offset_m`` depend on the base their producer started from.
-    The correction applied is this module's own, whatever the file's ``corr_*_deg`` say.
+    The exported pair is only half of the wrist: readers finish it with the file's ``corr_*_deg``. A file
+    that states another correction than ``CORR_DEG`` therefore means another wrist than this module would
+    rebuild from the same pair, and is refused; one that states none is read with ``CORR_DEG``.
 
     Only the record's shape is read here. Whether its numbers are for this project's controller pose is the
     record's ``pose_source`` stamp to say, and ``files.pose_source_problem`` reads it: a caller that builds
@@ -473,6 +489,7 @@ def offsets_from_record(record: Mapping[str, Any], name: str = WRIST_OFFSETS) ->
     refuse_newer_layout(record, name)
     offsets = {}
     for side in SIDES:
+        _refuse_other_correction(record, f"corr_{side}_deg", name)
         entry = record.get(side)
         # A file holding one hand, or something else under a hand's name, is not a calibration to start from.
         if not isinstance(entry, dict):
