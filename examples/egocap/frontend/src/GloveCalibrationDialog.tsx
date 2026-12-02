@@ -24,8 +24,9 @@
  * Two of the recording page's keys work here, for an operator whose gloved hands are in the pose: S presses
  * Ready, and A presses Cancel. S also presses the button that starts a calibration, but only on the tool's first
  * screen: once this opening has followed a calibration, the screen that says how it ended offers the button
- * alone, so one press too many after the last step does not give capture up again. W does nothing: a step ends
- * when the glove software has read it, and the backend has no call that ends one early.
+ * alone, so one press too many after the last step does not give capture up again. Whatever S presses, it
+ * presses on the second of two presses in quick succession, as every start by key is made. W does nothing: a
+ * step ends when the glove software has read it, and the backend has no call that ends one early.
  */
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { missingCredentials, reasonSentence } from "./calibrationApi";
@@ -46,7 +47,7 @@ import {
   namedByStation,
 } from "./glovesApi";
 import { Card, coveredByDialog, errorMessage, useEscapeToClose, useModalFocus, type Loaded } from "./settingsParts";
-import { KeyHint, TAKE_KEYS, useTakeKeys } from "./takeKeys";
+import { KeyHint, PressAgain, TAKE_KEYS, useTakeKeys } from "./takeKeys";
 import { PendingTakesContext, WaitingTake } from "./WaitingTake";
 
 /** How often the state is read while the dialog is open: fast enough for a timed step's progress to move, and
@@ -127,7 +128,7 @@ export function savedHint(operator: string, current: boolean): string {
 export const SOFTWARE_SAYS = "The glove software says:";
 
 /** What the keys do while a calibration runs, said under its buttons: W is named so that nobody waits on it. */
-export const GLOVE_KEYS_NOTE = "With your hands in the gloves: S presses Ready, A cancels. A step ends by itself, so no key stops one.";
+export const GLOVE_KEYS_NOTE = "With your hands in the gloves: S pressed twice is Ready, A cancels. A step ends by itself, so no key stops one.";
 
 /** A hand's name where a line starts with it. */
 const SIDE_LABEL: Record<GloveSide, string> = { left: "Left", right: "Right" };
@@ -465,11 +466,17 @@ export function GloveCalibrationDialog({ onClose, controlToken, operatorName, ba
   const startByKey = followed.current === null;
   const startOffered = loaded !== null && !active && loaded.can_save && startByKey;
   const keysFree = sending === null && !questionOpen && !confirmingClose;
-  useTakeKeys(dialogRef, {
-    [TAKE_KEYS.start]: !keysFree ? null : stepWaits ? ready : startOffered ? start : null,
-    [TAKE_KEYS.stop]: null,
-    [TAKE_KEYS.discard]: loaded !== null && active && keysFree && run.phase !== "stopping" ? cancel : null,
-  });
+  // What S would press is named, so a first press made for one step is not completed on the next, or on Start.
+  const startOf = stepWaits ? `ready:${run.step?.token ?? ""}` : "start";
+  const { startWaits } = useTakeKeys(
+    dialogRef,
+    {
+      [TAKE_KEYS.start]: !keysFree ? null : stepWaits ? ready : startOffered && !resolving ? start : null,
+      [TAKE_KEYS.stop]: null,
+      [TAKE_KEYS.discard]: loaded !== null && active && keysFree && run.phase !== "stopping" ? cancel : null,
+    },
+    startOf,
+  );
 
   /** Close the dialog; over a calibration it started, ask first, since closing cancels it. */
   const requestClose = useCallback(() => {
@@ -542,6 +549,7 @@ export function GloveCalibrationDialog({ onClose, controlToken, operatorName, ba
               </button>
             )}
             {waiting && <KeyHint k={TAKE_KEYS.start} />}
+            {waiting && startWaits && <PressAgain to="for Ready" />}
             <button type="button" className="settings-quiet" aria-disabled={sending !== null || current.phase === "stopping"} aria-busy={sending === "cancel"} aria-keyshortcuts={TAKE_KEYS.discard} onClick={cancel}>
               {sending === "cancel" || current.phase === "stopping" ? "Cancelling…" : "Cancel"}
             </button>
@@ -640,6 +648,7 @@ export function GloveCalibrationDialog({ onClose, controlToken, operatorName, ba
             </button>
             {/* The key is shown only where it presses the button. */}
             {gloves.can_save && startByKey && <KeyHint k={TAKE_KEYS.start} />}
+            {startWaits && <PressAgain to="to start" />}
             <button type="button" className="settings-quiet" aria-disabled={sending !== null} aria-busy={sending === "look"} onClick={lookAgain}>
               {sending === "look" ? "Looking…" : "Look for the files again"}
             </button>

@@ -145,7 +145,11 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
   voice commands are suspended; a calibration tool depends on that, since it records a take of its own while it is
   open. A tool's take recorder takes `s`, `w` and `a` for its own Start, Stop and keep and Discard buttons
   (`useTakeKeys` in `takeKeys.tsx`): it listens in the capture phase and keeps a key it may act on from every other
-  listener, so one press never acts on the tool and on the page. The keys press nothing while a question is
+  listener, so one press never acts on the tool and on the page. S acts on the second of two presses in quick
+  succession, by the one rule the recording page starts a take by (`useSecondPress` in `secondPress.ts`, which
+  holds the time a second press counts for, never takes a held key's repeats, and forgets a first press when the
+  start stops being available or what it would start changes); the tool says *Press S again…* at the button
+  meanwhile. The keys press nothing while a question is
   open: a tool passes no handlers while it asks one of its own in its header (`keysHeld` of the recorder), and
   the hook itself stands aside while another dialog is open over the tool's (`coveredByDialog`). A calibration tool takes Settings' place, and closing it returns to Settings on the Devices tab. Each dialog
   holds keyboard focus and returns it to the control that opened it; the discard question can open over End of

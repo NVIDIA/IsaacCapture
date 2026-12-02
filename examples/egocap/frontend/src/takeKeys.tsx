@@ -9,8 +9,12 @@
  * page's own listener is suspended while a dialog is open, so a tool that offers the same three actions listens
  * for them itself, through this one hook. It decides only whether a key may act at all; what a key does is the
  * handler of the button it stands beside, with that handler's own guards.
+ *
+ * S starts only when it is pressed twice in quick succession, by the rule the recording page starts a take by
+ * (`secondPress.ts`). W and A act on one press.
  */
 import { useEffect, useRef, type RefObject } from "react";
+import { useSecondPress } from "./secondPress";
 import { coveredByDialog } from "./settingsParts";
 
 /** The three keys, by what each does to a take on the recording page. */
@@ -52,36 +56,55 @@ function mayAct(event: KeyboardEvent): boolean {
  * one press never reaches both a tool and the recording page behind it. A key that may not act is left alone.
  * Nothing acts while another dialog is open over the one `owner` is in. A tool that asks a question of its own,
  * inside its dialog, passes no handler meanwhile: the keys are not that question's answers.
+ *
+ * S acts on the second of two presses in quick succession. `startOf` names what S would press, where a tool has
+ * more than one such button in turn: a first press is forgotten when that changes, and when S's button stops being
+ * offered. Returns whether a first press of S is waiting for its second, for the tool to say so at the button.
  */
-export function useTakeKeys(owner: RefObject<HTMLElement | null>, actions: TakeKeyActions): void {
+export function useTakeKeys(owner: RefObject<HTMLElement | null>, actions: TakeKeyActions, startOf = "start"): { startWaits: boolean } {
+  const second = useSecondPress(actions[TAKE_KEYS.start] !== null, startOf);
   // The newest handlers, so the listener is added once and never calls one of an earlier render.
-  const latest = useRef(actions);
+  const latest = useRef({ actions, press: second.press });
   useEffect(() => {
-    latest.current = actions;
+    latest.current = { actions, press: second.press };
   });
   useEffect(() => {
     /** Act on one of the three keys, or leave the press to whoever else listens. */
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!Object.hasOwn(latest.current, event.key) || !mayAct(event)) return;
+      if (!Object.hasOwn(latest.current.actions, event.key) || !mayAct(event)) return;
       // A dialog opened over the tool's own, as the question before a waiting take is discarded is, has the
       // keyboard: the tool's buttons are under it, and its keys press none of them.
       if (owner.current === null || coveredByDialog(owner.current.closest('[role="dialog"]'))) return;
       event.preventDefault();
       // Immediate: a press sent to the window itself reaches its other listeners in this same phase.
       event.stopImmediatePropagation();
-      latest.current[event.key as TakeKey]?.();
+      const act = latest.current.actions[event.key as TakeKey];
+      // A start needs its second press; the first only begins the wait for it.
+      if (act === null || (event.key === TAKE_KEYS.start && !latest.current.press(event))) return;
+      act();
     };
     // In the capture phase at the window: before any listener the page added for the same keys.
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [owner]);
+  return { startWaits: second.waiting };
 }
 
-/** A key shown beside the button it presses. The button names the key itself, so this is not read out again. */
+/** A key shown beside the button it presses, twice for the key that is pressed twice. The button names the key
+ * itself, so this is not read out again. */
 export function KeyHint({ k }: { k: TakeKey }) {
   return (
     <kbd className="take-key" aria-hidden="true">
-      {k}
+      {k === TAKE_KEYS.start ? `${k} ${k}` : k}
     </kbd>
+  );
+}
+
+/** What is said at a start button while a first press of S waits for its second; `to` is what the second does. */
+export function PressAgain({ to }: { to: string }) {
+  return (
+    <span className="settings-note take-key-again" role="status">
+      Press S again {to}
+    </span>
   );
 }

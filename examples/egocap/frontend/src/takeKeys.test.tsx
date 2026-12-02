@@ -5,10 +5,11 @@
 /** The three take keys inside a calibration tool: which presses may act, and that one press acts in one place. */
 import { useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useModalFocus } from "./settingsParts";
-import { KeyHint, TAKE_KEYS, typingInField, useTakeKeys, type TakeKeyActions } from "./takeKeys";
+import { SECOND_PRESS_MS } from "./secondPress";
+import { KeyHint, PressAgain, TAKE_KEYS, typingInField, useTakeKeys, type TakeKeyActions } from "./takeKeys";
 
 afterEach(cleanup);
 
@@ -74,9 +75,9 @@ function spies() {
 /** How often each key's handler ran. */
 const calls = (actions: ReturnType<typeof spies>) => [actions.s.mock.calls.length, actions.w.mock.calls.length, actions.a.mock.calls.length];
 
-/** Press every take key once, on whatever has focus. */
+/** Use every take key as an operator does, on whatever has focus: S twice in quick succession, W and A once. */
 function pressAll(init: KeyboardEventInit = {}) {
-  for (const key of ["s", "w", "a"]) fireEvent.keyDown(document.activeElement ?? document.body, { key, ...init });
+  for (const key of ["s", "s", "w", "a"]) fireEvent.keyDown(document.activeElement ?? document.body, { key, ...init });
 }
 
 describe("the take keys", () => {
@@ -217,7 +218,7 @@ describe("one press acts in one place", () => {
     const actions = spies();
     render(<Tool actions={actions} />);
     pressAll();
-    for (const key of ["s", "w", "a"]) fireEvent.keyDown(window, { key });
+    for (const key of ["s", "s", "w", "a"]) fireEvent.keyDown(window, { key });
     expect(calls(actions)).toEqual([2, 2, 2]);
     expect(page.heard).not.toHaveBeenCalled();
     page.remove();
@@ -235,15 +236,173 @@ describe("one press acts in one place", () => {
     const page = pageListener();
     const actions = spies();
     render(<Tool actions={actions} />);
+    // Both presses of a start are the tool's: the first, which starts nothing, as much as the second.
     expect(fireEvent.keyDown(document.body, { key: "s" })).toBe(false);
+    expect(fireEvent.keyDown(document.body, { key: "s" })).toBe(false);
+    expect(fireEvent.keyDown(document.body, { key: "w" })).toBe(false);
     // A key that is not one of the three, a chord, and a letter typed into a field all reach the page as before.
     expect(fireEvent.keyDown(document.body, { key: "t" })).toBe(true);
     expect(fireEvent.keyDown(document.body, { key: "s", ctrlKey: true })).toBe(true);
     screen.getByLabelText("text").focus();
     expect(fireEvent.keyDown(screen.getByLabelText("text"), { key: "s" })).toBe(true);
     expect(page.heard.mock.results.map((result) => result.value)).toEqual(["t", "s", "s"]);
-    expect(calls(actions)).toEqual([1, 0, 0]);
+    expect(calls(actions)).toEqual([1, 1, 0]);
     page.remove();
+  });
+});
+
+describe("S pressed twice", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  /** The tool, saying at its start button whether a first press of S waits for its second. */
+  function Starter({ actions, startOf }: { actions: TakeKeyActions; startOf?: string }) {
+    const owner = useRef<HTMLDivElement>(null);
+    const { startWaits } = useTakeKeys(owner, actions, startOf);
+    return (
+      <div ref={owner}>
+        <button type="button" onClick={actions.s ?? undefined}>
+          Start
+        </button>
+        <KeyHint k="s" />
+        {startWaits && <PressAgain to="to start" />}
+      </div>
+    );
+  }
+  /** One press of S, as the keyboard sends it. */
+  const s = (init: KeyboardEventInit = {}) => fireEvent.keyDown(document.activeElement ?? document.body, { key: "s", ...init });
+  /** What is said at the start button while a first press waits; null while none does. */
+  const waiting = () => screen.queryByRole("status")?.textContent ?? null;
+  /** Let time pass. */
+  const pass = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+
+  it("starts nothing on one press, and says at the button that a second press starts", () => {
+    const actions = spies();
+    render(<Starter actions={actions} />);
+    expect(waiting()).toBeNull();
+    s();
+    expect(calls(actions)).toEqual([0, 0, 0]);
+    expect(waiting()).toBe("Press S again to start");
+  });
+
+  it("starts once on a second press inside the time, and the press after that is a first press again", () => {
+    const actions = spies();
+    render(<Starter actions={actions} />);
+    s();
+    pass(SECOND_PRESS_MS - 1);
+    s();
+    expect(calls(actions)).toEqual([1, 0, 0]);
+    expect(waiting()).toBeNull();
+    s();
+    expect(calls(actions)).toEqual([1, 0, 0]);
+    expect(waiting()).toBe("Press S again to start");
+  });
+
+  it("starts nothing when the second press comes after the time has passed: the line goes, and that press is a first one", () => {
+    const actions = spies();
+    render(<Starter actions={actions} />);
+    expect(SECOND_PRESS_MS).toBe(600);
+    s();
+    pass(SECOND_PRESS_MS);
+    expect(waiting()).toBeNull();
+    s();
+    expect(calls(actions)).toEqual([0, 0, 0]);
+    expect(waiting()).toBe("Press S again to start");
+    // Its own time runs from that press.
+    pass(SECOND_PRESS_MS - 1);
+    s();
+    expect(calls(actions)).toEqual([1, 0, 0]);
+  });
+
+  it("never takes a held key's repeats for the second press, nor for a first", () => {
+    const actions = spies();
+    render(<Starter actions={actions} />);
+    for (let n = 0; n < 5; n += 1) s({ repeat: true });
+    expect(waiting()).toBeNull();
+    s();
+    for (let n = 0; n < 5; n += 1) s({ repeat: true });
+    expect(calls(actions)).toEqual([0, 0, 0]);
+    // The key let go and pressed again in time is the second press.
+    s();
+    expect(calls(actions)).toEqual([1, 0, 0]);
+  });
+
+  it("holds both presses to every guard: a second press with a modifier, or typed into a field, starts nothing", () => {
+    const actions = spies();
+    render(
+      <>
+        <Starter actions={actions} />
+        <input aria-label="text" />
+      </>,
+    );
+    s();
+    s({ ctrlKey: true });
+    screen.getByLabelText("text").focus();
+    s();
+    expect(calls(actions)).toEqual([0, 0, 0]);
+  });
+
+  it("forgets a first press when the start button stops being offered in between, also when it is offered again in time", () => {
+    const actions = spies();
+    const { rerender } = render(<Starter actions={actions} />);
+    s();
+    expect(waiting()).toBe("Press S again to start");
+    rerender(<Starter actions={{ ...actions, s: null }} />);
+    expect(waiting()).toBeNull();
+    s();
+    rerender(<Starter actions={actions} />);
+    s();
+    expect(calls(actions)).toEqual([0, 0, 0]);
+    // That last press was a first one.
+    expect(waiting()).toBe("Press S again to start");
+  });
+
+  it("forgets a first press when what S would press changes in between", () => {
+    const [first, next] = [spies(), spies()];
+    const { rerender } = render(<Starter actions={first} startOf="ready:step-1" />);
+    s();
+    rerender(<Starter actions={next} startOf="ready:step-2" />);
+    expect(waiting()).toBeNull();
+    s();
+    expect([calls(first), calls(next)]).toEqual([
+      [0, 0, 0],
+      [0, 0, 0],
+    ]);
+  });
+
+  it("leaves W and A at one press, and a click on the button at one click", () => {
+    const actions = spies();
+    render(<Starter actions={actions} />);
+    fireEvent.keyDown(document.body, { key: "w" });
+    fireEvent.keyDown(document.body, { key: "a" });
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    expect(calls(actions)).toEqual([1, 1, 1]);
+    expect(waiting()).toBeNull();
+  });
+
+  it("keeps both presses of a start from the page's own listener", () => {
+    const page = vi.fn();
+    window.addEventListener("keydown", page);
+    const actions = spies();
+    render(<Starter actions={actions} />);
+    s();
+    s();
+    fireEvent.keyDown(window, { key: "s" });
+    fireEvent.keyDown(window, { key: "s" });
+    window.removeEventListener("keydown", page);
+    expect(page).not.toHaveBeenCalled();
+    expect(calls(actions)).toEqual([2, 0, 0]);
+  });
+
+  it("shows the key twice beside the button it is pressed twice for, and once beside the others", () => {
+    const { container } = render(
+      <>
+        <KeyHint k="s" />
+        <KeyHint k="w" />
+        <KeyHint k="a" />
+      </>,
+    );
+    expect(Array.from(container.querySelectorAll("kbd.take-key")).map((key) => key.textContent)).toEqual(["s s", "w", "a"]);
   });
 });
 

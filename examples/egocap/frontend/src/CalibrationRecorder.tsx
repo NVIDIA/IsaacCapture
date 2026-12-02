@@ -20,8 +20,9 @@
  * column that is pinned where the dialog scrolls, the picture is drawn no taller than the window leaves room
  * for, and focus that the recorder moves never scrolls the dialog.
  *
- * The recording page's keys work here as well, for an operator whose hands are full: S starts the take, W stops
- * and keeps it, A discards it. Each key calls the handler of the button it is shown beside.
+ * The recording page's keys work here as well, for an operator whose hands are full: S, pressed twice in quick
+ * succession, starts the take, W stops and keeps it, A discards it. Each key calls the handler of the button it
+ * is shown beside.
  *
  * A take that was interrupted holds the recorder until it is recovered or discarded, and a start is refused
  * meanwhile. The recording page's two buttons for that take are behind the tool's dialog, so the recorder shows
@@ -47,7 +48,7 @@ import { formatElapsed } from "./RecordingPanel";
 import { sentence } from "./sentence";
 import { SettingsHttpError } from "./settingsApi";
 import { errorMessage } from "./settingsParts";
-import { KeyHint, TAKE_KEYS, useTakeKeys } from "./takeKeys";
+import { KeyHint, PressAgain, TAKE_KEYS, useTakeKeys } from "./takeKeys";
 import { PendingTakesContext, WaitingTake } from "./WaitingTake";
 
 /** The calls the recorder makes; the real routes unless a test passes fakes. */
@@ -889,8 +890,9 @@ export function CalibrationRecorder({
   // are not its answers.
   const startOffered = stage === "before" || stage === "ended";
   const keysFree = !questionOpen && !keysHeld;
-  useTakeKeys(section, {
-    [TAKE_KEYS.start]: startOffered && keysFree && !resolving ? start : null,
+  // S is offered only while Start could be pressed, so a start that is under way forgets a first press of it.
+  const { startWaits } = useTakeKeys(section, {
+    [TAKE_KEYS.start]: startOffered && keysFree && !resolving && pending === null ? start : null,
     [TAKE_KEYS.stop]: active && keysFree ? () => end("stop") : null,
     [TAKE_KEYS.discard]: active && keysFree ? () => end("cancel") : null,
   });
@@ -984,6 +986,7 @@ export function CalibrationRecorder({
             {starting ? "Starting…" : shown === null ? "Start recording" : "Record again"}
           </button>
           <KeyHint k={TAKE_KEYS.start} />
+          {startWaits && <PressAgain to="to start" />}
           {startFailure !== null && (
             <span className="settings-note tone-warning" role="alert">
               Not started: {startFailure}

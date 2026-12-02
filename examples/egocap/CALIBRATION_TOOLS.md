@@ -57,9 +57,15 @@ On the Record step of Headset calibration and of Wrist camera calibration:
 
 | Key | Does | Button |
 | --- | --- | --- |
-| `s` | Starts the calibration take, or records again after one was discarded or not kept. | Start recording, Record again |
+| `s` `s` | Starts the calibration take, or records again after one was discarded or not kept. | Start recording, Record again |
 | `w` | Stops the take and keeps it. | Stop and keep |
 | `a` | Discards the take being recorded. Nothing of it is kept. | Discard |
+
+**A start by key is S pressed twice in quick succession.** One press starts nothing: the tool says *Press S again
+to start* at the button for the short moment the second press counts, and a second press in that moment starts
+the take exactly as the button does. When the moment has passed the line goes and the next press is a first press
+again. A key held down does not count as the second press, and a first press is forgotten when the button is held
+or goes away in between. Stopping and discarding stay one press, and a click on a button stays one click.
 
 A key does what its button does and nothing else: it does nothing while its button is not shown or is held (a
 start or an end already on its way), and a take that was kept is not discarded by `a`. A key is ignored while a
@@ -72,12 +78,13 @@ In Glove calibration:
 
 | Key | Does | Button |
 | --- | --- | --- |
-| `s` | On the tool's first screen, starts the calibration; then, each time a step waits, starts that step. | Start calibration, Calibrate again; Ready |
+| `s` `s` | On the tool's first screen, starts the calibration; then, each time a step waits, starts that step. | Start calibration, Calibrate again; Ready |
 | `a` | Cancels the calibration. Nothing is saved, and the cameras and tracking come back. | Cancel |
 
 `w` does nothing there. A step ends by itself, when the glove software has read the pose or the movement, and
-there is no call that ends one early. Ready still takes keyboard focus when a step waits, so Enter starts the step
-as well. Mind that `s` on the tool's first screen starts a calibration, which pauses the cameras and tracking.
+there is no call that ends one early. Every start is S twice here too, the start of each step included: the tool
+says *Press S again for Ready* after the first press, and a first press made for one step is not completed on the
+next. Ready still takes keyboard focus when a step waits, so one press of Enter starts the step as well. Mind that `s` on the tool's first screen starts a calibration, which pauses the cameras and tracking.
 Once the tool has followed a calibration, the screen that says how it ended takes no `s`: the key that started
 every step would otherwise start the whole calibration over when it is pressed once too often. **Calibrate again**
 and **Try again** are pressed there, and show no key.

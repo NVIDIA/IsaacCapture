@@ -9,6 +9,7 @@ import { GLOVE_CALIBRATION_NOTES, GLOVE_KEYS_NOTE, GLOVE_REFRESH_MS, GloveCalibr
 import { cancelGloveCalibration, confirmGloveStep, fetchGloves, lookUpGloveFiles, startGloveCalibration, type GloveState } from "./glovesApi";
 import { CANCELLED, COMING_BACK, GLOVES_ELSEWHERE, GLOVES_LOADED, GLOVES_MISSING, KEPT, NO_PAIR, RESTARTING, RIGHT_REFUSED, SAVED, STALE_STEP, TAKE_FIRST, fakeGloves, refusal, step, withRun, type FakeGloves } from "./glovesTestDoubles";
 import { pendingTake } from "./recordingTestDoubles";
+import { SECOND_PRESS_MS } from "./secondPress";
 import { SettingsHttpError } from "./settingsApi";
 import { PendingTakesContext } from "./WaitingTake";
 
@@ -522,8 +523,13 @@ describe("a step", () => {
 });
 
 describe("the S and A keys", () => {
-  /** Press one key the way the keyboard does: on whatever has focus. */
-  const press = (key: string, init: KeyboardEventInit = {}) => fireEvent.keyDown(document.activeElement ?? document.body, { key, ...init });
+  /** Press one key once, the way the keyboard does: on whatever has focus. */
+  const once = (key: string, init: KeyboardEventInit = {}) => fireEvent.keyDown(document.activeElement ?? document.body, { key, ...init });
+  /** Use a key as an operator does: S twice in quick succession, which is how every start is made; A and W once. */
+  const press = (key: string, init: KeyboardEventInit = {}) => {
+    once(key, init);
+    if (key === "s") once(key, init);
+  };
   /** How often the backend was asked to start a calibration, to start a step and to cancel. */
   const asked = (backend: FakeGloves) => [(backend.start as Mock).mock.calls.length, (backend.confirm as Mock).mock.calls.length, (backend.cancel as Mock).mock.calls.length];
   /** The keys drawn in the dialog, each with the button it comes straight after. */
@@ -534,17 +540,69 @@ describe("the S and A keys", () => {
   it("shows S beside Ready and A beside Cancel, and says under them that no key stops a step", async () => {
     await renderDialog(waitingStep());
     expect(keysBeside()).toEqual([
-      ["Ready", "s"],
+      ["Ready", "s s"],
       ["Cancel", "a"],
     ]);
     expect([button("Ready").getAttribute("aria-keyshortcuts"), button("Cancel").getAttribute("aria-keyshortcuts")]).toEqual(["s", "a"]);
-    expect(GLOVE_KEYS_NOTE).toBe("With your hands in the gloves: S presses Ready, A cancels. A step ends by itself, so no key stops one.");
+    expect(GLOVE_KEYS_NOTE).toBe("With your hands in the gloves: S pressed twice is Ready, A cancels. A step ends by itself, so no key stops one.");
     expect(line().querySelector(".glovecal-keys")?.textContent).toBe(GLOVE_KEYS_NOTE);
   });
 
   it("shows only A while a step is being read, since Ready is not there to press", async () => {
     await renderDialog(readStep());
     expect(keysBeside()).toEqual([["Cancel", "a"]]);
+  });
+
+  it("starts no step on one press of S, says at Ready that a second press does, and starts the step on that press", async () => {
+    const { backend } = await renderDialog(waitingStep());
+    once("s");
+    await settle();
+    expect(asked(backend)).toEqual([0, 0, 0]);
+    expect(line().querySelector(".take-key-again")?.textContent).toBe("Press S again for Ready");
+    once("s");
+    await settle();
+    expect(asked(backend)).toEqual([0, 1, 0]);
+    expect(line().querySelector(".take-key-again")).toBeNull();
+  });
+
+  it("starts no step when the second press comes too late, is the key held down, or finds another step waiting", async () => {
+    const { backend } = await renderDialog(waitingStep());
+    once("s");
+    await settle(SECOND_PRESS_MS);
+    expect(line().querySelector(".take-key-again")).toBeNull();
+    once("s");
+    for (let n = 0; n < 4; n += 1) once("s", { repeat: true });
+    // The step that waited was started from elsewhere and the next one waits: the first press was for the other.
+    await becomes(backend, withRun({ step: step("left", 2), offered: [step("left", 0), step("left", 1), step("left", 2)] }));
+    once("s");
+    await settle();
+    expect(asked(backend)).toEqual([0, 0, 0]);
+    expect(line().querySelector(".take-key-again")?.textContent).toBe("Press S again for Ready");
+  });
+
+  it("starts no calibration on one press of S on the first screen, and says there that a second press starts", async () => {
+    const { backend } = await renderDialog();
+    once("s");
+    await settle();
+    expect(asked(backend)).toEqual([0, 0, 0]);
+    expect(dialog().querySelector(".take-key-again")?.textContent).toBe("Press S again to start");
+    await settle(SECOND_PRESS_MS);
+    expect(dialog().querySelector(".take-key-again")).toBeNull();
+    once("s");
+    once("s");
+    await settle();
+    expect(asked(backend)).toEqual([1, 0, 0]);
+  });
+
+  it("starts a step on one click of Ready, or on Enter with focus on it, and cancels on one press of A", async () => {
+    const { backend } = await renderDialog(waitingStep());
+    expect(document.activeElement).toBe(button("Ready"));
+    fireEvent.click(button("Ready"));
+    await settle();
+    expect(asked(backend)).toEqual([0, 1, 0]);
+    once("a");
+    await settle();
+    expect(asked(backend)).toEqual([0, 1, 1]);
   });
 
   it("starts the waiting step on S, with that step's token, as Ready does", async () => {
@@ -593,7 +651,7 @@ describe("the S and A keys", () => {
 
   it("starts a calibration on S where Start calibration is the button that waits, and shows the key beside it", async () => {
     const { backend } = await renderDialog();
-    expect(keysBeside()).toEqual([["Start calibration", "s"]]);
+    expect(keysBeside()).toEqual([["Start calibration", "s s"]]);
     expect(button("Start calibration").getAttribute("aria-keyshortcuts")).toBe("s");
     press("a");
     await settle();
@@ -719,7 +777,7 @@ describe("the S and A keys", () => {
     const page = vi.fn();
     window.addEventListener("keydown", page);
     const { backend } = await renderDialog(waitingStep());
-    for (const key of ["s", "w", "a"]) fireEvent.keyDown(window, { key });
+    for (const key of ["s", "s", "w", "a"]) fireEvent.keyDown(window, { key });
     window.removeEventListener("keydown", page);
     expect(page).not.toHaveBeenCalled();
     // S started the step; W did nothing; A found the change still on its way.
@@ -750,6 +808,7 @@ describe("a take that holds the recorder", () => {
     // The question opens over the tool; S does not start a calibration under it, and Escape keeps the take and the tool.
     fireEvent.click(within(waiting).getByRole("button", { name: "Discard take 1" }));
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "s" });
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "s" });
     await settle();
     expect(backend.start).toHaveBeenCalledTimes(1);
     fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Discard take 1" }));
@@ -770,6 +829,7 @@ describe("a take that holds the recorder", () => {
     await settle();
     fireEvent.click(button("Recover take 1"));
     expect(held(button("Start calibration"))).toBe(true);
+    fireEvent.keyDown(document.body, { key: "s" });
     fireEvent.keyDown(document.body, { key: "s" });
     fireEvent.click(button("Start calibration"));
     await settle();

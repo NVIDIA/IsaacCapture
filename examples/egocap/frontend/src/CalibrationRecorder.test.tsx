@@ -21,6 +21,7 @@ import type { CalibrationRecording, CalibrationRecordingRequest, LiveCheckRecord
 import type { PendingTakeControls } from "./PendingTakesCard";
 import { earlierTake, pendingTake, rejectedDataTake, takeResult } from "./recordingTestDoubles";
 import type { PendingTake, RecordingCommandResult } from "./recordingTypes";
+import { SECOND_PRESS_MS } from "./secondPress";
 import { SettingsHttpError } from "./settingsApi";
 import { PendingTakesContext } from "./WaitingTake";
 
@@ -1184,8 +1185,13 @@ describe("ending the take", () => {
 });
 
 describe("the take keys", () => {
-  /** Press one key the way the keyboard does: on whatever has focus. */
-  const press = (key: string, init: KeyboardEventInit = {}) => fireEvent.keyDown(document.activeElement ?? document.body, { key, ...init });
+  /** Press one key once, the way the keyboard does: on whatever has focus. */
+  const once = (key: string, init: KeyboardEventInit = {}) => fireEvent.keyDown(document.activeElement ?? document.body, { key, ...init });
+  /** Use a key as an operator does: S twice in quick succession, which is how a start is made; W and A once. */
+  const press = (key: string, init: KeyboardEventInit = {}) => {
+    once(key, init);
+    if (key === "s") once(key, init);
+  };
   /** How often the backend was asked to start, stop and discard. */
   const asked = (backend: ReturnType<typeof fakeRecorderBackend>) => [backend.start.mock.calls.length, backend.stop.mock.calls.length, backend.cancel.mock.calls.length];
   /** The keys drawn on the page, each with the button it comes straight after. */
@@ -1193,7 +1199,7 @@ describe("the take keys", () => {
 
   it("shows S beside Start recording, and W and A beside Stop and keep and Discard", async () => {
     await renderRecorder();
-    expect(keysBeside()).toEqual([["Start recording", "s"]]);
+    expect(keysBeside()).toEqual([["Start recording", "s s"]]);
     expect(button("Start recording").getAttribute("aria-keyshortcuts")).toBe("s");
     fireEvent.click(button("Start recording"));
     await settle();
@@ -1203,6 +1209,64 @@ describe("the take keys", () => {
     ]);
     expect([button("Stop and keep").getAttribute("aria-keyshortcuts"), button("Discard").getAttribute("aria-keyshortcuts")]).toEqual(["w", "a"]);
     // A key adds nothing to its button's name.
+    expect(buttons()).toEqual(["Stop and keep", "Discard"]);
+  });
+
+  it("starts nothing on one press of S, says at the button that a second press starts, and starts on that press", async () => {
+    const { backend } = await renderRecorder();
+    const again = () => screen.queryByText("Press S again to start");
+    once("s");
+    await settle();
+    expect(asked(backend)).toEqual([0, 0, 0]);
+    // Said straight after the key beside Start recording, where the operator is looking.
+    expect(again()?.previousElementSibling?.textContent).toBe("s s");
+    expect(again()?.getAttribute("role")).toBe("status");
+    once("s");
+    await settle();
+    expect(asked(backend)).toEqual([1, 0, 0]);
+    expect(again()).toBeNull();
+  });
+
+  it("starts nothing when the second press comes too late, or is only the key held down", async () => {
+    const { backend } = await renderRecorder();
+    once("s");
+    await settle(SECOND_PRESS_MS);
+    expect(screen.queryByText("Press S again to start")).toBeNull();
+    once("s");
+    for (let n = 0; n < 4; n += 1) once("s", { repeat: true });
+    await settle(SECOND_PRESS_MS);
+    expect(asked(backend)).toEqual([0, 0, 0]);
+  });
+
+  it("forgets a first press when Start recording is held in between: by a start already on its way, or by the tool's question", async () => {
+    // A click starts the take while a first press waits: the second press must not find a start to make.
+    const backend = fakeRecorderBackend();
+    let answer: (recording: CalibrationRecording) => void = () => undefined;
+    backend.start.mockImplementationOnce(() => new Promise<CalibrationRecording>((resolve) => (answer = resolve)));
+    const { rerender, props } = await renderRecorder({}, backend);
+    once("s");
+    fireEvent.click(button("Start recording"));
+    expect(screen.queryByText("Press S again to start")).toBeNull();
+    once("s");
+    await act(async () => answer({ ...CAMERA_RECORDING_FIXTURE, phase: "failed", problem: "the take held no board" }));
+    // The start came to nothing and Record again is offered: the press made meanwhile was not kept for it.
+    expect(asked(backend)).toEqual([1, 0, 0]);
+    once("s");
+    expect(screen.getByText("Press S again to start")).toBeTruthy();
+    // The tool asks a question of its own between the two presses: the first is forgotten with the question.
+    rerender(<CalibrationRecorder {...props} keysHeld />);
+    expect(screen.queryByText("Press S again to start")).toBeNull();
+    rerender(<CalibrationRecorder {...props} keysHeld={false} />);
+    once("s");
+    await settle();
+    expect(asked(backend)).toEqual([1, 0, 0]);
+  });
+
+  it("starts on one click of Start recording, as before", async () => {
+    const { backend } = await renderRecorder();
+    fireEvent.click(button("Start recording"));
+    await settle();
+    expect(asked(backend)).toEqual([1, 0, 0]);
     expect(buttons()).toEqual(["Stop and keep", "Discard"]);
   });
 
@@ -1237,7 +1301,7 @@ describe("the take keys", () => {
     expect(asked(backend)).toEqual([1, 0, 1]);
     expect(screen.getByRole("alert").textContent).toBe("The take was discarded.");
     expect(props.onSaved).not.toHaveBeenCalled();
-    expect(keysBeside()).toEqual([["Record again", "s"]]);
+    expect(keysBeside()).toEqual([["Record again", "s s"]]);
     press("s");
     await settle();
     expect(asked(backend)).toEqual([2, 0, 1]);
@@ -1348,7 +1412,7 @@ describe("the take keys", () => {
     const page = vi.fn();
     window.addEventListener("keydown", page);
     const { backend } = await renderRecorder();
-    for (const key of ["s", "w", "a"]) fireEvent.keyDown(window, { key });
+    for (const key of ["s", "s", "w", "a"]) fireEvent.keyDown(window, { key });
     await settle();
     for (const key of ["s", "w", "a"]) press(key);
     await settle();
@@ -1444,6 +1508,7 @@ describe("a take that holds the recorder", () => {
     // The recorder is busy with that take: Start is held, as the page holds every other action meanwhile.
     expect(button("Start recording").getAttribute("aria-disabled")).toBe("true");
     fireEvent.keyDown(document.body, { key: "s" });
+    fireEvent.keyDown(document.body, { key: "s" });
     fireEvent.click(button("Start recording"));
     await settle();
     expect(backend.start).not.toHaveBeenCalled();
@@ -1460,12 +1525,14 @@ describe("a take that holds the recorder", () => {
     const { backend } = await renderInPage(page);
     fireEvent.click(button("Discard take 1"));
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "s" });
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "s" });
     await settle();
     expect(backend.start).not.toHaveBeenCalled();
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(page.discard).not.toHaveBeenCalled();
     // With the question answered, S is Start recording's again.
+    fireEvent.keyDown(document.body, { key: "s" });
     fireEvent.keyDown(document.body, { key: "s" });
     await settle();
     expect(backend.start).toHaveBeenCalledTimes(1);

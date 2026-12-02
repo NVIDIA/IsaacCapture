@@ -4000,6 +4000,13 @@ below for the narrow/stacked layout). */
   color: var(--text-secondary);
 }
 
+/* Said at a start button while a first press of the start key waits for its second: plain, and not to be missed. */
+.take-key-again {
+  margin: 0;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
 /* Tucked against its button, inside a row whose gap would otherwise set it as far off as the next button. */
 .settings-actions .take-key {
   margin-left: calc(-1 * var(--space-2));

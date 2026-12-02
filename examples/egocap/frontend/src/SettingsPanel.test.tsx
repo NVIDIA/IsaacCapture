@@ -631,7 +631,7 @@ describe("Display tab's keyboard shortcuts", () => {
     const card = screen.getByRole("region", { name: "Keyboard shortcuts" });
     expect(listed("On the recording page").map(([key]) => key)).toEqual(["s", "w", "a", "t", "r", "Space", "Enter / Esc"]);
     expect(listed("In a calibration tool that records a take")).toEqual([
-      ["s", "Start recording the calibration take"],
+      ["s s", "Start recording the calibration take: S twice in quick succession"],
       ["w", "Stop the calibration take and keep it"],
       ["a", "Discard the calibration take"],
     ]);
@@ -644,7 +644,7 @@ describe("Display tab's keyboard shortcuts", () => {
   it("lists S and A for Glove calibration, and says why W does nothing there", () => {
     renderPanel({ initialTab: "display" });
     expect(listed("In Glove calibration")).toEqual([
-      ["s", "Start the calibration from the tool's first screen, then start each step when it waits (Ready)"],
+      ["s s", "Start the calibration from the tool's first screen, then start each step when it waits (Ready): S twice in quick succession"],
       ["a", "Cancel the calibration"],
     ]);
     expect(GLOVE_TOOL_SHORTCUTS_WHERE).toBe("A step ends by itself once the glove software has read it, so W does nothing there.");

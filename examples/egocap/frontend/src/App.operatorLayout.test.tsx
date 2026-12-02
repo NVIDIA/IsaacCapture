@@ -1125,10 +1125,14 @@ describe("the take keys while a calibration tool records", () => {
     fireEvent.keyDown(document.body, { key: "w" });
     fireEvent.keyDown(document.body, { key: "a" });
     expect([sent(fetched), send.mock.calls]).toEqual([[], []]);
+    // One press of S starts nothing anywhere; the second, straight after it, starts the tool's take.
+    fireEvent.keyDown(document.body, { key: "s" });
+    expect([sent(fetched), send.mock.calls]).toEqual([[], []]);
     fireEvent.keyDown(document.body, { key: "s" });
     expect(await screen.findByRole("button", { name: "Stop and keep" })).toBeTruthy();
     fireEvent.keyDown(document.body, { key: "a" });
     expect(await screen.findByRole("button", { name: "Record again" })).toBeTruthy();
+    fireEvent.keyDown(document.body, { key: "s" });
     fireEvent.keyDown(document.body, { key: "s" });
     expect(await screen.findByRole("button", { name: "Stop and keep" })).toBeTruthy();
     fireEvent.keyDown(document.body, { key: "w" });

@@ -481,7 +481,7 @@ const SHORTCUTS: ReadonlyArray<[string, string]> = [
 /** The same three keys inside a calibration tool that records a take, each with what it does there. A tool shows
  * the key beside the button it presses. */
 const TAKE_TOOL_SHORTCUTS: ReadonlyArray<[string, string]> = [
-  ["s", "Start recording the calibration take"],
+  ["s s", "Start recording the calibration take: S twice in quick succession"],
   ["w", "Stop the calibration take and keep it"],
   ["a", "Discard the calibration take"],
 ];
@@ -492,7 +492,7 @@ export const TAKE_TOOL_SHORTCUTS_WHERE =
 
 /** The keys the Glove calibration tool takes, each with what it does there. */
 const GLOVE_TOOL_SHORTCUTS: ReadonlyArray<[string, string]> = [
-  ["s", "Start the calibration from the tool's first screen, then start each step when it waits (Ready)"],
+  ["s s", "Start the calibration from the tool's first screen, then start each step when it waits (Ready): S twice in quick succession"],
   ["a", "Cancel the calibration"],
 ];
 

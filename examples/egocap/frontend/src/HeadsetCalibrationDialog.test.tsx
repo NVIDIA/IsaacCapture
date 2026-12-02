@@ -1968,6 +1968,7 @@ describe("the take keys under the question the tool asks before it closes over a
     press("a");
     press("w");
     press("s");
+    press("s");
     await settle();
     // The take records on, and the tool is still open.
     expect(sent(backend)).toEqual([1, 0, 0]);
