@@ -511,8 +511,8 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
   one line that points at the camera tiles and the Devices checklist for their state.
 - **Closing the side panel.** The button at the top of the divider, *Close side panel*, takes the panel and the
   divider out of the page, and the cameras, the status bar and the controls take the full width. The same button
-  stays as a slim tab down the right edge of the page, now *Open side panel* (`SidebarToggle.tsx`); focus stays on
-  it, and a status line tells a screen reader what happened. *Show the side panel* in Settings, Display, is the same
+  stays as a slim tab down the right edge of the page, now *Open side panel* (`SidebarToggle.tsx`), and a status
+  line tells a screen reader what happened. *Show the side panel* in Settings, Display, is the same
   switch. The choice is remembered in this browser (`sidebarOpen.ts`, `localStorage`, open if storage is blocked), and
   so is the width while the panel is closed. The hand view's own setting is separate and is not changed by it.
   - The panel's content is in the page only while it is open, so a closed panel draws nothing and the 3D view holds
@@ -521,6 +521,10 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
   - There is no keyboard shortcut for it. The recording shortcuts are single unmodified keys (a start alone is
     its key twice) that act whenever no text field has focus, a take in progress included, so a further key would rearrange the screen on a slip of the
     finger; the button is reached with Tab and pressed with Enter or Space.
+  - Space stays the voice shortcut after the button is clicked. Clicked with a mouse or a finger, in either state,
+    the button gives focus up, so the next Space switches voice commands and does not undo the click. Reached with
+    Tab, it is a button like any other: Enter and Space press it, focus stays on it, and voice is left alone until
+    focus moves off it.
 - **Resizing the side panel.** **Drag the divider** between it and the main column
   to choose its width -- pulling left widens the panel and narrows the cameras, status bar and controls, and the other way
   round. The divider also works from the keyboard (focus it, then Left / Right arrows, Shift for bigger steps, Home / End for
@@ -762,14 +766,20 @@ these takes under a minute:
 - **Joint order.** Hold both hands open with the fingers spread. Each finger must be one line from the wrist to its
   tip, the joints evenly along it, with no bone crossing to another finger. Then bend one finger at a time, thumb
   to little finger: only that finger's line may shorten, in that order across the drawing. Crossed bones or the
-  wrong finger moving mean the glove's joints arrive in another order: correct the tables in `handJoints.ts`.
+  wrong finger moving mean the glove's joints arrive in another order than the stream declares. The recorder
+  converts hands by that same declared order (`recording_adapter.py`), so every take recorded with that glove is
+  mislabelled: stop recording with it and check the recorded order and the source, where the glove's skeleton
+  enters the stream. Do not change the tables in `handJoints.ts` to make the drawing look right. They restate the
+  recorded order and change only together with the recorder's; changed alone, they would hide the fault here while
+  the takes and the 3D view, which has its own table (`viser_scene.py`), keep it.
 - **Which hand is which.** Keep the right hand still and wiggle the left fingers: only the left half, the one drawn
   in discs, may move. Then the other hand.
 - **Thumb side.** With both hands open, both thumbs are drawn pointing toward the middle of the panel. A thumb
-  pointing outward means the index and little-finger knuckles are not the joints `HAND_KNUCKLE_ROW` names.
+  pointing outward means the index and little-finger knuckles do not arrive where the declared order puts them:
+  a fault of the stream like the one above, to be checked at the source and not answered in `HAND_KNUCKLE_ROW`.
 - **Axes.** Turn an open hand palm up, then palm down, then point the fingers at the floor: the drawing must stay
-  as it is. If it leans or flattens as the hand turns, a joint the frame is built from is misnamed (the wrist or a
-  knuckle).
+  as it is. If it leans or flattens as the hand turns, a joint the frame is built from (the wrist or a knuckle)
+  does not arrive where the declared order puts it: the same fault of the stream, checked at the source.
 - **Size.** Make a fist and open it: the palm must keep its size while the fingers fold toward it.
 
 ## Voice commands (optional)
