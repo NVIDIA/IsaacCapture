@@ -64,6 +64,7 @@ import random
 from dataclasses import dataclass, field
 from enum import Enum, IntEnum
 from functools import lru_cache
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -88,6 +89,7 @@ __all__ = [
     "HandsSource",
     "HeadInputIndex",
     "HeadSource",
+    "JointName",
     "JointSe3PoseTracker",
     "KNOWN_FAULTS",
     "NoopContext",
@@ -377,16 +379,44 @@ class TeleopSessionConfig:
     trackers: list[Any] = field(default_factory=list)
 
 
+class JointName(IntEnum):
+    """The real schema's raw fingertip-sensor joints (src/core/schema/fbs/joint_se3_pose.fbs)."""
+
+    HAND_RAW_THUMB_TIP = 1100
+    HAND_RAW_INDEX_TIP = 1101
+    HAND_RAW_MIDDLE_TIP = 1102
+    HAND_RAW_RING_TIP = 1103
+    HAND_RAW_LITTLE_TIP = 1104
+
+
 class JointSe3PoseTracker:
-    """Reproduces the real tracker's construction and read shape for a tensor collection this mock never
-    fills: ``get_data`` is always None, as the real one is until a plugin pushes a frame."""
+    """Reproduces the real tracker's construction and read shape. The session a tracker is registered with
+    sets ``frame`` on each step; ``get_data`` is None until then, as the real one is until a plugin pushes."""
 
     def __init__(self, collection_id: str) -> None:
         self.collection_id = collection_id
+        self.frame: Any = None
 
-    def get_data(self, session: Any) -> None:
-        """No sample: nothing pushes to this collection."""
-        return None
+    def get_data(self, session: Any) -> Any:
+        """The frame of the last step, or None."""
+        return self.frame
+
+
+def sensor_frame(poses: np.ndarray) -> Any:
+    """A ``JointSe3PoseOutput``-shaped frame from five ``[x, y, z, qx, qy, qz, qw]`` rows, thumb to little
+    finger."""
+    joints = {
+        joint: SimpleNamespace(
+            pose=SimpleNamespace(
+                position=SimpleNamespace(x=float(pose[0]), y=float(pose[1]), z=float(pose[2])),
+                orientation=SimpleNamespace(
+                    x=float(pose[3]), y=float(pose[4]), z=float(pose[5]), w=float(pose[6])
+                ),
+            )
+        )
+        for joint, pose in zip(JointName, poses)
+    }
+    return SimpleNamespace(lookup=joints.__getitem__)
 
 
 # --------------------------------------------------------------------------- CloudXRLauncher
@@ -533,6 +563,10 @@ _FINGER_LEN = {
 }
 _FINGER_S = {"index": -0.030, "middle": -0.010, "ring": 0.010, "little": 0.030}
 _FINGER_MAX = (math.radians(85), math.radians(100), math.radians(70))
+
+
+#: The fingertip rows of a 26-joint hand, thumb to little finger.
+_TIP_JOINTS = [joint for joint in HandJointIndex if joint.name.endswith("_TIP")]
 
 
 @dataclass(frozen=True)
@@ -809,6 +843,10 @@ class TeleopSession:
         _, left_ctrl, right_ctrl = self._operator.core(t_controller)
         _, left_hand, right_hand = self._operator.core(t_glove)
         inputs = self._operator.inputs(t_controller)
+        # A registered sensor tracker reads the fingertips of the same delayed hand the skeleton comes from.
+        for tracker in self.config.trackers:
+            hand = left_hand if tracker.collection_id.endswith("left") else right_hand
+            tracker.frame = sensor_frame(hand.joints[_TIP_JOINTS])
 
         result: dict[str, OptionalTensorGroup] = {}
         for leaf_key, (source_node, selector) in self.config.pipeline.outputs.items():

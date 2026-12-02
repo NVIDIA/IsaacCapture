@@ -169,7 +169,8 @@ Recorded numeric sources, exactly as written by `backend/egocap_web/recording_ad
 | `pico_controller` | `left_trigger`, `right_trigger` | scalar | `float64` | Analog trigger values. |
 | `pico_controller` | `a_button`, `b_button`, `x_button`, `y_button` | scalar | `bool` | Controller buttons. |
 | `manus_glove` | `left_hand_pose`, `right_hand_pose` | `(25, 4, 4)` | `float64` | Root-relative transform stacks, one per hand joint. |
-| `manus_glove` | `left_sensor_pose`, `right_sensor_pose` | `(5, 4, 4)` | `float64` | Raw fingertip-sensor transforms in the Manus SDK frame, thumb to little finger; all zero when none were reported. |
+| `manus_glove` | `left_sensor_pose`, `right_sensor_pose` | `(5, 4, 4)` | `float64` | Only when the session requested the raw sensors (`EGOCAP_MANUS_DATASETS=human,sensors`). Raw fingertip-sensor transforms in the Manus SDK frame, thumb to little finger; all zero when none were reported. Time alignment never blends a reported stack with an unreported one: it takes the nearer sample. |
+| `manus_glove` | `left_sensor_count`, `right_sensor_count` | scalar | `int64` | With the sensor transforms: how many sensors that glove reported on the row, 5 or 0. |
 
 Both groups carry `capture_time`/`receive_time` as seconds (converted from CaptureServer's
 nanosecond timestamps) and `source_sequence` (int64), the producer's own count for that row, or
@@ -181,7 +182,8 @@ streams and device status, listing what the protocol does not report) and its `p
 the LiveKit receiver's loss counters since the take began and the ingress queue's offered count
 (raw items, so it does not reconcile one-to-one with rows). Episodes recorded before these fields
 existed have no `source_sequence` array and are still accepted by the integrity check. A `manus_glove` row is omitted entirely for a tick where
-either hand's wrist is untracked — never backfilled with a stale or fabricated zero pose. The
+either hand's wrist is untracked — never backfilled with a stale or fabricated zero pose. With the raw
+sensors requested, a tick where a glove reported them is kept and an untracked hand is all zero. The
 OpenXR-to-this-skeleton hand-joint mapping is implemented but not yet validated against real
 hardware (see `capture_server/README.md`'s "implemented but not exercised on hardware" note).
 

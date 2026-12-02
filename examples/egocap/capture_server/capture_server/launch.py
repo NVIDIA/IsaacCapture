@@ -99,6 +99,7 @@ def _tracking_adapter(
         hand_right=_group_selected(begin, p.SourceType.HANDS),
         manus_enabled=manus_plugin_request is not None,
         manus_required=manus_plugin_request.required if manus_plugin_request is not None else False,
+        manus_sensors=manus_plugin_request is not None and p.ManusDataset.SENSORS in manus_plugin_request.datasets,
         manus_left_calibration=_calibration_path(
             manus_plugin_request.left_calibration if manus_plugin_request is not None else None,
             calibration_dir,

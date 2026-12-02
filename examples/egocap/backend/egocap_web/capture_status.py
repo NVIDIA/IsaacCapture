@@ -32,6 +32,7 @@ from capture_server.client import (
     CaptureStatus,
     CaptureStatusType,
     CaptureStopped,
+    ManusPluginConfig,
     RequestRejectedError,
     StoppedBeforeAcceptedError,
 )
@@ -383,7 +384,13 @@ class CaptureStatusMonitor:
             await self._client.start(
                 sources=self._config.sources,
                 cameras=self._config.cameras,
-                plugins=self._config.plugins,
+                plugins=tuple(
+                    # The Manus request carries the configured datasets; any other plugin keeps its defaults.
+                    ManusPluginConfig(datasets=self._config.manus_datasets)
+                    if plugin is p.PluginType.MANUS
+                    else plugin
+                    for plugin in self._config.plugins
+                ),
                 on_started=self._on_started,
                 on_status=self._on_status,
                 on_capture_frame=self._on_capture_frame,

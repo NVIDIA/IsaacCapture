@@ -57,6 +57,7 @@ from .operator_settings import router as operator_settings_router
 from .preview_protocol import capture_session_facts
 from .preview_routes import router as preview_router
 from .recording_adapter import (
+    MANUS_GLOVE_SENSORS_SPEC,
     MANUS_GLOVE_SPEC,
     PICO_CONTROLLER_SPEC,
     RecordingAdapterError,
@@ -196,6 +197,7 @@ def _recording_config_factory(
     on_video_sources: Callable[[frozenset[str], frozenset[str]], None] | None = None,
     video_encoder: str = DEFAULT_VIDEO_ENCODER,
     video_encoder_options: dict[str, Any] | None = None,
+    manus_sensors: bool = False,
 ):
     """Builds the real ``ServiceConfig`` lazily, read fresh each time the
     coordinator actually opens/reopens a session (not once at import time)
@@ -262,7 +264,10 @@ def _recording_config_factory(
         )
         config = ServiceConfig(
             output_root=output_root,
-            numeric_sources=(PICO_CONTROLLER_SPEC, MANUS_GLOVE_SPEC),
+            numeric_sources=(
+                PICO_CONTROLLER_SPEC,
+                MANUS_GLOVE_SENSORS_SPEC if manus_sensors else MANUS_GLOVE_SPEC,
+            ),
             video_sources=video_sources,
             qc=QcConfig(required_sources=required, capture=capture_qc),
             calibration_assets=_station_calibration_assets(),
@@ -601,6 +606,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         initial_context=initial_context,
         livekit_source=livekit_source,
         tracking_latency=resolved_station.latency if resolved_station is not None else None,
+        manus_sensors=config.manus_sensors,
         capture_facts=lambda: capture_session_facts(monitor.native),
     )
     monitor.set_recording(coordinator)

@@ -94,3 +94,7 @@ before any file is written. An existing derived episode is refused, never replac
   CaptureServer README's offset table and descriptor example. Check each against the code's output, not by eye.
 - The acquisition adapter runs one code path for the real, mock and replay SDKs. Give a new SDK capability to
   all three; never probe the SDK for it, which turns a missing export into silently absent data.
+- New recorded data is opt-in on the request that enables its source, off by default: with it off, the
+  recorded layout and the plugin's arguments are what they were before. Absent data needs its own marker,
+  and a rule that never blends it with reported data when the episode is time aligned.
+- A commit's README hunks describe only what that commit ships; check each against the branch, not a local tree.

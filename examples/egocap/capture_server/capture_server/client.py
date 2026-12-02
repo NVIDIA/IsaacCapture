@@ -308,6 +308,8 @@ class ManusPluginConfig:
 
     left_calibration: str | None = None
     right_calibration: str | None = None
+    #: The plugin outputs to request; add ``ManusDataset.SENSORS`` for the raw fingertip sensors.
+    datasets: tuple[p.ManusDataset, ...] = (p.ManusDataset.HUMAN,)
     plugin: ClassVar[p.PluginType] = p.PluginType.MANUS
 
     def __post_init__(self) -> None:
@@ -1110,6 +1112,7 @@ class CaptureClient:
                     plugin=plugin.plugin,
                     left_calibration=plugin.left_calibration,
                     right_calibration=plugin.right_calibration,
+                    datasets=plugin.datasets,
                 )
                 if isinstance(plugin, ManusPluginConfig)
                 else p.PluginRequest(plugin=plugin)
