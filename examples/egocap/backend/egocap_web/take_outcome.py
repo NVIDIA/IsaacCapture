@@ -290,6 +290,9 @@ _UNKNOWN_NOTE = "The recorder reported a problem; see the backend log."
 #: What the recorder appends to a note when the take's video encoders did not stop cleanly. It is a problem of
 #: its own, so it gets a sentence of its own after the one for the note it was appended to.
 _ENCODER_NOT_RELEASED = ("; encoder release unconfirmed", "; encoder release failed")
+#: How the recorder's note begins, or what it appends, when a take's data was being removed and an encoder was
+#: still running after it was asked to stop, terminated and killed.
+_ENCODER_STILL_RUNNING = "encoder still running after it was killed"
 _ENCODER_SENTENCE = "A video encoder did not confirm that it stopped; restart the backend before recording again."
 #: Why Recover and Discard are refused for a take whose video encoder this backend still holds, and the way out.
 NEEDS_RESTART = (
@@ -301,7 +304,9 @@ NEEDS_RESTART = (
 
 def _encoder_noted(note: str) -> bool:
     """Whether a recorder note says that a video encoder did not stop."""
-    return note.startswith("encoder release") or any(marker in note for marker in _ENCODER_NOT_RELEASED)
+    if _ENCODER_STILL_RUNNING in note or note.startswith("encoder release"):
+        return True
+    return any(marker in note for marker in _ENCODER_NOT_RELEASED)
 
 
 def encoder_held(pending: PendingEpisode) -> bool:
@@ -339,7 +344,7 @@ def _public_sentences(note: str) -> list[str]:
     more = [*([storage] if storage else []), *encoder]
     if note.startswith("recording pipeline failed"):
         return [_capture_stopped(note), *more]
-    if note.startswith("encoder release"):
+    if note.startswith(("encoder release", _ENCODER_STILL_RUNNING)):
         return encoder
     if _STEP_FAILED.match(note):
         return ["Finishing the take failed part-way; see the backend log.", *more]

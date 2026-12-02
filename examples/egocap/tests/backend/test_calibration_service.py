@@ -519,6 +519,11 @@ class EncoderThatDoesNotStop:
         self._writer.release()
         raise RuntimeError("encoder exited abnormally")
 
+    def abandon(self) -> bool:
+        """Report the encoder as still running after a kill. The real one is stopped, so no process is left."""
+        self._writer.abandon()
+        return False
+
 
 @pytest.fixture
 async def real_with_cameras(tmp_path):

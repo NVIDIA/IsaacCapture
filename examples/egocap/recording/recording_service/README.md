@@ -343,6 +343,19 @@ Behavior worth knowing:
 - Cancelling a waiting caller never cancels the service's work. Repeating `stop_episode`
   joins the same stop. `close()` waits against one deadline and reports release truthfully:
   an encoder whose release is unconfirmed keeps the session locked and the data in place.
+- A video encoder is finished or stopped, and which depends on what becomes of the take's data. A take that is
+  kept (`stop_episode`, and whatever retains a take for recovery) has its encoders finished
+  (`EpisodeStore.seal`, `abort`): one that does not confirm leaves the file in doubt, so the take is retained
+  with the note `encoder release unconfirmed`, is not recoverable, and nothing is forced. A take whose data is
+  being removed (`discard_episode`, `discard_pending`, and a take that failed to start) has its encoders
+  stopped (`EpisodeStore.abandon`): one that has already ended, however it ended, is over; one still running
+  is asked to stop by ending its input, then terminated, then killed, each with a bounded wait on the take's
+  storage thread, and the discard then completes as any other. So a discard also removes a take retained with
+  an unconfirmed release. Only an encoder still running after the kill keeps the data, with the note
+  `encoder still running after it was killed; data kept, restart the recorder`; a later discard tries again,
+  and the session stays locked meanwhile.
+- A take that fails to start after its record was written waits to be discarded, with a result of its own
+  (`RECOVERY_REQUIRED`, note `start failed: ...`) as the snapshot's `last_result`.
 - Readable pending episodes block a new take until resolved with `recover_episode` (sealed or checked
   episodes only) or `discard_pending`. Some states cannot be resolved by any call and need a manual fix
   before the session records again (the service exposes no repair API for these cases):

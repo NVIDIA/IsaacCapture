@@ -167,6 +167,10 @@ _STORAGE_PROBLEMS = {
 
 #: The recorder's note on a take during which its session's beat stopped for a reader's watch time or longer.
 BEAT_STOPPED_NOTE = "session beat stopped during the take"
+#: The note on a take whose data was being removed while one of its encoders could not be stopped: it was asked,
+#: terminated and killed, and its process is still there. The data is kept, since a running encoder may still
+#: write to it. A later discard tries the same again; what is sure to end it is a restart of this process.
+ENCODER_STILL_RUNNING = "encoder still running after it was killed; data kept, restart the recorder"
 
 
 def _is_under(name: Any, root: str) -> bool:
@@ -269,6 +273,9 @@ class _Take:
         # held in memory only and written to the kept episode's attributes.
         self.capture_session: dict[str, Any] | None = None
         self.released = store is None
+        # True while the last attempt to stop the take's encoders by force, made because its data was being
+        # removed, left one that could not be confirmed gone.
+        self.unstoppable = False
         # How often the session's beat had stalled when this take began, and whether a stall was noted on it.
         self.beat_stalls = 0
         self.beat_noted = False
@@ -1232,9 +1239,12 @@ class RecordingService:
             )
         except Exception as exc:
             logger.warning("episode start failed: %s", exc)
-            take.released = take.store is None
+            # Nothing of a take that failed to start is kept, so encoders it started are stopped, not finished.
+            await self._abandon_encoders(take)
             if manifest_path(session.session_path, index).exists():
-                await self._retain(take, f"start failed{self._because(exc)}: {exc}")
+                # The take waits to be discarded, and its result says so: without one, whoever shows the last
+                # result would go on showing the take before this one.
+                self._last_result = await self._retain(take, f"start failed{self._because(exc)}: {exc}")
             else:
                 self._take = None
                 self._phase = RecordingPhase.IDLE
@@ -1562,10 +1572,10 @@ class RecordingService:
         m = take.manifest
         session_path = self._root("")
         try:
-            if take.store is not None and not take.released:
-                take.released = await self._call(take, take.store.abort)
-                if not take.released:
-                    return await self._retain(take, "encoder release unconfirmed; data kept, restart the recorder")
+            # The take's data is going by the operator's decision, so its encoders are stopped, not finished:
+            # one that ended badly, or whose release failed when the take was to be kept, holds nothing now.
+            if not await self._abandon_encoders(take):
+                return await self._retain(take, ENCODER_STILL_RUNNING)
             # Asked first, changing nothing: a discard that is going to be refused (the take is already
             # published) must not leave a record saying one began, which would then refuse its recovery.
             try:
@@ -1596,6 +1606,27 @@ class RecordingService:
             logger.error("discarding episode %s failed: %s", m.episode_id, exc)
             return await self._retain(take, f"discard failed{self._because(exc)}: {exc}")
         return self._conclude(take)
+
+    async def _abandon_encoders(self, take: _Take) -> bool:
+        """Stop the encoders of a take whose data is being removed; whether none is left running.
+
+        Only for a discard and for a take that failed to start. A take that is kept, or that may be recovered,
+        never comes here: its encoders are finished by ``seal`` or ``abort``, and a failure of those stands
+        (``_retain``). Runs on the take's storage thread, where each step of stopping an encoder waits a
+        bounded time. When one cannot be confirmed gone the take is marked and its data stays; a later discard
+        tries again.
+        """
+        if take.store is None:
+            # A take whose store was never made started no encoder.
+            take.released = True
+        if take.released:
+            return True
+        try:
+            take.released = await self._call(take, take.store.abandon)
+        except Exception as exc:  # noqa: BLE001 - the storage thread itself failed; nothing was confirmed
+            logger.error("stopping the encoders of %s failed: %s", take.episode_id, exc)
+        take.unstoppable = not take.released
+        return take.released
 
     async def _interrupt_impl(self, take: _Take, reason: str) -> EpisodeResult:
         """Close admission, let whatever was already accepted finish writing, then retain
@@ -1629,7 +1660,13 @@ class RecordingService:
         """Keep the take's data and release its encoders; the episode now needs recovery or discard."""
         take.error = message
         m = take.manifest
-        if take.store is not None and not take.released:
+        if take.unstoppable:
+            # Already stopped by force, in vain. Said once, and not as an unconfirmed release, which a discard
+            # can still clear.
+            if ENCODER_STILL_RUNNING not in message:
+                message += f"; {ENCODER_STILL_RUNNING}"
+        elif take.store is not None and not take.released:
+            # The data is kept, so the encoders are finished, never forced: what they wrote is still wanted.
             try:
                 take.released = await self._call(take, take.store.abort)
             except Exception as exc:  # noqa: BLE001 - release failure is reported; the take stays unreleased
