@@ -77,7 +77,8 @@ from .rectification_service import camera_as_recorded, record_size_problem
 logger = logging.getLogger("isaaccapture.egocap.glove_offset_session")
 
 #: Frames offered for labelling when the page does not say how many, and the range it may ask for: fewer
-#: show too few poses to fit from, and every one is decoded and held in memory.
+#: show too few poses to fit from, and every one is decoded and held in memory. Which frames they are is the
+#: library's rule (``hand_view.build_samples``).
 DEFAULT_SAMPLES = 40
 MIN_SAMPLES = 10
 MAX_SAMPLES = 80
@@ -760,7 +761,9 @@ def _samples_of(
     n_samples: int,
     start_offsets: Mapping[str, WristOffset],
 ) -> list[HandSample]:
-    """The frames of a take to label, with the tracking at each; refused (409) when the take shows too little.
+    """The frames of a take to label, with the tracking at each, chosen by the library's rule
+    (``hand_view.build_samples``): tracked, away from the take's ends, and showing both gloved hands where
+    enough frames do. Refused (409) when the take shows too little.
 
     ``camera_lag_s`` is how much older each picture is than its recorded time says.
     """
@@ -804,6 +807,8 @@ def _samples_of(
         frame_size_wh,
         n_samples=n_samples,
         start_offsets=start_offsets,
+        # The times let the take's first and last seconds be left out: hands being raised, a hand reaching to stop.
+        frame_times=times,
     )
     return [_detached(sample) for sample in samples]
 

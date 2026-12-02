@@ -35,6 +35,7 @@ from .test_glove_offset_session import (
     NO_GLOVES,
     PINNING,
     REVIEW_TOO_FEW,
+    SPREAD,
     TAKE,
     TOO_FEW_FRAMES,
     TRUTH,
@@ -303,14 +304,14 @@ def test_the_number_of_samples_defaults_to_forty_and_a_take_can_be_named(tmp_pat
 def test_samples_carry_their_frame_and_overlay_and_frames_are_the_recorded_pictures(tmp_path, recorded):
     client, _ = _app(tmp_path, recorded)
     _create(client)
-    assert _frame_indices(client) == [0, 7, 13, 20, 26, 33, 39, 46, 52, 59]
+    assert _frame_indices(client) == SPREAD
     sample = client.get(f"{SESSION}/samples/4", headers=AUTH)
     assert sample.headers["cache-control"] == "no-store" and list(sample.json()) == [
         "index",
         "frame_index",
         "overlay",
     ]
-    assert (sample.json()["index"], sample.json()["frame_index"]) == (4, 26)
+    assert (sample.json()["index"], sample.json()["frame_index"]) == (4, SPREAD[4])
     for side in SIDES:
         hand = sample.json()["overlay"][side]
         assert set(hand) == {"valid", "joints_px", "tips_px", "wrist_axes_px", "controller_axes_px"}
@@ -321,7 +322,7 @@ def test_samples_carry_their_frame_and_overlay_and_frames_are_the_recorded_pictu
     picture = cv2.imdecode(np.frombuffer(frame.content, dtype=np.uint8), cv2.IMREAD_COLOR)
     assert picture.shape == (VIDEO_WH[1], VIDEO_WH[0], 3) and abs(float(picture.mean()) - grey_of(26)) < 4.0
     # Leading zeros still name the sample.
-    assert client.get(f"{SESSION}/samples/0004", headers=AUTH).json()["frame_index"] == 26
+    assert client.get(f"{SESSION}/samples/0004", headers=AUTH).json()["frame_index"] == SPREAD[4]
 
 
 @pytest.mark.parametrize(
