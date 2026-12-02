@@ -143,12 +143,14 @@ fi
 
 # --- 1. System dependencies ---------------------------------------------
 # gRPC and protobuf are statically linked into libManusSDK.so since MANUS Core
-# 3.2, so their build dependencies are no longer installed here.
+# 3.2, so their build dependencies are no longer installed here. patchelf is
+# required by the top-level CMake dependency preflight (CloudXR runtime bundle).
 APT_PACKAGES=(
     build-essential
     cmake
     curl
     git
+    patchelf
     tar
     libzmq3-dev
     libncurses-dev
