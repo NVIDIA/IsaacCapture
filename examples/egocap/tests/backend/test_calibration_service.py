@@ -31,7 +31,6 @@ from egocap.calibration.files import OPENXR_POSES, POSE_SOURCE_KEY, pose_source_
 from egocap.calibration.frames import R_OPENXR_FROM_FLU
 from egocap.calibration.grading import field_of_view_line, grade_calibration
 from egocap.calibration.guidance import CaptureGuide
-from egocap.calibration.hand_view import HandViewError, HandViewGuide
 from egocap.calibration.rectification_files import RECORD_UNREADABLE, TAKE_RECORDED_CORRECTED, write_plan
 from egocap_web import calibration_common, calibration_service
 from egocap_web.calibration_common import (
@@ -52,7 +51,6 @@ from egocap_web.calibration_service import (
     CALIBRATION_ITEMS,
     CANCELLED,
     GUIDE_FAILED,
-    HANDS_NOT_COUNTED,
     INTERRUPTED_TAKE_WAITS,
     NEW_BATCH_NEEDED,
     NO_LIVE_PICTURE,
@@ -72,7 +70,6 @@ from egocap_web.calibration_service import (
 )
 from egocap_web.capture_preview import TRACKING_HISTORY_SECONDS, LatestPreviewCache, TrackingSlot
 from egocap_web.operator_settings import OperatorSettingsStore
-from egocap_web.recording_adapter import build_manus_glove_fields
 from egocap_web.recording_command import (
     RecordingContext,
     handle_recording_command,
@@ -121,7 +118,6 @@ SESSION = "session_20260304-081500_abc123"
 HEAD, LEFT, REMOTE = synthetic.CAMERA, "left_cam", "remote_cam"
 BOARD = synthetic.SPEC.to_record()
 CAMERA_TAKE = {"tool": "camera", "role": "ego", "mode": "both", "operator": "alex", "board": BOARD}
-GLOVE_TAKE = {"tool": "glove", "operator": "alex"}
 SOLVE = {"role": "ego", "mode": "both", "take": None, "camera_latency_ms": 0, "board": BOARD}
 CALIBRATION_TASK = "Calibration: head camera"
 #: How every hint about missing tracking ends, and the guide's tracking keys with everything or nothing tracked.
@@ -497,20 +493,13 @@ async def test_a_camera_take_records_under_a_calibration_task_and_the_operators_
     assert world.service.resolve_take(None, "camera") == kept.resolve()
 
 
-@pytest.mark.parametrize(
-    ("request_body", "task"),
-    [
-        ({**CAMERA_TAKE, "role": "wrist_left", "mode": "intrinsic"}, "Calibration: left wrist camera"),
-        (GLOVE_TAKE, "Calibration: controller–glove offset"),
-    ],
-)
-async def test_each_tool_names_what_it_calibrates_in_the_task_text(world, request_body, task):
+async def test_a_take_names_what_it_calibrates_in_the_task_text(world):
     world.calibrate_headset()
+    request_body = {**CAMERA_TAKE, "role": "wrist_left", "mode": "intrinsic"}
     status = await world.service.start_recording(request_body)
-    assert world.recorder.calls[0] == ("set_task", task, "")
+    assert world.recorder.calls[0] == ("set_task", "Calibration: left wrist camera", "")
     assert status["tool"] == request_body["tool"] and status["role"] == request_body.get("role")
-    # The glove tool looks through the head camera.
-    assert status["camera"] == (LEFT if request_body["tool"] == "camera" else HEAD)
+    assert status["camera"] == LEFT
 
 
 async def test_cancelling_discards_the_take_and_puts_the_task_back(world):
@@ -683,7 +672,7 @@ async def test_with_no_page_polling_a_take_ended_elsewhere_still_gets_the_task_p
         await world.service.start_recording(CAMERA_TAKE)
         world.recorder.finish(Disposition.KEPT)
         await until(lambda: world.task() == ("Pour water.", "left hand"))
-        overview = await world.service.overview(None)
+        overview = await world.service.overview()
         assert overview["recording"]["phase"] == "saved"
     finally:
         await world.service.aclose()
@@ -747,18 +736,12 @@ async def test_a_take_needs_a_camera_the_station_assigns_and_the_session_offers(
     await refused(start(CAMERA_TAKE), 409, f"camera '{HEAD}' is not offered by the capture session")
     world.offered = frozenset({HEAD})
     world.roles["ego"] = None
-    await refused(start(GLOVE_TAKE), 409, "no camera is assigned to the head camera role")
+    await refused(start(CAMERA_TAKE), 409, "no camera is assigned to the head camera role")
     assert world.recorder.calls == []
 
 
-async def test_the_glove_take_and_a_position_only_take_need_the_headset_calibration_they_build_on(world):
+async def test_a_position_only_take_needs_the_intrinsics_it_builds_on(world):
     start = world.service.start_recording
-    said = await refused(start(GLOVE_TAKE), 409)
-    assert said == "calibrate the headset first: head_camera_intrinsics.json could not be read"
-    world.install("head_camera_intrinsics.json", good_record())
-    said = await refused(start(GLOVE_TAKE), 409)
-    assert said == "calibrate the headset first: head_camera_extrinsics.json could not be read"
-    world.calibration.joinpath("head_camera_intrinsics.json").unlink()
     said = await refused(start({**CAMERA_TAKE, "mode": "extrinsic"}), 409)
     assert said.startswith("the head camera's intrinsics must be installed before its position is solved alone")
     assert world.recorder.calls == []
@@ -769,7 +752,7 @@ async def test_the_glove_take_and_a_position_only_take_need_the_headset_calibrat
 @pytest.mark.parametrize(
     ("change", "detail"),
     [
-        ({"tool": "lidar"}, "tool must be camera or glove"),
+        ({"tool": "lidar"}, "tool must be camera"),
         ({"operator": "   "}, "enter an operator name before recording"),
         ({"operator": 7}, "enter an operator name before recording"),
         ({"role": "chest"}, "role must be one of ego, wrist_left, wrist_right"),
@@ -807,7 +790,8 @@ async def test_a_second_take_cannot_start_beside_one_that_is_recording_or_starti
         world.service.start_recording(CAMERA_TAKE), 409, "a calibration recording is already in progress"
     )
     await first
-    await refused(world.service.start_recording(GLOVE_TAKE), 409, "a calibration recording is already in progress")
+    wrist = {**CAMERA_TAKE, "role": "wrist_left", "mode": "intrinsic"}
+    await refused(world.service.start_recording(wrist), 409, "a calibration recording is already in progress")
     assert [call for call in world.recorder.calls if call[0] == "start"] == [("start", "alex", CALIBRATION_TASK)]
     # Once it has ended another may start.
     await world.service.stop_recording()
@@ -1471,7 +1455,7 @@ async def test_a_moment_the_take_does_not_store_is_not_in_the_head_track_whichev
     assert places(look["head_track"]) == [0.5] and times(look["head_track"]) == pytest.approx([world.now - 0.02])
 
 
-async def test_a_take_that_solves_no_position_and_the_glove_tools_take_are_guided_as_they_were(world, monkeypatch):
+async def test_a_take_that_solves_no_position_is_guided_as_it_was(world, monkeypatch):
     handed = noting_guide(monkeypatch)
     world.show(HEAD, board_picture())
     world.track()
@@ -1483,29 +1467,6 @@ async def test_a_take_that_solves_no_position_and_the_glove_tools_take_are_guide
     # The lens alone is solved from every frame: its guide is told of no head track, and none is taken for it.
     assert len(handed) == 2 and all("head_track" not in look for look in handed)
     assert [sample.sequence for sample in world.preview.tracking_after(None)] == [1, 2]
-    await world.service.cancel_recording()
-    # The glove tool's guide takes the newest tracking sample, as it did.
-    world.calibrate_headset()
-    real, glove_looks = HandViewGuide, []
-
-    class Hands:
-        def __init__(self, *arguments, **options):
-            self._guide = real(*arguments, **options)
-
-        def observe(self, *arguments, **options):
-            glove_looks.append((len(arguments), options))
-            return self._guide.observe(*arguments, **options)
-
-    monkeypatch.setattr(calibration_service, "HandViewGuide", Hands)
-    world.now += 1.0
-    world.show(HEAD, board_picture())
-    world.track(**IN_VIEW)
-    await world.service.start_recording(GLOVE_TAKE)
-    world.now += 0.02
-    world.track(**IN_VIEW)
-    world.show(HEAD, board_picture(0.3))
-    await world.service.poll_recording()
-    assert glove_looks == [(4, {}), (4, {})] and len(handed) == 2
 
 
 async def test_a_picture_that_does_not_decode_or_breaks_the_guide_never_fails_the_poll(world, monkeypatch, caplog):
@@ -1646,8 +1607,7 @@ def test_the_hint_names_every_device_whose_tracking_the_recorder_is_missing():
     pose = np.eye(4)
 
     def hint(head, left, right, recorded=False):
-        gloves = {"left": True, "right": True}
-        return untracked_hint(LiveTracking(head, {"left": left, "right": right}, gloves, recorded))
+        return untracked_hint(LiveTracking(head, {"left": left, "right": right}, recorded))
 
     assert hint(pose, pose, pose, recorded=True) is None
     assert hint(None, pose, pose) == f"The headset is not tracked: {ROWS_RULE}"
@@ -1661,242 +1621,39 @@ def test_the_hint_names_every_device_whose_tracking_the_recorder_is_missing():
     assert live_tracking(tracking_payload(**{"controller_right.aim_is_valid": 0})).recorded is False
 
 
-async def test_the_glove_guide_counts_hands_the_head_camera_sees_and_marks_the_controllers(world):
-    world.calibrate_headset()
-    picture = synthetic.blank_frame()
-    world.show(HEAD, picture)
-    world.track(
-        **{
-            "controller_left.aim_position": seen_by_the_head_camera(-0.1, 0.0, 0.5),
-            "controller_right.aim_position": seen_by_the_head_camera(0.1, 0.0, 0.5),
-        }
-    )
-    status = await world.service.start_recording(GLOVE_TAKE)
-    guide = status["guide"]
-    assert (guide["available"], guide["head_tracked"], guide["ready"], guide["needed"]) == (True, True, False, 40)
-    shown = image_of(status["preview"]["jpeg"])
-    for side, channel in (("left", 0), ("right", 2)):
-        hand = guide["hands"][side]
-        assert hand == {
-            **hand,
-            "controller_tracked": True,
-            "glove_present": True,
-            "in_view": True,
-            "observations": 1,
-        }
-        u, v = (round(n) for n in hand["pixel"])
-        # A dot in the hand's colour where its controller appears; the picture under it was plain gray.
-        assert shown[v, u, channel] > 200 and shown[v, u, 2 - channel] < 80
-    json.dumps(status)
-
-    # A hand out of view, a glove that sends no wrist and a lost headset are each said, and nothing is drawn.
-    world.now += 1.0
-    world.show(HEAD, picture)
-    world.track(
-        **{
-            "controller_left.aim_position": seen_by_the_head_camera(5.0, 0.0, 0.5),
-            "controller_right.aim_is_valid": 0,
-            "hand_right.joint_valid": WRIST_LOST,
-        }
-    )
-    guide = (await world.service.poll_recording())["guide"]
-    assert guide["hands"]["left"]["in_view"] is False and guide["hands"]["left"]["observations"] == 1
-    assert guide["hands"]["right"] == {
-        "controller_tracked": False,
-        "glove_present": False,
-        "in_view": False,
-        "pixel": None,
-        "observations": 1,
-    }
-    world.now += 1.0
-    world.show(HEAD, picture)
-    world.track(**{"head.is_valid": 0})
-    status = await world.service.poll_recording()
-    assert status["guide"]["head_tracked"] is False and status["guide"]["hints"]
-    assert np.abs(image_of(status["preview"]["jpeg"]).astype(int) - picture.astype(int)).max() < 20
-
-
-IN_VIEW = {
-    "controller_left.aim_position": seen_by_the_head_camera(-0.1, 0.0, 0.5),
-    "controller_right.aim_position": seen_by_the_head_camera(0.1, 0.0, 0.5),
-}
-
-
-def hands_of(guide: dict, key: str) -> list:
-    return [guide["hands"][side][key] for side in ("left", "right")]
-
-
-async def test_the_glove_guide_counts_a_hand_only_in_moments_the_take_stores_tracking_and_both_gloves_for(world):
-    world.calibrate_headset()
-    picture = synthetic.blank_frame()
-    left_glove_silent = HandViewGuide.GLOVE_HINT.format(side="left")
-
-    # The right controller is asleep: the recorder writes no tracking row, so the hands in view are not counted.
-    world.show(HEAD, picture)
-    world.track(**IN_VIEW, **{"controller_right.aim_is_valid": 0})
-    status = await world.service.start_recording(GLOVE_TAKE)
-    guide = status["guide"]
-    assert (guide["tracking_recorded"], guide["ready"]) == (False, False)
-    assert hands_of(guide, "observations") == [0, 0]
-    # Nothing else about the hands is changed for it: each glove is said to send, and the tracked hand is seen
-    # and marked where it is.
-    assert hands_of(guide, "glove_present") == [True, True] and hands_of(guide, "in_view") == [True, False]
-    assert hands_of(guide, "controller_tracked") == [True, False]
-    u, v = (round(n) for n in guide["hands"]["left"]["pixel"])
-    assert image_of(status["preview"]["jpeg"])[v, u, 0] > 200
-    assert guide["hints"] == [f"The right controller is not tracked: {ROWS_RULE}", HANDS_NOT_COUNTED]
-
-    # The left glove sends no wrist: tracking is recorded, but the glove row holds both hands or is left out,
-    # so the right hand is not counted either. Only the glove that is silent is blamed.
-    world.now += 1.0
-    world.show(HEAD, picture)
-    world.track(**IN_VIEW, **{"hand_left.joint_valid": WRIST_LOST})
-    guide = (await world.service.poll_recording())["guide"]
-    assert guide["tracking_recorded"] is True and hands_of(guide, "observations") == [0, 0]
-    assert hands_of(guide, "glove_present") == [False, True] and hands_of(guide, "in_view") == [True, True]
-    assert guide["hints"] == [left_glove_silent, HANDS_NOT_COUNTED]
-
-    # With the headset, both controllers and both gloves tracked, the same hands count.
-    world.now += 1.0
-    world.show(HEAD, picture)
-    world.track(**IN_VIEW)
-    guide = (await world.service.poll_recording())["guide"]
-    assert hands_of(guide, "observations") == [1, 1] and guide["hints"] == [HandViewGuide.MOVE_HINT]
-
-
-async def test_a_hand_guide_that_had_enough_still_says_so_while_nothing_is_counted(world, monkeypatch):
-    class Quick(HandViewGuide):
-        def __init__(self, intrinsics, headset_camera, frame_size_wh):
-            super().__init__(intrinsics, headset_camera, frame_size_wh, needed=1)
-
-    monkeypatch.setattr(calibration_service, "HandViewGuide", Quick)
-    world.calibrate_headset()
-    world.show(HEAD, synthetic.blank_frame())
-    world.track(**IN_VIEW)
-    guide = (await world.service.start_recording(GLOVE_TAKE))["guide"]
-    assert (guide["ready"], guide["hints"]) == (True, [HandViewGuide.DONE_HINT])
-    world.now += 1.0
-    world.show(HEAD, synthetic.blank_frame())
-    world.track(**IN_VIEW, **{"hand_left.joint_valid": WRIST_LOST})
-    guide = (await world.service.poll_recording())["guide"]
-    # What was collected stands; the glove is named, and "nothing is counted" is not said beside "enough".
-    assert hands_of(guide, "observations") == [1, 1] and guide["ready"] is True
-    assert guide["hints"] == [HandViewGuide.GLOVE_HINT.format(side="left"), HandViewGuide.DONE_HINT]
-
-
-async def test_the_glove_guide_names_each_untracked_device_once(world):
-    world.calibrate_headset()
-    world.show(HEAD, synthetic.blank_frame())
-    world.track(**{"head.is_valid": 0, "controller_left.aim_is_valid": 0, "hand_left.joint_valid": WRIST_LOST})
-    guide = (await world.service.start_recording(GLOVE_TAKE))["guide"]
-    # The service's hint names the headset and the controller; the library's own lines for them would repeat
-    # it and push the glove's off the few hints the page shows.
-    assert guide["hints"] == [
-        f"The headset and the left controller are not tracked: {ROWS_RULE}",
-        HandViewGuide.GLOVE_HINT.format(side="left"),
-        HANDS_NOT_COUNTED,
-    ]
-    assert HandViewGuide.HEADSET_HINT not in guide["hints"]
-
-
-async def test_between_two_pictures_the_glove_guide_says_what_the_newest_tracking_shows(world):
-    world.calibrate_headset()
-    left_untracked = f"The left controller is not tracked: {ROWS_RULE}"
-    left_glove_silent = HandViewGuide.GLOVE_HINT.format(side="left")
-    out_of_view = {**IN_VIEW, "controller_right.aim_position": seen_by_the_head_camera(5.0, 0.0, 0.5)}
-
-    # The picture came with a sample in which the left controller was asleep.
-    world.show(HEAD, synthetic.blank_frame())
-    world.track(**IN_VIEW, **{"controller_left.aim_is_valid": 0})
-    guide = (await world.service.start_recording(GLOVE_TAKE))["guide"]
-    assert guide["hints"] == [left_untracked, HANDS_NOT_COUNTED]
-    # It wakes before the next picture: neither its line nor "nothing is counted" is said of a tracked take.
-    world.track(**IN_VIEW)
-    guide = (await world.service.poll_recording())["guide"]
-    assert (guide["tracking_recorded"], guide["controllers_tracked"]["left"], guide["hints"]) == (True, True, [])
-
-    # A picture of a moment the take stores, with one hand out of view; then, with no new picture, a glove
-    # falls silent, comes back, and a controller is lost. Each is said as it happens, before the picture's line.
-    world.now += 1.0
-    world.show(HEAD, synthetic.blank_frame())
-    world.track(**out_of_view)
-    guide = (await world.service.poll_recording())["guide"]
-    assert guide["hints"] == [HandViewGuide.VIEW_HINT] and hands_of(guide, "observations") == [1, 0]
-    world.track(**out_of_view, **{"hand_left.joint_valid": WRIST_LOST})
-    guide = (await world.service.poll_recording())["guide"]
-    assert guide["hints"] == [left_glove_silent, HANDS_NOT_COUNTED, HandViewGuide.VIEW_HINT]
-    world.track(**out_of_view)
-    assert (await world.service.poll_recording())["guide"]["hints"] == [HandViewGuide.VIEW_HINT]
-    world.track(**out_of_view, **{"controller_left.aim_is_valid": 0})
-    guide = (await world.service.poll_recording())["guide"]
-    assert guide["hints"] == [left_untracked, HANDS_NOT_COUNTED, HandViewGuide.VIEW_HINT]
-    # None of it was a picture, so nothing was counted or taken away meanwhile.
-    assert hands_of(guide, "observations") == [1, 0] and guide["ready"] is False
-
-
 async def test_a_take_without_live_guidance_is_told_of_its_tracking_and_of_nothing_it_does_not_count(world):
-    world.calibrate_headset()
-    # No picture yet, a glove silent and a controller asleep: what decides whether the take is kept is said.
-    # With no guide nothing is counted at any time, so nothing is said of counting or of the glove.
-    world.track(**{"controller_right.aim_is_valid": 0, "hand_left.joint_valid": WRIST_LOST})
-    guide = (await world.service.start_recording(GLOVE_TAKE))["guide"]
+    # No picture yet and a controller asleep: what decides whether the take is kept is said.
+    # With no guide nothing is counted at any time, so nothing is said of counting.
+    world.track(**{"controller_right.aim_is_valid": 0})
+    guide = (await world.service.start_recording(CAMERA_TAKE))["guide"]
     assert (guide["available"], guide["unavailable_reason"]) == (False, NO_LIVE_PICTURE)
     assert guide["hints"] == [f"The right controller is not tracked: {ROWS_RULE}"]
 
 
-async def test_a_picture_the_hand_guide_cannot_work_from_is_said_in_the_librarys_words(world, monkeypatch, caplog):
-    sentence = "The head camera's installed intrinsics are for a 640x480 image but its picture is 640x360."
-
-    def refuses(self, intrinsics, headset_camera, frame_size_wh):
-        raise HandViewError(sentence)
-
-    monkeypatch.setattr(HandViewGuide, "__init__", refuses)
-    world.calibrate_headset()
-    world.show(HEAD, synthetic.blank_frame())
-    world.track()
-    with caplog.at_level(logging.ERROR, logger="isaaccapture.egocap.calibration_service"):
-        status = await world.service.start_recording(GLOVE_TAKE)
-    silent = {"available": False, "unavailable_reason": sentence, "ready": False, "hints": []}
-    # The operator's to act on, and no fault of the guide's: it is said on the page and not logged per poll.
-    assert status["guide"] == {**silent, **TRACKED} and status["preview"] is None
-    assert status["phase"] == "recording" and caplog.text == ""
-
-
 async def test_tracking_that_is_stale_or_malformed_counts_as_no_tracking(world):
-    world.calibrate_headset()
     world.show(HEAD, synthetic.blank_frame())
     world.track(payload=b"short")
-    status = await world.service.start_recording(GLOVE_TAKE)
-    assert status["guide"]["head_tracked"] is False
+    status = await world.service.start_recording(CAMERA_TAKE)
+    assert status["guide"]["headset_tracked"] is False
     world.track()
     world.now += 1.9
     world.show(HEAD, synthetic.blank_frame())
-    assert (await world.service.poll_recording())["guide"]["head_tracked"] is True
+    assert (await world.service.poll_recording())["guide"]["headset_tracked"] is True
     # The picture is new but the last tracking sample is older than a live one may be.
     world.now += 1.9
     world.show(HEAD, synthetic.blank_frame())
-    assert (await world.service.poll_recording())["guide"]["head_tracked"] is False
+    assert (await world.service.poll_recording())["guide"]["headset_tracked"] is False
 
 
 def test_live_tracking_reads_a_payload_as_the_recorder_does():
     nothing = live_tracking(None)
     assert nothing.head is None and nothing.controllers == {"left": None, "right": None}
-    assert nothing.gloves == {"left": False, "right": False}
-    assert (nothing.recorded, nothing.glove_row) == (False, False)
+    assert nothing.recorded is False
+    # A glove's wrist that is lost is nothing to a take that records no glove: the row is still written.
     one_wrist_lost = tracking_payload(**{"head.position": (1.0, 2.0, 3.0), "hand_left.joint_valid": WRIST_LOST})
     tracked = live_tracking(one_wrist_lost)
     assert np.allclose(tracked.head[:3, 3], [1.0, 2.0, 3.0]) and tracked.controllers["left"].shape == (4, 4)
-    # Each glove's own wrist joint is kept, for the hint that names a glove. The recorder writes one glove row
-    # holding both hands or none at all, so one lost wrist leaves the take without a glove row.
-    assert tracked.gloves == {"left": False, "right": True}
-    assert (tracked.recorded, tracked.glove_row) == (True, False)
-    # The recorder never looks at a hand's presence flag, so neither does this.
-    flagged_absent = tracking_payload(**{"hand_left.present": 0})
-    for payload, row in ((tracking_payload(), True), (flagged_absent, True), (one_wrist_lost, False)):
-        values = calibration_service.capture_protocol.decode_tracking_frame(payload)
-        assert (build_manus_glove_fields(values) is not None) is row
-        assert live_tracking(payload).glove_row is row
-    assert live_tracking(flagged_absent).gloves == {"left": True, "right": True}
+    assert tracked.recorded is True
 
 
 async def test_polls_never_pile_up_behind_a_picture_that_is_still_being_looked_at(world):
@@ -1984,16 +1741,16 @@ async def test_a_take_that_ends_while_a_picture_is_being_looked_at_keeps_the_sta
 
 
 async def test_the_board_of_a_camera_take_is_remembered_for_the_station(world):
-    assert (await world.service.overview(None))["board"] == BoardSpec().to_record()
+    assert (await world.service.overview())["board"] == BoardSpec().to_record()
     await world.service.start_recording(CAMERA_TAKE)
-    assert (await world.service.overview(None))["board"] == BOARD
+    assert (await world.service.overview())["board"] == BOARD
     assert json.loads((world.calibration / BOARD_FILE).read_text()) == BOARD
     # A note that cannot be read is the default again, never an error.
     (world.calibration / BOARD_FILE).write_text("{not json")
-    assert (await world.service.overview(None))["board"] == BoardSpec().to_record()
+    assert (await world.service.overview())["board"] == BoardSpec().to_record()
     for length in (-1, 10**400):
         (world.calibration / BOARD_FILE).write_text(json.dumps({**BOARD, "square_length_m": length}))
-        assert (await world.service.overview(None))["board"] == BoardSpec().to_record()
+        assert (await world.service.overview())["board"] == BoardSpec().to_record()
 
 
 async def test_a_board_that_cannot_be_remembered_does_not_stop_the_take(world, caplog):
@@ -2074,19 +1831,18 @@ async def test_a_link_out_of_the_output_a_derived_copy_and_a_pending_take_are_re
     )
 
 
-async def test_each_tool_means_the_take_its_own_last_recording_saved(world):
-    world.calibrate_headset()
-    await world.service.start_recording(GLOVE_TAKE)
+async def test_a_tool_means_the_take_its_own_last_recording_saved(world):
+    assert refusal_of(world.service, None, "camera") == (404, "record a calibration take first")
+    await world.service.start_recording(CAMERA_TAKE)
     kept = world.episode(f"{SESSION}/episode_1")
     assert (await world.service.stop_recording())["take"] == f"{SESSION}/episode_1"
-    assert world.service.resolve_take(None, "glove") == kept.resolve()
-    # A take the glove tool saved is not one the camera tool would solve.
-    assert refusal_of(world.service, None, "camera") == (404, "record a calibration take first")
+    assert world.service.resolve_take(None, "camera") == kept.resolve()
+    # A take the camera tool saved is not one a tool of another name means.
+    assert refusal_of(world.service, None, "another") == (404, "record a calibration take first")
     await world.service.start_recording(CAMERA_TAKE)
     solved_from = world.episode(f"{SESSION}/episode_2")
     await world.service.stop_recording()
     assert world.service.resolve_take(None, "camera") == solved_from.resolve()
-    assert world.service.resolve_take(None, "glove") == kept.resolve()
 
 
 def test_the_recorder_is_writing_a_take_unless_it_is_idle_or_holds_an_interrupted_one(tmp_path):
@@ -2411,8 +2167,6 @@ async def test_a_solve_uses_the_last_camera_take_and_is_refused_without_one_or_w
     started = await world.service.start_solve(SOLVE)
     assert started["take"] == f"{SESSION}/episode_1"
     assert (await finished(world))["state"] == "done" and len(pipeline.calls) == 1
-    # A take saved by the glove tool is not the camera tool's last take.
-    assert refusal_of(world.service, None, "glove") == (404, "record a calibration take first")
 
 
 async def test_a_solve_is_refused_for_a_camera_the_station_lacks_or_the_take_does_not_hold(world, monkeypatch):
@@ -2587,20 +2341,16 @@ async def test_a_calibration_solved_for_another_camera_is_not_built_on(world, mo
     await refused(world.service.start_solve(position_only), 409, f"{alone}: {solved_for('cam_a')}")
     start = world.service.start_recording
     await refused(start({**CAMERA_TAKE, "mode": "extrinsic"}), 409, f"{alone}: {solved_for('cam_a')}")
-    await refused(start(GLOVE_TAKE), 409, f"calibrate the headset first: {solved_for('cam_a')}")
-    # The glove tool looks through both files, so either one being another camera's holds it.
-    world.install("head_camera_intrinsics.json", {**good_record(), "camera": HEAD})
-    position_file = "head_camera_extrinsics.json"
-    await refused(start(GLOVE_TAKE), 409, f"calibrate the headset first: {solved_for('cam_a', position_file)}")
     assert pipeline.calls == [] and world.recorder.calls == []
     # Files stamped for the camera now in the role are built on, as files without a stamp are.
+    world.install("head_camera_intrinsics.json", {**good_record(), "camera": HEAD})
     world.install("head_camera_extrinsics.json", {**position, "camera": HEAD})
     assert (await world.service.start_solve(position_only))["state"] == "running"
     await finished(world)
-    assert (await start(GLOVE_TAKE))["phase"] == "recording"
+    assert (await start({**CAMERA_TAKE, "mode": "extrinsic"}))["phase"] == "recording"
 
 
-def test_a_position_or_offsets_that_do_not_say_which_tracking_made_them_are_not_trusted():
+def test_a_position_that_does_not_say_which_tracking_made_it_is_not_trusted():
     name = "head_camera_extrinsics.json"
     assert POSITION["pose_source"] == "openxr" and pose_source_problem(POSITION, name) is None
     # The backend keeps no statement of the stamp or its reader beside the library's.
@@ -2611,23 +2361,16 @@ def test_a_position_or_offsets_that_do_not_say_which_tracking_made_them_are_not_
     # No stamp, another source's, or something that is no name at all.
     for unstamped in ({}, {"pose_source": "lighthouse"}, {"pose_source": None}, {"pose_source": ["openxr"]}):
         assert pose_source_problem({**POSITION, **unstamped} if unstamped else {}, name) == said
-    offsets = "wrist_calibration_offsets.json"
-    assert pose_source_problem({"n_samples": 40}, offsets) == ANOTHER_TRACKING.format(name=offsets)
 
 
-async def test_a_position_made_with_another_tracking_source_holds_the_glove_take_and_no_other(world, monkeypatch):
+async def test_a_position_made_with_another_tracking_source_holds_neither_the_take_nor_the_solve_that_replace_it(
+    world, monkeypatch
+):
     pipeline = Pipeline(monkeypatch)
     world.episode(f"{SESSION}/episode_1")
     world.install("head_camera_intrinsics.json", good_record())
     # Written by another tool: the same keys, and a pose that is right for other head poses than these.
     world.install("head_camera_extrinsics.json", {"T_headset_camera": synthetic.T_HEADSET_CAMERA.tolist()})
-    name = "head_camera_extrinsics.json"
-    await refused(
-        world.service.start_recording(GLOVE_TAKE),
-        409,
-        f"calibrate the headset first: {ANOTHER_TRACKING.format(name=name)}",
-    )
-    assert world.recorder.calls == []
     # The take and the solve that replace it build on the lens alone, which is the same lens whatever tracks
     # the headset.
     position_only = {**SOLVE, "take": f"{SESSION}/episode_1", "mode": "extrinsic"}
@@ -2635,10 +2378,6 @@ async def test_a_position_made_with_another_tracking_source_holds_the_glove_take
     done = await finished(world)
     assert done["state"] == "done" and len(pipeline.calls) == 1
     assert (await world.service.start_recording({**CAMERA_TAKE, "mode": "extrinsic"}))["phase"] == "recording"
-    await world.service.cancel_recording()
-    # Once the position is this project's own, the glove take starts.
-    world.install(name, POSITION)
-    assert (await world.service.start_recording(GLOVE_TAKE))["phase"] == "recording"
 
 
 @pytest.mark.parametrize(
@@ -2704,7 +2443,7 @@ async def test_installing_writes_the_stations_files_archives_them_and_stamps_the
     # Installing one part again does not list it twice.
     again = await world.service.install({"operator": "alex", "what": ["intrinsics"]})
     assert again["installed"] == job["installed"]
-    overview = await world.service.overview(None)
+    overview = await world.service.overview()
     assert overview["camera_job"]["installed"] == job["installed"]
     assert overview["ledger"]["headset"]["operator"] == "alex"
 
@@ -3273,7 +3012,7 @@ async def test_the_overview_shows_what_is_installed_which_cameras_are_live_and_w
     )
     world.install("left_wrist_camera_intrinsics.json", ["not", "an", "object"])
     world.show(HEAD, board_picture())
-    overview = await world.service.overview({"take": "session/episode_4", "installed": False})
+    overview = await world.service.overview()
     files = {row["name"]: row for row in overview["files"]}
     assert list(files) == list(station_store.CALIBRATION_FILES)
     assert files["head_camera_intrinsics.json"] == {
@@ -3286,14 +3025,12 @@ async def test_the_overview_shows_what_is_installed_which_cameras_are_live_and_w
         "quality": {"rms_px": 0.21},
     }
     assert "camera" not in files["head_camera_extrinsics.json"]
-    # A position and offsets that do not say which tracking made them are listed with why they are not built
-    # on; a lens is a lens whoever solved it, and is never asked.
+    # A position that does not say which tracking made it is listed with why it is not built on; a lens is a
+    # lens whoever solved it, and is never asked, and the offsets are a station file this page only lists.
     assert files["head_camera_extrinsics.json"]["problem"] == ANOTHER_TRACKING.format(
         name="head_camera_extrinsics.json"
     )
-    assert files["wrist_calibration_offsets.json"]["problem"] == ANOTHER_TRACKING.format(
-        name="wrist_calibration_offsets.json"
-    )
+    assert "problem" not in files["wrist_calibration_offsets.json"]
     assert "problem" not in files["head_camera_intrinsics.json"]
     assert "problem" not in files["left_wrist_camera_intrinsics.json"]
     # Each file's headline figure, in the names and units the solve's own result uses.
@@ -3335,20 +3072,17 @@ async def test_the_overview_shows_what_is_installed_which_cameras_are_live_and_w
     assert (
         overview["ledger"] == {} and overview["recording"] is None and overview["camera_job"] == {"state": "idle"}
     )
-    assert overview["glove_session"] == {"take": "session/episode_4", "installed": False}
     # A backend that was given no report of the camera streams has nothing to note of the run.
     assert overview["rectification"] == {"restart_needed": False, "streams_reported": False, "notes": []}
     assert overview["last_camera_take"] is None
-    # Files this project's tools wrote say so, and are listed without a problem.
+    # A position this project's tools wrote says so, and is listed without a problem.
     world.install("head_camera_extrinsics.json", POSITION)
-    world.install("wrist_calibration_offsets.json", {"n_samples": 40, "pose_source": "openxr"})
-    files = {row["name"]: row for row in (await world.service.overview(None))["files"]}
+    files = {row["name"]: row for row in (await world.service.overview())["files"]}
     assert "problem" not in files["head_camera_extrinsics.json"]
-    assert "problem" not in files["wrist_calibration_offsets.json"]
     # Once a take is recording the overview carries it, so a reopened dialog resumes.
     await world.service.start_recording(CAMERA_TAKE)
-    overview = await world.service.overview(None)
-    assert overview["recording"]["phase"] == "recording" and overview["glove_session"] is None
+    overview = await world.service.overview()
+    assert overview["recording"]["phase"] == "recording"
     json.dumps(overview)
 
 
@@ -3359,7 +3093,7 @@ async def test_a_ledger_edited_by_hand_is_shown_as_far_as_it_has_the_expected_sh
         ' "files": ["head_camera_intrinsics.json", NaN, {"x": Infinity}]},'
         ' "wrist": {"date": "2026-03-03", "files": "all"}, "stray": [1, NaN]}'
     )
-    overview = await world.service.overview(None)
+    overview = await world.service.overview()
     assert overview["ledger"] == {
         "headset": {"date": "2026-03-04", "files": ["head_camera_intrinsics.json"]},
         "wrist": {"date": "2026-03-03", "files": []},
@@ -3385,7 +3119,7 @@ async def test_values_a_hand_left_in_the_calibration_files_never_make_the_overvi
         },
     }
     (world.calibration / station_store.LEDGER_NAME).write_text(json.dumps(by_hand))
-    overview = await world.service.overview(None)
+    overview = await world.service.overview()
     # Built as the route builds it: encoded as UTF-8, with no number JSON cannot carry.
     assert reply(overview).status_code == 200
     files = {row["name"]: row for row in overview["files"]}
@@ -3448,7 +3182,7 @@ async def test_a_calibration_file_replaced_while_the_overview_reads_it_is_listed
         return rows
 
     monkeypatch.setattr(station_store, "installed", then_damaged)
-    files = {row["name"]: row for row in (await world.service.overview(None))["files"]}
+    files = {row["name"]: row for row in (await world.service.overview())["files"]}
     assert files["head_camera_intrinsics.json"]["readable"] is True
     assert "camera" not in files["head_camera_intrinsics.json"]
 
@@ -3458,14 +3192,14 @@ async def test_a_number_json_cannot_carry_in_a_solve_does_not_break_the_replies_
     position = done["result"]["extrinsics"]
     assert position["position_spread_mm"] is None and position["pnp_rms_px"] == 0.4
     json.dumps(done, allow_nan=False)
-    json.dumps(await world.service.overview(None), allow_nan=False)
+    json.dumps(await world.service.overview(), allow_nan=False)
 
 
 async def test_with_no_station_in_use_the_stored_operator_settings_say_which_camera_fills_a_role(world, tmp_path):
     world.stations.registry.selected = None
     assert world.service.camera_for("ego") is None
     world.stored_roles = {"ego": LEFT, "wrist_left": None, "wrist_right": None}
-    overview = await world.service.overview(None)
+    overview = await world.service.overview()
     assert [camera["camera"] for camera in overview["cameras"]] == [LEFT, None, None]
     assert world.service.camera_for("ego") == LEFT and world.service.calibration_dir() == world.calibration
     # The settings file is read through the store; one that cannot be read assigns nothing.
@@ -3488,7 +3222,7 @@ async def test_a_request_that_names_no_lens_model_gets_the_one_the_stations_came
 ):
     pipeline = Pipeline(monkeypatch)
     world.station.camera_type = camera_type
-    overview = await world.service.overview(None)
+    overview = await world.service.overview()
     assert [camera["default_model"] for camera in overview["cameras"]] == [default] * 3
     # The take says which model it was started for, so a reopened tool carries on with it.
     for unnamed in ({}, {"model": None}):
@@ -3510,7 +3244,7 @@ async def test_a_lens_model_that_is_named_is_the_one_recorded_for_and_solved(wor
     assert started["model"] == named
     world.episode(f"{SESSION}/episode_1")
     await world.service.stop_recording()
-    assert (await world.service.overview(None))["last_camera_take"]["model"] == named
+    assert (await world.service.overview())["last_camera_take"]["model"] == named
     assert (await world.service.start_solve({**SOLVE, "model": named}))["model"] == named
     await finished(world)
     assert pipeline.calls[-1]["model"] == named
@@ -3529,16 +3263,13 @@ async def test_a_take_or_a_solve_of_the_position_alone_has_no_lens_model(world, 
     assert job["model"] is None
     await finished(world)
     assert "model" not in pipeline.calls[-1]
-    # Nor has the glove tool's take.
-    world.calibrate_headset()
-    assert (await world.service.start_recording(GLOVE_TAKE))["model"] is None
 
 
 async def test_with_no_station_in_use_the_stored_operator_settings_name_the_camera_type(world, tmp_path):
     world.stations.registry.selected = None
     assert world.service.default_model() == "pinhole"
     world.stored_camera_type = "sensing_gmsl"
-    overview = await world.service.overview(None)
+    overview = await world.service.overview()
     assert overview["cameras"][0]["default_model"] == "fisheye" and world.service.default_model() == "fisheye"
     # The settings file is read through the store; one that names no type, or cannot be read, names none.
     store = OperatorSettingsStore(tmp_path / "operator_settings.json")
@@ -3586,7 +3317,7 @@ async def correcting(tmp_path):
 async def test_the_lens_of_a_camera_whose_video_is_being_corrected_is_not_calibrated(correcting, monkeypatch):
     world, pipeline = correcting, Pipeline(monkeypatch)
     world.install("head_camera_intrinsics.json", good_record())
-    overview = await world.service.overview(None)
+    overview = await world.service.overview()
     assert [camera["rectified"] for camera in overview["cameras"]] == [True, False, False]
     # Neither recorded for nor solved, whichever take is named: one recorded before the run is refused too.
     world.episode(f"{SESSION}/episode_1")
@@ -3619,7 +3350,7 @@ async def test_a_run_whose_report_could_not_be_read_calibrates_no_lens_and_never
     world, pipeline = unknown, Pipeline(monkeypatch)
     world.install("head_camera_intrinsics.json", good_record())
     write_plan(world.calibration, {"ego": {"enabled": True, **SMALL_CHOICE}})
-    overview = await world.service.overview(None)
+    overview = await world.service.overview()
     # Not false, as if it were known: null, with the note that says why and what to do.
     assert [camera["rectified"] for camera in overview["cameras"]] == [None, None, None]
     assert [camera["rectification_waits"] for camera in overview["cameras"]] == [False, False, False]
@@ -3761,39 +3492,6 @@ async def test_the_position_of_a_camera_is_solved_through_the_camera_as_the_take
     )
 
 
-async def test_the_glove_guide_looks_through_the_corrected_camera_while_the_video_is_corrected(
-    correcting, monkeypatch
-):
-    world = correcting
-    world.calibrate_headset()
-    world.show(HEAD, board_picture())
-    world.track()
-    built = []
-    real = HandViewGuide
-
-    def noted(intrinsics, *arguments, **options):
-        built.append(intrinsics)
-        return real(intrinsics, *arguments, **options)
-
-    monkeypatch.setattr(calibration_service, "HandViewGuide", noted)
-    assert (await world.service.start_recording(GLOVE_TAKE))["phase"] == "recording"
-    applied = world.service._streams.camera(HEAD).rectification
-    # The live picture is the corrected one, which the lens's own numbers do not fit.
-    assert len(built) == 1 and built[0].K.tolist() == applied["K"] and not built[0].dist.any()
-
-
-async def test_a_run_whose_record_of_its_rectification_describes_no_camera_holds_the_glove_take(tmp_path):
-    broken = CameraStream(HEAD, "head", "ego", (640, 480), 1, (640, 480), {"rectified": True})
-    world = World(tmp_path, streams=StreamsState(cameras={HEAD: broken}))
-    world.calibrate_headset()
-    said = await refused(world.service.start_recording(GLOVE_TAKE), 409)
-    assert said == (
-        "this camera's video is being corrected, and rectification.json: K must be a finite 3x3 matrix"
-    )
-    assert world.recorder.calls == []
-    await world.service.aclose()
-
-
 @pytest.mark.parametrize(
     ("stream", "stamped", "said"),
     [
@@ -3858,7 +3556,7 @@ async def test_a_solve_of_the_position_alone_stamps_nothing(tmp_path, monkeypatc
 
 async def waiting(world: World) -> tuple[bool, list[bool]]:
     """Whether the overview says a saved rectification waits for a restart: for the station, then by camera."""
-    overview = await world.service.overview(None)
+    overview = await world.service.overview()
     return overview["rectification"]["restart_needed"], [row["rectification_waits"] for row in overview["cameras"]]
 
 
@@ -3908,28 +3606,24 @@ async def test_a_run_that_applies_what_is_saved_waits_for_nothing(correcting):
 # --- which solve and which take the page means ------------------------------------------------------------------
 
 
-async def test_the_overview_names_the_camera_take_kept_last_whatever_was_recorded_after_it(world):
-    assert (await world.service.overview(None))["last_camera_take"] is None
+async def test_the_overview_names_the_camera_take_kept_last_until_another_is_kept(world):
+    assert (await world.service.overview())["last_camera_take"] is None
     wrist = {**CAMERA_TAKE, "role": "wrist_left", "mode": "intrinsic", "model": "fisheye"}
     await world.service.start_recording(wrist)
     await world.service.stop_recording()
     kept = {"take": f"{SESSION}/episode_1", "role": "wrist_left", "mode": "intrinsic", "model": "fisheye"}
-    assert (await world.service.overview(None))["last_camera_take"] == kept
-    # A glove take kept afterwards is the recording the overview shows, and the camera take stays named.
-    world.calibrate_headset()
-    await world.service.start_recording(GLOVE_TAKE)
-    await world.service.stop_recording()
-    overview = await world.service.overview(None)
-    assert overview["recording"]["tool"] == "glove" and overview["recording"]["take"] == f"{SESSION}/episode_2"
+    overview = await world.service.overview()
+    assert overview["recording"]["tool"] == "camera" and overview["recording"]["take"] == f"{SESSION}/episode_1"
     assert overview["last_camera_take"] == kept
     # A camera take that was not kept names nothing new; the next one kept does.
     await world.service.start_recording(CAMERA_TAKE)
     await world.service.cancel_recording()
-    assert (await world.service.overview(None))["last_camera_take"] == kept
+    assert (await world.service.overview())["last_camera_take"] == kept
+    world.install("head_camera_intrinsics.json", good_record())
     await world.service.start_recording({**CAMERA_TAKE, "mode": "extrinsic"})
     await world.service.stop_recording()
-    assert (await world.service.overview(None))["last_camera_take"] == {
-        "take": f"{SESSION}/episode_4",
+    assert (await world.service.overview())["last_camera_take"] == {
+        "take": f"{SESSION}/episode_3",
         "role": "ego",
         "mode": "extrinsic",
         "model": None,
