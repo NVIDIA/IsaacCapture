@@ -28,6 +28,7 @@ from isaaccapture_examples.televiz.pipeline.actions import (
     Action,
     ActionEvent,
     ActionStream,
+    Axis,
 )
 from isaaccapture_examples.televiz.pipeline.config import (
     AppConfig,
@@ -47,11 +48,11 @@ def test_a_reader_gets_each_event_once_and_in_order():
     reader = stream.reader()
     assert reader.poll() == []
     stream.post(Action.RECENTER, SOURCE_CONTROLLER)
-    stream.post(Action.LAZY_TOGGLE, SOURCE_CONTROLLER)
+    stream.post(Action.LOCK_MODE, SOURCE_CONTROLLER)
     stream.post(Action.RECENTER, SOURCE_TTY_KEY)
     assert reader.poll() == [
         ActionEvent(Action.RECENTER, SOURCE_CONTROLLER),
-        ActionEvent(Action.LAZY_TOGGLE, SOURCE_CONTROLLER),
+        ActionEvent(Action.LOCK_MODE, SOURCE_CONTROLLER),
         ActionEvent(Action.RECENTER, SOURCE_TTY_KEY),
     ]
     assert reader.poll() == []
@@ -61,10 +62,10 @@ def test_the_same_action_twice_is_two_events():
     """Two presses of one toggle must not collapse into one."""
     stream = ActionStream()
     reader = stream.reader()
-    stream.post(Action.LAZY_TOGGLE, SOURCE_CONTROLLER)
-    stream.post(Action.LAZY_TOGGLE, SOURCE_CONTROLLER)
+    stream.post(Action.LOCK_MODE, SOURCE_CONTROLLER)
+    stream.post(Action.LOCK_MODE, SOURCE_CONTROLLER)
     assert len(reader.poll()) == 2
-    stream.post(Action.LAZY_TOGGLE, SOURCE_CONTROLLER)  # equal to the last one seen
+    stream.post(Action.LOCK_MODE, SOURCE_CONTROLLER)  # equal to the last one seen
     assert len(reader.poll()) == 1
 
 
@@ -83,8 +84,8 @@ def test_a_new_reader_does_not_see_the_past():
     stream.post(Action.RECENTER, SOURCE_TTY_KEY)
     reader = stream.reader()
     assert reader.poll() == []
-    stream.post(Action.LAZY_TOGGLE, SOURCE_CONTROLLER)
-    assert [e.action for e in reader.poll()] == [Action.LAZY_TOGGLE]
+    stream.post(Action.LOCK_MODE, SOURCE_CONTROLLER)
+    assert [e.action for e in reader.poll()] == [Action.LOCK_MODE]
 
 
 def test_a_reader_that_fell_behind_gets_the_newest_events():
@@ -133,47 +134,58 @@ def test_posting_from_many_threads_loses_nothing():
 # -- the bindings table --------------------------------------------------------
 
 
-def test_by_default_no_controller_input_triggers_anything():
-    assert dataclasses.asdict(BindingsConfig()) == {
-        "hold": "left_squeeze",
-        "recenter": "none",
-        "lazy_toggle": "none",
-    }
+def test_by_default_no_controller_input_does_anything():
+    assert set(dataclasses.asdict(BindingsConfig()).values()) == {"none"}
 
 
-def test_every_action_has_exactly_one_binding_line():
+def test_every_action_and_axis_has_exactly_one_binding_line():
     lines = {f.name for f in dataclasses.fields(BindingsConfig)} - {"hold"}
-    assert lines == {action.value for action in Action}
+    assert lines == {action.value for action in Action} | {a.value for a in Axis}
 
 
-@pytest.mark.parametrize("config", ["zed.yaml", "oakd.yaml", "replay.yaml"])
-def test_a_config_that_binds_nothing_acts_on_no_controller_button(config, tmp_path):
+def test_a_config_that_binds_nothing_acts_on_no_controller_input(tmp_path):
     """Controllers worn for teleoperation give their buttons a meaning of
     their own. The view must not act on those presses unless told to."""
+    path = tmp_path / "rig.yaml"
+    path.write_text(ZED_SOURCE)
+    assert AppConfig.load(path).bindings == BindingsConfig()
+
+
+#: The layout of the camera_viz example, less its shape button.
+CAMERA_VIZ_LAYOUT = BindingsConfig(
+    recenter="right_thumbstick",
+    lock_mode="right_primary",
+    mono_stereo="right_secondary",
+    reset="left_secondary",
+    size="left_thumbstick_x",
+    height="left_thumbstick_y",
+    stereo_gap="right_thumbstick_x",
+)
+
+
+@pytest.mark.parametrize(
+    "config", ["zed.yaml", "oakd.yaml", "replay.yaml", "synthetic.yaml"]
+)
+def test_the_shipped_configs_bind_camera_viz_s_layout(config, tmp_path):
     shutil.copytree(EXAMPLE_DIR / "configs", tmp_path / "configs")
     # replay.yaml loads only with the recording it names, the user's own.
     (tmp_path / "test_data").mkdir()
     (tmp_path / "test_data" / "stereo_sbs.mp4").touch()
-    bindings = AppConfig.load(tmp_path / "configs" / config).bindings
-    assert (bindings.recenter, bindings.lazy_toggle) == ("none", "none")
-
-
-def test_the_synthetic_example_binds_recenter_and_nothing_else():
-    """Left squeeze + left primary: the binding the README points to."""
-    shipped = AppConfig.load(EXAMPLE_DIR / "configs/synthetic.yaml").bindings
-    assert shipped == BindingsConfig(
-        hold="left_squeeze", recenter="left_primary", lazy_toggle="none"
-    )
+    assert AppConfig.load(tmp_path / "configs" / config).bindings == CAMERA_VIZ_LAYOUT
 
 
 def test_a_config_can_bind_rebind_and_unbind(tmp_path):
     path = tmp_path / "rig.yaml"
     path.write_text(
         ZED_SOURCE
-        + "bindings:\n  hold: right_squeeze\n  recenter: left_secondary\n  lazy_toggle: none\n"
+        + "bindings:\n  hold: right_squeeze\n  recenter: left_secondary\n"
+        + "  lock_mode: none\n  height: right_thumbstick_y\n"
     )
     assert AppConfig.load(path).bindings == BindingsConfig(
-        hold="right_squeeze", recenter="left_secondary", lazy_toggle="none"
+        hold="right_squeeze",
+        recenter="left_secondary",
+        lock_mode="none",
+        height="right_thumbstick_y",
     )
 
 
@@ -193,16 +205,30 @@ def test_a_config_can_bind_rebind_and_unbind(tmp_path):
             "bindings.recenter: 'right_menu' is not a controller input",
         ),
         ({"hold": "left_grip"}, "bindings.hold: 'left_grip' is not a controller input"),
-        ({"hold": "none"}, "bindings.hold: 'none' is not a controller input"),
         ({"recenter": 3}, "bindings.recenter: 3 is not a controller input"),
         ({"recenter": ["right_primary"]}, "is not a controller input"),
         ({"recenter": None}, "bindings.recenter: write the word none"),
-        ({"lazy_toggle": False}, "bindings.lazy_toggle: write the word none"),
+        ({"lock_mode": False}, "bindings.lock_mode: write the word none"),
         ({"hold": None}, "bindings.hold: write the word none"),
-        ({"recenter": "left_squeeze"}, "left_squeeze is the hold input"),
         (
-            {"recenter": "left_primary", "lazy_toggle": "left_primary"},
-            "lazy_toggle and recenter are both on left_primary",
+            {"hold": "left_squeeze", "recenter": "left_squeeze"},
+            "left_squeeze is the hold input",
+        ),
+        (
+            {"recenter": "left_primary", "lock_mode": "left_primary"},
+            "lock_mode and recenter are both on left_primary",
+        ),
+        (
+            {"size": "left_primary"},
+            "bindings.size: 'left_primary' is not a controller stick axis",
+        ),
+        (
+            {"reset": "left_thumbstick_x"},
+            "bindings.reset: 'left_thumbstick_x' is not a controller input",
+        ),
+        (
+            {"size": "left_thumbstick_x", "height": "left_thumbstick_x"},
+            "height and size are both on left_thumbstick_x",
         ),
     ],
 )
@@ -227,7 +253,12 @@ def test_an_unknown_action_in_the_table_is_refused(tmp_path):
 
 
 def test_two_actions_can_both_be_unbound():
-    BindingsConfig(recenter="none", lazy_toggle="none")
+    BindingsConfig(recenter="none", lock_mode="none")
+
+
+def test_a_hold_is_an_input_or_none():
+    assert BindingsConfig(hold="none", recenter="left_primary").hold == "none"
+    assert BindingsConfig(hold="left_squeeze").hold == "left_squeeze"
 
 
 def test_the_input_names_cover_both_controllers():
@@ -408,29 +439,12 @@ def test_every_viewpoint_acts_on_a_recenter_action():
 def test_a_new_viewpoint_ignores_actions_from_before_it_existed():
     stream = ActionStream()
     stream.post(Action.RECENTER, SOURCE_TTY_KEY)
-    stream.post(Action.LAZY_TOGGLE, SOURCE_CONTROLLER)
     vp = anchored(stream)
     epoch = vp.anchor_epoch
+    # Its first frame seated it once, as it does with nothing posted before.
+    assert epoch == anchored(ActionStream()).anchor_epoch
     vp.update(eyes(yaw_deg=20.0), T_map_from_cam=np.eye(4))
-    assert vp.anchor_epoch == epoch and not vp.lazy_enabled
-
-
-def test_the_lazy_toggle_action_switches_lazy_lock_each_time():
-    stream = ActionStream()
-    vp = anchored(stream)
-    assert not vp.lazy_enabled
-    stream.post(Action.LAZY_TOGGLE, SOURCE_CONTROLLER)
-    vp.update(eyes(), T_map_from_cam=np.eye(4))
-    assert vp.lazy_enabled
-    stream.post(Action.LAZY_TOGGLE, SOURCE_CONTROLLER)
-    vp.update(eyes(), T_map_from_cam=np.eye(4))
-    assert not vp.lazy_enabled
-    stream.post(
-        Action.LAZY_TOGGLE, SOURCE_CONTROLLER
-    )  # two presses between two frames:
-    stream.post(Action.LAZY_TOGGLE, SOURCE_CONTROLLER)  # on and off again
-    vp.update(eyes(), T_map_from_cam=np.eye(4))
-    assert not vp.lazy_enabled
+    assert vp.anchor_epoch == epoch
 
 
 @pytest.mark.parametrize(
@@ -522,16 +536,19 @@ class Controller:
 def test_the_controller_is_read_once_per_frame_and_its_press_acts_that_frame():
     stream = ActionStream()
     controller = Controller(stream)
+    # No automatic recenter: only the press can move the anchor.
     vp = Viewpoint(
-        ViewpointConfig(recenter_on_first_pose=False),
+        ViewpointConfig(recenter_on_first_pose=False, auto_relatch=False),
         controller=controller,
         actions=stream,
     )
     vp.update(eyes(), T_map_from_cam=np.eye(4))
     assert controller.updates == 1
-    controller.press = Action.LAZY_TOGGLE
-    vp.update(eyes(), T_map_from_cam=np.eye(4))
-    assert controller.updates == 2 and vp.lazy_enabled  # same frame, not the next
+    epoch = vp.anchor_epoch
+    controller.press = Action.RECENTER
+    vp.update(eyes(yaw_deg=20.0), T_map_from_cam=np.eye(4))
+    # In the same frame, not the next.
+    assert controller.updates == 2 and vp.anchor_epoch == epoch + 1
     vp.close()
     assert controller.closed
 

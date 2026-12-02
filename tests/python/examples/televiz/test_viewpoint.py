@@ -15,7 +15,6 @@ from isaaccapture_examples.televiz.render.viewpoint import (
     AUTO_RECENTER_DEBOUNCE_FRAMES,
     FLIP,
     Viewpoint,
-    _interpolate_pose,
     is_recenter_jump,
     request_recenter,
 )
@@ -331,92 +330,3 @@ def test_drift_is_measured_from_the_first_seat_when_no_pose_recenters():
         vp.update(_eyes(x0=0.7), T_map_from_cam=cam)
     assert COORDINATOR._counts[RecenterSource.DRIFT] == drift_recenters + 1
     assert vp.anchor_epoch == epoch + 1
-
-
-def test_drift_is_measured_from_a_completed_lazy_reanchor():
-    """The head walks off in two steps, each under the drift threshold and
-    past the lazy one, and the lazy-lock re-anchors after each. It then
-    sits at its anchor, so the drift rule has nothing to recenter."""
-    t = [0.0]
-    config = ViewpointConfig(
-        auto_recenter_threshold_m=0.5,
-        lazy_enabled=True,
-        lazy_translation_m=0.1,
-        lazy_delay_s=0.3,
-        lazy_transition_s=0.5,
-    )
-    vp = Viewpoint(config, clock=lambda: t[0])
-    cam = np.eye(4)
-    vp.update(_eyes(), T_map_from_cam=cam)  # latched: drift is measured from here
-    epoch = vp.anchor_epoch
-    drift_recenters = COORDINATOR._counts[RecenterSource.DRIFT]
-    for x0 in (0.3, 0.6):
-        for _ in range(3):  # past the lazy threshold, the re-anchor's start, its end
-            t[0] += 0.5
-            vp.update(_eyes(x0=x0), T_map_from_cam=cam)
-    assert vp.anchor_epoch == epoch + 2
-    for _ in range(2 * AUTO_RECENTER_DEBOUNCE_FRAMES):
-        t[0] += 0.5
-        vp.update(_eyes(x0=0.6), T_map_from_cam=cam)
-    assert COORDINATOR._counts[RecenterSource.DRIFT] == drift_recenters
-    assert vp.anchor_epoch == epoch + 2
-
-
-def test_a_pose_blend_turns_about_one_axis_also_through_half_a_turn():
-    """Twice the halfway rotation is the whole one, and the position goes
-    straight."""
-    axis = np.array([1.0, 2.0, -2.0]) / 3.0
-    x, y, z = axis
-    K = np.array([[0.0, -z, y], [z, 0.0, -x], [-y, x, 0.0]])
-    start = np.eye(4)
-    start[:3, :3] = [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]
-    start[:3, 3] = (1.0, 0.0, -1.0)
-    for angle in (0.0, 1e-13, 0.7, 3.0, math.pi - 1e-8, math.pi):
-        end = np.eye(4)
-        turn = np.eye(3) + math.sin(angle) * K + (1.0 - math.cos(angle)) * (K @ K)
-        end[:3, :3] = start[:3, :3] @ turn
-        end[:3, 3] = (3.0, 2.0, 1.0)
-        np.testing.assert_allclose(
-            _interpolate_pose(start, end, 0.0), start, atol=1e-12
-        )
-        np.testing.assert_allclose(_interpolate_pose(start, end, 1.0), end, atol=1e-7)
-        half = _interpolate_pose(start, end, 0.5)
-        part = start[:3, :3].T @ half[:3, :3]
-        np.testing.assert_allclose(part @ part, turn, atol=1e-7, err_msg=str(angle))
-        np.testing.assert_allclose(half[:3, 3], (2.0, 1.0, 0.0))
-
-
-def test_a_pose_blend_of_two_gravity_seats_keeps_the_vertical():
-    """The seats the gravity latch gives, the frame bridge and a recenter,
-    differ by a turn about the map's vertical, so a blend of two carries
-    the headset's up onto the map's up all the way. Also near half a turn,
-    where the blend finds its axis another way."""
-    rng = np.random.default_rng(5)
-    up = np.array([0.0, -1.0, 0.0])
-
-    def seat(recentered):
-        vp = Viewpoint(ViewpointConfig(recenter_on_first_pose=recentered))
-        cam = np.eye(4)
-        cam[:3, :3] = _eyes(yaw_deg=rng.uniform(-180.0, 180.0))[0][:3, :3]
-        cam[:3, 3] = rng.uniform(-2.0, 2.0, 3)
-        vp.update(_eyes(*rng.uniform(-2.0, 2.0, 3), rng.uniform(-180.0, 180.0)), cam)
-        return np.linalg.inv(vp.T_view_from_map)
-
-    def turned(seat, angle):
-        out = seat.copy()
-        out[:3, :3] = seat[:3, :3] @ _eyes(yaw_deg=math.degrees(angle))[0][:3, :3]
-        return out
-
-    pairs = [
-        (seat(a), seat(b))
-        for _ in range(25)
-        for a in (False, True)
-        for b in (False, True)
-    ]
-    near_half_a_turn = [math.pi - d for d in (0.0, 1e-9, 9e-7, 1.1e-6, 1e-4)]
-    pairs += [(a, turned(a, angle)) for a, _ in pairs[:4] for angle in near_half_a_turn]
-    for a, b in pairs:
-        for t in (0.0, 0.1, 0.5, 0.9, 1.0):
-            R = _interpolate_pose(a, b, t)[:3, :3]
-            assert np.abs(R[:, 1] - up).max() < 1e-12
-            assert np.abs(R[1, :] - up).max() < 1e-12

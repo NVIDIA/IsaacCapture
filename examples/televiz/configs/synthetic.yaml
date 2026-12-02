@@ -4,7 +4,7 @@
 # No camera: the camera_viz example draws one. A pair of eyes turns slowly
 # in a furnished room, and the tracker follows it.
 #
-#   python -m isaaccapture_examples.televiz configs/synthetic.yaml
+#   python -m isaaccapture_examples.televiz examples/televiz/configs/synthetic.yaml
 #
 # An image plane appears 2 m in front of you. After two seconds it starts
 # to swing left and right, nodding a little, as the drawn camera turns.
@@ -40,12 +40,18 @@ placement:
 render:
   stereo: true
 
-# A controller button for recenter, as an example to copy into a config of
-# your own: the action fires when its button is pressed while `hold` is
-# held. BindingsConfig in pipeline/config.py names the inputs.
+# What the controllers do: the layout of the camera_viz example. `none`
+# takes one binding away, and without this section nothing is bound. With
+# `hold: left_squeeze` every one of them needs the left grip held, which
+# keeps them apart from a teleop stack that reads the same buttons.
 bindings:
-  hold: left_squeeze
-  recenter: left_primary    # hold the left grip and press X
+  recenter: right_thumbstick       # click: the picture back in front of you
+  lock_mode: right_primary         # A: the next of world, head, gimbal, lazy
+  mono_stereo: right_secondary     # B
+  reset: left_secondary            # Y: back to this file's values
+  size: left_thumbstick_x
+  height: left_thumbstick_y
+  stereo_gap: right_thumbstick_x   # how far away the scene reads
 
 pipeline:
   stats_interval_s: 5.0

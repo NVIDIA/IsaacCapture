@@ -308,7 +308,9 @@ def test_the_placement_keys_are_camera_viz_s():
     """The section is passed on to camera_viz's placement by name."""
     ours = {f.name for f in dataclasses.fields(PlacementConfig)}
     theirs = {f.name for f in dataclasses.fields(CameraVizPlacement)}
-    assert ours - {"lock_mode", "size"} == theirs - {"size_meters"}
+    assert ours - {"lock_mode", "size", "stereo_plane_distance_cm"} == theirs - {
+        "size_meters"
+    }
 
 
 @pytest.mark.parametrize(
@@ -329,6 +331,10 @@ def test_the_placement_keys_are_camera_viz_s():
         (
             "{reposition_delay_s: -1}",
             r"placement\.reposition_delay_s must be 0 or above",
+        ),
+        (
+            "{stereo_plane_distance_cm: 20}",
+            r"placement\.stereo_plane_distance_cm must be within -10\.\.10",
         ),
     ],
 )

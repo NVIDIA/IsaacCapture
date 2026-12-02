@@ -4,15 +4,14 @@
 
 Owns ``T_view_from_map``, the single transform between the map frame
 (x-left, y-down, z-back) and the XR view frame (x-right, y-up, z-back), and
-every policy that changes it: recenter and lazy-lock.
+the policy that changes it: recenter.
 
 The XR world and the map are taken to start at the same place. The initial
 transform is the axis bridge captured at the first XR frame, so the first
 XR view is the first camera view. A recenter re-seats it per
 ``viewpoint.latch``: ``gravity`` uses the operator's heading and position
 only, so nothing can tilt the map's vertical; ``6dof`` matches the full
-head and camera rotations. Lazy-lock watches heading and position in both
-modes, and re-seats the view as the latch does.
+head and camera rotations.
 
 Pure NumPy with an injectable clock and action stream, so it is testable
 without a display session or a headset.
@@ -165,57 +164,11 @@ def _yaw_angle(T: np.ndarray) -> float:
     return math.atan2(T[0, 2], T[0, 0])
 
 
-def _yaw_delta(a: np.ndarray, b: np.ndarray) -> float:
-    """|heading(a) - heading(b)| wrapped to [0, pi]."""
-    d = abs(_yaw_angle(a) - _yaw_angle(b)) % (2.0 * math.pi)
-    return min(d, 2.0 * math.pi - d)
-
-
-def _translation_delta(a: np.ndarray, b: np.ndarray) -> float:
-    return float(np.linalg.norm(a[:3, 3] - b[:3, 3]))
-
-
-def _rotation_fraction(R: np.ndarray, t: float) -> np.ndarray:
-    """The part ``t`` of rotation ``R``, about R's own axis."""
-    angle = math.acos(min(1.0, max(-1.0, (float(np.trace(R)) - 1.0) / 2.0)))
-    if angle < 1e-12:
-        return np.eye(3)
-    turn = np.array([R[2, 1] - R[1, 2], R[0, 2] - R[2, 0], R[1, 0] - R[0, 1]])
-    if angle > math.pi - 1e-6:
-        # Near half a turn the antisymmetric part vanishes. The axis is
-        # then the symmetric part's eigenvector of eigenvalue 1, on the
-        # side the turn goes.
-        values, vectors = np.linalg.eigh((R + R.T) / 2.0)
-        axis = vectors[:, int(np.argmax(values))]
-        if axis @ turn < 0.0:
-            axis = -axis
-    else:
-        axis = turn / (2.0 * math.sin(angle))
-    x, y, z = axis
-    K = np.array([[0.0, -z, y], [z, 0.0, -x], [-y, x, 0.0]])
-    part = t * angle
-    return np.eye(3) + math.sin(part) * K + (1.0 - math.cos(part)) * (K @ K)
-
-
-def _interpolate_pose(a: np.ndarray, b: np.ndarray, t: float) -> np.ndarray:
-    """Shortest-path rotation and linear translation blend of two poses."""
-    out = np.eye(4)
-    out[:3, :3] = a[:3, :3] @ _rotation_fraction(a[:3, :3].T @ b[:3, :3], t)
-    out[:3, 3] = (1.0 - t) * a[:3, 3] + t * b[:3, 3]
-    return out
-
-
-def _smoothstep01(x: float) -> float:
-    x = min(max(x, 0.0), 1.0)
-    return x * x * (3.0 - 2.0 * x)
-
-
 class _RecenterTarget:
     """Where a recenter taken now would seat the view: the heading-only
     head pose (XR frame) and the heading-only camera pose (map frame).
 
-    Kept as the pair so the lazy-lock compares each component. With
-    ``latch: 6dof`` the full poses ride along and ``anchor()`` uses them,
+    With ``latch: 6dof`` the full poses ride along and ``anchor()`` uses them,
     so the latched head sits exactly at the camera for any attitude.
     """
 
@@ -241,7 +194,7 @@ class _RecenterTarget:
 
 
 class Viewpoint:
-    """Owns T_view_from_map and the recenter and lazy-lock policies.
+    """Owns T_view_from_map and the recenter policy.
 
     Single-threaded: every method runs on the view stage's frame loop.
     """
@@ -270,8 +223,7 @@ class Viewpoint:
         # bridge at the first XR frame.
         self._T_map_from_view = FLIP.copy()
         self._anchored = False
-        #: Counts every discrete re-seat of the view: the bridge, a
-        #: recenter, a completed lazy re-anchor.
+        #: Counts every re-seat of the view: the bridge and each recenter.
         self.anchor_epoch = 0
 
         # The newest camera sample (optical T_map_from_cam).
@@ -300,26 +252,11 @@ class Viewpoint:
         # left also waits for the baseline that seats it.
         self._first_pose_recenter_pending = bool(self._config.recenter_on_first_pose)
 
-        # Lazy-lock state.
-        self._lazy_enabled = bool(self._config.lazy_enabled)
-        self._lazy_reference: Optional[_RecenterTarget] = None
-        self._lazy_reset_pending = self._lazy_enabled
-        self._lazy_armed_since: Optional[float] = None
-        self._transitioning = False
-        self._transition_start_time = 0.0
-        self._transition_to: Optional[_RecenterTarget] = None
-        # The view's own seat when the transition started.
-        self._transition_from_anchor: Optional[np.ndarray] = None
-
     # -- public state --------------------------------------------------------
 
     @property
     def T_view_from_map(self) -> np.ndarray:
         return np.linalg.inv(self._T_map_from_view)
-
-    @property
-    def lazy_enabled(self) -> bool:
-        return self._lazy_enabled
 
     def _gravity_latch(self) -> bool:
         return self._config.latch == "gravity"
@@ -333,18 +270,6 @@ class Viewpoint:
         self._baseline_m = float(baseline_m)
         self._baseline_known = True
 
-    def set_lazy(self, enabled: bool) -> None:
-        """Switching on re-baselines to the current pose, so it never jumps.
-        Switching off mid-transition freezes the view where it is."""
-        if enabled == self._lazy_enabled:
-            return
-        self._lazy_enabled = enabled
-        self._lazy_reference = None
-        self._lazy_reset_pending = enabled
-        self._lazy_armed_since = None
-        self._transitioning = False
-        log.info("viewpoint: lazy-lock %s", "enabled" if enabled else "disabled")
-
     # -- per-frame -----------------------------------------------------------
 
     def update(
@@ -354,9 +279,9 @@ class Viewpoint:
         pose_flags=None,  # that sample's PoseFlags, when passed explicitly
     ) -> None:
         """Run once per XR frame, before compose(): captures the frame
-        bridge, handles the operator's actions, applies a recenter and
-        steps the lazy-lock. Without ``T_map_from_cam`` the camera sample
-        is read from the pose mailbox."""
+        bridge, handles the operator's actions and applies a recenter.
+        Without ``T_map_from_cam`` the camera sample is read from the pose
+        mailbox."""
         # The pose of the image on display, when the caller hands one in.
         of_the_image = T_map_from_cam is not None
         if T_map_from_cam is None and self._pose_in is not None:
@@ -397,8 +322,8 @@ class Viewpoint:
             self._recenter_requested = True
 
         # A head rolled onto its side has no heading (pipeline/heading.py).
-        # It is treated like an untracked head in both latch modes, because
-        # the lazy-lock needs a heading even when the 6dof anchor does not.
+        # It is treated like an untracked head in both latch modes: the
+        # headset-jump rule reads the heading even where the anchor does not.
         eyes_valid = self._eyes_valid(eye_poses)
         self._no_heading = eyes_valid and not math.isfinite(heading_rad(eye_poses[0]))
         eyes_valid = eyes_valid and not self._no_heading
@@ -426,14 +351,13 @@ class Viewpoint:
             self._prev_head_time = None  # never compare across an untracked gap
             self._drift_over_frames = 0
 
-        target = self._compute_target(eye_poses) if eyes_valid else None
-
         if COORDINATOR.generation != self._seen_gen:
             self._seen_gen = COORDINATOR.generation
             self._recenter_requested = True
 
         if self._recenter_requested:
             self._recenter_requested = False
+            target = self._compute_target(eye_poses) if eyes_valid else None
             if target is not None:
                 self._apply_target(target)
                 if first_pose_ready:
@@ -458,14 +382,6 @@ class Viewpoint:
                 if why != self._warned_not_ready:
                     self._warned_not_ready = why
                     log.warning("viewpoint: recenter requested %s, ignored", why)
-
-        if self._lazy_enabled and target is not None:
-            self._update_lazy(target)
-        else:
-            # The lazy delay runs only while there is a target to compare.
-            self._lazy_armed_since = None
-            if self._transitioning:
-                self._step_transition(self._clock())
 
     def compose(self, T_view_from_eye: np.ndarray) -> np.ndarray:
         """XR eye pose -> its optical pose in the map."""
@@ -499,8 +415,6 @@ class Viewpoint:
                     source = RecenterSource.EXTERNAL
                 COORDINATOR.note(source)
                 self._recenter_requested = True
-            elif event.action is Action.LAZY_TOGGLE:
-                self.set_lazy(not self._lazy_enabled)
 
     # The head pose a runtime reports before a headset connects. The viz
     # session exposes no tracking flags, so an untracked head is recognized
@@ -622,74 +536,5 @@ class Viewpoint:
         # The drift rule measures from the head position at this latch.
         self._latched_head_pos = target.head_yaw[:3, 3].copy()
         self._drift_over_frames = 0
-        self._lazy_reference = target
-        self._lazy_reset_pending = False
-        self._lazy_armed_since = None
-        self._transitioning = False
         # A later dropped request must be warned about again.
         self._warned_not_ready = None
-
-    # -- lazy-lock -----------------------------------------------------------
-
-    def _update_lazy(self, target: _RecenterTarget) -> None:
-        now = self._clock()
-        if self._lazy_reset_pending or self._lazy_reference is None:
-            self._lazy_reference = target
-            self._lazy_reset_pending = False
-            self._lazy_armed_since = None
-            return
-        if self._transitioning:
-            self._step_transition(now)
-            return
-
-        ref = self._lazy_reference
-        angle_delta = max(
-            _yaw_delta(ref.head_yaw, target.head_yaw),
-            _yaw_delta(ref.cam_yaw, target.cam_yaw),
-        )
-        translation_delta = max(
-            _translation_delta(ref.head_yaw, target.head_yaw),
-            _translation_delta(ref.cam_yaw, target.cam_yaw),
-        )
-        angle_hit = angle_delta > math.radians(max(0.0, self._config.lazy_angle_deg))
-        trans_thresh = self._config.lazy_translation_m
-        trans_hit = trans_thresh > 0.0 and translation_delta > trans_thresh
-
-        if angle_hit or trans_hit:
-            if self._lazy_armed_since is None:
-                self._lazy_armed_since = now
-            elif now - self._lazy_armed_since >= self._config.lazy_delay_s:
-                self._start_transition(target, now)
-        else:
-            self._lazy_armed_since = None
-
-    def _start_transition(self, target: _RecenterTarget, now: float) -> None:
-        if not (self._config.lazy_transition_s > 0.0):
-            self._apply_target(target)
-            return
-        # Blend from the seat on display, so the first step moves nothing.
-        self._transition_from_anchor = self._T_map_from_view.copy()
-        self._transition_to = target
-        self._transition_start_time = now
-        self._transitioning = True
-        self._lazy_armed_since = None
-        self._step_transition(now)
-        log.info("viewpoint: lazy re-anchor transition started")
-
-    def _step_transition(self, now: float) -> None:
-        duration = self._config.lazy_transition_s
-        linear = (
-            (now - self._transition_start_time) / duration if duration > 0.0 else 1.0
-        )
-        b = self._transition_to
-        if linear < 1.0:
-            # One turn from where the view sits to the target's seat. Two
-            # gravity seats differ by a turn about the map's vertical, so
-            # that latch stays upright; the 6dof latch keeps its tilt.
-            self._T_map_from_view = _interpolate_pose(
-                self._transition_from_anchor, b.anchor(), _smoothstep01(linear)
-            )
-        else:
-            # A completed re-anchor is one re-seat like a recenter's, so
-            # the drift rule measures from it too.
-            self._apply_target(b)

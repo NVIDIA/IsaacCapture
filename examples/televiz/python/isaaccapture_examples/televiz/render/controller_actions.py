@@ -1,16 +1,19 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""XR controller input: turns button presses into operator actions.
+"""XR controller input: turns button presses into operator actions, and
+sticks held off centre into axes.
 
 A deviceio ControllerTracker shares the display's OpenXR session, so no
 second session is opened. ``update()`` runs once per XR frame on the view
 stage's frame loop; the Viewpoint calls it.
 
-Which input triggers which action is the config's ``bindings`` section.
-Left out, nothing is bound and this module posts nothing. An action fires
-on the press of its button, the frame it goes from up to down, while the
-hold input is held, so a stray press does nothing. What leaves this module
-is an action event on the action stream (pipeline/actions.py).
+Which input does what is the config's ``bindings`` section. Left out,
+nothing is bound and this module posts nothing. An action fires on the
+press of its button, the frame it goes from up to down, and an axis
+follows its stick outside the deadzone. Where the config names a hold
+input, both do so only while it is held, so a stray press does nothing.
+What leaves this module is an action event on the action stream and the
+axes' values (pipeline/actions.py).
 
 Without deviceio, without controllers, or on a runtime that lacks the
 extensions, no action is posted and the app runs as it does without
@@ -21,14 +24,19 @@ controllers. The session must be created with
 from __future__ import annotations
 
 import logging
+import math
 
 from ..pipeline.actions import (
     ACTIONS,
+    AXES,
+    CONTROLLER_AXES,
     CONTROLLER_INPUTS,
     SOURCE_CONTROLLER,
     UNBOUND,
     Action,
     ActionStream,
+    Axis,
+    AxisValues,
 )
 from ..pipeline.config import BindingsConfig
 
@@ -57,12 +65,17 @@ def required_extensions_for_controllers():
 
 
 class ControllerActions:
-    """Posts an action event for every bound button pressed while the hold
-    input is held. Construction raises on failure, and the app then runs
-    without controller input."""
+    """Posts an action event for every bound button pressed, and sets
+    every bound axis, while the hold input is held. Construction raises on
+    failure, and the app then runs without controller input."""
 
     def __init__(
-        self, viz_session, bindings: BindingsConfig, stream: ActionStream = ACTIONS
+        self,
+        viz_session,
+        bindings: BindingsConfig,
+        stream: ActionStream = ACTIONS,
+        axes: AxisValues = AXES,
+        deadzone: float = 0.2,
     ) -> None:
         import isaaccapture.deviceio as deviceio
 
@@ -77,18 +90,24 @@ class ControllerActions:
             for action in Action
             if getattr(bindings, action.value) != UNBOUND
         }
+        #: axis -> the stick axis it is bound to.
+        self._sticks = {
+            axis: getattr(bindings, axis.value)
+            for axis in Axis
+            if getattr(bindings, axis.value) != UNBOUND
+        }
+        self._axes = axes
+        self._deadzone = float(deadzone)
         self._down = dict.fromkeys(self._buttons, False)
         self._analog_down: dict = {}  # analog input name -> down (the hysteresis memory)
         self._warned = False
         self._seen_controller = False
-        if self._buttons:
+        bound = {**self._buttons, **self._sticks}
+        if bound:
             log.info(
-                "controller input: shared-session tracker attached (hold %s, then %s)",
-                self._hold,
-                ", ".join(
-                    f"{button} = {action.value}"
-                    for action, button in self._buttons.items()
-                ),
+                "controller input: shared-session tracker attached (%s%s)",
+                "" if self._hold == UNBOUND else f"hold {self._hold}, then ",
+                ", ".join(f"{name} = {what.value}" for what, name in bound.items()),
             )
         else:
             log.info(
@@ -109,18 +128,26 @@ class ControllerActions:
                     self._tracker.get_right_controller(self._session)
                 ),
             }
-            hold = self._held(inputs, self._hold)
+            hold = self._hold == UNBOUND or self._held(inputs, self._hold)
             down = {
                 action: self._held(inputs, button)
                 for action, button in self._buttons.items()
+            }
+            pushed = {
+                axis: self._pushed(inputs, stick) if hold else 0.0
+                for axis, stick in self._sticks.items()
             }
         except Exception:  # noqa: BLE001
             if not self._warned:
                 self._warned = True
                 log.exception("controller input: update failed (disabled until fixed)")
             # Nothing was read, so nothing changed: a button still down
-            # when updates resume is not a new press.
+            # when updates resume is not a new press. A stick is at rest.
+            for axis in self._sticks:
+                self._axes.set(axis, 0.0)
             return
+        for axis, value in pushed.items():
+            self._axes.set(axis, value)
         # Enough to trace a "buttons do nothing" report from the log: the
         # first controller sighting and every fired action at INFO, every
         # button edge at DEBUG.
@@ -135,13 +162,14 @@ class ControllerActions:
             if is_down == self._down[action]:
                 continue
             self._down[action] = is_down
-            fires = is_down and hold  # a press, while the hold input is held
+            fires = is_down and hold  # a press, while any hold input is held
+            held = "" if self._hold == UNBOUND else f" while holding {self._hold}"
             log.log(
                 logging.INFO if fires else logging.DEBUG,
                 "controller input: %s %s%s",
                 self._buttons[action],
                 "pressed" if is_down else "released",
-                f" while holding {self._hold} = {action.value}" if fires else "",
+                f"{held} = {action.value}" if fires else "",
             )
             if fires:
                 self._stream.post(action, SOURCE_CONTROLLER)
@@ -163,6 +191,20 @@ class ControllerActions:
         )
         self._analog_down[name] = down
         return down
+
+    def _pushed(self, inputs_by_hand: dict, name: str) -> float:
+        """How far the stick axis ``name`` is pushed, from -1 to 1: 0 inside
+        the deadzone, and from 0 at its edge. 0 while its controller is
+        inactive."""
+        hand, field = CONTROLLER_AXES[name]
+        inputs = inputs_by_hand[hand]
+        if inputs is None:
+            return 0.0
+        value = float(getattr(inputs, field))
+        if abs(value) < self._deadzone:
+            return 0.0
+        span = 1.0 - self._deadzone
+        return math.copysign(min(1.0, (abs(value) - self._deadzone) / span), value)
 
     @staticmethod
     def _inputs(snapshot):

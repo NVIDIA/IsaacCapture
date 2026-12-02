@@ -24,6 +24,8 @@ from isaaccapture_examples.televiz.pipeline.actions import (
     Action,
     ActionEvent,
     ActionStream,
+    Axis,
+    AxisValues,
 )
 from isaaccapture_examples.televiz.pipeline.config import AppConfig, BindingsConfig
 from isaaccapture_examples.televiz.render import controller_actions
@@ -39,7 +41,7 @@ except ModuleNotFoundError as exc:
     schema = None
 
 RECENTER = [ActionEvent(Action.RECENTER, SOURCE_CONTROLLER)]
-LAZY_TOGGLE = [ActionEvent(Action.LAZY_TOGGLE, SOURCE_CONTROLLER)]
+LOCK_MODE = [ActionEvent(Action.LOCK_MODE, SOURCE_CONTROLLER)]
 FIELDS = ("primary_click", "secondary_click", "thumbstick_click", "menu_click",
           "thumbstick_x", "thumbstick_y", "squeeze_value", "trigger_value")  # fmt: skip
 
@@ -102,7 +104,7 @@ SESSION = SimpleNamespace(get_oxr_handles=lambda: (1, 2, 3))
 
 #: A rig with hand-held controllers.
 HAND_HELD = dict(
-    hold="left_squeeze", recenter="right_primary", lazy_toggle="left_primary"
+    hold="left_squeeze", recenter="right_primary", lock_mode="left_primary"
 )
 
 
@@ -141,10 +143,10 @@ def test_recenter_fires_on_its_button_while_the_hold_is_held(rig):
     )
 
 
-def test_lazy_toggle_fires_on_its_button_while_the_hold_is_held(rig):
+def test_a_second_action_fires_on_its_own_button_while_the_hold_is_held(rig):
     assert (
         frame(*rig, left=snapshot(primary_click=True, **HOLD), right=snapshot())
-        == LAZY_TOGGLE
+        == LOCK_MODE
     )
 
 
@@ -201,7 +203,7 @@ def test_once_held_the_hold_stays_held_down_to_forty_percent(rig):
 def test_a_noisy_pull_of_an_analog_button_is_one_press(tracker):
     stream = ActionStream()
     rig = (
-        controller(stream, recenter="right_trigger", lazy_toggle="none"),
+        controller(stream, recenter="right_trigger", lock_mode="none"),
         tracker,
         stream.reader(),
     )
@@ -242,7 +244,7 @@ def test_two_actions_pressed_in_one_frame_both_fire(rig):
         left=snapshot(primary_click=True, **HOLD),
         right=snapshot(primary_click=True),
     )
-    assert sorted(e.action.value for e in got) == ["lazy_toggle", "recenter"]
+    assert sorted(e.action.value for e in got) == ["lock_mode", "recenter"]
 
 
 def test_buttons_with_no_binding_do_nothing(rig):
@@ -273,7 +275,7 @@ def test_any_input_can_be_an_actions_button(tracker, button):
     hold = "right_squeeze" if button == "left_squeeze" else "left_squeeze"
     stream = ActionStream()
     rig = (
-        controller(stream, hold=hold, recenter=button, lazy_toggle="none"),
+        controller(stream, hold=hold, recenter=button, lock_mode="none"),
         tracker,
         stream.reader(),
     )
@@ -297,7 +299,7 @@ def test_any_input_can_be_the_hold(tracker, hold):
     button = "right_secondary" if hold == "right_primary" else "right_primary"
     stream = ActionStream()
     rig = (
-        controller(stream, hold=hold, recenter=button, lazy_toggle="none"),
+        controller(stream, hold=hold, recenter=button, lock_mode="none"),
         tracker,
         stream.reader(),
     )
@@ -323,7 +325,7 @@ def test_any_input_can_be_the_hold(tracker, hold):
 
 def test_an_unbound_action_never_fires(tracker):
     stream = ActionStream()
-    rig = controller(stream, lazy_toggle="none"), tracker, stream.reader()
+    rig = controller(stream, lock_mode="none"), tracker, stream.reader()
     assert (
         frame(*rig, left=snapshot(primary_click=True, **HOLD), right=snapshot()) == []
     )
@@ -386,9 +388,10 @@ def test_the_app_gives_the_controller_the_configs_bindings(tracker, monkeypatch,
     built = []
     real = controller_actions.ControllerActions
 
-    def spy(session, bindings, *args):
+    def spy(session, bindings, **options):
         built.append(bindings)
-        return real(session, bindings, *args)
+        assert options == {"deadzone": shipped.controls.deadzone}
+        return real(session, bindings, **options)
 
     monkeypatch.setattr(controller_actions, "ControllerActions", spy)
     session = stand_in_session()
@@ -504,3 +507,72 @@ def test_without_deviceio_the_app_asks_for_no_extensions(monkeypatch):
     monkeypatch.setitem(sys.modules, "isaaccapture", None)  # makes the import fail
     monkeypatch.setitem(sys.modules, "isaaccapture.deviceio", None)
     assert controller_actions.required_extensions_for_controllers() == []
+
+
+# -- no hold, and the sticks ---------------------------------------------------
+
+
+def test_without_a_hold_a_press_fires_on_its_own(tracker):
+    stream = ActionStream()
+    rig = controller(stream, hold="none"), tracker, stream.reader()
+    assert frame(*rig, left=snapshot(), right=snapshot(primary_click=True)) == RECENTER
+    assert frame(*rig, left=snapshot(primary_click=True), right=snapshot()) == LOCK_MODE
+
+
+def sticks(tracker, **bindings):
+    """Controller input whose sticks set the axes: (controller, axes)."""
+    axes = AxisValues(clock=lambda: 0.0)  # read the moment it is set
+    table = BindingsConfig(
+        **{
+            "size": "left_thumbstick_x",
+            "height": "left_thumbstick_y",
+            "stereo_gap": "right_thumbstick_x",
+            **bindings,
+        }
+    )
+    return ControllerActions(SESSION, table, ActionStream(), axes, deadzone=0.2), axes
+
+
+def read(control, tracker, left=None, right=None):
+    tracker.left, tracker.right = left, right
+    control.update()
+
+
+def test_a_stick_sets_its_axis_from_the_edge_of_the_deadzone(tracker):
+    control, axes = sticks(tracker)
+    read(control, tracker, snapshot(thumbstick_x=0.1, thumbstick_y=-0.6), snapshot())
+    assert axes.get(Axis.SIZE) == 0.0  # at rest inside the deadzone
+    assert axes.get(Axis.HEIGHT) == pytest.approx(-0.5)  # (0.6 - 0.2) / 0.8
+    read(control, tracker, snapshot(thumbstick_x=1.0), snapshot(thumbstick_x=-1.0))
+    assert (axes.get(Axis.SIZE), axes.get(Axis.STEREO_GAP)) == (1.0, -1.0)
+    assert axes.get(Axis.HEIGHT) == 0.0  # let go
+
+
+def test_a_stick_whose_controller_is_asleep_is_at_rest(tracker):
+    control, axes = sticks(tracker)
+    read(control, tracker, snapshot(thumbstick_x=1.0), snapshot())
+    read(control, tracker, None, snapshot())
+    assert axes.get(Axis.SIZE) == 0.0
+
+
+def test_with_a_hold_a_stick_moves_its_axis_only_while_it_is_held(tracker):
+    control, axes = sticks(tracker, hold="right_squeeze")
+    read(control, tracker, snapshot(thumbstick_x=1.0), snapshot())
+    assert axes.get(Axis.SIZE) == 0.0
+    read(control, tracker, snapshot(thumbstick_x=1.0), snapshot(squeeze_value=0.9))
+    assert axes.get(Axis.SIZE) == 1.0
+
+
+def test_an_unbound_axis_is_left_alone(tracker):
+    control, axes = sticks(tracker, size="none")
+    axes.set(Axis.SIZE, 0.7)  # another input path's
+    read(control, tracker, snapshot(thumbstick_x=1.0), snapshot())
+    assert axes.get(Axis.SIZE) == 0.7
+
+
+def test_a_failed_read_puts_the_sticks_at_rest(tracker):
+    control, axes = sticks(tracker)
+    read(control, tracker, snapshot(thumbstick_x=1.0), snapshot())
+    tracker.fail = RuntimeError("xrSyncActions failed")
+    control.update()
+    assert axes.get(Axis.SIZE) == 0.0

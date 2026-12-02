@@ -139,6 +139,7 @@ def _stub_stage(vp, distance_m, anchor_eye):
         _camera_placement=None,
         _placed_model=None,
         _seated_epoch=None,
+        _controls=SimpleNamespace(placed_for=lambda tuning: None),
         _anchor_eye=anchor_eye,
     )
     stage._plane = lambda *args: QuadRenderStage._plane(stage, *args)

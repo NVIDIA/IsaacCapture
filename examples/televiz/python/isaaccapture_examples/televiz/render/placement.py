@@ -18,6 +18,10 @@ the picture was last seated:
 - ``head``: it stays in front of the eyes. The camera's turn cancels out,
   so nothing is stabilized.
 
+The lazy rule is a placement's because it moves a plane. A rule that
+re-seats every kind of view would belong in the Viewpoint
+(render/viewpoint.py).
+
 Pure NumPy over camera_viz's strategies: no session and no layer.
 """
 

@@ -176,8 +176,10 @@ First-session checklist
 - **Head movement:** turn your head; the plane stays where it is.
 - **Leaning:** lean or step sideways; the plane follows you, with no parallax. The view is
   stabilized in orientation only.
-- **Recenter:** press space in the terminal; the plane comes back in front of you. With
-  controllers, hold the left grip and press ``X``, which ``synthetic.yaml`` binds.
+- **Recenter:** press space in the terminal, or click the right controller's stick; the plane
+  comes back in front of you.
+- **Controllers:** push the left stick to resize the plane; :ref:`televiz-controls` lists the
+  rest.
 - **Restart:** press ``Ctrl+C``, rerun, and reconnect if needed.
 
 If a check fails, see :ref:`televiz-troubleshooting`.
@@ -320,9 +322,13 @@ you. In every mode but ``head`` the picture turns with the camera:
    * - ``world``
      - The picture stays where it was seated. Lean or walk and you move against it.
    * - ``lazy``
-     - As ``world``, and when you have looked away from the picture it glides back in front of
-       you. The knobs are ``look_away_angle_deg``, ``reposition_distance``,
-       ``reposition_delay_s`` and ``transition_duration_s``.
+     - As ``world``, and once the picture is no longer in front of you it glides back there, at
+       the camera's tilt: after you look away or walk, and also after the camera turns and your
+       head does not. It then sits in front of you and no longer where the camera looks, until
+       the next recenter, and turns with the camera from there. "No longer in front of you" is
+       ``look_away_angle_deg`` from where you look, or ``reposition_distance`` from where it
+       would be seated now, for ``reposition_delay_s``; the glide takes
+       ``transition_duration_s``. With the default half metre at 2 m, about 14° is enough.
    * - ``head``
      - The picture stays in front of your eyes and nothing is stabilized, as in camera_viz.
 
@@ -330,6 +336,90 @@ The picture is ``distance`` metres away, 2 by default. With ``size`` left out it
 camera's field of view at any distance, so what it shows keeps its true angular size. With
 ``size: [width, height]`` in metres it is a screen of that size, which looks smaller from
 farther away. A recenter seats the picture anew on the camera's axis.
+
+.. _televiz-controls:
+
+Controller bindings
+^^^^^^^^^^^^^^^^^^^
+
+In the headset the controllers retune the view live, without editing the YAML and restarting.
+The configs in :code-dir:`configs/ <examples/televiz/configs>` come with the layout of
+:ref:`camera_viz <camera-streaming-controls>` bound. The right hand changes how the picture
+reads; the left, its size and height:
+
+.. figure:: ../_static/televiz-controls.png
+   :alt: Televiz XR controller bindings: the left controller sets the picture's size and
+         height and resets the view; the right controller sets depth, lock mode, mono or
+         stereo, and recenters.
+   :width: 100%
+
+   Bindings at a glance. The table below is the same thing in words.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 18 60
+
+   * - Input
+     - Binding
+     - Effect
+   * - Right stick ←/→
+     - ``stereo_gap``
+     - The gap between the two eyes' planes (``placement.stereo_plane_distance_cm``). Widening
+       it sets the whole scene farther back. Stereo pictures only.
+   * - Right stick click
+     - ``recenter``
+     - Puts the picture back in front of you.
+   * - ``A``
+     - ``lock_mode``
+     - Cycles the lock mode: ``world`` → ``head`` → ``gimbal`` → ``lazy``, on from the YAML's.
+       The shipped configs start at ``gimbal``, so the first press gives ``lazy``.
+   * - ``B``
+     - ``mono_stereo``
+     - Shows both eyes the left image, or each eye its own again. Stereo pictures only.
+   * - ``Y``
+     - ``reset``
+     - Puts the view back to the YAML's values: lock mode, size, height, gap and stereo.
+   * - Left stick ←/→
+     - ``size``
+     - The picture's size, with its aspect ratio kept.
+   * - Left stick ↑/↓
+     - ``height``
+     - The picture's height (``placement.offset_y``).
+
+``X`` is free: it cycles the shape in camera_viz, and this example has one. A change shows in the
+log and on a head-locked panel in the headset that hides again after about 2.5 seconds. The
+runtime composites the panel, so with ``render.composition: builtin`` there is none and a change
+shows in the log only. Nothing is written back to the YAML.
+
+The bindings are the ``bindings`` section. Each line gives one function its input, and the word
+``none`` takes it away:
+
+.. code-block:: yaml
+
+   bindings:
+     recenter: right_thumbstick       # click
+     lock_mode: right_primary         # A
+     mono_stereo: right_secondary     # B
+     reset: left_secondary            # Y
+     size: left_thumbstick_x
+     height: left_thumbstick_y
+     stereo_gap: right_thumbstick_x
+
+A button is named by role: ``left_`` or ``right_`` followed by ``squeeze``, ``trigger``,
+``primary``, ``secondary`` or ``thumbstick``, and ``left_menu``. ``primary`` is ``A`` on the right
+and ``X`` on the left on most controllers; some print the letters the other way round. A stick
+axis is ``left_`` or ``right_`` followed by ``thumbstick_x`` or ``thumbstick_y``. An input serves
+one binding, and the ``hold`` input none.
+
+.. note::
+
+   Controllers worn for teleoperation already give their buttons and sticks a meaning. In a
+   config for such a rig, leave the ``bindings`` section out, which binds nothing, or keep what
+   you need behind a held input: with ``hold: left_squeeze`` every binding acts only while the
+   left grip is held.
+
+How fast a held stick changes its value, and whether the panel is shown, is the ``controls``
+section; :ref:`televiz-configuration` lists its keys.
 
 .. _televiz-recenter:
 
@@ -339,22 +429,8 @@ Recenter
 Recentering puts the picture back in front of you. Two inputs do it:
 
 - **Space**, in the terminal the example runs in or in the window of ``--mode window``.
-- **A controller button**, when the config binds one. Nothing is bound by default, because
-  controllers worn for teleoperation already give their buttons a meaning.
-
-A bound action fires when its button is pressed while the ``hold`` input is held.
-``configs/synthetic.yaml`` binds recenter to the left primary button (``X``) while the left grip
-is held; copy its ``bindings`` section into your own config:
-
-.. code-block:: yaml
-
-   bindings:
-     hold: left_squeeze
-     recenter: left_primary    # hold the left grip and press X
-
-Inputs are named by role: ``left_`` or ``right_`` followed by ``squeeze``, ``trigger``,
-``primary``, ``secondary`` or ``thumbstick``, and ``left_menu``. The word ``none`` leaves an action
-without a controller input.
+- **The controller input** bound to ``recenter``: a click of the right stick in the shipped
+  configs.
 
 The view also recenters by itself onto the first tracked pose, and when the headset's own origin
 jumps, which is what a recenter on the client looks like to the example.
@@ -385,6 +461,8 @@ cuVSLAM is not part of Isaac Capture and is not distributed with it. It is licen
 February 25, 2026, which includes a restriction to NVIDIA Platforms; ``--accept-license`` accepts
 it. This example's Apache-2.0 license does not apply to cuVSLAM. Read
 :ref:`televiz-external-materials` before running the script.
+
+.. _televiz-configuration:
 
 Configuration
 -------------
@@ -430,11 +508,17 @@ relative path is resolved against the config file's directory.
      size: null                 # [width, height] in metres; null: the
                                 # camera's field of view at that distance
      offset_x: 0.0              # metres to the right of straight ahead
-     offset_y: 0.0              # metres up
-     look_away_angle_deg: 45.0  # lazy: looking this far away from the picture
-     reposition_distance: 0.5   # or moving this many metres from its seat,
+     offset_y: 0.0              # metres up; both as the camera sees it, and
+                                # in head mode as you do
+     look_away_angle_deg: 45.0  # lazy: the picture this far from where you look,
+     reposition_distance: 0.5   # or this many metres from where it would be
+                                # seated now (0: the angle alone decides),
      reposition_delay_s: 0.5    # for this long, brings it back
      transition_duration_s: 0.3 # over this long
+     stereo_plane_distance_cm: 0.0
+                                # the gap between the two eyes' planes,
+                                # within -10..10 and held at nine tenths of
+                                # the distance between your eyes
 
    render:
      stereo: true               # false: both eyes show the same image
@@ -444,12 +528,6 @@ relative path is resolved against the config file's directory.
 
    viewpoint:
      recenter_on_first_pose: true
-     lazy_enabled: false        # re-anchor the view once the head has drifted
-                                # past a threshold below for lazy_delay_s
-     lazy_angle_deg: 1.0
-     lazy_translation_m: 0.10   # <= 0 ignores translation
-     lazy_delay_s: 0.3
-     lazy_transition_s: 0.1     # <= 0 snaps
      auto_relatch: true         # recenter when the headset's origin jumps
      auto_recenter_threshold_m: 0.0
                                 # recenter when the head stays farther than
@@ -460,10 +538,22 @@ relative path is resolved against the config file's directory.
      anchor_eye: left           # the eye placed at the camera's optical
                                 # centre: left | right | midpoint
 
-   bindings:
-     hold: left_squeeze
+   bindings:                    # none: no controller input
+     hold: none                 # an input that must be held for the others
      recenter: none
-     lazy_toggle: none
+     lock_mode: none
+     mono_stereo: none
+     reset: none
+     size: none
+     height: none
+     stereo_gap: none
+
+   controls:
+     hud: true                  # show a change on a panel in the headset
+     deadzone: 0.2              # a stick this near its centre is at rest
+     size_rate_m_per_s: 0.5     # what a stick held all the way changes
+     offset_rate_m_per_s: 0.5   # in a second
+     plane_distance_rate_cm_per_s: 2.0
 
    pipeline:
      stats_interval_s: null     # seconds between statistics; --stats replaces it
@@ -519,7 +609,8 @@ being read, frames without a pose, or the runtime's frame-request rate.
 Troubleshooting
 ---------------
 
-- **"the camera is opened by the camera_viz example, which is not in this environment"** —
+- **"the camera is opened by the camera_viz example, which is not in this environment"**, or
+  **"the picture is placed by the camera_viz example, which cannot be imported here"** —
   install ``camera_viz`` into the same environment: step 2 of :ref:`televiz-setup`.
 - **"pose.type cuvslam needs the cuvslam Python package"**, or **"the installed cuvslam ... has a
   different Python API"** — run step 4 of :ref:`televiz-setup`, which installs the release
@@ -583,7 +674,8 @@ A run is a pipeline of stages, each on its own thread, that hand each other the 
        ├── pipeline/          — config, stage base, mailboxes, statistics, actions
        ├── sources/           — the camera stage and its rectification
        ├── stages/            — the tracker stage and the corrections to its pose
-       └── render/            — the plane, the viewpoint, recenter, the window
+       └── render/            — the plane, its placement and controls, the viewpoint,
+                                recenter, the window
 
 - **The camera stage**
   (:code-file:`sources/stereo_camera.py <examples/televiz/python/isaaccapture_examples/televiz/sources/stereo_camera.py>`)
@@ -600,13 +692,15 @@ A run is a pipeline of stages, each on its own thread, that hand each other the 
   the IMU when there is one, and nothing while tracking is lost.
 - **The view stage**
   (:code-file:`render/quad_stage.py <examples/televiz/python/isaaccapture_examples/televiz/render/quad_stage.py>`)
-  joins each image to the pose of the same timestamp and places one flat plane: its orientation
-  follows the camera and its position follows the head. In the headset the plane is a native
-  OpenXR quad layer on a ``VizSession``; the desktop window draws the same plane itself.
+  joins each image to the pose of the same timestamp and places one flat plane where the lock
+  mode of the ``placement`` section puts it
+  (:code-file:`render/placement.py <examples/televiz/python/isaaccapture_examples/televiz/render/placement.py>`).
+  In the headset the plane is a native OpenXR quad layer on a ``VizSession``; the desktop window
+  draws the same plane itself.
 - **The viewpoint**
   (:code-file:`render/viewpoint.py <examples/televiz/python/isaaccapture_examples/televiz/render/viewpoint.py>`)
-  owns the one transform between the tracker's map and the headset's world. Recenter and
-  lazy-lock are the policies that change it.
+  owns the one transform between the tracker's map and the headset's world, which a recenter
+  changes.
 
 Tests
 -----
@@ -641,7 +735,8 @@ Next steps
 ----------
 
 - :ref:`Connect a camera <televiz-cameras>` or replay your own stereo recording.
-- :ref:`Bind a controller button <televiz-recenter>` to recenter.
+- :ref:`Change what the controllers do <televiz-controls>`, or bind nothing beside a teleop
+  stack.
 - Place feeds that need no tracking, or several cameras at once, with ``camera_viz``:
   :doc:`/references/camera_streaming`.
 - Read about the compositor underneath in :doc:`/development/visualization`.

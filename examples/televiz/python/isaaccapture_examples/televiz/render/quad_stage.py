@@ -19,15 +19,16 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections import OrderedDict, deque
+from collections import OrderedDict, deque, namedtuple
 from typing import Optional
 
 import numpy as np
 
-from ..pipeline.config import PlacementConfig
+from ..pipeline.config import ControlsConfig, PlacementConfig
 from ..pipeline.mailbox import Mailbox
 from ..pipeline.stage import Stage
 from .placement import CameraPlacement, placement_config
+from .view_controls import ViewControls
 
 # _C is imported, not re-declared: the optical-to-XR swap folded into the
 # plane's pose must be the one compose() folds in.
@@ -55,6 +56,11 @@ MAX_PENDING_FRAMES = 16
 JOIN_WAIT_S = 0.004
 
 
+#: The head as camera_viz's panel takes it: a position and an orientation
+#: (w, x, y, z) in the XR world.
+_HeadPose = namedtuple("_HeadPose", "position orientation")
+
+
 def _texture_model(frame):
     """Intrinsics of the image being shown: the colour camera's own when the
     frame carries them, else the left camera's."""
@@ -72,6 +78,7 @@ class QuadRenderStage(Stage):
         viewpoint: Viewpoint,
         *,
         placement: Optional[PlacementConfig] = None,  # the config's section
+        controls: Optional[ControlsConfig] = None,  # the config's section
         stereo: bool = False,  # texture the right eye from the right camera
         composition: str = "openxr",  # openxr: the runtime composites the quad
         anchor_eye: str = "left",  # must match viewpoint.anchor_eye
@@ -86,6 +93,10 @@ class QuadRenderStage(Stage):
         self._placed_model = None  # the camera the placement is sized for
         self._seated_epoch = None  # the view's re-seat the picture is seated for
         self._stereo = bool(stereo)
+        # The operator's live changes to the view (render/view_controls.py).
+        self._controls = ViewControls(self._settings, controls, stereo=self._stereo)
+        self._head_pose = None  # the last frame's, for the panel in the headset
+        self._ipd_mm: Optional[float] = None
         self._composition = composition
         self._anchor_eye = anchor_eye
         self._xr = session.is_xr_mode()
@@ -106,6 +117,7 @@ class QuadRenderStage(Stage):
         # (StereoFrame, T_map_from_cam, baseline_m, PoseFlags)
         self._pending = None
         self._unsubmitted = False  # _pending holds a texture not yet sent
+        self._submitted_mono = False  # what the last submit showed the eyes
         self._right_missing_warned = False
         # Times of the runtime's frame grants: how often it asks for a frame.
         self._grant_times = deque(maxlen=256)
@@ -146,6 +158,13 @@ class QuadRenderStage(Stage):
         peek = self._joined.latest()
         if peek is not None:
             self._ensure_layer(_texture_model(peek[0][0]))
+        # Before the frame, so that a change shows in it.
+        self._controls.step(
+            self._camera_placement,
+            self._layer,
+            ipd_mm=self._ipd_mm,
+            head_pose=self._head_now(),
+        )
         info = self._session.begin_frame()  # blocks on the runtime's pacing
         self._grant_times.append(time.monotonic())
         self.mark_work_start()  # the pacing block is not this stage's work
@@ -165,6 +184,7 @@ class QuadRenderStage(Stage):
         if not info.should_render:
             return False
         self._take_join()
+        self._note_head(list(info.views))
         views = self._resolve_views(list(info.views))
         if self._pending is None:
             return False  # nothing joined yet
@@ -177,8 +197,13 @@ class QuadRenderStage(Stage):
         # The placement is set every frame because the head moves; the
         # texture only when new, because a quad layer keeps its last image.
         self._layer.set_placement(self._placement(views, model, T_map_from_cam))
-        if self._unsubmitted:
+        # Sent again when the operator switches between mono and stereo:
+        # the next image may be a while, with a recording that has ended.
+        mono = self._controls.mono
+        if self._unsubmitted or mono != self._submitted_mono:
             self._submit(frame)
+            self._submitted_mono = mono
+        if self._unsubmitted:
             self._unsubmitted = False
             self.last_timestamp_ns = frame.timestamp_ns
             self.last_host_recv_ns = frame.host_recv_ns
@@ -279,6 +304,28 @@ class QuadRenderStage(Stage):
 
     # -- pose ----------------------------------------------------------------
 
+    def _head_now(self):
+        """Where the head is, for the panel in the headset: the session's
+        newest pose, or else the last frame's."""
+        now = getattr(self._session, "head_pose_now", None)
+        head = now() if now is not None else None
+        return self._head_pose if head is None else head
+
+    def _note_head(self, views) -> None:
+        """Keep where the head is and how far apart its eyes are, for the
+        controls' next step."""
+        if not views:
+            return
+        eyes = [np.asarray(v.pose.position, dtype=np.float64) for v in views]
+        self._head_pose = _HeadPose(
+            tuple(float(c) for c in np.mean(eyes, axis=0)),
+            tuple(float(q) for q in views[0].pose.orientation),
+        )
+        if len(eyes) == 2:
+            apart_mm = 1000.0 * float(np.linalg.norm(eyes[0] - eyes[1]))
+            if apart_mm > 1.0:  # an untracked head has both eyes in one place
+                self._ipd_mm = apart_mm
+
     def _resolve_views(self, views):
         """Compose the runtime's views through the Viewpoint."""
         eye_mats = [pose_to_matrix(v.pose) for v in views]
@@ -348,7 +395,8 @@ class QuadRenderStage(Stage):
     def _seated(self, model) -> CameraPlacement:
         """The picture's placement, sized for ``model`` and seated anew
         after every re-seat of the view: a recenter turns the camera's
-        frame under a picture that keeps its seat."""
+        frame under a picture that keeps its seat. Another camera model
+        starts from the config's size again."""
         if self._camera_placement is None or model != self._placed_model:
             config = placement_config(self._settings, model)
             if self._camera_placement is None:
@@ -358,6 +406,7 @@ class QuadRenderStage(Stage):
             else:
                 self._camera_placement.retune(config)
             self._placed_model = model
+            self._controls.placed_for(config)
         epoch = self._viewpoint.anchor_epoch
         if epoch != self._seated_epoch:
             self._seated_epoch = epoch
@@ -397,14 +446,26 @@ class QuadRenderStage(Stage):
         # Mipmaps only where they are sampled: the runtime samples a native
         # quad itself.
         cfg.generate_mipmaps = not cfg.openxr_composition
-        # One shared plane with a texture per eye. The stereo baseline
-        # stays 0: the disparity is in the image pair, and offsetting the
-        # planes would add to it.
+        # One shared plane with a texture per eye. The disparity is in the
+        # image pair; the gap between the eyes' planes, 0 unless the config
+        # or the operator sets one, moves the whole scene back.
         cfg.stereo = self._stereo
         # No placement yet: _frame sets it before the first submit, from a
         # pose that does not exist at construction.
         self._layer = self._session.add_quad_layer(cfg)
         self._layer_size = size
+        self._controls.new_layer()
+        if self._xr and self._controls.wants_hud:
+            if cfg.openxr_composition:
+                # After the picture's layer, which it is then drawn over.
+                self._controls.attach_hud(self._session)
+            else:
+                # The panel is a quad the runtime composites, which is what
+                # builtin composition is chosen to avoid.
+                log.info(
+                    "render:quad: no readout in the headset with "
+                    "render.composition builtin; changes show in the log"
+                )
         log.info(
             "render:quad: %dx%d %s plane at %.2f m, %s-locked (%s composition)",
             size[0],
@@ -423,7 +484,7 @@ class QuadRenderStage(Stage):
         if not self._stereo:
             self._layer.submit(frame.color, stream=stream)
             return
-        right = frame.color_right
+        right = frame.color if self._controls.mono else frame.color_right
         if right is None:
             # A stereo layer needs both buffers, so fall back to the left
             # image instead of losing the frame.

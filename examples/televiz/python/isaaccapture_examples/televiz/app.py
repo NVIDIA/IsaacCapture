@@ -171,7 +171,9 @@ def build_pipeline(config: AppConfig, session=None, window=None) -> Pipeline:
         try:
             from .render.controller_actions import ControllerActions
 
-            controller = ControllerActions(session, config.bindings)
+            controller = ControllerActions(
+                session, config.bindings, deadzone=config.controls.deadzone
+            )
         except Exception as exc:  # noqa: BLE001
             log.warning("controller input disabled: %s", exc)
 
@@ -183,6 +185,7 @@ def build_pipeline(config: AppConfig, session=None, window=None) -> Pipeline:
                 pose,
                 viewpoint,
                 placement=config.placement,
+                controls=config.controls,
                 stereo=config.render.stereo,
                 composition=config.render.composition,
                 # The head latch uses the same key, so both agree on the
@@ -285,7 +288,13 @@ def main(argv: Optional[list] = None) -> int:
         metavar="S",
         help="Print per-stage rate and latency every S seconds.",
     )
-    parser.add_argument("--max-runtime", type=float, default=None, metavar="S")
+    parser.add_argument(
+        "--max-runtime",
+        type=float,
+        default=None,
+        metavar="S",
+        help="Stop after S seconds.",
+    )
     parser.add_argument("--verbose", action="store_true", help="Debug logging.")
     parser.add_argument(
         "--xr-wait",

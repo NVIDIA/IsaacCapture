@@ -4,7 +4,7 @@
 # An OAK-D on USB 3 and a headset. The tracker runs on the mono stereo pair
 # and the picture is the colour camera's, so the view is mono.
 #
-#   python -m isaaccapture_examples.televiz configs/oakd.yaml
+#   python -m isaaccapture_examples.televiz examples/televiz/configs/oakd.yaml
 #
 # Needs a model whose colour camera is frame-synced with the stereo pair:
 # the OAK-D models ending in 97. Calibration and IMU come from the device.
@@ -49,8 +49,18 @@ render:
 viewpoint:
   anchor_eye: midpoint   # a mono picture sits between the eyes
 
-# No controller button is bound here: space in the run terminal recenters.
-# configs/synthetic.yaml shows how to bind one.
+# What the controllers do: the layout of the camera_viz example. `none`
+# takes one binding away, and without this section nothing is bound. With
+# `hold: left_squeeze` every one of them needs the left grip held, which
+# keeps them apart from a teleop stack that reads the same buttons.
+bindings:
+  recenter: right_thumbstick       # click: the picture back in front of you
+  lock_mode: right_primary         # A: the next of world, head, gimbal, lazy
+  mono_stereo: right_secondary     # B (a stereo picture only)
+  reset: left_secondary            # Y: back to this file's values
+  size: left_thumbstick_x
+  height: left_thumbstick_y
+  stereo_gap: right_thumbstick_x   # how far away the scene reads (a stereo picture only)
 
 pipeline:
   stats_interval_s: 5.0
