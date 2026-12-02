@@ -65,7 +65,7 @@ _MAX_DETAIL_CHARS = 300
 _JPEG_QUALITY = 80
 #: The longer side, in pixels, of a live picture as a take's guide sends it, and its JPEG quality. The page asks
 #: for it several times a second and draws it a few hundred pixels wide, so the camera's own size only costs:
-#: at 1920x1080 the full picture took most of a look's time to draw on and encode, and most of the reply.
+#: drawing on and encoding a station camera's whole picture is most of a look's time and most of the reply.
 LIVE_PREVIEW_SIDE = 960
 LIVE_PREVIEW_QUALITY = 70
 

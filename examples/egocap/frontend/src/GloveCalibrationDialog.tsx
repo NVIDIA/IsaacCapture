@@ -625,7 +625,7 @@ export function GloveCalibrationDialog({ onClose, controlToken, operatorName, ba
           {gloves.uses_gloves && !gloves.current && <p className="settings-note">{elsewhereWords(gloves, forOperator)}</p>}
           {!gloves.can_save && <p className="settings-note tone-warning">A calibration made here could not be saved: the backend was not told where the glove calibration files are kept. Whoever looks after the station sets that when starting it.</p>}
           {/* The take that would have the start refused, with the way to clear it. */}
-          {pendingTakes !== null && <WaitingTake controls={pendingTakes} onQuestionChange={setQuestionOpen} onCommandChange={setResolving} />}
+          {pendingTakes !== null && <WaitingTake controls={pendingTakes} holds="calibration" onQuestionChange={setQuestionOpen} onCommandChange={setResolving} />}
           <div className="settings-actions">
             {/* Held, not disabled, while a request is on its way: disabling the focused button would drop focus out of the dialog. */}
             <button

@@ -742,6 +742,8 @@ describe("a take that holds the recorder", () => {
     backend.refuse = refusal("an interrupted take is waiting; recover or discard it on the recording page first");
     const waiting = within(dialog()).getByRole("region", { name: "Take holding the recorder" });
     expect(waiting.compareDocumentPosition(button("Start calibration")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // This tool records no take: what the take holds back here is the calibration, and the tool says so.
+    expect(within(waiting).getByText("No glove calibration starts until this take is recovered or discarded. These are the recording page's own buttons for it.")).toBeTruthy();
     fireEvent.click(button("Start calibration"));
     await settle();
     expect(within(dialog()).getByRole("alert").textContent).toBe("An interrupted take is waiting; recover or discard it on the recording page first.");

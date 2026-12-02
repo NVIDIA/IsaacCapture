@@ -305,8 +305,8 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
     optical axis a corner was seen beside the angle of the picture's own corner, and names the take it is of. A
     refusal from the backend is shown in the backend's words.
   - *The take recorder* (`CalibrationRecorder.tsx`), which the headset tool shows. While a take
-    records it asks where the take stands again `RECORDER_POLL_MS` (80 ms) after each answer, never two requests
-    at once, and `RECORDER_RETRY_MS` (350 ms) after a read that failed; the live picture is as fresh as the last
+    records it asks where the take stands again `RECORDER_POLL_MS` after each answer, never two requests
+    at once, and `RECORDER_RETRY_MS`, a longer pause, after a read that failed; the live picture is as fresh as the last
     answer. Each read names the picture the recorder holds (`preview.seq`, sent as `?have=`), and an answer that
     names it back without its JPEG leaves that picture on screen. It shows the guide's record and keeps no
     limits of its own: one large lead line (the guide's first

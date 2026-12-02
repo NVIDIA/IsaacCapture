@@ -31,13 +31,21 @@ import { takeNumber } from "./takeOutcomeText";
  */
 export const PendingTakesContext = createContext<PendingTakeControls | null>(null);
 
-/** What the tool says over the take that holds the recorder. */
-export const HOLDS_THE_RECORDER = "The recorder starts no take, this tool's included, until this one is recovered or discarded. These are the recording page's own buttons for it.";
+/** What the take that holds the recorder keeps a tool from starting: a take of its own, or a glove calibration. */
+export type HeldStart = "take" | "calibration";
+
+/** What a tool says over the take that holds the recorder, by what the tool itself would start. */
+export const HOLDS_THE_RECORDER: Record<HeldStart, string> = {
+  take: "The recorder starts no take, this tool's included, until this one is recovered or discarded. These are the recording page's own buttons for it.",
+  calibration: "No glove calibration starts until this take is recovered or discarded. These are the recording page's own buttons for it.",
+};
 
 /** What the tool is given to show the take that holds the recorder. */
 export interface WaitingTakeProps {
   /** The page's takes that wait and its two commands. */
   controls: PendingTakeControls;
+  /** What the tool would start, which the take holds back: a take of its own unless it says otherwise. */
+  holds?: HeldStart;
   /** Told when the question before a discard opens and closes: the tool under it leaves its keys to the question. */
   onQuestionChange: (open: boolean) => void;
   /**
@@ -57,7 +65,7 @@ export function takeHoldingRecorder(controls: PendingTakeControls | null): Pendi
  * Show the take that holds the recorder with the page's Recover and Discard, then what became of it once it was
  * resolved from here. Nothing is drawn while no take holds the recorder and none was resolved here.
  */
-export function WaitingTake({ controls, onQuestionChange, onCommandChange }: WaitingTakeProps) {
+export function WaitingTake({ controls, holds = "take", onQuestionChange, onCommandChange }: WaitingTakeProps) {
   // Which of the two is on its way; one command at a time, as the connection allows.
   const [busy, setBusy] = useState<PendingAction | null>(null);
   // What the backend answered when it refused, with the take it was for.
@@ -125,7 +133,7 @@ export function WaitingTake({ controls, onQuestionChange, onCommandChange }: Wai
             <span className="settings-note">{[take.sessionId, take.task, take.operator].filter((fact) => fact !== "").join(" · ")}</span>
           </h4>
           {take.reason !== "" && <p className="pending-take-reason">{take.reason}</p>}
-          <p className="settings-note">{HOLDS_THE_RECORDER}</p>
+          <p className="settings-note">{HOLDS_THE_RECORDER[holds]}</p>
           <PendingTakeActions
             take={take}
             blockedReason={controls.blockedReason}

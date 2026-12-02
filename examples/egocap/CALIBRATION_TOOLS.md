@@ -98,7 +98,7 @@ it was recorded for, the recorder's reason, and the recording page's own **Recov
 3**. They are the same two commands, with the same sentences and the same question before anything is removed.
 Which of the two a take is offered is the backend's to say: a take cut off while it was being written can only be
 discarded; a complete one can be recovered. Once the take is resolved the tool says what became of it (*Take 3
-discarded*) and its own take starts, without closing the tool.
+discarded*), and its own take, or the glove calibration, can be started without closing the tool.
 
 A take the backend then refuses to recover and to discard, with its reason beside the buttons, is not cleared by
 any page: that is the recorder's own state, and the reason names it (one such reason ends *restart the
@@ -577,18 +577,18 @@ file's numbers do not fit.
 Several times a second the guide looks at the newest live picture and the newest tracking, and says what to do
 next: a verdict, hints with the most useful first, and figures with what is asked of each. The picture is the one the
 capture server delivers for the camera, or, for a camera whose video reaches the recorder over LiveKit, the newest
-frame the take itself is being fed; either counts while it is under two seconds old.
-
-The page asks again 80 ms after each answer, so the picture in the tool follows the camera at up to about ten
-pictures a second: as many as the backend can look at, and no more than one request at a time. It is a picture of
-what the guide saw, with what it found drawn on it, not the camera's video: it lags by one look and is sent shrunk
-to 960 pixels along its longer side, which a station's camera is several times larger than. The guide itself looks
-at the camera's whole picture, as the solve will. A read that fails is asked again after 350 ms. When the position is solved,
+frame the take itself is being fed; either counts while it is under two seconds old. When the position is solved,
 each look also hands the guide every head pose that arrived since the last one, at the spacing the poses were
 captured at, so the guide reads the head's track as the solve will. It only advises. The solve later
 picks its own frames from the recorded take, and nothing the guide counted is used as data. A take may be stopped
 before the guide says it is ready, and a take the guide called ready can still grade badly: how well the views will
 fit, and how tightly they pin the focal length, only the solve can say.
+
+The page asks again a short moment after each answer, so the picture in the tool follows the camera at several
+pictures a second: as many as the backend can look at, and never more than one request at a time. It is a picture
+of what the guide saw, with what it found drawn on it, not the camera's video: it lags by one look and is sent
+shrunk, to a size a station's camera is several times larger than. The guide itself looks at the camera's whole
+picture, as the solve will. A read that fails is asked again after a longer pause.
 
 "Ready" means the take holds what the solve and its grade ask for, as far as that shows while recording. The guide
 measures the views it counted with the solve's own measures, and asks for one and a half times what the solve or an

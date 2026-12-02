@@ -49,11 +49,20 @@ describe("the take that holds the recorder", () => {
     renderWaiting(controlsOf([pendingTake()]));
     expect(within(block()).getByRole("heading").textContent).toBe(`Take 1 was interrupted and is waiting${SESSION} · Pour water. · alex`);
     expect(within(block()).getByText(CAMERA_STOPPED)).toBeTruthy();
-    expect(HOLDS_THE_RECORDER).toBe("The recorder starts no take, this tool's included, until this one is recovered or discarded. These are the recording page's own buttons for it.");
-    expect(within(block()).getByText(HOLDS_THE_RECORDER)).toBeTruthy();
+    expect(HOLDS_THE_RECORDER).toEqual({
+      take: "The recorder starts no take, this tool's included, until this one is recovered or discarded. These are the recording page's own buttons for it.",
+      calibration: "No glove calibration starts until this take is recovered or discarded. These are the recording page's own buttons for it.",
+    });
+    expect(within(block()).getByText(HOLDS_THE_RECORDER.take)).toBeTruthy();
     // The backend's note of what can be done, and only the button the backend allows.
     expect(within(block()).getByText(ONLY_DISCARD)).toBeTruthy();
     expect(within(block()).getAllByRole("button").map((button) => button.textContent)).toEqual(["Discard take 1"]);
+  });
+
+  it("says in a tool that records no take that it is the glove calibration the take holds back", () => {
+    render(<WaitingTake controls={controlsOf([pendingTake()])} holds="calibration" onQuestionChange={vi.fn()} />);
+    expect(within(block()).getByText(HOLDS_THE_RECORDER.calibration)).toBeTruthy();
+    expect(block().textContent).not.toContain("this tool's included");
   });
 
   it("offers Recover as well for a take that can be finished, and sends it for that take", async () => {
