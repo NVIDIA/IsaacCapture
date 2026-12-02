@@ -4,7 +4,11 @@
 
 /**
  * The 26-joint hand skeleton of the tracking stream: the joints' names in wire order, and how they chain into
- * fingers. Everything that names a joint or draws a bone reads these tables, so a correction is made here once.
+ * fingers. Everything on this page that names a joint or draws a bone reads these tables. They restate the order
+ * the stream declares and the recorder converts hands by; the capture side and the 3D view keep tables of their
+ * own. A hand that is drawn wrong is therefore a reason to check the recorded order and its source first: these
+ * tables change only together with the recorder's, since changed alone they would hide a fault that every take
+ * carries.
  */
 
 /** The standard OpenXR XR_EXT_hand_tracking 26-joint name/order (Palm,
