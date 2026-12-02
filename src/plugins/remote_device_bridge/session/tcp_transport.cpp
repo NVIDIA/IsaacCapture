@@ -24,10 +24,16 @@ bool TcpTransport::send(const uint8_t* frame, size_t size)
 ReceiveResult TcpTransport::receive(std::vector<uint8_t>& frame, std::chrono::milliseconds timeout)
 {
     frame.resize(protocol::kHeaderSize);
-    if (const core::RecvResult header = m_socket.recv_all(frame.data(), protocol::kHeaderSize, timeout);
-        header != core::RecvResult::Ok)
+    if (const core::RecvResult first = m_socket.recv_all(frame.data(), 1, timeout); first != core::RecvResult::Ok)
     {
-        return header == core::RecvResult::Timeout ? ReceiveResult::Timeout : ReceiveResult::Closed;
+        return first == core::RecvResult::Timeout ? ReceiveResult::Timeout : ReceiveResult::Closed;
+    }
+    // From its first byte, the whole frame is due within the stall window: a peer that trickles bytes is broken, not
+    // quiet.
+    const auto deadline = std::chrono::steady_clock::now() + core::kMidReadStall;
+    if (m_socket.recv_until(frame.data() + 1, protocol::kHeaderSize - 1, deadline) != core::RecvResult::Ok)
+    {
+        return ReceiveResult::Closed;
     }
 
     uint32_t payload_size = 0;
@@ -40,9 +46,7 @@ ReceiveResult TcpTransport::receive(std::vector<uint8_t>& frame, std::chrono::mi
         return ReceiveResult::Malformed;
     }
     frame.resize(protocol::kHeaderSize + payload_size);
-    // A header without its payload within the stall window is a broken peer, not a quiet one.
-    return m_socket.recv_all(frame.data() + protocol::kHeaderSize, payload_size, core::kMidReadStall) ==
-                   core::RecvResult::Ok ?
+    return m_socket.recv_until(frame.data() + protocol::kHeaderSize, payload_size, deadline) == core::RecvResult::Ok ?
                ReceiveResult::Ok :
                ReceiveResult::Closed;
 }

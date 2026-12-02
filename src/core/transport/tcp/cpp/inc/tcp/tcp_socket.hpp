@@ -24,7 +24,8 @@ enum class RecvResult
     Closed,
 };
 
-//! Once a read has started, a longer silence counts as the peer gone (RecvResult::Closed).
+//! Once a message has started to arrive, the rest is due within this time; later counts as the peer gone
+//! (RecvResult::Closed).
 constexpr std::chrono::milliseconds kMidReadStall{ 3000 };
 
 //! Minimal RAII wrapper over a blocking POSIX TCP socket (IPv4/IPv6 via getaddrinfo).
@@ -53,8 +54,11 @@ public:
 
     //! False when the peer closed or the whole buffer was not sent within kMidReadStall.
     bool send_all(const uint8_t* data, size_t size);
-    //! Reads exactly `size` bytes. Timeout applies to the wait for the first byte; a stall mid-read reports Closed.
+    //! Reads exactly `size` bytes. Timeout applies to the wait for the first byte; the rest must follow within
+    //! kMidReadStall of it, else the result is Closed.
     RecvResult recv_all(uint8_t* data, size_t size, std::chrono::milliseconds timeout);
+    //! Reads exactly `size` bytes by `deadline`, else Closed: for the rest of a message whose first bytes are in.
+    RecvResult recv_until(uint8_t* data, size_t size, std::chrono::steady_clock::time_point deadline);
 
     //! Unblocks recv/send on other threads; the descriptor stays open until close().
     void shutdown();

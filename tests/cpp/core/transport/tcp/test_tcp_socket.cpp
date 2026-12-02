@@ -137,6 +137,50 @@ std::vector<TcpSocket> fill_accept_queue(const TcpSocket& listener, const char* 
     return held;
 }
 
+//! Sends `bytes[0]` at once, then one more byte every `gap` until all are sent, stop() is called or the send fails.
+class Trickler
+{
+public:
+    Trickler(TcpSocket& socket, std::vector<uint8_t> bytes, std::chrono::milliseconds gap)
+        : m_thread(
+              [this, &socket, bytes = std::move(bytes), gap]
+              {
+                  for (size_t i = 0; i < bytes.size(); ++i)
+                  {
+                      if (i > 0)
+                      {
+                          std::unique_lock<std::mutex> lock(m_mutex);
+                          if (m_cv.wait_for(lock, gap, [this] { return m_stop; }))
+                          {
+                              return;
+                          }
+                      }
+                      if (!socket.send_all(&bytes[i], 1))
+                      {
+                          return;
+                      }
+                  }
+              })
+    {
+    }
+
+    ~Trickler()
+    {
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_stop = true;
+        }
+        m_cv.notify_one();
+        m_thread.join();
+    }
+
+private:
+    std::mutex m_mutex;
+    std::condition_variable m_cv;
+    bool m_stop = false;
+    std::thread m_thread;
+};
+
 } // namespace
 
 TEST_CASE("TcpSocket carries bytes over loopback and reports the peer's state", "[transport_tcp][unit]")
@@ -309,4 +353,45 @@ TEST_CASE("TcpSocket::send_all gives up on a peer that stops reading within one 
     CHECK_FALSE(sent);
     CHECK(elapsed >= core::kMidReadStall - std::chrono::milliseconds{ 100 });
     CHECK(elapsed < core::kMidReadStall + std::chrono::milliseconds{ 1000 });
+}
+
+TEST_CASE("TcpSocket::recv_all gives a started message one stall window in total", "[transport_tcp][unit]")
+{
+    TcpSocket listener = TcpSocket::listen(Endpoint{ "127.0.0.1", 0 }, 1);
+    TcpSocket client = TcpSocket::connect(Endpoint{ "127.0.0.1", listener.local_port() }, kWait);
+    TcpSocket server = listener.accept(kWait);
+    REQUIRE(server.valid());
+
+    // Every gap is shorter than the stall window; the whole message takes 5 s, longer than it.
+    std::array<uint8_t, 6> received{};
+    RecvResult result = RecvResult::Ok;
+    std::chrono::steady_clock::duration elapsed{};
+    {
+        const Trickler trickler(client, { 1, 2, 3, 4, 5, 6 }, std::chrono::milliseconds{ 1000 });
+        const auto start = std::chrono::steady_clock::now();
+        result = server.recv_all(received.data(), received.size(), kWait);
+        elapsed = std::chrono::steady_clock::now() - start;
+    }
+
+    INFO("elapsed " << std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count() << " ms");
+    CHECK(result == RecvResult::Closed);
+    CHECK(elapsed > core::kMidReadStall - std::chrono::milliseconds{ 100 }); // closed by the deadline, not at once
+    CHECK(elapsed < core::kMidReadStall + std::chrono::milliseconds{ 500 });
+}
+
+TEST_CASE("TcpSocket::recv_until ends at its deadline even when bytes are buffered", "[transport_tcp][unit]")
+{
+    TcpSocket listener = TcpSocket::listen(Endpoint{ "127.0.0.1", 0 }, 1);
+    TcpSocket client = TcpSocket::connect(Endpoint{ "127.0.0.1", listener.local_port() }, kWait);
+    TcpSocket server = listener.accept(kWait);
+    REQUIRE(server.valid());
+    const std::array<uint8_t, 4> sent{ 1, 2, 3, 4 };
+    REQUIRE(client.send_all(sent.data(), sent.size()));
+    std::array<uint8_t, 4> received{};
+    // The first byte proves the other three are buffered too.
+    REQUIRE(server.recv_all(received.data(), 1, kWait) == RecvResult::Ok);
+
+    // A peer that keeps bytes coming must not stretch the read past its one deadline.
+    CHECK(server.recv_until(received.data() + 1, 3, std::chrono::steady_clock::now() - std::chrono::milliseconds{ 1 }) ==
+          RecvResult::Closed);
 }

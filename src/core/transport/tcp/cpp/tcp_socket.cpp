@@ -327,15 +327,31 @@ bool TcpSocket::send_all(const uint8_t* data, size_t size)
 
 RecvResult TcpSocket::recv_all(uint8_t* data, size_t size, std::chrono::milliseconds timeout)
 {
+    if (size == 0)
+    {
+        return RecvResult::Ok;
+    }
+    const int ready = poll_fd(m_fd, POLLIN, timeout);
+    if (ready == 0)
+    {
+        return RecvResult::Timeout;
+    }
+    if (ready < 0)
+    {
+        return RecvResult::Closed;
+    }
+    // Once the first byte is in, the whole message is due within kMidReadStall: a peer that trickles bytes is as
+    // stalled as a silent one.
+    return recv_until(data, size, std::chrono::steady_clock::now() + kMidReadStall);
+}
+
+RecvResult TcpSocket::recv_until(uint8_t* data, size_t size, std::chrono::steady_clock::time_point deadline)
+{
     size_t received = 0;
     while (received < size)
     {
-        const int ready = poll_fd(m_fd, POLLIN, received == 0 ? timeout : kMidReadStall);
-        if (ready == 0)
-        {
-            return received == 0 ? RecvResult::Timeout : RecvResult::Closed;
-        }
-        if (ready < 0)
+        // Checked here too: past the deadline poll_until still reports bytes that are already buffered.
+        if (std::chrono::steady_clock::now() >= deadline || poll_until(m_fd, POLLIN, deadline) <= 0)
         {
             return RecvResult::Closed;
         }

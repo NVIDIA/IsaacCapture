@@ -8,7 +8,10 @@
 #include <sys/socket.h>
 
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
+#include <mutex>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -94,4 +97,50 @@ TEST_CASE("TcpTransport delimits frames by the header and reports broken peers",
         peer.shutdown();
         REQUIRE(transport.receive(frame, kWait) == ReceiveResult::Closed);
     }
+}
+
+TEST_CASE("TcpTransport gives a started frame one stall window in total", "[remote_device_bridge][unit]")
+{
+    auto [peer, transport_end] = socket_pair();
+    TcpTransport transport(std::move(transport_end));
+
+    // All but the last header byte at once, then the rest one byte every 2 s: every gap is shorter than the stall
+    // window, the frame as a whole takes 10 s.
+    const std::vector<uint8_t> sent = frame_of_size(protocol::kHeaderSize + 4);
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool stop = false;
+    std::thread trickler(
+        [&, &peer = peer]
+        {
+            if (!peer.send_all(sent.data(), protocol::kHeaderSize - 1))
+            {
+                return;
+            }
+            for (size_t i = protocol::kHeaderSize - 1; i < sent.size(); ++i)
+            {
+                std::unique_lock<std::mutex> lock(mutex);
+                if (cv.wait_for(lock, std::chrono::milliseconds{ 2000 }, [&] { return stop; }) ||
+                    !peer.send_all(&sent[i], 1))
+                {
+                    return;
+                }
+            }
+        });
+
+    std::vector<uint8_t> frame;
+    const auto start = std::chrono::steady_clock::now();
+    const ReceiveResult result = transport.receive(frame, kWait);
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        stop = true;
+    }
+    cv.notify_one();
+    trickler.join();
+
+    INFO("elapsed " << std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count() << " ms");
+    CHECK(result == ReceiveResult::Closed);
+    CHECK(elapsed > core::kMidReadStall - std::chrono::milliseconds{ 100 }); // closed by the deadline, not at once
+    CHECK(elapsed < core::kMidReadStall + std::chrono::milliseconds{ 500 });
 }
