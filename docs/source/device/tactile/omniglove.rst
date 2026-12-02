@@ -117,8 +117,9 @@ invalidation and rediscovery with the target runtime.
 
 The common timestamp comes from SDK monotonic sample time. A valid SDK UTC
 clock is preserved in raw nanoseconds; otherwise raw time falls back to common
-time. These are not claims of physical multi-stream synchronization. BONE
-verification runs on a separate worker from the hand update loop but may delay tactile recovery.
+time. These are not claims of physical multi-stream synchronization. Each
+glove's tactile worker runs its own BONE read, which can delay recovery for
+that glove.
 
 A hand/config mismatch, wrong device token, invalid metadata, missing explicit
 scale or changed BONE payload fails startup/publication. Rebuild the local

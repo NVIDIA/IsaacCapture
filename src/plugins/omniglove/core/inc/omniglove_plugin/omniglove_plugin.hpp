@@ -90,7 +90,7 @@ private:
     static void stream_callback(const omniglove_stream_sample* sample, void* user_data) noexcept;
 
     void start_device_streams();
-    void pump_tactile(std::stop_token stop);
+    void run_tactile(HandState& hand, const core::OpenXRSessionHandles& handles, std::stop_token stop);
     void on_sample(const omniglove_stream_sample& sample, bool is_left);
     void pump_hand(HandState& hand, bool is_left, const CallbackState& input);
 
@@ -109,8 +109,8 @@ private:
     std::exception_ptr m_callback_error;
     // Destroy the SDK first: its callbacks borrow the contexts, frames and mutex above.
     SdkSession m_sdk_session;
-    // Join the tactile worker before destroying the SDK and its borrowed devices.
-    std::jthread m_tactile_worker;
+    // Join both tactile workers before destroying the SDK and its borrowed devices.
+    std::array<std::jthread, 2> m_tactile_workers;
 };
 
 } // namespace plugins::omniglove

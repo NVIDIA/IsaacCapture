@@ -17,6 +17,7 @@
 #include <fstream>
 #include <limits>
 #include <stdexcept>
+#include <thread>
 #include <utility>
 
 #include <yaml-cpp/yaml.h>
@@ -275,6 +276,18 @@ void TactileSource::on_sample(const omniglove_stream_sample_t& sample)
     }
     m_frames[(m_head + m_size) % kCapacity] = frame;
     ++m_size;
+}
+
+void TactileSource::run(std::stop_token stop,
+                        const core::OpenXRSessionHandles& handles,
+                        omniglove_device_t* device,
+                        std::chrono::milliseconds interval)
+{
+    while (!stop.stop_requested())
+    {
+        pump(handles, device, core::os_monotonic_now_ns());
+        std::this_thread::sleep_for(interval);
+    }
 }
 
 void TactileSource::stop()

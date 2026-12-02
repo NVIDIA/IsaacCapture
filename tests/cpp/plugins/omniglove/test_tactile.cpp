@@ -10,12 +10,15 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <limits>
 #include <map>
+#include <mutex>
+#include <semaphore>
 #include <string>
 #include <thread>
 #include <vector>
@@ -105,23 +108,34 @@ struct Push
 };
 std::map<XrPushTensorCollectionNV, std::string> collections;
 std::vector<Push> pushed;
+std::mutex publication_mutex;
 uintptr_t next_handle = 10;
 std::string device_token = "test-token";
 bool bone_matches = true;
 size_t bone_reads = 0;
 size_t bone_timeouts = 0;
 
+struct BlockedBoneRead
+{
+    std::binary_semaphore entered{ 0 };
+    std::binary_semaphore release{ 0 };
+    std::atomic<bool> finished{ false };
+};
+BlockedBoneRead* blocked_bone_read = nullptr;
+
 XrResult XRAPI_PTR create_collection(XrSession,
                                      const XrPushTensorCollectionCreateInfoNV* info,
                                      XrPushTensorCollectionCreateResultNV*,
                                      XrPushTensorCollectionNV* output)
 {
+    const std::lock_guard lock(publication_mutex);
     *output = reinterpret_cast<XrPushTensorCollectionNV>(++next_handle);
     collections[*output] = info->data.identifier;
     return XR_SUCCESS;
 }
 XrResult XRAPI_PTR push(XrPushTensorCollectionNV handle, const XrPushTensorCollectionDataNV* data)
 {
+    const std::lock_guard lock(publication_mutex);
     const auto* bytes = static_cast<const uint8_t*>(data->buffer);
     pushed.push_back(
         { collections.at(handle), { bytes, bytes + data->bufferSize }, data->timestamp, data->rawDeviceTimestamp });
@@ -129,6 +143,7 @@ XrResult XRAPI_PTR push(XrPushTensorCollectionNV handle, const XrPushTensorColle
 }
 XrResult XRAPI_PTR destroy_collection(XrPushTensorCollectionNV handle)
 {
+    const std::lock_guard lock(publication_mutex);
     collections.erase(handle);
     return XR_SUCCESS;
 }
@@ -166,9 +181,9 @@ core::OpenXRSessionHandles handles()
     result.xrGetInstanceProcAddr = get_proc;
     return result;
 }
-omniglove_device_t* device()
+omniglove_device_t* device(bool left = true)
 {
-    return reinterpret_cast<omniglove_device_t*>(1);
+    return reinterpret_cast<omniglove_device_t*>(left ? 1 : 2);
 }
 } // namespace
 
@@ -182,14 +197,21 @@ extern "C" size_t OMNIGLOVE_CALL omniglove_device_opaque_token(const omniglove_d
     }
     return device_token.size() + 1;
 }
-extern "C" omniglove_hand_t OMNIGLOVE_CALL omniglove_device_hand(const omniglove_device_t*)
+extern "C" omniglove_hand_t OMNIGLOVE_CALL omniglove_device_hand(const omniglove_device_t* glove)
 {
-    return OMNIGLOVE_HAND_LEFT;
+    return glove == device() ? OMNIGLOVE_HAND_LEFT : OMNIGLOVE_HAND_RIGHT;
 }
 extern "C" omniglove_control_status_t OMNIGLOVE_CALL omniglove_device_bone_read(
-    omniglove_device_t*, uint8_t* out, size_t, size_t* size, uint32_t, omniglove_control_result_t*)
+    omniglove_device_t*, uint8_t* out, size_t, size_t* size, uint32_t timeout_ms, omniglove_control_result_t*)
 {
     ++bone_reads;
+    if (blocked_bone_read)
+    {
+        blocked_bone_read->entered.release();
+        blocked_bone_read->release.try_acquire_for(std::chrono::milliseconds(timeout_ms));
+        blocked_bone_read->finished.store(true);
+        return OMNIGLOVE_CONTROL_TIMEOUT;
+    }
     if (bone_timeouts > 0)
     {
         --bone_timeouts;
@@ -403,6 +425,80 @@ TEST_CASE("a BONE read timeout withholds only the reconnecting tactile source", 
     REQUIRE(pushed.size() >= 2);
     CHECK(pushed[pushed.size() - 2].collection == "/test/reconnecting/metadata");
     CHECK(pushed.back().collection == "/test/reconnecting");
+}
+TEST_CASE("a blocked BONE read leaves the other tactile worker publishing", "[unit][omniglove]")
+{
+    using namespace std::chrono_literals;
+    pushed.clear();
+    collections.clear();
+    device_token = "test-token";
+    bone_matches = true;
+    auto cfg = config();
+    cfg.bone.assign(OMNIGLOVE_BONE_MAX_SIZE, 7);
+    TactileSource reconnecting(std::move(cfg), true, "/test/reconnecting");
+    TactileSource healthy(config(), false, "/test/healthy");
+    const auto xr_handles = handles();
+    Sample reconnect_sample;
+    reconnecting.on_sample(reconnect_sample.sample);
+    reconnecting.pump(xr_handles, device(), core::os_monotonic_now_ns());
+    REQUIRE(reconnecting.active());
+    Sample healthy_sample(false);
+    healthy.on_sample(healthy_sample.sample);
+    healthy.pump(xr_handles, device(false), core::os_monotonic_now_ns());
+    REQUIRE(healthy.active());
+
+    BlockedBoneRead read;
+    std::jthread reconnect_worker;
+    // Restore the test double after joining, including when a check fails.
+    struct ResetRead
+    {
+        BlockedBoneRead& read;
+        std::jthread& worker;
+        ~ResetRead()
+        {
+            if (worker.joinable())
+            {
+                worker.request_stop();
+                read.release.release();
+                worker.join();
+            }
+            blocked_bone_read = nullptr;
+        }
+    };
+    const ResetRead reset_read{ read, reconnect_worker };
+    blocked_bone_read = &read;
+    // Queue the reconnect frame before the worker snapshots the monotonic clock.
+    ++reconnect_sample.sample.connection_generation;
+    reconnect_sample.sample.sample_monotonic_ns = static_cast<uint64_t>(core::os_monotonic_now_ns());
+    reconnecting.on_sample(reconnect_sample.sample);
+    reconnect_worker = std::jthread([&](std::stop_token stop) { reconnecting.run(stop, xr_handles, device(), 8ms); });
+    std::jthread healthy_worker([&](std::stop_token stop) { healthy.run(stop, xr_handles, device(false), 8ms); });
+    REQUIRE(read.entered.try_acquire_for(1s));
+
+    const auto block_start = core::os_monotonic_now_ns();
+    for (int i = 0; i < 30; ++i)
+    {
+        ++healthy_sample.sample.source_sequence;
+        healthy_sample.sample.sample_monotonic_ns = static_cast<uint64_t>(core::os_monotonic_now_ns());
+        healthy.on_sample(healthy_sample.sample);
+        std::this_thread::sleep_for(10ms);
+    }
+
+    CHECK_FALSE(reconnecting.active());
+    CHECK(healthy.active());
+    {
+        const std::lock_guard lock(publication_mutex);
+        REQUIRE_FALSE(read.finished.load());
+        const auto is_healthy_force = [block_start](const Push& entry)
+        { return entry.collection == "/test/healthy" && entry.time >= block_start; };
+        const auto first = std::find_if(pushed.begin(), pushed.end(), is_healthy_force);
+        const auto last = std::find_if(pushed.rbegin(), pushed.rend(), is_healthy_force);
+        REQUIRE(first != pushed.end());
+        REQUIRE(last != pushed.rend());
+        CHECK(last->time - first->time > 200'000'000);
+        CHECK(std::count_if(pushed.begin(), pushed.end(),
+                            [](const Push& entry) { return entry.collection == "/test/healthy/metadata"; }) == 1);
+    }
 }
 TEST_CASE("bounded queues, future frames, metadata refresh and dual collection isolation", "[unit][omniglove]")
 {

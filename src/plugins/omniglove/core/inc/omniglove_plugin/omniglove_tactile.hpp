@@ -9,9 +9,11 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <stop_token>
 #include <string>
 #include <vector>
 
@@ -54,6 +56,10 @@ public:
     // Returns false if the BONE read needs a retry. Confirmed mismatches throw.
     bool check_device(omniglove_device_t* device) const;
     void on_sample(const omniglove_stream_sample_t& sample);
+    void run(std::stop_token stop,
+             const core::OpenXRSessionHandles& handles,
+             omniglove_device_t* device,
+             std::chrono::milliseconds interval);
     void pump(const core::OpenXRSessionHandles& handles, omniglove_device_t* device, int64_t now_ns);
     void stop();
     bool active() const noexcept

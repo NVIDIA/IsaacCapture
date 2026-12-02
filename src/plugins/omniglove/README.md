@@ -17,9 +17,10 @@ Installation, wrist calibration, running, licensing and troubleshooting:
 The plugin also publishes standard `TactileDataArray` forces and
 `TactileMetadata` layouts for 746 taxels per configured hand. It copies the
 SDK's POSE_DATA tactile regions using the same session as POST_DATA hand
-tracking. Tactile processing and BONE checks run on a separate worker so USB
-control waits do not stall hand updates. Failed BONE reads are retried with
-the affected tactile source inactive.
+tracking. Each configured glove has its own tactile worker, so a BONE read
+can delay that glove's tactile recovery while hand tracking and the other
+glove's tactile publication continue. Failed BONE reads are retried while
+the affected tactile source is inactive.
 
 Prepare the SDK's personal hand calibration separately, then export an external
 version-1 layout (ordered 21 joints, segment/taxel bind poses, joint corrections

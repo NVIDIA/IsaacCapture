@@ -128,18 +128,30 @@ OmniglovePlugin::OmniglovePlugin(const std::string& plugin_root_id)
     m_logger->info(
         "initialized with {} glove stream(s)",
         std::count_if(m_hands.begin(), m_hands.end(), [](const auto& hand) { return hand.stream.has_value(); }));
-    if (have_tactile)
+    // A synchronous BONE read on one device must not stall the other publisher.
+    for (size_t i = 0; i < m_hands.size(); ++i)
     {
-        m_tactile_worker = std::jthread([this](std::stop_token stop) { pump_tactile(stop); });
+        auto& hand = m_hands[i];
+        if (hand.tactile)
+        {
+            m_tactile_workers[i] =
+                std::jthread([this, &hand, handles](std::stop_token stop) { run_tactile(hand, handles, stop); });
+        }
     }
 }
 
 OmniglovePlugin::~OmniglovePlugin()
 {
-    if (m_tactile_worker.joinable())
+    for (auto& worker : m_tactile_workers)
     {
-        m_tactile_worker.request_stop();
-        m_tactile_worker.join();
+        worker.request_stop();
+    }
+    for (auto& worker : m_tactile_workers)
+    {
+        if (worker.joinable())
+        {
+            worker.join();
+        }
     }
     m_sdk_session.reset();
 }
@@ -361,22 +373,11 @@ void OmniglovePlugin::pump_hand(HandState& hand, bool is_left, const CallbackSta
     hand.reason = core::PluginDeviceReason_NONE;
 }
 
-void OmniglovePlugin::pump_tactile(std::stop_token stop)
+void OmniglovePlugin::run_tactile(HandState& hand, const core::OpenXRSessionHandles& handles, std::stop_token stop)
 {
-    // BONE reads can wait on USB; hand updates must keep running during recovery.
     try
     {
-        while (!stop.stop_requested())
-        {
-            for (auto& hand : m_hands)
-            {
-                if (hand.tactile)
-                {
-                    hand.tactile->pump(m_session->get_handles(), hand.device, core::os_monotonic_now_ns());
-                }
-            }
-            std::this_thread::sleep_for(kSourceInterval);
-        }
+        hand.tactile->run(stop, handles, hand.device, kSourceInterval);
     }
     catch (...)
     {
@@ -386,13 +387,7 @@ void OmniglovePlugin::pump_tactile(std::stop_token stop)
             m_callback_error = std::current_exception();
         }
     }
-    for (auto& hand : m_hands)
-    {
-        if (hand.tactile)
-        {
-            hand.tactile->stop();
-        }
-    }
+    hand.tactile->stop();
 }
 
 void OmniglovePlugin::update()
