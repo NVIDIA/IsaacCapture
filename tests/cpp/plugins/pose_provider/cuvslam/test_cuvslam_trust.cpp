@@ -48,8 +48,25 @@ std::vector<CuvslamCovariance> invalid_diagonals()
     return result;
 }
 
-// After kStartupGroups - 1 trusted groups, @p untrusted restarts the count, so Tracking starts kStartupGroups later.
-void check_restart(const CuvslamCovariance* untrusted)
+// The identity with, at each of its seven components in turn, a NaN or an infinity.
+std::vector<Transform> non_finite_poses()
+{
+    std::vector<Transform> result;
+    for (std::size_t i = 0; i < 7; ++i)
+    {
+        for (double term : { std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(),
+                             -std::numeric_limits<double>::infinity() })
+        {
+            result.emplace_back();
+            (i < 3 ? result.back().translation_m[i] : result.back().rotation_xyzw[i - 3]) = term;
+        }
+    }
+    return result;
+}
+
+// After kStartupGroups - 1 trusted groups, @p untrusted with @p pose restarts the count, so Tracking starts
+// kStartupGroups later.
+void check_restart(const CuvslamCovariance* untrusted, const Transform& pose = {})
 {
     const CuvslamCovariance prior = covariance(1, 1, 1, 1);
     CuvslamTrust trust;
@@ -57,7 +74,7 @@ void check_restart(const CuvslamCovariance* untrusted)
     {
         REQUIRE(trust.next(&prior) == CuvslamTrustStep::Hold);
     }
-    CHECK(trust.next(untrusted) == CuvslamTrustStep::Restart);
+    CHECK(trust.next(untrusted, pose) == CuvslamTrustStep::Restart);
     for (int i = 1; i < kStartupGroups; ++i)
     {
         CHECK(trust.next(&prior) == CuvslamTrustStep::Hold);
@@ -102,10 +119,17 @@ TEST_CASE("A group that fails the cuVSLAM adapter's start-up check restarts the 
     {
         check_restart(&invalid);
     }
+    const CuvslamCovariance prior = covariance(1, 1, 1, 1);
+    for (const Transform& pose : non_finite_poses())
+    {
+        check_restart(&prior, pose);
+    }
 }
 
-TEST_CASE("Once Tracking the cuVSLAM adapter fails the run only on a missing pose or an invalid or all-zero diagonal",
-          "[unit][pose_provider]")
+TEST_CASE(
+    "Once Tracking the cuVSLAM adapter fails the run only on a missing or non-finite pose or an invalid or "
+    "all-zero diagonal",
+    "[unit][pose_provider]")
 {
     const CuvslamCovariance prior = covariance(1, 1, 1, 1);
     CuvslamTrust trust;
@@ -134,6 +158,13 @@ TEST_CASE("Once Tracking the cuVSLAM adapter fails the run only on a missing pos
     }
     const CuvslamCovariance zero{};
     CHECK(trust.next(&zero) == CuvslamTrustStep::FailZeroCovariance);
+    for (const Transform& pose : non_finite_poses())
+    {
+        CHECK(trust.next(&prior, pose) == CuvslamTrustStep::FailNonFinitePose);
+    }
+    // A missing pose or an invalid diagonal comes first.
+    CHECK(trust.next(nullptr, non_finite_poses().front()) == CuvslamTrustStep::Fail);
+    CHECK(trust.next(&invalid_diagonals().front(), non_finite_poses().front()) == CuvslamTrustStep::Fail);
 }
 
 TEST_CASE("An all-zero diagonal counts toward the cuVSLAM adapter's start-up only as a fresh odometry's first group",

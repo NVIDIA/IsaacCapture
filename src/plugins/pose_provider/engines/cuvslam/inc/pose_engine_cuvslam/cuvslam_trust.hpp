@@ -51,14 +51,18 @@ enum class CuvslamTrustStep
     Track, //!< Report Tracking.
     Fail, //!< Take the lost path, which fails the run.
     FailZeroCovariance, //!< Fail: the covariance diagonal is all zero, as cuVSLAM reports for an empty map.
+    FailNonFinitePose, //!< Fail: a component of the pose is NaN or infinite.
 };
 
 /** @brief Counts consecutive trusted groups at start-up, then checks every later group; one per run. */
 class CuvslamTrust
 {
 public:
-    /** @brief The step for one group: @p covariance is its pose's, or null when cuVSLAM returned no pose. */
-    CuvslamTrustStep next(const CuvslamCovariance* covariance)
+    /**
+     * @brief The step for one group: @p covariance is its pose's, or null when cuVSLAM returned no pose, and @p pose is
+     * that pose.
+     */
+    CuvslamTrustStep next(const CuvslamCovariance* covariance, const Transform& pose = {})
     {
         if (trusted_groups_ == kStartupGroups)
         {
@@ -66,10 +70,15 @@ public:
             {
                 return CuvslamTrustStep::Fail;
             }
+            if (!finite(pose))
+            {
+                return CuvslamTrustStep::FailNonFinitePose;
+            }
             return zero_diagonal(*covariance) ? CuvslamTrustStep::FailZeroCovariance : CuvslamTrustStep::Track;
         }
         // An all-zero diagonal counts only as a fresh odometry's first group, at the run's start or after a Restart.
-        if (covariance == nullptr || !valid_diagonal(*covariance) || (trusted_groups_ > 0 && zero_diagonal(*covariance)) ||
+        if (covariance == nullptr || !valid_diagonal(*covariance) || !finite(pose) ||
+            (trusted_groups_ > 0 && zero_diagonal(*covariance)) ||
             double((*covariance)[0]) + (*covariance)[7] + (*covariance)[14] > kMaxStartupPositionVarianceM2)
         {
             trusted_groups_ = 0;
@@ -95,6 +104,25 @@ private:
         {
             const float variance = covariance[i * 7];
             if (!std::isfinite(variance) || variance < 0.0F)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    static bool finite(const Transform& pose)
+    {
+        for (const double value : pose.translation_m)
+        {
+            if (!std::isfinite(value))
+            {
+                return false;
+            }
+        }
+        for (const double value : pose.rotation_xyzw)
+        {
+            if (!std::isfinite(value))
             {
                 return false;
             }

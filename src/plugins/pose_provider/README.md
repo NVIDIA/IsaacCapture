@@ -328,13 +328,14 @@ selects the GPU cases.
   first `Tracking` pose. SlamWorld is not gravity-aligned (the left camera's optical frame,
   +Y down, at that pose).
 - **Start-up:** cuVSLAM can return a pose for a view it cannot track, such as covered lenses,
-  so the adapter reports `Initializing` until 15 consecutive image groups have a pose whose
+  so the adapter reports `Initializing` until 15 consecutive image groups have a finite pose whose
   covariance diagonal is finite and non-negative and whose x, y and z variances sum to at most
   25 square meters, half a second at 30 Hz. An all-zero diagonal after a fresh odometry's first
   group fails this check, and a group that fails it restarts cuVSLAM's odometry for the next
   group.
 - **Lost tracking:** after the first `Tracking` pose, the run fails on a group without a pose, with
-  a negative or non-finite variance on its covariance diagonal, or with an all-zero diagonal, which
-  cuVSLAM reports when its map is empty; cuVSLAM odometry may then continue in a new world frame.
+  a pose that is not finite, with a negative or non-finite variance on its covariance diagonal, or
+  with an all-zero diagonal, which cuVSLAM reports when its map is empty; cuVSLAM odometry may then
+  continue in a new world frame.
 - **`engine_settings`:** `image_capacity=<n>` (default 4) and `pose_capacity=<n>` (default 16),
   separated by `;` or newlines. The plugin sets no `engine_settings` yet, so the defaults apply.
