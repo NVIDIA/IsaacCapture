@@ -15,6 +15,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <vector>
 
 using core::Endpoint;
 using core::RecvResult;
@@ -117,6 +118,25 @@ private:
     std::thread m_watchdog;
 };
 
+//! Connections that fill `listener`'s accept queue (backlog 0), so the kernel drops the SYN of any further connect and
+//! that connect stays pending until its timeout.
+std::vector<TcpSocket> fill_accept_queue(const TcpSocket& listener, const char* host)
+{
+    std::vector<TcpSocket> held;
+    for (int i = 0; i < 2; ++i)
+    {
+        try
+        {
+            held.push_back(TcpSocket::connect(Endpoint{ host, listener.local_port() }, kShort));
+        }
+        catch (const std::runtime_error&)
+        {
+            break; // the queue is full
+        }
+    }
+    return held;
+}
+
 } // namespace
 
 TEST_CASE("TcpSocket carries bytes over loopback and reports the peer's state", "[transport_tcp][unit]")
@@ -184,5 +204,56 @@ TEST_CASE("TcpSocket::recv_all keeps its timeout when signals interrupt the wait
                     << g_alarm_ticks << " signals");
     CHECK(g_alarm_ticks >= 5);
     CHECK(result == RecvResult::Timeout);
+    CHECK(elapsed < std::chrono::milliseconds{ 300 });
+}
+
+TEST_CASE("TcpSocket::connect keeps its timeout when signals interrupt the wait", "[transport_tcp][unit]")
+{
+    TcpSocket listener = TcpSocket::listen(Endpoint{ "127.0.0.1", 0 }, 0);
+    const std::vector<TcpSocket> held = fill_accept_queue(listener, "127.0.0.1");
+    REQUIRE_FALSE(held.empty());
+
+    bool threw = false;
+    std::chrono::steady_clock::duration elapsed{};
+    {
+        const PeriodicAlarm alarm(std::chrono::milliseconds{ 10 }, std::chrono::milliseconds{ 2000 });
+        REQUIRE(alarm.armed());
+        const auto start = std::chrono::steady_clock::now();
+        try
+        {
+            TcpSocket::connect(Endpoint{ "127.0.0.1", listener.local_port() }, kShort);
+        }
+        catch (const std::runtime_error&)
+        {
+            threw = true;
+        }
+        elapsed = std::chrono::steady_clock::now() - start;
+    }
+
+    INFO("elapsed " << std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count() << " ms, "
+                    << g_alarm_ticks << " signals");
+    CHECK(g_alarm_ticks >= 5);
+    CHECK(threw);
+    CHECK(elapsed < std::chrono::milliseconds{ 300 });
+}
+
+TEST_CASE("TcpSocket::accept keeps its timeout when signals interrupt the wait", "[transport_tcp][unit]")
+{
+    TcpSocket listener = TcpSocket::listen(Endpoint{ "127.0.0.1", 0 }, 1);
+
+    bool valid = true;
+    std::chrono::steady_clock::duration elapsed{};
+    {
+        const PeriodicAlarm alarm(std::chrono::milliseconds{ 10 }, std::chrono::milliseconds{ 2000 });
+        REQUIRE(alarm.armed());
+        const auto start = std::chrono::steady_clock::now();
+        valid = listener.accept(kShort).valid();
+        elapsed = std::chrono::steady_clock::now() - start;
+    }
+
+    INFO("elapsed " << std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count() << " ms, "
+                    << g_alarm_ticks << " signals");
+    CHECK(g_alarm_ticks >= 5);
+    CHECK_FALSE(valid);
     CHECK(elapsed < std::chrono::milliseconds{ 300 });
 }
