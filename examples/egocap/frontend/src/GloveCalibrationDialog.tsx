@@ -47,7 +47,8 @@ import {
   namedByStation,
 } from "./glovesApi";
 import { Card, coveredByDialog, errorMessage, useEscapeToClose, useModalFocus, type Loaded } from "./settingsParts";
-import { KeyHint, PressAgain, TAKE_KEYS, useTakeKeys } from "./takeKeys";
+import { pressTwiceWords } from "./secondPress";
+import { KeyHint, PressAgain, StartKeyNote, TAKE_KEYS, useTakeKeys } from "./takeKeys";
 import { PendingTakesContext, WaitingTake } from "./WaitingTake";
 
 /** How often the state is read while the dialog is open: fast enough for a timed step's progress to move, and
@@ -127,8 +128,9 @@ export function savedHint(operator: string, current: boolean): string {
 /** What marks the glove software's instruction where the station's own name leads the step. */
 export const SOFTWARE_SAYS = "The glove software says:";
 
-/** What the keys do while a calibration runs, said under its buttons: W is named so that nobody waits on it. */
-export const GLOVE_KEYS_NOTE = "With your hands in the gloves: S pressed twice is Ready, A cancels. A step ends by itself, so no key stops one.";
+/** What the keys do while a calibration runs, said under its buttons, where it stands through every step: the
+ * two presses Ready takes, in the words every start key is given, and W named so that nobody waits on it. */
+export const GLOVE_KEYS_NOTE = `With your hands in the gloves: ${pressTwiceWords("for Ready")}. A cancels. A step ends by itself, so no key stops one.`;
 
 /** A hand's name where a line starts with it. */
 const SIDE_LABEL: Record<GloveSide, string> = { left: "Left", right: "Right" };
@@ -646,9 +648,9 @@ export function GloveCalibrationDialog({ onClose, controlToken, operatorName, ba
             >
               {sending === "start" ? "Starting…" : last !== null && last.phase !== "saved" ? "Try again" : calibrated ? "Calibrate again" : "Start calibration"}
             </button>
-            {/* The key is shown only where it presses the button. */}
+            {/* The key is shown only where it presses the button, and its two presses are said only beside it. */}
             {gloves.can_save && startByKey && <KeyHint k={TAKE_KEYS.start} />}
-            {startWaits && <PressAgain to="to start" />}
+            {gloves.can_save && startByKey && <StartKeyNote to="to start" waits={startWaits} />}
             <button type="button" className="settings-quiet" aria-disabled={sending !== null} aria-busy={sending === "look"} onClick={lookAgain}>
               {sending === "look" ? "Looking…" : "Look for the files again"}
             </button>
