@@ -230,3 +230,4 @@ automatically publish the common force-and-layout contract described above.
    :titlesonly:
 
    oglo
+   omniglove

@@ -1,0 +1,87 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Agibot Co., Ltd.
+// SPDX-License-Identifier: Apache-2.0
+
+#pragma once
+
+#include <omniglove/omniglove.h>
+#include <oxr_utils/oxr_session_handles.hpp>
+#include <pusherio/schema_pusher.hpp>
+
+#include <array>
+#include <atomic>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
+
+namespace plugins::omniglove
+{
+
+inline constexpr size_t kTaxelCount = 746;
+
+struct TactileFrame
+{
+    std::array<uint8_t, kTaxelCount> taxels{};
+    int64_t sample_ns = 0;
+    int64_t raw_ns = 0;
+    uint64_t generation = 0;
+    uint64_t sequence = 0;
+    uint64_t source_gaps = 0;
+};
+
+// Copies borrowed region buffers in SDK wire order; never retain SDK pointers.
+bool copy_tactile_sample(const omniglove_stream_sample_t& sample, bool is_left, TactileFrame& frame);
+std::vector<uint8_t> encode_tactile_forces(const TactileFrame& frame, float newtons_per_lsb, int normal_sign);
+void validate_tactile_metadata(const std::vector<uint8_t>& bytes);
+
+struct TactileConfig
+{
+    std::string device_token;
+    std::string calibration_id;
+    std::vector<uint8_t> metadata;
+    std::vector<uint8_t> bone;
+    float newtons_per_lsb = 0.0F;
+    int normal_sign = -1;
+
+    static TactileConfig load(const std::string& path, bool is_left);
+};
+
+class TactileSource
+{
+public:
+    TactileSource(TactileConfig config, bool is_left, const std::string& collection_id);
+    void check_device(omniglove_device_t* device) const;
+    void on_sample(const omniglove_stream_sample_t& sample);
+    void pump(const core::OpenXRSessionHandles& handles, omniglove_device_t* device, int64_t now_ns);
+    void stop();
+    bool active() const noexcept
+    {
+        return m_active.load(std::memory_order_acquire);
+    }
+
+private:
+    static constexpr size_t kCapacity = 64;
+    std::atomic<bool> m_active{ false };
+    TactileConfig m_config;
+    bool m_is_left;
+    std::string m_collection_id;
+    std::mutex m_mutex;
+    std::array<TactileFrame, kCapacity> m_frames{};
+    size_t m_head = 0;
+    size_t m_size = 0;
+    bool m_invalidated = false;
+    uint64_t m_dropped = 0;
+    uint64_t m_invalid = 0;
+    uint64_t m_reported_invalid = 0;
+    uint64_t m_reported_dropped = 0;
+    uint64_t m_generation = 0;
+    uint64_t m_last_sequence = 0;
+    int64_t m_last_sample_ns = 0;
+    int64_t m_last_metadata_ns = 0;
+    bool m_have_generation = false;
+    std::unique_ptr<core::SchemaPusher> m_data_pusher;
+    std::unique_ptr<core::SchemaPusher> m_metadata_pusher;
+};
+
+} // namespace plugins::omniglove

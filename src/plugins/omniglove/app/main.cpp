@@ -42,6 +42,24 @@ try
         }
     }
 
+    bool checked = false;
+    for (int index = 1; index < argc; ++index)
+    {
+        const std::string argument = argv[index];
+        for (bool is_left : { true, false })
+        {
+            const std::string prefix = is_left ? "--check-tactile-left=" : "--check-tactile-right=";
+            if (argument.rfind(prefix, 0) == 0)
+            {
+                plugins::omniglove::TactileConfig::load(argument.substr(prefix.size()), is_left);
+                checked = true;
+            }
+        }
+    }
+    if (checked)
+    {
+        return 0;
+    }
     std::signal(SIGINT, signal_handler);
     std::signal(SIGTERM, signal_handler);
 

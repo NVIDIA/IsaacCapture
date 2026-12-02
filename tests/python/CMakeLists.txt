@@ -33,3 +33,7 @@ endif()
 if(BUILD_EXAMPLES AND BUILD_PYTHON_BINDINGS)
     add_subdirectory(examples/teleop_keyboard)
 endif()
+
+if(BUILD_PLUGIN_OMNIGLOVE AND BUILD_PYTHON_BINDINGS)
+    add_subdirectory(plugins/omniglove)
+endif()

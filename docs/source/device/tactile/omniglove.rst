@@ -1,0 +1,128 @@
+.. SPDX-FileCopyrightText: Copyright (c) 2026 Agibot Co., Ltd.
+.. SPDX-License-Identifier: Apache-2.0
+
+AgiLink OmniGlove tactile input
+===============================
+
+OmniGlove provides scalar contact values from 746 taxels on each USB glove.
+The :doc:`hand-tracking plugin </device/hand_tracking/omniglove>` can publish
+these as standard tactile forces alongside its existing OpenXR hands, using
+the same SDK session and device association. Tactile output is opt-in.
+
+Requirements and installation
+-----------------------------
+
+Use the Linux OmniGlove SDK release and host USB rules described in the
+hand-tracking guide. Build with ``BUILD_PLUGIN_OMNIGLOVE=ON``; CMake uses
+the same pinned SDK release as the hand plugin.
+The SDK release must provide POSE_DATA tactile regions, stream timestamps,
+device tokens and the BONE read API; header/runtime ABI must agree. The
+plugin and its layout exporter install under ``install/plugins/omniglove``.
+Python export additionally requires Isaac Capture and NumPy.
+
+Live publication requires a compatible OpenXR runtime/headset and the original
+plugin's optical or calibrated controller wrist setup. Offline layout export,
+config validation and recording replay need no runtime.
+
+Prepare a device layout
+-----------------------
+
+Prepare these inputs separately for each glove after calibrating it:
+
+- **Layout JSON.** Obtain the hand-specific tactile geometry and calibration
+  assets for your glove model from AgiLink, or use your own measured layout.
+  The SDK's `tactile layout tables`_ give the channel order for each hand.
+  Use that order in the external version-1 JSON, with 746 taxel bind poses,
+  21 ordered OpenXR joint IDs and segment bind poses, ``joint_corrections``,
+  and four linear blend skinning indices and weights per taxel. Use the
+  OpenXR wrist frame. The fixture in
+  :code-file:`tests/python/plugins/omniglove/test_export.py` shows the JSON
+  fields and array shapes. Use real geometry and binding data for live operation.
+- **Device identity and BONE.** Discover the calibrated glove using the
+  `SDK C API`_. Pass its complete ``omniglove_device_opaque_token()`` value
+  to ``--device-token``. Use ``omniglove_device_bone_read()`` on the same
+  device and save the complete 547-byte BONE v4 payload to a binary file.
+  Use your calibration revision as ``--calibration-id``.
+- **Force scale.** Confirm the force per count for the current glove and SDK
+  with the device supplier or by applying a known reference force. If one
+  count represents one gram-force, use ``0.00980665`` N/LSB.
+
+.. _tactile layout tables: https://github.com/AgibotTech/agilink_omniglove_sdk/blob/a2f899cd45c51ae01c9bbca9b893e4afba41c0d7/docs/en/TACTILE_LAYOUT_V1.md
+.. _SDK C API: https://github.com/AgibotTech/agilink_omniglove_sdk/blob/a2f899cd45c51ae01c9bbca9b893e4afba41c0d7/docs/en/PUBLIC_C_API.md
+
+.. code-block:: bash
+
+   python src/plugins/omniglove/tools/prepare_tactile.py /path/to/layout.json \
+     --output /path/to/left-config \
+     --device-token 'EXACT_SDK_DISCOVERY_TOKEN' --calibration-id 'my-revision' \
+     --newtons-per-lsb 0.00980665 --bone-file /path/to/raw-bone-v4.bin \
+     --geometry-verified --axes-verified
+
+The exporter rebases the segment axes onto this HandTracker's conversion
+without changing taxel poses.
+WRIST bind must be identity; segment indices address the ordered joint list.
+The exporter writes ``joint_convention: omniglove-openxr-v2``, including the
+handed thumb roll in PR #1445. Configurations exported with the earlier v1
+convention must be regenerated from the original external layout.
+
+Verification flags are operator assertions. Preliminary estimated layouts
+require ``--allow-estimated-layout``. Without a matching complete raw BONE v4
+snapshot, ``--allow-unverified-calibration`` must be explicit. With a snapshot,
+startup and connection-generation changes compare its bytes against the
+device. This checks bone geometry, not force calibration or the full IK/sensor
+calibration. Stop and re-export after changing calibration.
+
+Run and consume
+---------------
+
+After starting the runtime and configuring the wrist source:
+
+.. code-block:: bash
+
+   ./install/plugins/omniglove/omniglove_plugin \
+     --check-tactile-left=/path/to/left-config/config.json
+   export OMNIGLOVE_TACTILE_LEFT_CONFIG=/path/to/left-config/config.json
+   ./install/plugins/omniglove/omniglove_plugin
+
+Set ``OMNIGLOVE_TACTILE_RIGHT_CONFIG`` for an independently prepared right glove.
+The offline check validates files/schema; live startup checks device identity.
+An unconfigured side publishes no tactile collection.
+
+``TactileTracker("/glove/omniglove_left")`` and
+``TactileTracker("/glove/omniglove_right")`` read the respective ``tactile``
+tensors. Companion collections append ``/metadata`` and publish the standard
+``metadata`` tensor. Forces have shape ``(746, 3)`` in N; by default
+``Fz = -raw * newtons_per_lsb``, with unmeasured shear components set to zero.
+Both hands use the same calibrated local sign convention.
+
+The existing tactile printer records through the official consumer and MCAP
+writer, and replays without a runtime:
+
+.. code-block:: bash
+
+   python -m isaaccapture_examples.tactile.printer \
+     --collection-id /glove/omniglove_left --duration 30 --output /path/to/take.mcap
+   python -m isaaccapture_examples.tactile.printer --replay /path/to/take.mcap
+
+Timing and troubleshooting
+--------------------------
+
+Metadata is published before forces, periodically during streaming, and again
+on recovery. Invalid or 200 ms stale samples withdraw the collections. The
+producer rejects old/future samples and logs malformed frames, queue drops
+and sequence gaps. Recovery rechecks identity and any BONE snapshot before
+publication. Consumers must be tested for correct invalidation and rediscovery
+with the target runtime.
+
+The common timestamp comes from SDK monotonic sample time. A valid SDK UTC
+clock is preserved in raw nanoseconds; otherwise raw time falls back to common
+time. These are not claims of physical multi-stream synchronization. BONE
+verification runs on a separate worker from the hand update loop but may delay tactile recovery.
+
+A hand/config mismatch, wrong device token, invalid metadata, missing explicit
+scale or changed BONE payload fails startup/publication. Rebuild the local
+config from the correct device rather than relabeling its hand or token.
+Estimated force axes and nominal geometry remain experimental. Verify taxel
+order, geometry, outward normals and tangents on the current glove. Use a
+known reference load to assess force accuracy. See
+:code-file:`src/plugins/omniglove/README.md` for plugin configuration.
