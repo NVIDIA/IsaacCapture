@@ -15,6 +15,34 @@ IMAGENET_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 IMG_SIZE = 256
 
 
+def crop_uint8(img_bgr, bbx_xys):
+    """Return the ``IMG_SIZE`` x ``IMG_SIZE`` uint8 RGB crop of ``crop_and_preprocess``.
+
+    Warps the BGR source first and converts only the 256x256 output to RGB.
+    ``cv2.warpAffine(..., flags=cv2.INTER_LINEAR)`` interpolates each channel
+    independently with zero border padding, so performing BGR->RGB after the
+    warp is bit-exact while avoiding a full-frame color conversion copy.
+    """
+    cx, cy, size = float(bbx_xys[0]), float(bbx_xys[1]), float(bbx_xys[2])
+    trans = get_transform(
+        center=np.array([cx, cy]), scale=size, res=(IMG_SIZE, IMG_SIZE), rot=0
+    )
+    img_crop_bgr = cv2.warpAffine(
+        img_bgr, trans, (IMG_SIZE, IMG_SIZE), flags=cv2.INTER_LINEAR
+    )
+    return cv2.cvtColor(img_crop_bgr, cv2.COLOR_BGR2RGB)
+
+
+def normalize_crop(img_crop):
+    """Normalize a uint8 ``HWC`` RGB crop to the model's float32 ``CHW`` input.
+
+    Matches the normalization of ``crop_and_preprocess`` elementwise.
+    """
+    img_f = img_crop.astype(np.float32) / 255.0
+    img_f = (img_f - IMAGENET_MEAN) / IMAGENET_STD
+    return torch.from_numpy(img_f.transpose(2, 0, 1))
+
+
 def crop_and_preprocess(img_bgr, bbx_xys):
     """Crop a hand bbox and normalize it for EgoHand inference.
 
@@ -25,18 +53,8 @@ def crop_and_preprocess(img_bgr, bbx_xys):
     Returns:
         Normalized ``CHW`` tensor and the unnormalized RGB crop.
     """
-    img_rgb = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
-    cx, cy, size = float(bbx_xys[0]), float(bbx_xys[1]), float(bbx_xys[2])
-    trans = get_transform(
-        center=np.array([cx, cy]), scale=size, res=(IMG_SIZE, IMG_SIZE), rot=0
-    )
-    img_crop = cv2.warpAffine(
-        img_rgb, trans, (IMG_SIZE, IMG_SIZE), flags=cv2.INTER_LINEAR
-    )
-    img_f = img_crop.astype(np.float32) / 255.0
-    img_f = (img_f - IMAGENET_MEAN) / IMAGENET_STD
-    img_tensor = torch.from_numpy(img_f.transpose(2, 0, 1))
-    return img_tensor, img_crop
+    img_crop = crop_uint8(img_bgr, bbx_xys)
+    return normalize_crop(img_crop), img_crop
 
 
 def project_camera_points_to_crop_with_validity(
