@@ -81,8 +81,11 @@ _CJK_CHARACTERS = (MAX_ENCODED_CHARS - len(_LEAD)) // len(".674e-")
 #: writes a ``-`` only at its start, after ``0``, and to close a character's number.
 _ATTEMPT_LEFT = re.compile(rf"(cal-[0-9a-f]{{12}})_{LEFT}\.mcal")
 
+#: Nobody is the operator in use. The backend hears an operator's name only with a take, so this says what
+#: brings the calibration in, and not that a page has no name: the page may well show one.
 NO_OPERATOR = (
-    "no operator name is set, so no glove calibration is loaded; enter the operator name on the recording page"
+    "no take naming an operator has been asked for in this run yet, so no glove calibration is loaded; it is "
+    "loaded for the operator named on the recording page when Record is pressed"
 )
 TOO_LONG = (
     'the operator name "{operator}" is too long to name glove calibration files: a name can have up to '

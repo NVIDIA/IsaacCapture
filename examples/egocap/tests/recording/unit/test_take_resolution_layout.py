@@ -559,6 +559,77 @@ def test_a_session_that_is_held_changes_its_beat_and_one_that_was_released_does_
     lock.release()  # twice is harmless
 
 
+def test_a_release_writes_a_last_beat_so_the_lock_it_leaves_is_one_the_holding_never_showed(tmp_path, monkeypatch):
+    monkeypatch.setattr(episode_layout, "BEAT_SECONDS", 3600.0)  # only the beat written at once
+    session = _session(tmp_path)
+    lock = SessionLock(session)
+    held = episode_layout.session_beat(session)[0]
+    lock.release()
+    left = episode_layout.session_beat(session)[0]
+    # The same holder's token and the next count: a copy taken at any moment of the holding, however short it
+    # was, differs from the session as the holder left it.
+    assert held.split() == [left.split()[0], b"1"] and left.split()[1] == b"2"
+    # Released all the same: another recorder takes the session at once.
+    SessionLock(session).release()
+    after_another = episode_layout.session_beat(session)[0]
+    lock.release()  # twice is harmless, and writes nothing more
+    assert episode_layout.session_beat(session)[0] == after_another
+
+
+def test_a_last_beat_that_cannot_be_written_is_logged_and_the_lock_is_released_all_the_same(
+    tmp_path, monkeypatch, caplog
+):
+    monkeypatch.setattr(episode_layout, "BEAT_SECONDS", 3600.0)
+    session = _session(tmp_path)
+    lock = SessionLock(session)
+    held = episode_layout.session_beat(session)
+
+    def utime(target, *args, **kwargs):
+        raise OSError(errno.EIO, "input/output error")
+
+    monkeypatch.setattr(episode_layout.os, "utime", utime)
+    with caplog.at_level(logging.ERROR, logger="isaaccapture.egocap.episode_layout"):
+        lock.release()
+    assert [record.getMessage() for record in caplog.records] == [
+        "the session's last beat could not be written; the lock is released all the same"
+    ]
+    monkeypatch.undo()
+    # Nothing keeps the session: its beat thread has ended and another recorder takes it.
+    assert not _beating(session)
+    assert episode_layout.session_beat(session)[0].split()[0] == held[0].split()[0]
+    SessionLock(session).release()
+
+
+def test_what_a_recorder_left_in_the_lock_file_is_read_without_following_a_link_and_an_empty_file_says_nothing(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(episode_layout, "BEAT_SECONDS", 3600.0)
+    session = _session(tmp_path)
+    lock_file = session / episode_layout.MANIFEST_DIR / episode_layout.SESSION_LOCK_FILE
+    # Nobody ever opened it: there is no lock file to say anything.
+    assert episode_layout.session_lock_value(session) is None
+    SessionLock(session).release()
+    left = episode_layout.session_lock_value(session)
+    # The recorder's token and count, as a look at the beat reads them, without the file's time.
+    assert left == episode_layout.session_beat(session)[0] and left.split()[1] == b"2"
+    # What a recorder that wrote no beat left: the same in every such session, so no value at all.
+    lock_file.write_bytes(b"")
+    assert episode_layout.session_lock_value(session) is None
+    # A link in the lock file's place is not followed, wherever it leads; a look at the beat reads through it.
+    elsewhere = tmp_path / "elsewhere.lock"
+    elsewhere.write_bytes(left)
+    lock_file.unlink()
+    lock_file.symlink_to(elsewhere)
+    assert episode_layout.session_lock_value(session) is None
+    assert episode_layout.session_beat(session)[0] == left
+    # Anything else that keeps the file from being read is the caller's to hear of.
+    lock_file.unlink()
+    (session / episode_layout.MANIFEST_DIR).rename(tmp_path / "moved-aside")
+    (session / episode_layout.MANIFEST_DIR).write_text("no directory")
+    with pytest.raises(NotADirectoryError):
+        episode_layout.session_lock_value(session)
+
+
 def test_a_new_holder_never_writes_a_beat_an_earlier_holder_wrote(tmp_path, monkeypatch):
     monkeypatch.setattr(episode_layout, "BEAT_SECONDS", 3600.0)  # only the beat written at once
     session = _session(tmp_path)

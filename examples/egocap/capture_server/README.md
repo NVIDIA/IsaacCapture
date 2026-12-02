@@ -47,6 +47,19 @@ in, once its Python bindings are built. The server imports `isaaccapture` only f
 never uses a bundled copy. Validated with `isaaccapture` 1.7+local (built from IsaacCapture commit
 `22026461c`), which also provides CloudXR runtime 6.3.0 and needs the project's Python 3.12.
 
+The bindings are compiled for one Python version and are found only by that one. The checkout builds for Python
+3.11 unless told otherwise, so build it for this project's:
+
+```sh
+cmake -B build -DISAAC_TELEOP_PYTHON_VERSION=3.12
+cmake --build build --parallel
+```
+
+Bindings built for another version fail here with `ModuleNotFoundError: No module named
+'isaaccapture.deviceio_trackers._deviceio_trackers'`, because the compiled module carries its Python version in
+its file name. The version is kept in the build directory: one that was configured for another version refuses the
+flag and says so; delete that build directory and configure again.
+
 **CloudXR runtime.** Start the CloudXR service first, using the same build and the
 project's Python, so an unrelated globally installed SDK is not launched:
 

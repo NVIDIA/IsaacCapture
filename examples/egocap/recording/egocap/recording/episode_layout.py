@@ -694,6 +694,10 @@ BEAT_SECONDS = 1.0
 BEAT_WATCH_SECONDS = 2.5
 
 
+#: How much of a lock file a look reads: more than any beat a recorder writes.
+_BEAT_BYTES = 64
+
+
 def session_beat(session_path: Path) -> tuple[bytes, int] | None:
     """What a session's lock file holds right now and when it was last written; None when it has none.
 
@@ -704,9 +708,31 @@ def session_beat(session_path: Path) -> tuple[bytes, int] | None:
     """
     try:
         with open(session_path / MANIFEST_DIR / SESSION_LOCK_FILE, "rb") as handle:
-            return handle.read(64), os.fstat(handle.fileno()).st_mtime_ns
+            return handle.read(_BEAT_BYTES), os.fstat(handle.fileno()).st_mtime_ns
     except FileNotFoundError:
         return None
+
+
+def session_lock_value(session_path: Path) -> bytes | None:
+    """What the last recorder to hold a session left in its lock file; None where the file says nothing: it
+    is missing, it is empty, or it is no file of the session's own.
+
+    The written value alone, without the file's time: only a recorder writes it, and a new holder never writes
+    an earlier holder's, so it tells a session at rest from another under its name. An empty file is what a
+    recorder that wrote no beat left, the same in every such session. A link is not followed: what stands
+    elsewhere is no word of a recorder of this session, as :class:`SessionHold` refuses such a lock file.
+    """
+    try:
+        descriptor = os.open(session_path / MANIFEST_DIR / SESSION_LOCK_FILE, os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return None
+    except OSError as refused:
+        # A link in the lock file's place is refused with this error, and with no other.
+        if refused.errno == errno.ELOOP:
+            return None
+        raise
+    with os.fdopen(descriptor, "rb") as lock_file:
+        return lock_file.read(_BEAT_BYTES) or None
 
 
 def session_lock_is_free(session_path: Path) -> bool:
@@ -897,8 +923,17 @@ class SessionLock:
                 self._failing = False
 
     def release(self) -> None:
-        """Release the lock and stop the beat; safe to call twice."""
+        """Release the lock and stop the beat; safe to call twice.
+
+        A last beat is written first, so the lock file a released session keeps holds a value the session
+        showed at no moment while it was held, however short the holding. A reader that knows a session at
+        rest by that value can then tell it from a copy taken while it was held.
+        """
         self._released.set()
+        try:
+            self.beat()
+        except Exception:  # noqa: BLE001 - nothing a beat can raise may keep the session from being released
+            logger.exception("the session's last beat could not be written; the lock is released all the same")
         with self._guard:
             if not self._handle.closed:
                 fcntl.flock(self._handle, fcntl.LOCK_UN)

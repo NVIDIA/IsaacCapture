@@ -2,9 +2,9 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useEffect, useId, useReducer, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useId, useMemo, useReducer, useRef, useState, type CSSProperties } from "react";
 import { useCaptureSession, type ConnectionPhase } from "./useCaptureSession";
-import type { PreviewSnapshot } from "./captureProtocol";
+import { liveKitStreams, type PreviewSnapshot } from "./captureProtocol";
 import {
   CaptureMode,
   CaptureStatusType,
@@ -37,7 +37,7 @@ import {
   maxSidebarWidth,
   saveSidebarWidth,
 } from "./sidebarWidth";
-import { deviceTone, retainedTone, type Tone } from "./deviceHealth";
+import { deviceTone, handDevices, retainedTone, type Tone } from "./deviceHealth";
 import { HandView } from "./HandView";
 import { loadHandViewShown, saveHandViewShown } from "./handViewSetting";
 import { PoseViserPanel } from "./PoseViserPanel";
@@ -357,20 +357,31 @@ function SourceRow({
   );
 }
 
-/** `freshnessLabel` is appended to each group header (e.g. "Tracking —
- * Last known") rather than duplicated per row -- the staleness applies to
- * the whole snapshot, not individual entries within it. */
-function SourceStatusList({
+/** What the session details say of the cameras that arrive over LiveKit, which the capture status does not list:
+ * how many, their names, and where their state is shown. Null when the session offers none. */
+export function liveKitCamerasLine(names: readonly string[]): string | null {
+  if (names.length === 0) return null;
+  const arrive = names.length === 1 ? "1 camera arrives" : `${names.length} cameras arrive`;
+  return `${arrive} over LiveKit: ${names.join(", ")}. Their state is on the camera tiles and in the Devices checklist.`;
+}
+
+/** The tracking devices and cameras of the session details. `freshnessLabel` is appended to each group header
+ * (e.g. "Tracking — Last known") rather than duplicated per row -- the staleness applies to the whole snapshot,
+ * not individual entries within it. `liveKitCameras` names the cameras the session offers over LiveKit. */
+export function SourceStatusList({
   response,
   live,
   freshnessLabel,
+  liveKitCameras = [],
 }: {
   response: CaptureStatusResponse | null;
   live: boolean;
   freshnessLabel: string | null;
+  liveKitCameras?: readonly string[];
 }) {
   const devices = response?.status?.devices ?? [];
   const cameras = response?.status?.cameras ?? [];
+  const liveKitLine = liveKitCamerasLine(liveKitCameras);
   const suffix = freshnessLabel !== null ? ` — ${freshnessLabel}` : "";
   return (
     <div className="source-groups">
@@ -388,15 +399,16 @@ function SourceStatusList({
       </section>
       <section>
         <h3 className="group-sublabel">Cameras{suffix}</h3>
-        {cameras.length === 0 ? (
-          <p className="empty-note">No cameras selected.</p>
-        ) : (
+        {/* Said only of a session with no camera of either kind: LiveKit cameras are not in the capture status. */}
+        {cameras.length === 0 && liveKitLine === null && <p className="empty-note">No cameras selected.</p>}
+        {cameras.length > 0 && (
           <ul className="source-list">
             {cameras.map((c) => (
               <SourceRow key={c.stream_id} label={c.name} status={c.status} reason={c.reason} error={c.error} live={live} />
             ))}
           </ul>
         )}
+        {liveKitLine !== null && <p className="empty-note">{liveKitLine}</p>}
       </section>
     </div>
   );
@@ -409,10 +421,13 @@ function SessionDetails({
   response,
   live,
   freshnessLabel,
+  liveKitCameras,
 }: {
   response: CaptureStatusResponse | null;
   live: boolean;
   freshnessLabel: string | null;
+  /** The names of the cameras the session offers over LiveKit. */
+  liveKitCameras: readonly string[];
 }) {
   const detailsId = useId();
   const providers = response?.status?.providers ?? [];
@@ -457,7 +472,7 @@ function SessionDetails({
             </dl>
           )}
         </section>
-        <SourceStatusList response={response} live={live} freshnessLabel={freshnessLabel} />
+        <SourceStatusList response={response} live={live} freshnessLabel={freshnessLabel} liveKitCameras={liveKitCameras} />
         <details className="technical-details">
           <summary id={detailsId}>Technical details</summary>
           <pre className="technical-json">{JSON.stringify(response, null, 2)}</pre>
@@ -501,6 +516,8 @@ export default function App() {
   } = useCaptureSession();
   const feedHealth = feedHealthFromPhase(phase);
   const response = snapshot === null ? null : snapshotToLegacyStatus(snapshot);
+  // The hands' devices change with the capture status alone, so the hand view is redrawn for nothing else.
+  const hands = useMemo(() => handDevices(snapshot === null ? null : snapshotToLegacyStatus(snapshot)), [snapshot]);
   const presentation = derivePresentation(response, phase === "connected");
   const recordingActions = buildRecordingActions(sendRecordingCommand);
   // A live take frames the cameras in red, so the state reads from across the room; never from a stale feed.
@@ -793,7 +810,7 @@ export default function App() {
                 <>
                   {handViewShown && (
                     <section className="op-panel op-panel--hands" aria-label="Hand view">
-                      <HandView trackingSample={presentation.live ? trackingSample : null} onHide={hideHandView} />
+                      <HandView trackingSample={presentation.live ? trackingSample : null} onHide={hideHandView} handDevices={hands} />
                     </section>
                   )}
                   {/* Always in the page, so a screen reader hears the change when the panel goes and learns where to bring it back. */}
@@ -810,8 +827,14 @@ export default function App() {
                     <CaptureTree
                       trackingSample={presentation.live ? trackingSample : null}
                       diagnostic={snapshot?.tracking?.diagnostic ?? null}
+                      handDevices={hands}
                     />
-                    <SessionDetails response={response} live={presentation.live} freshnessLabel={presentation.freshnessLabel} />
+                    <SessionDetails
+                      response={response}
+                      live={presentation.live}
+                      freshnessLabel={presentation.freshnessLabel}
+                      liveKitCameras={liveKitStreams(snapshot?.started).map((stream) => stream.name)}
+                    />
                   </section>
                 </>
               )}

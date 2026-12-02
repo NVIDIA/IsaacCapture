@@ -4,9 +4,9 @@
 
 /** The operator health chips: short names, tones, reasons only for problems, and a retained feed never looks healthy. */
 import { describe, expect, it } from "vitest";
-import { DeviceState } from "./captureStatus";
+import { DeviceState, StatusReason } from "./captureStatus";
 import type { CaptureStatusResponse } from "./captureStatus";
-import { chipsNeedingAttention, deriveHealthChips, deviceChipLabel, deviceTone, retainedTone } from "./deviceHealth";
+import { NO_HAND_DEVICES, chipsNeedingAttention, deriveHealthChips, deviceChipLabel, deviceTone, handDevices, retainedTone } from "./deviceHealth";
 
 const device = (id: string, status: number, error = "", reason = 0) => ({
   id,
@@ -118,5 +118,38 @@ describe("tones", () => {
     expect(retainedTone("positive", false)).toBe("neutral");
     expect(retainedTone("critical", false)).toBe("critical");
     expect(retainedTone("positive", true)).toBe("positive");
+  });
+});
+
+describe("handDevices", () => {
+  const hand = (side: string, status: number, reason = 0) => ({ ...device(`manus/hand/${side}`, status, "", reason), path: `/hand/${side}` });
+
+  it("finds each hand's device by the capture session's path and says whether it delivers", () => {
+    const found = handDevices(response([device("openxr/headset", DeviceState.CONNECTED), hand("left", DeviceState.DISCONNECTED, StatusReason.NO_HARDWARE_SIGNAL), hand("right", DeviceState.CONNECTED)], []));
+    expect(found).toEqual({ left: { delivering: false, state: "disconnected" }, right: { delivering: true, state: "connected" } });
+  });
+
+  it("takes a degraded glove to deliver only where the reason is a refused calibration file", () => {
+    const degraded = (reason: number) => handDevices(response([hand("left", DeviceState.DEGRADED, reason)], [])).left;
+    expect(degraded(StatusReason.CALIBRATION_FAILED)).toEqual({ delivering: true, state: "degraded" });
+    // No current data, a device error, and a reason this page was told nothing about.
+    for (const reason of [StatusReason.NO_CURRENT_DATA, StatusReason.DEVICE_ERROR, StatusReason.NONE, 999]) {
+      expect(degraded(reason)).toEqual({ delivering: false, state: "degraded" });
+    }
+  });
+
+  it("takes no other state to deliver", () => {
+    for (const status of [DeviceState.FAILED, DeviceState.UNAVAILABLE, DeviceState.INITIALIZING, DeviceState.UNKNOWN, DeviceState.DISABLED]) {
+      expect(handDevices(response([hand("right", status)], [])).right?.delivering).toBe(false);
+    }
+  });
+
+  it("knows nothing of a hand the capture status reports no device for, or before any status has arrived", () => {
+    expect(handDevices(response([device("openxr/headset", DeviceState.CONNECTED), hand("left", DeviceState.CONNECTED)], [])).right).toBeNull();
+    expect(handDevices(null)).toEqual(NO_HAND_DEVICES);
+    // A device of another kind on a path that only looks alike is nobody's hand.
+    const both = { ...device("acme/hands", DeviceState.DISCONNECTED), path: "/hand/both" };
+    const pathless = { ...device("acme/hand/left", DeviceState.DISCONNECTED), path: null };
+    expect(handDevices(response([both, pathless], []))).toEqual(NO_HAND_DEVICES);
   });
 });

@@ -1,0 +1,89 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# An example sender profile for tools/start_system.py on a station with three GMSL cameras on one Orin whose sender
+# captures through Argus: the profile for an Orin without the SIPL API, where the SIPL example beside this file
+# cannot be built. `deploy_sender.py user@orin check` says which the Orin has (CAMERA_SETTINGS.md, "Which example a
+# station uses"). The head camera and the two wrist cameras are each a mono HEVC stream of one sender. It shows the
+# structure only. Every value that belongs to one station is written PLACEHOLDER_..., with a comment that says where
+# the station finds it, and the launcher refuses the file while one is left. Copy it, fill the copy in and start with
+#
+#   tools/start_system.py ... --sender-config YOUR_COPY --station-config YOUR_STATION_FILE \
+#     --stream-role head=ego --stream-role left_wrist=wrist_left --stream-role right_wrist=wrist_right
+#
+# The station file is one that asks CaptureServer for no camera of its own, such as a copy of
+# recording/egocap/stations/ego_stations.bridged.example.yaml, which names the streams by the ids used here.
+#
+# The launcher gives no stream a role by its name or its place here: --stream-role says which camera each one is.
+# CAMERA_SETTINGS.md describes every key and what three streams share. This file was written from the sender's
+# guide and has not been run on hardware.
+
+version: 1
+capture_backend: argus
+
+network:
+  bind: 0.0.0.0
+  port: 5000  # TCP port the PC receiver connects to; all three streams travel over this one connection
+
+runtime:
+  frames: 0  # 0 = run until stopped
+  kpi: true  # periodic rate and timing statistics in the sender log
+  log_interval_s: 1
+
+# The receiver knows a stream by its place in this list and the bridge by its id, which is also the camera's name on
+# the page, in the recordings and in the calibration solved for it. Keep the ids when the cabling changes.
+streams:
+  - id: head
+    type: mono
+    # The sender's priority stream is the first one at the highest rate: this one, since all three run at one rate.
+    # The other cameras' frames are matched to its frames. A priority stream is captured in the default mode,
+    # mailbox, which keeps the newest frame; the sender refuses one in fifo.
+    capture:
+      mode: mailbox
+    cameras:
+      # The head camera's Argus device index and the index of the sensor mode it runs in. `build/argus_sender
+      # --list-modes`, run in a deployed release on the Orin, lists both for every camera Argus sees. A device
+      # index is Argus's own numbering: it is not the number of the port the camera is cabled to.
+      - {device: PLACEHOLDER_HEAD_ARGUS_DEVICE, mode: PLACEHOLDER_HEAD_SENSOR_MODE}
+    output:
+      codec: hevc
+      # The sensor mode's own size, which `--list-modes` prints. This chain does no resizing on the Orin: the PC
+      # corrects and resizes on its GPU. A smaller size here makes the Orin scale the picture, which the chain is
+      # designed to avoid, and correction on the PC then starts from a scaled picture.
+      width: PLACEHOLDER_HEAD_WIDTH
+      height: PLACEHOLDER_HEAD_HEIGHT
+      # One rate for all three streams, since the bridge runs every stream at one; at most the sensor mode's rate.
+      fps: PLACEHOLDER_FPS
+      # Megabits a second for this stream alone. The three share the link between the Orin and the PC. The
+      # launcher adds the three up and prints the sum; it sets no limit, so the sum must be made to fit what
+      # `deploy_sender.py user@orin linktest` measures there.
+      bitrate_mbps: PLACEHOLDER_HEAD_BITRATE_MBPS
+
+  - id: left_wrist
+    type: mono
+    # fifo: the sender keeps this camera's last two frames and sends the one closest in time to the head's frame.
+    capture:
+      mode: fifo
+    cameras:
+      # As for the head camera.
+      - {device: PLACEHOLDER_LEFT_WRIST_ARGUS_DEVICE, mode: PLACEHOLDER_LEFT_WRIST_SENSOR_MODE}
+    output:
+      codec: hevc
+      width: PLACEHOLDER_LEFT_WRIST_WIDTH  # this camera's sensor mode's own size, as for the head
+      height: PLACEHOLDER_LEFT_WRIST_HEIGHT
+      fps: PLACEHOLDER_FPS  # the same rate as the head stream
+      bitrate_mbps: PLACEHOLDER_LEFT_WRIST_BITRATE_MBPS  # this stream's share of the link
+
+  - id: right_wrist
+    type: mono
+    capture:
+      mode: fifo  # as for the left wrist
+    cameras:
+      # As for the head camera.
+      - {device: PLACEHOLDER_RIGHT_WRIST_ARGUS_DEVICE, mode: PLACEHOLDER_RIGHT_WRIST_SENSOR_MODE}
+    output:
+      codec: hevc
+      width: PLACEHOLDER_RIGHT_WRIST_WIDTH  # this camera's sensor mode's own size, as for the head
+      height: PLACEHOLDER_RIGHT_WRIST_HEIGHT
+      fps: PLACEHOLDER_FPS  # the same rate as the head stream
+      bitrate_mbps: PLACEHOLDER_RIGHT_WRIST_BITRATE_MBPS  # this stream's share of the link

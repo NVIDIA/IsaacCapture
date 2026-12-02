@@ -6,7 +6,7 @@
 import type { ComponentType, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { ADVISORY_NOTE, DEVICES_REFRESH_MS, DevicesTab, type DevicesTabProps } from "./DevicesTab";
+import { ADVISORY_NOTE, DEVICES_REFRESH_MS, DevicesTab, REQUIREMENT_HELP, type DevicesTabProps } from "./DevicesTab";
 import { SettingsHttpError } from "./settingsApi";
 import { OPERATOR_SETTINGS_FIXTURE, TOOLS_FIXTURE } from "./settingsTestDoubles";
 import type { SetupStatus } from "./setupApi";
@@ -86,6 +86,44 @@ describe("a tracking device the station requires", () => {
   });
 });
 
+describe("a tracking device", () => {
+  const gloves = (required: boolean): SetupStatus => ({
+    ...SETUP_READY,
+    checks: [
+      { id: "device:0", group: "tracking", label: "Headset", status: "pass", detail: null, reported_as: "OpenXR headset" },
+      { id: "device:1", group: "tracking", label: "Left glove", status: required ? "fail" : "warn", detail: required ? "disconnected; this station requires it" : "disconnected", reported_as: "Left Manus glove" },
+      { id: "device:2", group: "tracking", label: "Right glove", status: "pass", detail: null, reported_as: "Right Manus glove" },
+      { id: "device:3", group: "tracking", label: "Waist tracker", status: "pass", detail: null, reported_as: null },
+    ],
+  });
+
+  it("has the station's name whether or not it is required, with the capture session's name beside it", async () => {
+    const { state } = await renderTab(gloves(false));
+    const names = () =>
+      within(screen.getByRole("region", { name: "Tracking" }))
+        .getAllByRole("listitem")
+        .map((row) => [row.querySelector(".check-label")?.firstChild?.textContent, row.querySelector(".check-source")?.lastChild?.textContent ?? null]);
+    const named = [
+      ["Headset", "OpenXR headset"],
+      ["Left glove", "Left Manus glove"],
+      ["Right glove", "Right Manus glove"],
+      // A device the session alone names has one name, and no second line repeats it.
+      ["Waist tracker", null],
+    ];
+    expect(names()).toEqual(named);
+    // Requiring the device changes its outcome and its reason, never what the row is called.
+    state.answer = gloves(true);
+    await settle(DEVICES_REFRESH_MS);
+    expect(names()).toEqual(named);
+    expect(rowsOf("Tracking")[1]).toBe("✗Left glove failed, which the capture session calls Left Manus gloveDisconnected; this station requires it");
+  });
+
+  it("shows no second name for a check from a backend that sends none", async () => {
+    await renderTab(SETUP_DEVICE_REQUIRED);
+    expect(document.querySelector(".check-source")).toBeNull();
+  });
+});
+
 describe("a check whose outcome this page does not know", () => {
   it("is shown as unrecognised with its reason, never as passed or not needed", async () => {
     const [first, ...rest] = SETUP_READY.checks.filter((check) => check.group === "system");
@@ -135,7 +173,31 @@ describe("the calibration requirement", () => {
     expect(within(card).getByLabelText("Require calibration files before recording")).toBe(requirement());
     expect(requirement().checked).toBe(false);
     expect(requirement().disabled).toBe(false);
-    expect(within(card).getByText("Off: missing calibration files are shown as a warning and takes are allowed.").id).toBe(requirement().getAttribute("aria-describedby"));
+    expect(within(card).getByText(REQUIREMENT_HELP.off).id).toBe(requirement().getAttribute("aria-describedby"));
+    expect(REQUIREMENT_HELP.off).toBe("Off: missing calibration is shown as a warning and does not hold recording.");
+  });
+
+  it("says what On means once the choice is saved as on, and nothing of Off", async () => {
+    await renderTab(SETUP_UNCALIBRATED, { stationSetup: withRequirement(true) });
+    expect(requirement().checked).toBe(true);
+    const help = document.getElementById(requirement().getAttribute("aria-describedby") ?? "");
+    expect(help?.textContent).toBe(REQUIREMENT_HELP.on);
+    expect(REQUIREMENT_HELP.on).toBe("On: recording is held while calibration this station needs is missing.");
+    expect(screen.queryByText(REQUIREMENT_HELP.off)).toBeNull();
+  });
+
+  it("describes the position the box shows while a new choice is on its way, and the saved one again if it is refused", async () => {
+    let refuse: (reason: Error) => void = () => undefined;
+    const saveRequireCalibration = vi.fn(() => new Promise<void>((_resolve, reject) => (refuse = reject)));
+    await renderTab(SETUP_ADVISED, { saveRequireCalibration });
+    fireEvent.click(requirement());
+    expect(requirement().checked).toBe(true);
+    expect(screen.getByText(REQUIREMENT_HELP.on)).toBeTruthy();
+    refuse(new SettingsHttpError("control token is invalid"));
+    await settle();
+    expect(requirement().checked).toBe(false);
+    expect(screen.getByText(REQUIREMENT_HELP.off)).toBeTruthy();
+    expect(screen.queryByText(REQUIREMENT_HELP.on)).toBeNull();
   });
 
   it("saves the new choice and reads the checklist again at once", async () => {

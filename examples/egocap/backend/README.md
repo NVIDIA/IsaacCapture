@@ -39,7 +39,7 @@ glove calibration or a guided glove calibration makes it do.
 | `GET`/`PUT /api/operator-settings` | The operator's station setup: the camera type (`sensing_gmsl` or `oak_d`), camera roles (`ego`, `wrist_left`, `wrist_right`), the task catalog the recording panel's picker offers (`task_file`), the task it preselects (`preselected_task`) and whether calibration files are required before recording (`require_calibration`, a boolean, `false` by default; see [Start-of-day flow](#start-of-day-flow)). Kept in `.egocap/operator_settings.json` under the recording output (hidden from the recordings browser) (`EGOCAP_OPERATOR_SETTINGS_FILE` overrides the path) so every browser sees the same values. `PUT` names only the fields it changes and uses `X-Control-Token`; legacy JSON `control_token` remains accepted. A wrong token is 403 and bodies above 16 KiB are rejected with 413 before parsing. |
 | `GET`/`POST /api/stations`, `PUT`/`DELETE /api/stations/{id}`, `POST /api/stations/select` | The station registry: the stations an operator chooses between and the one in use. A station is a name, a camera type, the camera filling each role, the tracking devices it requires (`required_devices`) and the capture host address last given to its headset. Kept in `stations.json` beside the operator settings. Every change uses `X-Control-Token` and answers with the new listing; a refusal is a 400 with the specific reason (a duplicate name, a camera in two roles, an unknown field), and an unknown id is 404. The station in use cannot be selected, edited or deleted while a take is being written, and a change that would start a new batch (selecting another station or none, renaming or deleting the station in use) is refused with `recover or discard the interrupted take first` while an interrupted take waits. A station's headset address is listed only when the `GET` carries the token. See [Stations](#stations). |
 | `GET`/`POST /api/station-uptime` | What the station in use is doing now (`ready`, `recording`, or `down` with the reason) and its active and down time between today's first and last take, with each down period as a blocker (`end` is `null` for one that has not ended). It is observed by the backend, never set: `POST` (`X-Control-Token`) only saves the day's notes, with the body `{"station": <the station the notes were written for>, "notes": <text>}`; when that is no longer the station in use the reply is a 409 and nothing is written. `GET` is open, and returns `notes` as an empty string unless it carries `X-Control-Token`: the notes are the operator's free text, and the end-of-day report, which needs the token, is where the page reads them. See [Stations](#stations). |
-| `GET /api/setup` | The start-of-day flow: the four steps' states, the live station checklist (`checks`, each with a `status` of `pass`, `fail`, `warn` or `skip`), `enforced` (whether the checklist gates recording or only advises), `blocked_reason` (why station setup holds a take; only a failed item does) and, when the request carries `X-Control-Token`, `headset`: the capture host address to enter in the headset, the one remembered for the station in use, and whether that one stopped being valid. Everything in one reply describes one station: if the station in use keeps changing while it is gathered the reply is a 503 (`the station in use is changing; try again`). Read-only. See [Start-of-day flow](#start-of-day-flow). |
+| `GET /api/setup` | The start-of-day flow: the four steps' states, the live station checklist (`checks`, each with a `status` of `pass`, `fail`, `warn` or `skip`, and a tracking device's also with `reported_as`, the capture session's own name for it), `enforced` (whether the checklist gates recording or only advises), `blocked_reason` (why station setup holds a take; only a failed item does) and, when the request carries `X-Control-Token`, `headset`: the capture host address to enter in the headset, the one remembered for the station in use, and whether that one stopped being valid. Everything in one reply describes one station: if the station in use keeps changing while it is gathered the reply is a 503 (`the station in use is changing; try again`). Read-only. See [Start-of-day flow](#start-of-day-flow). |
 | `POST /api/setup/livekit-preview` | What the caller's preview receives of each LiveKit camera: `{"page": "<id>", "streams": {"<stream name>": "receiving" \| "silent" \| "no_track" \| "not_connected"}}`. Needs `X-Control-Token`; bodies above 8 KiB are refused with 413, a malformed one with 400 and the reason. Kept in memory per page for six seconds and read by the station checklist, which passes a LiveKit camera only while a report says its frames arrive; it holds no take. See [`../LIVEKIT_PREVIEW.md`](../LIVEKIT_PREVIEW.md#checked-before-a-take). |
 | `GET /api/day-report`, `POST /api/day-report/save`, `POST /api/day-report/correct`, `POST /api/day-report/studio` | The end-of-day report, all with `X-Control-Token`. `GET` returns today's takes for the station in use by session, with a count and duration per disposition (kept, flagged, quarantined, rejected, discarded, pending, recording) read from the recording service's manifests, plus the station's time (`uptime`). `save` writes `<station>_<date>_report.json` beside the daily log and refreshes that log's recorded time. `correct` rewrites the task of one take or a range of a session's takes (`session`, `episodes`, `task`). `studio` relabels the studio of a whole session where it lies (`session`, `studio`) and answers with the label as stored; nothing is moved. A refused or failed correction is a 400 with the reason in `detail`, and with `left_changed` (a list of names) only when a failed correction of either kind could not put a label back. Each take carries `location`, where its data is under the recording output, `studio`, the label it carries now (null when none was recorded), its `reasons` and `warnings` as the sentences the page shows after the take, and `media_removed`. See [End-of-day report](#end-of-day-report). |
 | `POST /api/task-files/import`, `DELETE /api/task-files/{name}` | Import a task catalog the operator supplies — by `name` + `content` (text uploaded from the browser) — into the imported-catalog directory beside the operator settings, once it parses; and remove an imported one. `POST` and `DELETE` use the `X-Control-Token` header (legacy JSON tokens remain accepted for `POST`); `DELETE` refuses removal of the selected catalog (409); imports also refuse replacement of that catalog until it is deselected. Imports appear in `GET /api/task-files` (as `imported`) and shadow a shipped catalog of the same name. |
@@ -245,10 +245,12 @@ The flow is station, devices, record, wrap-up ([`setup_service.py`](egocap_web/s
   a station replaces them`, or `Saved stations cannot be read. Check the registry file's permissions`) until a
   change from the Station tab succeeds; the Station step shows the same. A file that is absent is still "no
   stations", which holds nothing.
-- **A row is renamed only where the station asks.** The checklist calls a device what the Station tab calls it
-  (`Headset`, `Left controller`, `Right controller`, `Left glove`, `Right glove`) only when the station requires
-  that kind. Every other row keeps the capture session's own description, so a station that requires nothing
-  shows exactly the rows it showed before requirements existed.
+- **A device has one name in the checklist.** The checklist calls a device what the Station tab calls it
+  (`Headset`, `Left controller`, `Right controller`, `Left glove`, `Right glove`) whether or not the station
+  requires it, so a row does not change its name when its box is ticked. The capture session's own description
+  of the device is sent beside it as the item's `reported_as` and shown under the name; it is null where the two
+  are one name and for every other item. A device no station can require keeps the session's description as
+  its name.
 - **A calibration take is held only by the devices its tool uses.** The head-camera tool's take uses the headset
   and the controllers, the glove tool's all five (`calibration_service.TOOL_DEVICES`); a required device the
   tool does not use never holds that take, as the calibration item never does. The gloves' calibration goes by
@@ -283,7 +285,10 @@ The flow is station, devices, record, wrap-up ([`setup_service.py`](egocap_web/s
   operator has no pair, a file was refused, or the pair waits for a take to end (see [Gloves](#gloves)). The
   checklist is read without a token, so the item names no operator and no file: `the operator's glove calibration
   is loaded`, and in place of a sentence that names either `the operator in use has no glove calibration that can
-  be used; Glove calibration under Settings, Devices says why`. A request that carries `X-Control-Token` gets the
+  be used; Glove calibration under Settings, Devices says why`. Until a take that names an operator is asked for
+  in a run there is no operator in use, whatever name a page shows, since the backend hears the name only with a
+  take; the item then says that no such take has been asked for yet and that Record loads the calibration.
+  A request that carries `X-Control-Token` gets the
   detail in full (`for Alex: Alex_left.mcal and Alex_right.mcal`, or the sentence that says why). The item holds
   no take through the checklist's last result (`setup_checks.HELD_AT_THE_TAKE`): where calibration is required
   the take itself is refused, by the gate that is asked as the take is admitted, for the take's own operator, a
@@ -766,13 +771,15 @@ capture server, scripted stand-ins or synthetic data:
   start of a take, were measured with the recorder driven by the mock CaptureServer on one development computer,
   and the hardware H.264 encoder was not run. See
   [`../CALIBRATION_TOOLS.md`](../CALIBRATION_TOOLS.md), "Not yet verified on hardware".
-- **Three cameras through the launcher have never been run on an Orin.** No Jetson, GMSL camera or CUDA GPU was
-  at hand: the three-stream start was run against stand-ins for the programs it starts, and
-  `configs/three-camera-settings.example.yaml` holds a placeholder for every station value. A first run must check
-  that each stream arrives as the camera its role says, that each corrected picture is corrected with its own
-  camera's calibration, the GPU's memory and load with three decode, remap and encode pipelines, the bitrate the
-  link between the Orin and the PC carries, that time sync settles for all three streams, and what happens when
-  one camera drops. [`CAMERA_SETTINGS.md`](../CAMERA_SETTINGS.md#not-yet-verified-on-hardware) says how to check each.
+- **Three cameras through the launcher have been run on an Orin once, in one way.** On one station, through the
+  Argus backend, at one frame rate, published as received (not corrected), from the launcher to the page.
+  Everything else of the three-stream start was run against stand-ins for the programs it starts, and both example
+  profiles hold a placeholder for every station value. Not yet run on hardware: three cameras corrected live, each
+  with its own camera's calibration; the SIPL backend with three cameras; a recording of three cameras, and with
+  it that their takes are time-aligned; and what happens when one camera drops. A station still checks for itself
+  which stream is which camera, what its GPU carries with three decode, remap and encode pipelines, and what its
+  link between the Orin and the PC carries. [`CAMERA_SETTINGS.md`](../CAMERA_SETTINGS.md#not-yet-verified-on-hardware) says how
+  to check each.
   The backend's side of it (three cameras read from the launcher's report, the seven files a session of three
   corrected cameras carries, the Rectification tool's and the calibration tools' answers for each role) was run
   on a report made by the launcher's own planning from three synthetic lenses, never on a report of a real run.

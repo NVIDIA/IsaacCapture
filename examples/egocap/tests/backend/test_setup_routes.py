@@ -168,7 +168,7 @@ def test_the_flow_and_the_live_checklist_are_read_openly(tmp_path, monkeypatch):
     world.headset_connected = False
     warned = client.get("/api/setup").json()
     assert warned["blocked_reason"] is None
-    assert _steps(warned)["devices"] == ("done", "Headset: disconnected; takes are not held")
+    assert _steps(warned)["devices"] == ("done", "Headset: disconnected; recording is not blocked")
     assert {item["status"] for item in warned["checks"]} == {"pass", "warn", "skip"}
     world.tracking_fresh = False
     held = client.get("/api/setup").json()
