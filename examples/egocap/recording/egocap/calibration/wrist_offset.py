@@ -257,6 +257,7 @@ def _palm_axes(side: str, hand_local: np.ndarray) -> tuple[np.ndarray, np.ndarra
     finger's. None for a skeleton with a knuckle missing or all of them in one place."""
     knuckles = joints_in_wrist(side, hand_local)[list(_KNUCKLE_SLOTS)]
     fingers = _unit(knuckles.mean(axis=0))
+    # A missing knuckle has no position, and knuckles at the wrist give the palm no length.
     if fingers is None:
         return None
     across = knuckles[0] - knuckles[-1]
@@ -268,16 +269,19 @@ def _palm_axes(side: str, hand_local: np.ndarray) -> tuple[np.ndarray, np.ndarra
 def _expected_axes(sample: HandSample, side: str) -> tuple[np.ndarray, np.ndarray] | None:
     """Which way the fingers and the thumb side of a hand held in front of its wearer most often lie, in the
     controller's axes: the fingers away from where that arm's elbow hangs, the thumb toward the body's
-    middle and upward. None when the camera gives no sideways direction to tell the middle by."""
+    middle and upward. None when the camera gives no sideways direction to tell the middle by, or the
+    controller is where the elbow is taken to hang and so points nowhere from it."""
     world_camera = invert_pose(sample.T_camera_world)
     # The camera's X axis runs to the wearer's right; its level part is the direction across the body.
     right = _unit(world_camera[:3, 0] - (world_camera[:3, 0] @ _UP) * _UP)
+    # A camera turned on its side has no level part of that axis.
     if right is None:
         return None
     toward_middle = right if side == "left" else -right
     controller = sample.controller_world[side]
     elbow = world_camera[:3, 3] - _ELBOW_BELOW_HEAD_M * _UP - _ELBOW_OUT_M * toward_middle
     fingers = _unit(controller[:3, 3] - elbow)
+    # A controller at the elbow itself has no direction from it.
     if fingers is None:
         return None
     # Both in the controller's own axes, where a fixed mounting keeps the hand's axes fixed.
