@@ -668,3 +668,40 @@ def test_unfinished_jobs_are_tracked_per_episode(tmp_path):
     result = runner.run(stuck, {})
     log.close()
     assert result.unfinished == {"e1": 1} and list(result.states) == [job.ident]
+
+
+@pytest.mark.parametrize("where", ["inside", "equal", "around"])
+def test_a_work_directory_overlapping_a_raw_episode_is_refused_and_nothing_is_written(tmp_path, where):
+    root = tree(tmp_path, ("e1",))
+    episode = root / "e1"
+    work = {"inside": episode / "work", "equal": episode, "around": tmp_path}[where]
+    before = sorted(p for p in tmp_path.rglob("*"))
+    code, message = start_run(root, work, ["base"], make_registry(Recorder()), progress=quiet_progress())
+    assert code == EXIT_USAGE
+    # An equal work dir is pruned from the scan as the work directory, so it reports an empty scan instead.
+    assert "overlaps a raw episode" in message or where == "equal"
+    assert sorted(p for p in tmp_path.rglob("*")) == before
+
+
+def test_resume_from_another_working_directory_finds_episodes_given_relative_paths(tmp_path, monkeypatch):
+    recorder = Recorder()
+    root = tree(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    stop = InterruptWhen(lambda c: c.jobs_settled >= 2)
+    code, _ = start_run(
+        pathlib.Path("recordings"),
+        pathlib.Path("work"),
+        ["mid"],
+        make_registry(recorder),
+        run_id="r1",
+        progress=stop,
+        settings=RunSettings(workers=1),
+    )
+    assert code == EXIT_INTERRUPTED
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    code, _ = resume_run("r1", pathlib.Path("..") / "work", make_registry(recorder), progress=quiet_progress())
+    assert code == EXIT_OK
+    assert summary_of(tmp_path / "work", "r1")["outcomes"]["produced"] == 6
+    assert root.is_dir()

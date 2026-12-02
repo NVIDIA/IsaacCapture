@@ -6,12 +6,13 @@ import json
 import re
 import runpy
 import sys
+from pathlib import Path
 
 import pytest
 import zarr
 from batch_support import Clock, FakeStream, Recorder, make_episode, make_registry
 
-from batch_processing.__main__ import main
+from batch_processing.__main__ import _parse_options, main
 from batch_processing.episodes import Episode
 from batch_processing.processes import default_registry
 from batch_processing.processes.inventory import INVENTORY
@@ -74,7 +75,7 @@ def test_inventory_describes_a_real_episode(tmp_path):
         tmp_path / "ep",
         sources={
             "hand": {"times": [1.0, 2.0, 3.0], "sequence": True, "field": "pos"},
-            "scene": {"times": [0.5, float("nan"), 0.25], "receive_time": False},
+            "scene": {"times": [2.0, float("nan"), 1.0, 4.0, 0.25], "receive_time": False},
             "single": {"times": [4.0]},
             "allnan": {"times": [float("nan")]},
         },
@@ -93,6 +94,8 @@ def test_inventory_describes_a_real_episode(tmp_path):
         "rows": 3,
         "first_capture_time": 1.0,
         "last_capture_time": 3.0,
+        "earliest_capture_time": 1.0,
+        "latest_capture_time": 3.0,
         "monotonic": True,
         "has_receive_time": True,
         "has_source_sequence": True,
@@ -100,14 +103,19 @@ def test_inventory_describes_a_real_episode(tmp_path):
         "fields": ["pos"],
     }
     assert scene["has_receive_time"] is False and scene["monotonic"] is False and not scene["has_video"]
-    assert (scene["first_capture_time"], scene["last_capture_time"]) == (0.5, 0.25)
+    assert (scene["first_capture_time"], scene["last_capture_time"]) == (2.0, 0.25)
+    assert (scene["earliest_capture_time"], scene["latest_capture_time"]) == (0.25, 4.0)
     assert inventory["sources"]["single"]["monotonic"] is True
     assert inventory["sources"]["allnan"]["first_capture_time"] is None
     assert inventory["sources"]["allnan"]["rows"] == 1
-    assert inventory["duration_seconds"] == 4.0 - 0.5
+    assert inventory["duration_seconds"] == 4.0 - 0.25
     assert inventory["attributes"] == {"label": "t", "n": 3, "ok": True}
     assert result.coverage == {"duration_seconds": inventory["duration_seconds"], "sources": 4}
     assert result.payloads[0].path == "inventory.json"
+
+
+def test_cli_accepts_an_option_with_an_empty_value(tmp_path):
+    assert _parse_options(["p.x="]) == {"p": {"x": ""}}
 
 
 def test_inventory_of_an_episode_with_no_rows_has_zero_duration(tmp_path):
@@ -173,11 +181,11 @@ def test_cli_options_reach_the_process(tmp_path, capsys):
     assert main([*argv, "--option", "mid.mode=z", "--option", "mid.flag=true"], registry) == 0
     summary = json.loads((work / "runs" / "r1" / "summary.json").read_text())
     artifact = summary["episodes"]["e1"]["jobs"]["mid"]["artifact"]
-    body = open(f"{artifact}/mid.txt").read()
+    body = (Path(artifact) / "mid.txt").read_text()
     assert "'mode': 'z'" in body and "'flag': True" in body
 
 
-@pytest.mark.parametrize("option", ["noequals", "nodot=1", ".x=1", "p.=1"])
+@pytest.mark.parametrize("option", ["noequals", "nodot=1", ".x=1", "p.=1", "p.x"])
 def test_cli_rejects_a_malformed_option(tmp_path, capsys, option):
     argv = ["run", str(tmp_path), "--process", "solo", "--work-dir", str(tmp_path / "w"), "--option", option]
     assert main(argv, make_registry(Recorder())) == 2

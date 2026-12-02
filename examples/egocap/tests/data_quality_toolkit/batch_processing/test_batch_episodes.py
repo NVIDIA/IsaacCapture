@@ -90,6 +90,25 @@ def test_scan_records_an_unreadable_subtree_and_carries_on(tmp_path):
     assert not result.complete
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+def test_scan_records_a_folder_that_can_be_entered_but_not_listed(tmp_path):
+    unlistable = tmp_path / "unlistable"
+    unlistable.mkdir()
+    unlistable.chmod(0o100)
+    try:
+        result = scan(tmp_path)
+    finally:
+        unlistable.chmod(0o700)
+    assert [u["path"] for u in result.unreadable] == [str(unlistable)]
+
+
+def test_scan_searches_below_a_readable_group_that_is_not_an_episode(tmp_path):
+    (tmp_path / "plain_group").mkdir()
+    (tmp_path / "plain_group" / "zarr.json").write_text(json.dumps({"zarr_format": 3}))
+    make_episode(tmp_path / "plain_group" / "ep")
+    assert [e.episode_id for e in scan(tmp_path).episodes] == ["plain_group/ep"]
+
+
 def test_scan_of_an_empty_tree_and_a_missing_path(tmp_path):
     assert scan(tmp_path).episodes == []
     missing = scan(tmp_path / "nope")
@@ -215,3 +234,44 @@ def test_episode_json_scan_result_and_safe_name(tmp_path):
     assert ScanResult().complete
     assert safe_name("a/b") != safe_name("a_b")
     assert safe_name("///").startswith("episode-")
+
+
+def test_scan_skips_aligned_copies_and_dot_prefixed_staging_beside_a_raw_episode(tmp_path):
+    attrs = {"recording_episode_id": "same"}
+    make_episode(tmp_path / "group" / "episode_0", attrs=attrs)
+    make_episode(tmp_path / "group_aligned" / "episode_0", attrs=attrs)
+    make_episode(tmp_path / ".staging" / "episode_0", attrs=attrs)
+    result = scan(tmp_path)
+    assert [e.episode_id for e in result.episodes] == ["group/episode_0"]
+    assert result.conflicts == [] and result.complete
+
+
+def test_a_non_utf8_file_name_neither_aborts_the_scan_nor_breaks_safe_name(tmp_path):
+    ep = make_episode(tmp_path / "ep")
+    odd = os.fsdecode(bytes(ep) + b"/odd-\xff.bin")
+    with open(os.fsencode(odd), "wb") as handle:
+        handle.write(b"x")
+    assert len(source_revision(ep)) == 16
+    assert [e.episode_id for e in scan(tmp_path).episodes] == ["ep"]
+    assert safe_name(os.fsdecode(b"odd-\xff")).startswith("odd-")
+
+
+def test_unreadable_group_metadata_makes_the_scan_incomplete(tmp_path):
+    broken = tmp_path / "broken"
+    broken.mkdir()
+    (broken / "zarr.json").write_text("{oops")
+    result = scan(tmp_path)
+    assert result.episodes == [] and not result.complete
+    assert [u["path"] for u in result.unreadable] == [str(broken)]
+    assert result.unreadable[0]["reason"].startswith("zarr.json unreadable")
+
+
+def test_a_relative_manifest_entry_resolves_against_the_manifest_directory(tmp_path, monkeypatch):
+    make_episode(tmp_path / "lists" / "ep")
+    (tmp_path / "lists" / "m.json").write_text(json.dumps(["ep"]))
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    result = scan(tmp_path / "lists" / "m.json")
+    assert [e.path for e in result.episodes] == [tmp_path / "lists" / "ep"]
+    assert result.complete

@@ -5,8 +5,9 @@
 """Find the episodes under a path, once, before any process runs.
 
 A scan walks a tree, registers each directory that holds a supported episode layout and does not descend into
-it, so an episode's own chunk directories are never visited. It reads only names, sizes and small metadata
-files; it never decodes video and never writes. The result is a frozen, sorted list.
+it, so an episode's own chunk directories are never searched for episodes. It reads names, sizes, modification
+times and small metadata files, and lists every file of each episode it registers; it never decodes video and
+never writes. The result is a frozen, sorted list.
 """
 
 from __future__ import annotations
@@ -20,11 +21,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-#: Directory names that are never episodes and never searched: a take still being written, recorder bookkeeping.
-_SKIPPED_SUFFIXES = (".pending",)
-_SKIPPED_NAMES = (".recording",)
-#: Attribute the recorder stamps on every episode it writes; used only to spot two paths claiming one identity.
-IDENTITY_ATTR = "recording_episode_id"
+from egocap.recording.constants import PENDING_SUFFIX
+from egocap.recording.episode_layout import IDENTITY_ATTR
+
+#: Never episodes and never searched: a take still being written, recorder bookkeeping and staging (dot-prefixed)
+#: and the auto-aligner's copies of raw takes, which carry the raw take's identity.
+_SKIPPED_SUFFIXES = (PENDING_SUFFIX, "_aligned")
 
 
 @dataclass(frozen=True)
@@ -71,6 +73,25 @@ def _zarr_metadata(path: Path) -> dict[str, Any] | None:
     return None
 
 
+def _metadata_error(path: Path) -> str | None:
+    """Why a group metadata file that exists could not be read, or None when it is absent or readable."""
+    for name in ("zarr.json", ".zgroup"):
+        try:
+            marker = path / name
+            if not marker.is_file():
+                continue
+            json.loads(marker.read_text())
+        except (OSError, ValueError) as exc:
+            return f"{name} unreadable: {exc}"
+        return None
+    return None
+
+
+def _is_skipped(name: str) -> bool:
+    """Whether a directory name is never searched; see ``_SKIPPED_SUFFIXES``."""
+    return name.startswith(".") or name.endswith(_SKIPPED_SUFFIXES)
+
+
 def is_episode(path: Path) -> bool:
     """Whether path is an episode: a Zarr group with at least one source group that stores capture times."""
     if _zarr_metadata(path) is None:
@@ -108,7 +129,10 @@ def source_revision(path: Path) -> str:
             elif entry.is_file():
                 stat = entry.stat()
                 relative = Path(entry.path).relative_to(path).as_posix()
-                digest.update(f"{relative}\0{stat.st_size}\0{stat.st_mtime_ns}\n".encode())
+                # surrogateescape: a name with bytes that are not UTF-8 must still hash, not abort the scan.
+                digest.update(
+                    f"{relative}\0{stat.st_size}\0{stat.st_mtime_ns}\n".encode("utf-8", "surrogateescape")
+                )
     return digest.hexdigest()[:16]
 
 
@@ -121,7 +145,7 @@ def _episode_id(root: Path, path: Path) -> str:
 def safe_name(episode_id: str) -> str:
     """The id as one directory name, made unique by a hash of the original so two ids never collide."""
     cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", episode_id).strip("._") or "episode"
-    return f"{cleaned[:60]}-{hashlib.sha256(episode_id.encode()).hexdigest()[:8]}"
+    return f"{cleaned[:60]}-{hashlib.sha256(episode_id.encode('utf-8', 'surrogateescape')).hexdigest()[:8]}"
 
 
 def scan(
@@ -183,6 +207,10 @@ def _walk(
         # An episode owns its subdirectories; descending would visit every chunk directory.
         register(root, directory)
         return
+    if (reason := _metadata_error(directory)) is not None:
+        # Unreadable metadata is not "no episode here": record it so the scan is not reported complete.
+        result.unreadable.append({"path": str(directory), "reason": reason})
+        return
     try:
         children = sorted(c for c in directory.iterdir() if c.is_dir())
     except OSError as exc:
@@ -190,7 +218,7 @@ def _walk(
         result.unreadable.append({"path": str(directory), "reason": str(exc)})
         return
     for child in children:
-        if child.name in _SKIPPED_NAMES or child.name.endswith(_SKIPPED_SUFFIXES):
+        if _is_skipped(child.name):
             continue
         _walk(root, child, skip, result, register, on_progress)
 
@@ -217,6 +245,10 @@ def _scan_manifest(manifest: Path, result: ScanResult, register: Callable[..., N
             result.unreadable.append({"path": str(manifest), "reason": f"entry without a source path: {entry!r}"})
             continue
         path = Path(raw)
+        if not path.is_absolute():
+            path = (
+                manifest.parent / path
+            )  # relative entries are relative to the manifest, not the working directory
         result.folders_visited += 1
         if not is_episode(path):
             result.unreadable.append({"path": raw, "reason": "not a supported episode layout"})

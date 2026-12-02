@@ -33,8 +33,9 @@ a run.
   a product is settled as `unavailable` without running. A raising job fails alone and is retried up to
   `--retries` times; retries are not counted in the progress denominator.
 - **Outcomes.** `produced`, `reused`, `unavailable` (required evidence missing: not a failure) and `failed`. The
-  exit status is 0 when the run is complete, 1 for failed or unsettled jobs or incomplete discovery, 2 for a bad
-  request or an empty scan, 130 when interrupted.
+  exit status is 0 when the run is complete, 1 for failed or unsettled jobs, incomplete discovery or conflicting
+  episode identities, 2 for a bad request, an empty scan, ambiguous episode ids or a `--work-dir` that overlaps a
+  raw episode, 130 when interrupted.
 
 ## Storage
 
@@ -72,4 +73,4 @@ framework.
 
 Local files only; S3 discovery is a future extension to the scan step. Workers are threads, so a process doing
 heavy native work should release the interpreter lock or be run with `--workers 1`. A source revision fingerprints
-the episode and source directories (names, sizes, modification times), not chunk contents.
+every file of the episode, chunks included (names, sizes, modification times), not file contents.

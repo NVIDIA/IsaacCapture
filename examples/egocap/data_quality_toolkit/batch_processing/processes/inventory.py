@@ -32,6 +32,8 @@ def _source_record(group: zarr.Group, name: str, has_video: bool) -> dict[str, A
         "rows": rows,
         "first_capture_time": float(finite[0]) if finite.size else None,
         "last_capture_time": float(finite[-1]) if finite.size else None,
+        "earliest_capture_time": float(finite.min()) if finite.size else None,
+        "latest_capture_time": float(finite.max()) if finite.size else None,
         "monotonic": bool(np.all(np.diff(capture) >= 0)) if rows > 1 else True,
         "has_receive_time": "receive_time" in source,
         # None of these means the recording does not say: it is not a statement that nothing was lost.
@@ -53,9 +55,9 @@ def _run(context: JobContext) -> ProcessResult:
         if "capture_time" in group[name]:
             sources[name] = _source_record(group, name, (path / f"{name}.mp4").is_file())
     spans = [
-        (s["first_capture_time"], s["last_capture_time"])
+        (s["earliest_capture_time"], s["latest_capture_time"])
         for s in sources.values()
-        if s["first_capture_time"] is not None
+        if s["earliest_capture_time"] is not None
     ]
     duration = (max(e for _, e in spans) - min(b for b, _ in spans)) if spans else 0.0
     inventory = {

@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Terminal progress for a run. Only the coordinator ever draws; workers report through the log.
+"""Terminal progress for a run. Only the coordinator ever draws; workers never touch the terminal or the log.
 
 On a terminal the status redraws in place. When output is redirected it prints timestamped lines at a fixed
 interval and once at the end, with the same counts, so a log file shows how far the run got.

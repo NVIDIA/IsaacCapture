@@ -20,9 +20,9 @@ def _parse_options(items: Sequence[str]) -> dict[str, dict[str, str]]:
     """Turn ``process.option=value`` arguments into per-process option overrides."""
     overrides: dict[str, dict[str, str]] = {}
     for item in items:
-        name, _, value = item.partition("=")
-        process, _, option = name.partition(".")
-        if not (process and option and _):
+        name, equals, value = item.partition("=")
+        process, dot, option = name.partition(".")
+        if not (process and option and dot and equals):
             raise ValueError(f"--option must look like process.option=value, got {item!r}")
         overrides.setdefault(process, {})[option] = value
     return overrides

@@ -11,6 +11,7 @@ independent of the others and of the terminal.
 from __future__ import annotations
 
 import json
+import os
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -36,8 +37,8 @@ from .runstate import (
 from .summary import build_summary, scan_record
 
 EXIT_OK = 0
-EXIT_PROBLEMS = 1  # failed jobs, unsettled jobs or incomplete discovery
-EXIT_USAGE = 2  # a bad request, an empty scan or an unusable run
+EXIT_PROBLEMS = 1  # failed jobs, unsettled jobs, incomplete discovery or conflicting episode identities
+EXIT_USAGE = 2  # a bad request, an empty scan, ambiguous episode ids, an overlapping work dir or an unusable run
 EXIT_INTERRUPTED = 130
 
 
@@ -75,12 +76,13 @@ def start_run(
 ) -> tuple[int, str]:
     """Scan ``source``, freeze the plan under a new run id and run it. Returns ``(exit status, message)``."""
     progress = progress or Progress()
+    # Stored paths must not depend on the directory a later resume is started from.
+    source, work_dir = Path(os.path.abspath(source)), Path(os.path.abspath(work_dir))
     try:
         # Validate names and options before touching the filesystem, so a typo costs nothing.
         build_plan([], registry, targets, overrides)
     except (RegistryError, ValueError) as exc:
         return EXIT_USAGE, str(exc)
-    work_dir.mkdir(parents=True, exist_ok=True)
     found = scan(source, work_dir, progress.scan)
     progress.scan(found.folders_visited, len(found.episodes), final=True)
     if not found.episodes:
@@ -93,6 +95,13 @@ def start_run(
         # Two episodes under one id cannot be told apart in jobs, products or the summary: refuse before any work.
         lines = [f"  {c['episode_id']}: " + " and ".join(c["paths"]) for c in ambiguous]
         return EXIT_USAGE, "ambiguous episode ids; nothing was run:\n" + "\n".join(lines)
+    overlapping = [e for e in found.episodes if _overlaps(work_dir, e.path)]
+    if overlapping:
+        # Derived output must never be written into, or around, a raw recording.
+        return EXIT_USAGE, "--work-dir overlaps a raw episode; nothing was written:\n" + "\n".join(
+            f"  {e.path}" for e in overlapping
+        )
+    work_dir.mkdir(parents=True, exist_ok=True)
     run_id = run_id or new_run_id()
     directory = run_dir(work_dir, run_id)
     if (directory / RUN_MANIFEST).exists():
@@ -106,6 +115,12 @@ def start_run(
         )
 
 
+def _overlaps(work_dir: Path, episode: Path) -> bool:
+    """Whether the output directory is the episode, inside it or around it."""
+    a, b = work_dir.resolve(), episode.resolve()
+    return a == b or a.is_relative_to(b) or b.is_relative_to(a)
+
+
 def resume_run(
     run_id: str,
     work_dir: Path,
@@ -116,6 +131,7 @@ def resume_run(
 ) -> tuple[int, str]:
     """Reopen a saved run, verify its sources and finish whatever is outstanding."""
     progress = progress or Progress()
+    work_dir = Path(os.path.abspath(work_dir))
     directory = run_dir(work_dir, run_id)
     try:
         manifest = json.loads((directory / RUN_MANIFEST).read_text())
