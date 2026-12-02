@@ -295,7 +295,7 @@ async def world(tmp_path):
 
 
 async def test_the_calibration_tools_know_each_of_the_three_cameras_as_corrected_and_refuse_its_lens_take(world):
-    overview = await world.service.overview(None)
+    overview = await world.service.overview()
     assert [(camera["role"], camera["camera"]) for camera in overview["cameras"]] == ASSIGNED
     assert [camera["rectified"] for camera in overview["cameras"]] == [True, True, True]
     assert [camera["video_room"] for camera in overview["cameras"]] == [True, True, True]
@@ -317,7 +317,7 @@ async def test_a_camera_published_as_received_beside_corrected_ones_is_the_only_
     world.calibration = run.calibration
     world.offered = frozenset(NAMES)
     try:
-        overview = await world.service.overview(None)
+        overview = await world.service.overview()
         assert [camera["rectified"] for camera in overview["cameras"]] == [True, False, True]
         await refused(
             world.service.start_recording({**CAMERA_TAKE, "role": "wrist_right", "mode": "intrinsic"}),
@@ -337,7 +337,7 @@ async def test_a_station_that_gives_its_roles_to_no_bridged_camera_is_told_so_by
     world.roles.update({role: None for role in ROLE_INTRINSICS})
     world.calibration = run.calibration
     try:
-        overview = await world.service.overview(None)
+        overview = await world.service.overview()
         # The tools go by the station's roles; what the launcher bridges under each is said beside them.
         assert [camera["camera"] for camera in overview["cameras"]] == [None, None, None]
         assert overview["rectification"]["notes"] == [
