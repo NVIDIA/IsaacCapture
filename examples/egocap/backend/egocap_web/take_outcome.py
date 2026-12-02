@@ -39,6 +39,8 @@ from .recording_adapter import MANUS_GLOVE_SOURCE, PICO_CONTROLLER_SOURCE
 
 __all__ = [
     "NEEDS_RESTART",
+    "NOT_RECOVERABLE_ENCODER_RUNNING",
+    "STILL_RUNNING_AFTER_RETRY",
     "OUTCOMES",
     "STORAGE_SENTENCES",
     "describe_manifest",
@@ -300,16 +302,27 @@ _VIDEO_UNFINISHED = (
 #: still running after it was asked to stop, terminated and killed. Nothing this backend can do ends that.
 _ENCODER_STILL_RUNNING = "encoder still running after it was killed"
 _ENCODER_RUNNING = (
-    "A video encoder of this take is still running after it was killed; restart the backend before recording "
-    "again."
+    "A video encoder of this take was still running when the take was stopped. Discard the take again; if that "
+    "fails, restart the backend."
 )
 #: The two sentences about an encoder: each is about what this backend holds now, not about the take's history.
 _ENCODER_SENTENCES = (_VIDEO_UNFINISHED, _ENCODER_RUNNING)
-#: Why Recover and Discard are refused for a take whose video encoder outlived a kill, and the way out.
+#: What can be done with a take whose video encoder outlived a kill. The recorder tries again at every discard,
+#: and a process that was slow to die is gone by then; only when it is not does the backend have to be restarted.
 NEEDS_RESTART = (
-    "Nothing can be done with this take while this backend runs: a video encoder of it is still running after "
-    "it was killed, so Discard cannot remove the take. Restart the backend. The take is then listed among the "
-    "takes waiting for a decision, where it can be discarded."
+    "A video encoder of this take was still running after it was killed, so the take was kept. Discard tries "
+    "again to stop it and removes the take. If that fails, restart the backend; the take is then listed among "
+    "the takes waiting for a decision, where it can be discarded."
+)
+#: What a discard of such a take is answered with when the encoder outlived the kill once more.
+STILL_RUNNING_AFTER_RETRY = (
+    "The take's video encoder is still running after it was killed again, so the take was kept. Restart the "
+    "backend; the take is then listed among the takes waiting for a decision, where it can be discarded."
+)
+#: Why Recover is refused for such a take.
+NOT_RECOVERABLE_ENCODER_RUNNING = (
+    "This take cannot be recovered: a video encoder of it was still running when it was stopped. Discard it; if "
+    "that fails, restart the backend."
 )
 #: What can be done with a take whose encoder did not confirm that it finished, whatever phase its record is in.
 _DISCARD_STOPS_ENCODER = (
@@ -324,11 +337,12 @@ def _encoder_unconfirmed(note: str) -> bool:
 
 
 def needs_restart(pending: PendingEpisode) -> bool:
-    """Whether a pending take is one only a restart of this backend lets go of.
+    """Whether a pending take is one whose encoder outlived a kill when the take was last stopped.
 
-    A discard stops a take's encoders by force. This is the take for which that failed: an encoder was still
-    running after it was killed, so its data was kept. Read from why the take is pending now, not from the
-    notes kept in its record: those outlive the restart, the encoder does not.
+    A discard stops a take's encoders by force. This is the take for which that failed, so its data was kept.
+    It says what was found then, not what is so now: another discard tries again, and a restart of this
+    backend is needed only when that fails too. Read from why the take is pending now, not from the notes
+    kept in its record: those outlive the restart, the encoder does not.
     """
     return any(_ENCODER_STILL_RUNNING in note for note in pending.issues)
 
@@ -541,11 +555,11 @@ def describe_pending(pending: PendingEpisode, *, current: bool, cameras_known: b
     ``cameras_known`` is False while no camera has been accepted: a complete take's settings cannot be compared
     with anything then, so ``recoverable_known`` is false and its ``recoverable`` is not a finding: the page
     says nothing either way. ``recoverable`` itself stays a boolean, so a page that does not know the new field
-    still reads the row. ``discardable`` is false for a record nothing may act on, and for a take that
-    ``needs_restart``: a video encoder of it outlived a kill, so neither command can work until the backend is
-    restarted, and neither is offered. ``blocks_new_batch`` is true while this backend holds an encoder of the
-    take at all: its session cannot be closed until the take is discarded or, when it ``needs_restart``, the
-    backend restarted.
+    still reads the row. ``discardable`` is false only for a record nothing may act on. ``needs_restart`` is
+    true for a take whose video encoder outlived a kill at its last discard: Discard is still offered, since
+    the recorder tries again, and its sentences say that the backend has to be restarted if that fails.
+    ``blocks_new_batch`` is true while this backend holds an encoder of the take at all: its session cannot be
+    closed until the take is discarded or the backend restarted.
     """
     held, restart = encoder_held(pending), needs_restart(pending)
     notes = public_notes([*pending.recorded_issues, *pending.issues])
@@ -574,7 +588,7 @@ def describe_pending(pending: PendingEpisode, *, current: bool, cameras_known: b
         # A take whose encoder is in doubt is never finished from the page, whatever its record says.
         "recoverable": pending.recoverable and not held,
         "recoverable_known": not unknown,
-        "discardable": not pending.misplaced and not restart,
+        "discardable": not pending.misplaced,
         "needs_restart": restart,
         "blocks_new_batch": held,
         "current": current,

@@ -12,6 +12,7 @@ EGOCAP_TEST_NVENC=1 to opt in on a real GPU.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import queue
@@ -151,6 +152,57 @@ class _FakeFfmpeg:
 
     def wait_until_ready(self, timeout: float = 5.0) -> None:
         _wait_until(self._ready_file.exists, timeout=timeout, what="fake ffmpeg ready marker")
+
+
+#: How long one test of this file may take before it is failed: a writer or a stand-in that hangs must not
+#: hang the run.
+_TEST_SECONDS = 120
+
+
+@pytest.fixture(autouse=True)
+def no_test_hangs_the_run():
+    """Fail a test that exceeds ``_TEST_SECONDS`` instead of waiting on it for ever."""
+
+    def on_timeout(_signum, _frame):
+        raise TimeoutError(f"test exceeded {_TEST_SECONDS}s")
+
+    previous = signal.signal(signal.SIGALRM, on_timeout)
+    signal.alarm(_TEST_SECONDS)
+    try:
+        yield
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+@pytest.fixture(autouse=True)
+def no_writer_outlives_its_test(monkeypatch):
+    """End every FFmpeg pipe writer a test left running, so a failed test cannot keep pytest from exiting.
+
+    The writer's thread is not a daemon and waits for frames for ever, and its stand-in encoder can be one that
+    never ends. A test that fails before it released its writer would leave both behind. Each writer made
+    during the test is noted, and whatever is still running afterwards is killed and joined here.
+    """
+    made = []
+    start = vwb.FFmpegPipeBackend._start
+
+    def noted(self):
+        """Start the writer as it is, and remember it."""
+        made.append(self)
+        start(self)
+
+    monkeypatch.setattr(vwb.FFmpegPipeBackend, "_start", noted)
+    yield
+    for writer in made:
+        proc, thread, waiting = writer._proc, writer._thread, writer._queue
+        if proc is not None and proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=10.0)
+        if waiting is not None:
+            with contextlib.suppress(queue.Full):
+                waiting.put_nowait(None)
+        if thread is not None:
+            thread.join(timeout=10.0)
 
 
 @pytest.fixture

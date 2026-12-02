@@ -121,15 +121,14 @@ confirm that it finished this take's video, so the take was not saved. Discard t
 encoder*. It is never offered Recover. Until it is discarded its session cannot be closed, so New batch is held
 (*Discard the interrupted take first ...*) and a change of station is refused in the same words.
 
-One kind of interrupted take is left with no button, on the page or in a tool: a take whose encoder is still
-running after it was killed. Nothing the backend can do ends that. Every place says so in place of offering what
-cannot work: the take's row and the tool's block read *A video encoder of this take is still running after it
-was killed; restart the backend before recording again*, then *Nothing can be done with this take while this
-backend runs: ... Restart the backend. The take is then listed among the takes waiting for a decision, where it
-can be discarded*; the status bar reads `RESTART`; Record and New batch are held with the same reason; and a tool
-refuses its start with *a video encoder of the interrupted take is still running after it was killed, so the
-take can be neither recovered nor discarded; restart the backend before recording again*. After the restart the
-take holds nothing, and its row offers Discard.
+One kind of interrupted take may need a restart of the backend: a take whose encoder was still running after it
+was killed. Its data is kept, and its row and the tool's block read *A video encoder of this take was still
+running when the take was stopped. Discard the take again; if that fails, restart the backend*, with **Discard
+take 3** and no Recover. The recorder tries again at that Discard, and an encoder that was only slow to die is
+gone by then: the take is removed and recording goes on. When the encoder outlives the kill again, the Discard
+is answered *The take's video encoder is still running after it was killed again, so the take was kept. Restart
+the backend; ...*. Until one of the two ends it, Record, New batch, a tool's start and a change of station are
+refused with the same advice. After a restart the take holds nothing, and its row offers Discard.
 
 ## The calibration directory
 

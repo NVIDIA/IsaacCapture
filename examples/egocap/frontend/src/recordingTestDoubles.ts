@@ -45,9 +45,9 @@ export const DROP_WARNINGS = [
 
 /** What Recover would do to a take cut off while it was being written. */
 /** The backend's two sentences for a take whose video encoder outlived a kill: why it waits, and the way out. */
-export const ENCODER_NOT_STOPPED = "A video encoder of this take is still running after it was killed; restart the backend before recording again.";
+export const ENCODER_NOT_STOPPED = "A video encoder of this take was still running when the take was stopped. Discard the take again; if that fails, restart the backend.";
 export const RESTART_NOTE =
-  "Nothing can be done with this take while this backend runs: a video encoder of it is still running after it was killed, so Discard cannot remove the take. Restart the backend. The take is then listed among the takes waiting for a decision, where it can be discarded.";
+  "A video encoder of this take was still running after it was killed, so the take was kept. Discard tries again to stop it and removes the take. If that fails, restart the backend; the take is then listed among the takes waiting for a decision, where it can be discarded.";
 /** The backend's two sentences for a take whose encoder did not confirm it finished the video: a discard ends it. */
 export const NOT_FINISHED = "Finishing the take failed part-way; see the backend log.";
 export const DISCARD_STOPS_ENCODER = "A video encoder of this take did not confirm that it stopped, so the take cannot be finished. Discard removes the take and stops the encoder.";
@@ -122,9 +122,9 @@ export function pendingTake(overrides: Partial<PendingTake> = {}): PendingTake {
   };
 }
 
-/** The same take as the backend lists it when a video encoder of it outlived a kill: nothing is offered for it. */
+/** The same take as the backend lists it when a video encoder of it outlived a kill: Discard tries again. */
 export function takeHeldByEncoder(overrides: Partial<PendingTake> = {}): PendingTake {
-  return pendingTake({ discardable: false, needsRestart: true, blocksNewBatch: true, reason: ENCODER_NOT_STOPPED, recoverNote: RESTART_NOTE, ...overrides });
+  return pendingTake({ needsRestart: true, blocksNewBatch: true, reason: ENCODER_NOT_STOPPED, recoverNote: RESTART_NOTE, ...overrides });
 }
 
 /** The same take as the backend lists it when its encoder did not confirm that it finished the video: Discard

@@ -3244,28 +3244,40 @@ async def records_again(world: World) -> None:
     assert await page(world, "discard_episode", episode_id=episode_id) == ("ok", None)
 
 
-async def held_until_restart(world: World, episode_id: str) -> None:
-    """The row offers nothing and says to restart; every command the page and the tools have is refused in a
-    sentence that says the same, and none of them changes anything: the take still waits, with its data."""
+async def held_until_restart(world: World, episode_id: str, monkeypatch) -> None:
+    """The row offers Discard alone and says what is left if it fails. While the encoder outlives every kill, a
+    Discard is tried by the recorder and answered with the sentence that says to restart, Recover is refused
+    without being tried, and a start, a new batch, the tools and a station change all say the same; the take
+    still waits with its data. Once the encoder is gone, the next Discard removes the take."""
+    session, _, take = episode_id.partition("/")
     for _ in range(2):
         row = waiting_row(world)
         assert row["episode_id"] == episode_id
-        assert (row["needs_restart"], row["recoverable"], row["discardable"]) == (True, False, False)
+        assert (row["needs_restart"], row["recoverable"], row["discardable"]) == (True, False, True)
         assert row["blocks_new_batch"] is True and row["recover_note"] == take_outcome.NEEDS_RESTART
-        assert row["reason"].endswith(
-            "is still running after it was killed; restart the backend before recording again."
+        assert row["reason"].endswith("Discard the take again; if that fails, restart the backend.")
+        assert await page(world, "discard_pending", episode_id=episode_id) == (
+            "rejected",
+            take_outcome.STILL_RUNNING_AFTER_RETRY,
         )
-        for action in ("discard_pending", "recover_pending"):
-            assert await page(world, action, episode_id=episode_id) == ("rejected", take_outcome.NEEDS_RESTART)
+        assert await page(world, "recover_pending", episode_id=episode_id) == (
+            "rejected",
+            take_outcome.NOT_RECOVERABLE_ENCODER_RUNNING,
+        )
         # A new batch is not tried: it could not close the take's session, and would leave the session failed.
         for action in ("start_episode", "new_batch"):
             assert await page(world, action) == ("rejected", RESTART_BEFORE_RECORDING)
-        for take in (CAMERA_TAKE, {**CAMERA_TAKE, "role": "wrist_left", "mode": "intrinsic"}):
-            await refused(world.service.start_recording(take), 409, TAKE_NEEDS_RESTART)
+        for tool_take in (CAMERA_TAKE, {**CAMERA_TAKE, "role": "wrist_left", "mode": "intrinsic"}):
+            await refused(world.service.start_recording(tool_take), 409, TAKE_NEEDS_RESTART)
         assert interrupted_take_waits(world.context.coordinator) == TAKE_NEEDS_RESTART
         assert await station_change(world) == app_module.RESTART_FOR_INTERRUPTED_TAKE
-    session, _, take = episode_id.partition("/")
-    assert (world.root / session / f"{take}.pending").is_dir()
+        assert (world.root / session / f"{take}.pending").is_dir()
+    assert "Restart the backend" in take_outcome.STILL_RUNNING_AFTER_RETRY
+    # The encoder was only slow to die: the Discard the row still offers removes the take, with no restart.
+    monkeypatch.setattr(EncoderSurvivesTheKill, "abandon", EncoderExitsAbnormally.abandon)
+    assert await page(world, "discard_pending", episode_id=episode_id) == ("ok", None)
+    assert not (world.root / session / f"{take}.pending").exists()
+    await records_again(world)
 
 
 async def test_a_tools_take_discarded_while_its_encoder_exits_abnormally_is_simply_discarded(
@@ -3351,7 +3363,7 @@ async def test_a_tools_take_whose_encoder_survives_a_kill_at_its_discard_says_ev
     cancelled = await world.service.cancel_recording()
     assert (cancelled["phase"], cancelled["problem"]) == ("failed", TAKE_NEEDS_RESTART)
     assert world.context.snapshot()["last_result"]["reasons"] == [waiting_row(world)["reason"]]
-    await held_until_restart(world, episode_id)
+    await held_until_restart(world, episode_id, monkeypatch)
 
 
 async def test_a_take_that_fails_to_start_with_an_encoder_that_survives_a_kill_says_everywhere_to_restart(
@@ -3360,13 +3372,14 @@ async def test_a_take_that_fails_to_start_with_an_encoder_that_survives_a_kill_s
     """The same case reached from a start that failed: the take's result says both that it failed to start and
     that the backend has to be restarted."""
     world = real_with_cameras
-    encoders(monkeypatch, EncoderSurvivesTheKill, second_camera_opens=False)
-    await refused(world.service.start_recording(CAMERA_TAKE), 409, TAKE_NOT_STARTED)
+    with monkeypatch.context() as one_camera_opens:
+        encoders(one_camera_opens, EncoderSurvivesTheKill, second_camera_opens=False)
+        await refused(world.service.start_recording(CAMERA_TAKE), 409, TAKE_NOT_STARTED)
     row = waiting_row(world)
     last = world.context.snapshot()["last_result"]
     assert (last["episode_id"], last["outcome"]) == (row["episode_id"], "interrupted")
     assert last["reasons"] == ["The take failed to start; see the backend log.", row["reason"]]
-    await held_until_restart(world, row["episode_id"])
+    await held_until_restart(world, row["episode_id"], monkeypatch)
 
 
 async def test_a_start_that_is_superseded_and_whose_discard_leaves_the_take_waiting_is_shown_as_that_take(

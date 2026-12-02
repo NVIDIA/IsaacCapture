@@ -52,12 +52,13 @@ from .recording_session import (
 from .take_outcome import (
     FLAGGED,
     KEPT,
-    NEEDS_RESTART,
     NEEDS_SAME_SETUP,
+    NOT_RECOVERABLE_ENCODER_RUNNING,
     QUARANTINED,
     REJECTED,
     REJECTED_DATA_KEPT,
     SETUP_NOT_KNOWN_YET,
+    STILL_RUNNING_AFTER_RETRY,
     STORAGE_SENTENCES,
     describe_pending,
     describe_result,
@@ -121,11 +122,11 @@ _NOT_PENDING = "That take is no longer pending."
 _TAKE_WAITING = (
     "A take is waiting to be recovered or discarded. Resolve it, or start a new batch, before recording."
 )
-#: What a start and a new batch are refused with when the take that waits is one this backend cannot let go of:
-#: neither of the two commands works for it, and a new batch cannot close its session.
+#: What a start and a new batch are refused with when the take that waits is one whose encoder outlived a kill:
+#: another discard may end it, and a restart of the backend does when that fails.
 RESTART_BEFORE_RECORDING = (
-    "A take whose video encoder is still running after it was killed holds the recorder until the backend is "
-    "restarted. Restart the backend before recording again."
+    "A take is waiting whose video encoder was still running when it was stopped. Discard that take again; if "
+    "that fails, restart the backend before recording again."
 )
 #: What they are refused with while this backend holds an encoder of the take that waits which a discard of the
 #: take stops: "start a new batch" is no way out, since its session cannot be closed until then.
@@ -786,9 +787,10 @@ class RecordingContext:
         )
         if listed is None:
             return "rejected", _NOT_PENDING
-        if needs_restart(listed.episode):
-            # The recorder would try, fail as before and answer with the same waiting take, which reads as "ok".
-            return "rejected", NEEDS_RESTART
+        discarding = command.action == "discard_pending"
+        if needs_restart(listed.episode) and not discarding:
+            # Never recoverable. A discard goes through: the recorder tries again to stop the encoder.
+            return "rejected", NOT_RECOVERABLE_ENCODER_RUNNING
         resolve = (
             self.coordinator.recover_episode
             if command.action == "recover_pending"
@@ -814,6 +816,13 @@ class RecordingContext:
         except Exception as exc:  # noqa: BLE001 -- e.g. a full disk; the reply must still reach the viewer
             _logger.exception("%s of %s failed", command.action, episode_id)
             return "rejected", _public_failure(self.coordinator.recordings_disk_problem(exc), _CANNOT_RESOLVE)
+        if discarding and any(
+            take.episode.episode_id == episode_id and needs_restart(take.episode)
+            for take in self.coordinator.pending_takes()
+        ):
+            # The recorder ran the discard and the encoder outlived the kill again: the take still waits, which
+            # "ok" would not say.
+            return "rejected", STILL_RUNNING_AFTER_RETRY
         return "ok", None
 
 

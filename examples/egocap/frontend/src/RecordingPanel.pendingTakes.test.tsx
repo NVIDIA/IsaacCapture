@@ -272,7 +272,7 @@ describe("where the last take's outcome is drawn", () => {
 });
 
 describe("a take whose video encoder did not stop", () => {
-  const RESTART = "A video encoder is still running after it was killed -- restart the backend to record again";
+  const RESTART = "A video encoder was still running when the take was stopped -- discard the take again; if that fails, restart the backend";
 
   it("offers Discard for a take whose encoder a discard stops, and holds New batch until it is discarded", () => {
     const given = actions();
@@ -289,7 +289,7 @@ describe("a take whose video encoder did not stop", () => {
     expect(document.body.textContent).not.toContain("restart");
   });
 
-  it("holds Record and New batch with the sentence that says to restart the backend, and sends neither by key", () => {
+  it("holds Record and New batch for a take whose encoder outlived a kill, sends neither by key, and offers Discard", () => {
     const given = actions();
     panel({ recordingSnapshot: heldSnapshot(takeHeldByEncoder()), actions: given });
     // A new batch cannot close the session of such a take: the backend would refuse it and fail the session.
@@ -297,7 +297,8 @@ describe("a take whose video encoder did not stop", () => {
     for (const key of ["s", "s", "r"]) fireEvent.keyDown(window, { key });
     expect(given.onStartEpisode).not.toHaveBeenCalled();
     expect(given.onNewBatch).not.toHaveBeenCalled();
-    expect(screen.queryByRole("button", { name: /^(Discard|Recover) take/ })).toBeNull();
+    expect(button("Discard take 1").disabled).toBe(false);
+    expect(screen.queryByRole("button", { name: /^Recover take/ })).toBeNull();
   });
 
   it("still offers New batch for an interrupted take that can be resolved", () => {

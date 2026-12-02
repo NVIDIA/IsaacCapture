@@ -65,15 +65,15 @@ describe("the take that holds the recorder", () => {
     expect(block().textContent).not.toContain("this tool's included");
   });
 
-  it.each(["take", "calibration"] as const)("offers no button for a take whose video encoder did not stop, and says the %s waits for a restart of the backend", (holds) => {
+  it.each(["take", "calibration"] as const)("offers the page's Discard for a take whose video encoder outlived a kill, and says the %s waits for it or for a restart", (holds) => {
     render(<WaitingTake controls={controlsOf([takeHeldByEncoder()])} holds={holds} onQuestionChange={vi.fn()} />);
     expect(HELD_UNTIL_RESTART).toEqual({
-      take: "The recorder starts no take, this tool's included, until the backend is restarted.",
-      calibration: "No glove calibration starts until the backend is restarted.",
+      take: "The recorder starts no take, this tool's included, until this one is discarded or the backend is restarted. Discard is the recording page's own button for it.",
+      calibration: "No glove calibration starts until this take is discarded or the backend is restarted. Discard is the recording page's own button for it.",
     });
-    // The backend's two sentences, and the tool's own of what it holds back: none speaks of buttons.
+    // The backend's two sentences, and the tool's own of what it holds back.
     expect(Array.from(block().querySelectorAll("p")).map((line) => line.textContent)).toEqual([ENCODER_NOT_STOPPED, HELD_UNTIL_RESTART[holds], RESTART_NOTE]);
-    expect(within(block()).queryByRole("button")).toBeNull();
+    expect(within(block()).getAllByRole("button").map((button) => button.textContent)).toEqual(["Discard take 1"]);
     expect(block().textContent).not.toContain("recovered or discarded");
   });
 

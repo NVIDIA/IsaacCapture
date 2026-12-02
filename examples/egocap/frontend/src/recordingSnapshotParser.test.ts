@@ -189,8 +189,8 @@ describe("the recording snapshot's counts and pending takes", () => {
   });
 
   it("reads a take the backend cannot let go of while it runs, and takes no word of it for a take that can be resolved", () => {
-    const held = wirePendingTake({ discardable: false, needs_restart: true, blocks_new_batch: true });
-    expect(parseRecordingSnapshot(wireSnapshot({ pending_takes: [held] }))?.pendingTakes[0]).toMatchObject({ needsRestart: true, blocksNewBatch: true, recoverable: false, discardable: false, unreadable: null });
+    const held = wirePendingTake({ needs_restart: true, blocks_new_batch: true });
+    expect(parseRecordingSnapshot(wireSnapshot({ pending_takes: [held] }))?.pendingTakes[0]).toMatchObject({ needsRestart: true, blocksNewBatch: true, recoverable: false, discardable: true, unreadable: null });
     // A take whose encoder a discard stops holds a new batch back and is offered Discard.
     const inDoubt = wirePendingTake({ needs_restart: false, blocks_new_batch: true });
     expect(parseRecordingSnapshot(wireSnapshot({ pending_takes: [inDoubt] }))?.pendingTakes[0]).toMatchObject({ needsRestart: false, blocksNewBatch: true, discardable: true, unreadable: null });

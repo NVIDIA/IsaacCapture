@@ -10,7 +10,9 @@ traps SIGTERM and never ends by itself. What is asserted about an encoder is ass
 Only an encoder that survives a kill is stood in by a wrapper, since no real process does that on demand.
 """
 
+import contextlib
 import os
+import queue
 import sys
 import time
 from pathlib import Path
@@ -89,6 +91,36 @@ def gone(pid: int) -> bool:
     except ProcessLookupError:
         return True
     return False
+
+
+@pytest.fixture(autouse=True)
+def no_writer_outlives_its_test(monkeypatch):
+    """End every FFmpeg pipe writer a test left running, so a failed test cannot keep pytest from exiting.
+
+    The writer's thread is not a daemon and waits for frames for ever, and its stand-in encoder can be one that
+    never ends. A test that fails before it released its writer would leave both behind. Each writer made
+    during the test is noted, and whatever is still running afterwards is killed and joined here.
+    """
+    made = []
+    start = writer_module.FFmpegPipeBackend._start
+
+    def noted(self):
+        """Start the writer as it is, and remember it."""
+        made.append(self)
+        start(self)
+
+    monkeypatch.setattr(writer_module.FFmpegPipeBackend, "_start", noted)
+    yield
+    for writer in made:
+        proc, thread, waiting = writer._proc, writer._thread, writer._queue
+        if proc is not None and proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=10.0)
+        if waiting is not None:
+            with contextlib.suppress(queue.Full):
+                waiting.put_nowait(None)
+        if thread is not None:
+            thread.join(timeout=10.0)
 
 
 @pytest.fixture

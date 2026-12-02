@@ -252,24 +252,24 @@ describe("an interrupted take on the recording screen", () => {
     expect(last.block.textContent).not.toContain("restart");
   });
 
-  it("offers no button for a take whose video encoder outlived a kill, and says Record is held until the backend is restarted", () => {
+  it("offers Discard alone for a take whose video encoder outlived a kill, and says a restart ends it when that fails", () => {
     const held = takeHeldByEncoder();
     area(heldSnapshot(held, { lastResult: takeResult("interrupted", { episodeId: held.episodeId, reasons: [ENCODER_NOT_STOPPED], issues: [ENCODER_NOT_STOPPED] }) }));
     const last = lastTake();
-    // Not "until this take is recovered or discarded": neither can be done.
-    expect(last.lines).toEqual([ENCODER_NOT_STOPPED, "Record is held until the backend is restarted."]);
+    // Not "recovered or discarded": it is never recovered, and a restart is the way out when Discard fails.
+    expect(last.lines).toEqual([ENCODER_NOT_STOPPED, "Record is held until this take is discarded or the backend is restarted."]);
     const actions = within(last.block).getByRole("group", { name: "Take 1: what can be done" });
     expect(Array.from(actions.querySelectorAll("p")).map((line) => line.textContent)).toEqual([RESTART_NOTE]);
-    expect(within(actions).queryByRole("button")).toBeNull();
+    expect(within(actions).getAllByRole("button").map((button) => button.textContent)).toEqual(["Discard take 1"]);
   });
 
   it("says the same of a take that failed to start with an encoder left running, which has no result of its own", () => {
     // The last result is still the take before it.
     area(recordingSnapshot({ episodePhase: "RECOVERY_REQUIRED", readyToRecord: false, lastResult: takeResult("discarded"), pendingTakes: [takeHeldByEncoder({ episodeId: `${SESSION}/episode_4` })] }));
     const held = screen.getByRole("region", { name: "Take holding Record" });
-    expect(Array.from(held.querySelectorAll(".take-outcome-body li, .take-outcome-body p")).map((line) => line.textContent)).toEqual([ENCODER_NOT_STOPPED, "Record is held until the backend is restarted."]);
+    expect(Array.from(held.querySelectorAll(".take-outcome-body li, .take-outcome-body p")).map((line) => line.textContent)).toEqual([ENCODER_NOT_STOPPED, "Record is held until this take is discarded or the backend is restarted."]);
     expect(within(held).getByText(RESTART_NOTE)).toBeTruthy();
-    expect(within(held).queryByRole("button")).toBeNull();
+    expect(within(held).getAllByRole("button").map((button) => button.textContent)).toEqual(["Discard take 4"]);
   });
 
   it("offers nothing for a record found in a folder it was not written for, and shows the backend's sentence", () => {

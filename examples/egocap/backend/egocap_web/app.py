@@ -582,12 +582,13 @@ INTERRUPTED_TAKE = "an interrupted take needs recovery"
 #: Why a change that would start a new batch is refused while an interrupted take waits: what the take asks for.
 RESOLVE_INTERRUPTED_TAKE = "recover or discard the interrupted take first"
 #: The same while this backend holds a video encoder of that take: one a discard of the take stops, or one that
-#: outlived a kill, which only a restart of the backend ends.
+#: outlived a kill, which another discard may end and a restart of the backend does.
 DISCARD_INTERRUPTED_TAKE = (
     "discard the interrupted take first: a video encoder of it did not confirm that it stopped"
 )
 RESTART_FOR_INTERRUPTED_TAKE = (
-    "restart the backend first: a video encoder of the interrupted take is still running after it was killed"
+    "discard the interrupted take again first, and if that fails restart the backend: a video encoder of it "
+    "was still running when it was stopped"
 )
 #: Why a station change is refused while the recording session cannot end its batch, by what stopped it.
 STATION_CHANGE_BUSY = "the recording session is busy; finish the current take before changing stations"

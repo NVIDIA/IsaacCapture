@@ -84,8 +84,8 @@ export function deriveRecIndicator(
     case "FINALIZING":
       return { label: "SAVING", variant: "busy", hint: "Do not unplug anything yet" };
     case "RECOVERY_REQUIRED":
-      // A take neither command can end is not one to recover: the word and the sentence say what does end it.
-      if (takeNeedingRestart(snapshot.pendingTakes) !== null) return { label: "RESTART", variant: "warning", hint: RESTART_THE_BACKEND };
+      // A take whose encoder outlived a kill is not one to recover: the sentence says what ends it.
+      if (takeNeedingRestart(snapshot.pendingTakes) !== null) return { label: "RECOVERY", variant: "warning", hint: RESTART_THE_BACKEND };
       return { label: "RECOVERY", variant: "warning", hint: "An interrupted take is holding Record -- recover or discard it" };
     case "IDLE": {
       if (!snapshot.readyToRecord) {

@@ -723,8 +723,8 @@ def test_a_note_about_an_encoder_is_said_as_well_as_the_note_it_was_appended_to(
 #: The recorder's note on a take whose discard found an encoder still running after it was killed.
 _STILL_RUNNING = "encoder still running after it was killed; data kept, restart the recorder"
 _RUNNING = (
-    "A video encoder of this take is still running after it was killed; restart the backend before recording "
-    "again."
+    "A video encoder of this take was still running when the take was stopped. Discard the take again; if that "
+    "fails, restart the backend."
 )
 _CUT_OFF = "interrupted while writing; completeness cannot be established"
 
@@ -738,16 +738,17 @@ _CUT_OFF = "interrupted while writing; completeness cannot be established"
         (f"start failed: camera encoder could not open; {_STILL_RUNNING}", _CUT_OFF),
     ],
 )
-def test_a_take_whose_encoder_outlived_a_kill_is_given_neither_command_and_says_to_restart(why_pending_now):
-    """A discard stops an encoder by force; when that failed, no command of this backend ends the take."""
+def test_a_take_whose_encoder_outlived_a_kill_is_offered_discard_again_and_told_of_the_restart(why_pending_now):
+    """A discard stops an encoder by force. When that failed the recorder tries again at the next discard, so
+    Discard stays; the sentences say what is left when it fails again. Recover is never offered."""
     pending = _pending("WRITING", recoverable=False, recorded=why_pending_now[:1], issues=why_pending_now)
     assert needs_restart(pending) and encoder_held(pending)
     row = describe_pending(pending, current=True)
-    assert (row["needs_restart"], row["recoverable"], row["discardable"]) == (True, False, False)
+    assert (row["needs_restart"], row["recoverable"], row["discardable"]) == (True, False, True)
     assert row["blocks_new_batch"] is True
     # The one thing to do is said first, whatever else the recorder noted, and then what it does for the take.
     assert (row["reason"], row["recover_note"]) == (_RUNNING, NEEDS_RESTART)
-    assert "Restart the backend." in NEEDS_RESTART and "can be discarded" in NEEDS_RESTART
+    assert "Discard tries again" in NEEDS_RESTART and "If that fails, restart the backend" in NEEDS_RESTART
 
 
 @pytest.mark.parametrize(

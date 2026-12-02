@@ -946,6 +946,22 @@ describe("a take is started by pressing S twice", () => {
 
   afterEach(() => vi.useRealTimers());
 
+  it("forgets a first press when the task editor opens, so one press after it is closed starts nothing", () => {
+    const { actions } = renderIdle();
+    s();
+    expect(again()).toBe("Press S again to start");
+    // T opens the editor and Escape closes it, both well inside the time a second press counts.
+    fireEvent.keyDown(window, { key: "t" });
+    expect(again()).toBeNull();
+    fireEvent.keyDown(screen.getByLabelText("Task name"), { key: "Escape" });
+    expect(screen.queryByLabelText("Task name")).toBeNull();
+    s();
+    expect(actions.onStartEpisode).not.toHaveBeenCalled();
+    expect(again()).toBe("Press S again to start");
+    s();
+    expect(actions.onStartEpisode).toHaveBeenCalledTimes(1);
+  });
+
   it("starts nothing on one press, and says under Record that a second press starts", () => {
     const { actions } = renderIdle();
     expect(again()).toBeNull();

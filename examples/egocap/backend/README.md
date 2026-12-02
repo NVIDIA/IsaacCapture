@@ -93,7 +93,7 @@ A site usually has several stations, and an operator picks the one they are at. 
   take waits to be recovered or discarded, a change that would rotate the batch is refused (`recover or discard
   the interrupted take first`): a new batch would leave that take behind as an earlier session's. While the
   backend holds a video encoder of that take the refusal says what ends that instead: to discard the take, or,
-  for an encoder still running after it was killed, to restart the backend. Which cameras CaptureServer is asked for stays a deployment
+  for an encoder that outlived a kill, to discard it again and to restart the backend if that fails. Which cameras CaptureServer is asked for stays a deployment
   setting (the station file); restarting the backend is the only way to change that.
 - **The station in use holds the camera setup.** `GET /api/operator-settings` returns its camera type and roles, and
   they are changed through the station routes; a `PUT` of those two fields to the operator settings is refused
@@ -151,10 +151,11 @@ and the note stays in the backend log.
   the take was to be kept, which a discard of the take ends, so Discard is offered and Recover is not; a
   `start_episode` and a `new_batch` are refused with a sentence that says to discard the take, the second
   without being tried, since a session that cannot be closed would be left failed. `needs_restart` is true for
-  the one take a discard cannot end, whose encoder is still running after it was killed
-  (`take_outcome.needs_restart`): both commands, `start_episode` and `new_batch` are refused for it with a
-  sentence that says to restart the backend, and neither command is offered. After the restart the take is an
-  earlier session's, and can be discarded. A take that fails to start is published as `last_result`
+  a take whose encoder was still running after it was killed at its last discard
+  (`take_outcome.needs_restart`). Discard is still offered: `discard_pending` goes to the recorder, which tries
+  again, and is answered `rejected` with a sentence that says to restart the backend when the encoder outlived
+  the kill once more. `recover_pending`, `start_episode` and `new_batch` are refused for it without being
+  tried. After a restart the take is an earlier session's, and can be discarded. A take that fails to start is published as `last_result`
   (`interrupted`, "The take failed to start; see the backend log.") and listed with Discard.
 - `recover_pending` and `discard_pending` take `{batch_id, episode_id}`, the current batch and the take's id from
   `pending_takes`. "ok" means the recording service ran the step; what became of the take is `last_result`, which

@@ -167,11 +167,11 @@ CANCELLED = "cancelled"
 TAKE_INTERRUPTED = (
     "the take was interrupted and waits unfinished; recover or discard it on the recording page to go on"
 )
-#: Said in place of both when the take is one this backend cannot let go of: the recording page offers neither
-#: command for it, and sending the operator there would send them to a row with no button.
+#: Said in place of both when a video encoder of the take outlived a kill: another discard may end it, and a
+#: restart of the backend does when that fails.
 TAKE_NEEDS_RESTART = (
-    "a video encoder of the interrupted take is still running after it was killed, so the take can be neither "
-    "recovered nor discarded; restart the backend before recording again"
+    "a video encoder of the interrupted take was still running when the take was stopped; discard the take "
+    "again on the recording page, and if that fails restart the backend"
 )
 #: Said in place of a readiness reason the recorder did not give.
 SOURCES_NOT_READY = "required sources are not ready"

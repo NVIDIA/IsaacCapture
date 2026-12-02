@@ -75,14 +75,14 @@ export function counted(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
-/** What follows from `take` holding Record: until when it is held, which for a take neither command can end is
- * the backend's restart. */
+/** What follows from `take` holding Record: until when it is held, which for a take whose encoder outlived a kill
+ * is another discard or, when that fails, the backend's restart. */
 export function holdsRecordWords(take: PendingTake): string {
-  return take.needsRestart ? "Record is held until the backend is restarted." : "Record is held until this take is recovered or discarded.";
+  return take.needsRestart ? "Record is held until this take is discarded or the backend is restarted." : "Record is held until this take is recovered or discarded.";
 }
 
 /** What is said wherever a take, a new batch or a tool's start is held back by a take only a restart lets go of. */
-export const RESTART_THE_BACKEND = "A video encoder is still running after it was killed -- restart the backend to record again";
+export const RESTART_THE_BACKEND = "A video encoder was still running when the take was stopped -- discard the take again; if that fails, restart the backend";
 
 /** Why no new batch can be started while the backend holds an encoder of a take that a discard would stop. */
 export const DISCARD_BEFORE_NEW_BATCH = "Discard the interrupted take first -- its video encoder did not confirm that it stopped, so a new batch cannot close its session";

@@ -99,7 +99,9 @@ async def test_a_change_that_would_start_a_new_batch_is_refused_while_an_interru
             await app_module._rotate_batch_for_station(held)
         assert refused.value.public_message == said and held.rotations == []
     assert app_module.DISCARD_INTERRUPTED_TAKE.startswith("discard the interrupted take first")
-    assert app_module.RESTART_FOR_INTERRUPTED_TAKE.startswith("restart the backend first")
+    assert app_module.RESTART_FOR_INTERRUPTED_TAKE.startswith(
+        "discard the interrupted take again first, and if that fails restart the backend"
+    )
     # A session that needs recovery but holds no take has nothing to leave behind.
     resolved = _coordinator(RecordingPhase.RECOVERY_REQUIRED)
     await app_module._rotate_batch_for_station(resolved)
