@@ -258,10 +258,11 @@ captured (unrectified). In ``replay.yaml``, set ``source.camera.path`` to it and
 ``source.calibration`` to its calibration file. A config whose recording is missing, or whose
 calibration file is missing or incomplete, is refused when it is loaded.
 
-:code-file:`configs/calibrations/shw5g_calib.yaml
-<examples/televiz/configs/calibrations/shw5g_calib.yaml>` shows the calibration format: ``K1``,
-``D1``, ``K2``, ``D2``, ``R`` and ``T`` in OpenCV's conventions, ``T`` in metres, and one eye's
-``image_width`` and ``image_height``. Two frame-aligned recordings, one per eye, become one with:
+:code-file:`configs/calibrations/example_stereo_calib.yaml
+<examples/televiz/configs/calibrations/example_stereo_calib.yaml>` shows the calibration format:
+``K1``, ``D1``, ``K2``, ``D2``, ``R`` and ``T`` in OpenCV's conventions, ``T`` in metres, and one
+eye's ``image_width`` and ``image_height``. Its values are one camera pair's and serve as an
+example only. Two frame-aligned recordings, one per eye, become one with:
 
 .. code-block:: bash
 
