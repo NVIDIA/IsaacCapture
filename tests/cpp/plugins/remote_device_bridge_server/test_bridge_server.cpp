@@ -493,6 +493,13 @@ public:
         return send_frame(protocol::encode_hand_sample_frame(channel_id, joints, capture_ns));
     }
 
+    //! A hand sample whose header claims it was sent at `t_send_ns` (client clock).
+    bool send_hand_sample_sent_at(uint16_t channel_id, int64_t capture_ns, int64_t t_send_ns)
+    {
+        const std::array<XrHandJointLocationEXT, XR_HAND_JOINT_COUNT_EXT> joints{};
+        return send_frame(protocol::encode_hand_sample_frame(channel_id, joints, capture_ns), t_send_ns);
+    }
+
     bool send_schema_sample(uint16_t channel_id, size_t size, int64_t capture_ns, int64_t raw_device_ns)
     {
         const std::vector<uint8_t> bytes(size, 0x5A);
@@ -543,10 +550,10 @@ public:
     }
 
 private:
-    bool send_frame(std::vector<uint8_t> frame)
+    bool send_frame(std::vector<uint8_t> frame, std::optional<int64_t> t_send_ns = std::nullopt)
     {
         std::lock_guard<std::mutex> lock(m_send_mutex);
-        protocol::stamp_header(frame, m_seq++, core::os_monotonic_now_ns());
+        protocol::stamp_header(frame, m_seq++, t_send_ns.value_or(core::os_monotonic_now_ns()));
         return m_transport->send(frame.data(), frame.size());
     }
 
@@ -1419,4 +1426,42 @@ TEST_CASE("A client flooding control frames during a slow push loses its session
           "too many frames queued: more than 4096 waiting while the bridge is busy");
     CHECK(right_pushes_later > right_pushes_at_error); // the neighbour kept streaming
     CHECK(bridge.count("closing connection") == 1); // only the flooder's session ended
+}
+
+TEST_CASE("The best one-way clock sample of coalesced samples still reaches the offset", "[remote_device_bridge][unit]")
+{
+    BridgeOptions options;
+    options.clock_source = remote_device_bridge::ClockSource::OneWay;
+    options.max_sample_age = std::nullopt;
+    options.stats_period = Ms(200);
+    g_fake.first_push_delay_ms = 1000;
+    BridgeProcess bridge(options);
+    g_fake.first_push_delay_ms = 0;
+
+    RawClient client(bridge.port());
+    REQUIRE(accepted(client));
+    REQUIRE(client.send(protocol::FrameType::OpenHand, 1, protocol::encode_open_hand(XR_HAND_LEFT_EXT)));
+    REQUIRE(bridge.wait_log("open hand left"));
+    REQUIRE(client.send_hand_sample(1, core::os_monotonic_now_ns())); // its push takes 1 s
+    std::this_thread::sleep_for(Ms(200));
+
+    // While the push runs: a sample stamped 100 ms in the future (one-way offset -100 ms, the best any frame gives),
+    // then two ordinary ones on the same channel. Both earlier samples are coalesced; only the last is pushed.
+    const int64_t now_ns = core::os_monotonic_now_ns();
+    REQUIRE(client.send_hand_sample_sent_at(1, now_ns, now_ns + 100 * kMs));
+    REQUIRE(client.send_hand_sample(1, core::os_monotonic_now_ns()));
+    REQUIRE(client.send_hand_sample(1, core::os_monotonic_now_ns()));
+    REQUIRE(bridge.wait_log("push hand left", 2));
+    REQUIRE(wait_until([&] { return status_sum(bridge.log(), "coalesced") == 2; }, kWait));
+    REQUIRE(wait_until([&] { return bridge.count("clock=one-way") >= 2; }, kWait));
+
+    const std::string log = bridge.log();
+    double min_offset_ms = 0.0;
+    const std::regex offset("offset_ms=(-?[0-9.]+) clock=one-way");
+    for (std::sregex_iterator it(log.begin(), log.end(), offset), end; it != end; ++it)
+    {
+        min_offset_ms = std::min(min_offset_ms, std::stod((*it)[1]));
+    }
+    INFO("lowest offset_ms on the status lines: " << min_offset_ms);
+    CHECK(min_offset_ms < -90.0);
 }

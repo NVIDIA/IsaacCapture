@@ -458,9 +458,9 @@ private:
         received.coalesced = older->coalesced + 1;
         received.coalesced_t_send_ns = older->frame.header.t_send_monotonic_ns;
         received.coalesced_t_recv_ns = older->t_recv_ns;
-        if (older->coalesced > 0 &&
-            remote_plugin_session::saturating_sub(older->coalesced_t_recv_ns, older->coalesced_t_send_ns) <
-                remote_plugin_session::saturating_sub(older->t_recv_ns, older->frame.header.t_send_monotonic_ns))
+        if (older->coalesced > 0 && remote_plugin_session::ClockOffsetEstimator::better_one_way_sample(
+                                        older->coalesced_t_send_ns, older->coalesced_t_recv_ns,
+                                        older->frame.header.t_send_monotonic_ns, older->t_recv_ns))
         {
             received.coalesced_t_send_ns = older->coalesced_t_send_ns;
             received.coalesced_t_recv_ns = older->coalesced_t_recv_ns;

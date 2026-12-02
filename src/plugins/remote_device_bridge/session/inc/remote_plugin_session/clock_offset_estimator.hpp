@@ -35,6 +35,12 @@ public:
     explicit ClockOffsetEstimator(size_t max_samples = 200, int64_t window_ns = 5'000'000'000, size_t two_way_window = 32);
 
     void add_sample(int64_t remote_t_send_ns, int64_t local_t_recv_ns);
+    //! True when one-way sample a gives a smaller offset than b (local receive minus remote send), the one
+    //! add_sample's minimum would keep. Lets a caller that can pass on only one of several samples pick it.
+    static bool better_one_way_sample(int64_t a_remote_t_send_ns,
+                                      int64_t a_local_t_recv_ns,
+                                      int64_t b_remote_t_send_ns,
+                                      int64_t b_local_t_recv_ns);
     //! t1/t4: local PING send / PONG receive; t2/t3: remote PING receive / PONG send. Negative RTTs are ignored.
     void add_two_way_sample(int64_t t1_ns, int64_t t2_ns, int64_t t3_ns, int64_t t4_ns);
 
