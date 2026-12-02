@@ -16,7 +16,8 @@ import zarr
 from egocap.calibration.camera_lag import LATENCY_UNKNOWN
 from egocap.calibration.files import HEAD_EXTRINSICS, OPENXR_POSES, POSE_SOURCE_KEY
 from egocap.recording.aligned_writer import (
-    CAMERA_LAG_ATTR,
+    CAMERA_LAG_ENTRY,
+    LATENCY_ATTR,
     AlignedWriteError,
     align_kept_episode,
     check_kept_episode,
@@ -439,14 +440,7 @@ def test_a_kept_episode_of_a_session_that_states_a_camera_lag_is_published_with_
     # The lag the headset calibration stored under no latency, moved by the latency this take was recorded under.
     assert got.camera_lag_s == 0.05 + 0.02 and got.valid_indices.any()
     aligned = zarr.open_group(str(tmp_path / "raw_aligned"), mode="r")["episode_0"]
-    assert dict(aligned.attrs)[CAMERA_LAG_ATTR] == {
-        "taken_off_s": 0.05 + 0.02,
-        "cameras": list(CAMERAS),
-        "source": HEAD_EXTRINSICS,
-        "camera_latency_s": 0.05,
-        "tracking_latency_s": 0.0,
-        "take_tracking_latency_s": 0.02,
-    }
+    assert dict(aligned.attrs)[LATENCY_ATTR] == {CAMERA_LAG_ENTRY: 0.05 + 0.02}
     recorded = aligned[INDEX]["capture_time"][:]
     assert np.array_equal(aligned["valid_timestamps"][:], recorded[got.valid_indices] - (0.05 + 0.02))
     assert (tmp_path / "raw_aligned" / HEAD_EXTRINSICS).read_bytes() == (raw / HEAD_EXTRINSICS).read_bytes()
@@ -456,7 +450,7 @@ def test_a_kept_episode_of_a_session_that_states_a_camera_lag_is_published_with_
 def test_a_kept_episode_of_a_session_that_states_no_lag_is_published_as_it_was_recorded(tmp_path, raw):
     got = align_kept_episode(raw, 0, INDEX, make_manifest(raw))
     aligned = zarr.open_group(str(tmp_path / "raw_aligned"), mode="r")["episode_0"]
-    assert got.camera_lag_s == 0.0 and CAMERA_LAG_ATTR not in aligned.attrs
+    assert got.camera_lag_s == 0.0 and LATENCY_ATTR not in aligned.attrs
     recorded = aligned[INDEX]["capture_time"][:]
     assert np.array_equal(aligned["valid_timestamps"][:], recorded[got.valid_indices])
 

@@ -22,6 +22,7 @@ given the camera as that take saw it (rectification_service.py).
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import math
 import re
@@ -640,13 +641,24 @@ def solve_result(result: CameraCalibrationResult, images: int) -> dict[str, Any]
 #: with this application's tracking is listed with why it is not built on.
 _POSE_FILES = frozenset({HEAD_EXTRINSICS})
 
+#: What an install says, and the position's file row after it, when head-camera intrinsics went in over a
+#: position another solve made: the position's poses were fitted through the lens calibration it replaced.
+POSITION_UNDER_OTHER_LENS = (
+    f"{HEAD_EXTRINSICS} was solved under another lens calibration than the one now installed: "
+    "run the headset calibration again for the position"
+)
+
 
 def _file_row(
-    described: Mapping[str, Any], camera: Any = None, record: Mapping[str, Any] | None = None
+    described: Mapping[str, Any],
+    camera: Any = None,
+    record: Mapping[str, Any] | None = None,
+    outlived: str | None = None,
 ) -> dict[str, Any]:
     """One calibration file as the overview lists it: the store's facts, its headline figure as ``quality``,
     the camera its solve stamped it with, when it names one, and, for a file of poses whose content is
-    ``record``, why it is not built on (``problem``) when it does not say which tracking made it."""
+    ``record``, why it is not built on (``problem``): it does not say which tracking made it, or it is the
+    position ``outlived`` holds, whose lens calibration was replaced under it."""
     row = {key: described[key] for key in ("name", "present", "readable", "calibrated_at") if key in described}
     quality = {key: value for key, value in described.items() if key not in row}
     # A date written by hand can hold text no reply can be encoded with; the file is then shown without one.
@@ -658,6 +670,9 @@ def _file_row(
     problem = (
         pose_source_problem(record, row["name"]) if record is not None and row["name"] in _POSE_FILES else None
     )
+    # Which tracking made it comes first: a position for other poses is wrong under any lens calibration.
+    if problem is None and outlived is not None and row["name"] == HEAD_EXTRINSICS and record is not None:
+        problem = POSITION_UNDER_OTHER_LENS if _as_text(record) == outlived else None
     if problem is not None:
         row["problem"] = problem
     # The same names and units the solve's own result uses, so the page shows one vocabulary.
@@ -671,8 +686,15 @@ def _file_row(
     return {**row, "quality": quality} if quality else row
 
 
-def _installed_files(directory: Path) -> list[dict[str, Any]]:
-    """Every calibration file as the overview lists it; file work, for a worker thread."""
+def _as_text(record: Mapping[str, Any]) -> str:
+    """A calibration record as text that is the same for the same content, to tell one file's content from
+    another's with."""
+    return json.dumps(record, sort_keys=True)
+
+
+def _installed_files(directory: Path, outlived: str | None = None) -> list[dict[str, Any]]:
+    """Every calibration file as the overview lists it; ``outlived`` is the content of a head-camera position
+    whose lens calibration was replaced under it, None when there is none. File work, for a worker thread."""
     rows = []
     for described in station_store.installed(directory):
         record = None
@@ -684,7 +706,7 @@ def _installed_files(directory: Path) -> list[dict[str, Any]]:
             except CalibrationFileError:
                 # Replaced or removed since the store read it: the row stands, without either.
                 pass
-        rows.append(_file_row(described, None if record is None else record.get("camera"), record))
+        rows.append(_file_row(described, None if record is None else record.get("camera"), record, outlived))
     return rows
 
 
@@ -767,6 +789,9 @@ class CalibrationService:
         self._last_take: dict[str, str] = {}
         #: The camera take kept last, with what it was recorded for.
         self._last_camera_take: dict[str, Any] | None = None
+        #: The content of the head-camera position that intrinsics were installed over without it, so its file
+        #: row says so for as long as that file stays. Kept in memory: a restart forgets it.
+        self._outlived_position: str | None = None
         self._job: _Job | None = None
         # True while a solve request is being prepared, before its job exists.
         self._preparing = False
@@ -1667,10 +1692,12 @@ class CalibrationService:
             raise CalibrationRefusal(409, NO_SOLVE)
         decisions, asked = job.result["install"], parts
         # A position solved in the same run as intrinsics is only right under them, so they are installed
-        # with it, unless this job's are the station's already.
-        paired = decisions["extrinsics"]["with_intrinsics"] and ROLE_INTRINSICS[job.role] not in job.installed
-        if "extrinsics" in parts and paired:
-            parts = PARTS
+        # with it, unless this job's are the station's already. Asked of the file: intrinsics this job
+        # installed can have been replaced since.
+        if "extrinsics" in parts and decisions["extrinsics"]["with_intrinsics"]:
+            station_file = self.calibration_dir() / ROLE_INTRINSICS[job.role]
+            if not await asyncio.to_thread(file_holds, station_file, job.records["intrinsics"]):
+                parts = PARTS
         # The policy is the server's to hold: a page that offers a refused part must not get it installed.
         # What was asked for is judged first, so a refusal gives the reason for that part.
         for part in sorted(parts, key=lambda part: part not in asked):
@@ -1703,11 +1730,47 @@ class CalibrationService:
             batch = await self.after_install()
             names = [self._part_file(job, part) for part in parts]
             said = self._partly_installed(why, written, unlogged, names, batch["note"])
-            carried = {"installed": list(job.installed), "recording_batch": batch}
+            carried = {"installed": list(job.installed), "recording_batch": batch, **await self._lens_warning(job)}
             raise CalibrationRefusal(status, said, carried) from None
         finally:
             job.installing = False
-        return {**self._status_of(job), "recording_batch": await self.after_install()}
+        batch = await self.after_install()
+        return {**self._status_of(job), "recording_batch": batch, **await self._lens_warning(job)}
+
+    async def _lens_warning(self, job: _Job) -> dict[str, str]:
+        """What an install's reply adds when it left the station's head-camera position under a lens
+        calibration the position was not solved with: a ``warning`` in words for the operator, else nothing.
+        The position is remembered, so the overview says the same of its file."""
+        outlived = await asyncio.to_thread(self._position_outlived, job, self.calibration_dir())
+        if outlived is None:
+            return {}
+        self._outlived_position = outlived
+        return {"warning": POSITION_UNDER_OTHER_LENS}
+
+    @staticmethod
+    def _position_outlived(job: _Job, directory: Path) -> str | None:
+        """The content of the station's head-camera position when this job's head intrinsics are installed
+        and the position is not this job's; None otherwise. File work, for a worker thread.
+
+        A position is fitted through one lens calibration. Nothing in its file names that calibration, so
+        all that can be told is that the intrinsics changed and the position did not.
+        """
+        intrinsics = job.records.get("intrinsics")
+        # Only the head camera has a position, and only intrinsics that are the station's now replaced any.
+        if ROLE_INTRINSICS[job.role] != HEAD_INTRINSICS or intrinsics is None:
+            return None
+        if not file_holds(Path(directory) / HEAD_INTRINSICS, intrinsics):
+            return None
+        try:
+            position = read_json_object(Path(directory) / HEAD_EXTRINSICS)
+        except CalibrationFileError:
+            # No position, or one that cannot be read: there is nothing to say this of.
+            return None
+        solved_here = job.records.get("extrinsics")
+        # The position of this very solve was fitted through these intrinsics.
+        if solved_here is not None and file_holds(Path(directory) / HEAD_EXTRINSICS, solved_here):
+            return None
+        return _as_text(position)
 
     @staticmethod
     def _partly_installed(
@@ -1799,7 +1862,7 @@ class CalibrationService:
         roles = [(role, camera) for role, camera, _live in cameras]
         files, ledger, board = await asyncio.to_thread(
             lambda: (
-                _installed_files(directory),
+                _installed_files(directory, self._outlived_position),
                 station_store.ledger(directory),
                 remembered_board(directory),
             )
