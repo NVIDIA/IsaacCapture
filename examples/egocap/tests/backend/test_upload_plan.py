@@ -53,6 +53,25 @@ def test_each_outcome_goes_to_its_folder_or_nowhere(tmp_path: Path):
     assert batch.takes[0].directory == tmp_path.resolve() / name / "episode_0"
 
 
+def test_the_plan_says_which_of_its_takes_do_not_say_where_they_came_from(tmp_path: Path):
+    session = make_session(tmp_path)
+    add_take(session, 0, "kept")
+    add_take(session, 1, "kept", mock=False)
+    add_take(session, 2, "quarantined")
+    add_take(session, 3, "kept", mock=True)
+    # A record written before the mark existed has no such word at all.
+    record = manifest_path(session, 1)
+    stored = json.loads(record.read_text())
+    assert stored.pop("synthetic_capture") is False
+    add_take(session, 4, "flagged", mock=False)
+    batch = _plan(tmp_path, session)
+    # All of them are sent, as before; the plan only says which ones gave no word.
+    assert [(take.index, take.unmarked) for take in batch.takes] == [(0, True), (1, False), (2, True), (4, False)]
+    record.write_text(json.dumps(stored))
+    again = _plan(tmp_path, session)
+    assert [(take.index, take.unmarked) for take in again.takes] == [(0, True), (1, True), (2, True), (4, False)]
+
+
 def test_a_routed_take_keeps_its_studio_and_group_in_its_name(tmp_path: Path):
     session = make_session(tmp_path)
     add_take(session, 0, "kept", studio="Studio")
