@@ -70,6 +70,16 @@ function hiddenByClosedDetails(element: HTMLElement): boolean {
  * so a question asked over a dialog is not fought for focus by the dialog under it. */
 const openDialogs: HTMLElement[] = [];
 
+/**
+ * Whether another dialog was opened over this one and is still open: a question asked over a tool, drawn outside
+ * the tool's own box. The dialog under it then leaves keyboard focus and its keys to the one on top, as
+ * `useModalFocus` itself does. False for an element that is no open dialog of `useModalFocus`.
+ */
+export function coveredByDialog(dialog: Element | null): boolean {
+  const at = dialog === null ? -1 : openDialogs.indexOf(dialog as HTMLElement);
+  return at !== -1 && at !== openDialogs.length - 1;
+}
+
 /** Own keyboard focus for the dialog lifetime and return it to the invoking control. */
 export function useModalFocus(open: boolean) {
   const dialogRef = useRef<HTMLDivElement>(null);

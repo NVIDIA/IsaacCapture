@@ -45,7 +45,7 @@ import {
   type GloveStep,
   namedByStation,
 } from "./glovesApi";
-import { Card, errorMessage, useEscapeToClose, useModalFocus, type Loaded } from "./settingsParts";
+import { Card, coveredByDialog, errorMessage, useEscapeToClose, useModalFocus, type Loaded } from "./settingsParts";
 import { KeyHint, TAKE_KEYS, useTakeKeys } from "./takeKeys";
 import { PendingTakesContext, WaitingTake } from "./WaitingTake";
 
@@ -386,9 +386,11 @@ export function GloveCalibrationDialog({ onClose, controlToken, operatorName, ba
   // to Ready when a step waits: the operator starts each step with one key, and focus they moved themselves, to
   // Cancel say, is never moved for them. Start is never focused for them, so Enter or Space pressed out of habit
   // never pauses capture; of the keys only S presses Start, and only before this opening followed a calibration.
+  // While a question is open over this dialog (the one before a waiting take is discarded, drawn outside it),
+  // focus is that question's to hold: pulling it back here on every read would take it off the question's answers.
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
-    if (dialog === null) return;
+    if (dialog === null || coveredByDialog(dialog)) return;
     if (!dialog.contains(document.activeElement)) dialog.focus();
     if (document.activeElement === dialog) readyButton.current?.focus();
   });
