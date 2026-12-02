@@ -602,7 +602,9 @@ per stage every ``S`` seconds:
 
 With a display, a third line, ``render:quad``, gives the view; its ``age`` is the end-to-end
 latency. Lines that start with ``└`` add what a stage counts: captures that were replaced before
-being read, frames without a pose, or the runtime's frame-request rate.
+being read, frames without a pose, or the runtime's frame-request rate. The counts are totals
+since the start: one that stays the same from block to block is over, and one that climbs is
+happening now. A live camera's first frames can go without a pose while its exposure settles.
 
 .. _televiz-troubleshooting:
 

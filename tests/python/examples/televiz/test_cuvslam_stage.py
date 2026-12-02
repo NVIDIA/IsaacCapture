@@ -106,10 +106,11 @@ def test_frames_without_a_pose_publish_nothing_and_show_in_the_statistics(monkey
     assert rig.track(0) is not None and rig.track(1) is not None
     assert rig.stage.stats_extra() is None
     assert rig.track(2) is None
-    assert "no pose for 1 frame (tracking lost)" in rig.stage.stats_extra()
+    assert "1 frame without a pose since the start" in rig.stage.stats_extra()
     assert rig.track(3) is None
     assert x_of(rig.track(4)) == pytest.approx(4 * STEP_M)
-    assert "no pose for 2 frames (tracking lost)" in rig.stage.stats_extra()
+    # Tracking is back, and the line still gives the total.
+    assert "2 frames without a pose since the start" in rig.stage.stats_extra()
 
 
 def new_map(*samples) -> list:

@@ -308,7 +308,8 @@ class CuvslamPoseStage(Stage):
         if not self._no_pose:
             return None
         frames = "frame" if self._no_pose == 1 else "frames"
-        return f"  └ tracker: no pose for {self._no_pose} {frames} (tracking lost)"
+        # A total: it says nothing of whether the tracker has a pose now.
+        return f"  └ tracker: {self._no_pose} {frames} without a pose since the start"
 
     def teardown(self) -> None:
         # Release the tracker on the thread that owns it, while CUDA is up.
