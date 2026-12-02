@@ -11,7 +11,9 @@ import math
 import numpy as np
 import pytest
 from _app import ZED_SOURCE
+from scipy.spatial.transform import Rotation
 
+from isaaccapture_examples.camera_viz import placements as camera_viz_placements
 from isaaccapture_examples.camera_viz.placements import (
     PlacementConfig as CameraVizPlacement,
 )
@@ -27,6 +29,7 @@ from isaaccapture_examples.televiz.render.placement import (
     placement_config,
     true_size,
 )
+from isaaccapture_examples.televiz.render.viewpoint import quat_wxyz
 
 MODEL = CameraModel(1280, 720, 800.0, 800.0, 639.5, 359.5)
 EYE = np.array([0.2, 1.6, -0.3])
@@ -268,6 +271,50 @@ def test_a_picture_set_to_the_side_stays_level_under_a_tilted_camera(lock_mode):
     np.testing.assert_allclose(
         plane.rotation, yaw(-math.degrees(math.atan2(0.5, 2.0))) @ down, atol=1e-9
     )
+
+
+@pytest.mark.parametrize("lock_mode", LOCK_MODES)
+def test_without_stabilization_the_picture_is_where_camera_viz_puts_it(lock_mode):
+    placed = placement(lock_mode)
+    placed.set_stabilized(False)
+    theirs = camera_viz_placements.build(lock_mode, placed.config)
+    walk = [  # the eye, the head, and a camera that turns as it likes
+        (EYE, yaw(30.0) @ pitch(-10.0), yaw(-80.0)),
+        (EYE + [0.3, 0.0, -0.2], yaw(45.0), yaw(120.0) @ pitch(40.0)),
+        (EYE + [1.0, 0.1, 0.5], yaw(-20.0) @ pitch(15.0), LEVEL),
+    ]
+    for eye, head, camera in walk:
+        plane = placed.update(eye, head, camera)
+        want = theirs.update(tuple(eye), tuple(quat_wxyz(head)))
+        w, x, y, z = want.orientation
+        np.testing.assert_allclose(plane.centre, want.position, atol=1e-9)
+        np.testing.assert_allclose(
+            plane.rotation, Rotation.from_quat([x, y, z, w]).as_matrix(), atol=1e-9
+        )
+        assert plane.size_meters == want.size_meters
+
+
+def test_switching_the_stabilization_seats_the_picture_anew():
+    placed = placement("world")
+    placed.update(EYE, LEVEL, LEVEL)
+    there, head, camera = EYE + np.array([1.0, 0.0, 2.0]), yaw(35.0), yaw(-50.0)
+    placed.set_stabilized(False)
+    off = placed.update(there, head, camera)  # in front of the head
+    np.testing.assert_allclose(off.centre, there + head @ (2.0 * AHEAD), atol=1e-9)
+    placed.set_stabilized(True)
+    on = placed.update(there, head, camera)  # on the camera's axis
+    np.testing.assert_allclose(on.centre, there + camera @ (2.0 * AHEAD), atol=1e-9)
+
+
+def test_a_lock_mode_and_a_size_set_without_stabilization_leave_it_off():
+    placed = placement("gimbal")
+    placed.set_stabilized(False)
+    placed.set_lock_mode("lazy")
+    placed.retune(dataclasses.replace(placed.config, size_meters=(1.0, 0.5)))
+    head = yaw(20.0)
+    plane = placed.update(EYE, head, yaw(-90.0))
+    assert not placed.stabilized and plane.size_meters == (1.0, 0.5)
+    np.testing.assert_allclose(plane.centre, EYE + head @ (2.0 * AHEAD), atol=1e-9)
 
 
 def test_a_picture_of_a_given_size_looks_smaller_from_farther_away():

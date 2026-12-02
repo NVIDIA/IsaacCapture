@@ -6,7 +6,8 @@ The plane turns with the capture camera, so the view is stabilized in
 orientation only. With M the map-to-view transform (Viewpoint) and K the
 capture pose, the camera's axes in the XR world are those of
 ``inv(M) @ K @ _C``; where the plane sits about them is the config's
-``placement`` section (render/placement.py).
+``placement`` section (render/placement.py). The operator can switch the
+stabilization off, and the plane is then placed from the head alone.
 
 The plane is a native OpenXR quad layer by default, which the runtime
 places and samples itself; no depth is submitted.

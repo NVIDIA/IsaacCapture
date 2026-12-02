@@ -337,6 +337,12 @@ camera's field of view at any distance, so what it shows keeps its true angular 
 ``size: [width, height]`` in metres it is a screen of that size, which looks smaller from
 farther away. A recenter seats the picture anew on the camera's axis.
 
+The stabilization can be switched off while the example runs, with the controller input bound to
+``stabilization`` (:ref:`televiz-controls`). The picture then no longer turns with the camera: it
+is placed from your head alone, in the same four lock modes, as camera_viz places one. The
+tracker keeps running, and a frame is still shown once it has its pose. Switched back on, the
+view recenters, so the picture is in front of you again.
+
 .. _televiz-controls:
 
 Controller bindings
@@ -344,13 +350,14 @@ Controller bindings
 
 In the headset the controllers retune the view live, without editing the YAML and restarting.
 The configs in :code-dir:`configs/ <examples/televiz/configs>` come with the layout of
-:ref:`camera_viz <camera-streaming-controls>` bound. The right hand changes how the picture
-reads; the left, its size and height:
+:ref:`camera_viz <camera-streaming-controls>` bound, with this example's stabilization on the
+button that cycles the shape there. The right hand changes how the picture reads; the left, its
+size and height:
 
 .. figure:: ../_static/televiz-controls.png
    :alt: Televiz XR controller bindings: the left controller sets the picture's size and
-         height and resets the view; the right controller sets depth, lock mode, mono or
-         stereo, and recenters.
+         height, switches the stabilization and resets the view; the right controller sets
+         depth, lock mode, mono or stereo, and recenters.
    :width: 100%
 
    Bindings at a glance. The table below is the same thing in words.
@@ -376,9 +383,15 @@ reads; the left, its size and height:
    * - ``B``
      - ``mono_stereo``
      - Shows both eyes the left image, or each eye its own again. Stereo pictures only.
+   * - ``X``
+     - ``stabilization``
+     - Switches the stabilization off, and on again. Off, the picture is placed from your head
+       alone, as in camera_viz, and no longer turns with the camera. Back on, the view
+       recenters.
    * - ``Y``
      - ``reset``
-     - Puts the view back to the YAML's values: lock mode, size, height, gap and stereo.
+     - Puts the view back to the YAML's values: lock mode, size, height, gap and stereo, with
+       the stabilization on.
    * - Left stick ←/→
      - ``size``
      - The picture's size, with its aspect ratio kept.
@@ -386,10 +399,9 @@ reads; the left, its size and height:
      - ``height``
      - The picture's height (``placement.offset_y``).
 
-``X`` is free: it cycles the shape in camera_viz, and this example has one. A change shows in the
-log and on a head-locked panel in the headset that hides again after about 2.5 seconds. The
-runtime composites the panel, so with ``render.composition: builtin`` there is none and a change
-shows in the log only. Nothing is written back to the YAML.
+A change shows in the log and on a head-locked panel in the headset that hides again after about
+2.5 seconds. The runtime composites the panel, so with ``render.composition: builtin`` there is
+none and a change shows in the log only. Nothing is written back to the YAML.
 
 The bindings are the ``bindings`` section. Each line gives one function its input, and the word
 ``none`` takes it away:
@@ -401,6 +413,7 @@ The bindings are the ``bindings`` section. Each line gives one function its inpu
      lock_mode: right_primary         # A
      mono_stereo: right_secondary     # B
      reset: left_secondary            # Y
+     stabilization: left_primary      # X
      size: left_thumbstick_x
      height: left_thumbstick_y
      stereo_gap: right_thumbstick_x
@@ -544,6 +557,7 @@ relative path is resolved against the config file's directory.
      lock_mode: none
      mono_stereo: none
      reset: none
+     stabilization: none
      size: none
      height: none
      stereo_gap: none

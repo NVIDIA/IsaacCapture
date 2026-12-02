@@ -38,8 +38,10 @@ class Action(str, Enum):
     #: Show both eyes the left image, or each eye its own again.
     MONO_STEREO = "mono_stereo"
     #: Put the view back to the config's: lock mode, size, height, gap
-    #: and stereo.
+    #: and stereo, with the stabilization on.
     RESET = "reset"
+    #: Stop the picture turning with the camera, or let it again.
+    STABILIZATION = "stabilization"
 
 
 class Axis(str, Enum):

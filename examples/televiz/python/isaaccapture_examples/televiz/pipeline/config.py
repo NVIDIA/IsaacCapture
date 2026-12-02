@@ -330,6 +330,7 @@ class BindingsConfig:
     lock_mode: str = UNBOUND
     mono_stereo: str = UNBOUND
     reset: str = UNBOUND
+    stabilization: str = UNBOUND
     size: str = UNBOUND
     height: str = UNBOUND
     stereo_gap: str = UNBOUND

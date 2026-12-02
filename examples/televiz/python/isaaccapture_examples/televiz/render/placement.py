@@ -22,6 +22,10 @@ The lazy rule is a placement's because it moves a plane. A rule that
 re-seats every kind of view would belong in the Viewpoint
 (render/viewpoint.py).
 
+With the stabilization off, the frame is left out: the plane is seated by
+camera_viz's own rule, from the head alone, and no longer turns with the
+camera.
+
 Pure NumPy over camera_viz's strategies: no session and no layer.
 """
 
@@ -135,6 +139,7 @@ class CameraPlacement:
         self._lock_mode = lock_mode
         self._config = config  # camera_viz's PlacementConfig
         self._clock = clock  # what the lazy rule's delay and glide go by
+        self._stabilized = True  # the picture turns with the camera
         self._strategy = None
         self._origin: Optional[np.ndarray] = None  # where the strategy was seated
         self._pivot: Optional[np.ndarray] = None  # what the picture swings about
@@ -151,10 +156,21 @@ class CameraPlacement:
     def config(self):
         return self._config
 
+    @property
+    def stabilized(self) -> bool:
+        return self._stabilized
+
     def seat(self) -> None:
         """Seat the picture anew with the next update: on the camera's
-        axis, about where the eye then is."""
+        axis, about where the eye then is. With the stabilization off, in
+        front of the head."""
         self._strategy = None
+
+    def set_stabilized(self, stabilized: bool) -> None:
+        """Let the picture turn with the camera, or place it from the head
+        alone, as camera_viz does. Either way it is seated anew."""
+        self._stabilized = bool(stabilized)
+        self.seat()
 
     def set_lock_mode(self, lock_mode: str) -> None:
         if lock_mode not in LOCK_MODES:
@@ -174,6 +190,8 @@ class CameraPlacement:
         camera's (both x right, y up, +z back), all in the XR world."""
         eye = np.asarray(eye, dtype=np.float64)
         head = np.asarray(head_rotation, dtype=np.float64)
+        if not self._stabilized:
+            return self._by_the_head(eye, head)
         camera = np.asarray(camera_rotation, dtype=np.float64)
         if self._strategy is None:
             # lazy is world, seated anew by _come_back.
@@ -203,6 +221,21 @@ class CameraPlacement:
             w, _, y, _ = placed.orientation
             rotation = _turn(2.0 * math.atan2(y, w)) @ frame
         return Plane(centre, rotation, tuple(placed.size_meters))
+
+    def _by_the_head(self, eye, head) -> Plane:
+        """The plane as camera_viz places it: its strategy for the lock
+        mode, in the XR world, seated by the head at its first update."""
+        if self._strategy is None:
+            self._strategy = self._placements.build(self._lock_mode, self._config)
+        placed = self._strategy.update(
+            tuple(float(c) for c in eye),
+            tuple(float(q) for q in quat_wxyz(head)),
+        )
+        return Plane(
+            np.asarray(placed.position, dtype=np.float64),
+            _rotation(placed.orientation),
+            tuple(placed.size_meters),
+        )
 
     def _come_back(self, eye, head, camera) -> None:
         """The lazy rule: once the picture has not been in front of the

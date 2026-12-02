@@ -58,6 +58,7 @@ bindings:
   lock_mode: right_primary         # A: the next of world, head, gimbal, lazy
   mono_stereo: right_secondary     # B (a stereo picture only)
   reset: left_secondary            # Y: back to this file's values
+  stabilization: left_primary      # X: the picture turns with the camera, or not
   size: left_thumbstick_x
   height: left_thumbstick_y
   stereo_gap: right_thumbstick_x   # how far away the scene reads (a stereo picture only)

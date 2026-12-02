@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """The operator's live changes to the view, as the camera_viz example has
 them: the lock mode, mono or stereo, the picture's size and height, the gap
-between the two eyes' planes, and back to the config's values.
+between the two eyes' planes, and back to the config's values. One is this
+example's own: the stabilization, off and on again.
 
 They arrive as actions and axes (pipeline/actions.py), whoever posts them,
 and nothing is written back to the config. What a change does to a size, a
@@ -22,6 +23,8 @@ from typing import Callable, Optional
 from ..pipeline.actions import ACTIONS, AXES, Action, ActionStream, Axis, AxisValues
 from ..pipeline.config import LOCK_MODES, ControlsConfig, PlacementConfig
 from .placement import CameraPlacement
+from .recenter import RecenterSource
+from .viewpoint import request_recenter
 
 log = logging.getLogger("isaaccapture.televiz.render.view_controls")
 
@@ -186,6 +189,10 @@ class ViewControls:
                 self._toggle_mono()
             elif event.action is Action.RESET:
                 self._reset(placement)
+            elif event.action is Action.STABILIZATION:
+                self._stabilize(placement, not placement.stabilized)
+                state = "on" if placement.stabilized else "off"
+                self._say(f"stabilization: {state}")
         self._resize(placement, held)
         self._widen(held)
         self._apply_gap(layer)
@@ -210,7 +217,17 @@ class ViewControls:
         self._gap_cm = float(self._settings.stereo_plane_distance_cm)
         placement.retune(self._first_tuning)
         placement.set_lock_mode(self._settings.lock_mode)  # and seats it anew
+        self._stabilize(placement, True)
         self._say("reset to the config's values")
+
+    def _stabilize(self, placement: CameraPlacement, on: bool) -> None:
+        """Switch the stabilization. Back on, the view is recentered: the
+        camera may have turned away while the picture did not follow it."""
+        if on == placement.stabilized:
+            return
+        placement.set_stabilized(on)
+        if on:
+            request_recenter(RecenterSource.STABILIZATION)
 
     # -- the axes ------------------------------------------------------------
 

@@ -38,6 +38,7 @@ from isaaccapture_examples.televiz.render.placement import (
     placement_config,
 )
 from isaaccapture_examples.televiz.render.quad_stage import QuadRenderStage
+from isaaccapture_examples.televiz.render.recenter import COORDINATOR
 from isaaccapture_examples.televiz.render.view_controls import ViewControls
 from isaaccapture_examples.televiz.render.viewpoint import Viewpoint
 
@@ -206,6 +207,44 @@ def test_reset_puts_back_what_the_config_said():
     frame(r)
     assert r.placement.config == first and r.placement.lock_mode == "world"
     assert not r.controls.mono and r.layer.gaps_mm[-1] == 10.0
+
+
+def test_the_stabilization_action_switches_it_off_and_on_again():
+    r = rig()
+    assert r.placement.stabilized
+    r.press(Action.STABILIZATION)
+    frame(r)
+    assert not r.placement.stabilized
+    assert r.controls.last_event == "stabilization: off"
+    r.press(Action.STABILIZATION)
+    frame(r)
+    assert r.placement.stabilized
+    assert r.controls.last_event == "stabilization: on"
+
+
+def test_stabilization_back_on_asks_for_a_recenter():
+    """The camera may have turned away while the picture did not follow."""
+    r = rig()
+    asked = COORDINATOR.generation
+    r.press(Action.STABILIZATION)
+    frame(r)
+    assert COORDINATOR.generation == asked  # off: the head seats the picture
+    r.press(Action.STABILIZATION)
+    frame(r)
+    assert COORDINATOR.generation == asked + 1
+
+
+def test_reset_switches_the_stabilization_back_on():
+    r = rig()
+    asked = COORDINATOR.generation
+    r.press(Action.RESET)
+    frame(r)
+    assert COORDINATOR.generation == asked  # it was on: nothing to bring back
+    r.press(Action.STABILIZATION)
+    frame(r)
+    r.press(Action.RESET)
+    frame(r)
+    assert r.placement.stabilized and COORDINATOR.generation == asked + 1
 
 
 def test_presses_made_before_there_is_a_picture_are_dropped():
@@ -499,7 +538,7 @@ class OneObjectHeadset(Headset):
         return self.layer
 
 
-def show(stage, session, frames, poses, model=MODEL, timestamp_ns=7):
+def show(stage, session, frames, poses, model=MODEL, timestamp_ns=7, pose=None):
     """Publish one stereo frame with its pose and step until it is shown."""
     height, width = model.height, model.width
     frames.publish(
@@ -515,7 +554,11 @@ def show(stage, session, frames, poses, model=MODEL, timestamp_ns=7):
         )
     )
     poses.publish(
-        PoseSample(timestamp_ns=timestamp_ns, seq=0, T_map_from_cam=np.eye(4))
+        PoseSample(
+            timestamp_ns=timestamp_ns,
+            seq=0,
+            T_map_from_cam=np.eye(4) if pose is None else pose,
+        )
     )
     shown = 0 if session.layer is None else len(session.layer.submitted)
     layer, began = session.layer, time.monotonic()
@@ -671,3 +714,35 @@ def test_a_recenter_seats_the_picture_anew_about_the_eye(headset_view):
     ACTIONS.post(Action.RECENTER, SOURCE_CONTROLLER)
     stage.step()
     np.testing.assert_allclose(centre(), seated + [1.0, 0.0, 0.0], atol=1e-6)
+
+
+def turned(deg: float) -> np.ndarray:
+    """A camera pose turned by ``deg`` about its vertical, in optical axes."""
+    c, s = np.cos(np.radians(deg)), np.sin(np.radians(deg))
+    pose = np.eye(4)
+    pose[:3, :3] = [[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]]
+    return pose
+
+
+def test_without_stabilization_the_stage_s_picture_stays_as_the_camera_turns(
+    headset_view,
+):
+    stage, session, frames, poses = headset_view(ControlsConfig(hud=False))
+    show(stage, session, frames, poses)
+
+    def centre():
+        stage.step()
+        return np.array(session.layer.placements[-1].pose.position)
+
+    def press():
+        ACTIONS.post(Action.STABILIZATION, SOURCE_CONTROLLER)
+        stage.step()
+
+    seated = centre()
+    press()  # off
+    show(stage, session, frames, poses, timestamp_ns=8, pose=turned(30.0))
+    np.testing.assert_allclose(centre(), seated, atol=1e-6)
+    press()  # on again: recentered, so still in front of the head
+    np.testing.assert_allclose(centre(), seated, atol=1e-6)
+    show(stage, session, frames, poses, timestamp_ns=9, pose=turned(60.0))
+    assert np.linalg.norm(centre() - seated) > 0.5  # and it turns with the camera

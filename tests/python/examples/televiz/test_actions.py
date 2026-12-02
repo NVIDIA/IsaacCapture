@@ -151,12 +151,14 @@ def test_a_config_that_binds_nothing_acts_on_no_controller_input(tmp_path):
     assert AppConfig.load(path).bindings == BindingsConfig()
 
 
-#: The layout of the camera_viz example, less its shape button.
+#: The layout of the camera_viz example, with the stabilization on its
+#: shape button.
 CAMERA_VIZ_LAYOUT = BindingsConfig(
     recenter="right_thumbstick",
     lock_mode="right_primary",
     mono_stereo="right_secondary",
     reset="left_secondary",
+    stabilization="left_primary",
     size="left_thumbstick_x",
     height="left_thumbstick_y",
     stereo_gap="right_thumbstick_x",
