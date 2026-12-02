@@ -631,14 +631,24 @@ class RecordingSessionCoordinator:
         ready, _ = self._readiness_check()
         if not ready or self._closing:
             raise CoordinatorBusyError("start was superseded while storage was opening")
-        episode = await service.start_episode(
-            frozen_context.task_text,
-            frozen_context.operator,
-            task_details=frozen_context.task_details,
-            exempt_from_capture_checks=frozen_context.exempt_from_capture_checks,
-            # Asked now, after the readiness recheck above: the capture session that take's frames come from.
-            synthetic_capture=self._capture_is_synthetic() if self._capture_is_synthetic is not None else None,
-        )
+        before = service.snapshot().last_result
+        try:
+            episode = await service.start_episode(
+                frozen_context.task_text,
+                frozen_context.operator,
+                task_details=frozen_context.task_details,
+                exempt_from_capture_checks=frozen_context.exempt_from_capture_checks,
+                # Asked now, after the readiness recheck above: the capture session that take's frames come from.
+                synthetic_capture=self._capture_is_synthetic() if self._capture_is_synthetic is not None else None,
+            )
+        except Exception:
+            # A start that failed after the take's record was written leaves that take waiting to be discarded.
+            # Its result is published like any interrupted take's: otherwise the last result shown would still
+            # be the take before it, beside a take that holds Record.
+            failed = service.snapshot().last_result
+            if failed is not None and failed is not before and failed.disposition is Disposition.RECOVERY_REQUIRED:
+                self._emit_result(failed)
+            raise
         # Recheck readiness AND the service's own phase after the await:
         # start_episode can succeed at the storage level after something
         # else has already superseded this attempt (a source going stale,
@@ -655,8 +665,12 @@ class RecordingSessionCoordinator:
             # A superseded storage-level start must be explicitly settled,
             # not merely raised past -- discard it so the service doesn't
             # retain an orphaned RECORDING take nothing will ever stop.
+            settled = None
             with contextlib.suppress(Exception):
-                await service.discard_episode(episode.episode_id)
+                settled = await service.discard_episode(episode.episode_id)
+            if settled is not None and settled.disposition is Disposition.RECOVERY_REQUIRED:
+                # The discard could not remove the take, so it waits. Said, for the same reason as above.
+                self._emit_result(settled)
             raise CoordinatorBusyError("start was superseded before activation")
         episode_id = episode.episode_id
         # A callable is resolved per take: LiveKit frame sizes are known only once the session has started.

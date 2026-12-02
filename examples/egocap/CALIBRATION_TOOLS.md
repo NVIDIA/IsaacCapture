@@ -108,16 +108,26 @@ Which of the two a take is offered is the backend's to say: a take cut off while
 discarded; a complete one can be recovered. Once the take is resolved the tool says what became of it (*Take 3
 discarded*), and its own take, or the glove calibration, can be started without closing the tool.
 
-One kind of interrupted take has no button, on the page or in a tool: a take whose video encoder did not stop.
-It comes from a discard, or a stop, that an encoder did not answer, and from a take that failed to start with one
-camera's encoder already running; the last publishes no result, so the status bar still shows the take before
-it. The recorder asks the encoder to stop again at every discard and an encoder that failed once never confirms,
-so the backend that recorded the take can neither remove nor finish it, and a new batch cannot close its session.
-Every place says so in place of offering what cannot work: the take's row and the tool's block read *A video
-encoder did not confirm that it stopped; restart the backend before recording again*, then *Nothing can be done
-with this take while this backend runs: ... Restart the backend. The take is then listed among the takes waiting
-for a decision, where it can be discarded*; the status bar reads `RESTART`; Record and New batch are held with
-the same reason; and a tool refuses its start with *a video encoder of the interrupted take did not stop, so the
+A take's video encoders do not stand in the way of its discard. The operator's **Discard**, of a take being
+recorded or of one that waits, stops them: an encoder that has already ended, however it ended, is over, and one
+still running is asked to stop, then terminated, then killed. The take is then removed like any other, and the
+next take starts at once. A take that fails to start stops the encoders it had started the same way; it waits
+with its own result, so the status bar and the page show *Take 3 interrupted: The take failed to start; see the
+backend log* with **Discard take 3**, not the take before it.
+
+A take that was to be kept is another matter: when **Stop and keep** finds that an encoder did not confirm it
+finished the video, the file is in doubt, so the take is not saved and waits, with *A video encoder did not
+confirm that it finished this take's video, so the take was not saved. Discard the take; that also stops the
+encoder*. It is never offered Recover. Until it is discarded its session cannot be closed, so New batch is held
+(*Discard the interrupted take first ...*) and a change of station is refused in the same words.
+
+One kind of interrupted take is left with no button, on the page or in a tool: a take whose encoder is still
+running after it was killed. Nothing the backend can do ends that. Every place says so in place of offering what
+cannot work: the take's row and the tool's block read *A video encoder of this take is still running after it
+was killed; restart the backend before recording again*, then *Nothing can be done with this take while this
+backend runs: ... Restart the backend. The take is then listed among the takes waiting for a decision, where it
+can be discarded*; the status bar reads `RESTART`; Record and New batch are held with the same reason; and a tool
+refuses its start with *a video encoder of the interrupted take is still running after it was killed, so the
 take can be neither recovered nor discarded; restart the backend before recording again*. After the restart the
 take holds nothing, and its row offers Discard.
 

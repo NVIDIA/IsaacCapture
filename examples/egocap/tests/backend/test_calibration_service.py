@@ -35,6 +35,7 @@ from egocap.calibration.grading import field_of_view_line, grade_calibration
 from egocap.calibration.guidance import CaptureGuide
 from egocap.calibration.rectification_files import RECORD_UNREADABLE, TAKE_RECORDED_CORRECTED, write_plan
 from egocap.recording import episode_store
+from egocap_web import app as app_module
 from egocap_web import calibration_common, calibration_service, take_outcome
 from egocap_web.calibration_common import (
     INSTALLED_UNLOGGED,
@@ -79,6 +80,8 @@ from egocap_web.calibration_service import (
 from egocap_web.capture_preview import TRACKING_HISTORY_SECONDS, LatestPreviewCache, TrackingSlot
 from egocap_web.operator_settings import OperatorSettingsStore
 from egocap_web.recording_command import (
+    DISCARD_BEFORE_NEW_BATCH,
+    DISCARD_BEFORE_RECORDING,
     RESTART_BEFORE_RECORDING,
     RecordingContext,
     handle_recording_command,
@@ -92,7 +95,7 @@ from egocap_web.rectification_service import (
     STREAMS_UNREAD_NOTE,
     declared_divisor,
 )
-from egocap_web.stations import GLOVE_DEVICES, TRACKING_DEVICES
+from egocap_web.stations import GLOVE_DEVICES, TRACKING_DEVICES, StationError
 from egocap_web.streams_state import (
     LENS_CHANGED,
     SESSION_FILE_MISSING,
@@ -503,9 +506,9 @@ async def real(tmp_path):
 RECORDED_CAMERAS = tuple(VideoSourceSpec(name, 64, 48, 30.0, "opencv_mp4v", False) for name in ("cam_a", "cam_b"))
 
 
-class EncoderThatDoesNotStop:
+class EncoderExitsAbnormally:
     """A real video writer whose release finishes the file and then reports that the encoder failed, as an
-    encoder that exits abnormally does."""
+    encoder that exits abnormally does. Asked to stop for a take that is not kept, it is simply over."""
 
     def __init__(self, writer):
         self._writer = writer
@@ -520,7 +523,16 @@ class EncoderThatDoesNotStop:
         raise RuntimeError("encoder exited abnormally")
 
     def abandon(self) -> bool:
-        """Report the encoder as still running after a kill. The real one is stopped, so no process is left."""
+        """Stop the real writer and say what it found: nothing is left."""
+        return self._writer.abandon()
+
+
+class EncoderSurvivesTheKill(EncoderExitsAbnormally):
+    """The same writer, reported as still running after it was killed. The real one is stopped, so no process
+    is left behind by the test."""
+
+    def abandon(self) -> bool:
+        """Stop the real writer, and report the encoder as still there."""
         self._writer.abandon()
         return False
 
@@ -3186,77 +3198,206 @@ async def test_a_tools_take_interrupted_at_its_stop_waits_and_the_pages_discard_
     await world.service.cancel_recording()
 
 
-def needing_restart(world: World) -> dict:
-    """The page's row of the one take that waits, checked to be a row for which nothing is offered and whose
-    two sentences say to restart the backend."""
+def encoders(monkeypatch, encoder, *, second_camera_opens: bool = True) -> None:
+    """Record each camera through ``encoder`` around the real writer; with ``second_camera_opens`` False only
+    the first camera's encoder opens, so the take fails to start with that one already running."""
+    create, opened = episode_store.create_video_writer, []
+
+    def open_one(*args, **kwargs):
+        """Open one camera's encoder, or fail for every camera after the first."""
+        if opened and not second_camera_opens:
+            raise RuntimeError("camera encoder could not open")
+        opened.append(encoder(create(*args, **kwargs)))
+        return opened[-1]
+
+    monkeypatch.setattr(episode_store, "create_video_writer", open_one)
+
+
+def waiting_row(world: World) -> dict:
+    """The page's row of the one take that waits, which holds Record."""
     [row] = world.context.snapshot()["pending_takes"]
-    assert (row["current"], row["needs_restart"], row["recoverable"], row["discardable"]) == (
-        True,
-        True,
-        False,
-        False,
-    )
-    assert row["reason"].endswith("restart the backend before recording again.")
-    assert row["recover_note"] == take_outcome.NEEDS_RESTART
+    assert row["current"] is True and world.context.snapshot()["episode_phase"] == "RECOVERY_REQUIRED"
     return row
 
 
-async def held_for_good(world: World, episode_id: str) -> None:
-    """Every command the page and the tools have is refused in a sentence that says to restart the backend, and
-    none of them changes anything: the take still waits, with its data on disk."""
-    for action in ("discard_pending", "recover_pending"):
-        reply = await handle_recording_command(page_command(world, action, episode_id=episode_id), world.context)
-        assert (reply["outcome"], reply["reason"]) == ("rejected", take_outcome.NEEDS_RESTART)
-    start = await handle_recording_command(page_command(world, "start_episode"), world.context)
-    assert (start["outcome"], start["reason"]) == ("rejected", RESTART_BEFORE_RECORDING)
-    for take in (CAMERA_TAKE, {**CAMERA_TAKE, "role": "wrist_left", "mode": "intrinsic"}):
-        await refused(world.service.start_recording(take), 409, TAKE_NEEDS_RESTART)
-    assert interrupted_take_waits(world.context.coordinator) == TAKE_NEEDS_RESTART
-    row = needing_restart(world)
-    assert row["episode_id"] == episode_id and world.context.snapshot()["episode_phase"] == "RECOVERY_REQUIRED"
+async def page(world: World, action: str, **payload) -> tuple[str, str | None]:
+    """Send one of the recording page's commands; what it answered."""
+    reply = await handle_recording_command(page_command(world, action, **payload), world.context)
+    return reply["outcome"], reply["reason"]
+
+
+async def station_change(world: World) -> str:
+    """What a station change that would start a new batch is refused with."""
+    with pytest.raises(StationError) as said:
+        await app_module._rotate_batch_for_station(world.context.coordinator)
+    return said.value.public_message
+
+
+async def records_again(world: World) -> None:
+    """Nothing waits, and a tool's take and the page's Record both start at once."""
+    snapshot = world.context.snapshot()
+    assert (snapshot["episode_phase"], snapshot["pending_takes"]) == ("IDLE", [])
+    assert (await world.service.start_recording(CAMERA_TAKE))["phase"] == "recording"
+    await world.service.cancel_recording()
+    assert await page(world, "start_episode") == ("ok", None)
+    episode_id = world.context.snapshot()["current_episode_id"]
+    assert await page(world, "discard_episode", episode_id=episode_id) == ("ok", None)
+
+
+async def held_until_restart(world: World, episode_id: str) -> None:
+    """The row offers nothing and says to restart; every command the page and the tools have is refused in a
+    sentence that says the same, and none of them changes anything: the take still waits, with its data."""
+    for _ in range(2):
+        row = waiting_row(world)
+        assert row["episode_id"] == episode_id
+        assert (row["needs_restart"], row["recoverable"], row["discardable"]) == (True, False, False)
+        assert row["blocks_new_batch"] is True and row["recover_note"] == take_outcome.NEEDS_RESTART
+        assert row["reason"].endswith(
+            "is still running after it was killed; restart the backend before recording again."
+        )
+        for action in ("discard_pending", "recover_pending"):
+            assert await page(world, action, episode_id=episode_id) == ("rejected", take_outcome.NEEDS_RESTART)
+        # A new batch is not tried: it could not close the take's session, and would leave the session failed.
+        for action in ("start_episode", "new_batch"):
+            assert await page(world, action) == ("rejected", RESTART_BEFORE_RECORDING)
+        for take in (CAMERA_TAKE, {**CAMERA_TAKE, "role": "wrist_left", "mode": "intrinsic"}):
+            await refused(world.service.start_recording(take), 409, TAKE_NEEDS_RESTART)
+        assert interrupted_take_waits(world.context.coordinator) == TAKE_NEEDS_RESTART
+        assert await station_change(world) == app_module.RESTART_FOR_INTERRUPTED_TAKE
     session, _, take = episode_id.partition("/")
     assert (world.root / session / f"{take}.pending").is_dir()
 
 
-async def test_a_tools_take_whose_encoder_does_not_stop_at_its_discard_says_everywhere_to_restart_the_backend(
+async def test_a_tools_take_discarded_while_its_encoder_exits_abnormally_is_simply_discarded(
     real_with_cameras, monkeypatch
 ):
-    """The recorder asks the encoder to stop again at every discard and it never confirms, so no button of this
-    backend ends the take: the page's row, both commands, a start and the tools all say to restart."""
+    """The operator's discard does not wait on how the encoder ended: nothing waits afterwards, nothing says
+    to restart, and the next take starts at once."""
     world = real_with_cameras
-    create = episode_store.create_video_writer
-    monkeypatch.setattr(
-        episode_store, "create_video_writer", lambda *a, **k: EncoderThatDoesNotStop(create(*a, **k))
-    )
+    encoders(monkeypatch, EncoderExitsAbnormally)
+    assert (await world.service.start_recording(CAMERA_TAKE))["phase"] == "recording"
+    cancelled = await world.service.cancel_recording()
+    assert (cancelled["phase"], cancelled["problem"]) == ("failed", CANCELLED)
+    assert world.context.snapshot()["last_result"]["outcome"] == "discarded"
+    await records_again(world)
+
+
+async def test_a_tools_take_kept_while_its_encoder_exits_abnormally_waits_and_a_discard_removes_it(
+    real_with_cameras, monkeypatch
+):
+    """Stop and keep with an encoder that did not finish the video: the take is not saved and waits, as before.
+    What is new is that Discard removes it. Until then nothing sends the operator to a restart or a new batch."""
+    world = real_with_cameras
+    encoders(monkeypatch, EncoderExitsAbnormally)
+    assert (await world.service.start_recording(CAMERA_TAKE))["phase"] == "recording"
+    episode_id = world.context.snapshot()["current_episode_id"]
+    stopped = await world.service.stop_recording()
+    assert (stopped["phase"], stopped["problem"]) == ("failed", TAKE_INTERRUPTED)
+    row = waiting_row(world)
+    assert (row["needs_restart"], row["recoverable"], row["discardable"]) == (False, False, True)
+    assert row["blocks_new_batch"] is True
+    assert row["recover_note"].endswith("Discard removes the take and stops the encoder.")
+    unfinished = "Discard the take; that also stops the encoder."
+    assert world.context.snapshot()["last_result"]["reasons"][-1].endswith(unfinished)
+    # Recover is not offered and is refused; a new batch and a Record say to discard the take, and the session
+    # is not failed by a new batch that could not close it.
+    assert (await page(world, "recover_pending", episode_id=episode_id))[0] == "rejected"
+    for _ in range(2):
+        assert await page(world, "new_batch") == ("rejected", DISCARD_BEFORE_NEW_BATCH)
+        assert await page(world, "start_episode") == ("rejected", DISCARD_BEFORE_RECORDING)
+    assert await station_change(world) == app_module.DISCARD_INTERRUPTED_TAKE
+    # A tool sends the operator to the recording page's buttons, which now work.
+    await refused(world.service.start_recording(CAMERA_TAKE), 409, INTERRUPTED_TAKE_WAITS)
+    assert await page(world, "discard_pending", episode_id=episode_id) == ("ok", None)
+    assert world.context.snapshot()["last_result"]["outcome"] == "discarded"
+    # The discarded take's result does not go on telling the operator to discard it.
+    assert not any(unfinished in note for note in world.context.snapshot()["last_result"]["issues"])
+    await records_again(world)
+
+
+async def test_a_take_that_fails_to_start_is_shown_as_the_last_take_and_a_discard_removes_it(
+    real_with_cameras, monkeypatch
+):
+    """One camera's encoder opens, the next does not. The first is stopped at once, however it ends, and the
+    take that never started is the last result the page shows, with its Discard."""
+    world = real_with_cameras
+    assert await page(world, "start_episode") == ("ok", None)
+    earlier = world.context.snapshot()["current_episode_id"]
+    assert await page(world, "discard_episode", episode_id=earlier) == ("ok", None)
+    with monkeypatch.context() as one_camera_opens:
+        encoders(one_camera_opens, EncoderExitsAbnormally, second_camera_opens=False)
+        assert (await page(world, "start_episode"))[0] == "rejected"
+    row = waiting_row(world)
+    assert (row["needs_restart"], row["recoverable"], row["discardable"]) == (False, False, True)
+    assert (row["blocks_new_batch"], row["reason"]) == (False, "The take failed to start; see the backend log.")
+    # Not the take discarded before it: the one that failed to start, as an interrupted take with its reason.
+    last = world.context.snapshot()["last_result"]
+    assert (last["episode_id"], last["outcome"]) == (row["episode_id"], "interrupted") != (earlier, "discarded")
+    assert last["reasons"] == ["The take failed to start; see the backend log."]
+    assert await page(world, "discard_pending", episode_id=row["episode_id"]) == ("ok", None)
+    await records_again(world)
+
+
+async def test_a_tools_take_whose_encoder_survives_a_kill_at_its_discard_says_everywhere_to_restart_the_backend(
+    real_with_cameras, monkeypatch
+):
+    """The one case a discard cannot end: the encoder is still running after it was killed. No button of this
+    backend ends the take, and the page's row, both commands, a start, a new batch and the tools all say so."""
+    world = real_with_cameras
+    encoders(monkeypatch, EncoderSurvivesTheKill)
     assert (await world.service.start_recording(CAMERA_TAKE))["phase"] == "recording"
     episode_id = world.context.snapshot()["current_episode_id"]
     # The operator discards the take from the tool: the tool says what ends it, not to go to a row with no button.
     cancelled = await world.service.cancel_recording()
     assert (cancelled["phase"], cancelled["problem"]) == ("failed", TAKE_NEEDS_RESTART)
-    assert world.context.snapshot()["last_result"]["reasons"] == [needing_restart(world)["reason"]]
-    await held_for_good(world, episode_id)
+    assert world.context.snapshot()["last_result"]["reasons"] == [waiting_row(world)["reason"]]
+    await held_until_restart(world, episode_id)
 
 
-async def test_a_take_that_fails_to_start_with_an_encoder_left_running_says_everywhere_to_restart_the_backend(
+async def test_a_take_that_fails_to_start_with_an_encoder_that_survives_a_kill_says_everywhere_to_restart(
     real_with_cameras, monkeypatch
 ):
-    """One camera's encoder opens, the next does not, and the first does not stop: the take that never started
-    holds the recorder. No result is published for it, so the row and the refusals are all that say so."""
+    """The same case reached from a start that failed: the take's result says both that it failed to start and
+    that the backend has to be restarted."""
     world = real_with_cameras
-    create = episode_store.create_video_writer
-    opened: list[str] = []
-
-    def one_opens(*args, **kwargs):
-        """Open the first camera's encoder, which will not stop, and fail to open any after it."""
-        if opened:
-            raise RuntimeError("camera encoder could not open")
-        opened.append("first")
-        return EncoderThatDoesNotStop(create(*args, **kwargs))
-
-    monkeypatch.setattr(episode_store, "create_video_writer", one_opens)
+    encoders(monkeypatch, EncoderSurvivesTheKill, second_camera_opens=False)
     await refused(world.service.start_recording(CAMERA_TAKE), 409, TAKE_NOT_STARTED)
-    assert world.context.snapshot()["last_result"] is None
-    await held_for_good(world, needing_restart(world)["episode_id"])
+    row = waiting_row(world)
+    last = world.context.snapshot()["last_result"]
+    assert (last["episode_id"], last["outcome"]) == (row["episode_id"], "interrupted")
+    assert last["reasons"] == ["The take failed to start; see the backend log.", row["reason"]]
+    await held_until_restart(world, row["episode_id"])
+
+
+async def test_a_start_that_is_superseded_and_whose_discard_leaves_the_take_waiting_is_shown_as_that_take(
+    real_with_cameras, monkeypatch
+):
+    """A source goes stale as the take starts, so the start is taken back by discarding the take. When that
+    discard removes it, nothing is said of a take the operator never saw start. When it cannot, the take that
+    waits is published, so the page does not show the take before it beside a take that holds Record."""
+    world = real_with_cameras
+    coordinator = world.context.coordinator
+
+    def ready_until_the_take_records():
+        """Ready, until the recorder has started the take: then a source is stale."""
+        service = coordinator.snapshot().service
+        recording = service is not None and service.phase is RecordingPhase.RECORDING
+        return (not recording, "tracking source is stale or has no sample yet" if recording else None)
+
+    monkeypatch.setattr(coordinator, "_readiness_check", ready_until_the_take_records)
+    assert (await page(world, "start_episode"))[0] == "rejected"
+    snapshot = world.context.snapshot()
+    assert (snapshot["episode_phase"], snapshot["pending_takes"], snapshot["last_result"]) == ("IDLE", [], None)
+    encoders(monkeypatch, EncoderSurvivesTheKill)
+    assert (await page(world, "start_episode"))[0] == "rejected"
+    row = waiting_row(world)
+    last = world.context.snapshot()["last_result"]
+    assert (last["episode_id"], last["outcome"], last["reasons"]) == (
+        row["episode_id"],
+        "interrupted",
+        [row["reason"]],
+    )
+    assert row["needs_restart"] is True
 
 
 async def test_a_take_started_right_after_a_calibration_take_is_recorded_under_the_operators_task(real):

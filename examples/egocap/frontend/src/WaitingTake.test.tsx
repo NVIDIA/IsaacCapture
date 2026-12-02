@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { PendingTakeControls } from "./PendingTakesCard";
-import { CAMERA_STOPPED, ENCODER_NOT_STOPPED, ONLY_DISCARD, RECOVER_RUNS_CHECKS, RESTART_NOTE, SESSION, earlierTake, pendingTake, rejectedDataTake, takeHeldByEncoder, takeResult } from "./recordingTestDoubles";
+import { CAMERA_STOPPED, DISCARD_STOPS_ENCODER, ENCODER_NOT_STOPPED, NOT_FINISHED, ONLY_DISCARD, RECOVER_RUNS_CHECKS, RESTART_NOTE, SESSION, earlierTake, pendingTake, rejectedDataTake, takeHeldByEncoder, takeResult, takeWithVideoInDoubt } from "./recordingTestDoubles";
 import type { PendingTake, RecordingCommandResult } from "./recordingTypes";
 import { HELD_UNTIL_RESTART, HOLDS_THE_RECORDER, WaitingTake, takeHoldingRecorder } from "./WaitingTake";
 
@@ -75,6 +75,13 @@ describe("the take that holds the recorder", () => {
     expect(Array.from(block().querySelectorAll("p")).map((line) => line.textContent)).toEqual([ENCODER_NOT_STOPPED, HELD_UNTIL_RESTART[holds], RESTART_NOTE]);
     expect(within(block()).queryByRole("button")).toBeNull();
     expect(block().textContent).not.toContain("recovered or discarded");
+  });
+
+  it("offers the page's Discard for a take whose encoder a discard stops, with the backend's note, and no word of a restart", () => {
+    renderWaiting(controlsOf([takeWithVideoInDoubt()]));
+    expect(Array.from(block().querySelectorAll("p")).map((line) => line.textContent)).toEqual([NOT_FINISHED, HOLDS_THE_RECORDER.take, DISCARD_STOPS_ENCODER]);
+    expect(within(block()).getAllByRole("button").map((button) => button.textContent)).toEqual(["Discard take 1"]);
+    expect(block().textContent).not.toContain("restart");
   });
 
   it("offers Recover as well for a take that can be finished, and sends it for that take", async () => {

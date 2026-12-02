@@ -9,7 +9,7 @@ import { DeviceState } from "./captureStatus";
 import type { CaptureStatusResponse } from "./captureStatus";
 import { OperatorBar, STILL_RECORDING, deriveRecIndicator } from "./OperatorBar";
 import type { RecordingSnapshot } from "./recordingTypes";
-import { CAMERA_SLOW, DROP_WARNINGS, RECORDER_CANNOT_WRITE, pendingTake, takeHeldByEncoder, takeResult } from "./recordingTestDoubles";
+import { CAMERA_SLOW, DROP_WARNINGS, RECORDER_CANNOT_WRITE, pendingTake, takeHeldByEncoder, takeResult, takeWithVideoInDoubt } from "./recordingTestDoubles";
 
 afterEach(cleanup);
 
@@ -61,7 +61,10 @@ describe("deriveRecIndicator", () => {
 
   it("tells the operator to restart the backend when the take holding Record can be neither recovered nor discarded", () => {
     const held = snap({ episodePhase: "RECOVERY_REQUIRED", readyToRecord: false, pendingTakes: [takeHeldByEncoder()] });
-    expect(deriveRecIndicator(held, true)).toEqual({ label: "RESTART", variant: "warning", hint: "A video encoder did not stop -- restart the backend to record again" });
+    expect(deriveRecIndicator(held, true)).toEqual({ label: "RESTART", variant: "warning", hint: "A video encoder is still running after it was killed -- restart the backend to record again" });
+    // A take whose encoder a discard stops is an ordinary one to resolve: nothing says to restart.
+    const discardable = snap({ episodePhase: "RECOVERY_REQUIRED", readyToRecord: false, pendingTakes: [takeWithVideoInDoubt()] });
+    expect(deriveRecIndicator(discardable, true)).toMatchObject({ label: "RECOVERY", hint: "An interrupted take is holding Record -- recover or discard it" });
     // Only the open session's take holds Record: an earlier session's row changes nothing here.
     const earlier = snap({ episodePhase: "RECOVERY_REQUIRED", readyToRecord: false, pendingTakes: [pendingTake(), takeHeldByEncoder({ current: false })] });
     expect(deriveRecIndicator(earlier, true).label).toBe("RECOVERY");

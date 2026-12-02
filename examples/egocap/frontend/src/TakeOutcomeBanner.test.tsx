@@ -13,6 +13,7 @@ import {
   CAMERA_SHORT,
   CAMERA_SLOW,
   CAMERA_STOPPED,
+  DISCARD_STOPS_ENCODER,
   DROP_WARNINGS,
   ENCODER_NOT_STOPPED,
   HEADSET_FROZEN,
@@ -35,6 +36,7 @@ import {
   rejectedDataTake,
   takeHeldByEncoder,
   takeResult,
+  takeWithVideoInDoubt,
 } from "./recordingTestDoubles";
 import type { RecordingSnapshot, ShownOutcome } from "./recordingTypes";
 import { outcomeHeadline, takeNumber } from "./takeOutcomeText";
@@ -147,7 +149,7 @@ describe("the outcome of the last take", () => {
   });
 
   it("shows a recorder note that is not already a reason, such as an encoder that did not stop, labelled as a note", () => {
-    const note = "A video encoder did not confirm that it stopped; restart the backend before recording again.";
+    const note = "A video encoder did not confirm that it finished this take's video, so the take was not saved. Discard the take; that also stops the encoder.";
     area(recordingSnapshot({ lastResult: takeResult("kept", { issues: [note] }) }));
     expect(within(lastTake().block).getByRole("list", { name: "Recorder notes" }).textContent).toBe(`Recorder note: ${note}`);
   });
@@ -240,7 +242,17 @@ describe("an interrupted take on the recording screen", () => {
     expect(within(actions).getAllByRole("button").map((button) => button.textContent)).toEqual(["Discard take 2"]);
   });
 
-  it("offers no button for a take whose video encoder did not stop, and says Record is held until the backend is restarted", () => {
+  it("offers Discard for a take whose encoder did not confirm it finished, and says nothing of a restart", () => {
+    area(heldSnapshot(takeWithVideoInDoubt()));
+    const last = lastTake();
+    expect(last.lines[last.lines.length - 1]).toBe("Record is held until this take is recovered or discarded.");
+    const actions = within(last.block).getByRole("group", { name: "Take 1: what can be done" });
+    expect(Array.from(actions.querySelectorAll("p")).map((line) => line.textContent)).toEqual([DISCARD_STOPS_ENCODER]);
+    expect(within(actions).getAllByRole("button").map((button) => button.textContent)).toEqual(["Discard take 1"]);
+    expect(last.block.textContent).not.toContain("restart");
+  });
+
+  it("offers no button for a take whose video encoder outlived a kill, and says Record is held until the backend is restarted", () => {
     const held = takeHeldByEncoder();
     area(heldSnapshot(held, { lastResult: takeResult("interrupted", { episodeId: held.episodeId, reasons: [ENCODER_NOT_STOPPED], issues: [ENCODER_NOT_STOPPED] }) }));
     const last = lastTake();

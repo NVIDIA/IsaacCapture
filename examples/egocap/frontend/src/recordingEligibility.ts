@@ -12,7 +12,7 @@
 import type { RecordingPhase } from "./recordingUiReducer";
 import { sentence } from "./sentence";
 import type { RecordingActions, RecordingSnapshot } from "./recordingTypes";
-import { RESTART_THE_BACKEND, takeNeedingRestart } from "./takeOutcomeText";
+import { RESTART_THE_BACKEND, newBatchHeldBy, takeNeedingRestart } from "./takeOutcomeText";
 
 export type RecordingActionKind = "startEpisode" | "stopEpisode" | "discardEpisode" | "taskEdit" | "newBatch" | "resolvePending";
 
@@ -63,9 +63,10 @@ export function computeEligibility(
   const episodePhase = snapshot?.episodePhase ?? null;
   const busyKind = BUSY_KIND[phase];
   const busy = phase !== "idle" && phase !== "recording";
-  // A take the backend cannot let go of holds Record, and a new batch cannot close its session: the backend
-  // refuses both, the second by failing the session. Neither is sent.
+  // A take the backend cannot let go of holds Record until the backend is restarted. And while the backend
+  // holds an encoder of a take at all, a new batch cannot close its session. Neither is sent.
   const needsRestart = snapshot !== null && takeNeedingRestart(snapshot.pendingTakes) !== null;
+  const newBatchHeld = snapshot === null ? null : newBatchHeldBy(snapshot.pendingTakes);
 
   function result(kind: RecordingActionKind, compute: () => Eligibility): Eligibility {
     // A command's real outcome is unresolved -- block everything until an
@@ -133,7 +134,7 @@ export function computeEligibility(
       if (phase === "uncertain") return blocked("Previous command's outcome is unknown -- waiting to confirm");
       if (phase === "recording") return blocked("Stop/save or discard the current take first");
       if (phase !== "idle") return blocked("Another action is still in progress");
-      if (needsRestart) return blocked(RESTART_THE_BACKEND);
+      if (newBatchHeld !== null) return blocked(newBatchHeld);
       return eligible();
     })(),
   };

@@ -20,8 +20,11 @@ from egocap_web.stations import StationError
 from recording_service import RecordingPhase, StateError
 
 
-def _coordinator(phase: RecordingPhase | None, operation=None, refusal: Exception | None = None, episode=None):
-    """A stand-in coordinator in one recording phase; ``phase`` None means no session was ever opened."""
+def _coordinator(
+    phase: RecordingPhase | None, operation=None, refusal: Exception | None = None, episode=None, why_pending=()
+):
+    """A stand-in coordinator in one recording phase; ``phase`` None means no session was ever opened.
+    ``why_pending`` is the recorder's notes on why the open session's take waits, when one does."""
     rotations: list[str] = []
 
     async def new_batch() -> None:
@@ -31,7 +34,13 @@ def _coordinator(phase: RecordingPhase | None, operation=None, refusal: Exceptio
 
     service = None if phase is None else SimpleNamespace(phase=phase, episode=episode)
     snapshot = SimpleNamespace(service=service, active_operation=operation)
-    return SimpleNamespace(snapshot=lambda: snapshot, new_batch=new_batch, rotations=rotations)
+    waiting = SimpleNamespace(current=True, episode=SimpleNamespace(issues=tuple(why_pending)))
+    return SimpleNamespace(
+        snapshot=lambda: snapshot,
+        new_batch=new_batch,
+        rotations=rotations,
+        pending_takes=lambda: (waiting,) if episode is not None else (),
+    )
 
 
 @pytest.mark.parametrize(
@@ -76,6 +85,21 @@ async def test_a_change_that_would_start_a_new_batch_is_refused_while_an_interru
         await app_module._rotate_batch_for_station(interrupted)
     assert refused.value.public_message == "recover or discard the interrupted take first"
     assert interrupted.rotations == []  # the take is still the batch's, with Recover and Discard on the page
+    # While this backend holds a video encoder of the take, the refusal says what ends that: a discard of the
+    # take, or, for an encoder that outlived a kill, a restart of the backend.
+    for note, said in (
+        ("writing step failed: boom; encoder release unconfirmed", app_module.DISCARD_INTERRUPTED_TAKE),
+        (
+            "encoder still running after it was killed; data kept, restart the recorder",
+            app_module.RESTART_FOR_INTERRUPTED_TAKE,
+        ),
+    ):
+        held = _coordinator(RecordingPhase.RECOVERY_REQUIRED, episode=object(), why_pending=(note,))
+        with pytest.raises(StationError) as refused:
+            await app_module._rotate_batch_for_station(held)
+        assert refused.value.public_message == said and held.rotations == []
+    assert app_module.DISCARD_INTERRUPTED_TAKE.startswith("discard the interrupted take first")
+    assert app_module.RESTART_FOR_INTERRUPTED_TAKE.startswith("restart the backend first")
     # A session that needs recovery but holds no take has nothing to leave behind.
     resolved = _coordinator(RecordingPhase.RECOVERY_REQUIRED)
     await app_module._rotate_batch_for_station(resolved)

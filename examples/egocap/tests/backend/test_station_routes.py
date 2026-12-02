@@ -251,7 +251,9 @@ def test_a_change_that_would_start_a_new_batch_is_refused_while_an_interrupted_t
         rotations.append("rotated")
 
     service = SimpleNamespace(phase=RecordingPhase.RECOVERY_REQUIRED, episode=object())
-    live.coordinator = SimpleNamespace(snapshot=lambda: SimpleNamespace(service=service), new_batch=new_batch)
+    live.coordinator = SimpleNamespace(
+        snapshot=lambda: SimpleNamespace(service=service), new_batch=new_batch, pending_takes=lambda: ()
+    )
     for response in (
         client.post("/api/stations/select", json={"id": cart}, headers=AUTH),
         client.post("/api/stations/select", json={"id": None}, headers=AUTH),
@@ -279,7 +281,7 @@ def test_the_first_station_cannot_be_put_in_use_while_an_interrupted_take_waits(
     live = _Live()
     client = _client(tmp_path, live)
     service = SimpleNamespace(phase=RecordingPhase.RECOVERY_REQUIRED, episode=object())
-    live.coordinator = SimpleNamespace(snapshot=lambda: SimpleNamespace(service=service))
+    live.coordinator = SimpleNamespace(snapshot=lambda: SimpleNamespace(service=service), pending_takes=lambda: ())
     bench = _add(client)  # adding it rotates nothing
     refused = client.post("/api/stations/select", json={"id": bench}, headers=AUTH)
     assert (refused.status_code, refused.json()["detail"]) == (

@@ -82,10 +82,20 @@ export function holdsRecordWords(take: PendingTake): string {
 }
 
 /** What is said wherever a take, a new batch or a tool's start is held back by a take only a restart lets go of. */
-export const RESTART_THE_BACKEND = "A video encoder did not stop -- restart the backend to record again";
+export const RESTART_THE_BACKEND = "A video encoder is still running after it was killed -- restart the backend to record again";
+
+/** Why no new batch can be started while the backend holds an encoder of a take that a discard would stop. */
+export const DISCARD_BEFORE_NEW_BATCH = "Discard the interrupted take first -- its video encoder did not confirm that it stopped, so a new batch cannot close its session";
 
 /** The open session's take that only a restart of the backend lets go of; null when the one holding Record, if
  * any, can be recovered or discarded. */
 export function takeNeedingRestart(takes: readonly PendingTake[]): PendingTake | null {
   return takes.find((take) => take.current && take.needsRestart) ?? null;
+}
+
+/** Why a new batch cannot be started now for a take whose encoder the backend holds; null when none stands in
+ * the way. A new batch sent all the same could not close that take's session, and would leave it failed. */
+export function newBatchHeldBy(takes: readonly PendingTake[]): string | null {
+  if (takeNeedingRestart(takes) !== null) return RESTART_THE_BACKEND;
+  return takes.some((take) => take.current && take.blocksNewBatch) ? DISCARD_BEFORE_NEW_BATCH : null;
 }

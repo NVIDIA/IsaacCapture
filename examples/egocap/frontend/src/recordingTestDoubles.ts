@@ -44,10 +44,13 @@ export const DROP_WARNINGS = [
 ];
 
 /** What Recover would do to a take cut off while it was being written. */
-/** The backend's two sentences for a take whose video encoder it still holds: why it waits, and the way out. */
-export const ENCODER_NOT_STOPPED = "A video encoder did not confirm that it stopped; restart the backend before recording again.";
+/** The backend's two sentences for a take whose video encoder outlived a kill: why it waits, and the way out. */
+export const ENCODER_NOT_STOPPED = "A video encoder of this take is still running after it was killed; restart the backend before recording again.";
 export const RESTART_NOTE =
-  "Nothing can be done with this take while this backend runs: a video encoder of it did not stop, so neither Recover nor Discard can work. Restart the backend. The take is then listed among the takes waiting for a decision, where it can be discarded.";
+  "Nothing can be done with this take while this backend runs: a video encoder of it is still running after it was killed, so Discard cannot remove the take. Restart the backend. The take is then listed among the takes waiting for a decision, where it can be discarded.";
+/** The backend's two sentences for a take whose encoder did not confirm it finished the video: a discard ends it. */
+export const NOT_FINISHED = "Finishing the take failed part-way; see the backend log.";
+export const DISCARD_STOPS_ENCODER = "A video encoder of this take did not confirm that it stopped, so the take cannot be finished. Discard removes the take and stops the encoder.";
 export const ONLY_DISCARD = "This take was cut off while it was being written, so it is incomplete. It can only be discarded.";
 
 /** What Recover would do to a sealed take. */
@@ -107,6 +110,7 @@ export function pendingTake(overrides: Partial<PendingTake> = {}): PendingTake {
     recoverableKnown: true,
     discardable: true,
     needsRestart: false,
+    blocksNewBatch: false,
     current: true,
     reason: CAMERA_STOPPED,
     recoverNote: ONLY_DISCARD,
@@ -118,9 +122,15 @@ export function pendingTake(overrides: Partial<PendingTake> = {}): PendingTake {
   };
 }
 
-/** The same take as the backend lists it while it still holds a video encoder of it: nothing is offered for it. */
+/** The same take as the backend lists it when a video encoder of it outlived a kill: nothing is offered for it. */
 export function takeHeldByEncoder(overrides: Partial<PendingTake> = {}): PendingTake {
-  return pendingTake({ discardable: false, needsRestart: true, reason: ENCODER_NOT_STOPPED, recoverNote: RESTART_NOTE, ...overrides });
+  return pendingTake({ discardable: false, needsRestart: true, blocksNewBatch: true, reason: ENCODER_NOT_STOPPED, recoverNote: RESTART_NOTE, ...overrides });
+}
+
+/** The same take as the backend lists it when its encoder did not confirm that it finished the video: Discard
+ * removes it, and until then its session cannot be closed. */
+export function takeWithVideoInDoubt(overrides: Partial<PendingTake> = {}): PendingTake {
+  return pendingTake({ blocksNewBatch: true, reason: NOT_FINISHED, recoverNote: DISCARD_STOPS_ENCODER, ...overrides });
 }
 
 /** The same session's take 2, rejected by the integrity check with its data kept: it holds nothing. */

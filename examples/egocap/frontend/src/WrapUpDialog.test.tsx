@@ -195,7 +195,7 @@ describe("WrapUpDialog", () => {
 
   it("shows both sentences of an interrupted take whose one fault the recorder noted twice", async () => {
     const [session] = DAY_REPORT_FIXTURE.report.sessions;
-    const encoder = "A video encoder did not confirm that it stopped; restart the backend before recording again.";
+    const encoder = "A video encoder did not confirm that it finished this take's video, so the take was not saved. Discard the take; that also stops the encoder.";
     const pending = { ...session.episodes[4], reasons: [CAMERA_STOPPED, encoder], issues: [CAMERA_STOPPED, encoder] };
     renderDialog({}, fakeBackend({ ...DAY_REPORT_FIXTURE, report: { ...DAY_REPORT_FIXTURE.report, sessions: [{ ...session, episodes: [pending] }] } }));
     const sessions = await region("Sessions");

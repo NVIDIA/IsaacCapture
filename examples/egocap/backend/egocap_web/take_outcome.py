@@ -45,6 +45,7 @@ __all__ = [
     "describe_pending",
     "describe_result",
     "encoder_held",
+    "needs_restart",
     "public_notes",
 ]
 
@@ -287,37 +288,60 @@ STORAGE_SENTENCES = {
 _STORAGE_MARK = re.compile(r"^[a-z ]+ \[storage: (?P<problem>[a-z-]+)\]")
 _CAPTURE_LOST = "capture lost: "
 _UNKNOWN_NOTE = "The recorder reported a problem; see the backend log."
-#: What the recorder appends to a note when the take's video encoders did not stop cleanly. It is a problem of
-#: its own, so it gets a sentence of its own after the one for the note it was appended to.
+#: What the recorder appends to a note when the encoders of a take that was to be kept did not confirm that they
+#: finished its video. It is a problem of its own, so it gets a sentence of its own after the one for the note
+#: it was appended to. The take is not saved; a discard of it stops the encoders and removes it.
 _ENCODER_NOT_RELEASED = ("; encoder release unconfirmed", "; encoder release failed")
+_VIDEO_UNFINISHED = (
+    "A video encoder did not confirm that it finished this take's video, so the take was not saved. Discard the "
+    "take; that also stops the encoder."
+)
 #: How the recorder's note begins, or what it appends, when a take's data was being removed and an encoder was
-#: still running after it was asked to stop, terminated and killed.
+#: still running after it was asked to stop, terminated and killed. Nothing this backend can do ends that.
 _ENCODER_STILL_RUNNING = "encoder still running after it was killed"
-_ENCODER_SENTENCE = "A video encoder did not confirm that it stopped; restart the backend before recording again."
-#: Why Recover and Discard are refused for a take whose video encoder this backend still holds, and the way out.
+_ENCODER_RUNNING = (
+    "A video encoder of this take is still running after it was killed; restart the backend before recording "
+    "again."
+)
+#: The two sentences about an encoder: each is about what this backend holds now, not about the take's history.
+_ENCODER_SENTENCES = (_VIDEO_UNFINISHED, _ENCODER_RUNNING)
+#: Why Recover and Discard are refused for a take whose video encoder outlived a kill, and the way out.
 NEEDS_RESTART = (
-    "Nothing can be done with this take while this backend runs: a video encoder of it did not stop, so neither "
-    "Recover nor Discard can work. Restart the backend. The take is then listed among the takes waiting for a "
-    "decision, where it can be discarded."
+    "Nothing can be done with this take while this backend runs: a video encoder of it is still running after "
+    "it was killed, so Discard cannot remove the take. Restart the backend. The take is then listed among the "
+    "takes waiting for a decision, where it can be discarded."
+)
+#: What can be done with a take whose encoder did not confirm that it finished, whatever phase its record is in.
+_DISCARD_STOPS_ENCODER = (
+    "A video encoder of this take did not confirm that it stopped, so the take cannot be finished. Discard "
+    "removes the take and stops the encoder."
 )
 
 
-def _encoder_noted(note: str) -> bool:
-    """Whether a recorder note says that a video encoder did not stop."""
-    if _ENCODER_STILL_RUNNING in note or note.startswith("encoder release"):
-        return True
-    return any(marker in note for marker in _ENCODER_NOT_RELEASED)
+def _encoder_unconfirmed(note: str) -> bool:
+    """Whether a recorder note says that an encoder did not confirm it finished a take that was to be kept."""
+    return note.startswith("encoder release") or any(marker in note for marker in _ENCODER_NOT_RELEASED)
+
+
+def needs_restart(pending: PendingEpisode) -> bool:
+    """Whether a pending take is one only a restart of this backend lets go of.
+
+    A discard stops a take's encoders by force. This is the take for which that failed: an encoder was still
+    running after it was killed, so its data was kept. Read from why the take is pending now, not from the
+    notes kept in its record: those outlive the restart, the encoder does not.
+    """
+    return any(_ENCODER_STILL_RUNNING in note for note in pending.issues)
 
 
 def encoder_held(pending: PendingEpisode) -> bool:
-    """Whether this backend still holds a video encoder of a pending take, which only its restart lets go of.
+    """Whether this backend still holds a video encoder of a pending take.
 
-    The recorder asks the encoder to stop again at every discard, and an encoder that failed to stop once never
-    confirms it later. So the take can be neither removed nor finished by the process that recorded it. Read from
-    why the take is pending now, not from the notes kept in its record: those outlive the restart, the encoder
-    does not.
+    Either its release was not confirmed when the take was to be kept, which a discard of the take ends, or it
+    outlived a kill (:func:`needs_restart`). While one is held the take is not recoverable and its session
+    cannot be closed, so no new batch can be started. Read from why the take is pending now, like
+    :func:`needs_restart`.
     """
-    return any(_encoder_noted(note) for note in pending.issues)
+    return needs_restart(pending) or any(_encoder_unconfirmed(note) for note in pending.issues)
 
 
 def _capture_stopped(note: str) -> str:
@@ -337,7 +361,13 @@ def _capture_stopped(note: str) -> str:
 
 def _public_sentences(note: str) -> list[str]:
     """The sentences for one recorder note; the note's own text is never returned."""
-    encoder = [_ENCODER_SENTENCE] if _encoder_noted(note) else []
+    encoder = (
+        [_ENCODER_RUNNING]
+        if _ENCODER_STILL_RUNNING in note
+        else [_VIDEO_UNFINISHED]
+        if _encoder_unconfirmed(note)
+        else []
+    )
     # What the note says about the disk is said after the sentence for the note's kind.
     marked = _STORAGE_MARK.match(note)
     storage = STORAGE_SENTENCES.get(marked.group("problem")) if marked else None
@@ -355,13 +385,13 @@ def _public_sentences(note: str) -> list[str]:
 
 
 def _encoder_gone(notes: list[str]) -> list[str]:
-    """The sentences of a take's notes without the one about an encoder that did not stop.
+    """The sentences of a take's notes without the ones about an encoder that did not stop.
 
     For a take that holds no encoder now: one that was resolved, or one read back after a restart. The take's
-    record keeps the note, the encoder went with the backend that held it, and the sentence's advice to restart
-    would be read as advice for now.
+    record keeps the note, the encoder went with the discard or with the backend that held it, and the
+    sentence's advice would be read as advice for now.
     """
-    return [note for note in notes if note != _ENCODER_SENTENCE]
+    return [note for note in notes if note not in _ENCODER_SENTENCES]
 
 
 def public_notes(notes: Iterable[str]) -> list[str]:
@@ -484,8 +514,10 @@ def _waits_for_setup(pending: PendingEpisode) -> bool:
 
 def _recover_note(pending: PendingEpisode, cameras_known: bool) -> str:
     """What Recover does to a pending take, or why it is not offered."""
-    if encoder_held(pending):
+    if needs_restart(pending):
         return NEEDS_RESTART
+    if encoder_held(pending):
+        return _DISCARD_STOPS_ENCODER
     if pending.misplaced:
         # The session the record names is the name a renamed folder had, and what a copy is a copy of.
         return _NOTHING_FOR_MISPLACED.format(written_for=pending.written_for or "it had before")
@@ -510,17 +542,19 @@ def describe_pending(pending: PendingEpisode, *, current: bool, cameras_known: b
     with anything then, so ``recoverable_known`` is false and its ``recoverable`` is not a finding: the page
     says nothing either way. ``recoverable`` itself stays a boolean, so a page that does not know the new field
     still reads the row. ``discardable`` is false for a record nothing may act on, and for a take that
-    ``needs_restart``: this backend still holds a video encoder of it, so neither command can work until the
-    backend is restarted, and neither is offered.
+    ``needs_restart``: a video encoder of it outlived a kill, so neither command can work until the backend is
+    restarted, and neither is offered. ``blocks_new_batch`` is true while this backend holds an encoder of the
+    take at all: its session cannot be closed until the take is discarded or, when it ``needs_restart``, the
+    backend restarted.
     """
-    held = encoder_held(pending)
+    held, restart = encoder_held(pending), needs_restart(pending)
     notes = public_notes([*pending.recorded_issues, *pending.issues])
     if not held:
         notes = _encoder_gone(notes)
     unknown = _waits_for_setup(pending) and not cameras_known
     # What the row is outranks what the recorder noted while the take was recorded.
-    if held:
-        reason = _ENCODER_SENTENCE
+    if restart:
+        reason = _ENCODER_RUNNING
     elif pending.misplaced:
         reason = _RECORD_MISPLACED
     elif pending.discard_requested:
@@ -537,10 +571,12 @@ def describe_pending(pending: PendingEpisode, *, current: bool, cameras_known: b
         "session_id": pending.session_id,
         "index": pending.episode_index,
         "phase": pending.storage_phase,
+        # A take whose encoder is in doubt is never finished from the page, whatever its record says.
         "recoverable": pending.recoverable and not held,
         "recoverable_known": not unknown,
-        "discardable": not pending.misplaced and not held,
-        "needs_restart": held,
+        "discardable": not pending.misplaced and not restart,
+        "needs_restart": restart,
+        "blocks_new_batch": held,
         "current": current,
         "reason": reason,
         "recover_note": _recover_note(pending, cameras_known),

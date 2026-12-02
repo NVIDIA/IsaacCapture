@@ -160,6 +160,7 @@ function unreadableTake(what: string): PendingTake {
     recoverableKnown: true,
     discardable: false,
     needsRestart: false,
+    blocksNewBatch: false,
     current: false,
     reason: "",
     recoverNote: "",
@@ -195,8 +196,9 @@ function parsePendingTake(value: unknown): PendingTake {
     recoverable: read("recoverable", isFlag, false),
     recoverableKnown: read("recoverable_known", isFlag, true),
     discardable: read("discardable", isFlag, false),
-    // Absent from a backend that predates it, which offers its two commands for every take.
+    // Both absent from a backend that predates them, which offers its two commands for every take.
     needsRestart: r.needs_restart === true,
+    blocksNewBatch: r.blocks_new_batch === true,
     current: read("current", isFlag, false),
     reason: read("reason", isText, ""),
     recoverNote: read("recover_note", isText, ""),

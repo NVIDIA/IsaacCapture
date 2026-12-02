@@ -105,9 +105,12 @@ export interface PendingTake {
   recoverableKnown: boolean;
   /** Whether Discard is offered. False for a record nothing may act on from the page. */
   discardable: boolean;
-  /** True for a take the backend cannot let go of while it runs: a video encoder of it did not stop. Neither
-   * command is offered, and what the take holds stays held until the backend is restarted. */
+  /** True for a take the backend cannot let go of while it runs: a video encoder of it is still running after
+   * it was killed. Neither command is offered, and what the take holds stays held until the backend is restarted. */
   needsRestart: boolean;
+  /** True while the backend holds a video encoder of the take at all: its session cannot be closed, so no new
+   * batch can be started until the take is discarded or, when it `needsRestart`, the backend restarted. */
+  blocksNewBatch: boolean;
   /** True for the take of the open session, which holds Record until it is resolved. */
   current: boolean;
   /** Why the take waits, in one backend sentence. */

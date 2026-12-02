@@ -170,8 +170,8 @@ TAKE_INTERRUPTED = (
 #: Said in place of both when the take is one this backend cannot let go of: the recording page offers neither
 #: command for it, and sending the operator there would send them to a row with no button.
 TAKE_NEEDS_RESTART = (
-    "a video encoder of the interrupted take did not stop, so the take can be neither recovered nor discarded; "
-    "restart the backend before recording again"
+    "a video encoder of the interrupted take is still running after it was killed, so the take can be neither "
+    "recovered nor discarded; restart the backend before recording again"
 )
 #: Said in place of a readiness reason the recorder did not give.
 SOURCES_NOT_READY = "required sources are not ready"

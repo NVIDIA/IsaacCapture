@@ -62,6 +62,7 @@ from .take_outcome import (
     describe_pending,
     describe_result,
     encoder_held,
+    needs_restart,
 )
 
 #: Which of the batch's counts a take's outcome adds to; an outcome not listed (discarded, interrupted) adds to
@@ -120,11 +121,20 @@ _NOT_PENDING = "That take is no longer pending."
 _TAKE_WAITING = (
     "A take is waiting to be recovered or discarded. Resolve it, or start a new batch, before recording."
 )
-#: What a start is refused with when the take that waits is one this backend cannot let go of: neither of the
-#: two commands works for it, and a new batch cannot close its session.
+#: What a start and a new batch are refused with when the take that waits is one this backend cannot let go of:
+#: neither of the two commands works for it, and a new batch cannot close its session.
 RESTART_BEFORE_RECORDING = (
-    "A take whose video encoder did not stop holds the recorder until the backend is restarted. Restart the "
-    "backend before recording again."
+    "A take whose video encoder is still running after it was killed holds the recorder until the backend is "
+    "restarted. Restart the backend before recording again."
+)
+#: What they are refused with while this backend holds an encoder of the take that waits which a discard of the
+#: take stops: "start a new batch" is no way out, since its session cannot be closed until then.
+DISCARD_BEFORE_RECORDING = (
+    "A take is waiting whose video encoder did not confirm that it stopped. Discard that take before recording."
+)
+DISCARD_BEFORE_NEW_BATCH = (
+    "A take is waiting whose video encoder did not confirm that it stopped, so its session cannot be closed. "
+    "Discard that take before starting a new batch."
 )
 _STILL_WRITING = "The take is still being written; try again in a moment."
 #: The sentence for each refusal of a recording command, by a part of what the coordinator or the recording
@@ -376,8 +386,22 @@ def control_token_valid(candidate: object, expected: str) -> bool:
 
 def restart_needed(coordinator: RecordingSessionCoordinator) -> bool:
     """Whether the open session's take that holds the recorder is one only a restart of the backend lets go of:
-    a video encoder of it did not stop, so it can be neither recovered nor discarded by this process."""
+    a video encoder of it outlived a kill, so it can be neither recovered nor discarded by this process."""
+    return any(take.current and needs_restart(take.episode) for take in coordinator.pending_takes())
+
+
+def encoder_holds_session(coordinator: RecordingSessionCoordinator) -> bool:
+    """Whether this backend holds a video encoder of a take of the open session, so that the session cannot be
+    closed: until that take is discarded or, when a restart is needed, until the backend is restarted."""
     return any(take.current and encoder_held(take.episode) for take in coordinator.pending_takes())
+
+
+def held_by_encoder(coordinator: RecordingSessionCoordinator, to_discard: str, to_restart: str) -> str | None:
+    """Which of two sentences says what a take that holds an encoder asks for before anything else is done: to
+    be discarded, or the backend to be restarted. None when no encoder of the open session's takes is held."""
+    if restart_needed(coordinator):
+        return to_restart
+    return to_discard if encoder_holds_session(coordinator) else None
 
 
 def interrupted_take(service: Any) -> bool:
@@ -703,10 +727,11 @@ class RecordingContext:
                 # A take freezes the task text it starts under, so a tool's own text must be gone by now: no
                 # snapshot may have been read since that tool's take ended.
                 self._settle_tools()
-                if restart_needed(self.coordinator):
-                    # Said before the recorder is asked: its own refusals name ways out (resolve the take, start
-                    # a new batch) that a take this backend cannot let go of does not have.
-                    return "rejected", RESTART_BEFORE_RECORDING
+                # Said before the recorder is asked: its own refusal names a way out (start a new batch) that
+                # a take whose encoder this backend holds does not have.
+                held = held_by_encoder(self.coordinator, DISCARD_BEFORE_RECORDING, RESTART_BEFORE_RECORDING)
+                if held is not None:
+                    return "rejected", held
                 if self.coordinator.snapshot().context.task_text.strip() == "":
                     return "rejected", "set a task before starting an episode"
                 # Station setup decides admission here; it never stops a take already recording (see setup_gate).
@@ -730,6 +755,11 @@ class RecordingContext:
                 # command -- but idle, recovery-required and failed are
                 # all safe points to rotate from (enforced for real by
                 # the coordinator itself).
+                held = held_by_encoder(self.coordinator, DISCARD_BEFORE_NEW_BATCH, RESTART_BEFORE_RECORDING)
+                if held is not None:
+                    # Not tried: the session of such a take cannot be closed, and a new batch that fails to
+                    # close it leaves the recording session failed, with nothing but a restart to follow.
+                    return "rejected", held
                 await self.coordinator.new_batch()
                 return "ok", None
             if command.action in ("recover_pending", "discard_pending"):
@@ -756,7 +786,7 @@ class RecordingContext:
         )
         if listed is None:
             return "rejected", _NOT_PENDING
-        if encoder_held(listed.episode):
+        if needs_restart(listed.episode):
             # The recorder would try, fail as before and answer with the same waiting take, which reads as "ok".
             return "rejected", NEEDS_RESTART
         resolve = (

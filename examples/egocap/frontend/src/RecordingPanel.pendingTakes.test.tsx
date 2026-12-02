@@ -10,7 +10,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { RecordingPanel, type RecordingPanelProps } from "./RecordingPanel";
-import { RECOVER_RUNS_CHECKS, SESSION, earlierTake, heldSnapshot, pendingTake, recordingSnapshot, takeHeldByEncoder, takeResult } from "./recordingTestDoubles";
+import { DISCARD_STOPS_ENCODER, RECOVER_RUNS_CHECKS, SESSION, earlierTake, heldSnapshot, pendingTake, recordingSnapshot, takeHeldByEncoder, takeResult, takeWithVideoInDoubt } from "./recordingTestDoubles";
 import type { RecordingActions, RecordingCommandResult } from "./recordingTypes";
 import { RecordingCommandUncertainError } from "./useCaptureSession";
 
@@ -272,7 +272,22 @@ describe("where the last take's outcome is drawn", () => {
 });
 
 describe("a take whose video encoder did not stop", () => {
-  const RESTART = "A video encoder did not stop -- restart the backend to record again";
+  const RESTART = "A video encoder is still running after it was killed -- restart the backend to record again";
+
+  it("offers Discard for a take whose encoder a discard stops, and holds New batch until it is discarded", () => {
+    const given = actions();
+    panel({ recordingSnapshot: heldSnapshot(takeWithVideoInDoubt()), actions: given });
+    expect(screen.getByText(DISCARD_STOPS_ENCODER)).toBeTruthy();
+    expect(button("Discard take 1").disabled).toBe(false);
+    expect(screen.queryByRole("button", { name: /^Recover take/ })).toBeNull();
+    // A new batch could not close the take's session; the reason says what would let it.
+    expect([button(/new batch \(r\)/i).disabled, button(/new batch \(r\)/i).title]).toEqual([true, "Discard the interrupted take first -- its video encoder did not confirm that it stopped, so a new batch cannot close its session"]);
+    fireEvent.keyDown(window, { key: "r" });
+    expect(given.onNewBatch).not.toHaveBeenCalled();
+    // Record is held as for any interrupted take, and nothing says to restart.
+    expect(button(/record \(s s\)/i).title).toBe("A take was interrupted -- recover or discard it first");
+    expect(document.body.textContent).not.toContain("restart");
+  });
 
   it("holds Record and New batch with the sentence that says to restart the backend, and sends neither by key", () => {
     const given = actions();

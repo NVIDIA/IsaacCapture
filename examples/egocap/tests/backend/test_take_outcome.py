@@ -23,6 +23,7 @@ from egocap_web.take_outcome import (
     describe_pending,
     describe_result,
     encoder_held,
+    needs_restart,
     public_notes,
 )
 from recording_service import Disposition, EpisodeResult, PendingEpisode, QcDecision
@@ -39,6 +40,13 @@ def _report(*results, warnings=()):
 
 def _failed(name, issue, **measurements):
     return CheckResult(name, Outcome.FAILED, (issue,), (), measurements)
+
+
+#: The page's sentence for an encoder that did not confirm it finished the video of a take that was to be kept.
+_UNFINISHED = (
+    "A video encoder did not confirm that it finished this take's video, so the take was not saved. Discard the "
+    "take; that also stops the encoder."
+)
 
 
 def _result(disposition, *, decision=None, capture=None, integrity=None, issues=(), index=3, **paths):
@@ -450,7 +458,7 @@ def test_a_report_stored_without_the_measurements_a_sentence_reads_falls_back_to
         ("start failed: [Errno 2] /data", "The take failed to start; see the backend log."),
         (
             "encoder release unconfirmed; data kept, restart the recorder",
-            "A video encoder did not confirm that it stopped; restart the backend before recording again.",
+            _UNFINISHED,
         ),
         (
             "interrupted while writing; completeness cannot be established",
@@ -514,6 +522,7 @@ def test_a_pending_take_cut_off_while_writing_can_only_be_discarded_and_says_why
         "recoverable_known": True,
         "discardable": True,
         "needs_restart": False,
+        "blocks_new_batch": False,
         "current": True,
         "reason": "A capture source stopped while the take was recording: capture is not running.",
         "recover_note": "This take was cut off while it was being written, so it is incomplete. "
@@ -681,7 +690,7 @@ def test_a_capture_reason_is_passed_on_only_as_the_readiness_sentence_it_begins_
 
 def test_a_note_about_an_encoder_is_said_as_well_as_the_note_it_was_appended_to():
     """The recorder appends it to whatever note it was writing; it must not be lost behind that note."""
-    restart = "A video encoder did not confirm that it stopped; restart the backend before recording again."
+    restart = _UNFINISHED
     stale = "camera 'head_human_camera' is stale or has no sample yet"
     assert public_notes(
         [f"recording pipeline failed before stop: capture lost: {stale}; encoder release unconfirmed"]
@@ -711,56 +720,94 @@ def test_a_note_about_an_encoder_is_said_as_well_as_the_note_it_was_appended_to(
 
 # --- a take whose video encoder did not stop ----------------------------------------------------
 
-#: The recorder's note of a discard that could not stop the take's encoder, and the page's sentence for it.
-_DISCARD_HELD = "encoder release unconfirmed; data kept, restart the recorder; encoder release unconfirmed"
-_ENCODER = "A video encoder did not confirm that it stopped; restart the backend before recording again."
+#: The recorder's note on a take whose discard found an encoder still running after it was killed.
+_STILL_RUNNING = "encoder still running after it was killed; data kept, restart the recorder"
+_RUNNING = (
+    "A video encoder of this take is still running after it was killed; restart the backend before recording "
+    "again."
+)
 _CUT_OFF = "interrupted while writing; completeness cannot be established"
 
 
 @pytest.mark.parametrize(
     "why_pending_now",
     [
-        # A discard, of a take being recorded or of one that waited, that the encoder did not answer.
-        (_DISCARD_HELD, _CUT_OFF),
+        # A discard, of a take being recorded or of one that waited.
+        (_STILL_RUNNING, _CUT_OFF),
         # A take that failed to start with one camera's encoder already running.
-        ("start failed: camera encoder could not open; encoder release unconfirmed", _CUT_OFF),
-        ("write failed: boom; encoder release failed: [Errno 5] /data/x",),
+        (f"start failed: camera encoder could not open; {_STILL_RUNNING}", _CUT_OFF),
     ],
 )
-def test_a_take_whose_encoder_this_backend_still_holds_is_given_neither_command_and_says_to_restart(
-    why_pending_now,
-):
-    """Every discard asks the encoder to stop again and it never confirms, so a Discard here cannot work."""
+def test_a_take_whose_encoder_outlived_a_kill_is_given_neither_command_and_says_to_restart(why_pending_now):
+    """A discard stops an encoder by force; when that failed, no command of this backend ends the take."""
     pending = _pending("WRITING", recoverable=False, recorded=why_pending_now[:1], issues=why_pending_now)
-    assert encoder_held(pending)
+    assert needs_restart(pending) and encoder_held(pending)
     row = describe_pending(pending, current=True)
     assert (row["needs_restart"], row["recoverable"], row["discardable"]) == (True, False, False)
+    assert row["blocks_new_batch"] is True
     # The one thing to do is said first, whatever else the recorder noted, and then what it does for the take.
-    assert (row["reason"], row["recover_note"]) == (_ENCODER, NEEDS_RESTART)
+    assert (row["reason"], row["recover_note"]) == (_RUNNING, NEEDS_RESTART)
     assert "Restart the backend." in NEEDS_RESTART and "can be discarded" in NEEDS_RESTART
+
+
+@pytest.mark.parametrize(
+    ("why_pending_now", "reason"),
+    [
+        # A stop whose encoder exited abnormally, or did not exit in time and was killed by the release.
+        (
+            ("writing step failed: video encoding failed: cam: boom; encoder release unconfirmed", _CUT_OFF),
+            "Finishing the take failed part-way; see the backend log.",
+        ),
+        (
+            ("write failed: boom; encoder release failed: [Errno 5] /data/x",),
+            "Writing the take to disk failed; see the backend log.",
+        ),
+    ],
+)
+def test_a_take_whose_encoder_did_not_confirm_it_finished_is_offered_discard_and_holds_the_session(
+    why_pending_now, reason
+):
+    """The take was to be kept and its video is in doubt. Discard removes it, encoder and all; until then its
+    session cannot be closed, and the take is never offered Recover."""
+    pending = _pending("WRITING", recoverable=False, recorded=why_pending_now[:1], issues=why_pending_now)
+    assert encoder_held(pending) and not needs_restart(pending)
+    row = describe_pending(pending, current=True)
+    assert (row["needs_restart"], row["recoverable"], row["discardable"]) == (False, False, True)
+    assert row["blocks_new_batch"] is True
+    assert row["reason"] == reason
+    assert row["recover_note"] == (
+        "A video encoder of this take did not confirm that it stopped, so the take cannot be finished. Discard "
+        "removes the take and stops the encoder."
+    )
+    # The result of the stop says the same of the encoder, after why the take was not finished.
+    stopped = describe_result(_result(Disposition.RECOVERY_REQUIRED, issues=why_pending_now[:1]))
+    assert stopped["reasons"] == [reason, _UNFINISHED]
 
 
 def test_a_take_is_never_offered_recover_while_its_encoder_is_held_whatever_the_recorder_says_of_it():
     held = _pending("CHECKED", recoverable=True, issues=("checked step failed: io; encoder release unconfirmed",))
     row = describe_pending(held, current=True)
-    assert (row["needs_restart"], row["recoverable"], row["discardable"]) == (True, False, False)
-
-
-def test_after_the_restart_the_same_take_is_one_to_discard_and_is_not_told_to_restart_again():
-    """The take's record keeps the note; the encoder went with the backend that held it."""
-    pending = _pending("WRITING", recoverable=False, recorded=(_DISCARD_HELD,), issues=(_CUT_OFF,))
-    assert not encoder_held(pending)
-    row = describe_pending(pending, current=False)
     assert (row["needs_restart"], row["recoverable"], row["discardable"]) == (False, False, True)
-    assert row["reason"] == "The recorder stopped while this take was being written."
+    assert row["recover_note"].endswith("Discard removes the take and stops the encoder.")
+
+
+@pytest.mark.parametrize("noted", [_STILL_RUNNING, "sealed step failed: io; encoder release unconfirmed"])
+def test_once_no_encoder_is_held_the_take_is_an_ordinary_one_and_its_old_note_is_not_repeated(noted):
+    """The take's record keeps the note; the encoder went with the discard or with the backend that held it."""
+    pending = _pending("WRITING", recoverable=False, recorded=(noted,), issues=(_CUT_OFF,))
+    assert not encoder_held(pending) and not needs_restart(pending)
+    row = describe_pending(pending, current=False)
+    assert (row["needs_restart"], row["blocks_new_batch"], row["discardable"]) == (False, False, True)
+    assert row["reason"] != _RUNNING and row["reason"] != _UNFINISHED
     assert row["recover_note"].endswith("It can only be discarded.")
     # Nor is it said of the take once it was discarded, on the page or in the day's summary.
-    discarded = describe_result(_result(Disposition.DISCARDED, issues=(_DISCARD_HELD, _CUT_OFF)))
-    assert discarded["issues"] == ["The recorder stopped while this take was being written."]
-    summary = describe_manifest(_manifest("DISCARDED", issues=[_DISCARD_HELD, _CUT_OFF]))
-    assert summary["issues"] == ["The recorder stopped while this take was being written."]
+    discarded = describe_result(_result(Disposition.DISCARDED, issues=(noted, _CUT_OFF)))
+    assert _RUNNING not in discarded["issues"] and _UNFINISHED not in discarded["issues"]
+    summary = describe_manifest(_manifest("DISCARDED", issues=[noted, _CUT_OFF]))
+    assert _RUNNING not in summary["issues"] and _UNFINISHED not in summary["issues"]
     # While the take waits unresolved its record cannot tell which backend reads it, so the note stays.
-    assert _ENCODER in describe_manifest(_manifest("WRITING", issues=[_DISCARD_HELD]))["reasons"]
+    waiting = describe_manifest(_manifest("WRITING", issues=[noted]))["reasons"]
+    assert _RUNNING in waiting or _UNFINISHED in waiting
 
 
 # --- the rows that are not an ordinary pending take ---------------------------------------------
@@ -929,7 +976,7 @@ DENIED = "The backend may not write to the recordings folder. Fix its permission
             [
                 "Finishing the take failed part-way; see the backend log.",
                 FULL,
-                "A video encoder did not confirm that it stopped; restart the backend before recording again.",
+                _UNFINISHED,
             ],
         ),
     ],

@@ -85,7 +85,7 @@ from .recording_adapter import (
     RecordingAdapterError,
     validate_tracking_descriptor,
 )
-from .recording_command import RecordingContext, interrupted_take
+from .recording_command import RecordingContext, held_by_encoder, interrupted_take
 from .recording_session import CoordinatorBusyError, RecordingSessionCoordinator, TaskContext
 from .recordings import router as recordings_router
 from .rectification_routes import router as rectification_router
@@ -579,8 +579,16 @@ def _station_change_blocked(coordinator: RecordingSessionCoordinator) -> str | N
 
 #: The reason the station is logged down while an interrupted take waits to be recovered or discarded.
 INTERRUPTED_TAKE = "an interrupted take needs recovery"
-#: Why a change that would start a new batch is refused while an interrupted take waits.
+#: Why a change that would start a new batch is refused while an interrupted take waits: what the take asks for.
 RESOLVE_INTERRUPTED_TAKE = "recover or discard the interrupted take first"
+#: The same while this backend holds a video encoder of that take: one a discard of the take stops, or one that
+#: outlived a kill, which only a restart of the backend ends.
+DISCARD_INTERRUPTED_TAKE = (
+    "discard the interrupted take first: a video encoder of it did not confirm that it stopped"
+)
+RESTART_FOR_INTERRUPTED_TAKE = (
+    "restart the backend first: a video encoder of the interrupted take is still running after it was killed"
+)
 #: Why a station change is refused while the recording session cannot end its batch, by what stopped it.
 STATION_CHANGE_BUSY = "the recording session is busy; finish the current take before changing stations"
 STATION_CHANGE_REFUSED = "the recording session cannot change stations in its current state"
@@ -692,9 +700,12 @@ async def _rotate_batch_for_station(coordinator: RecordingSessionCoordinator) ->
     configuration is frozen when it opens, so the label can only change between sessions.
 
     Refused while an interrupted take waits: it belongs to the station that recorded it, and that station is
-    logged as down until the take is recovered or discarded, which the page can do before the change."""
+    logged as down until the take is recovered or discarded, which the page can do before the change. The
+    refusal says what that take asks for: while this backend holds a video encoder of it, a discard, or a
+    restart of the backend."""
     if interrupted_take(coordinator.snapshot().service):
-        raise StationError(RESOLVE_INTERRUPTED_TAKE)
+        held = held_by_encoder(coordinator, DISCARD_INTERRUPTED_TAKE, RESTART_FOR_INTERRUPTED_TAKE)
+        raise StationError(held or RESOLVE_INTERRUPTED_TAKE)
     try:
         await coordinator.new_batch()
     except CoordinatorBusyError as exc:
