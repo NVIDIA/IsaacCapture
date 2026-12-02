@@ -1304,6 +1304,43 @@ async def test_a_large_live_picture_is_sent_shrunk_while_the_guide_looks_at_all_
     await world.service.cancel_recording()
 
 
+@pytest.mark.parametrize("fed", [False, True], ids=["delivered as a JPEG", "fed decoded over LiveKit"])
+async def test_the_guide_is_handed_the_cameras_whole_picture_and_only_the_page_the_shrunk_one(
+    world, monkeypatch, fed
+):
+    # The library's guide reports what it finds in the full picture's pixels whatever size it is fed, so what
+    # the service reports cannot tell which picture the guide looked at. What it is handed can.
+    real, built, looked_at = CaptureGuide, [], []
+
+    class Guide:
+        def __init__(self, board, size_wh, **options):
+            built.append(tuple(size_wh))
+            self._guide = real(board, size_wh, **options)
+
+        def observe(self, frame, *arguments, **options):
+            looked_at.append(frame.shape[:2])
+            return self._guide.observe(frame, *arguments, **options)
+
+    monkeypatch.setattr(calibration_service, "CaptureGuide", Guide)
+    if fed:
+        world.roles["ego"] = REMOTE
+        world.feed(REMOTE, station_picture())
+    else:
+        world.show(HEAD, station_picture())
+    world.track()
+    status = await world.service.start_recording(CAMERA_TAKE)
+    world.now += 1.5
+    (world.feed(REMOTE, station_picture(0.3)) if fed else world.show(HEAD, station_picture(0.3)))
+    await world.service.poll_recording()
+    # Built for the camera's size, and shown every one of its pixels at every look: the solve will pick its
+    # views from the same pictures, so a board too small to find in a shrunk one must still be found here.
+    assert built == [STATION_SIZE]
+    assert looked_at == [(1080, 1920), (1080, 1920)]
+    # The page, meanwhile, was sent the shrunk picture.
+    assert (status["preview"]["width"], status["preview"]["height"]) == (960, 540)
+    await world.service.cancel_recording()
+
+
 def test_a_live_picture_is_shrunk_to_the_size_it_is_sent_at_and_never_enlarged():
     large = np.zeros((1080, 1920, 3), np.uint8)
     shrunk, scale = calibration_common.live_preview(large)
