@@ -9,7 +9,7 @@ import { GLOVE_CALIBRATION_NOTES, GLOVE_KEYS_NOTE, GLOVE_REFRESH_MS, GloveCalibr
 import { cancelGloveCalibration, confirmGloveStep, fetchGloves, lookUpGloveFiles, startGloveCalibration, type GloveState } from "./glovesApi";
 import { CANCELLED, COMING_BACK, GLOVES_ELSEWHERE, GLOVES_LOADED, GLOVES_MISSING, KEPT, NO_PAIR, RESTARTING, RIGHT_REFUSED, SAVED, STALE_STEP, TAKE_FIRST, fakeGloves, refusal, step, withRun, type FakeGloves } from "./glovesTestDoubles";
 import { pendingTake } from "./recordingTestDoubles";
-import { SECOND_PRESS_MS } from "./secondPress";
+import { SECOND_PRESS_MS, pressTwiceWords } from "./secondPress";
 import { SettingsHttpError } from "./settingsApi";
 import { PendingTakesContext } from "./WaitingTake";
 
@@ -540,17 +540,20 @@ describe("the S and A keys", () => {
   it("shows S beside Ready and A beside Cancel, and says under them that no key stops a step", async () => {
     await renderDialog(waitingStep());
     expect(keysBeside()).toEqual([
-      ["Ready", "s s"],
+      ["Ready", "s"],
       ["Cancel", "a"],
     ]);
     expect([button("Ready").getAttribute("aria-keyshortcuts"), button("Cancel").getAttribute("aria-keyshortcuts")]).toEqual(["s", "a"]);
-    expect(GLOVE_KEYS_NOTE).toBe("With your hands in the gloves: S pressed twice is Ready, A cancels. A step ends by itself, so no key stops one.");
+    expect(GLOVE_KEYS_NOTE).toBe("With your hands in the gloves: Press S twice for Ready. A cancels. A step ends by itself, so no key stops one.");
+    expect(GLOVE_KEYS_NOTE).toContain(pressTwiceWords("for Ready"));
     expect(line().querySelector(".glovecal-keys")?.textContent).toBe(GLOVE_KEYS_NOTE);
   });
 
   it("shows only A while a step is being read, since Ready is not there to press", async () => {
     await renderDialog(readStep());
     expect(keysBeside()).toEqual([["Cancel", "a"]]);
+    // The note stands through every step, so the two presses are known before Ready comes back.
+    expect(line().querySelector(".glovecal-keys")?.textContent).toBe(GLOVE_KEYS_NOTE);
   });
 
   it("starts no step on one press of S, says at Ready that a second press does, and starts the step on that press", async () => {
@@ -586,8 +589,10 @@ describe("the S and A keys", () => {
     await settle();
     expect(asked(backend)).toEqual([0, 0, 0]);
     expect(dialog().querySelector(".take-key-again")?.textContent).toBe("Press S again to start");
+    expect(dialog().querySelector(".take-key-twice")).toBeNull();
     await settle(SECOND_PRESS_MS);
     expect(dialog().querySelector(".take-key-again")).toBeNull();
+    expect(dialog().querySelector(".take-key-twice")?.textContent).toBe("Press S twice to start");
     once("s");
     once("s");
     await settle();
@@ -651,7 +656,9 @@ describe("the S and A keys", () => {
 
   it("starts a calibration on S where Start calibration is the button that waits, and shows the key beside it", async () => {
     const { backend } = await renderDialog();
-    expect(keysBeside()).toEqual([["Start calibration", "s s"]]);
+    expect(keysBeside()).toEqual([["Start calibration", "s"]]);
+    expect(dialog().querySelector(".take-key-twice")?.textContent).toBe("Press S twice to start");
+    expect(dialog().querySelector(".take-key-twice")?.previousElementSibling?.textContent).toBe("s");
     expect(button("Start calibration").getAttribute("aria-keyshortcuts")).toBe("s");
     press("a");
     await settle();
