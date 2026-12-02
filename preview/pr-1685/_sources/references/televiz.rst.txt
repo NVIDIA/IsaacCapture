@@ -9,6 +9,12 @@ the camera is looking. It tracks the camera's orientation with `cuVSLAM`_ and sh
 flat plane that turns with the camera and moves with your head. When a robot turns its head, the
 picture moves to where the robot now looks; when you turn your own head, it stays put.
 
+For now the stabilization is rotation only: the picture follows the camera's turns, and a camera
+that moves from one place to another without turning leaves it where it is. A flat picture can
+show a turn exactly, because a turn moves every point of the scene to a new direction whatever
+its distance. A move shifts near things more than far ones, and one image on a plane carries no
+distances to do that with.
+
 Use it for a camera on something that moves on its own, such as a robot's head. For a feed that is
 simply placed in front of you, use ``camera_viz`` (:doc:`/references/camera_streaming`).
 
@@ -174,8 +180,8 @@ First-session checklist
 
 - **The plane follows the camera:** it swings left and right as the drawn camera turns.
 - **Head movement:** turn your head; the plane stays where it is.
-- **Leaning:** lean or step sideways; the plane follows you, with no parallax. The view is
-  stabilized in orientation only.
+- **Leaning:** lean or step sideways; the plane follows you, with no parallax. The
+  stabilization is rotation only.
 - **Recenter:** press space in the terminal, or click the right controller's stick; the plane
   comes back in front of you.
 - **Controllers:** push the left stick to resize the plane; :ref:`televiz-controls` lists the

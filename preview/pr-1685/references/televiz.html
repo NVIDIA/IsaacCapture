@@ -453,6 +453,11 @@
 the camera is looking. It tracks the camera’s orientation with <a class="reference external" href="https://github.com/nvidia-isaac/cuVSLAM" rel="noopener noreferrer" target="_blank">cuVSLAM</a> and shows the picture on a
 flat plane that turns with the camera and moves with your head. When a robot turns its head, the
 picture moves to where the robot now looks; when you turn your own head, it stays put.</p>
+<p>For now the stabilization is rotation only: the picture follows the camera’s turns, and a camera
+that moves from one place to another without turning leaves it where it is. A flat picture can
+show a turn exactly, because a turn moves every point of the scene to a new direction whatever
+its distance. A move shifts near things more than far ones, and one image on a plane carries no
+distances to do that with.</p>
 <p>Use it for a camera on something that moves on its own, such as a robot’s head. For a feed that is
 simply placed in front of you, use <code class="docutils literal notranslate"><span class="pre">camera_viz</span></code> (<a class="reference internal" href="camera_streaming.html"><span class="doc">Camera Streaming</span></a>).</p>
 <p>The example lives at <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/examples/televiz" rel="noopener noreferrer" target="_blank">examples/televiz/</a>. It opens its camera with the
@@ -640,8 +645,8 @@ and right, nodding a little, as the drawn camera turns.</p>
 <ul class="simple">
 <li><p><strong>The plane follows the camera:</strong> it swings left and right as the drawn camera turns.</p></li>
 <li><p><strong>Head movement:</strong> turn your head; the plane stays where it is.</p></li>
-<li><p><strong>Leaning:</strong> lean or step sideways; the plane follows you, with no parallax. The view is
-stabilized in orientation only.</p></li>
+<li><p><strong>Leaning:</strong> lean or step sideways; the plane follows you, with no parallax. The
+stabilization is rotation only.</p></li>
 <li><p><strong>Recenter:</strong> press space in the terminal, or click the right controller’s stick; the plane
 comes back in front of you.</p></li>
 <li><p><strong>Controllers:</strong> push the left stick to resize the plane; <a class="reference internal" href="#televiz-controls"><span class="std std-ref">Controller bindings</span></a> lists the
