@@ -1291,6 +1291,28 @@ describe("the take keys", () => {
     expect(asked(backend)).toEqual([1, 0, 0]);
   });
 
+  it("presses nothing from the keys while the tool around it is asking a question of its own, and leaves the buttons as they are", async () => {
+    // Before a take: S starts nothing while the tool asks.
+    const before = await renderRecorder({ keysHeld: true });
+    press("s");
+    await settle();
+    expect(asked(before.backend)).toEqual([0, 0, 0]);
+    cleanup();
+    // While a take records: neither W nor A ends it under the question; the buttons still do.
+    const { backend, rerender, props } = await renderRecording();
+    rerender(<CalibrationRecorder {...props} keysHeld />);
+    press("w");
+    press("a");
+    await settle();
+    expect(asked(backend)).toEqual([1, 0, 0]);
+    expect([button("Stop and keep").getAttribute("aria-disabled"), button("Discard").getAttribute("aria-disabled")]).toEqual(["false", "false"]);
+    // The question answered, the keys are the buttons' again.
+    rerender(<CalibrationRecorder {...props} keysHeld={false} />);
+    press("a");
+    await settle();
+    expect(asked(backend)).toEqual([1, 0, 1]);
+  });
+
   it("takes no key typed into a text field, pressed with a modifier, or repeated by a held key", async () => {
     const field = document.createElement("input");
     document.body.appendChild(field);

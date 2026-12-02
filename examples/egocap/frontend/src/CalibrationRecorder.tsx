@@ -88,6 +88,12 @@ export interface CalibrationRecorderProps {
    * opens. The take then counts as recording until the recorder has read it, and is asked about until it has.
    */
   takeInProgress?: boolean;
+  /**
+   * Whether the tool around the recorder is asking the operator something of its own, as a tool that is closed
+   * over a take asks what to do with it. The take keys press nothing meanwhile: a letter must not end or start a
+   * take under a question it is no answer to. The buttons stay as they are.
+   */
+  keysHeld?: boolean;
   /** The calls the recorder makes; the real routes unless a test passes fakes. */
   backend?: CalibrationRecorderBackend;
 }
@@ -627,6 +633,7 @@ export function CalibrationRecorder({
   onRecordingChange,
   onStartingChange,
   takeInProgress = false,
+  keysHeld = false,
   backend = REAL_CALIBRATION_RECORDER_BACKEND,
 }: CalibrationRecorderProps) {
   // The recording as the backend last described it; null until a take is started here or found in progress.
@@ -875,12 +882,14 @@ export function CalibrationRecorder({
   const pendingTakes = useContext(PendingTakesContext);
   const [questionOpen, setQuestionOpen] = useState(false);
   // Each key is its button's: offered only in the stage that shows the button, and guarded by the same handler.
-  // None while the discard question is open: it is a dialog over this one, and the keys are not its answers.
+  // None while a question is open, the one before a waiting take is discarded or one of the tool's own: the keys
+  // are not its answers.
   const startOffered = stage === "before" || stage === "ended";
+  const keysFree = !questionOpen && !keysHeld;
   useTakeKeys(section, {
-    [TAKE_KEYS.start]: startOffered && !questionOpen ? start : null,
-    [TAKE_KEYS.stop]: active && !questionOpen ? () => end("stop") : null,
-    [TAKE_KEYS.discard]: active && !questionOpen ? () => end("cancel") : null,
+    [TAKE_KEYS.start]: startOffered && keysFree ? start : null,
+    [TAKE_KEYS.stop]: active && keysFree ? () => end("stop") : null,
+    [TAKE_KEYS.discard]: active && keysFree ? () => end("cancel") : null,
   });
 
   const ending = pending === "stop" || pending === "cancel" || recording?.phase === "stopping";

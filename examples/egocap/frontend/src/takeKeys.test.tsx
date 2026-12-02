@@ -3,19 +3,21 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /** The three take keys inside a calibration tool: which presses may act, and that one press acts in one place. */
-import { useRef } from "react";
+import { useRef, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { useModalFocus } from "./settingsParts";
 import { KeyHint, TAKE_KEYS, typingInField, useTakeKeys, type TakeKeyActions } from "./takeKeys";
 
 afterEach(cleanup);
 
 /** A tool with the three keys, among the kinds of control a key could be typed into. */
-function Tool({ actions, inert = false }: { actions: TakeKeyActions; inert?: boolean }) {
+function Tool({ actions }: { actions: TakeKeyActions }) {
   const owner = useRef<HTMLDivElement>(null);
   useTakeKeys(owner, actions);
   return (
-    <div inert={inert}>
+    <div>
       <div ref={owner}>
         <button type="button">Act</button>
         <input aria-label="text" />
@@ -28,6 +30,39 @@ function Tool({ actions, inert = false }: { actions: TakeKeyActions; inert?: boo
         <iframe title="3D tracking view" />
       </div>
     </div>
+  );
+}
+
+/** A question that holds focus the way the page's dialogs do, drawn outside whatever it is asked over. */
+function Question() {
+  const dialogRef = useModalFocus(true);
+  return createPortal(
+    <div ref={dialogRef} tabIndex={-1} role="alertdialog" aria-label="A question">
+      <button type="button">Keep</button>
+    </div>,
+    document.body,
+  );
+}
+
+/** The tool inside a dialog of its own, as every calibration tool is, with or without a question over it. */
+function InDialog({ actions, question }: { actions: TakeKeyActions; question: boolean }) {
+  const dialogRef = useModalFocus(true);
+  return (
+    <div ref={dialogRef} tabIndex={-1} role="dialog" aria-label="A tool">
+      <Tool actions={actions} />
+      {question && <Question />}
+    </div>
+  );
+}
+
+/** A dialog under the tool's: one that was open before the tool's was opened over it. */
+function Over({ children }: { children: ReactNode }) {
+  const dialogRef = useModalFocus(true);
+  return (
+    <>
+      <div ref={dialogRef} tabIndex={-1} role="dialog" aria-label="Under the tool" />
+      {children}
+    </>
   );
 }
 
@@ -126,11 +161,38 @@ describe("the take keys", () => {
     expect(calls(actions)).toEqual([0, 0, 0]);
   });
 
-  it("does nothing while a dialog over the tool has made it take no input", () => {
+  it("does nothing while another dialog is open over the tool's own, and acts again once that one is closed", () => {
     const actions = spies();
-    render(<Tool actions={actions} inert />);
+    const { rerender } = render(<InDialog actions={actions} question={false} />);
     pressAll();
-    expect(calls(actions)).toEqual([0, 0, 0]);
+    expect(calls(actions)).toEqual([1, 1, 1]);
+    // A question asked over the tool, as the page's own dialogs are: drawn outside it, holding focus.
+    rerender(<InDialog actions={actions} question />);
+    expect(screen.getByRole("alertdialog").contains(document.activeElement)).toBe(true);
+    pressAll();
+    for (const key of ["s", "w", "a"]) fireEvent.keyDown(window, { key });
+    expect(calls(actions)).toEqual([1, 1, 1]);
+    rerender(<InDialog actions={actions} question={false} />);
+    pressAll();
+    expect(calls(actions)).toEqual([2, 2, 2]);
+  });
+
+  it("is not kept from acting by a dialog that is under the tool's own, or by none at all", () => {
+    const actions = spies();
+    // A dialog is open, and the tool's is then opened over it: the tool's is the one on top, and the keys are its own.
+    const { rerender } = render(<Over>{null}</Over>);
+    rerender(
+      <Over>
+        <InDialog actions={actions} question={false} />
+      </Over>,
+    );
+    pressAll();
+    expect(calls(actions)).toEqual([1, 1, 1]);
+    cleanup();
+    // A tool in no dialog at all is covered by none.
+    render(<Tool actions={actions} />);
+    pressAll();
+    expect(calls(actions)).toEqual([2, 2, 2]);
   });
 
   it("stops listening when the tool leaves the page", () => {

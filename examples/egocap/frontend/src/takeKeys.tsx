@@ -11,6 +11,7 @@
  * handler of the button it stands beside, with that handler's own guards.
  */
 import { useEffect, useRef, type RefObject } from "react";
+import { coveredByDialog } from "./settingsParts";
 
 /** The three keys, by what each does to a take on the recording page. */
 export const TAKE_KEYS = { start: "s", stop: "w", discard: "a" } as const;
@@ -49,7 +50,8 @@ function mayAct(event: KeyboardEvent): boolean {
  *
  * A key that may act is taken from every other listener on the page whether or not its button is offered now, so
  * one press never reaches both a tool and the recording page behind it. A key that may not act is left alone.
- * Nothing acts while `owner` is in a part of the page that takes no input.
+ * Nothing acts while another dialog is open over the one `owner` is in. A tool that asks a question of its own,
+ * inside its dialog, passes no handler meanwhile: the keys are not that question's answers.
  */
 export function useTakeKeys(owner: RefObject<HTMLElement | null>, actions: TakeKeyActions): void {
   // The newest handlers, so the listener is added once and never calls one of an earlier render.
@@ -61,8 +63,9 @@ export function useTakeKeys(owner: RefObject<HTMLElement | null>, actions: TakeK
     /** Act on one of the three keys, or leave the press to whoever else listens. */
     const onKeyDown = (event: KeyboardEvent) => {
       if (!Object.hasOwn(latest.current, event.key) || !mayAct(event)) return;
-      // A dialog opened over the tool makes it inert: its buttons cannot be pressed, so its keys do nothing.
-      if (owner.current === null || owner.current.closest("[inert]") !== null) return;
+      // A dialog opened over the tool's own, as the question before a waiting take is discarded is, has the
+      // keyboard: the tool's buttons are under it, and its keys press none of them.
+      if (owner.current === null || coveredByDialog(owner.current.closest('[role="dialog"]'))) return;
       event.preventDefault();
       // Immediate: a press sent to the window itself reaches its other listeners in this same phase.
       event.stopImmediatePropagation();

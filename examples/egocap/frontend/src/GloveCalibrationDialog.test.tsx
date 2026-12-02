@@ -676,6 +676,27 @@ describe("the S and A keys", () => {
     expect(asked(backend)).toEqual([0, 0, 0]);
   });
 
+  it("presses neither Ready nor Cancel under the question the tool asks before it closes over its calibration", async () => {
+    // A calibration this dialog started, waiting at a step.
+    const backend = fakeGloves();
+    await renderDialog(backend);
+    fireEvent.click(button("Start calibration"));
+    await settle();
+    await becomes(backend, withRun({}));
+    fireEvent.click(button("Close"));
+    expect(within(dialog()).getByRole("group", { name: "Cancel the calibration and close?" })).toBeTruthy();
+    press("s");
+    press("a");
+    press("w");
+    await settle();
+    expect(asked(backend)).toEqual([1, 0, 0]);
+    // The operator keeps calibrating: S is Ready's again.
+    fireEvent.click(button("Keep calibrating"));
+    press("s");
+    await settle();
+    expect(asked(backend)).toEqual([1, 1, 0]);
+  });
+
   it("takes no key before the token and the operator's name are entered", async () => {
     const { backend } = await renderDialog(fakeGloves(), { controlToken: null });
     for (const key of ["s", "w", "a"]) press(key);

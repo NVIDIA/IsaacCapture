@@ -1352,6 +1352,8 @@ export function HeadsetCalibrationDialog({ onClose, controlToken, operatorName, 
             onRecordingChange={setRecording}
             onStartingChange={setStarting}
             takeInProgress={recording}
+            // The header is asking what to do with the take: S, W and A are no answers to that.
+            keysHeld={confirming}
             backend={backend.recorder}
           />
           <div className="settings-actions">

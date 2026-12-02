@@ -64,7 +64,9 @@ On the Record step of Headset calibration and of Wrist camera calibration:
 A key does what its button does and nothing else: it does nothing while its button is not shown or is held (a
 start or an end already on its way), and a take that was kept is not discarded by `a`. A key is ignored while a
 text field has focus, with Ctrl, Alt, Shift or the command key held, while a held key repeats, and while the 3D
-view has the keyboard. Settings, Display lists the keys.
+view has the keyboard. It is also ignored while the tool is asking something: what to do with the take before it
+closes over one, whether to cancel a glove calibration and close, whether to discard a take that waits. Those
+questions are answered with their own buttons. Settings, Display lists the keys.
 
 In Glove calibration:
 

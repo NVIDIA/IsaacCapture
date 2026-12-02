@@ -446,14 +446,15 @@ export function GloveCalibrationDialog({ onClose, controlToken, operatorName, ba
   const pendingTakes = useContext(PendingTakesContext);
   const [questionOpen, setQuestionOpen] = useState(false);
   // What S and A press right now. Each is its button's own handler, offered only while that button is shown and
-  // not held; W has no button here, so it is taken and does nothing. None while that question is open.
+  // not held; W has no button here, so it is taken and does nothing. None while a question is open: that one, or
+  // this dialog's own before it closes over a calibration.
   const loaded = state.kind === "loaded" && missing === null ? state.value : null;
   const stepWaits = active && run.phase === "awaiting_step" && run.step !== null;
   // S is the key of every step, so on the screen that says how a calibration ended it must not be Start's as
   // well: a press meant for a step that is already done would start the whole calibration over.
   const startByKey = followed.current === null;
   const startOffered = loaded !== null && !active && loaded.can_save && startByKey;
-  const keysFree = sending === null && !questionOpen;
+  const keysFree = sending === null && !questionOpen && !confirmingClose;
   useTakeKeys(dialogRef, {
     [TAKE_KEYS.start]: !keysFree ? null : stepWaits ? ready : startOffered ? start : null,
     [TAKE_KEYS.stop]: null,

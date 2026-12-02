@@ -1953,6 +1953,52 @@ describe("focus the tool moves by itself", () => {
   });
 });
 
+describe("the take keys under the question the tool asks before it closes over a take", () => {
+  /** Press one key the way the keyboard does: on whatever has focus. */
+  const press = (key: string) => fireEvent.keyDown(document.activeElement ?? document.body, { key });
+  /** How often the recorder was asked to start, stop and discard. */
+  const sent = (backend: ReturnType<typeof fakeHeadsetBackend>) => [backend.recorder.start.mock.calls.length, backend.recorder.stop.mock.calls.length, backend.recorder.cancel.mock.calls.length];
+
+  it("ends nothing on W or A while the question is open: only its own buttons answer it", async () => {
+    const { backend, props } = await renderDialog();
+    await startRecording();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(question()).not.toBeNull();
+    expect(document.activeElement).toBe(button("Keep recording"));
+    press("a");
+    press("w");
+    press("s");
+    await settle();
+    // The take records on, and the tool is still open.
+    expect(sent(backend)).toEqual([1, 0, 0]);
+    expect(props.onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole("timer")).toBeTruthy();
+  });
+
+  it("sends no discard beside a keep the question's own button has on its way", async () => {
+    const { backend } = await renderDialog();
+    await startRecording();
+    backend.recorder.stop.mockImplementation(() => new Promise(() => {}));
+    fireEvent.click(button("Close"));
+    fireEvent.click(within(question() as HTMLElement).getByRole("button", { name: "Stop and keep" }));
+    press("a");
+    await settle();
+    expect(sent(backend)).toEqual([1, 1, 0]);
+  });
+
+  it("gives the keys back to the take's buttons once the operator chose to keep recording", async () => {
+    const { backend } = await renderDialog();
+    await startRecording();
+    fireEvent.click(button("Close"));
+    press("a");
+    fireEvent.click(button("Keep recording"));
+    expect(question()).toBeNull();
+    press("a");
+    await settle();
+    expect(sent(backend)).toEqual([1, 0, 1]);
+  });
+});
+
 describe("the two names the tool is opened under", () => {
   const cards = () => Array.from(document.querySelectorAll(".settings-content-body > section")).map((card) => card.getAttribute("aria-label"));
   const installedFiles = () => within(screen.getByRole("list", { name: "Installed calibration files" })).getAllByRole("listitem").map((file) => file.querySelector(".settings-list-name")?.textContent);
