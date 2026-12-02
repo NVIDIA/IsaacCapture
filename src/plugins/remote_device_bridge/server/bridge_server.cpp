@@ -1108,15 +1108,42 @@ void BridgeServer::admit_client(std::unique_ptr<ITransport> client, const std::s
 
 void BridgeServer::run(const std::atomic<bool>& stop)
 {
-    while (!stop.load())
+    try
     {
-        reap_finished();
-        std::string peer;
-        if (std::unique_ptr<ITransport> client =
-                remote_plugin_session::TcpTransport::accept(m_listener, kAcceptPoll, &peer))
+        bool accept_failing = false;
+        while (!stop.load())
         {
-            admit_client(std::move(client), peer, stop);
+            reap_finished();
+            std::string peer;
+            std::unique_ptr<ITransport> client;
+            try
+            {
+                client = remote_plugin_session::TcpTransport::accept(m_listener, kAcceptPoll, &peer);
+            }
+            catch (const core::TransientAcceptError& e)
+            {
+                // E.g. out of descriptors: the connection stays queued, so back off instead of spinning on it. Warned
+                // once until a connection is taken again.
+                if (!accept_failing)
+                {
+                    logger()->warn("[bridge] {}; still accepting", e.what());
+                    accept_failing = true;
+                }
+                std::this_thread::sleep_for(kAcceptPoll);
+                continue;
+            }
+            if (client)
+            {
+                accept_failing = false;
+                admit_client(std::move(client), peer, stop);
+            }
         }
+    }
+    catch (...)
+    {
+        // Whatever ends the accept loop, no child outlives it.
+        stop_and_reap_all();
+        throw;
     }
     stop_and_reap_all();
 }

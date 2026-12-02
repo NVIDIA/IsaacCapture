@@ -12,6 +12,7 @@
 #include <remote_plugin_session/protocol_payloads.hpp>
 #include <remote_plugin_session/remote_plugin_session.hpp>
 #include <remote_plugin_session/tcp_transport.hpp>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <tcp/tcp_socket.hpp>
 
@@ -1163,4 +1164,41 @@ TEST_CASE("A client reconnecting right after the only client left is admitted", 
         RawClient second(bridge.port());
         CHECK(accepted(second));
     }
+}
+
+TEST_CASE("Running out of descriptors in the accept loop does not end the bridge", "[remote_device_bridge][unit]")
+{
+    BridgeProcess bridge;
+    RawClient first(bridge.port());
+    REQUIRE(accepted(first));
+    REQUIRE(first.send(protocol::FrameType::OpenHand, 1, protocol::encode_open_hand(XR_HAND_LEFT_EXT)));
+    REQUIRE(first.send_hand_sample(1, core::os_monotonic_now_ns()));
+    REQUIRE(bridge.wait_log("push hand left"));
+
+    // Lower the bridge process's soft descriptor limit to its lowest free descriptor: its next accept4 fails EMFILE.
+    int lowest_free = 0;
+    while (std::filesystem::exists("/proc/" + std::to_string(bridge.pid()) + "/fd/" + std::to_string(lowest_free)))
+    {
+        ++lowest_free;
+    }
+    rlimit previous{};
+    REQUIRE(prlimit(bridge.pid(), RLIMIT_NOFILE, nullptr, &previous) == 0);
+    rlimit lowered = previous;
+    lowered.rlim_cur = static_cast<rlim_t>(lowest_free);
+    REQUIRE(prlimit(bridge.pid(), RLIMIT_NOFILE, &lowered, nullptr) == 0);
+
+    RawClient second(bridge.port()); // queued: the bridge cannot accept it yet
+    const bool logged = bridge.wait_log("Too many open files; still accepting");
+    std::this_thread::sleep_for(std::chrono::milliseconds{ 600 }); // a few more failed accepts, not more warnings
+    const bool parent_alive = running(bridge.pid()); // not waitpid: that would reap it under ~BridgeProcess
+    const bool restored = prlimit(bridge.pid(), RLIMIT_NOFILE, &previous, nullptr) == 0;
+    REQUIRE(restored);
+    REQUIRE(logged);
+    REQUIRE(parent_alive);
+
+    // Once descriptors are free again the queued client gets through, and the first is still served.
+    REQUIRE(accepted(second));
+    REQUIRE(first.send_hand_sample(1, core::os_monotonic_now_ns()));
+    REQUIRE(bridge.wait_log("push hand left", 2));
+    CHECK(bridge.count("still accepting") == 1);
 }
