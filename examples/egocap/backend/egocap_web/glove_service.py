@@ -86,6 +86,7 @@ from .glove_pairs import (
     refused_hands,
     save,
 )
+from .glove_step_words import station_title
 from .reasons import SEE_LOG, quoted
 from .recording_command import normalize_operator
 from .setup_checks import GloveFact
@@ -360,13 +361,16 @@ class _Run:
 
 
 def _step_json(step: p.CalibrationStep) -> dict[str, Any]:
-    """One step as the page shows it: the glove software's own title and instruction, never words of ours."""
+    """One step as the page shows it. ``instruction`` and ``software_title`` are the glove software's own
+    words; ``title`` is the name the page shows, which is the station's own for a step it renames
+    (glove_step_words.py) and the software's for every other."""
     return {
         "token": step.token,
         "side": _SIDE_NAMES[step.side],
         "index": step.index,
         "count": step.count,
-        "title": step.title,
+        "title": station_title(step.title) or step.title,
+        "software_title": step.title,
         "instruction": step.instruction,
         "mode": "motion" if step.mode is p.CalibrationStepMode.MOTION else "hold",
         "duration_seconds": step.duration_seconds,

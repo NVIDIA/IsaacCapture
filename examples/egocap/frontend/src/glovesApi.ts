@@ -37,7 +37,8 @@ export interface GloveFiles {
   right: string;
 }
 
-/** One step of the calibration, exactly as the glove maker's software gives it: none of its words are the page's. */
+/** One step of the calibration. Its instruction is the glove maker's software's, word for word; so is its name,
+ * except for a step the station names in its own words. None of its words are the page's. */
 export interface GloveStep {
   /** What names this step when the operator confirms it; the capture server refuses one that is no longer waiting. */
   token: string;
@@ -47,8 +48,11 @@ export interface GloveStep {
   index: number;
   /** How many steps that glove has. */
   count: number;
-  /** The software's name for the step; may be empty. */
+  /** The step's name as the page shows it: the station's own for a step it renames, else the software's; may be empty. */
   title: string;
+  /** The software's own name for the step, where the backend sends it: another than `title` only for a step the
+   * station renames. */
+  software_title?: string;
   /** The software's instruction for the step. */
   instruction: string;
   /** `hold`: take the pose, then confirm. `motion`: confirming starts a timed reading while the operator moves. */
@@ -59,6 +63,11 @@ export interface GloveStep {
   continuous: boolean;
   /** The software's estimate of how long a continuous movement lasts, in seconds: guidance only. */
   estimated_seconds: number;
+}
+
+/** Whether the station names this step in its own words, so that `title` is not the glove software's. */
+export function namedByStation(step: GloveStep): boolean {
+  return typeof step.software_title === "string" && step.software_title !== step.title;
 }
 
 /** Where a calibration stands. The first six are under way; the last three are how one ended. */

@@ -25,7 +25,7 @@ Open Settings, the Devices tab, then "Calibration tools".
 | Tool | What it does | Installs |
 | --- | --- | --- |
 | Headset calibration | Records a take of a ChArUco board with live guidance, solves a camera's intrinsics (head or wrist camera) and the head camera's position on the headset, grades the result. | A camera's intrinsics file; the head camera's extrinsics file. |
-| Glove calibration | Runs the glove maker's own calibration for the operator: each of its steps is shown as the glove software words it and starts when the operator presses Ready. The cameras and tracking pause while it runs. | The operator's pair of glove calibration files, in the glove calibration folder (not the calibration directory). |
+| Glove calibration | Runs the glove maker's own calibration for the operator: each of its steps is shown with the glove software's instruction and starts when the operator presses Ready. The cameras and tracking pause while it runs. | The operator's pair of glove calibration files, in the glove calibration folder (not the calibration directory). |
 | Rectification | Chooses, previews and saves how each camera's picture is corrected into an ideal pinhole picture. The capture stack applies what is saved the next time it starts. On a station that lets its recordings be browsed (`EGOCAP_RECORDINGS_ENABLED`) it also opens a kept take: to look through it frame by frame, as recorded and as corrected, and to write a corrected copy of it. | No calibration file; it saves the station's rectification plan, and a corrected copy goes beside the take's session. |
 
 Every tool needs the run's control token, and the tools that record a take or install a file need an operator
@@ -1380,9 +1380,18 @@ Alex's is loaded when Alex next records; the cameras and tracking restart for it
    capture is touched, too, for a name too long to name the files, for an operator whose files this station's
    disk would confuse with another operator's, and at a backend that could not save the result.
 2. **The steps.** The glove software decides the steps, and each is shown as it gives it: its instruction as the
-   large line, with the glove, the step's number among that glove's steps, and its name. Nothing in the page or
-   the backend names a step, and a step still to come is counted (*2 more steps to come.*), not named, because
-   its words are not known until the software offers it. The left glove is done first, then the right.
+   large line, with the glove, the step's number among that glove's steps, and its name. A step still to come is
+   counted (*2 more steps to come.*), not named, because its words are not known until the software offers it.
+   The left glove is done first, then the right.
+
+   The station names one step in its own words, because the glove software's name for it sent operators to the
+   wrong pose: the step the software calls *Touch your knuckles with your thumb* is titled **Touch your inner
+   knuckle with your thumb** wherever it is named, in the list of steps and in the "step 4 of 8" line, and that
+   name is the large line for it. The glove software's own instruction stays in view under it, marked as the
+   software's: *The glove software says: Move your thumb to the base of your little finger and extend it outwards
+   repeatedly*. Every other step is shown in the software's words alone. The station's names are one table,
+   `STATION_STEP_TITLES` in `backend/egocap_web/glove_step_words.py`, keyed by the name the software gives the
+   step (its spacing, capitals and closing full stop do not matter); one more line there renames another step.
 3. **Ready.** No step starts by itself. For a pose, take it and press **Ready**. For a timed movement, press Ready
    and keep moving: the tool shows the seconds left and a meter. For a movement the software only gives an
    estimate for, press Ready as you begin; the tool says how long the software allows. Ready sends the token

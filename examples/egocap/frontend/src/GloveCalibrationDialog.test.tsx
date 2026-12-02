@@ -5,7 +5,7 @@
 /** The guided glove calibration dialog: the operator's files and whose files are in use, each step as the glove software words it and started on the operator's word, a timed step's progress, cancelling, how a calibration ended and whether capture is back, and never leaving one running behind a closed dialog. */
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { GLOVE_CALIBRATION_NOTES, GLOVE_KEYS_NOTE, GLOVE_REFRESH_MS, GloveCalibrationDialog, REAL_GLOVE_CALIBRATION_BACKEND, outcomeLines, type GloveCalibrationDialogProps } from "./GloveCalibrationDialog";
+import { GLOVE_CALIBRATION_NOTES, GLOVE_KEYS_NOTE, GLOVE_REFRESH_MS, GloveCalibrationDialog, REAL_GLOVE_CALIBRATION_BACKEND, SOFTWARE_SAYS, outcomeLines, type GloveCalibrationDialogProps } from "./GloveCalibrationDialog";
 import { cancelGloveCalibration, confirmGloveStep, fetchGloves, lookUpGloveFiles, startGloveCalibration, type GloveState } from "./glovesApi";
 import { CANCELLED, COMING_BACK, GLOVES_ELSEWHERE, GLOVES_LOADED, GLOVES_MISSING, KEPT, NO_PAIR, RESTARTING, RIGHT_REFUSED, SAVED, STALE_STEP, TAKE_FIRST, fakeGloves, refusal, step, withRun, type FakeGloves } from "./glovesTestDoubles";
 import { SettingsHttpError } from "./settingsApi";
@@ -156,7 +156,11 @@ describe("before a calibration", () => {
     await renderDialog();
     const notes = within(within(dialog()).getByRole("region", { name: "Before you start" })).getAllByRole("term").map((term) => term.textContent);
     expect(notes).toEqual(GLOVE_CALIBRATION_NOTES.map(([title]) => title));
-    expect(notes).toEqual(["The cameras and tracking pause meanwhile", "Both gloves are saved together", "The words come from the glove's own software"]);
+    expect(notes).toEqual(["The cameras and tracking pause meanwhile", "Both gloves are saved together", "The steps are the glove software's own"]);
+    // What it says of the words stays true of a step the station renames.
+    expect(GLOVE_CALIBRATION_NOTES[2][1]).toBe(
+      "Each step's instruction is shown as the glove software gives it, so it matches the glove maker's manual. Where this station names a step in its own words, that name leads the step and the glove software's instruction is shown under it, marked as the software's.",
+    );
   });
 
   it("holds Start where the backend could not save the result, and says who can change that", async () => {
@@ -313,6 +317,32 @@ describe("a step", () => {
     expect(within(within(dialog()).getByRole("region", { name: "Left glove" })).getByText("1 more step to come.")).toBeTruthy();
     expect(within(dialog()).getByRole("region", { name: "Left glove" }).querySelector('[aria-current="step"]')?.textContent).toBe("●Fistnow");
     expect(within(within(dialog()).getByRole("region", { name: "Right glove" })).getByText("Starts after the left glove.")).toBeTruthy();
+  });
+
+  it("leads a step the station renames with the station's name, names it so everywhere, and keeps the glove software's instruction under it as the software's", async () => {
+    const software = "Touch your knuckles with your thumb";
+    const station = "Touch your inner knuckle with your thumb";
+    const instruction = "Move your thumb to the base of your little finger and extend it outwards repeatedly";
+    const renamed = step("left", 3, { count: 8, title: station, software_title: software, instruction });
+    const before = step("left", 2, { count: 8, software_title: "Thumb to fingertips" });
+    await renderDialog(fakeGloves(withRun({ step: renamed, offered: [before, renamed] })));
+    expect(line().querySelector(".glovecal-instruction")?.textContent).toBe(station);
+    expect(SOFTWARE_SAYS).toBe("The glove software says:");
+    expect(line().querySelector(".glovecal-software")?.textContent).toBe(`The glove software says: ${instruction}`);
+    expect(line().querySelector(".glovecal-where")?.textContent).toBe(`Left glove, step 4 of 8: ${station}. Press Ready once you are holding the pose.`);
+    expect(stepsOf("Left")).toEqual(["✓Thumb to fingertipsdone", `●${station}now`]);
+    // The glove software's own name for the step is shown nowhere.
+    expect(dialog().textContent).not.toContain(software);
+  });
+
+  it("leads every other step with the glove software's instruction and marks nothing, whether or not the backend sends the software's name", async () => {
+    for (const sent of [{}, { software_title: "Fist" }]) {
+      await renderDialog(fakeGloves(withRun({ step: step("left", 1, sent), offered: [step("left", 0), step("left", 1, sent)] })));
+      expect(line().querySelector(".glovecal-instruction")?.textContent).toBe("Make a fist and hold it.");
+      expect(line().querySelector(".glovecal-software")).toBeNull();
+      expect(line().querySelector(".glovecal-where")?.textContent).toBe("Left glove, step 2 of 3: Fist. Press Ready once you are holding the pose.");
+      cleanup();
+    }
   });
 
   it("hands focus to Ready when a step waits, and sends that step's token on the operator's press", async () => {

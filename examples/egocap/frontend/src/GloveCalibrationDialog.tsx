@@ -8,7 +8,9 @@
  *
  * The backend runs it and words every reason; this dialog shows what it is given and sends the operator's
  * presses. A step's name and instruction come from the glove software while it runs, so none is written here,
- * and a step still to come is not listed: its words are not known until the software offers it.
+ * and a step still to come is not listed: its words are not known until the software offers it. The backend
+ * gives a step the station's own name where the station has one; that name then leads the step, and the glove
+ * software's instruction is shown under it, marked as the software's.
  *
  * Every call names the page's operator, and what comes back is that operator's view: the operator's own files
  * and whether they were found, beside the files capture runs with, which are another operator's until this one
@@ -39,6 +41,7 @@ import {
   type GloveSide,
   type GloveState,
   type GloveStep,
+  namedByStation,
 } from "./glovesApi";
 import { Card, errorMessage, useEscapeToClose, useModalFocus, type Loaded } from "./settingsParts";
 import { KeyHint, TAKE_KEYS, useTakeKeys } from "./takeKeys";
@@ -81,8 +84,14 @@ export interface GloveCalibrationDialogProps extends CalibrationDialogProps {
 export const GLOVE_CALIBRATION_NOTES: ReadonlyArray<[string, string]> = [
   ["The cameras and tracking pause meanwhile", "The gloves can be calibrated or recorded with, not both at once. The cameras and tracking come back by themselves when this is finished or cancelled."],
   ["Both gloves are saved together", "Nothing is saved until the right glove is finished too. If this is cancelled or fails, the operator keeps the calibration there was before."],
-  ["The words come from the glove's own software", "Each step's name and instruction are shown as the glove software gives them, so they match its manual."],
+  [
+    "The steps are the glove software's own",
+    "Each step's instruction is shown as the glove software gives it, so it matches the glove maker's manual. Where this station names a step in its own words, that name leads the step and the glove software's instruction is shown under it, marked as the software's.",
+  ],
 ];
+
+/** What marks the glove software's instruction where the station's own name leads the step. */
+export const SOFTWARE_SAYS = "The glove software says:";
 
 /** What the keys do while a calibration runs, said under its buttons: W is named so that nobody waits on it. */
 export const GLOVE_KEYS_NOTE = "With your hands in the gloves: S presses Ready, A cancels. A step ends by itself, so no key stops one.";
@@ -446,12 +455,21 @@ export function GloveCalibrationDialog({ onClose, controlToken, operatorName, ba
     const waiting = current.phase === "awaiting_step" && step !== null;
     const timed = current.phase === "capturing_step" && step !== null && step.mode === "motion" && step.duration_seconds > 0;
     const elapsed = Math.min(step?.duration_seconds ?? 0, Math.max(0, current.elapsed_seconds ?? 0));
+    // A step the station names in its own words is led by that name: the software's name sent operators wrong.
+    const renamed = step !== null && namedByStation(step);
     return (
       <>
         <section className="glovecal-line" aria-label="Current step">
           <div className="glovecal-line-words" role="status">
-            {/* The glove software's own instruction, word for word, is the one loud thing on the screen. */}
-            <p className="glovecal-instruction">{step !== null ? step.instruction : phaseWords(current)}</p>
+            {/* The one loud thing on the screen: the glove software's own instruction, word for word, or the
+                station's name for a step it renames. */}
+            <p className="glovecal-instruction">{step !== null ? (renamed ? step.title : step.instruction) : phaseWords(current)}</p>
+            {/* The software's instruction stays in view under a name that is not its own, and is said to be its. */}
+            {step !== null && renamed && (
+              <p className="glovecal-software">
+                {SOFTWARE_SAYS} {step.instruction}
+              </p>
+            )}
             {step !== null && (
               <p className="glovecal-where">
                 {SIDE_LABEL[step.side]} glove, step {step.index + 1} of {step.count}

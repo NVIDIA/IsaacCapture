@@ -168,13 +168,14 @@ async def test_a_calibration_gives_capture_up_runs_every_step_on_the_operators_w
     assert _uptime(rig) == ("Bench A", READY, None)
 
     run = await rig.step("left-0")
-    # The step is the glove software's own, word for word; nothing of it is this backend's.
+    # The step is the glove software's own, word for word: the station has no name of its own for this one.
     assert run["step"] == {
         "token": "left-0",
         "side": "left",
         "index": 0,
         "count": 2,
         "title": "Flat hand",
+        "software_title": "Flat hand",
         "instruction": "Lay your hand flat.",
         "mode": "hold",
         "duration_seconds": 0.0,
@@ -230,6 +231,30 @@ async def test_calibrations_one_after_another_leave_each_operators_two_files_and
     await rig.gloves.cancel_calibration(run["id"])
     await rig.back()
     assert _names(rig) == expected
+
+
+async def test_a_step_the_station_renames_is_titled_in_the_stations_words_and_keeps_the_softwares(make_rig):
+    software = "Touch your knuckles with your thumb"
+    said = "Move your thumb to the base of your little finger and extend it outwards repeatedly"
+    steps = [
+        {"title": "Flat hand", "instruction": "Lay your hand flat.", "time": 0},
+        {"title": software, "instruction": said, "time": 0},
+    ]
+    rig = await make_rig(scenario={"steps": steps})
+    await _capturing(rig)
+    await rig.gloves.start_calibration("Alex")
+    await rig.through("left-0")
+    run = await rig.step("left-1")
+    # The name the page shows is the station's; the software's own name and instruction go with it untouched.
+    assert run["step"]["title"] == "Touch your inner knuckle with your thumb"
+    assert (run["step"]["software_title"], run["step"]["instruction"]) == (software, said)
+    # The list of steps offered names it the same way, and leaves the step beside it as the software named it.
+    assert [(step["title"], step["software_title"]) for step in run["offered"]] == [
+        ("Flat hand", "Flat hand"),
+        ("Touch your inner knuckle with your thumb", software),
+    ]
+    await rig.gloves.cancel_calibration(run["id"])
+    await rig.back()
 
 
 async def test_a_timed_step_reports_its_progress_and_a_continuous_one_its_estimate(make_rig):

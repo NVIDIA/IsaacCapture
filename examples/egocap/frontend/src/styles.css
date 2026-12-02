@@ -4571,6 +4571,15 @@ view count as in view and are fetched. */
   font-size: 15px;
 }
 
+/* The glove software's instruction under a step the station names itself: smaller than the name, still read from
+   where the operator stands. */
+.glovecal-software {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
 .glovecal-actions {
   margin-top: 0;
 }

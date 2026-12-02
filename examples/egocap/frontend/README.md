@@ -319,7 +319,9 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
     loaded: *Capture runs with Sam's glove calibration. Alex's is loaded when Alex next records; the cameras and
     tracking restart for it.* While a calibration runs, the step in hand
     is the one large line, in the glove software's own words (`step.instruction`), with the glove, the step's
-    number and name; Ready sends that step's `token`, and nothing starts by itself. A timed step shows the
+    number and name; Ready sends that step's `token`, and nothing starts by itself. A step the backend names in
+    the station's own words (`step.title` other than `step.software_title`, see `glove_step_words.py`) is led by
+    that name instead, with *The glove software says:* and the software's instruction under it. A timed step shows the
     seconds left and a meter. Both gloves' steps are listed as far as the software has offered them; a step still
     to come is counted, not named. Once a calibration has ended the tool leads with the backend's sentence for
     how it ended, and says *The cameras and tracking are back.* only while a capture session runs

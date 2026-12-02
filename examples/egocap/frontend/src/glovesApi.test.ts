@@ -4,7 +4,7 @@
 
 /** The gloves' calls: what each sends, the operator each names, the state it reads back, the backend's own sentence and state on a refusal, and a reply it cannot show. */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { GloveRefusal, cancelGloveCalibration, confirmGloveStep, fetchGloves, lookUpGloveFiles, parseGloves, startGloveCalibration } from "./glovesApi";
+import { GloveRefusal, cancelGloveCalibration, confirmGloveStep, fetchGloves, lookUpGloveFiles, namedByStation, parseGloves, startGloveCalibration } from "./glovesApi";
 import { GLOVES_ELSEWHERE, GLOVES_LOADED, GLOVES_MISSING, KEPT, RUN_WAITING, STALE_STEP, TAKE_FIRST, withRun } from "./glovesTestDoubles";
 import { SettingsParseError } from "./settingsApi";
 
@@ -60,6 +60,25 @@ describe("reading the gloves' state", () => {
     expect([(refused as GloveRefusal).message, (refused as GloveRefusal).status, (refused as GloveRefusal).gloves]).toEqual(["control token rejected", 403, null]);
     vi.stubGlobal("fetch", vi.fn(async () => new Response("gateway down", { status: 502 })));
     await expect(fetchGloves("tok", "Alex")).rejects.toThrow(new GloveRefusal("HTTP 502", 502, null));
+  });
+});
+
+describe("a step the station names in its own words", () => {
+  const { step } = RUN_WAITING;
+
+  it("is one whose name is another than the glove software's own", () => {
+    if (step === null) throw new Error("the fixture waits at a step");
+    expect(namedByStation({ ...step, title: "Touch your inner knuckle with your thumb", software_title: "Touch your knuckles with your thumb" })).toBe(true);
+    // A step shown under the software's own name, and a step of a backend that does not send that name.
+    expect(namedByStation({ ...step, software_title: step.title })).toBe(false);
+    expect(namedByStation(step)).toBe(false);
+  });
+
+  it("reads back with both names", () => {
+    if (step === null) throw new Error("the fixture waits at a step");
+    const renamed = { ...step, title: "Touch your inner knuckle with your thumb", software_title: "Touch your knuckles with your thumb" };
+    const read = parseGloves(withRun({ step: renamed, offered: [renamed] }));
+    expect([read.calibration?.step?.title, read.calibration?.step?.software_title]).toEqual([renamed.title, renamed.software_title]);
   });
 });
 
