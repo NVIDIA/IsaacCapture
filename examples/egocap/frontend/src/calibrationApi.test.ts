@@ -31,7 +31,6 @@ import {
   BORDER_REFUSAL,
   CAMERA_RECORDING_FIXTURE,
   FISHEYE_INTRINSICS_FIXTURE,
-  GLOVE_RECORDING_FIXTURE,
   HEAD_APPLIED_FIXTURE,
   HEAD_PLAN_FIXTURE,
   JOB_DONE_FIXTURE,
@@ -176,12 +175,6 @@ describe("the calibration recording", () => {
     }
   });
 
-  it("starts a glove take with the operator alone", async () => {
-    const fn = stubFetch(200, GLOVE_RECORDING_FIXTURE);
-    await expect(startCalibrationRecording("tok", { tool: "glove", operator: "alex" })).resolves.toEqual(GLOVE_RECORDING_FIXTURE);
-    expect(fn).toHaveBeenLastCalledWith("/api/calibration/recording", change({ tool: "glove", operator: "alex" }));
-  });
-
   it("is polled with the control token", async () => {
     const fn = stubFetch(200, CAMERA_RECORDING_FIXTURE);
     await expect(fetchCalibrationRecording("tok", new AbortController().signal)).resolves.toEqual(CAMERA_RECORDING_FIXTURE);
@@ -204,13 +197,15 @@ describe("the calibration recording", () => {
     stubFetch(404, { detail: "no calibration recording was started" });
     await expect(fetchCalibrationRecording("tok")).rejects.toMatchObject({ message: "no calibration recording was started", status: 404 });
     stubFetch(409, { detail: "station setup holds a take: Left wrist: cam_left: no recent frame" });
-    await expect(startCalibrationRecording("tok", { tool: "glove", operator: "alex" })).rejects.toThrow(new SettingsHttpError("station setup holds a take: Left wrist: cam_left: no recent frame", 409));
+    await expect(startCalibrationRecording("tok", { tool: "camera", role: "ego", mode: "both", board: BOARD_FIXTURE, operator: "alex" })).rejects.toThrow(
+      new SettingsHttpError("station setup holds a take: Left wrist: cam_left: no recent frame", 409),
+    );
     stubFetch(403, { detail: "control token rejected" });
     await expect(stopCalibrationRecording("bad")).rejects.toMatchObject({ message: "control token rejected", status: 403 });
   });
 
   it("takes a guide that carries only its verdict and hints, whatever else the tool sends", async () => {
-    const bare = { ...GLOVE_RECORDING_FIXTURE, guide: { available: false, unavailable_reason: "no live picture of head_cam", ready: false, hints: [] }, preview: null };
+    const bare = { ...CAMERA_RECORDING_FIXTURE, guide: { available: false, unavailable_reason: "no live picture of head_cam", ready: false, hints: [] }, preview: null };
     stubFetch(200, bare);
     await expect(fetchCalibrationRecording("tok")).resolves.toEqual(bare);
   });
@@ -526,7 +521,7 @@ describe("how long a calibration call may take", () => {
   it("gives a change thirty seconds: a take is started and ended by the recorder, an install writes files, and a preview plans a correction", async () => {
     vi.useFakeTimers();
     const changes = [
-      () => startCalibrationRecording("tok", { tool: "glove", operator: "alex" }),
+      () => startCalibrationRecording("tok", { tool: "camera", role: "ego", mode: "both", board: BOARD_FIXTURE, operator: "alex" }),
       () => stopCalibrationRecording("tok"),
       () => cancelCalibrationRecording("tok"),
       () => startCameraSolve("tok", { role: "ego", mode: "both", take: null, camera_latency_ms: 0, board: BOARD_FIXTURE }),

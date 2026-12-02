@@ -52,14 +52,6 @@ export const TOOLS_FIXTURE: ToolInfo[] = [
     unavailable_reason: null,
   },
   {
-    id: "glove_offset",
-    name: "Controller–glove offset",
-    description: "Record both gloved hands in the head camera's view, click the true fingertips on sampled frames, then fit and install where each glove's wrist sits relative to its controller.",
-    applies_to: null,
-    available: true,
-    unavailable_reason: null,
-  },
-  {
     id: "rectification",
     name: "Rectification",
     description: "Choose, preview and save how each camera's picture is corrected; the camera bridge applies it when the capture stack is next started.",
@@ -153,4 +145,18 @@ export function fakeStationRegistry(initial: StationListing = STATIONS_FIXTURE) 
       return relabel();
     },
   };
+}
+
+/** Longer than the slice React's scheduler gives work before it lets other tasks in, in milliseconds. */
+const RENDER_SLICE_OUTLASTED_MS = 12;
+
+/**
+ * Hold the caller as a slow render does. Called from something a component reads while it renders, it makes that
+ * render outlast the scheduler's slice, so the render's effects run in a later task than the one that changed the
+ * page: what any render can do on a loaded machine. Whatever must hold by the time the page has changed can then
+ * be seen not to, by looking between the two.
+ */
+export function outlastRenderSlice(): void {
+  const until = performance.now() + RENDER_SLICE_OUTLASTED_MS;
+  while (performance.now() < until);
 }

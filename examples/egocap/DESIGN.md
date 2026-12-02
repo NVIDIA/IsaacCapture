@@ -96,8 +96,8 @@ wrist.
 
 Station setup supplies and validates these calibrations once; recording uses whatever calibration
 is currently in place without re-checking it for each take. Usable training data requires a
-station whose calibration is current and correct. The camera files and the controller-to-glove
-wrist offsets are made with the calibration tools described under [Calibration](#calibration).
+station whose calibration is current and correct. The camera files are made with the calibration
+tools described under [Calibration](#calibration).
 
 ### Data sources
 
@@ -231,12 +231,13 @@ wearing the gloves, is produced on the capture host and supplied to the tracking
 part of station setup; a session uses whatever calibration the tracking connection has been given.
 It is a separate thing from the controller-to-glove wrist offsets below.
 
-The station's calibration files — the head camera's intrinsics and extrinsics, each wrist camera's
-intrinsics, and the controller-to-glove wrist offsets — are made from the recording page, by the
-calibration tools under Settings, Devices. Each tool records an ordinary take, solves from it, and
+The station's camera calibration files — the head camera's intrinsics and extrinsics and each wrist
+camera's intrinsics — are made from the recording page, by the calibration tools under Settings,
+Devices. The headset tool records an ordinary take, solves from it, and
 installs the result into the station's calibration directory. `recording/tools/calibrate_station.py
-camera --install` runs the same camera solve on a recorded take without the backend; the wrist
-offsets are made on the page only. The backend copies whichever of those files exist into each
+camera --install` runs the same camera solve on a recorded take without the backend. The
+controller-to-glove wrist offsets are a station file these tools do not make. The backend copies
+whichever of those files exist into each
 session as it opens, so a take can be related back to the calibration active when it was recorded;
 an install from the page ends the open batch, so that the next take's session holds the new files.
 
@@ -352,7 +353,7 @@ frame-exact synchronization across sensors.
 A station's calibration — camera latency, head camera intrinsics/extrinsics, each wrist camera's
 intrinsics, the controller-to-glove wrist offsets, and glove calibration — is current and correctly
 applied when a session starts; station setup owns producing and verifying it, with the calibration
-tools for the camera files and the wrist offsets. Recorded video holds each camera's picture as the
+tools for the camera files. Recorded video holds each camera's picture as the
 recorder received it. For a camera the capture stack corrected, that is the corrected picture, at
 the size the operator chose, and the session's intrinsics file for that camera, like its
 `rectification.json`, gives the camera matrix that describes it. For every other camera a downstream consumer applies whatever geometric correction it

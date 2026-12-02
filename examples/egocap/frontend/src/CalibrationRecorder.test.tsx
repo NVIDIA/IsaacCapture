@@ -6,7 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { CalibrationRecorder, HINTS_SHOWN, RECORDER_POLL_MS, type CalibrationRecorderProps } from "./CalibrationRecorder";
-import { BOARD_FIXTURE, CAMERA_GUIDE_FIXTURE, CAMERA_RECORDING_FIXTURE, GLOVE_RECORDING_FIXTURE, SAVED_TAKE, fakeRecorderBackend } from "./calibrationTestDoubles";
+import { BOARD_FIXTURE, CAMERA_GUIDE_FIXTURE, CAMERA_RECORDING_FIXTURE, SAVED_TAKE, fakeRecorderBackend } from "./calibrationTestDoubles";
 import type { CalibrationRecording, CalibrationRecordingRequest } from "./calibrationTypes";
 import { SettingsHttpError } from "./settingsApi";
 
@@ -26,7 +26,6 @@ async function settle(ms = 0) {
 }
 
 const CAMERA_REQUEST: CalibrationRecordingRequest = { tool: "camera", role: "ego", mode: "both", board: BOARD_FIXTURE, operator: "alex" };
-const GLOVE_REQUEST: CalibrationRecordingRequest = { tool: "glove", operator: "alex" };
 
 /** The recorder over a fake backend, once its first look for a take in progress has answered. */
 async function renderRecorder(overrides: Partial<CalibrationRecorderProps> = {}, backend = fakeRecorderBackend()) {
@@ -256,20 +255,6 @@ describe("a take found in progress", () => {
     expect(screen.queryByRole("alert")).toBeNull();
     expect(buttons()).toEqual(["Start recording"]);
     expect(props.onRecordingChange).not.toHaveBeenCalled();
-  });
-
-  it("is shown but not handed on when the other tool started it", async () => {
-    const { props, backend } = await renderRecorder({ request: GLOVE_REQUEST }, fakeRecorderBackend(CAMERA_RECORDING_FIXTURE));
-    expect(screen.getByText("This take was started from the headset calibration tool. Stop or discard it before recording here.")).toBeTruthy();
-    expect(props.onRecordingChange).toHaveBeenCalledWith(true);
-    fireEvent.click(button("Stop and keep"));
-    await settle();
-    expect(backend.stop).toHaveBeenCalledTimes(1);
-    // The take was kept, but it is the camera tool's: this tool is back where it began.
-    expect(props.onSaved).not.toHaveBeenCalled();
-    expect(props.onRecordingChange).toHaveBeenLastCalledWith(false);
-    expect(buttons()).toEqual(["Start recording"]);
-    expect(screen.queryByText(/Take saved/)).toBeNull();
   });
 });
 
@@ -675,43 +660,6 @@ describe("while the take records", () => {
     expect(measures("Board").map(([name]) => name)).toEqual(["Views of the board", "Corners in view now", "Tilt between the counted views"]);
   });
 
-  it("holds each hand of the glove tool against the times it has to be seen, and says which devices are there", async () => {
-    await renderRecording({ request: GLOVE_REQUEST });
-    expect(measures("Hands")).toEqual([
-      ["Left hand seen", "18 of 30", 0.6],
-      ["Right hand seen", "4 of 30", 4 / 30],
-    ]);
-    expect(devices()).toEqual([
-      ["Headset tracked", true],
-      ["Left controller tracked", true],
-      ["Right controller tracked", true],
-      ["Left glove delivering", true],
-      ["Right glove not delivering", false],
-      ["Left hand in view", true],
-      ["Right hand out of view", false],
-    ]);
-    expect(Array.from(document.querySelectorAll(".calib-device--lost")).map((chip) => chip.textContent)).toEqual(["Right glove not delivering", "Right hand out of view"]);
-    // No board, no picture grid and no head figures in a glove take.
-    expect(screen.queryByRole("region", { name: "Board" })).toBeNull();
-    expect(screen.queryByRole("region", { name: "Picture" })).toBeNull();
-    expect(document.querySelector(".calib-density")).toBeNull();
-    expect(screen.getByRole("status").textContent).toBe("The right glove is not delivering: check it is on and connected.");
-    expect(screen.queryByRole("list", { name: "After that" })).toBeNull();
-  });
-
-  it("draws only the glove details that came", async () => {
-    const backend = fakeRecorderBackend();
-    await renderRecording({ request: GLOVE_REQUEST }, backend);
-    backend.recording = { ...GLOVE_RECORDING_FIXTURE, guide: { available: true, unavailable_reason: null, ready: false, hints: [], head_tracked: false, hands: { left: { in_view: true, observations: 2 }, right: {} } } };
-    await settle(RECORDER_POLL_MS);
-    // Without the number needed there is nothing to hold the count against.
-    expect(measures("Hands")).toEqual([["Left hand seen", "2", null]]);
-    expect(devices()).toEqual([
-      ["Headset not tracked", false],
-      ["Left hand in view", true],
-    ]);
-  });
-
   it("shows only the first few hints, which the backend lists most useful first", async () => {
     const { backend } = await renderRecording();
     const hints = ["one", "two", "three", "four", "five"];
@@ -967,23 +915,6 @@ describe("ending the take", () => {
     await settle();
     expect(props.onSaved).toHaveBeenCalledTimes(1);
     expect(props.onSaved).toHaveBeenCalledWith(SAVED_TAKE);
-  });
-
-  it("hands on a second kept take that it started itself after a first one was kept", async () => {
-    const { backend, props, rerender } = await renderRecording();
-    fireEvent.click(button("Stop and keep"));
-    await settle();
-    expect(props.onSaved).toHaveBeenCalledTimes(1);
-    // A kept take leaves no button to record again; one comes back when the recorder is given the other tool's
-    // request, for which the kept take is not its own.
-    rerender(<CalibrationRecorder {...props} request={GLOVE_REQUEST} />);
-    await settle();
-    fireEvent.click(button("Start recording"));
-    await settle();
-    expect(backend.start).toHaveBeenLastCalledWith("tok", GLOVE_REQUEST);
-    fireEvent.click(button("Stop and keep"));
-    await settle();
-    expect(props.onSaved).toHaveBeenCalledTimes(2);
   });
 
   it("hands on a second kept take that it found being recorded after a first one was kept", async () => {

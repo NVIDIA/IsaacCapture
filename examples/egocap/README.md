@@ -33,8 +33,8 @@ plus two independent Vite/TypeScript frontends:
   [`recordings_frontend/README.md`](recordings_frontend/README.md).
 
 See [`DESIGN.md`](DESIGN.md) for architecture, data flow and design decisions,
-[`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md) for calibrating a station's cameras and its
-controller-to-glove wrist offsets and for choosing how each camera's picture is corrected (rectified)
+[`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md) for calibrating a station's cameras
+and for choosing how each camera's picture is corrected (rectified)
 before it is shown and recorded, and
 [`AGENTS.md`](AGENTS.md) for the project layout and contributor/test conventions.
 
