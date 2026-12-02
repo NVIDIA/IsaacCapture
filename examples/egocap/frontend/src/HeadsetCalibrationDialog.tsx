@@ -778,6 +778,8 @@ function ResultStep({
   const [failure, setFailure] = useState<{ part: CalibrationPart; message: string } | null>(null);
   // What the last install here meant for the takes recorded next; null when the backend said nothing.
   const [batch, setBatch] = useState<BatchWord | null>(null);
+  // What the last install here left wrong on the station, in the backend's sentence; null when it left nothing.
+  const [warning, setWarning] = useState<string | null>(null);
   // Read from the job, never kept here: a dialog opened again shows a part installed before as installed, and
   // does not offer to archive the station's file and end the batch a second time.
   const installed = partsInstalled(job);
@@ -815,6 +817,7 @@ function ResultStep({
       if (solveKey(next) !== shown) return onReplaced(next, partsInstalled(next).includes(part) ? "replacement" : "shown");
       // A position solved together with intrinsics is installed with them, so the reply can name both.
       setBatch(batchWordOf(next));
+      setWarning(typeof next.warning === "string" && next.warning !== "" ? next.warning : null);
       onJob(next);
     };
     fromShownSolve()
@@ -860,6 +863,11 @@ function ResultStep({
           </p>
         )}
         {batch !== null && <BatchNote batch={batch} />}
+        {warning !== null && (
+          <p className="settings-note tone-warning" role="alert">
+            {reasonSentence(warning)}.
+          </p>
+        )}
       </section>
       {PARTS.map(({ part, title, noun }) => {
         const partRows = rows[part];
