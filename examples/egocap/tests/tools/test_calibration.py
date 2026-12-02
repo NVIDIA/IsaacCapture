@@ -27,6 +27,7 @@ from tests.backend.test_recording_adapter import default_tracking_values  # noqa
 
 from capture_server import protocol  # noqa: E402
 from capture_server.client import CaptureFrame  # noqa: E402
+from egocap_web.recording_adapter import MANUS_GLOVE_SENSORS_SPEC  # noqa: E402
 
 RATE_HZ = 60.0
 TRUTH = common.transform(Rotation.from_rotvec([0.4, -1.1, 0.7]).as_matrix(), [0.03, -0.07, 0.05])
@@ -160,11 +161,13 @@ class _FakeCaptureClient:
     """Stands in for CaptureClient: delivers the given tracking values at 60 Hz until stopped."""
 
     values: dict = {}
+    plugins: tuple = ()
 
     def __init__(self, url: str) -> None:
         self._task: asyncio.Task | None = None
 
     async def start(self, *, sources, plugins, on_capture_frame, on_stopped) -> None:
+        type(self).plugins = plugins
         description = protocol.tracking_stream_descriptor(tuple(sources), RATE_HZ)
 
         async def run() -> None:
@@ -202,8 +205,10 @@ def test_a_recorded_take_is_an_episode_the_solvers_read(tmp_path, monkeypatch, c
     glove = common.read_source(episode, "manus_glove", ("left_hand_pose", "left_sensor_pose"), "")
     controller = common.read_source(episode, "pico_controller", ("left_pose",), "")
     assert 15 < len(glove["capture_time"]) == len(controller["capture_time"])
-    assert not (episode / "manus_glove" / "right_hand_pose").exists()
     assert (glove["left_sensor_pose"][:, :, 3, 3] == 1).all()
+    # The glove source is laid out as a full recording with the raw sensors, which the take asked for.
+    assert all((episode / "manus_glove" / spec.name).exists() for spec in MANUS_GLOVE_SENSORS_SPEC.fields)
+    assert _FakeCaptureClient.plugins[0].datasets == (protocol.ManusDataset.HUMAN, protocol.ManusDataset.SENSORS)
 
 
 def test_recording_waits_for_the_devices_and_says_which_are_missing(tmp_path, monkeypatch, capsys):
@@ -227,6 +232,8 @@ def test_recording_waits_for_the_devices_and_says_which_are_missing(tmp_path, mo
 def test_a_take_needs_only_the_calibrated_side(tmp_path, monkeypatch):
     values = default_tracking_values() | {"controller_right.aim_is_valid": 0, "head.is_valid": 0}
     values["hand_right.joint_valid"] = np.zeros(26, dtype=np.uint8)
+    values["manus_right.sensor_present"] = 0
     episode = _record(tmp_path, monkeypatch, values)
     assert len(common.read_source(episode, "pico_controller", ("left_pose",), "")["capture_time"]) > 15
-    assert len(common.read_source(episode, "manus_glove", ("left_sensor_pose",), "")["capture_time"]) > 15
+    glove = common.read_source(episode, "manus_glove", ("left_sensor_pose", "right_hand_pose"), "")
+    assert len(glove["capture_time"]) > 15 and not glove["right_hand_pose"].any()

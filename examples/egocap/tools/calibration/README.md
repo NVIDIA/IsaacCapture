@@ -4,7 +4,7 @@ SPDX-FileCopyrightText: 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserve
 SPDX-License-Identifier: Apache-2.0
 -->
 
-# Manus glove calibration tools
+# Wrist offset calibration tools
 
 A Manus glove reports the hand relative to the glove itself, not to the room. On this rig the glove is
 located through the controller mounted on it, which the headset tracks. Two fixed transforms connect the
@@ -52,7 +52,8 @@ The tool then:
 3. Starts recording when you press Enter, and stops when you press Enter again.
 4. Solves the take and prints each check with PASS or FAIL. A failed check says what to change.
 
-Only the hand being calibrated is needed; the other glove and controller can stay off.
+Only the hand being calibrated is needed; the other glove and controller can stay off. The tools ask
+CaptureServer for the gloves' raw fingertip sensors themselves.
 
 ### 1. Aim to coil
 
@@ -87,8 +88,8 @@ that Manus reports.
 | `EPISODE` (first argument) | solve a recording again instead of recording a new take |
 
 `EPISODE` is an episode directory, or a session directory to use its last episode. A recording made with the
-full stack also works; it has glove data only while both gloves are on, and controller data only while the
-headset sees both controllers.
+full stack also works when it was started with `EGOCAP_MANUS_DATASETS=human,sensors`, which records the
+fingertip sensors; it has controller data only while the headset sees both controllers.
 
 ## Results
 
@@ -121,10 +122,18 @@ station's file, pass `--results` with another path.
 
 ## How a take is judged
 
-Both tools (`calib_common.py`) first drop what cannot be used: lost controller tracking, or frames without
-fingertip data. They then split the take into 5-second pieces and throw out a piece that fits badly when it is
-left out of the fit, trim the remaining outliers, and solve from several random starts to make sure there is
-only one answer.
+Both tools first drop what cannot be used: lost controller tracking, or frames without fingertip data. Each
+then fits robustly (Huber loss), splits the take into 5-second pieces and throws out a piece that fits badly
+when it is left out of the fit (`calib_common.py`), and solves again from several random starts to make sure
+there is only one answer. Measured on takes of 2026-11-26 and 27:
+
+- Coil to wrist, four takes: without throwing pieces out, the two halves of a take were 4.1 and 3.1 deg apart
+  in two of them; with it, 0.8 and 1.0 deg.
+- Aim to coil, two takes: throwing pieces out moved the result by less than 1 deg. It keeps the stretches
+  where the clamped sensor shifted (22 % and 15 % of the take) out of the fit error, which is what the 5 mm
+  limit is set against.
+- Aim to coil also scans the delay of the glove data behind the controller. It was 77 and 70 ms; solved
+  without it, the fit error was 5.9 and 5.6 mm instead of 3.3 and 3.5 mm.
 
 The checks, fixed in each script's `ACCEPT`:
 

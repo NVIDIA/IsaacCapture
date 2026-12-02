@@ -101,10 +101,9 @@ class Problem:
         return self.residual_points(p).mean(axis=1)
 
     def fit(self, mask: np.ndarray, p0: np.ndarray, max_nfev: int = 200) -> np.ndarray:
-        """Robust least squares on a frame mask (N,) or a point mask (N, 5)."""
-        points = np.repeat(mask[:, None], 5, axis=1) if mask.ndim == 1 else mask
-        # Thinned in time only: every selected finger of a used frame stays.
-        rows = np.flatnonzero((points & (np.arange(self.frames) % FIT_STRIDE == 0)[:, None]).ravel())
+        """Robust least squares on the masked frames."""
+        # Thinned in time only: every finger of a used frame stays.
+        rows = np.flatnonzero(np.repeat(mask & (np.arange(self.frames) % FIT_STRIDE == 0), 5))
         return least_squares(
             lambda p: self.residual_rows(p, rows).ravel(),
             p0,
@@ -132,7 +131,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     record.add_arguments(parser)
     args = parser.parse_args(argv)
-    episode = record.episode_for(args, "glove calibration: coil to wrist", False, PROCEDURE)
+    episode = record.episode_for(args, "wrist offset: coil to wrist", False, PROCEDURE)
     times, usable, sensors, tips = load(episode, args.side)
     problem = Problem(sensors, tips)
     print(f"Solving the {args.side} hand: {times[-1]:.0f} s recorded, {usable.mean():.0%} usable...")
@@ -142,7 +141,7 @@ def main(argv: list[str] | None = None) -> int:
     candidates = [problem.fit(thin, Problem.start(r)) for r in common.random_rotations(RANDOM_STARTS, seed=0)]
     p0 = min(candidates, key=lambda p: common.rms(problem.residual_frames(p)[thin]))
 
-    # 2. Leave-one-segment-out rejection, then point trimming inside the kept segments.
+    # 2. Leave-one-segment-out rejection.
     keep, window, p = common.segment_reject(
         times,
         usable,
@@ -152,12 +151,9 @@ def main(argv: list[str] | None = None) -> int:
         floor_mm=SEG_FLOOR_MM,
         held_out_stride=HELD_OUT_STRIDE,
     )
-    kept_frames = usable & keep[window]
-    mask, p = common.point_trim(
-        np.repeat(kept_frames[:, None], 5, axis=1), problem.fit, problem.residual_points, p
-    )
+    mask = usable & keep[window]
 
-    # 3. Multi-start on the final selection: a second solution that fits as well means the take is ambiguous.
+    # 3. Multi-start on the kept frames: a second solution that fits as well means the take is ambiguous.
     fits = [p, *(problem.fit(mask, Problem.start(r)) for r in common.random_rotations(RANDOM_STARTS, seed=1))]
     results = [(common.rms(problem.residual_points(q)[mask]), Problem.coil_from_wrist(q)) for q in fits]
     best = min(range(len(fits)), key=lambda i: results[i][0])
@@ -165,13 +161,13 @@ def main(argv: list[str] | None = None) -> int:
     offsets = p[6:].reshape(5, 3)
 
     # 4. Stability (the two time halves must agree) and diversity of the motion that identifies the unknowns.
-    half = (times < np.median(times[kept_frames]))[:, None]
+    half = times < np.median(times[mask])
     split_deg = common.rotation_between_deg(
         Problem.coil_from_wrist(problem.fit(mask & half, p)), Problem.coil_from_wrist(problem.fit(mask & ~half, p))
     )
-    rotations = sensors[kept_frames][:, :, :3, :3]
+    rotations = sensors[mask][:, :, :3, :3]
     span = [common.orientation_span_deg(Rotation.from_matrix(rotations[:, k])) for k in range(5)]
-    spread = [np.sqrt(np.linalg.eigvalsh(np.cov(tips[kept_frames, k].T)).max()) * 1000 for k in range(5)]
+    spread = [np.sqrt(np.linalg.eigvalsh(np.cov(tips[mask, k].T)).max()) * 1000 for k in range(5)]
     still, narrow = common.finger_name(np.argmin(span)), common.finger_name(np.argmin(spread))
 
     values = dict(

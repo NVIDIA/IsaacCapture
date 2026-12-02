@@ -2,11 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Rules shared by the Manus calibration solvers, so that no take needs a per-run judgement.
+"""Rules shared by the wrist-offset solvers, so that no take needs a per-run judgement.
 
 Windows are rejected by a leave-one-segment-out score (a window is scored by a fit that did not see it, so a
-bad window cannot pull the model toward itself), points are trimmed inside the kept windows, and a calibration
-passes only if every row of its acceptance table does.
+bad window cannot pull the model toward itself), and a calibration passes only if every row of its acceptance
+table does.
 """
 
 from __future__ import annotations
@@ -29,14 +29,15 @@ SEG_FACTOR = 1.5
 SEG_MAX_PASSES = 6
 #: Evaluation cap of a held-out fit, which is warm-started from the current solution.
 SEG_HELD_OUT_NFEV = 30
-TRIM_K = 2.5
-TRIM_PASSES = 3
 
 #: The station calibration file passed results go into; a recording copies it into every session.
 RESULTS_NAME = "wrist_calibration_offsets.json"
 
 #: Why a full recording can lack a source, as told to the operator.
-GLOVE_ROWS_HINT = "A full recording has glove data only while both gloves are on and connected."
+GLOVE_ROWS_HINT = (
+    "A full recording has glove data only while a glove is on and connected, and the fingertip sensors only "
+    "when it was started with EGOCAP_MANUS_DATASETS=human,sensors."
+)
 CONTROLLER_ROWS_HINT = "A full recording has controller data only while the headset sees both controllers."
 SENSOR_HINT = "Check that the glove is on and connected."
 
@@ -106,26 +107,6 @@ def segment_reject(
     return keep, window, p
 
 
-def point_trim(
-    mask: np.ndarray,
-    fit: Callable[..., np.ndarray],
-    resid: Callable[[np.ndarray], np.ndarray],
-    p: np.ndarray,
-    floor_mm: float = 0.0,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Trim residuals above ``max(TRIM_K * rms, floor_mm)`` inside ``mask``; returns the mask and parameters."""
-    base = mask
-    for _ in range(TRIM_PASSES):
-        p = fit(mask, p)
-        residual = resid(p)
-        # Trimming restarts from the full selection, so a point can come back once the fit improves.
-        trimmed = base & (residual < max(TRIM_K * rms(residual[mask]), floor_mm))
-        if np.array_equal(trimmed, mask):
-            break
-        mask = trimmed
-    return mask, p
-
-
 def multistart_ambiguity_deg(results: list[tuple[float, np.ndarray]], tolerance_deg: float) -> float:
     """Largest rotation between the best (rms, transform) and another that fits within 5% of it.
 
@@ -156,10 +137,10 @@ def read_source(episode: Path, source: str, fields: tuple[str, ...], hint: str) 
         raise SystemExit(f"{episode} has no {source} data. {hint}")
     group = zarr.open_group(str(episode / source), mode="r")
     stored = {name for name, _ in group.arrays()}
-    # A missing field is never substituted: the episode was recorded by a version that did not store it.
+    # A missing field is never substituted: the episode was recorded without it.
     missing = [name for name in fields if name not in stored]
     if missing:
-        raise SystemExit(f"{episode}: {source} has no {', '.join(missing)}. Record a new take.")
+        raise SystemExit(f"{episode}: {source} has no {', '.join(missing)}. {hint}")
     data = {name: group[name][:] for name in ("capture_time", *fields)}
     if len(data["capture_time"]) == 0:
         raise SystemExit(f"{episode} has no {source} data. {hint}")

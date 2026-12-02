@@ -46,7 +46,6 @@ DELAY_COARSE_MS = np.arange(-100, 301, 10.0)
 DELAY_FINE_HALF_MS = 9
 SEG_FLOOR_MM = 6.0
 HELD_OUT_STRIDE = 4
-TRIM_FLOOR_MM = 4.0
 HUBER_MM = 3.0
 RANDOM_STARTS = 8
 _DELAY_ADVICE = "The glove and controller data do not line up. Keep the controller moving the whole time."
@@ -158,29 +157,26 @@ class Problem:
         return p
 
 
-def quick_rms(problem: Problem, ok: np.ndarray, p0: np.ndarray) -> tuple[float, np.ndarray]:
-    """One robust fit and one trim: cheap enough to rank starts and delays, not a final solution."""
+def fit_rms(problem: Problem, ok: np.ndarray, p0: np.ndarray) -> tuple[float, np.ndarray]:
+    """The rms of one robust fit on the usable samples, and its solution: what ranks starts and delays."""
     p = problem.fit(ok, p0)
-    residual = problem.resid(p)
-    mask = ok & (residual < max(common.TRIM_K * np.median(residual[ok]), TRIM_FLOOR_MM))
-    p = problem.fit(mask, p)
-    return common.rms(problem.resid(p)[mask]), p
+    return common.rms(problem.resid(p)[ok]), p
 
 
 def scan_delay(
     at_delay: Callable[[float], tuple[Problem, np.ndarray]], p0: np.ndarray
 ) -> tuple[float, np.ndarray]:
-    """The delay in ms that minimises the quick rms, and the solution there.
+    """The delay in ms that minimises the fit rms, and the solution there.
 
     A coarse grid, a 1 ms grid around its best, then a parabola through the fine minimum.
     ``at_delay(ms)`` returns the (problem, usable mask) at that delay.
     """
     scan = {}
     for delay in DELAY_COARSE_MS:
-        scan[float(delay)], p0 = quick_rms(*at_delay(delay), p0)
+        scan[float(delay)], p0 = fit_rms(*at_delay(delay), p0)
     coarse = min(scan, key=scan.get)
     for delay in np.arange(coarse - DELAY_FINE_HALF_MS, coarse + DELAY_FINE_HALF_MS + 0.1, 1.0):
-        scan[float(delay)] = quick_rms(*at_delay(delay), p0)[0]
+        scan[float(delay)] = fit_rms(*at_delay(delay), p0)[0]
     best = min(scan, key=scan.get)
     near = [delay for delay in scan if abs(delay - best) <= 3]
     curve = np.polyfit(near, [scan[delay] for delay in near], 2)
@@ -200,7 +196,7 @@ def main(argv: list[str] | None = None) -> int:
         "--finger", choices=common.FINGERS, required=True, help="the finger whose sensor is clamped"
     )
     args = parser.parse_args(argv)
-    episode = record.episode_for(args, "glove calibration: aim to coil", True, PROCEDURE)
+    episode = record.episode_for(args, "wrist offset: aim to coil", True, PROCEDURE)
     track, sensor_times, b = load(episode, args.side, args.finger)
     times = sensor_times - sensor_times[0]
 
@@ -215,23 +211,24 @@ def main(argv: list[str] | None = None) -> int:
 
     # 1. Initial solution at zero delay from random starts; there is no external initial guess.
     starts = [problem.start(r) for r in common.random_rotations(RANDOM_STARTS, seed=0)]
-    p0 = min((quick_rms(problem, ok, start) for start in starts), key=lambda candidate: candidate[0])[1]
+    p0 = min((fit_rms(problem, ok, start) for start in starts), key=lambda candidate: candidate[0])[1]
 
     # 2. The glove data lags the controller by an unknown delay.
     delay_ms, p0 = scan_delay(at_delay, p0)
     problem, ok = at_delay(delay_ms)
 
-    # 3. Leave-one-segment-out rejection, then point trimming inside the kept segments.
+    # 3. Leave-one-segment-out rejection.
     keep, window, p = common.segment_reject(
         times, ok, problem.fit, problem.resid, p0, floor_mm=SEG_FLOOR_MM, held_out_stride=HELD_OUT_STRIDE
     )
-    mask, p = common.point_trim(ok & keep[window], problem.fit, problem.resid, p, TRIM_FLOOR_MM)
+    mask = ok & keep[window]
 
-    # 4. Multi-start on the final selection: a second solution that fits as well means the take is ambiguous.
-    fits = [p, *(problem.fit(mask, problem.start(r)) for r in common.random_rotations(RANDOM_STARTS, seed=1))]
+    # 4. Multi-start on the kept segments: a second solution that fits as well means the take is ambiguous.
+    starts = [p, *(problem.start(r) for r in common.random_rotations(RANDOM_STARTS, seed=1))]
+    fits = [problem.fit(mask, start) for start in starts]
     results = [(common.rms(problem.resid(q)[mask]), aim_from_coil(q)) for q in fits]
     best = min(range(len(fits)), key=lambda i: results[i][0])
-    (fit_rms, x), p = results[best], fits[best]
+    (rms, x), p = results[best], fits[best]
 
     # 5. Stability (the two time halves must agree) and how far the controller turned around the clamp.
     half = times < np.median(times[mask])
@@ -241,7 +238,7 @@ def main(argv: list[str] | None = None) -> int:
     span_deg = common.orientation_span_deg(Rotation.from_matrix(problem.aim_rotation[mask]))
 
     values = dict(
-        rms=fit_rms,
+        rms=rms,
         half_split=split_deg,
         dropped=1 - keep.mean(),
         glitch=1 - ok.mean(),

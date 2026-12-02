@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Record one calibration take from a running CaptureServer, from the terminal.
+"""Record one wrist-offset take from a running CaptureServer, from the terminal.
 
 Tracking frames go through the same conversion and recording service as any Ego Capture recording, so the take
 is an ordinary episode holding ``pico_controller`` and ``manus_glove``. No page, camera or LiveKit is involved.
@@ -29,12 +29,11 @@ from capture_server.client import (
 )
 from egocap.core.data_root import calibration_dir
 from egocap_web.recording_adapter import (
-    MANUS_GLOVE_SPEC,
+    MANUS_GLOVE_SENSORS_SPEC,
     PICO_CONTROLLER_SPEC,
     RecordingAdapterError,
+    build_manus_glove_fields,
     convert_controller_aim_pose,
-    convert_hand_pose,
-    convert_sensor_pose,
     validate_tracking_descriptor,
 )
 from recording_service import (
@@ -50,7 +49,7 @@ from recording_service import (
 
 #: A device counts as live while its last row is younger than this.
 LIVE_S = 1.0
-_GLOVE, _CONTROLLER, _SENSORS = MANUS_GLOVE_SPEC.name, PICO_CONTROLLER_SPEC.name, "sensors"
+_GLOVE, _CONTROLLER, _SENSORS = MANUS_GLOVE_SENSORS_SPEC.name, PICO_CONTROLLER_SPEC.name, "sensors"
 #: What to tell the operator while something the take needs is not live.
 _WAITING = {
     _GLOVE: "Waiting for the {side} glove. Turn it on and check it is connected.",
@@ -60,27 +59,20 @@ _WAITING = {
 
 
 def _specs(side: str, controllers: bool) -> tuple[NumericSourceSpec, ...]:
-    """The take's sources: the fields of the calibrated side only, named and typed as a full recording's.
+    """The take's sources: the glove source of a full recording with the raw sensors, and the calibrated side's
+    controller.
 
-    A full recording writes a row only while both hands, or the headset and both controllers, are valid. A take
-    holds one side, so the other glove and controller can stay off.
+    A full recording writes a controller row only while the headset and both controllers are valid. A take
+    holds one controller, so the other can stay off.
     """
-    glove = NumericSourceSpec(
-        _GLOVE,
-        (
-            FieldSpec(f"{side}_hand_pose", "float64", (25, 4, 4)),
-            FieldSpec(f"{side}_sensor_pose", "float64", (5, 4, 4)),
-        ),
-        MANUS_GLOVE_SPEC.frame_type,
-    )
     controller = NumericSourceSpec(
         _CONTROLLER, (FieldSpec(f"{side}_pose", "float64", (4, 4)),), PICO_CONTROLLER_SPEC.frame_type
     )
-    return (glove, controller) if controllers else (glove,)
+    return (MANUS_GLOVE_SENSORS_SPEC, controller) if controllers else (MANUS_GLOVE_SENSORS_SPEC,)
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
-    """The arguments every calibration tool takes: which hand, where the take comes from, where results go."""
+    """The arguments every wrist-offset tool takes: which hand, where the take comes from, where results go."""
     parser.add_argument("--side", choices=("left", "right"), required=True, help="the hand to calibrate")
     parser.add_argument(
         "episode", type=Path, nargs="?", help="a recording to solve again; leave out to record a new take"
@@ -123,18 +115,22 @@ class _Feed:
             return
         tracking = protocol.decode_tracking_frame(frame.payload)
         side, now, rows = self._side, time.monotonic(), {}
-        # A row is written only for a valid hand or controller, never a placeholder.
-        hand = convert_hand_pose(tracking, side)
-        if hand is not None:
-            rows[_GLOVE] = {f"{side}_hand_pose": hand, f"{side}_sensor_pose": convert_sensor_pose(tracking, side)}
-            if tracking[f"manus_{side}.sensor_present"]:
+        # The glove row is the one a full recording writes; it also holds the other glove, so only the
+        # calibrated side says whether the take has what it needs.
+        glove = build_manus_glove_fields(tracking, sensors=True)
+        if glove is not None:
+            rows[_GLOVE] = glove
+            if glove[f"{side}_hand_pose"].any():
+                self._seen[_GLOVE] = now
+            if glove[f"{side}_sensor_count"]:
                 self._seen[_SENSORS] = now
+        # A controller row is written only for a valid pose, never a placeholder.
         aim = convert_controller_aim_pose(tracking, side) if self._controllers else None
         if aim is not None:
             rows[_CONTROLLER] = {f"{side}_pose": aim}
+            self._seen[_CONTROLLER] = now
         stamp, received = frame.capture_time_ns / 1e9, frame.receive_time_ns / 1e9
         for source, fields in rows.items():
-            self._seen[source] = now
             if self.episode_id is not None:
                 sample = NumericSample(source, stamp, received, fields, ("host_clock", frame.session_id))
                 # A full queue would leave a hole in the take, which the solver cannot see.
@@ -198,7 +194,10 @@ async def record_take(url: str, takes_dir: Path, task: str, side: str, controlle
             await client.start(
                 # Every source, also for a glove-only take: a hands-only session delivers no glove data.
                 sources=tuple(protocol.SourceType),
-                plugins=(ManusPluginConfig(),),
+                # The raw fingertip sensors are sent only when asked for.
+                plugins=(
+                    ManusPluginConfig(datasets=(protocol.ManusDataset.HUMAN, protocol.ManusDataset.SENSORS)),
+                ),
                 on_capture_frame=feed.on_frame,
                 on_stopped=feed.on_stopped,
             )
