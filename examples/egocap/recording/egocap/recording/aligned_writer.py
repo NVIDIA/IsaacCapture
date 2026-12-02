@@ -14,9 +14,10 @@ aligned root's ``zarr.json`` records which source was the index.
 A camera's pictures are older than their recorded times say by the lag the headset calibration measured. When
 the head-camera extrinsics file the session carries states that lag, it is taken off every camera's times
 before pictures are paired with tracking (see :mod:`egocap.calibration.camera_lag` for the rule), and the
-aligned episode's ``camera_lag`` attribute says what was taken off and what it was made from. An aligned
-episode without that attribute was aligned on the recorded times as they are: its session has no such file,
-or one that states no lag, cannot be read, or was not made with this project's tracking.
+aligned episode's ``latency`` attribute gains a ``camera_lag`` entry with the seconds taken off; the log says
+what that figure was made from. An aligned episode without that entry was aligned on the recorded times as
+they are: its session has no such file, or one that states no lag, cannot be read, or was not made with this
+project's tracking.
 
 This module writes the files; the caller chooses the qualification and the staging that makes publication
 all-or-nothing.
@@ -60,7 +61,8 @@ from .episode_layout import (
 
 __all__ = [
     "ALIGNED_SESSION_SIDECARS",
-    "CAMERA_LAG_ATTR",
+    "CAMERA_LAG_ENTRY",
+    "LATENCY_ATTR",
     "AlignedWriteError",
     "align_kept_episode",
     "check_kept_episode",
@@ -85,9 +87,12 @@ ALIGNED_SESSION_SIDECARS = (
     "rectification.json",
     *ROLE_LENS_INTRINSICS.values(),
 )
-#: The aligned episode's attribute saying what was taken off its cameras' times and what that was made from.
-#: Written only when the session states a lag, so its absence means the recorded times were aligned as they are.
-CAMERA_LAG_ATTR = "camera_lag"
+#: The take attribute the recorder writes: per source, the seconds it took off that source's times.
+LATENCY_ATTR = "latency"
+#: The entry the aligned episode's ``latency`` gains beside the sources': the seconds taken off every camera's
+#: times before pairing. Written only when the session states a lag, so its absence means the recorded times
+#: were aligned as they are.
+CAMERA_LAG_ENTRY = "camera_lag"
 #: Video container suffixes that are carried into the aligned episode.
 _VIDEO_SUFFIXES = (".mp4", ".mkv", ".avi", ".mov")
 #: Arrays at most this large are read back by validation to catch stale or empty chunks.
@@ -185,17 +190,41 @@ def _session_camera_lag(raw_session: Path, episode_dir: Path) -> CameraLag | Non
     return lag if lag.stated else None
 
 
-def _camera_lag_record(lag: CameraLag, cameras: Sequence[str]) -> dict[str, Any]:
-    """What an aligned episode says about the lag taken off its cameras' times: the figure, the cameras it came
-    off, and the values it was made from, the stored ones under the names the extrinsics file gives them."""
-    return {
-        "taken_off_s": lag.seconds,
-        "cameras": list(cameras),
-        "source": HEAD_EXTRINSICS,
-        CAMERA_LAG_KEY: lag.stored_s,
-        TRACKING_LATENCY_KEY: lag.solved_under_s,
-        "take_tracking_latency_s": lag.recorded_under_s,
-    }
+def _latency_with_camera_lag(recorded: Any, lag: CameraLag) -> dict[str, Any]:
+    """The aligned episode's ``latency``: the take's own entries and the seconds taken off its cameras' times.
+
+    The attribute keeps the shape the recorder gave it, a name to seconds, so the aligned layout gains no
+    attribute. Raises ``AlignedWriteError`` when the take already has an entry of that name, which only a
+    source called so can have made: its figure must not be replaced by another.
+    """
+    # The attributes are JSON a hand can have edited; anything but an object holds no entry to keep.
+    latency = dict(recorded) if isinstance(recorded, Mapping) else {}
+    if CAMERA_LAG_ENTRY in latency:
+        raise AlignedWriteError(
+            f"the take's {LATENCY_ATTR} already has a {CAMERA_LAG_ENTRY} entry, so the lag taken off has no place"
+        )
+    latency[CAMERA_LAG_ENTRY] = lag.seconds
+    return latency
+
+
+def _log_camera_lag(episode: str, lag: CameraLag, cameras: Sequence[str]) -> None:
+    """Say in the log what was taken off an episode's camera times and what it was made from.
+
+    The aligned episode carries the figure alone; the cameras it came off, the file it came from and the
+    values behind it are for whoever asks why, and belong in no reader's data.
+    """
+    logger.info(
+        "%s: %.6f s taken off the times of %s before pairing, from %s (%s %s, %s %s, take recorded under %s)",
+        episode,
+        lag.seconds,
+        list(cameras),
+        HEAD_EXTRINSICS,
+        CAMERA_LAG_KEY,
+        lag.stored_s,
+        TRACKING_LATENCY_KEY,
+        lag.solved_under_s,
+        lag.recorded_under_s,
+    )
 
 
 def _write_source(raw_group: Any, target_group: Any, aligned_source: Any) -> None:
@@ -268,8 +297,8 @@ def write_aligned_episode(
     or a configured estimate the recorder already applied). A source that is not, or is not listed, refuses the
     alignment, so nothing is written for it. The times aligned on are the recorded capture times, less, for
     every camera, the lag the session's head-camera extrinsics file states (see ``_session_camera_lag``); the
-    episode's ``camera_lag`` attribute records it, and a session that states none is aligned on the recorded
-    times and gains no such attribute.
+    episode's ``latency`` attribute records it as ``camera_lag``, and a session that states none is aligned on
+    the recorded times and gains no such entry.
     ``continuity`` is the episode's stored per-source continuity evidence (None if it recorded none): a source
     whose evidence is missing, unknown or records a break refuses it too.
     Raises ``AlignedWriteError`` if the written episode does not validate.
@@ -297,6 +326,8 @@ def write_aligned_episode(
     # One lag for every camera: the head camera's is the only one a headset calibration can measure, and it is
     # taken to hold for the station's other cameras, whose pictures are stamped the same way.
     lag = _session_camera_lag(raw_session, raw_session / key)
+    # Made before anything is written, so a take it refuses leaves no aligned files.
+    latency = None if lag is None else _latency_with_camera_lag(raw_episode.attrs.get(LATENCY_ATTR), lag)
     aligned = align_episode(
         index_source,
         times,
@@ -316,7 +347,8 @@ def write_aligned_episode(
     _copy_attrs(raw_episode, episode)
     # Said only when the session states a lag, so a reader tells such an episode from one aligned without.
     if lag is not None:
-        episode.attrs[CAMERA_LAG_ATTR] = _camera_lag_record(lag, recorded_cameras)
+        episode.attrs[LATENCY_ATTR] = latency
+        _log_camera_lag(key, lag, recorded_cameras)
     episode["valid_indices"] = aligned.valid_indices
     episode["valid_timestamps"] = aligned.valid_timestamps
     for name in present:

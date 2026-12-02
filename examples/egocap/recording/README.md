@@ -87,8 +87,9 @@ the bridge publishes it, which is corrected (rectified) when the launcher applie
 rectification plan to its stream. A session recorded in such a run says so in its files: the
 corrected camera's intrinsics file describes the recorded, corrected pictures, the lens they were
 corrected from is kept beside it under a lens name, and `rectification.json` names the corrected
-cameras with everything that was done. A rectified copy of a take can also be written offline,
-outside the recording, by `tools/calibrate_station.py rectify`. See
+cameras with everything that was done. The session files that record the correction are written by
+the web backend, and arrive with the backend change that can write a plan. A rectified copy of a
+take can also be written offline, outside the recording, by `tools/calibrate_station.py rectify`. See
 [`../CALIBRATION_TOOLS.md`](../CALIBRATION_TOOLS.md#what-is-recorded).
 
 `aligned_writer.py` writes the time-aligned copy of a kept episode into a session of its own. It
@@ -96,13 +97,17 @@ pairs each picture with the tracking of the moment the picture shows: when the h
 extrinsics file the session carries states the camera's lag (`camera_latency_s`, found by the
 headset calibration), that lag is taken off the times of every camera of the episode before
 anything is paired, moved by what the recorder's tracking latency has changed by since the lag was
-measured when the file states that too. An aligned episode that had a lag taken off records it in
-its `camera_lag` attribute: `taken_off_s`, the `cameras` it came off, the `source` file and the
-values it was made from (`camera_latency_s`, `tracking_latency_s`, `take_tracking_latency_s`). Its
-`valid_timestamps` are then the index frames' recorded times less `taken_off_s`, the moments the
-pictures show on the tracking's time base, while each camera's own `capture_time` stays as
-recorded. An episode without the attribute was aligned on its recorded times: its session had no
-such file, or one that states no usable lag or was not made with this project's tracking. An
+measured when the file states that too. An aligned episode that had a lag taken off says how much
+in the take's own `latency` attribute, which holds seconds per name: beside the recorder's entries,
+one per source it took a latency off, the aligned episode has `camera_lag`, the seconds taken off
+every camera's times. The aligned layout gains no attribute for it; the cameras the lag came off,
+the file it was read from and the values it was made from (`camera_latency_s`,
+`tracking_latency_s` and the latency the take was recorded under) are written to the aligner's log
+at INFO. Its `valid_timestamps` are then the index frames' recorded times less `camera_lag`, the
+moments the pictures show on the tracking's time base, while each camera's own `capture_time`
+stays as recorded. An episode whose `latency` has no `camera_lag` was aligned on its recorded
+times: its session had no such file, or one that states no usable lag or was not made with this
+project's tracking. A take whose `latency` already has an entry of that name is refused. An
 episode whose session states a lag for a stated tracking latency, while the take does not say which
 latency it was recorded under, is refused. The session's calibration files, the lens files and
 `rectification.json` among them, are carried into the aligned session as they are. See

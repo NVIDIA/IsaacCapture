@@ -332,6 +332,8 @@ export interface CameraJob {
   installed?: string[];
   /** What the install did about the recording batch; only on the reply to an install. */
   recording_batch?: InstallBatchOutcome;
+  /** What the install left wrong on the station, as a sentence for the operator; only on the reply to an install that left something. */
+  warning?: string | null;
 }
 
 /** The body of `POST /api/calibration/camera/solve`. */
