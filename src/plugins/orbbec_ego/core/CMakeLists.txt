@@ -24,6 +24,7 @@ set(ego_camera_core_sources
     metadata_sink.cpp
     metadata_sink.hpp
     schema_metadata_sink.cpp
+    device_status_sink.cpp
     sdk_timestamp.cpp
     inc/ego_camera/ego_camera.hpp
     sdk_timestamp.hpp

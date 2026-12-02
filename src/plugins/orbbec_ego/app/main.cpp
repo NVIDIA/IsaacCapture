@@ -208,7 +208,11 @@ try
             capture_config.properties.push_back(
                 { "OB_PROP_COLOR_POWER_LINE_FREQUENCY_INT", std::stod(argument.substr(18)) });
         else if (argument.rfind("--plugin-root-id=", 0) == 0)
+        {
             plugin_root_id = argument.substr(17);
+            if (plugin_root_id.empty())
+                throw std::invalid_argument("--plugin-root-id must not be empty");
+        }
         else
         {
             std::cerr << "Unknown option: " << argument << std::endl;

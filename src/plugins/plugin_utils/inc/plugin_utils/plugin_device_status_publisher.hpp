@@ -46,6 +46,7 @@ public:
     PluginDeviceStatusPublisher& operator=(PluginDeviceStatusPublisher&&) = delete;
 
     static std::vector<std::string> get_required_extensions();
+    static std::string make_collection_id(const std::string& plugin_root_id);
 
     const std::string& collection_id() const
     {
@@ -55,7 +56,6 @@ public:
     bool publish_if_changed(const std::vector<PluginDeviceStatusEntry>& entries, int64_t now_ns);
 
 private:
-    static std::string make_collection_id(const std::string& plugin_root_id);
     static std::vector<PluginDeviceStatusEntry> validate_and_canonicalize(
         const std::vector<PluginDeviceStatusEntry>& entries);
     void push_snapshot(const std::vector<PluginDeviceStatusEntry>& entries, int64_t now_ns);

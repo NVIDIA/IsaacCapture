@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 ORBBEC INC. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-#include "cancellation.hpp"
 #include "diagnostics.hpp"
 #include "metadata_sink.hpp"
 
@@ -10,8 +9,6 @@
 #include <deviceio_trackers/orbbec_ego_frame_metadata_tracker.hpp>
 #include <deviceio_trackers/orbbec_ego_imu_tracker.hpp>
 #include <oxr/oxr_session.hpp>
-#include <oxr_utils/os_time.hpp>
-#include <plugin_utils/plugin_device_status_publisher.hpp>
 #include <pusherio/schema_pusher.hpp>
 #include <schema/serialized.hpp>
 
@@ -35,15 +32,10 @@ constexpr size_t kMaxQueuedEvents = 4096;
 class SchemaMetadataSink final : public IMetadataSink
 {
 public:
-    SchemaMetadataSink(const std::vector<StreamConfig>& streams,
-                       const std::string& collection_prefix,
-                       const std::string& plugin_root_id,
-                       const std::function<bool()>& stop_requested)
-        : session_(std::make_shared<core::OpenXRSession>("OrbbecEgoCameraPlugin",
-                                                         core::SchemaPusher::get_required_extensions(),
-                                                         true,
-                                                         [&stop_requested] { check_capture_cancelled(stop_requested); })),
-          plugin_root_id_(plugin_root_id)
+    SchemaMetadataSink(std::shared_ptr<core::OpenXRSession> session,
+                       const std::vector<StreamConfig>& streams,
+                       const std::string& collection_prefix)
+        : session_(std::move(session))
     {
         // Sizes come from the generated trackers; a reader with a different size gets no data.
         for (const auto& stream : streams)
@@ -62,7 +54,6 @@ public:
                                           core::OrbbecEgoCalibrationTracker::DEFAULT_MAX_FLATBUFFER_SIZE);
         device_state_pusher_ = make_pusher(collection_prefix + "/DeviceState", "device_state", "Ego device state",
                                            core::OrbbecEgoDeviceStateTracker::DEFAULT_MAX_FLATBUFFER_SIZE);
-        latest_status_.observed_at_ns = core::os_monotonic_now_ns();
         publisher_ = std::thread([this] { publish_loop(); });
     }
 
@@ -110,20 +101,6 @@ public:
             enqueue(*device_state_pusher_, state, local_ns, device_ns);
     }
 
-    void on_capture_status(const CaptureStatus& status) override
-    {
-        if (plugin_root_id_.empty())
-            return;
-        std::lock_guard<std::mutex> lock(publish_mutex_);
-        if (stopping_ || status.observed_at_ns < latest_status_.observed_at_ns)
-            return;
-        status_changed_ = status_changed_ || status.availability != latest_status_.availability ||
-                          status.error != latest_status_.error;
-        latest_status_ = status;
-        if (status_changed_)
-            publish_wake_.notify_one();
-    }
-
     void close() override
     {
         {
@@ -137,7 +114,6 @@ public:
         imu_pushers_.clear();
         calibration_pusher_.reset();
         device_state_pusher_.reset();
-        status_publisher_.reset();
         session_.reset();
         const auto failure = error();
         if (!failure.empty())
@@ -243,88 +219,19 @@ private:
         publish_wake_.notify_one();
     }
 
-    void publish_status(const CaptureStatus& status)
-    {
-        if (plugin_root_id_.empty())
-            return;
-        try
-        {
-            if (!status_publisher_)
-                status_publisher_ = std::make_unique<plugin_utils::PluginDeviceStatusPublisher>(
-                    session_->get_handles(), plugin_root_id_);
-            plugin_utils::PluginDeviceStatusEntry entry{ .path = "/camera/ego",
-                                                         .reason = core::PluginDeviceReason_NO_CURRENT_DATA };
-            entry.error = status.error;
-            switch (status.availability)
-            {
-            case CaptureAvailability::Unknown:
-                entry.state = core::PluginDeviceState_UNKNOWN;
-                break;
-            case CaptureAvailability::Absent:
-                entry.state = core::PluginDeviceState_DISCONNECTED;
-                entry.reason = core::PluginDeviceReason_NO_HARDWARE_SIGNAL;
-                break;
-            case CaptureAvailability::Starting:
-            case CaptureAvailability::Recovering:
-                entry.state = core::PluginDeviceState_DEGRADED;
-                break;
-            case CaptureAvailability::Streaming:
-                entry.state = core::PluginDeviceState_CONNECTED;
-                entry.reason = core::PluginDeviceReason_NONE;
-                break;
-            case CaptureAvailability::Failed:
-                entry.state = core::PluginDeviceState_FAILED;
-                entry.reason = core::PluginDeviceReason_DEVICE_ERROR;
-                break;
-            }
-            // A blocked capture owner must age out; publishing is not a new observation.
-            status_publisher_->publish_if_changed({ entry }, status.observed_at_ns);
-            status_warning_emitted_ = false;
-        }
-        catch (const std::exception& error)
-        {
-            if (!status_warning_emitted_)
-                detail::log_warning() << "Ego device status unavailable; capture continues: " << error.what();
-            status_warning_emitted_ = true;
-        }
-    }
-
     void publish_loop()
     {
-        auto next_status = std::chrono::steady_clock::now();
         while (true)
         {
             std::function<void()> task;
-            CaptureStatus status;
-            bool publish_status_now = false;
             {
                 std::unique_lock<std::mutex> lock(publish_mutex_);
-                const auto ready = [this] { return stopping_ || status_changed_ || !tasks_.empty(); };
-                if (plugin_root_id_.empty())
-                    publish_wake_.wait(lock, ready);
-                else
-                    publish_wake_.wait_until(lock, next_status, ready);
+                publish_wake_.wait(lock, [this] { return stopping_ || !tasks_.empty(); });
                 if (stopping_ && tasks_.empty())
                     return;
-                const auto now = std::chrono::steady_clock::now();
-                if (!plugin_root_id_.empty() && (status_changed_ || now >= next_status))
-                {
-                    status = latest_status_;
-                    publish_status_now = true;
-                    status_changed_ = false;
-                    // Schedule against wall progress, even when the fact timestamp has stopped.
-                    next_status = now + std::chrono::milliseconds(250);
-                }
-                if (!tasks_.empty())
-                {
-                    task = std::move(tasks_.front());
-                    tasks_.pop_front();
-                }
+                task = std::move(tasks_.front());
+                tasks_.pop_front();
             }
-            if (publish_status_now)
-                publish_status(status);
-            if (!task)
-                continue;
             try
             {
                 task();
@@ -344,11 +251,6 @@ private:
     std::map<core::OrbbecEgoImuSensor, std::unique_ptr<core::SchemaPusher>> imu_pushers_;
     std::unique_ptr<core::SchemaPusher> calibration_pusher_;
     std::unique_ptr<core::SchemaPusher> device_state_pusher_;
-    std::string plugin_root_id_;
-    std::unique_ptr<plugin_utils::PluginDeviceStatusPublisher> status_publisher_;
-    CaptureStatus latest_status_;
-    bool status_changed_ = true;
-    bool status_warning_emitted_ = false;
     mutable std::mutex publish_mutex_;
     std::condition_variable publish_wake_;
     std::deque<std::function<void()>> tasks_;
@@ -360,12 +262,11 @@ private:
 
 }
 
-std::unique_ptr<IMetadataSink> make_schema_metadata_sink(const std::vector<StreamConfig>& streams,
-                                                         const std::string& prefix,
-                                                         const std::string& plugin_root_id,
-                                                         const std::function<bool()>& stop_requested)
+std::unique_ptr<IMetadataSink> make_schema_metadata_sink(std::shared_ptr<core::OpenXRSession> session,
+                                                         const std::vector<StreamConfig>& streams,
+                                                         const std::string& prefix)
 {
-    return std::make_unique<SchemaMetadataSink>(streams, prefix, plugin_root_id, stop_requested);
+    return std::make_unique<SchemaMetadataSink>(std::move(session), streams, prefix);
 }
 
 } // namespace plugins::ego

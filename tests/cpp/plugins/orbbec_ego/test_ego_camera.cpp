@@ -3,6 +3,7 @@
 
 #include "calibration.hpp"
 #include "cancellation.hpp"
+#include "metadata_sink.hpp"
 #include "sdk_timestamp.hpp"
 #include "temporary_directory.hpp"
 
@@ -385,6 +386,101 @@ TEST_CASE("EGO FrameSink writes raw MJPEG and forwards metadata", "[ego][writer]
     REQUIRE(bytes.size() == 6);
     REQUIRE(static_cast<uint8_t>(bytes.front()) == 0xff);
     REQUIRE(static_cast<uint8_t>(bytes.back()) == 0xd9);
+}
+
+TEST_CASE("EGO metadata sink composition forwards events and closes both sinks on failure", "[ego][metadata]")
+{
+    class TestSink final : public plugins::ego::IMetadataSink
+    {
+    public:
+        explicit TestSink(bool fail_on_close) : fail_on_close_(fail_on_close)
+        {
+        }
+
+        void on_frame_metadata(const plugins::ego::CapturedFrame&) override
+        {
+            ++frames;
+        }
+
+        void on_capture_status(const plugins::ego::CaptureStatus& status) override
+        {
+            last_status = status;
+        }
+
+        void close() override
+        {
+            closed = true;
+            if (fail_on_close_)
+                throw std::runtime_error(error());
+        }
+
+        std::string error() const override
+        {
+            return fail_on_close_ ? "metadata push failed" : "";
+        }
+
+        int frames = 0;
+        plugins::ego::CaptureStatus last_status;
+        bool closed = false;
+
+    private:
+        bool fail_on_close_;
+    };
+
+    std::vector<std::unique_ptr<plugins::ego::IMetadataSink>> children;
+    auto schema = std::make_unique<TestSink>(true);
+    auto status = std::make_unique<TestSink>(false);
+    const auto* schema_observer = schema.get();
+    const auto* status_observer = status.get();
+    children.push_back(std::move(schema));
+    children.push_back(std::move(status));
+    const auto sink = plugins::ego::compose_metadata_sinks(std::move(children));
+
+    sink->on_frame_metadata({});
+    sink->on_capture_status({ plugins::ego::CaptureAvailability::Streaming, 42, {} });
+    for (const auto* child : { schema_observer, status_observer })
+    {
+        CHECK(child->frames == 1);
+        CHECK(child->last_status.availability == plugins::ego::CaptureAvailability::Streaming);
+        CHECK(child->last_status.observed_at_ns == 42);
+    }
+    CHECK(sink->error() == "metadata push failed");
+    CHECK_THROWS_MATCHES(sink->close(), std::runtime_error, Catch::Matchers::Message("metadata push failed"));
+    CHECK(schema_observer->closed);
+    CHECK(status_observer->closed);
+}
+
+TEST_CASE("EGO recording continues after a status transport startup failure", "[ego][metadata][writer]")
+{
+    const TemporaryDirectory temp_dir;
+    const auto output = temp_dir.path() / "left.mjpg";
+    const plugins::ego::StreamConfig stream{ core::OrbbecEgoCameraStream_ColorLeft, output.string() };
+    auto metadata = std::make_unique<RecordingMetadataSink>();
+    const auto* recorded = metadata.get();
+    int initialization_attempts = 0;
+    auto sink = plugins::ego::attach_device_status_sink(std::move(metadata),
+                                                        [&]() -> std::unique_ptr<plugins::ego::IMetadataSink>
+                                                        {
+                                                            ++initialization_attempts;
+                                                            throw std::runtime_error("status collection creation failed");
+                                                        });
+    REQUIRE(sink.get() == recorded);
+
+    plugins::ego::FrameSink frame_sink({ stream }, std::move(sink));
+    plugins::ego::CapturedFrame frame;
+    frame.metadata.stream = stream.camera;
+    frame.encoded_data = { 0xff, 0xd8, 0x01, 0xff, 0xd9 };
+    frame_sink.on_frame(frame);
+    frame.metadata.sequence_number = 1;
+    frame_sink.on_frame(frame);
+    frame_sink.close_media();
+    frame_sink.close_metadata();
+
+    CHECK(initialization_attempts == 1);
+    REQUIRE(recorded->frames.size() == 2);
+    CHECK(recorded->frames.back().metadata.sequence_number == 1);
+    CHECK(std::filesystem::file_size(output) == 2 * frame.encoded_data.size());
+    CHECK(frame_sink.metadata_error().empty());
 }
 
 TEST_CASE("EGO capture refuses existing sidecars before creating sibling outputs", "[ego][writer]")

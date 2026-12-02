@@ -139,6 +139,11 @@ expect_failure_message '--collection-prefix is required for capture' "$PLUGIN" "
 expect_failure_message '--collection-prefix is required for capture' "$PLUGIN" "$stream" --collection-prefix=
 expect_failure_message 'Unknown option: --mcap-filename=' "$PLUGIN" "$stream" "--mcap-filename=$TMPDIR_TEST/metadata.mcap"
 expect_failure_message 'Unknown option: --record-device-diagnostics=' "$PLUGIN" "$stream" --record-device-diagnostics=off
+printf -v long_root '%0256d' 0
+expect_failure_message '--plugin-root-id must not be empty' \
+    env -u NV_CXR_RUNTIME_DIR "$PLUGIN" "$stream" --collection-prefix=ego --plugin-root-id=
+expect_failure_message 'collection ID exceeds the OpenXR limit' \
+    env -u NV_CXR_RUNTIME_DIR "$PLUGIN" "$stream" --collection-prefix=ego "--plugin-root-id=$long_root"
 expect_failure_message 'Environment variable NV_CXR_RUNTIME_DIR is not set' \
     env -u NV_CXR_RUNTIME_DIR -u ISAAC_TELEOP_DISABLE_CXR_ENV_CHECKS "$PLUGIN" "$stream" --collection-prefix=ego
 [[ ! -e "$output" && ! -e "$TMPDIR_TEST/metadata.mcap" ]]

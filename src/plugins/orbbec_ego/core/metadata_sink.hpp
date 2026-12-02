@@ -7,10 +7,20 @@
 
 #include <functional>
 
+namespace core
+{
+class OpenXRSession;
+}
+
 namespace plugins::ego
 {
-std::unique_ptr<IMetadataSink> make_schema_metadata_sink(const std::vector<StreamConfig>& streams,
-                                                         const std::string& prefix,
-                                                         const std::string& plugin_root_id,
-                                                         const std::function<bool()>& stop_requested);
+std::unique_ptr<IMetadataSink> make_schema_metadata_sink(std::shared_ptr<core::OpenXRSession> session,
+                                                         const std::vector<StreamConfig>& streams,
+                                                         const std::string& prefix);
+std::unique_ptr<IMetadataSink> make_device_status_sink(std::shared_ptr<core::OpenXRSession> session,
+                                                       const std::string& plugin_root_id);
+std::unique_ptr<IMetadataSink> compose_metadata_sinks(std::vector<std::unique_ptr<IMetadataSink>> sinks);
+std::unique_ptr<IMetadataSink> attach_device_status_sink(
+    std::unique_ptr<IMetadataSink> schema_sink,
+    const std::function<std::unique_ptr<IMetadataSink>()>& create_status_sink);
 } // namespace plugins::ego
