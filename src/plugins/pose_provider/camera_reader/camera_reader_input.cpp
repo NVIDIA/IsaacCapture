@@ -374,15 +374,15 @@ bool subscribe(const std::stop_token& stop, const CameraSource& source, Connecti
         }
         published += (published.empty() ? "'" : ", '") + entry.group.id + "' on '" + entry.endpoint + "'";
     }
-    // Another plugin may start later, so only a plugin that was named settles that the group is not published.
-    const bool named = !source.endpoint.empty() || !source.instance.empty();
+    // A camera plugin lists a camera only once it has opened it, and another plugin may start later, so a group that no
+    // plugin lists is waited for, whether a plugin is named or not.
     if (matches.empty())
     {
-        const std::string what = "no camera plugin publishes camera group '" + source.group +
-                                 "'; published: " + (published.empty() ? std::string("nothing") : published);
-        (named ? out.failure : waiting) = what;
-        return named;
+        waiting = "no camera plugin publishes camera group '" + source.group +
+                  "'; published: " + (published.empty() ? std::string("nothing") : published);
+        return false;
     }
+    waiting.clear();
     if (matches.size() > 1)
     {
         out.failure = "camera group '" + source.group + "' is published by more than one camera plugin: " + published +
@@ -445,10 +445,10 @@ void run_connect_thread(std::stop_token stop, CameraSource source, std::shared_p
     const int stopped = slot->stopped.get();
     const std::stop_callback on_stop(stop, [stopped] { notify(stopped); });
     Connection connection;
+    std::string waiting;
     try
     {
         std::string logged;
-        std::string waiting;
         while (!stop.stop_requested() && !subscribe(stop, source, connection, waiting))
         {
             if (waiting != logged)
@@ -464,6 +464,11 @@ void run_connect_thread(std::stop_token stop, CameraSource source, std::shared_p
     {
         connection = Connection{};
         connection.failure = "camera group '" + source.group + "': " + e.what();
+    }
+    // The run's failure at its startup timeout names no cause, so a wait that a stop ends leaves its last reason.
+    if (stop.stop_requested() && !waiting.empty() && !connection.reader && connection.failure.empty())
+    {
+        isaaccapture::Logger::get(kLoggerName)->warn("Stopped waiting for camera group '{}': {}", source.group, waiting);
     }
     // The input stops the thread before it takes the slot's connection, so a connection is never stored after that.
     const std::lock_guard<std::mutex> lock(slot->mutex);

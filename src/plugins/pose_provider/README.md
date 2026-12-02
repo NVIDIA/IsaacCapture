@@ -95,11 +95,12 @@ camera plugin by its instance name and `endpoint=PATH` by its socket path; witho
 the plugin asks every camera plugin of this user. The options come in any order. No value
 contains `,`, and the group contains no `:`.
 
-- **Start order:** either plugin may start first. Pose Provider keeps trying to subscribe
-  within `--startup-timeout` and logs what it waits for. A named camera plugin that does not
-  publish the group or its streams, and a group that two camera plugins publish, fail the run
-  at once. With no camera plugin named, a group that none publishes is waited for until the
-  startup timeout, and the log names what is published.
+- **Start order:** either plugin may start first, and a camera plugin may open its camera
+  later. Pose Provider keeps trying to subscribe within `--startup-timeout` and logs what it
+  waits for: a camera plugin that does not answer, or a group that none publishes yet, with
+  what is published. If the timeout ends the wait, the last reason is logged as a warning. A
+  published group without the configured streams, and a group that two camera plugins
+  publish, fail the run at once.
 - **Stop order:** stop Pose Provider first. Before a finish request, a camera plugin that
   stops, a camera restart, or no frame set for ten frame periods of the left stream, within
   1 s to 60 s, from the subscription on, fails the run with `CameraInput`. A camera plugin

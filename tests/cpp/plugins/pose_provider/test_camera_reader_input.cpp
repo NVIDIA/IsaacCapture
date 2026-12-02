@@ -249,7 +249,8 @@ void turn_away(camera::MessageListener& listener)
     REQUIRE(listener.accept(kWait).has_value());
 }
 
-// Answers one request for what is published with @p group, which a Publisher would refuse.
+// Answers one request for what is published with @p group alone, unchecked, so @p group may be one a Publisher would
+// refuse.
 void list_unchecked(camera::MessageListener& listener, const camera::GroupDescription& group)
 {
     std::optional<camera::MessageSocket> socket = listener.accept(kWait);
@@ -429,29 +430,33 @@ TEST_CASE("An OpenCV lens with a coefficient count of none of its forms fails th
     idle(*input);
 }
 
-TEST_CASE("A named camera plugin without the configured pair fails the input with the reason", "[unit][pose_provider]")
+TEST_CASE("A group that a named camera plugin does not list yet is waited for, as a camera it opens later",
+          "[unit][pose_provider]")
+{
+    const EndpointDirectory endpoints;
+    const std::string path = camera::default_endpoint_path("cams");
+    std::optional<camera::MessageListener> listener(std::in_place, path);
+    listener->listen();
+    const std::unique_ptr<ICameraInput> input =
+        make_camera_reader_input("head:left=head/cam1,right=head/cam0,instance=cams");
+    // The first answer lists another group only, as a camera plugin does before it opens this group's camera.
+    list_unchecked(*listener, stereo_group("tail"));
+    listener.reset();
+    Plugin plugin(path);
+
+    CHECK(expect<SourceDescription>(*input).left.stream_id == "head/cam1");
+    idle(*input);
+}
+
+TEST_CASE("A group that a named camera plugin publishes but the input cannot read fails the input with the reason",
+          "[unit][pose_provider]")
 {
     TemporaryDirectory directory;
     const std::string path = directory.socket_path();
-    std::optional<EndpointDirectory> endpoints;
     std::optional<Plugin> plugin;
     std::unique_ptr<ICameraInput> input;
     std::string reason;
 
-    SECTION("the group is not published")
-    {
-        plugin.emplace(path, stereo_group("tail"));
-        input = make_camera_reader_input(named_source(path));
-        reason = "no camera plugin publishes camera group 'head'; published: 'tail' on '" + path + "'";
-    }
-    SECTION("the plugin named by its instance does not publish the group")
-    {
-        endpoints.emplace();
-        plugin.emplace(camera::default_endpoint_path("cams"), stereo_group("tail"));
-        input = make_camera_reader_input("head:left=head/cam1,right=head/cam0,instance=cams");
-        reason = "no camera plugin publishes camera group 'head'; published: 'tail' on '" +
-                 camera::default_endpoint_path("cams") + "'";
-    }
     SECTION("the plugin refuses the subscription")
     {
         camera::GroupDescription small = stereo_group("head");
