@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from egocap_web.upload_ledger import ALIGNED, LEDGER_DIR, TAKES, UPLOADED, Ledger
+from egocap_web.upload_ledger import ALIGNED, LEDGER_DIR, TAKES, UPLOADED, Ledger, part_way, sent_there
 
 
 def test_a_record_survives_a_restart_and_progress_is_written_when_asked(tmp_path: Path):
@@ -30,9 +30,51 @@ def test_a_record_survives_a_restart_and_progress_is_written_when_asked(tmp_path
     ledger.record("batch", TAKES, "batch/episode_0", {"state": UPLOADED})
     ledger.record("batch", ALIGNED, "batch/episode_0", {"state": UPLOADED})
     assert Ledger(tmp_path).is_uploaded("batch", TAKES, "batch/episode_0")
-    assert ledger.group("batch", "kept:batch") == {}
-    ledger.record_group("batch", "kept:batch", {"config.yaml": "digest"})
-    assert Ledger(tmp_path).group("batch", "kept:batch") == {"config.yaml": "digest"}
+    assert ledger.group("batch", "kept:batch", "here") == {}
+    ledger.record_group("batch", "kept:batch", "here", {"config.yaml": "digest"})
+    assert Ledger(tmp_path).group("batch", "kept:batch", "here") == {"config.yaml": "digest"}
+
+
+def test_what_was_sent_part_way_counts_only_for_the_destination_it_was_sent_to():
+    done = {"head.mp4": [1, 2, "digest"]}
+    entry = part_way("batch/episode_0", done, "here")
+    assert entry == {"state": "partial", "episode_id": "batch/episode_0", "done": done, "sent_to": "here"}
+    assert sent_there(entry, "here") == done
+    # Another destination, no record, and a destination that could not be named: nothing counts.
+    assert sent_there(entry, "elsewhere") == {} and sent_there(None, "here") == {}
+    assert sent_there({"state": "partial", "done": done, "sent_to": ""}, "") == {}
+    # A record written before destinations were noted says nothing of where its files lie.
+    assert sent_there({"state": "partial", "done": done}, "here") == {}
+    # A damaged list of files is no list.
+    assert sent_there({"state": "partial", "done": "damaged", "sent_to": "here"}, "here") == {}
+
+
+def test_a_groups_files_count_only_for_the_destination_they_were_sent_to(tmp_path: Path):
+    ledger = Ledger(tmp_path)
+    ledger.record_group("batch", "kept:batch", "here", {"config.yaml": "digest"})
+    assert ledger.group("batch", "kept:batch", "elsewhere") == {} and ledger.group("batch", "kept:batch", "") == {}
+    # Sent to the other destination, the record is that destination's: one group has one record.
+    ledger.record_group("batch", "kept:batch", "elsewhere", {"config.yaml": "digest"})
+    again = Ledger(tmp_path)
+    assert again.group("batch", "kept:batch", "elsewhere") == {"config.yaml": "digest"}
+    assert again.group("batch", "kept:batch", "here") == {}
+
+
+@pytest.mark.parametrize(
+    "held",
+    [
+        # As written before destinations were noted: the files' digests alone, here with misleading names.
+        {"config.yaml": "digest"},
+        {"sent_to": "here", "files": "digest"},
+        {"sent_to": "here"},
+        "damaged",
+    ],
+)
+def test_a_groups_record_that_names_no_destination_is_taken_for_none(tmp_path: Path, held):
+    (tmp_path / LEDGER_DIR).mkdir(parents=True)
+    stored = {"schema": 1, "session_id": "batch", "groups": {"kept:batch": held}}
+    (tmp_path / LEDGER_DIR / "batch.json").write_text(json.dumps(stored))
+    assert Ledger(tmp_path).group("batch", "kept:batch", "here") == {}
 
 
 def test_takes_that_changed_are_forgotten_with_their_aligned_copies(tmp_path: Path):
@@ -76,11 +118,11 @@ def test_what_cannot_be_written_is_not_kept_in_memory_either(tmp_path: Path):
         with pytest.raises(OSError):
             ledger.record("batch", TAKES, "y", {"state": UPLOADED})
         with pytest.raises(OSError):
-            ledger.record_group("batch", "kept:batch", {"config.yaml": "digest"})
+            ledger.record_group("batch", "kept:batch", "here", {"config.yaml": "digest"})
     finally:
         (tmp_path / LEDGER_DIR).chmod(0o700)
     assert ledger.entry("batch", TAKES, "x") == {"state": "partial"} and ledger.entry("batch", TAKES, "y") is None
-    assert ledger.group("batch", "kept:batch") == {} and json.loads(record.read_text())["takes"] == {
+    assert ledger.group("batch", "kept:batch", "here") == {} and json.loads(record.read_text())["takes"] == {
         "x": {"state": "partial"}
     }
 

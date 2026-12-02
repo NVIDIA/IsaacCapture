@@ -102,6 +102,18 @@ read it. That is why an upload-only key is the right kind.
 
 One station login has one destination and one key, used for every take recorded there.
 
+**When the destination is corrected** (the storage, the bucket or a folder), what follows goes to the new place,
+and what is finished stays where it went:
+
+- A take that was uploaded whole is not sent again. It lies where the settings pointed when it was uploaded.
+- A take that was part-way is sent to the new place whole, from its first file. What it had sent is recorded for
+  the destination it was sent to and counts for no other, so a take is never recorded as uploaded with only part
+  of it at the new place. The files beside the takes (a batch's `config.yaml` and the like) go again in the same
+  way, with the next take of their batch that is sent.
+- Upload records written before progress named its destination are still read. A take they call uploaded stays
+  uploaded; files they list as sent part-way, and files beside the takes, are sent once more, since nothing says
+  where they lie.
+
 ### The connection test
 
 Nothing is uploaded until the test has passed with the settings and the key that are in force. It makes
@@ -470,7 +482,7 @@ What holds everywhere:
 | Upload's state | `state.json` beside it | The switch, the pause, when and by whom the key was saved, the last test, and digests that tie the key and the test to the settings they were made for. While a large file is being sent in parts it also names that file |
 | The digests' random value | `digest-salt` beside it | A random value of this station's own, private to the login, mixed into every digest, so that the state file alone confirms no guessed address or bucket. It is never in the state file. When it is lost, damaged or not private, a new one is made at the next start: every digest made before is then another's, so the key is forgotten (the state is `key_dropped`, with sentences of its own that say a file beside the settings was lost and that no storage setting was changed) and the last test no longer counts. That is the safe side: the operator enters the key and tests again |
 | The access key | The operating system's keychain, one item | Through `keyring`, and only the operating systems' own keychains, by name: `keyring`'s configuration cannot point it at a file store. With no usable keychain, this process's memory. Beside the key the item holds a digest of the server the key was entered for and the id of the station's record, so the item says whose it is. The item's name is the configuration directory's own (`access-key-` and sixteen digits derived from the directory's random value, which they do not give away), and the key's record names its item: two configuration directories of one login neither share an item nor remove each other's |
-| What was uploaded | `.egocap/uploads/<session>.json` under the recording output | Private. It names no destination: only the random revision of the settings that were in force |
+| What was uploaded | `.egocap/uploads/<session>.json` under the recording output | Private. It names no address, bucket or folder: an uploaded take names the random revision of the settings that were in force, and files sent part-way name their destination by its digest, which without the random value above confirms no guess |
 | On the storage, beside the takes | `.upload-records/` in each folder | One small record for each take: its files' names relative to the take, their sizes and SHA-256. It is what says a take arrived whole |
 | On the storage, the test's files | `.upload-check/` in each folder | An upload-only key cannot remove them, so they stay |
 

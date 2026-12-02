@@ -48,7 +48,7 @@ from . import upload_text as text
 from .upload_check import PART_BYTES, UNUSABLE, ConnectionTest, TestOutcome, refused_settings
 from .upload_keychain import KEYCHAIN as IN_KEYCHAIN
 from .upload_keychain import MEMORY, OLD_ITEM, AccessKey, KeychainFailed, KeyOfAnother, KeyStore
-from .upload_ledger import ALIGNED, TAKES, UPLOADED, Ledger
+from .upload_ledger import ALIGNED, TAKES, UPLOADED, Ledger, part_way, sent_there
 from .upload_plan import (
     ALIGNED_GROUP_NAMES,
     MOCK,
@@ -1319,7 +1319,9 @@ class UploadService:
         self, tree: _Tree, storage: client.Storage, settings: UploadSettings, may_list: bool, epoch: int
     ) -> bool:
         """Send one take or copy: every file not already sent, then the list of its files, which says it is
-        complete. Files sent by an earlier run that have not changed since are not sent again.
+        complete. Files sent by an earlier run that have not changed since are not sent again, when it sent
+        them to the destination these settings name: a file that lies at another bucket, folder or storage is
+        not there, and the list would say that it is.
 
         Returns whether it is now recorded as uploaded. It is not when what was sent is no longer what is on
         disk: a file changed since it was read, or the take was reported as rewritten meanwhile (a corrected
@@ -1333,8 +1335,9 @@ class UploadService:
         prefix = object_name(settings.folder(tree.folder), tree.location)
         # Read before the first file is looked at: a report that arrives from here on is seen at the end.
         changes = self._ledger.changes(tree.session_id, tree.location)
-        entry = self._ledger.entry(tree.session_id, tree.section, tree.location) or {}
-        done: dict[str, list[Any]] = entry.get("done", {})
+        # Where the files go, as the digest the records keep: progress is noted for it and read back for it only.
+        here = settings.destination_digest()
+        done = sent_there(self._ledger.entry(tree.session_id, tree.section, tree.location), here)
         listed: list[dict[str, Any]] = []
         saved_at = time.monotonic()
         for name, path in take_files(tree.directory):
@@ -1351,14 +1354,14 @@ class UploadService:
                 digest = self._send_file(storage, object_name(prefix, name), path, found.st_size, settings, epoch)
                 done[name] = [found.st_size, found.st_mtime_ns, digest]
                 due = time.monotonic() - saved_at >= _PROGRESS_SAVE_SECONDS
-                self._note(tree, {"state": "partial", "episode_id": tree.episode_id, "done": done}, save=due)
+                self._note(tree, part_way(tree.episode_id, done, here), save=due)
                 saved_at = time.monotonic() if due else saved_at
             listed.append({"name": name, "bytes": found.st_size, "sha256": digest})
         if not listed:
             # Nothing of it could be listed to be sent: a take is never called uploaded with no file in it.
             return self._hold_tree(tree, UNLISTED)
         if may_list:
-            self._compare_listing(storage, prefix, listed, tree, epoch)
+            self._compare_listing(storage, prefix, listed, tree, here, epoch)
         total = sum(file["bytes"] for file in listed)
         manifest = json.dumps(
             {"take": tree.location, "files": listed, "bytes": total}, indent=1, sort_keys=True
@@ -1368,7 +1371,7 @@ class UploadService:
         still, same = self._still_as_sent(tree, done)
         if not same:
             # A file was rewritten, added or removed while the take was sent: what did not change is kept.
-            self._note(tree, {"state": "partial", "episode_id": tree.episode_id, "done": still})
+            self._note(tree, part_way(tree.episode_id, still, here))
             return False
         uploaded = {
             "state": UPLOADED,
@@ -1388,7 +1391,7 @@ class UploadService:
             raise _LocalFailure(RECORD) from None
         if not recorded:
             # Reported as rewritten while it was sent: nothing of it is taken as sent, and it goes again whole.
-            self._note(tree, {"state": "partial", "episode_id": tree.episode_id, "done": {}})
+            self._note(tree, part_way(tree.episode_id, {}, here))
         return recorded
 
     def _hold_tree(self, tree: _Tree, rule: str | None) -> bool:
@@ -1416,13 +1419,20 @@ class UploadService:
         return still, len(still) == len(now) == len(done)
 
     def _compare_listing(
-        self, storage: client.Storage, prefix: str, listed: list[dict[str, Any]], tree: _Tree, epoch: int
+        self,
+        storage: client.Storage,
+        prefix: str,
+        listed: list[dict[str, Any]],
+        tree: _Tree,
+        destination: str,
+        epoch: int,
     ) -> None:
         """With a key that may list, compare the names and sizes at the storage with what was sent; a
-        difference forgets the take's progress, so that it is sent again whole."""
+        difference forgets the take's progress, so that it is sent again whole. ``destination`` is the digest
+        of where it was sent, which its record keeps."""
         found = self._retrying(lambda: storage.sizes(f"{prefix}/"), epoch)
         if any(found.get(f"{prefix}/{file['name']}") != file["bytes"] for file in listed):
-            self._note(tree, {"state": "partial", "episode_id": tree.episode_id, "done": {}})
+            self._note(tree, part_way(tree.episode_id, {}, destination))
             raise client.StorageError(client.DAMAGED, "ListingDiffers")
 
     def _read(self, path: Path, offset: int, length: int) -> bytes:
@@ -1539,7 +1549,8 @@ class UploadService:
         """Send the files beside a batch's takes that describe them all, to each folder its takes went to.
 
         They are sent after the takes and again whenever they changed: a batch that has ended has its final
-        totals, and a corrected task rewrites them.
+        totals, and a corrected task rewrites them. What was sent is remembered for the destination it was sent
+        to, so after a change of bucket, folder or storage they go to the new place with the takes that do.
         """
         groups = {
             (tree.folder, tree.location.rsplit("/", 1)[0], tree.directory.parent, tree.section == ALIGNED)
@@ -1548,9 +1559,10 @@ class UploadService:
         # Only what the recorder itself wrote beside the takes, by its own record; for aligned copies, what the
         # aligner carries over. A note or any other file someone put there is not sent.
         written = recorder_group_names(batch.plan.session_path)
+        here = settings.destination_digest()
         for folder, location, directory, aligned in sorted(groups, key=lambda group: group[:2]):
             name = f"{folder}:{location}"
-            sent = self._ledger.group(batch.plan.session_id, name)
+            sent = self._ledger.group(batch.plan.session_id, name, here)
             now: dict[str, str] = {}
             for file, path in group_files(directory, ALIGNED_GROUP_NAMES if aligned else written):
                 self._gate(epoch)
@@ -1561,7 +1573,7 @@ class UploadService:
                     self._retrying(lambda data=data, target=target: storage.put(target, data), epoch)
             if now != sent:
                 try:
-                    self._ledger.record_group(batch.plan.session_id, name, now)
+                    self._ledger.record_group(batch.plan.session_id, name, here, now)
                 except OSError as error:
                     logger.error("the upload record could not be written (%s)", type(error).__name__)
                     raise _LocalFailure(RECORD) from None
