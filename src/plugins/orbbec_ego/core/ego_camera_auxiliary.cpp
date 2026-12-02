@@ -420,53 +420,68 @@ void EgoCamera::Impl::publish_calibration(const std::shared_ptr<ob::Config>& pip
     {
         sdk_calibration_error = error.what();
     }
-    try
+    const auto read_yaml = [this](OBPropertyID property, const char* source)
     {
-        value.raw_alignment_yaml = raw_data(device_, OB_RAW_DATA_ALIGN_CALIB_YAML);
-    }
-    catch (const std::exception& error)
-    {
-        detail::log_error() << "Raw alignment calibration unavailable: " << error.what() << std::endl;
-    }
-    try
-    {
-        value.raw_imu_yaml = raw_data(device_, OB_RAW_DATA_IMU_CALIB_YAML);
-    }
-    catch (const std::exception& error)
-    {
-        detail::log_error() << "Raw IMU calibration unavailable: " << error.what() << std::endl;
-    }
-    if (!value.color_left || !value.color_right || !value.left_to_right)
-    {
-        core::OrbbecEgoCalibrationT fallback;
-        if (populate_stereo_calibration_from_yaml(value.raw_alignment_yaml, fallback))
+        try
         {
-            if (!value.color_left)
-                value.color_left = std::move(fallback.color_left);
-            if (!value.color_right)
-                value.color_right = std::move(fallback.color_right);
-            if (!value.left_to_right)
-                value.left_to_right = std::move(fallback.left_to_right);
+            return raw_data(device_, property);
         }
-        else
-            detail::log_error() << "Raw alignment calibration does not contain a usable stereo pair." << std::endl;
-    }
-    if (!value.accel_to_left || !value.gyro_to_left)
+        catch (const std::exception& error)
+        {
+            detail::log_warning() << "Raw " << source << " calibration unavailable: " << error.what();
+            return std::string{};
+        }
+    };
+    value.raw_alignment_yaml = read_yaml(OB_RAW_DATA_ALIGN_CALIB_YAML, "alignment");
+    value.raw_imu_yaml = read_yaml(OB_RAW_DATA_IMU_CALIB_YAML, "IMU");
+
+    std::string alignment_error;
+    const bool missing_intrinsics = !value.color_left || !value.color_right;
+    if ((missing_intrinsics || !value.left_to_right) && !value.raw_alignment_yaml.empty())
     {
-        if (populate_imu_calibration_from_yaml(value.raw_imu_yaml, value))
-            detail::log_info() << "Using raw IMU calibration for missing IMU-to-left-camera extrinsics." << std::endl;
-        else
-            detail::log_error()
-                << "Raw IMU calibration does not contain a usable IMU-to-left-camera transform." << std::endl;
+        try
+        {
+            populate_stereo_calibration_from_yaml(value.raw_alignment_yaml, value);
+            if (missing_intrinsics || value.left_to_right)
+                detail::log_info() << "Using raw alignment YAML for missing stereo calibration.";
+        }
+        catch (const CalibrationYamlError& error)
+        {
+            alignment_error = error.what();
+        }
     }
+    std::string imu_error;
+    if ((!value.accel_to_left || !value.gyro_to_left) && !value.raw_imu_yaml.empty())
+    {
+        try
+        {
+            populate_imu_calibration_from_yaml(value.raw_imu_yaml, value);
+            detail::log_info() << "Using raw IMU YAML for missing IMU-to-left-camera extrinsics.";
+        }
+        catch (const CalibrationYamlError& error)
+        {
+            imu_error = error.what();
+        }
+    }
+    std::string missing;
+    for (const auto& [field, available] : { std::pair{ "color_left", static_cast<bool>(value.color_left) },
+                                            std::pair{ "color_right", static_cast<bool>(value.color_right) },
+                                            std::pair{ "left_to_right", static_cast<bool>(value.left_to_right) },
+                                            std::pair{ "accel_to_left", static_cast<bool>(value.accel_to_left) },
+                                            std::pair{ "gyro_to_left", static_cast<bool>(value.gyro_to_left) } })
+    {
+        if (!available)
+            missing += missing.empty() ? field : ", " + std::string(field);
+    }
+    std::string reasons;
     if (!sdk_calibration_error.empty())
-    {
-        if (value.color_left && value.color_right)
-            detail::log_info() << "Using raw alignment calibration because SDK profile calibration is unavailable: "
-                               << sdk_calibration_error << std::endl;
-        else
-            detail::log_error() << "Structured calibration unavailable: " << sdk_calibration_error << std::endl;
-    }
+        reasons += "; SDK: " + sdk_calibration_error;
+    if (!alignment_error.empty())
+        reasons += "; alignment YAML: " + alignment_error;
+    if (!imu_error.empty())
+        reasons += "; IMU YAML: " + imu_error;
+    if (!missing.empty())
+        detail::log_warning() << "Ego calibration incomplete; missing " << missing << reasons;
     const auto now = core::os_monotonic_now_ns();
     enqueue(CalibrationEvent{ std::move(value), now });
 }

@@ -1,13 +1,14 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 ORBBEC INC. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+#include "calibration.hpp"
 #include "cancellation.hpp"
 #include "sdk_timestamp.hpp"
 #include "temporary_directory.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_exception.hpp>
-#include <ego_camera/calibration.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 #include <ego_camera/ego_camera.hpp>
 
 #include <atomic>
@@ -22,6 +23,7 @@
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -144,7 +146,7 @@ imu0:
         preserved->translation_mm = { 7, 8, 9 };
         calibration.gyro_to_left = preserved;
     }
-    REQUIRE(plugins::ego::populate_imu_calibration_from_yaml(yaml, calibration));
+    REQUIRE_NOTHROW(plugins::ego::populate_imu_calibration_from_yaml(yaml, calibration));
     REQUIRE(calibration.accel_to_left);
     REQUIRE(calibration.gyro_to_left);
     for (const auto& extrinsics : { calibration.accel_to_left, calibration.gyro_to_left })
@@ -164,12 +166,15 @@ imu0:
 TEST_CASE("EGO IMU YAML rejects invalid transforms without partial updates", "[ego][calibration]")
 {
     std::string yaml = "cam0:\n  T_cam_imu: [[0,-1,0,48], [1,0,0,5], [0,0,1,-21.84], [0,0,0,1]]\n";
+    std::string expected = "cam0.T_cam_imu";
     SECTION("malformed YAML")
     {
+        expected = "yaml-cpp";
         yaml = "cam0: [";
     }
     SECTION("missing cam0 is never replaced with another camera")
     {
+        expected = "IMU.cam0";
         yaml.replace(0, 4, "cam1");
     }
     SECTION("missing transform")
@@ -214,14 +219,17 @@ TEST_CASE("EGO IMU YAML rejects invalid transforms without partial updates", "[e
     }
     SECTION("duplicate camera")
     {
+        expected = "duplicate field";
         yaml += yaml;
     }
     SECTION("duplicate transform")
     {
+        expected = "duplicate field";
         yaml += "  T_cam_imu: [[1,0,0,1], [0,1,0,2], [0,0,1,3], [0,0,0,1]]\n";
     }
     SECTION("multiple documents")
     {
+        expected = "expected exactly one YAML document";
         yaml += "---\n" + yaml;
     }
     core::OrbbecEgoCalibrationT calibration;
@@ -232,11 +240,118 @@ TEST_CASE("EGO IMU YAML rejects invalid transforms without partial updates", "[e
     calibration.accel_to_left = std::make_shared<core::OrbbecEgoExtrinsicsT>();
     calibration.accel_to_left->translation_mm = { 7, 8, 9 };
     const auto accel = calibration.accel_to_left;
-    CHECK_FALSE(plugins::ego::populate_imu_calibration_from_yaml(yaml, calibration));
+    CHECK_THROWS_MATCHES(plugins::ego::populate_imu_calibration_from_yaml(yaml, calibration),
+                         plugins::ego::CalibrationYamlError,
+                         Catch::Matchers::MessageMatches(Catch::Matchers::ContainsSubstring(expected)));
     CHECK(calibration.accel_to_left == accel);
     CHECK(calibration.accel_to_left->translation_mm == std::vector<float>{ 7, 8, 9 });
     CHECK_FALSE(calibration.gyro_to_left);
     CHECK(calibration.raw_imu_yaml == yaml);
+}
+
+namespace
+{
+const std::string_view left_yaml = R"(  - id: cam_0
+    image_width: 1600
+    image_height: 1300
+    distortion_model: KB
+    intrinsics: {fx: 507, fy: 508, cx: 808, cy: 657}
+    distortion: {k4: 4, k2: 2, k1: 1, k3: 3}
+    extrinsics:
+      rotation: [[0, -1, 0], [1, 0, 0], [0, 0, 1]]
+      translation: [10, 5, 4]
+)";
+const std::string_view right_yaml = R"(  - id: cam_1
+    image_width: 1600
+    image_height: 1300
+    distortion_model: KB
+    intrinsics: {fx: 503, fy: 504, cx: 816, cy: 646}
+    distortion: {p2: 8, k4: 4, k3: 3, k1: 1, p1: 7, k2: 2, k6: 6, k5: 5}
+    extrinsics:
+      rotation: [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+      translation: [-120, 2, 3]
+)";
+} // namespace
+
+TEST_CASE("EGO stereo YAML uses camera IDs and the SDK's coefficient and transform conventions", "[ego][calibration]")
+{
+    std::string yaml = "cameras:\n";
+    SECTION("left entry first")
+    {
+        yaml.append(left_yaml).append(right_yaml);
+    }
+    SECTION("right entry first")
+    {
+        yaml.append(right_yaml).append(left_yaml);
+    }
+    core::OrbbecEgoCalibrationT calibration;
+    REQUIRE_NOTHROW(plugins::ego::populate_stereo_calibration_from_yaml(yaml, calibration));
+    REQUIRE(calibration.color_left);
+    REQUIRE(calibration.color_right);
+    REQUIRE(calibration.left_to_right);
+    CHECK(calibration.color_left->fx == 507);
+    CHECK(calibration.color_right->fx == 503);
+    CHECK(calibration.color_left->distortion == std::vector<float>{ 1, 2, 3, 4, 0, 0, 0, 0 });
+    CHECK(calibration.color_right->distortion == std::vector<float>{ 1, 2, 3, 4, 5, 6, 7, 8 });
+    CHECK(calibration.left_to_right->rotation == std::vector<float>{ 0, 1, 0, -1, 0, 0, 0, 0, 1 });
+    CHECK(calibration.left_to_right->translation_mm == std::vector<float>{ -125, 12, -1 });
+}
+
+TEST_CASE("EGO stereo YAML fills only missing SDK fields", "[ego][calibration]")
+{
+    std::string yaml = "cameras:\n";
+    yaml.append(left_yaml).append(right_yaml.substr(0, right_yaml.find("    extrinsics:")));
+    core::OrbbecEgoCalibrationT calibration;
+    auto left = std::make_shared<core::OrbbecEgoCameraIntrinsicsT>();
+    left->fx = 600;
+    calibration.color_left = left;
+    REQUIRE_NOTHROW(plugins::ego::populate_stereo_calibration_from_yaml(yaml, calibration));
+    CHECK(calibration.color_left == left);
+    REQUIRE(calibration.color_right);
+    CHECK(calibration.color_right->fx == 503);
+    CHECK_FALSE(calibration.left_to_right);
+}
+
+TEST_CASE("EGO stereo YAML identifies invalid fields without partially updating calibration", "[ego][calibration]")
+{
+    std::string yaml = "cameras:\n";
+    yaml.append(left_yaml).append(right_yaml);
+    std::string expected;
+    SECTION("duplicate camera ID")
+    {
+        yaml.append(right_yaml);
+        expected = "duplicate id 'cam_1'";
+    }
+    SECTION("missing camera ID")
+    {
+        yaml.replace(yaml.find("id: cam_1"), 9, "id: unrelated");
+        expected = "missing id 'cam_1'";
+    }
+    SECTION("invalid image dimension")
+    {
+        yaml.replace(yaml.find("image_height: 1300"), 18, "image_height: -1");
+        expected = "cameras.cam_0.image_height";
+    }
+    SECTION("unknown distortion model")
+    {
+        yaml.replace(yaml.find("distortion_model: KB"), 20, "distortion_model: other");
+        expected = "cameras.cam_0.distortion_model";
+    }
+    SECTION("malformed rotation")
+    {
+        yaml.replace(yaml.find("rotation: [[1, 0"), 16, "rotation: [[1");
+        expected = "cameras.cam_1.extrinsics.rotation";
+    }
+    core::OrbbecEgoCalibrationT calibration;
+    auto gyro = std::make_shared<core::OrbbecEgoExtrinsicsT>();
+    calibration.gyro_to_left = gyro;
+    REQUIRE_THROWS_MATCHES(plugins::ego::populate_stereo_calibration_from_yaml(yaml, calibration),
+                           plugins::ego::CalibrationYamlError,
+                           Catch::Matchers::MessageMatches(Catch::Matchers::ContainsSubstring(expected)));
+    CHECK_FALSE(calibration.color_left);
+    CHECK_FALSE(calibration.color_right);
+    CHECK_FALSE(calibration.left_to_right);
+    CHECK(calibration.gyro_to_left == gyro);
 }
 
 TEST_CASE("EGO FrameSink writes raw MJPEG and forwards metadata", "[ego][writer][metadata]")
