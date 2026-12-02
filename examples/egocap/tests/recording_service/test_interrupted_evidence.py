@@ -177,3 +177,36 @@ async def test_a_sealed_manifest_without_evidence_recovers_with_no_capture_sessi
     assert (
         json.loads(file.read_text())["schema_version"] == MANIFEST_SCHEMA_VERSION
     )  # rewritten at the current one
+
+
+async def test_evidence_with_non_string_keys_is_saved_with_string_keys_and_the_take_still_seals(tmp_path, own):
+    service = own(RecordingService(_config(tmp_path)))
+    session = await service.open_session()
+    episode = await _written(service, evidence=False)
+    counts = {"device_counts": {0: 1, "unknown": 2}}
+    service.set_episode_timing(episode.episode_id, counts)
+    service.set_episode_capture_session(episode.episode_id, counts)
+    result = await service.stop_episode(episode.episode_id)
+    assert result.disposition is Disposition.KEPT
+    manifest = read_manifest(_manifest_file(tmp_path / "out" / session.session_id, episode))
+    assert manifest.storage_phase != "WRITING"
+    normalized = {"device_counts": {"0": 1, "unknown": 2}}
+    assert manifest.evidence == {"timing": normalized, "capture_session": normalized}
+
+
+@pytest.mark.parametrize("evidence", ["damaged", {"timing": "damaged", "capture_session": "damaged"}])
+async def test_a_pending_take_with_damaged_evidence_can_still_be_discarded(tmp_path, own, evidence):
+    service = own(RecordingService(_config(tmp_path)))
+    session = await service.open_session()
+    episode = await _written(service)
+    await service.interrupt_episode(episode.episode_id, "capture lost")
+    await service.close()
+    file = _manifest_file(tmp_path / "out" / session.session_id, episode)
+    data = json.loads(file.read_text())
+    data["evidence"] = evidence
+    file.write_text(json.dumps(data))
+
+    fresh = own(RecordingService(_config(tmp_path)))
+    await fresh.open_session(session.session_id)
+    (pending,) = fresh.pending_episodes()
+    assert (await fresh.discard_pending(pending.episode_id)).disposition is Disposition.DISCARDED

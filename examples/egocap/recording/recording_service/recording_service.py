@@ -335,7 +335,9 @@ class RecordingService:
         ``StateError`` if the episode is not the active one. It is saved in the manifest once the take is sealed or
         retained, so a recovered take keeps it; a take recovered from a manifest without it has none.
         """
-        json.dumps(timing)  # a value that cannot be written must fail here, not while the take is finalizing
+        # Stored as the manifest will read it back: a value that cannot be written (or has keys that cannot be
+        # sorted once written) must fail or be normalized here, not while the take is finalizing.
+        timing = json.loads(json.dumps(timing))
         self._active(episode_id, "set timing").timing = timing
 
     def set_episode_capture_session(self, episode_id: str, facts: dict[str, Any]) -> None:
@@ -345,7 +347,7 @@ class RecordingService:
         replaces any earlier value, is saved in the manifest once the take is sealed or retained, and raises
         ``StateError`` if the episode is not the active one.
         """
-        json.dumps(facts)  # a value that cannot be written must fail here, not while the take is finalizing
+        facts = json.loads(json.dumps(facts))  # as for the timing: stored as the manifest will read it back
         self._active(episode_id, "set capture session").capture_session = facts
 
     async def discard_episode(self, episode_id: str) -> EpisodeResult:

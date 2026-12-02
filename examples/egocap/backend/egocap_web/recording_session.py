@@ -779,9 +779,9 @@ class RecordingSessionCoordinator:
 
         Every count starts at zero when the take begins: the ingress is created for the take, and receiver loss
         is the change since then. Items offered before the take are in no count. ``unavailable`` names a stage
-        whose counters could not be read; ``status`` is then ``partial`` rather than ``complete``. Rows written
-        are in the episode's sealed counts. Stages outside this process (the camera sender and sensor) are
-        visible only through the per-row source sequence.
+        whose counters or timing could not be read; ``status`` is then ``partial`` rather than ``complete``.
+        Rows written are in the episode's sealed counts. Stages outside this process (the camera sender and
+        sensor) are visible only through the per-row source sequence.
         """
         stages: dict[str, Any] = {"ingress": ingress.counters()}
         if receiver_loss is not None:

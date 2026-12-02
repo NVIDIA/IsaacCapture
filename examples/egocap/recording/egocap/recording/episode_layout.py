@@ -220,6 +220,19 @@ def _decode_older(data: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
+_EVIDENCE_BLOCKS = ("timing", "capture_session")
+
+
+def _readable_evidence(evidence: Any) -> dict[str, Any] | None:
+    """The evidence blocks that are objects, or None; a damaged block counts as absent, never as an error."""
+    if not isinstance(evidence, dict):
+        return None
+    kept = {
+        name: value for name, value in evidence.items() if name in _EVIDENCE_BLOCKS and isinstance(value, dict)
+    }
+    return kept or None
+
+
 def read_manifest(path: Path) -> EpisodeManifest:
     """Load a manifest; unsupported schema versions raise so they are retained and reported, never guessed."""
     data = json.loads(path.read_text())
@@ -227,6 +240,7 @@ def read_manifest(path: Path) -> EpisodeManifest:
     if version not in READABLE_SCHEMA_VERSIONS:
         raise ValueError(f"{path}: unsupported manifest schema_version {version!r}")
     manifest = EpisodeManifest(**{**_decode_older(data), "schema_version": MANIFEST_SCHEMA_VERSION})
+    manifest.evidence = _readable_evidence(manifest.evidence)
     # Paths are not caller data: they must be exactly the canonical names for the episode index.
     if not isinstance(manifest.episode_index, int) or manifest.episode_index < 0:
         raise ValueError(f"{path}: invalid episode_index {manifest.episode_index!r}")

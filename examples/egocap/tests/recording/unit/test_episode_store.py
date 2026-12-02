@@ -509,3 +509,18 @@ def test_a_version_newer_than_this_reader_is_still_refused(tmp_path: Path) -> No
     manifest_path(tmp_path, 1).write_text(json.dumps(data))
     found, problems = scan_manifests(tmp_path)
     assert [m.episode_index for m in found] == [0] and "schema_version" in problems[0]
+
+
+def test_evidence_that_is_not_an_object_reads_as_none_and_a_damaged_block_is_dropped(tmp_path: Path) -> None:
+    manifest = _manifest(0)
+    manifest.evidence = {"timing": {"a": 1}, "capture_session": {"b": 2}}
+    write_manifest(tmp_path, manifest)
+    file = manifest_path(tmp_path, 0)
+    assert read_manifest(file).evidence == manifest.evidence
+    data = json.loads(file.read_text())
+    for evidence, expected in [
+        ("damaged", None),
+        ({"timing": [1], "capture_session": {"b": 2}}, {"capture_session": {"b": 2}}),
+    ]:
+        file.write_text(json.dumps({**data, "evidence": evidence}))
+        assert read_manifest(file).evidence == expected

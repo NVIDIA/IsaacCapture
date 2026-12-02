@@ -190,7 +190,7 @@ count starts at zero when the take begins, so items offered before it are in no 
   with totals per side and reason. Reason codes: 1 wrist invalid, 2 non-finite pose, 3 malformed hand
   fields; 0 means that side had a pose and the row was omitted because the other side had none. A missing
   tracking sequence that no run covers is a gap of unknown cause.
-- `status`: `complete`, `partial` (a stage could not be read, or the take was interrupted) or
+- `status`: `complete`, `partial` (a stage's counters or the LiveKit timing could not be read, or the take was interrupted) or
   `unavailable`; `unavailable` lists the stages that could not be read and `interrupted` gives the reason.
 
 An interrupted take keeps the same evidence in its manifest, with the row counts so far. It stays `WRITING`
