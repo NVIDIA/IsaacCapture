@@ -1522,7 +1522,7 @@ def test_a_fit_whose_clicks_do_not_pin_the_hand_down_is_shown_for_review_and_is_
     assert summary["fits"]["right"] == fit_entry(clicks=PINNING, frames=3)
     reason = (
         "The clicks on the left hand do not pin the offset down yet. Click on frames where the hand is held "
-        "differently, and on fingertips that are not in a line, and fit again"
+        "differently, and on fingertips that are not in a line, and fit again."
     )
     assert summary["install"] == {"allowed": False, "reason": reason}
     assert refusal_of(lambda: session.install("alex", station)) == (409, reason)

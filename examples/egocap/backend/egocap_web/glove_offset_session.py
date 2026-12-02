@@ -475,7 +475,7 @@ class GloveOffsetSession:
         if loose:
             return (
                 f"The clicks on {_hands(loose)} do not pin the offset down yet. Click on frames where the "
-                "hand is held differently, and on fingertips that are not in a line, and fit again"
+                "hand is held differently, and on fingertips that are not in a line, and fit again."
             )
         return None
 
