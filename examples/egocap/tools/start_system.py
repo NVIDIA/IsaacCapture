@@ -420,7 +420,12 @@ def _whole_number(value: Any, key: str, said: str, least: int, most: int | None 
         value = int(value)
     whole = isinstance(value, int) and not isinstance(value, bool)
     if not whole or value < least or (most is not None and value > most):
-        raise StartupError(f"the sender config's {key} must be a whole number {said}, got {value!r}")
+        # Said with the sender's own rule, so that the refusal of a profile that used to start reads as what
+        # it is: the sender would have refused the same value after the deploy.
+        raise StartupError(
+            f"the sender config's {key} must be a whole number {said}, got {value!r} "
+            "(the sender reads a whole number here and refuses a fraction or a word)"
+        )
     return value
 
 
@@ -762,10 +767,11 @@ def plan_stream_rectification(
 
 
 def refuse_one_lens_for_two_cameras(streams: Sequence[BridgedStream], directory: Path) -> None:
-    """Refuse to correct two bridged streams from calibration files that are one file by their content: a lens
+    """Refuse to correct two bridged streams from calibration files that are the same byte for byte: a lens
     file copied under a second role's name describes one of the two cameras and bends the other's picture.
 
-    Asked before any stream is planned, of the files' bytes alone. A file that cannot be read is left to the
+    Asked before any stream is planned, of the files' bytes alone: a copy saved again with other bytes is not
+    seen here. A file that cannot be read is left to the
     planning of its own stream, which says so in its own sentence.
     """
     seen: dict[str, BridgedStream] = {}
@@ -795,11 +801,16 @@ def plan_rectifications(
     enabled = enabled_rectifications(directory)
     refuse_one_lens_for_two_cameras([stream for stream in streams if stream.role in enabled], directory)
     planned: dict[str, StreamRectification] = {}
+    # Beside a corrected camera an uncorrected one is easy to miss on the page, so its line is a warning.
+    mixed = any(stream.role in enabled for stream in streams)
     for stream in streams:
         entry = enabled.get(stream.role)
         # A stream without a role, or whose role has no entry switched on, is published as it arrives.
         if entry is None:
-            print(f"stream {stream.name!r}: published as received; no rectification is switched on for it")
+            print(
+                f"{'WARNING: ' if mixed else ''}stream {stream.name!r}: published as received; "
+                "no rectification is switched on for it"
+            )
             continue
         rectification = planned[stream.name] = plan_stream_rectification(
             stream, entry, directory, run_dir, several=len(streams) > 1

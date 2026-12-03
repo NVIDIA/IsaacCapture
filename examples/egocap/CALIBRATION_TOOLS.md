@@ -2098,6 +2098,7 @@ WARNING: stream 'head': <a warning of the plan>
 WARNING: stream 'head': head_camera_intrinsics.json is not stamped for a camera, so it cannot be checked against the camera in this role (a profile's only stream; among several this is a refusal)
 WARNING: head_camera_extrinsics.json was made with another tracking source or another tool: calibrate again
 stream 'head': published as received; no rectification is switched on for it
+WARNING: stream 'left_wrist': published as received; no rectification is switched on for it
 WARNING: the rectification plan switches on wrist_left, which no bridged stream fills; that camera is not rectified
 rectification is off (--no-rectify): the video is published as received
 sender config <path>: 3 streams at 30 fps, 12 Mbit/s in all ('head' 4, 'left_wrist' 4, 'right_wrist' 4), release egocap-start
@@ -2144,9 +2145,9 @@ error: <profile> still holds placeholders (sipl.platform_config_json, streams[0]
 error: the sender config gives streams 'head' and 'left_wrist' the same camera (cameras[0].device 0); give each stream the device of its own camera
 error: the sender config must give streams[1] exactly one camera: cameras is a list of one entry that names its device, since a mono stream has one camera
 error: the sender config's streams[1].id must be a name, not a list or a mapping
-error: the sender config's streams[1].output.fps must be a whole number of frames a second, got 29.97
-error: the sender config's streams[2].output.bitrate_mbps must be a whole number of megabits a second, got '4M'
-error: the sender config's network.port must be a whole number from 1 to 65535, got 70000
+error: the sender config's streams[1].output.fps must be a whole number of frames a second, got 29.97 (the sender reads a whole number here and refuses a fraction or a word)
+error: the sender config's streams[2].output.bitrate_mbps must be a whole number of megabits a second, got '4M' (the sender reads a whole number here and refuses a fraction or a word)
+error: the sender config's network.port must be a whole number from 1 to 65535, got 70000 (the sender reads a whole number here and refuses a fraction or a word)
 ```
 
 The last six are what the sender itself would refuse, but only once it is deployed and started; they hold for a
