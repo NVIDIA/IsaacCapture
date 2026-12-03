@@ -249,6 +249,8 @@ function CopyPanel({
     if (role === null) return { words: "Not chosen: the take's session keeps each camera's calibration under its role.", warns: true };
     const lens = description.lenses[role] ?? null;
     if (lens === null) return { words: "The take's session holds no calibration for this role: the station's current one is used if there is one, and the copy says so.", warns: true };
+    // A file that is there and cannot be read is no calibration in use: the copy leaves its camera out.
+    if ((lens.problem ?? null) !== null) return { words: `The take's ${lens.file} cannot be used (${lens.problem}), so this video would be left out.`, warns: true };
     if (lens.camera !== null && lens.camera !== camera.camera) return { words: `The take's ${lens.file} was solved for camera ${lens.camera}, so this video would be left out: choose the role this camera filled when the take was recorded.`, warns: true };
     return { words: `Corrected with the take's own ${lens.file}.`, warns: false };
   };
@@ -602,7 +604,7 @@ export function TakeScreen({ controlToken, take, backend, copy, plans, onBack }:
               step={1}
               value={at}
               aria-label="Frame"
-              aria-valuetext={`Frame ${at} of 0 to ${last}`}
+              aria-valuetext={`Frame ${at}, last frame ${last}`}
               aria-describedby={`${id}-keys`}
               onChange={(event) => goTo(Number(event.target.value))}
               onKeyDown={onSliderKey}
@@ -611,7 +613,7 @@ export function TakeScreen({ controlToken, take, backend, copy, plans, onBack }:
               Next frame
             </button>
             <output className="take-scrub-where" aria-live="off">
-              {shown === null ? `Frame ${at} of 0 to ${last}` : `Frame ${shown.frame} of 0 to ${Math.max(0, shown.frames - 1)} · ${seconds(shown.time_s)} of ${seconds(shown.duration_s)}`}
+              {shown === null ? `Frame ${at}, last frame ${last}` : `Frame ${shown.frame}, last frame ${Math.max(0, shown.frames - 1)} · ${seconds(shown.time_s)} of ${seconds(shown.duration_s)}`}
               {behind ? ` · reading frame ${at}…` : ""}
             </output>
           </div>

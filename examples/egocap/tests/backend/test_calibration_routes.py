@@ -26,7 +26,7 @@ from fastapi.testclient import TestClient
 from egocap.calibration import files, rectification_files, station_store
 from egocap.calibration.board import BoardSpec
 from egocap.recording.episode_layout import write_episode_attributes
-from egocap_web import calibration_routes, rectification_routes
+from egocap_web import calibration_routes, rectification_routes, rectification_service
 from egocap_web.app import app as real_app
 from egocap_web.calibration_frames import WatchedLiveKitSource
 from egocap_web.calibration_service import ANOTHER_SOLVE, BATCH_ENDED, NO_TRACKING_RECORDED, CalibrationService
@@ -1002,6 +1002,10 @@ def test_the_real_application_serves_every_calibration_route_and_each_asks_for_t
         client.put("/api/operator-settings", json={"camera_roles": {"ego": "head_human_camera"}}, headers=auth)
         overview = client.get(ROOT, headers=auth)
         assert overview.status_code == 200 and overview.json()["last_camera_take"] is None
+        # The listing was planned on the planning worker, which the application lets go when it stops.
+        assert client.get(f"{ROOT}/rectification", headers=auth).status_code == 200
+        assert rectification_service._PLANNER is not None
+    assert rectification_service._PLANNER is None
 
 
 def test_the_real_application_records_a_calibration_take_and_gives_the_operators_task_back(
@@ -1161,7 +1165,7 @@ def test_the_real_application_records_a_calibration_take_and_gives_the_operators
             foreign = {"T_headset_camera": synthetic.T_HEADSET_CAMERA.tolist()}
             (calibration / "head_camera_extrinsics.json").write_text(json.dumps(foreign))
             files = {row["name"]: row for row in client.get(ROOT, headers=auth).json()["files"]}
-            assert files["head_camera_extrinsics.json"]["problem"].endswith("calibrate again")
+            assert files["head_camera_extrinsics.json"]["problem"].endswith("calibrate again to stamp it")
             (calibration / "head_camera_extrinsics.json").write_text(json.dumps(POSITION))
             files = {row["name"]: row for row in client.get(ROOT, headers=auth).json()["files"]}
             assert "problem" not in files["head_camera_extrinsics.json"]
@@ -1217,6 +1221,14 @@ def test_the_real_application_refuses_the_lens_of_a_corrected_camera_and_records
             client.put("/api/operator-settings", json={"camera_roles": {"ego": "head_human_camera"}}, headers=auth)
             overview = client.get(ROOT, headers=auth).json()
             assert overview["cameras"][0]["rectified"] is True
+            # A copy of the run's that went away is written again before a session opens: the coordinator is
+            # given that file work to do in a thread, and its configuration does none.
+            copies = sorted(run.glob("session_*.json"))
+            assert copies
+            copies[0].unlink()
+            app_module._session_calibration_assets(context.coordinator.before_session_opens.__self__)
+            assert not copies[0].exists()
+            assert context.coordinator.before_session_opens() is None and copies[0].is_file()
             # The lens of a camera whose video is being corrected is not calibrated, by take or by solve.
             lens = client.post(f"{ROOT}/recording", json={**CAMERA_TAKE, "mode": "intrinsic"}, headers=auth)
             assert (lens.status_code, lens.json()) == (409, {"detail": RECTIFIED_NOW})
@@ -1461,3 +1473,27 @@ def test_the_real_application_holds_every_take_while_the_launchers_report_cannot
             assert sorted(path.name for path in run.iterdir()) == ([] if damage == "missing" else [report.name])
     finally:
         server.stop()
+
+
+async def test_both_tools_routes_answer_through_one_helper():
+    """What a service returned, or the refusal it raised with what it carries: written once, for both route
+    modules."""
+    from egocap_web import calibration_common
+
+    async def returns() -> dict:
+        return {"phase": "idle"}
+
+    async def refuses() -> dict:
+        raise calibration_common.CalibrationRefusal(409, "a take is being recorded", {"role": "ego"})
+
+    answered = await calibration_common.answer(returns())
+    assert (answered.status_code, json.loads(answered.body)) == (200, {"phase": "idle"})
+    assert answered.headers["cache-control"] == "no-store"
+    refused = await calibration_common.answer(refuses())
+    assert (refused.status_code, json.loads(refused.body)) == (
+        409,
+        {"role": "ego", "detail": "a take is being recorded"},
+    )
+    for module in (calibration_routes, rectification_routes):
+        assert module.answer is calibration_common.answer
+        assert not hasattr(module, "_answer")

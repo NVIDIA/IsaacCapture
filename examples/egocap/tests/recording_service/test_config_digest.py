@@ -65,6 +65,13 @@ def test_a_changed_threshold_or_algorithm_version_changes_the_full_digest_but_no
     assert impl._digest(base) != before and impl._layout_digest(base) == impl._layout_digest(stricter)
 
 
+def test_what_an_exempt_take_is_let_off_does_not_change_either_digest():
+    base = _config()
+    let_off = dataclasses.replace(base, qc=dataclasses.replace(base.qc, not_required_when_exempt=("tracker",)))
+    assert impl._digest(base) == impl._digest(let_off)
+    assert impl._layout_digest(base) == impl._layout_digest(let_off)
+
+
 def test_where_the_thresholds_were_read_from_does_not_change_either_digest():
     base = _config()
     edited_file = dataclasses.replace(

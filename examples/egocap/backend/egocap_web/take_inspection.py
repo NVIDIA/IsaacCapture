@@ -24,7 +24,8 @@ is asked of the record its session keeps of it, by the recorder's own reading
 (``rectified_copy.recorded_outcome``). One request decodes one frame and answers with the views asked
 for, each no larger than a cap. Stepping through a video would otherwise start a decoder and seek for every
 step, so the video being looked at stays open, with the frames decoded last, until another is opened or
-nothing has asked for a while. All of it runs on the planning worker, one piece at a time.
+nothing has asked for a while. Describing a take and showing a frame run on the planning worker, one piece at a
+time; listing folders opens no video and runs on a thread of the default pool, so it does not wait behind them.
 
 What a take's files claim is weighed before it is believed, because memory would otherwise be bounded by the
 take and not by the backend. A take that claims more frames than a day of recording holds (``MAX_TAKE_FRAMES``)
@@ -116,6 +117,8 @@ AS_RECEIVED, RECORDED_CORRECTED, UNKNOWN = "as_received", "corrected", "unknown"
 
 NOT_A_FOLDER = "that folder is not in the recording output"
 TAKE_UNREADABLE = "the take could not be opened: its recorded data is damaged"
+#: What a take's description says of a lens file its session holds and this software cannot read.
+LENS_UNREADABLE = "the file could not be read, or is in a newer layout than this software reads"
 #: Why two of the three views are not shown of a take whose video was corrected when it was recorded.
 LENS_VIEW_NOT_KEPT = (
     "this take was recorded already corrected: the picture the lens delivered was not kept, and it cannot be made "
@@ -389,7 +392,8 @@ def _record_problem(episode: Path, camera: str, video_size_wh: tuple[int, int]) 
 
 def _session_lenses(episode: Path) -> dict[str, dict[str, Any] | None]:
     """For each camera role, the lens calibration the take's own session holds: its file's facts, or None when
-    the session holds none for the role. A file that cannot be read is named with nothing else known of it.
+    the session holds none for the role. A file that cannot be read is named with nothing else known of it but
+    that (``problem``): a copy leaves its camera out, so it must not read as the calibration in use.
     Reads files."""
     sessions = take_sessions(episode)
     lenses: dict[str, dict[str, Any] | None] = {}
@@ -404,7 +408,8 @@ def _session_lenses(episode: Path) -> dict[str, dict[str, Any] | None]:
             # A layout newer than this build reads: its keys may mean something else there, so none is taken.
             files.refuse_newer_layout(record, held.name)
         except CalibrationFileError:
-            record = {}
+            lenses[role] = {**_calibration_facts(held.name, {}), "problem": LENS_UNREADABLE}
+            continue
         lenses[role] = _calibration_facts(held.name, record)
     return lenses
 
@@ -445,6 +450,9 @@ class _OpenVideo:
     recorded_note: str | None
     #: Why the record of a corrected video's correction does not describe this video, or None when it does.
     record_problem: str | None
+    #: That the video declares another number of frames than the take's times have rows, or None when it does
+    #: not: frame ``i`` may then not be row ``i``, and the time shown beside a picture not its own.
+    count_problem: str | None
     #: The index of the frame the decoder gives next.
     position: int = 0
     #: The frames decoded last, by index, the one used last at the end.
@@ -614,7 +622,32 @@ def _open_video(episode: Path, camera: str) -> _OpenVideo:
         raise CalibrationRefusal(409, bounded(f"this take holds no frames of camera {camera!r}"))
     recorded, applied, note = _how_recorded(episode, camera)
     problem = _record_problem(episode, camera, size) if recorded == RECORDED_CORRECTED else None
-    return _OpenVideo(episode, camera, capture, times, fps, size, recorded, applied, note, problem)
+    declared = int(capture.get(cv2.CAP_PROP_FRAME_COUNT))
+    return _OpenVideo(
+        episode,
+        camera,
+        capture,
+        times,
+        fps,
+        size,
+        recorded,
+        applied,
+        note,
+        problem,
+        _count_problem(declared, len(times)),
+    )
+
+
+def _count_problem(declared: int, recorded: int) -> str | None:
+    """The sentence for a video that declares another number of frames than the take recorded, else None. A
+    warning and no refusal: a container's count can be absent or wrong while every frame is there."""
+    # A container that states no count says nothing either way.
+    if declared <= 0 or declared == recorded:
+        return None
+    return (
+        f"The video declares {declared} frames and the take recorded {recorded}, so a picture may be shown "
+        "with another frame's time."
+    )
 
 
 # --- the views of a frame ---------------------------------------------------------------------------------------
@@ -821,6 +854,9 @@ def _frame_reply(video: _OpenVideo, request: FrameRequest, take: str) -> dict[st
     if size_wh(frame) != video.size_wh:
         raise CalibrationRefusal(409, f"{video.camera}.mp4 changes its picture size; the take is damaged")
     headline, calibration = _headline(video, request)
+    # Said with every frame: which pictures stand beside the wrong time cannot be told from the count alone.
+    if video.count_problem is not None:
+        headline = f"{headline} {video.count_problem}"
     return finite(
         {
             "take": take,

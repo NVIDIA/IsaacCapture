@@ -19,14 +19,13 @@ which decides everything and refuses with a sentence for the operator.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable
 from typing import Any
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from . import recordings
-from .calibration_common import NOT_READY, CalibrationRefusal, admitted, admitted_body, refused, reply
+from .calibration_common import NOT_READY, admitted, admitted_body, answer, reply
 
 router = APIRouter(prefix="/api/calibration/rectification")
 
@@ -41,14 +40,6 @@ def _not_ready() -> JSONResponse:
     return reply({"detail": NOT_READY}, 503)
 
 
-async def _answer(work: Awaitable[dict[str, Any]]) -> JSONResponse:
-    """The reply to a service call: what it returned, or the refusal it raised."""
-    try:
-        return reply(await work)
-    except CalibrationRefusal as refusal:
-        return refused(refusal)
-
-
 @router.get("")
 async def read_rectification(request: Request) -> JSONResponse:
     """For each camera role: its calibration, the correction saved for it, what this run applies, and whether
@@ -57,7 +48,7 @@ async def read_rectification(request: Request) -> JSONResponse:
     if refusal is not None:
         return refusal
     tool = _tool(request)
-    return _not_ready() if tool is None else await _answer(tool.listing())
+    return _not_ready() if tool is None else await answer(tool.listing())
 
 
 @router.post("/preview")
@@ -67,7 +58,7 @@ async def preview_rectification(request: Request) -> JSONResponse:
     if body is None:
         return refusal  # type: ignore[return-value]
     tool = _tool(request)
-    return _not_ready() if tool is None else await _answer(tool.preview(body))
+    return _not_ready() if tool is None else await answer(tool.preview(body))
 
 
 @router.put("/plan")
@@ -78,7 +69,7 @@ async def save_rectification(request: Request) -> JSONResponse:
     if body is None:
         return refusal  # type: ignore[return-value]
     tool = _tool(request)
-    return _not_ready() if tool is None else await _answer(tool.save_plan(body))
+    return _not_ready() if tool is None else await answer(tool.save_plan(body))
 
 
 def _take_reader(request: Request) -> tuple[Any | None, JSONResponse | None]:
@@ -98,7 +89,7 @@ async def list_takes(request: Request) -> JSONResponse:
     tool, refusal = _take_reader(request)
     if tool is None:
         return refusal  # type: ignore[return-value]
-    return await _answer(tool.takes.takes(request.query_params.get("path", "")))
+    return await answer(tool.takes.takes(request.query_params.get("path", "")))
 
 
 @router.get("/take")
@@ -108,7 +99,7 @@ async def describe_take(request: Request) -> JSONResponse:
     tool, refusal = _take_reader(request)
     if tool is None:
         return refusal  # type: ignore[return-value]
-    return await _answer(tool.takes.describe(request.query_params.get("take")))
+    return await answer(tool.takes.describe(request.query_params.get("take")))
 
 
 @router.post("/take/frame")
@@ -121,7 +112,7 @@ async def read_take_frame(request: Request) -> JSONResponse:
     _host, body, refusal = await admitted_body(request)
     if body is None:
         return refusal  # type: ignore[return-value]
-    return await _answer(tool.takes.frame(body))
+    return await answer(tool.takes.frame(body))
 
 
 @router.get("/copy")
@@ -132,7 +123,7 @@ async def read_copy(request: Request) -> JSONResponse:
     if refusal is not None:
         return refusal
     tool = _tool(request)
-    return _not_ready() if tool is None else await _answer(tool.copies.overview())
+    return _not_ready() if tool is None else await answer(tool.copies.overview())
 
 
 @router.post("/copy")
@@ -142,7 +133,7 @@ async def start_copy(request: Request) -> JSONResponse:
     if body is None:
         return refusal  # type: ignore[return-value]
     tool = _tool(request)
-    return _not_ready() if tool is None else await _answer(tool.copies.start(body))
+    return _not_ready() if tool is None else await answer(tool.copies.start(body))
 
 
 @router.post("/copy/cancel")
@@ -152,4 +143,4 @@ async def cancel_copy(request: Request) -> JSONResponse:
     if body is None:
         return refusal  # type: ignore[return-value]
     tool = _tool(request)
-    return _not_ready() if tool is None else await _answer(tool.copies.cancel())
+    return _not_ready() if tool is None else await answer(tool.copies.cancel())

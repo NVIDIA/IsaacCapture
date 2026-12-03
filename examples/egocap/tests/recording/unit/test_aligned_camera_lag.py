@@ -219,6 +219,7 @@ def foreign_extrinsics(**stated):
 
 
 MADE_ELSEWHERE = "head_camera_extrinsics.json was made with another tracking source or another tool"
+STATES_NO_SOURCE = "head_camera_extrinsics.json does not state its pose source"
 
 
 def write_session(root, *, tracking_latency_s=None, timing="recorder", head_extrinsics=None):
@@ -377,10 +378,10 @@ def test_the_same_take_in_a_session_without_the_extrinsics_file_is_aligned_on_it
         (extrinsics(camera_latency_s=1.5), "states no usable camera_latency_s"),
         (extrinsics(camera_latency_s=True), "states no usable camera_latency_s"),
         # A lag found against another tracking source's times, however well formed, is not this take's.
-        (foreign_extrinsics(camera_latency_s=LAG_S, tracking_latency_s=0.0), MADE_ELSEWHERE),
+        (foreign_extrinsics(camera_latency_s=LAG_S, tracking_latency_s=0.0), STATES_NO_SOURCE),
         (foreign_extrinsics(camera_latency_s=LAG_S, pose_source="another"), MADE_ELSEWHERE),
-        (foreign_extrinsics(camera_latency_s=LAG_S, pose_source=None), MADE_ELSEWHERE),
-        (foreign_extrinsics(), MADE_ELSEWHERE),
+        (foreign_extrinsics(camera_latency_s=LAG_S, pose_source=None), STATES_NO_SOURCE),
+        (foreign_extrinsics(), STATES_NO_SOURCE),
         (b"{not json", "head_camera_extrinsics.json is not valid JSON"),
         (b"[0.0625]", "head_camera_extrinsics.json does not hold a JSON object"),
         (b"\xff\xfe", "head_camera_extrinsics.json is not valid JSON"),

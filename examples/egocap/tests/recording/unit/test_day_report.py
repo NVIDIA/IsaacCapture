@@ -321,6 +321,11 @@ def test_a_studio_corrected_after_recording_is_the_one_reported_for_a_session_an
     attributes = {"recorded_at": f"{DAY}; 08-21-00", "studio": "Larder"}
     (session / "episode_1" / "zarr.json").write_text(json.dumps({"attributes": attributes}))
     assert studios() == ["Pantry", "Larder", "Pantry"]
+    # Two labels in one folder is what a correction stopped part-way leaves, so the session says so.
+    assert build_day_report(tmp_path, DAY)["sessions"][0]["notes"] == [
+        f"The takes in {SESSION} carry more than one studio (Larder, Pantry). If a studio correction was "
+        "interrupted, correct the studio again."
+    ]
     for unusable in ("", "  ", 7):
         (session / "episode_1" / "zarr.json").write_text(json.dumps({"attributes": {"studio": unusable}}))
         assert studios()[1] == "Pantry"
@@ -347,6 +352,8 @@ def test_a_studio_corrected_after_recording_is_the_one_reported_for_a_session_an
     (tmp_path / group / "zarr.json").write_text(json.dumps({"attributes": {**stamp, "studio": "Pantry"}}))
     # The take still to be routed keeps the studio it was recorded under, which is where it will be filed.
     assert routed() == ["Pantry", "Kitchen"]
+    # Different folders, different labels: nothing was interrupted.
+    assert build_day_report(tmp_path, DAY)["sessions"][1]["notes"] == []
     assert build_day_report(tmp_path, DAY)["sessions"][1]["episodes"][0]["location"] == f"{group}/episode_0"
 
 
