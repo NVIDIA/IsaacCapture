@@ -48,7 +48,7 @@ repository.
   | Upload needs attention | Something has to be done. Open the tab: it says what, in order. |
   | Upload needs attention: 3 takes held | Everything else is uploaded, and three takes are held because a file in them cannot be sent as it is. Open the tab: it says what to do. |
   | Uploading: 22 of 38 takes; 2 takes held | The line of whatever is going on, ending with the takes that are held meanwhile. |
-  | Upload up to date | Every finished batch is uploaded. |
+  | Upload up to date | Every finished batch is uploaded. Takes of a practice batch are never uploaded and do not count as waiting. |
 
 - **The Upload tab.** At the top, one sentence that says where upload stands, a line under it, the steps to
   take when something is wrong, and the buttons that apply. Under it: the last connection test, the "Upload
@@ -182,11 +182,48 @@ What goes where:
 | Pending | Nowhere until it is recovered or discarded |
 | Rejected, or discarded | Nowhere |
 | A calibration take | Nowhere |
+| Recorded in a practice batch | Nowhere |
 | Recorded with mock capture | Nowhere |
 | A corrected (rectified) copy of a take | Nowhere |
 
-A take recorded with mock capture is a practice take: it stays on the station. While the station records from
-mock capture the tab says so, and a batch of nothing but such takes is listed as "Mock capture".
+A take recorded with mock capture stays on the station. While the station records from mock capture the tab
+says so, and a batch of nothing but such takes is listed as "Mock capture".
+
+### Practice batches
+
+A practice batch is for takes that are not data: a new operator learning the station, a rehearsal of a task, a
+trial of a new set-up. It is recorded with the real devices and is like any other batch in every way but one:
+**nothing of it ever leaves the station.**
+
+- **Start one** on the recording page with **New practice batch**, beside New batch. The batch that was open
+  ends, as with New batch. What a batch is, is chosen as it starts and cannot be changed afterwards. If the
+  station cannot note the practice batch on its recordings disk, it refuses to start one and says so: the
+  batch is then still a real batch, and the page does not say practice.
+- **While it lasts** the recording page shows a standing mark, "Practice batch", above the Record button and
+  beside the recording state at the top, all the time, so that nobody records real data into it by mistake.
+  The batch's count reads "Practice takes saved". **New batch** and the `r` key start another practice batch.
+- **Every take recorded in it** is marked as practice in its own record when it starts. It is recorded,
+  checked, kept, flagged or rejected and time-aligned like a real take, so that practice shows what a real
+  take would have shown. The mark cannot be taken off: a practice take never becomes data, and a take
+  recorded in a real batch cannot be made a practice take afterwards.
+- **Practice lasts until you end it on purpose.** Press **End practice** in the mark. The page asks "End
+  practice? Takes recorded from now on are data: they are uploaded like every other take.", and only **End
+  practice and record data** ends it; **Stay in practice** changes nothing. Nothing else ends practice: not
+  New batch or the `r` key, not a batch the station ends by itself (a change of station, new glove
+  calibration files), not End of day, not a restart of the station's services, and not a page that was open
+  since before an update. A station left in practice in the evening is in practice the next morning, with
+  its mark on the page. If the station cannot remove its note of practice from the recordings disk, it
+  refuses to end practice and says so.
+- **Upload.** A practice take is never uploaded, by Upload now, by "Upload automatically", by a retry or after
+  the destination was changed. The Upload tab says how many practice takes are held back, lists the batch as
+  "Practice", and the day's report says "Practice: never uploaded" for each. End of day leaves an open practice
+  batch open, since nothing of it is to be sent.
+- **The day's counts.** End of day lists practice takes in their batch, each with what became of it and the
+  word "Practice", and counts them in a tile of their own. They are in none of the day's other counts, and
+  their time is not in the hours of data the station's daily log records.
+
+If real data was recorded into a practice batch by mistake, it stays on the station: copy it by hand, with
+whoever receives the data, and record what is needed again in a real batch.
 
 With a take go the files the recorder itself wrote beside it: its configuration, the batch's metadata and the
 calibration files it kept with the batch. Those are the camera calibration files with their statement of how
@@ -322,8 +359,8 @@ for as long as the station's services run: leave the station running until the h
 With the switch off, saving ends nothing and sends nothing; press Upload now on the card when you want it sent.
 While a take is being recorded the batch cannot be ended: the card says so and offers Try again.
 
-The report's list of takes has an Upload column: "Uploaded" with the time, "Waiting", "Never", or "Mock capture:
-never uploaded". The report says
+The report's list of takes has an Upload column: "Uploaded" with the time, "Waiting", "Never", "Practice: never
+uploaded" or "Mock capture: never uploaded". The report says
 whether each take was uploaded, never where to, and the report itself is never uploaded.
 
 ### The settings file
@@ -374,8 +411,8 @@ can hold recording.
    `access_key_id`, `secret_key` or `secret_access_key` anywhere in it, or an `upload` section that holds
    anything but `true` or `false`. A station file can sit in a source tree, so neither belongs in it:
    remove the field. Where recordings go and the key are entered on the page.
-2. **Practice takes stay on the station.** A take recorded while the capture side serves its mock, or replays a
-   recording, is never uploaded. The backend writes that into the take's own record when the take starts, from
+2. **Takes recorded with mock capture stay on the station.** A take recorded while the capture side serves its
+   mock, or replays a recording, is never uploaded. The backend writes that into the take's own record when the take starts, from
    what the capture side says of itself; nothing on the page sets or clears it. The Upload tab says so while the
    station records from mock capture, and lists such a batch as "Mock capture". A take whose record does not
    say where it came from (one recorded before this mark existed, or by a recorder that was not told) is
@@ -384,7 +421,8 @@ can hold recording.
    many there are and that they are sent as real takes, before it sends them. One case is not known to the
    station: camera pictures arrive from the video sender, which does not say whether it plays made-up frames.
    A mock video sender behind a live capture server gives takes that count as real and are uploaded; do not
-   run one on a station that uploads.
+   run one on a station that uploads. Takes recorded with the real devices that are not data are recorded in
+   a practice batch: see [Practice batches](#practice-batches).
 3. **One login for the station.** The destination and the key belong to the login the station's services run
    under. Another login of the same computer has neither, and can be given a key of its own.
 4. **The login's configuration folder is in its usual place.** The settings are kept in
@@ -493,6 +531,11 @@ What holds everywhere:
   while it is written.
 - **Every take says where its capture came from.** The mark is written by the recorder for every take it
   starts, the page's and a calibration tool's alike, and is kept through a recovery.
+- **One rule keeps a take on the station.** `upload_plan.stays_on_station` reads a take's own record: a
+  practice take (`practice`), or one recorded with mock capture (`synthetic_capture`). It is asked first for
+  every take a batch is planned from, and the plan is the one thing every send starts from: Upload now, the
+  switch, Retry now, the slow timer after a stop, End of day, a changed destination and a corrected label all
+  send what the plan lists and nothing else.
 - **Sentences are the backend's.** Every sentence an operator reads is in `upload_text.py` or composed in
   `upload_status.py` from counts, sizes and times. The page shows them as sent and adds button labels, the
   form's own labels and hints, the Forget key question, the notice described under
@@ -693,6 +736,26 @@ All are in [`pyproject.toml`](pyproject.toml), the two runtime ones as regular d
   when it starts (`synthetic_capture` in the take's manifest, set by the recording session from the capture
   side's own report) and is never uploaded, whatever the checks made of it. The page cannot set or clear the
   mark. A take whose record does not say is treated as a real take.
+- A take recorded in a practice batch is marked so in its own record when it starts (`practice` in the take's
+  manifest, record version 7; an older record has none and reads as not practice). The mark is the batch's:
+  the recording coordinator holds whether the batch being recorded is a practice batch
+  (`RecordingSessionCoordinator.practice`), changes it only in `new_batch` once the session of the batch
+  before is released, and hands it to every take's start. So one recording session holds takes of one kind,
+  no command of a take can set or clear it, and nothing rewrites it afterwards. `new_batch(practice=None)`,
+  which every rotation that no operator chose uses, keeps what the batch before was, and so does a command
+  of the page that names no kind (a page from before practice batches). The page sends `true` from New batch
+  while in practice and `false` only from End practice, once its question was answered. A practice batch is
+  also noted in a small file under the recording output (`recording_session.PRACTICE_MARKER`), written whole
+  (beside its place, synced, renamed) as the batch starts and removed when practice ends, so that a backend
+  that starts again goes on in practice; a note that cannot be looked at is taken for one that is there. A
+  change of kind whose note cannot be written or removed is refused (`PRACTICE_NOT_NOTED`,
+  `PRACTICE_NOT_CLEARED`, each with a sentence in `recording_command.py`), and the kind in memory stays what
+  it was: what the page shows and what a restart finds never differ. Only a record that says exactly `false`
+  is a real take: any other word there keeps the take on the station, and a record of version 7 that lacks
+  the word is refused by `read_manifest` as unreadable, so it is reported and never sent. What counts as practice has one reading,
+  `egocap.analytics.day_report.is_practice`, which the day's report and upload both ask.
+- A practice take is time-aligned like any kept take. Its aligned copy is never uploaded either: copies are
+  sent only for takes the plan lists.
 - A closed batch can still change: a task correction at End of day marks the corrected takes to be sent again.
   A take whose files change while it is being sent is sent again as well; it is not recorded as uploaded until
   what was sent is what is on disk.
@@ -797,6 +860,10 @@ and from a keychain held in memory by the tests.
   not marked as a mock take, and is uploaded, is known only from the tests.
 - **A mock video sender behind a live capture server is not known to the station.** Its takes count as real
   and are uploaded.
+- **Practice batches.** That a practice batch's takes carry the mark and are not uploaded is known from the
+  tests, with takes recorded through the real recorder from frames built in the test and the storage stand-in.
+  No practice batch was recorded with real devices, and none stood beside a real batch on a station that
+  uploads to a real storage.
 - **Whether a far device is told apart** depends on there being no silent forwarder on the station: a tunnel
   through which a far browser opens what it calls `localhost`, or a proxy that adds no forwarding header and
   rewrites the page's address. The backend's rule and the page's own check of the address it was opened under

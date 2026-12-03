@@ -58,7 +58,8 @@ export type UploadLineShape = "off" | "waiting" | "active" | "paused" | "retry" 
 /** An extra line above the state line: `remote` (the page is open on another device), `address` (it is open on
  * the station computer, at an address that does not name it), `memory` (the station has no keychain, so the key
  * is held in memory), `key_left` (an earlier key may still be in a keychain that could not be reached), `mock`
- * (the station records from mock capture, whose takes are never uploaded), `takes_held` (takes are held over a
+ * (the station records from mock capture, whose takes are never uploaded), `practice` (how many takes of
+ * practice batches are held back on the station, which are never uploaded), `takes_held` (takes are held over a
  * file that cannot be sent as it is, while others wait or are being sent) or `state_unreadable` (upload's own
  * record could not be read when the station's services started). */
 export interface UploadNotice {
@@ -142,7 +143,8 @@ export interface UploadBatch {
   word: string;
   /** `waiting`, `next`, `not_yet`, `uploading`, `paused`, `trying_again` (a request waits to be tried again, or
    * uploading stopped and is tried again by itself), `stopped`, `waiting_for_key`,
-   * `will_wait`, `uploaded`, `nothing` or `mock` (it holds only takes recorded with mock capture). */
+   * `will_wait`, `uploaded`, `nothing`, `mock` (it holds only takes recorded with mock capture) or `practice`
+   * (it was started as a practice batch, so nothing of it is uploaded). */
   state: string;
   /** How far it is, such as "22 of 38 takes, 2.3 GB of 4.0 GB"; empty when it has nothing to upload. */
   progress: string;
@@ -161,7 +163,8 @@ export interface UploadBatch {
   /** How much of it was sent, in bytes. */
   bytes_uploaded: number;
   /** Takes that are never uploaded, counted by why: `pending`, `rejected`, `discarded`, `calibration`, `mock`,
-   * `odd` (held: one of the take's files cannot be sent as it is), `missing`. */
+   * `practice` (recorded in a practice batch), `odd` (held: one of the take's files cannot be sent as it is),
+   * `missing`. */
   never: Record<string, number>;
 }
 
@@ -276,6 +279,9 @@ export interface UploadStatus {
   older_uploaded: number;
   /** The takes held over a file that cannot be sent as it is; the backend's sentences say what to do. */
   takes_held: UploadHeld;
+  /** How many takes of practice batches the listed batches hold: recorded and never uploaded. The notice
+   * `practice` says it in the backend's words while there are any. */
+  practice_takes: number;
   /** The backend's sentence while takes are still to send whose record does not say whether they are practice
    * takes: how many, and that they are sent as real takes. Null when there is none. */
   unmarked_note: string | null;
@@ -538,6 +544,7 @@ export function parseUploadStatus(value: unknown): UploadStatus {
     never_note: textOf(value.never_note),
     older_uploaded: numberOf(value.older_uploaded),
     takes_held: { batches: numberOf(held.batches), takes: numberOf(held.takes) },
+    practice_takes: numberOf(value.practice_takes),
     unmarked_note: typeof value.unmarked_note === "string" && value.unmarked_note !== "" ? value.unmarked_note : null,
     what_goes_where: rules.map((rule) => ({ take: textOf(rule.take), to: textOf(rule.to) })),
     what_goes_where_note: textOf(value.what_goes_where_note),

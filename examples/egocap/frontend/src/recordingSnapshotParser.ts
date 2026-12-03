@@ -237,6 +237,8 @@ export function parseRecordingSnapshot(raw: unknown): RecordingSnapshot | null {
       taskDetails: r.task_details === undefined ? "" : requireString(r.task_details),
       defaultOperator: requireNullableString(r.default_operator),
       autoFillOperatorName: requireBoolean(r.auto_fill_operator_name),
+      // Only a plain "yes" is a practice batch; a backend that predates practice batches sends none.
+      practice: r.practice === true,
       savedCount: requireNonNegativeSafeInt(r.saved_count),
       flaggedCount: countOrZero(r.flagged_count),
       quarantinedCount: countOrZero(r.quarantined_count),

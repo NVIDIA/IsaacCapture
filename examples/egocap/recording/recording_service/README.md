@@ -174,6 +174,11 @@ differs, and the manifest records it (`finalization: QUARANTINE`, then phase `QU
 - No studio folder can be named `_quarantine`: a studio name loses its leading underscores when it becomes a
   directory name.
 
+**Practice takes.** `start_episode(..., practice=True)` starts a take its operator records as practice. It is
+recorded, checked and finalized like any other; its manifest (`practice`) and, for a practice take only, its
+metadata say so, and a recovery keeps the mark. The service does nothing else with it: whoever delivers
+recordings reads the mark. A manifest written before the mark existed reads as not practice.
+
 **Exempt takes.** `start_episode(..., exempt_from_capture_checks=True)` starts a take the capture checks never
 judge, for a calibration recording that holds still or covers a lens on purpose. Storage integrity is still
 checked. The take is kept with the decision `SKIPPED`, and its manifest (`capture_checks_exempt`) and metadata

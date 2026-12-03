@@ -70,6 +70,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import os
 from collections.abc import Awaitable, Callable, Collection, Coroutine
 from dataclasses import dataclass, replace
 from enum import Enum
@@ -238,6 +239,80 @@ ReadinessCheck = Callable[[], tuple[bool, str | None]]
 _logger = logging.getLogger(__name__)
 
 
+#: Where a station notes that the batch being recorded is a practice batch, under the recording output: a
+#: backend that starts again finds it and goes on in practice.
+PRACTICE_MARKER = Path(".egocap") / "practice-batch"
+
+
+#: What a batch is refused with when its kind cannot be noted on disk. The command's handler knows both by
+#: their first words and says them to the operator in sentences of its own.
+PRACTICE_NOT_NOTED = "practice batch could not be noted"
+PRACTICE_NOT_CLEARED = "practice batch's note could not be removed"
+
+
+def _practice_was_left(marker: Path | None) -> bool:
+    """Whether the run before this one was recording a practice batch, by the marker it left.
+
+    A marker that cannot be looked at is taken for one that is there: a station that cannot tell goes on in
+    practice, where nothing leaves it, and the page says so until the operator ends practice. Where the
+    marker's folder is not a folder there can be no marker, and no practice batch could have been started.
+    """
+    if marker is None:
+        return False
+    try:
+        os.lstat(marker)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError as exc:
+        logger.warning("whether the last batch was a practice batch could not be read (%s)", type(exc).__name__)
+    return True
+
+
+def _write_marker(marker: Path) -> None:
+    """Put the marker in place whole and on the disk: written beside it, synced, renamed over it, and the
+    folder synced, so that a power cut leaves either no marker or a complete one."""
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    beside = marker.with_name(f"{marker.name}.writing")
+    try:
+        with open(beside, "w", encoding="utf-8") as handle:
+            handle.write("practice\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(beside, marker)
+    except OSError:
+        # Nothing half-written is left beside a marker that could not be put in place.
+        with contextlib.suppress(OSError):
+            beside.unlink()
+        raise
+    folder = os.open(marker.parent, os.O_RDONLY)
+    try:
+        os.fsync(folder)
+    finally:
+        os.close(folder)
+
+
+def _note_practice(marker: Path | None, practice: bool) -> bool:
+    """Leave the marker for a practice batch, or take it away for a real one; returns whether the disk now
+    says what was asked. Never raises: what failed is logged by its kind, and the caller refuses the batch,
+    so that what the page shows and what a restart would find never differ."""
+    if marker is None:
+        return True
+    try:
+        if practice:
+            _write_marker(marker)
+        else:
+            marker.unlink(missing_ok=True)
+    except NotADirectoryError:
+        # The marker's folder is not a folder: no marker can be there, which is what a real batch asks for.
+        return not practice
+    except OSError as exc:
+        logger.warning(
+            "the note of a %s batch could not be kept (%s)", "practice" if practice else "real", type(exc).__name__
+        )
+        return False
+    return True
+
+
 class RecordingSessionCoordinator:
     """Owns one ``RecordingService`` instance for this backend process's
     lifetime (one slot, ``self._service`` -- a close that fails to
@@ -261,8 +336,12 @@ class RecordingSessionCoordinator:
         watch_seconds: float | None = None,
         capture_facts: Callable[[], dict[str, Any] | None] | None = None,
         capture_is_synthetic: Callable[[], bool | None] | None = None,
+        practice_marker: Path | None = None,
     ) -> None:
         self._config_factory = config_factory
+        # The file that says, across a restart of the backend, that the batch being recorded is a practice
+        # batch. Without it (a test, a tool) a coordinator starts with a real batch and notes nothing.
+        self._practice_marker = practice_marker
         # Reads the capture session's own facts when a take stops; injected because this coordinator must not
         # import the capture client.
         self._capture_facts = capture_facts
@@ -370,6 +449,11 @@ class RecordingSessionCoordinator:
         #: on the event loop. It must not raise; what it finds is its owner's to report.
         self.before_session_opens: Callable[[], Any] | None = None
         self.on_batch_rotated: Callable[[], None] | None = None
+        #: Whether the batch being recorded is a practice batch: every take started in it is marked as
+        #: practice in its own record and never uploaded. Set only as a batch starts (``new_batch``), so one
+        #: recording session holds takes of one kind. A backend that starts goes on as the run before it
+        #: left off: a restart in the middle of a rehearsal must not turn what follows into data.
+        self._practice = _practice_was_left(practice_marker)
         #: Awaited when a take is asked for, with the take's operator and the tracking devices the take
         #: records with (None for all of them), before anything about the take is checked: what belongs to
         #: that operator is brought in line then (the glove service looks the operator's calibration files up
@@ -661,6 +745,8 @@ class RecordingSessionCoordinator:
                 exempt_from_capture_checks=frozen_context.exempt_from_capture_checks,
                 # Asked now, after the readiness recheck above: the capture session that take's frames come from.
                 synthetic_capture=self._capture_is_synthetic() if self._capture_is_synthetic is not None else None,
+                # What the batch was started as: it cannot change while this session is open.
+                practice=self._practice,
             )
         except Exception:
             # A start that failed after the take's record was written leaves that take waiting to be discarded.
@@ -1187,9 +1273,22 @@ class RecordingSessionCoordinator:
         await asyncio.sleep(delay)
         await self.refresh_pending()
 
-    async def new_batch(self) -> None:
+    @property
+    def practice(self) -> bool:
+        """Whether the batch being recorded is a practice batch, whose takes are never uploaded."""
+        return self._practice
+
+    async def new_batch(self, *, practice: bool | None = None) -> None:
         """Releases the current storage session, if any, and rotates the
         batch -- it does NOT eagerly open a replacement.
+        ``practice`` says what the new batch is: True for a practice batch,
+        False for a real one. None keeps what the batch before it was,
+        which is what every rotation that no operator chose does (a change
+        of station, new glove files, End of day) and what a page that does
+        not say gets: leaving practice is the operator's own, deliberate
+        step, never a side effect. A change of kind that cannot be noted
+        on disk is refused after the old session was closed: the next
+        take then opens a session of the kind the batch had.
         Real storage for the new batch is opened fresh, with the
         then-current valid profile, by the NEXT ``start_episode`` call
         (see ``_open_storage_if_needed``); opening it here would freeze a
@@ -1217,9 +1316,11 @@ class RecordingSessionCoordinator:
             phase = self._service.snapshot().phase
             if phase not in (RecordingPhase.IDLE, RecordingPhase.RECOVERY_REQUIRED):
                 raise CoordinatorBusyError("an episode is active")
-        await self._run_operation(OperationKind.NEW_BATCH, self._new_batch_impl)
+        await self._run_operation(OperationKind.NEW_BATCH, lambda: self._new_batch_impl(practice))
 
-    async def _new_batch_impl(self) -> None:
+    async def _new_batch_impl(self, practice: bool | None = None) -> None:
+        """Close the open session, if any, then start the next batch as ``practice`` says (None: of the same
+        kind as the one that ends)."""
         service = self._service
         if service is not None:
             session = service.snapshot().session
@@ -1247,6 +1348,13 @@ class RecordingSessionCoordinator:
                 *(p for p in left if p.episode_id not in known),
             )
             self._refresh_pending_soon()
+        if practice is not None and practice != self._practice:
+            # Noted on disk first, in a thread as every file write here, so that a restart finds it. A kind
+            # that cannot be noted is refused: the batch stays of the kind it was, on the page and on disk.
+            if not await asyncio.to_thread(_note_practice, self._practice_marker, practice):
+                raise CoordinatorBusyError(PRACTICE_NOT_NOTED if practice else PRACTICE_NOT_CLEARED)
+            # Only here, with the session of the batch before released: no open session ever changes its kind.
+            self._practice = practice
         if self.on_batch_rotated is not None:
             self.on_batch_rotated()
 

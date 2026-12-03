@@ -193,6 +193,7 @@ export function OperatorBar({
   const details = recordingSnapshot?.taskDetails ?? "";
   const last = recordingSnapshot?.lastResult ?? null;
   const marked = notKept(recordingSnapshot);
+  const practice = recordingSnapshot?.practice === true;
 
   return (
     <section className="op-bar" aria-label="Operator status">
@@ -205,6 +206,13 @@ export function OperatorBar({
           {rec.hint !== null && <span className="op-rec-hint">{rec.hint}</span>}
         </div>
         {elapsedMs !== null && <span className="op-rec-time">{formatElapsed(elapsedMs)}</span>}
+        {/* Beside the recording state itself, for as long as the batch is a practice batch: whoever looks at the
+            bar to see whether a take runs also sees that it is not real data. */}
+        {practice && (
+          <span className="op-practice" role="status" title="Takes recorded now stay on this station and are never uploaded.">
+            Practice batch: not uploaded
+          </span>
+        )}
       </div>
 
       <div className="op-task">
@@ -221,7 +229,7 @@ export function OperatorBar({
         {/* Good takes only: one the checks marked bad or rejected is counted beside it, under its own mark. */}
         <div className="op-saved">
           <span className="op-saved-count">{recordingSnapshot?.savedCount ?? "—"}</span>
-          <span className="op-kicker">kept</span>
+          <span className="op-kicker">{practice ? "practice kept" : "kept"}</span>
         </div>
         {marked.length > 0 && (
           <ul className="op-marked" aria-label="Takes of this batch that were not kept">

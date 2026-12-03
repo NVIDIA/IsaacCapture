@@ -27,6 +27,7 @@ backend answers each with a correlated `recording_reply` and pushes a
 
 | Field | Meaning |
 | --- | --- |
+| `practice` | Whether the batch is a practice batch, whose takes are never uploaded. The page starts one with *New practice batch* (`new_batch` with `practice: true`). While the batch is one, a standing mark says so (`PracticeBatchChip` in `RecordingPanel.tsx`, and beside the recording state in `OperatorBar.tsx`), and *New batch* and the `r` key send `true`, so no single press ends practice. *End practice*, in the mark, asks first (`END_PRACTICE_QUESTION`) and only its answer sends `false`. Nothing on the page can change what a started batch is. |
 | `saved_count`, `flagged_count`, `quarantined_count`, `rejected_count` | The batch's takes by what became of them. `saved_count` is good takes only: one the capture checks marked bad or rejected is counted under its own name. |
 | `last_result` | What became of the take that last ended, or of the pending take last recovered or discarded: `outcome` (`kept`, `flagged`, `quarantined`, `rejected`, `rejected_data_kept`, `discarded`, `interrupted`), the checks' `qc_decision`, `reasons` and `warnings` as sentences, `location` relative to the recording output, the recorder's `issues` and `duration_ms`. |
 | `ready_to_record`, `not_ready_reason` | Whether Record would be admitted now, and the backend's sentence of why not. The reason can also arrive while a take is being recorded (the recorder could not write to the recordings folder for a while): that take is not interrupted, so the page keeps `REC`, its clock and Stop, and says *Still recording.* before the sentence. |
@@ -576,8 +577,8 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
     ended. The calls and their types are in `takeApi.ts`.
 - **End of day (dialog).** Opened from the rail's last step (`WrapUpDialog.tsx`); it always shows today for the station
   in use and needs the control token. Top to bottom: the takes waiting to be recovered or discarded, when there are any;
-  upload's card; the day's takes by outcome; the station's active and down time, the stretches that blocked it, and a notes field;
-  each session with its takes (outcome, duration, task, studio once any take has one, operator, what was wrong,
+  upload's card; the day's takes by outcome, with the takes of practice batches in a tile of their own and in none of the others; the station's active and down time, the stretches that blocked it, and a notes field;
+  each session with its takes (outcome, with "Practice:" before it for a take of a practice batch, duration, task, studio once any take has one, operator, what was wrong,
   and whether it was uploaded, in the backend's own words for the column), a form that corrects the task of one
   take or a range, and a form that corrects the studio the whole session is labelled with; *Save report*, which
   writes the report on the station and names the files. The report itself is never uploaded.

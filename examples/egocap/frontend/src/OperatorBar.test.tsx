@@ -23,6 +23,7 @@ function snap(overrides: Partial<RecordingSnapshot> = {}): RecordingSnapshot {
     taskDetails: "",
     defaultOperator: null,
     autoFillOperatorName: false,
+    practice: false,
     savedCount: 0,
     flaggedCount: 0,
     quarantinedCount: 0,
@@ -294,5 +295,27 @@ describe("OperatorBar", () => {
   it("says so when no device has been reported yet", () => {
     bar({ response: null });
     expect(screen.getByText("none reported yet")).not.toBeNull();
+  });
+
+  it("says beside the recording state that the batch is a practice batch, and counts its kept takes as practice", () => {
+    const { rerender } = bar({ recordingSnapshot: snap({ practice: true, savedCount: 3 }) });
+    expect(screen.getByRole("status").textContent).toBe("Practice batch: not uploaded");
+    expect(document.querySelector(".op-saved")?.textContent).toBe("3practice kept");
+    rerender(
+      <OperatorBar
+        response={null}
+        live={true}
+        recordingSnapshot={snap({ savedCount: 3 })}
+        recordingSnapshotReceivedAtMonotonic={performance.now()}
+        operatorName="op"
+        hasControlToken={true}
+        pendingPhase="idle"
+      />,
+    );
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(document.querySelector(".op-saved")?.textContent).toBe("3kept");
+    // With no snapshot yet nothing is said.
+    bar({ recordingSnapshot: null });
+    expect(screen.queryByRole("status")).toBeNull();
   });
 });

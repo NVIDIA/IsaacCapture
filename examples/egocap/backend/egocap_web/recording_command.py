@@ -46,6 +46,8 @@ from recording_service import (
 from .livekit_recording import own_start_refusal
 from .recording_session import (
     MISPLACED_TAKE,
+    PRACTICE_NOT_CLEARED,
+    PRACTICE_NOT_NOTED,
     RECORDING_IN_THE_WAY,
     REJECTED_TAKE_NOT_RECOVERABLE,
     SESSION_GONE,
@@ -155,6 +157,18 @@ _STILL_WRITING = "The take is still being written; try again in a moment."
 #: service said. Their own texts are written for the log: they name recorder states, ids and directories, and
 #: several end in whatever a lower layer raised. None of that is passed on.
 _COMMAND_REFUSALS = (
+    (
+        PRACTICE_NOT_NOTED,
+        "A practice batch was not started: this station could not note it on the recordings disk, so a restart "
+        "would have recorded what follows as data. The batch is still a real batch. Check the recordings disk; "
+        "the backend log says what failed.",
+    ),
+    (
+        PRACTICE_NOT_CLEARED,
+        "Practice was not ended: this station could not remove its note from the recordings disk, so a restart "
+        "would have gone back to practice. The batch is still a practice batch. Check the recordings disk; the "
+        "backend log says what failed.",
+    ),
     ("recording session is closing", "The recorder is shutting down; no recording command is accepted."),
     ("service is closing or closed", "The recorder is shutting down; no recording command is accepted."),
     ("already in progress", "Another recording command is still running; try again in a moment."),
@@ -322,8 +336,17 @@ def _validate_set_task(payload: dict[str, Any]) -> None:
 
 
 def _validate_batch_target(payload: dict[str, Any]) -> None:
-    """Requires a batch id -- used by actions that target the batch alone (start/new_batch)."""
+    """Requires a batch id -- used by the action that targets the batch alone (start)."""
     _require_str(payload, "batch_id")
+
+
+def _validate_new_batch(payload: dict[str, Any]) -> None:
+    """Requires a batch id, and takes ``practice``: whether the batch that starts is a practice batch, whose
+    takes are never uploaded. It is a plain yes or no; left out, the batch is of the kind the one before it
+    was, so that a page which does not know of practice batches cannot end one."""
+    _require_str(payload, "batch_id")
+    if "practice" in payload and not isinstance(payload["practice"], bool):
+        raise RecordingCommandError("payload.practice must be true or false")
 
 
 def _validate_episode_target(payload: dict[str, Any]) -> None:
@@ -341,7 +364,7 @@ _PAYLOAD_VALIDATORS: dict[str, Any] = {
     "start_episode": _validate_batch_target,
     "stop_episode": _validate_episode_target,
     "discard_episode": _validate_episode_target,
-    "new_batch": _validate_batch_target,
+    "new_batch": _validate_new_batch,
     # A pending take is named by its episode id, which holds its session: one of the open session and one of
     # an earlier session are resolved by the same two commands.
     "recover_pending": _validate_episode_target,
@@ -625,6 +648,9 @@ class RecordingContext:
             # text at all -- off by default. Even when true, the frontend must still require an
             # explicit "Set operator" action; this never means auto-commit.
             "auto_fill_operator_name": self.auto_fill_operator_name,
+            # Whether this batch is a practice batch: its takes are marked so and never uploaded, and the page
+            # says it for as long as the batch lasts.
+            "practice": self.coordinator.practice,
             "saved_count": self.saved_count,
             "flagged_count": self.flagged_count,
             "quarantined_count": self.quarantined_count,
@@ -772,7 +798,9 @@ class RecordingContext:
                     # Not tried: the session of such a take cannot be closed, and a new batch that fails to
                     # close it leaves the recording session failed, with nothing but a restart to follow.
                     return "rejected", held
-                await self.coordinator.new_batch()
+                # The operator's own choice for the batch that starts. A page that does not say keeps the
+                # kind: practice ends only by a command that says so outright.
+                await self.coordinator.new_batch(practice=command.payload.get("practice"))
                 return "ok", None
             if command.action in ("recover_pending", "discard_pending"):
                 return await self._resolve_pending(command)
