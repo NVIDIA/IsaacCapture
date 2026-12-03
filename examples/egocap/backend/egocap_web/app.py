@@ -811,7 +811,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         for duty in duties:
             duty.cancel()
         await asyncio.gather(*duties, return_exceptions=True)
-        # A camera solve runs in a worker thread, which would hold the process until it had finished.
+        # A camera solve runs in a worker thread: it is told to stop, and waited for no longer than a moment.
         await calibration.aclose()
         try:
             if visualization is not None:
