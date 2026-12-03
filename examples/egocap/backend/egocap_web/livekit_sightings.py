@@ -4,10 +4,10 @@
 
 """What operator pages last saw of each LiveKit camera, for the station checklist.
 
-The backend joins a LiveKit room only for the length of a take, so between takes it receives nothing from a
-camera that arrives that way. The page is in the room all the time, to show the picture. A page that holds the
-run's control token therefore tells the backend what its preview is receiving of each stream, and the checklist
-reads the best report that is still fresh.
+The backend joins a LiveKit room only for the length of a take or of a live check of the head calibration, so
+the rest of the time it receives nothing from a camera that arrives that way. The page is in the room all the
+time, to show the picture. A page that holds the run's control token therefore tells the backend what its preview
+is receiving of each stream, and the checklist reads the best report that is still fresh.
 
 A report is one browser's observation, not the recorder's. It can show that frames are arriving; it cannot show
 that the recorder would fail to receive them, so the checklist never holds a take on one (see setup_checks.py).

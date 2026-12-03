@@ -560,6 +560,45 @@ async def test_a_read_that_keeps_failing_keeps_the_last_list_and_is_reported_onc
     await context.coordinator.close()
 
 
+async def test_new_batch_and_discard_do_not_wait_for_a_read_of_the_output_that_is_in_flight(tmp_path, monkeypatch):
+    root = tmp_path / "out"
+    earlier = await _a_take_left_interrupted(root)
+    context = await _restart(root)
+    # A second interrupted take, in the session this batch has open: New batch leaves it behind.
+    await _send(context, "start_episode")
+    offer(context.coordinator, take_frames(seconds=1.0))
+    context.coordinator.on_capture_lost("capture is not running")
+    await _eventually(lambda: len(context.coordinator.pending_takes()) == 2)
+    await _eventually(lambda: context.coordinator.snapshot().active_operation is None)
+    left = next(row for row in context.snapshot()["pending_takes"] if row["episode_id"] != earlier)["episode_id"]
+    reading, release = threading.Event(), threading.Event()
+    real_read = service_module.RecordingService.pending_under_output_root
+
+    def slow_read(self, **kwargs):
+        reading.set()
+        release.wait(30)
+        return real_read(self, **kwargs)
+
+    monkeypatch.setattr(service_module.RecordingService, "pending_under_output_root", slow_read)
+    in_flight = asyncio.create_task(context.coordinator.refresh_pending())
+    assert await asyncio.to_thread(reading.wait, 5)
+    try:
+        batch = context.batch_id
+        reply = await asyncio.wait_for(_send(context, "new_batch"), 5)
+        assert (reply["outcome"], reply["reason"]) == ("ok", None) and reply["snapshot"]["batch_id"] != batch
+        # The take the closed session left stays on the list, as it was last known, until the read comes back.
+        assert set(_rows(reply["snapshot"])) == {earlier, left}
+        reply = await asyncio.wait_for(_send(context, "discard_pending", episode_id=earlier), 5)
+        assert (reply["outcome"], reply["reason"]) == ("ok", None)
+        assert set(_rows(reply["snapshot"])) == {left}
+    finally:
+        release.set()
+    await in_flight
+    await _eventually(lambda: not context.coordinator._asked_reads)
+    assert set(_rows(context.snapshot())) == {left}
+    await context.coordinator.close()
+
+
 # --- the recorder's own beat: a session that would look closed to another machine ----------------
 
 BEAT_STOPPED = (

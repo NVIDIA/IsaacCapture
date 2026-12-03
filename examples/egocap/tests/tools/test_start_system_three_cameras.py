@@ -331,7 +331,8 @@ def test_what_becomes_of_each_stream_is_printed_with_its_role_its_size_and_its_t
     assert "stream 'right_wrist': wrist_right, 640x496, track sensing-wrist-right\n" in out
     assert "stream 'head': rectified as ego, 640x496 to 480x360, field of view " in out
     assert f"degrees; table {workdir / 'rectify_ego.icrmap'}\n" in out
-    assert "stream 'left_wrist': published as received; no rectification is switched on for it\n" in out
+    # Beside two corrected cameras, the one that is not corrected is said as a warning.
+    assert "\nWARNING: stream 'left_wrist': published as received; no rectification is switched on for it\n" in out
     assert "stream 'right_wrist': rectified as wrist_right, 640x496 to 400x300, field of view " in out
     assert f"sender config {profile}: 3 streams at 30 fps, 12 Mbit/s in all " in out
     assert "('head' 4, 'left_wrist' 4, 'right_wrist' 4), release egocap-start\n" in out
@@ -1131,6 +1132,10 @@ def test_a_stream_id_that_is_a_list_is_refused(recorded_main, tmp_path: Path, ca
     )
 
 
+#: How every refusal of a value that is no whole number ends: with the sender's own rule for it.
+SENDER_READS = " (the sender reads a whole number here and refuses a fraction or a word)"
+
+
 @pytest.mark.parametrize(
     ("mutate", "said"),
     [
@@ -1177,7 +1182,7 @@ def test_a_stream_id_that_is_a_list_is_refused(recorded_main, tmp_path: Path, ca
 def test_a_rate_a_bitrate_or_a_port_that_is_no_whole_number_gets_a_sentence_and_no_traceback(
     recorded_main, tmp_path: Path, capsys, mutate, said
 ):
-    assert _refused(recorded_main, capsys, _argv(_profile(tmp_path, mutate))) == f"error: {said}\n"
+    assert _refused(recorded_main, capsys, _argv(_profile(tmp_path, mutate))) == f"error: {said}{SENDER_READS}\n"
 
 
 def test_whole_numbers_written_as_text_are_taken_as_the_sender_takes_them(recorded_main, tmp_path: Path):
@@ -1194,7 +1199,8 @@ def test_a_one_stream_profile_with_a_rate_that_is_a_word_gets_the_sentence_too(r
     profile = one_camera._profile_with(tmp_path, lambda config: config["streams"][0]["output"].update(fps="x"))
     argv = [*one_camera.ORIN_ARGV, *one_camera.CAMERA_ARGS, "--sender-config", str(profile)]
     assert _refused(recorded_main, capsys, argv) == (
-        "error: the sender config's streams[0].output.fps must be a whole number of frames a second, got 'x'\n"
+        "error: the sender config's streams[0].output.fps must be a whole number of frames a second, got 'x'"
+        f"{SENDER_READS}\n"
     )
 
 
@@ -1354,9 +1360,36 @@ def test_the_example_profile_with_a_stations_values_in_place_starts_three_camera
     ]
 
 
+SENDER_SOURCE = CAMERA_STREAMER / "argus_sender" / "src"
+#: For a test that holds the launcher to the sender's own source, in a tree that carries only this example.
+needs_sender_source = pytest.mark.skipif(
+    not (SENDER_SOURCE / "Config.cpp").is_file() or not (SENDER_SOURCE / "Config.h").is_file(),
+    reason="the sender's source is absent from this tree",
+)
+
+
+def test_a_stream_that_states_no_bitrate_is_counted_at_the_senders_default(
+    recorded_main, station_calibration, tmp_path: Path, capsys
+):
+    """The sum is what a station budgets its link with: a stream left out of it would run at 50 Mbit/s unseen."""
+    profile = _profile(tmp_path, lambda config: config["streams"][1]["output"].pop("bitrate_mbps"))
+    assert [one.bitrate_mbps for one in ss.sender_streams(yaml.safe_load(profile.read_text()))] == [4, 50, 4]
+    assert ss.main(_argv(profile, "--no-rectify")) == 0
+    out = capsys.readouterr().out
+    assert f"sender config {profile}: 3 streams at 30 fps, 58 Mbit/s in all " in out
+    assert "('head' 4, 'left_wrist' 50, 'right_wrist' 4), release egocap-start\n" in out
+
+
+@needs_sender_source
+def test_the_bitrate_counted_for_a_stream_that_states_none_is_the_senders_own_default():
+    header = (SENDER_SOURCE / "Config.h").read_text()
+    assert f"uint32_t bitrateMbps = {ss.SENDER_DEFAULT_BITRATE_MBPS};" in header
+
+
+@needs_sender_source
 def test_the_example_profile_uses_only_keys_the_senders_parser_knows():
     # The sender refuses a key it does not know, after the deploy; its parser lists them in Config.cpp.
-    parser = (CAMERA_STREAMER / "argus_sender" / "src" / "Config.cpp").read_text()
+    parser = (SENDER_SOURCE / "Config.cpp").read_text()
     example = yaml.safe_load(EXAMPLE_PROFILE.read_text())
     keys = set(example)
     for section in ("sipl", "network", "runtime"):
