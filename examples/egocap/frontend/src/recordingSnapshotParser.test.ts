@@ -45,7 +45,20 @@ describe("the recording snapshot's take result", () => {
       location: `${SESSION}/episode_1`,
       issues: [],
       durationMs: 2000,
+      alignment: null,
     });
+  });
+
+  it("reads whether the last take's time-aligned copy was made, in the backend's sentences", () => {
+    const failed = { state: "failed", word: "Failed", reason: "Alignment took too long and was stopped.", attempts: 2, next_try_at: "2026-03-09T14:04:00+00:00", note: "Tried 2 times, last at 14:02. Next try at 14:04.", again: true };
+    expect(lastResultOf(wireResult({ alignment: failed })).alignment).toEqual({ state: "failed", word: "Failed", reason: failed.reason, note: failed.note });
+    expect(lastResultOf(wireResult({ alignment: { state: "aligned", word: "Aligned", reason: null, note: null } })).alignment).toEqual({ state: "aligned", word: "Aligned", reason: null, note: null });
+  });
+
+  it("keeps the snapshot when the alignment is absent, null or of another shape, and reads it as none", () => {
+    for (const sent of [undefined, null, "aligned", ["aligned"], { word: "Aligned" }, { state: 3 }]) {
+      expect(lastResultOf(wireResult({ alignment: sent })).alignment).toBeNull();
+    }
   });
 
   it.each([
@@ -90,6 +103,7 @@ describe("the recording snapshot's take result", () => {
       location: null,
       issues: [],
       durationMs: 2000,
+      alignment: null,
     });
   });
 

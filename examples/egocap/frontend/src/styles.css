@@ -1304,6 +1304,22 @@ button.step:hover {
   margin-top: 2px;
 }
 
+/* A take's alignment: a word, kept whole; the two states that leave a take without its copy in the warning colour,
+   with a mark, so they are not told by colour alone. */
+.wrap-up-alignment {
+  white-space: nowrap;
+}
+
+.wrap-up-alignment--attention {
+  color: var(--warning);
+  font-weight: 600;
+}
+
+.wrap-up-align-again {
+  display: block;
+  margin-top: var(--space-1);
+}
+
 /* A take's warnings, behind its reasons. */
 .wrap-up-findings {
   margin-top: 2px;

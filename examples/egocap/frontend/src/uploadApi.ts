@@ -275,6 +275,9 @@ export interface UploadStatus {
   /** The backend's sentence while takes are still to send whose record does not say whether they are practice
    * takes: how many, and that they are sent as real takes. Null when there is none. */
   unmarked_note: string | null;
+  /** The backend's sentence while kept takes have no time-aligned copy because their alignment failed or was
+   * refused: how many, and that they are uploaded without one. Null when there is none. */
+  unaligned_note: string | null;
   /** Where each kind of take is uploaded to. */
   what_goes_where: UploadRule[];
   /** The sentence under that list. */
@@ -534,6 +537,7 @@ export function parseUploadStatus(value: unknown): UploadStatus {
     older_uploaded: numberOf(value.older_uploaded),
     takes_held: { batches: numberOf(held.batches), takes: numberOf(held.takes) },
     unmarked_note: typeof value.unmarked_note === "string" && value.unmarked_note !== "" ? value.unmarked_note : null,
+    unaligned_note: typeof value.unaligned_note === "string" && value.unaligned_note !== "" ? value.unaligned_note : null,
     what_goes_where: rules.map((rule) => ({ take: textOf(rule.take), to: textOf(rule.to) })),
     what_goes_where_note: textOf(value.what_goes_where_note),
   };

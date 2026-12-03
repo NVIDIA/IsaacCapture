@@ -17,7 +17,7 @@
  *   buttons, never the panel: the row is kept, marked unreadable with what was wrong, and offers nothing.
  */
 
-import type { EpisodeResultSummary, PendingPhase, PendingTake, RecordingSnapshot, TakeOutcome } from "./recordingTypes";
+import type { EpisodeResultSummary, PendingPhase, PendingTake, RecordingSnapshot, TakeAlignmentSummary, TakeOutcome } from "./recordingTypes";
 
 /** Thrown by the field checks below; never escapes `parseRecordingSnapshot`. */
 class InvalidRecordingSnapshot extends Error {}
@@ -131,6 +131,16 @@ function shownOutcome(r: Record<string, unknown>): Pick<EpisodeResultSummary, "o
 
 /** Raises unless `value` is null or an episode result with its structural fields in place; see the module
  * comment for how its judgement fields are read. */
+/** The last take's alignment as sent. Never refuses the snapshot: a backend that does not time-align sends
+ * none, and one whose answer is of another shape is read as having none. */
+function parseAlignment(value: unknown): TakeAlignmentSummary | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const a = value as Record<string, unknown>;
+  if (typeof a.state !== "string") return null;
+  const text = (item: unknown): string | null => (typeof item === "string" && item !== "" ? item : null);
+  return { state: a.state, word: text(a.word), reason: text(a.reason), note: text(a.note) };
+}
+
 function parseEpisodeResult(value: unknown): EpisodeResultSummary | null {
   if (value === null) return null;
   if (typeof value !== "object") throw new InvalidRecordingSnapshot();
@@ -144,6 +154,7 @@ function parseEpisodeResult(value: unknown): EpisodeResultSummary | null {
     issues: requireStrings(r.issues),
     // Frozen at the moment the take ended, so its length stays on screen after the live clock stops.
     durationMs: requireNonNegativeSafeInt(r.duration_ms),
+    alignment: parseAlignment(r.alignment),
   };
 }
 

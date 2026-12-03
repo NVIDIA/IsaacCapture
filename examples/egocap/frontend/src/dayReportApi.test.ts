@@ -4,8 +4,8 @@
 
 /** The end-of-day calls: what each sends, the backend's own reason on a refusal, and a malformed body. */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CorrectionRefused, correctSession, correctStudio, fetchDayReport, parseReply, saveDayReport, tallyRows } from "./dayReportApi";
-import { DAY_REPORT_FIXTURE } from "./dayReportTestDoubles";
+import { CorrectionRefused, alignAgain, correctSession, correctStudio, fetchDayReport, parseReply, saveDayReport, tallyRows } from "./dayReportApi";
+import { ALIGNMENT_FIXTURES, DAY_REPORT_FIXTURE } from "./dayReportTestDoubles";
 import { SettingsHttpError, SettingsParseError } from "./settingsApi";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -131,6 +131,37 @@ describe("the day report", () => {
       null,
       null,
     ]);
+  });
+
+  it("reads each take's alignment with the backend's sentences, and none where the backend does not say", () => {
+    const [session] = DAY_REPORT_FIXTURE.report.sessions;
+    const sent = [ALIGNMENT_FIXTURES.failed, { state: "aligned" }, { word: "Aligned" }, "aligned", undefined];
+    const episodes = sent.map((alignment, index) => ({ ...session.episodes[index], alignment }));
+    const report = { ...DAY_REPORT_FIXTURE.report, sessions: [{ ...session, episodes }], alignment: { not_aligned: 1, note: "1 take not aligned: its time-aligned copy is missing." } };
+    const read = parseReply({ ...DAY_REPORT_FIXTURE, report }).report;
+    expect(read.sessions[0].episodes.map((episode) => episode.alignment)).toEqual([
+      ALIGNMENT_FIXTURES.failed,
+      // A backend that sends the state alone: no word, no sentence, and no button it did not offer.
+      { state: "aligned", word: null, reason: null, note: null, again: false },
+      null,
+      null,
+      null,
+    ]);
+    expect(read.alignment).toEqual({ not_aligned: 1, note: "1 take not aligned: its time-aligned copy is missing." });
+    // A station that aligns nothing sends no count, and an empty sentence is no sentence.
+    expect(parseReply(DAY_REPORT_FIXTURE).report.alignment).toBeNull();
+    expect(parseReply({ ...DAY_REPORT_FIXTURE, report: { ...report, alignment: { not_aligned: 0, note: "" } } }).report.alignment).toEqual({ not_aligned: 0, note: null });
+    expect(parseReply({ ...DAY_REPORT_FIXTURE, report: { ...report, alignment: { note: "x" } } }).report.alignment).toBeNull();
+  });
+
+  it("asks for a take to be aligned again with its id alone, and answers with the take's state", async () => {
+    const fn = stubFetch(200, { episode_id: "session_a/episode_3", alignment: ALIGNMENT_FIXTURES.waiting });
+    await expect(alignAgain("tok", "session_a/episode_3")).resolves.toEqual(ALIGNMENT_FIXTURES.waiting);
+    expect(fn).toHaveBeenCalledWith("/api/day-report/align", { signal: expect.any(AbortSignal), method: "POST", headers: JSON_AUTH, body: JSON.stringify({ episode_id: "session_a/episode_3" }) });
+    stubFetch(409, { detail: "This take already has its time-aligned copy." });
+    await expect(alignAgain("tok", "session_a/episode_3")).rejects.toThrow(new SettingsHttpError("This take already has its time-aligned copy."));
+    stubFetch(200, { episode_id: "session_a/episode_3" });
+    await expect(alignAgain("tok", "session_a/episode_3")).rejects.toThrow(SettingsParseError);
   });
 
   it("keeps a disposition it does not know as the backend's own word", () => {

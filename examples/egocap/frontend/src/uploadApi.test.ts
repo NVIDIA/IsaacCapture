@@ -121,6 +121,15 @@ describe("reading the upload status", () => {
     for (const odd of ["", 3, { sentence: said }]) expect(parseUploadStatus({ ...UPLOAD_ANSWERS.waiting, unmarked_note: odd }).unmarked_note).toBeNull();
   });
 
+  it("reads the sentence about kept takes uploaded without a time-aligned copy, and none when it is not sent", () => {
+    const said = "2 kept takes have no time-aligned copy, so they are uploaded without one. End of day says which and why.";
+    expect(parseUploadStatus({ ...UPLOAD_ANSWERS.waiting, unaligned_takes: 2, unaligned_note: said }).unaligned_note).toBe(said);
+    expect(parseUploadStatus(UPLOAD_ANSWERS.waiting).unaligned_note).toBeNull();
+    const { unaligned_note: _left_out, ...older } = UPLOAD_ANSWERS.waiting;
+    expect(parseUploadStatus(older).unaligned_note).toBeNull();
+    for (const odd of ["", 2, { sentence: said }]) expect(parseUploadStatus({ ...UPLOAD_ANSWERS.waiting, unaligned_note: odd }).unaligned_note).toBeNull();
+  });
+
   it("rejects bodies it could not show", () => {
     const { setup: _dropped, ...withoutSetup } = UPLOAD_ANSWERS.waiting;
     for (const body of [null, [], {}, { state: "waiting" }, { headline: "x" }, withoutSetup, { ...UPLOAD_ANSWERS.waiting, setup: { settings: {}, key: {}, connection: {} } }, { ...UPLOAD_ANSWERS.waiting, batches: [{ name: "no id" }] }]) {

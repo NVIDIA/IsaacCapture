@@ -26,6 +26,10 @@ someone asks for it again or the backend is next started. A refused take is neve
 is an alignment like any other: it runs in the same low-priority child, one at a time, and does not wait for a
 take being recorded any more than the alignment of the take before it does.
 
+An operator can ask for a take that failed or was refused to be aligned again (``align_again``, behind the
+day's report). That removes the refusal marker or the count of failed attempts and queues the take behind the
+ones already waiting. It runs whenever it is asked, during a take too, like every other alignment.
+
 What became of each take is read back from the folder of copies (alignment_state.py): the copy, the refusal
 marker, and a record this worker writes there when an attempt fails for a cause that is not the take's. The
 worker keeps no list of outcomes of its own; it only says which take it has in hand and which are queued.
@@ -49,7 +53,7 @@ from typing import Any
 
 from egocap.recording.aligned_writer import episode_qualification
 from egocap.recording.capture_qc import QcDecision
-from egocap.recording.episode_layout import MANIFEST_DIR, EpisodeManifest, read_manifest
+from egocap.recording.episode_layout import MANIFEST_DIR, EpisodeManifest, manifest_path, read_manifest
 from recording_service import Disposition, EpisodeResult
 
 from . import alignment_state
@@ -79,6 +83,10 @@ _RETRY_LOOK_SECONDS = 15.0
 _FAILURE_KINDS = {2: alignment_state.RECORD_UNREADABLE, 3: alignment_state.NEWER_SOFTWARE}
 #: The tool's exit status for a refusal: the same input is refused every time.
 _REFUSED_STATUS = 1
+
+
+class AlignAgainRefused(ValueError):
+    """Why a take was not queued again, as a sentence for the operator: no path, and nothing a child said."""
 
 
 class _NotAligned(RuntimeError):
@@ -212,6 +220,40 @@ class AutoAligner:
         return alignment_state.manifest_alignment(
             self._output_root, manifest, self._index_source, self._busy(final)
         )
+
+    async def align_again(self, session_id: str, episode_index: int) -> dict[str, Any]:
+        """Queue the take ``episode_index`` of the recording session ``session_id`` to be aligned again, and
+        answer with its state as it then stands. Only for a take that failed or was refused: its refusal
+        marker, or its count of failed attempts, is removed first, so the take starts over. Raises
+        ``AlignAgainRefused`` with a sentence for any other take. The recorded take is not touched."""
+        job = await asyncio.to_thread(self._asked_again, session_id, episode_index)
+        self._failed.pop(job.final, None)
+        self._enqueue(job)
+        await asyncio.to_thread(self._refresh_last, job.final)
+        return alignment_state.stated(WAITING)
+
+    def _asked_again(self, session_id: str, episode_index: int) -> _Job:
+        """Check that "Align again" applies to a take and clear what holds it back; the job to queue.
+        Blocking file work."""
+        try:
+            manifest = read_manifest(manifest_path(self._output_root / session_id, episode_index))
+        except Exception:  # noqa: BLE001 - no record there, or one that cannot be read as a take's
+            raise AlignAgainRefused(alignment_state.NO_SUCH_TAKE) from None
+        # A record written for another session vouches for no take of this one.
+        refusal = (
+            alignment_state.NO_SUCH_TAKE
+            if manifest.session_id != session_id
+            else alignment_state.why_not_again(self.describe(manifest))
+        )
+        if refusal is not None:
+            raise AlignAgainRefused(refusal)
+        final = alignment_state.manifest_final(self._output_root, manifest)
+        try:
+            alignment_state.refused_marker(final).unlink(missing_ok=True)
+        except OSError:
+            raise AlignAgainRefused(alignment_state.MARKER_STAYS) from None
+        alignment_state.clear_failure(final)
+        return _Job(manifest.session_id, manifest.episode_index, final, manifest.duration_seconds)
 
     def _busy(self, final: Path) -> str | None:
         """What the worker is doing with the take at ``final``: aligning it, holding it queued, or nothing."""

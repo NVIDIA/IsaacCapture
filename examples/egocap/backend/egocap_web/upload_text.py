@@ -519,6 +519,19 @@ def unmarked_takes(number: int) -> str:
     return f"{number} takes were recorded before this version marked practice takes; they are sent as real takes."
 
 
+def unaligned_takes(number: int) -> str:
+    """What the page says of kept takes that have no time-aligned copy because their alignment failed or was
+    refused: they are uploaded all the same, without one, and where to read which they are."""
+    if number == 1:
+        return (
+            "1 kept take has no time-aligned copy, so it is uploaded without one. End of day says which and why."
+        )
+    return (
+        f"{number} kept takes have no time-aligned copy, so they are uploaded without one. "
+        "End of day says which and why."
+    )
+
+
 def takes_held(number: int) -> str:
     """The state line, and the notice, while takes are held for a file that is not sent as it is."""
     plural = number > 1

@@ -40,11 +40,13 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from egocap.analytics.day_report import KEPT
 from egocap.recording.episode_layout import BEAT_WATCH_SECONDS, MANIFEST_DIR, ROUTE_ATTR
 
 from . import upload_client as client
 from . import upload_status as status
 from . import upload_text as text
+from .alignment_state import left_unaligned
 from .upload_check import PART_BYTES, UNUSABLE, ConnectionTest, TestOutcome, refused_settings
 from .upload_keychain import KEYCHAIN as IN_KEYCHAIN
 from .upload_keychain import MEMORY, OLD_ITEM, AccessKey, KeychainFailed, KeyOfAnother, KeyStore
@@ -193,6 +195,16 @@ def _no_core_dumps() -> None:
 def _now() -> str:
     """This moment as it is stored: local time with its offset, to the second."""
     return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def _left_unaligned(take: PlannedTake) -> bool:
+    """Whether a kept take is sent without a time-aligned copy because the aligner failed on it or refused
+    it, by the aligner's own files beside the take's group. Read-only; a folder that cannot be read says
+    nothing."""
+    try:
+        return take.outcome == KEPT and left_unaligned(take.directory)
+    except OSError:
+        return False
 
 
 class UploadService:
@@ -846,6 +858,8 @@ class UploadService:
                 if not self._ledger.is_uploaded(plan.session_id, tree.section, tree.location)
             ]
             row = self._row(plan, planned, never, day, numbers.get(day) if day else None, ended, trees, waiting)
+            # Only where aligned copies are uploaded at all: elsewhere no take is sent with one.
+            row.unaligned = sum(_left_unaligned(take) for take in planned) if with_copies else 0
             # A batch of an earlier day that is sent whole is counted and left out of the list, and so is one
             # that never had anything to send; but never one with takes that are held, which must stay said.
             old = day is not None and day < today - datetime.timedelta(days=1)

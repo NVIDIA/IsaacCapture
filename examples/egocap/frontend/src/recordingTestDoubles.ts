@@ -94,6 +94,7 @@ export function takeResult(outcome: ShownOutcome, overrides: Partial<EpisodeResu
     location: `${SESSION}/episode_1`,
     issues: [],
     durationMs: 2000,
+    alignment: null,
     ...BY_OUTCOME[outcome],
     ...overrides,
   };

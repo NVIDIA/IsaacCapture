@@ -54,14 +54,17 @@ __all__ = [
     "clear_failure",
     "failure_record",
     "kept_for_alignment",
+    "left_unaligned",
     "manifest_alignment",
     "manifest_final",
     "next_try",
+    "not_aligned_note",
     "note_failure",
     "read_failure",
     "refused_marker",
     "stated",
     "take_alignment",
+    "why_not_again",
 ]
 
 #: The states, in the order a take passes through them.
@@ -118,6 +121,13 @@ MARKED_BAD = "The capture checks marked this take bad, so it is not aligned."
 #: Why a kept take without the aligner's timing evidence has none: an older recording, or a camera without
 #: a sensor capture time.
 NO_TIMING_EVIDENCE = "This take was recorded without the timing evidence alignment needs."
+#: Why "Align again" is refused for a take that is not one it applies to. A take that is not needed is refused
+#: with its own reason.
+NO_SUCH_TAKE = "No such take is recorded here."
+ALREADY_ALIGNED = "This take already has its time-aligned copy."
+ALREADY_QUEUED = "This take is already waiting to be aligned."
+#: Why it is refused when the refusal's marker cannot be removed: the take would only be refused again unseen.
+MARKER_STAYS = "The record of this take's refusal could not be removed, so the take is left as it is."
 #: What the aligner's tool puts in front of its reason on the error stream.
 _TOOL_PREFIX = "not aligned: "
 #: The longest reason shown; the tool's own are a line of a few dozen words.
@@ -286,6 +296,35 @@ def take_alignment(final: Path, *, kept: bool, index_source: str, busy: str | No
         return stated(NOT_NEEDED, NO_TIMING_EVIDENCE)
     # Nothing has it in hand and nothing tried it: the worker's scan takes it at the next start.
     return stated(WAITING)
+
+
+def left_unaligned(final: Path) -> bool:
+    """Whether the take at ``final`` is left without a time-aligned copy by the aligner's own word: it has
+    none, and a refusal or a failed attempt is recorded for it. A take that only waits is not one. Reads
+    files."""
+    return not aligned_copy(final).is_dir() and (refused_marker(final).exists() or failure_record(final).exists())
+
+
+def not_aligned_note(number: int) -> str | None:
+    """The day's sentence for the takes left without a time-aligned copy; None when there is none."""
+    if number == 0:
+        return None
+    if number == 1:
+        return "1 take not aligned: its time-aligned copy is missing."
+    return f"{number} takes not aligned: their time-aligned copies are missing."
+
+
+def why_not_again(state: dict[str, Any] | None) -> str | None:
+    """Why "Align again" does not apply to a take in ``state``, as a sentence for the operator; None when it
+    does: the take failed or was refused."""
+    if state is None:
+        return NO_SUCH_TAKE
+    if state["state"] in (FAILED, REFUSED):
+        return None
+    if state["state"] == ALIGNED:
+        return ALREADY_ALIGNED
+    # A take that is not needed says why itself; one in hand or queued is on its way already.
+    return state["reason"] if state["state"] == NOT_NEEDED and state["reason"] else ALREADY_QUEUED
 
 
 def manifest_final(output_root: Path, manifest: EpisodeManifest) -> Path:

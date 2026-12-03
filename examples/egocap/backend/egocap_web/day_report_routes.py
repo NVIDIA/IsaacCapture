@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """HTTP surface for the end-of-day report: today's takes for the station in use, saving the report, and
-correcting a task or a studio.
+correcting a task or a studio, and asking for a take to be time-aligned again.
 
 The report is read from the recording service's manifests (``egocap.analytics.day_report``), so it shows what
 became of every take, with the station's time from the uptime log. Everything here needs the run's control
@@ -63,6 +63,8 @@ from egocap.recording.episode_layout import (
 from egocap.recording.route import ROUTES_FILE, forget_group
 from recording_service import SessionOpen, takes_left_behind
 
+from . import alignment_state
+from .auto_align import AlignAgainRefused
 from .recording_command import MAX_TASK_DETAILS_CHARS, control_token_valid, interrupted_take
 from .request_body import read_authorized_json
 from .session_locks import ALIGNER, CORRECTION, SessionLocks
@@ -83,6 +85,10 @@ _NOT_A_SESSION = "that directory is not a recorded session"
 # Matched whatever the letter case: on a disk that folds case another spelling names the same directory.
 _EPISODE_DIR = re.compile(r"episode_\d+", re.IGNORECASE)
 _ALIGNED_SUFFIX = "_aligned"
+#: A take's id as the report lists it: its recording session's name, then its index there.
+_TAKE_ID = re.compile(r"([^/\\]{1,512})/episode_(\d{1,9})")
+#: Why "Align again" is refused on a station whose backend aligns nothing.
+NO_ALIGNER = "this station does not time-align its takes"
 #: The longest studio name taken; a station's studios are short names.
 MAX_STUDIO_CHARS = 64
 #: The studio names that are a folder's bookkeeping and never a studio a take was recorded in, as they compare
@@ -200,6 +206,15 @@ def _gather(state: tuple[Any, Any, Any, Path], snapshot: Any, aligner: Any = Non
         active_episode_id=_active_episode_id(snapshot),
         describe=_described(aligner),
     )
+    if aligner is not None:
+        # Counted here so the page, and the saved report, say it once: takes left without their copy.
+        states = [
+            (episode.get("alignment") or {}).get("state")
+            for session in report["sessions"]
+            for episode in session["episodes"]
+        ]
+        left = sum(state in (alignment_state.FAILED, alignment_state.REFUSED) for state in states)
+        report["alignment"] = {"not_aligned": left, "note": alignment_state.not_aligned_note(left)}
     return {
         "report": {**report, "station": station},
         "uptime": uptime.report(station),
@@ -676,3 +691,34 @@ async def correct_session(request: Request) -> JSONResponse:
 async def correct_studio(request: Request) -> JSONResponse:
     """Correct the studio a whole session is labelled with, where the session lies: its files are not moved."""
     return await _correction(request, _STUDIO)
+
+
+@router.post("/api/day-report/align")
+async def align_again(request: Request) -> JSONResponse:
+    """Queue a take that failed to align, or was refused, to be aligned again, and answer with its state.
+
+    The body names the take by the id the report lists it under. The aligner removes what held the take back
+    (its refusal marker, or its count of failed attempts) and queues it; the recorded take is not touched.
+    Asked at any time, during a take too: an alignment runs in a low-priority child whenever its turn comes.
+    Any other take is refused with the aligner's sentence.
+    """
+    state = _state(request)
+    if state is None:
+        return _reply({"detail": "the report is not available yet"}, 503)
+    body, refused = await read_authorized_json(request, state[0].control_token, _MAX_BODY_BYTES)
+    if body is None:
+        return refused  # type: ignore[return-value]
+    aligner = getattr(request.app.state, "aligner", None)
+    if aligner is None:
+        return _reply({"detail": NO_ALIGNER}, 409)
+    raw = body.get("episode_id")
+    named = _TAKE_ID.fullmatch(raw) if isinstance(raw, str) else None
+    # A session is a folder directly in the recording output, by a name that is no hidden entry and no way up.
+    if named is None or named.group(1).startswith("."):
+        return _reply({"detail": "that is not a take of a recorded session"}, 400)
+    try:
+        alignment = await aligner.align_again(named.group(1), int(named.group(2)))
+    except AlignAgainRefused as exc:
+        return _reply({"detail": str(exc)}, 409)
+    logger.info("Alignment asked again for take %s of a session", named.group(2))
+    return _reply({"episode_id": raw, "alignment": alignment})

@@ -89,6 +89,9 @@ class BatchRow:
     #: Time-aligned copies the station has made of this batch's kept takes, and how many of them were sent.
     copies: int = 0
     copies_uploaded: int = 0
+    #: Kept takes of this batch that have no aligned copy because their alignment failed or was refused, on a
+    #: station that uploads aligned copies: they are sent without one.
+    unaligned: int = 0
     bytes: int = 0
     bytes_uploaded: int = 0
     uploaded_at: str | None = None
@@ -798,6 +801,8 @@ def describe(snap: Snapshot, at_station: bool, station_problem: str | None = Non
     # Counted over every batch, an open one too: its takes are sent once it has ended.
     unmarked = sum(row.unmarked for row in snap.rows)
     aligned_set = snap.settings is not None and bool(snap.settings.folder(ALIGNED))
+    # Counted over every batch listed, a sent one too: its row reads "Uploaded" and its copies never existed.
+    unaligned = sum(row.unaligned for row in snap.rows)
     return {
         "at_station": at_station,
         "state": state,
@@ -827,6 +832,9 @@ def describe(snap: Snapshot, at_station: bool, station_problem: str | None = Non
         # Said while such takes are still to send, so it is read before they leave the station.
         "unmarked_takes": unmarked,
         "unmarked_note": text.unmarked_takes(unmarked) if unmarked else None,
+        # Said for as long as such a take is listed: nothing else on this page tells it from an aligned one.
+        "unaligned_takes": unaligned,
+        "unaligned_note": text.unaligned_takes(unaligned) if unaligned else None,
         "older_uploaded": snap.older_uploaded,
         "never_note": text.NEVER_UPLOADED,
         "what_goes_where": [{"take": take, "to": to} for take, to in text.WHAT_GOES_WHERE],

@@ -1,0 +1,143 @@
+// SPDX-FileCopyrightText: 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+//
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * Whether each take has its time-aligned copy, in End of day: the Alignment column, the reason beneath a take that
+ * failed or was refused, the count that a closed session cannot hide, and "Align again".
+ */
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { DayReportReply, ReportEpisode, TakeAlignment } from "./dayReportApi";
+import { ALIGNMENT_FIXTURES, DAY_REPORT_FIXTURE, UPTIME_FIXTURE } from "./dayReportTestDoubles";
+import { SettingsHttpError } from "./settingsApi";
+import { fakeUploadBackend } from "./uploadTestDoubles";
+import { WrapUpDialog, type WrapUpBackend } from "./WrapUpDialog";
+
+afterEach(cleanup);
+
+const NOTE = "2 takes not aligned: their time-aligned copies are missing.";
+
+/** The fixture day with the alignment of its six takes: aligned, failed, not needed, none, none, not needed. */
+function alignedDay(states: (TakeAlignment | null)[], note: string | null = NOTE): DayReportReply {
+  const [session] = DAY_REPORT_FIXTURE.report.sessions;
+  const episodes = session.episodes.map((episode, index): ReportEpisode => ({ ...episode, alignment: states[index] ?? null }));
+  const notAligned = states.filter((state) => state !== null && (state.state === "failed" || state.state === "refused")).length;
+  return { ...DAY_REPORT_FIXTURE, report: { ...DAY_REPORT_FIXTURE.report, sessions: [{ ...session, episodes }], alignment: { not_aligned: notAligned, note } } };
+}
+
+const { aligned, failed, refused, waiting, not_needed: notNeeded } = ALIGNMENT_FIXTURES;
+const DAY = alignedDay([aligned, failed, notNeeded, null, null, notNeeded].map((state, index) => (index === 0 ? refused : state)));
+
+function fakeBackend(reply: DayReportReply, alignAgain: WrapUpBackend["alignAgain"] = vi.fn(async () => waiting)): WrapUpBackend {
+  return {
+    load: vi.fn(async () => reply),
+    save: vi.fn(async () => reply),
+    correct: vi.fn(async () => ({ session: "s", updated: [], missing: [], config_updated: false })),
+    correctStudio: vi.fn(async () => ({ session: "s", studio: "Lab", updated: [], config_updated: false })),
+    saveNotes: vi.fn(async () => UPTIME_FIXTURE),
+    alignAgain,
+  };
+}
+
+async function renderDay(backend: WrapUpBackend): Promise<HTMLElement> {
+  render(<WrapUpDialog open onClose={vi.fn()} controlToken="tok" backend={backend} uploadBackend={fakeUploadBackend("not_set_up")} />);
+  return screen.findByRole("region", { name: "Sessions" });
+}
+
+/** The Alignment cell of each take's row, as text. */
+function alignmentCells(sessions: HTMLElement): (string | null)[] {
+  const heads = within(sessions).getAllByRole("columnheader").map((head) => head.textContent);
+  const column = heads.indexOf("Alignment");
+  return within(sessions)
+    .getAllByRole("row")
+    .slice(1)
+    .map((row) => row.querySelectorAll("td")[column]?.textContent ?? null);
+}
+
+describe("each take's alignment in End of day", () => {
+  it("says each take's state in the backend's word, with the reason and the next try beneath one left without its copy", async () => {
+    const sessions = await renderDay(fakeBackend(DAY));
+    expect(alignmentCells(sessions)).toEqual([
+      `! Refused${refused.reason}Align again`,
+      `! Failed${failed.reason}${failed.note}Align again`,
+      // Not a fault: the reason is on hover, not written out in every such row.
+      "Not needed",
+      "—",
+      "—",
+      "Not needed",
+    ]);
+    expect(within(sessions).getByText("Not needed", { selector: "tr:nth-child(3) span" }).getAttribute("title")).toBe(notNeeded.reason);
+    // Before Upload, after what was wrong.
+    expect(within(sessions).getAllByRole("columnheader").map((head) => head.textContent)).toEqual(["Take", "Outcome", "Time", "Task", "Operator", "What was wrong", "Alignment"]);
+  });
+
+  it("offers Align again for a take that failed or was refused and for no other", async () => {
+    const sessions = await renderDay(fakeBackend(alignedDay([aligned, waiting, ALIGNMENT_FIXTURES.aligning, failed, refused, notNeeded])));
+    expect(within(sessions).getAllByRole("button", { name: /^Align take \d+ again$/ }).map((button) => button.getAttribute("aria-label"))).toEqual(["Align take 3 again", "Align take 4 again"]);
+  });
+
+  it("says how many takes are not aligned above the sessions and in the summary line of a session, in the backend's sentence", async () => {
+    const sessions = await renderDay(fakeBackend(DAY));
+    expect(within(sessions).getByRole("status").textContent).toBe(NOTE);
+    expect(within(sessions).getByText("Bench A · 2 kept · 1 flagged · 1 quarantined · 1 rejected · 1 pending · 2 not aligned")).toBeTruthy();
+  });
+
+  it("has no Alignment column, count or button on a station that time-aligns nothing", async () => {
+    const sessions = await renderDay(fakeBackend(DAY_REPORT_FIXTURE));
+    expect(within(sessions).getAllByRole("columnheader").map((head) => head.textContent)).not.toContain("Alignment");
+    expect(within(sessions).queryByRole("status")).toBeNull();
+    expect(within(sessions).queryByRole("button", { name: /Align take/ })).toBeNull();
+    expect(sessions.textContent).not.toMatch(/not aligned/);
+  });
+
+  it("says nothing above the sessions when every take that should be is aligned", async () => {
+    const sessions = await renderDay(fakeBackend(alignedDay([aligned, aligned, notNeeded, null, null, notNeeded], null)));
+    expect(within(sessions).queryByRole("status")).toBeNull();
+    expect(sessions.textContent).not.toMatch(/not aligned/);
+  });
+
+  it("shows a state it does not know as the backend sent it", async () => {
+    const sessions = await renderDay(fakeBackend(alignedDay([{ state: "parked", word: null, reason: null, note: null, again: false }], null)));
+    expect(alignmentCells(sessions)[0]).toBe("parked");
+  });
+});
+
+describe("Align again", () => {
+  it("asks with the control token and the take's id, then reads the report again", async () => {
+    const backend = fakeBackend(DAY);
+    const sessions = await renderDay(backend);
+    fireEvent.click(within(sessions).getByRole("button", { name: "Align take 1 again" }));
+    await waitFor(() => expect(backend.load).toHaveBeenCalledTimes(2));
+    expect(backend.alignAgain).toHaveBeenCalledTimes(1);
+    expect(backend.alignAgain).toHaveBeenCalledWith("tok", DAY.report.sessions[0].episodes[1].episode_id);
+  });
+
+  it("is sent once however often it is pressed while it is on its way, and keeps focus meanwhile", async () => {
+    let answer: (value: unknown) => void = () => undefined;
+    const alignAgain = vi.fn(() => new Promise<unknown>((resolve) => (answer = resolve)));
+    const sessions = await renderDay(fakeBackend(DAY, alignAgain));
+    const button = within(sessions).getByRole("button", { name: "Align take 0 again" });
+    button.focus();
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(alignAgain).toHaveBeenCalledTimes(1);
+    expect([button.getAttribute("aria-busy"), button.hasAttribute("disabled"), document.activeElement === button]).toEqual(["true", false, true]);
+    answer(waiting);
+    await waitFor(() => expect(button.getAttribute("aria-busy")).toBe("false"));
+  });
+
+  it("shows the backend's sentence when it refuses, and does not read the report again", async () => {
+    const refusedSentence = "This take already has its time-aligned copy.";
+    const backend = fakeBackend(
+      DAY,
+      vi.fn(async () => {
+        throw new SettingsHttpError(refusedSentence);
+      }),
+    );
+    const sessions = await renderDay(backend);
+    fireEvent.click(within(sessions).getByRole("button", { name: "Align take 1 again" }));
+    expect((await within(sessions).findByRole("alert")).textContent).toBe(`Not queued: ${refusedSentence}`);
+    expect(backend.load).toHaveBeenCalledTimes(1);
+  });
+});

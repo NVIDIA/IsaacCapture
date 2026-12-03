@@ -52,6 +52,7 @@ function fakeBackend(reply: DayReportReply | Error = DAY_REPORT_FIXTURE): WrapUp
       notes = next;
       return { ...UPTIME_FIXTURE, notes };
     }),
+    alignAgain: vi.fn(async () => ({})),
   };
 }
 
