@@ -65,6 +65,7 @@ struct ChannelQueue
     std::deque<FrameBytes> frames;
     size_t bytes = 0;
     uint64_t dropped = 0;
+    bool warned_oversize = false; //!< a sample over kMaxQueuedBytesPerChannel was logged once
 };
 
 } // namespace
@@ -246,9 +247,14 @@ public:
         }
     }
 
-    //! Per-channel latest-wins queue; control frames are never dropped.
+    //! Per-channel latest-wins queue; control frames are never dropped. A sample larger than the channel's whole
+    //! byte budget is never queued (nor does it evict the queued ones): it is counted as dropped, and logged once per
+    //! channel.
     void push_sample(uint16_t channel_id, FrameBytes frame)
     {
+        const size_t frame_bytes = frame.size();
+        const bool oversize = frame_bytes > kMaxQueuedBytesPerChannel;
+        bool first_oversize = false;
         {
             std::lock_guard<std::mutex> lock(m_queue_mutex);
             const auto it = m_sample_queues.find(channel_id);
@@ -257,18 +263,38 @@ public:
                 return;
             }
             ChannelQueue& queue = it->second;
-            while (!queue.frames.empty() && (queue.frames.size() >= kMaxQueuedSamplesPerChannel ||
-                                             queue.bytes + frame.size() > kMaxQueuedBytesPerChannel))
+            if (oversize)
             {
-                queue.bytes -= queue.frames.front().size();
-                queue.frames.pop_front();
                 ++queue.dropped;
                 ++m_dropped_samples;
-                --m_queued_samples;
+                first_oversize = !std::exchange(queue.warned_oversize, true);
             }
-            queue.bytes += frame.size();
-            queue.frames.push_back(std::move(frame));
-            ++m_queued_samples;
+            else
+            {
+                while (!queue.frames.empty() && (queue.frames.size() >= kMaxQueuedSamplesPerChannel ||
+                                                 queue.bytes + frame_bytes > kMaxQueuedBytesPerChannel))
+                {
+                    queue.bytes -= queue.frames.front().size();
+                    queue.frames.pop_front();
+                    ++queue.dropped;
+                    ++m_dropped_samples;
+                    --m_queued_samples;
+                }
+                queue.bytes += frame_bytes;
+                queue.frames.push_back(std::move(frame));
+                ++m_queued_samples;
+            }
+        }
+        if (oversize)
+        {
+            if (first_oversize)
+            {
+                logger()->warn(
+                    "channel {}: dropped a {}-byte sample, larger than the channel's {}-byte send queue; later "
+                    "ones are only counted in 'dropped queue'",
+                    channel_id, frame_bytes, kMaxQueuedBytesPerChannel);
+            }
+            return;
         }
         m_queue_cv.notify_one();
     }

@@ -30,7 +30,8 @@ class RemotePluginSessionImpl;
  * destroys all push channels before the session. After the transport
  * drops, pushes become silent no-ops and channels stay safe to destroy.
  * Each push channel has a small latest-wins queue; on a stalled link the oldest
- * samples of that channel are dropped, other channels are unaffected. A channel
+ * samples of that channel are dropped, other channels are unaffected; a sample
+ * larger than the whole queue is dropped on arrival. A channel
  * the bridge refuses (ERROR on its channel id) turns into a no-op; the session
  * and its other channels continue. The pull channel exposes no trackers; wrist
  * poses are the latest bridge samples (no interpolation). Once the session is
@@ -46,7 +47,7 @@ public:
         uint64_t sent_schema = 0;
         uint64_t wrist_rx = 0;
         uint64_t heartbeats = 0;
-        uint64_t dropped_queue = 0; //!< samples evicted by the per-channel latest-wins queues
+        uint64_t dropped_queue = 0; //!< samples evicted by the per-channel latest-wins queues, or too large for them
         uint64_t tx_bytes = 0;
         std::map<uint16_t, uint64_t> dropped_by_channel; //!< open push channels only
         std::map<uint16_t, std::string> refused_channels; //!< channel id -> the bridge's reason

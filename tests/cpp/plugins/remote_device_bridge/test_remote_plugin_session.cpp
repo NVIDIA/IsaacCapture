@@ -1004,3 +1004,50 @@ TEST_CASE("RemotePluginSession drops a channel's pending samples when the channe
     REQUIRE(close->header.channel_id == open->header.channel_id);
     REQUIRE_FALSE(link.wait_for(protocol::FrameType::HandSample, std::chrono::milliseconds(200)).has_value());
 }
+
+TEST_CASE("RemotePluginSession drops a sample larger than its channel's send queue instead of queueing it",
+          "[remote_device_bridge][unit]")
+{
+    auto transport = std::make_unique<BlockingTransport>();
+    BlockingTransport& link = *transport;
+    RemotePluginSession session(std::move(transport), "test_app", { .schema_push = true });
+    core::SchemaPusherConfig filler_config;
+    filler_config.collection_id = "filler";
+    filler_config.max_flatbuffer_size = 64;
+    auto filler = session.create_schema_push_channel(filler_config);
+    core::SchemaPusherConfig big_config;
+    big_config.collection_id = "big";
+    big_config.max_flatbuffer_size = 9u * 1024u * 1024u; // over the 8 MiB queue, under the 16 MiB payload limit
+    auto big = session.create_schema_push_channel(big_config);
+    REQUIRE(link.wait_for(protocol::FrameType::OpenSchema).has_value());
+    const auto open_big = link.wait_for(protocol::FrameType::OpenSchema);
+    REQUIRE(open_big.has_value());
+    const uint16_t big_id = open_big->header.channel_id;
+
+    link.hold(true);
+    const std::vector<uint8_t> filler_bytes = { 0xAB };
+    filler->push_buffer(filler_bytes.data(), filler_bytes.size(), 0, 0);
+    REQUIRE(wait_until([&] { return link.blocked(); }));
+
+    const std::vector<uint8_t> small(16, 0x11);
+    big->push_buffer(small.data(), small.size(), 1, 1);
+    const std::vector<uint8_t> huge(big_config.max_flatbuffer_size, 0x22);
+    big->push_buffer(huge.data(), huge.size(), 2, 2);
+    // The oversized sample is the one dropped; the small one it would have evicted stays queued.
+    REQUIRE(session.stats().dropped_by_channel.at(big_id) == 1);
+    REQUIRE(session.stats().dropped_queue == 1);
+
+    link.hold(false);
+    std::vector<size_t> sent_sizes;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+    while (std::chrono::steady_clock::now() < deadline)
+    {
+        if (const auto frame = link.wait_for(protocol::FrameType::SchemaSample, std::chrono::milliseconds(50));
+            frame && frame->header.channel_id == big_id)
+        {
+            sent_sizes.push_back(protocol::decode_schema_sample(frame->payload).bytes.size());
+        }
+    }
+    REQUIRE(sent_sizes == std::vector<size_t>{ small.size() });
+    REQUIRE(session.connected());
+}
