@@ -7,17 +7,19 @@ Run on the desktop:
 
     deploy_sender.py user@orin check                       read-only: release, camera processes, disk
     deploy_sender.py user@orin discover                    read-only: platform files, tuning files, camera units
-    deploy_sender.py user@orin deploy [--with-sipl] [--name NAME]
+    deploy_sender.py user@orin deploy [--with-sipl] [--name NAME] [--replace]
     deploy_sender.py user@orin run --name NAME --config FILE [--seconds N] [--env NAME=VALUE]
     deploy_sender.py user@orin stop                        stop the senders that `run` started
     deploy_sender.py user@orin stop-daemon                 stop nvargus-daemon so SIPL capture can own the cameras
     deploy_sender.py user@orin reset                       restart nvargus-daemon to free a stuck camera
+    deploy_sender.py user@orin reboot [--wait S]           reboot the target and wait for it to accept ssh again
     deploy_sender.py user@orin linktest [--mb N]           TCP throughput from the target to this machine
 
 `deploy` copies the committed source of argus_sender (git archive of HEAD) into a new release directory under
 ~/camera-streamer/releases/ on the target, configures and builds it there and runs the unit tests that need no camera.
 It never stops, replaces or starts a service and never opens a camera; a release directory that already exists is
-refused rather than overwritten. `run` starts a built release for a bounded time with a config from this machine and
+refused rather than overwritten unless `--replace` is given, which stops any sender and deletes that release first.
+`reboot` needs passwordless sudo, refuses while a sender started by `run` is alive and returns once ssh answers again. `run` starts a built release for a bounded time with a config from this machine and
 opens the cameras; it prints a note, and does not stop anything, if another camera process is running. `run` succeeds when the
 sender ends at its time limit and fails with the sender's own exit status otherwise; `deploy` fails if any unit test fails.
 The remaps are Git LFS files: `deploy` copies them as LFS pointers when Git LFS is not set up here or
@@ -36,6 +38,7 @@ import re
 import shlex
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 RELEASES = "~/camera-streamer/releases"
@@ -251,6 +254,45 @@ exit 1
     )
 
 
+def cmd_reboot(target: str, wait_s: int, dry_run: bool) -> None:
+    """Reboot the target to clear cameras the driver will not release, then wait until it accepts ssh again.
+
+    Needs passwordless sudo on the target (`sudo -n`). Refuses while a sender started by `run` is alive.
+    """
+    remote(
+        target,
+        r"""
+if pgrep -f "^\./build/argus_sender --config src/configs/run-config.yaml" >/dev/null; then
+    echo "a sender from ~/camera-streamer/releases is running; run 'stop' first" >&2
+    exit 1
+fi
+sudo -n true || { echo "passwordless sudo is required on the target" >&2; exit 1; }
+""",
+        dry_run,
+    )
+    if dry_run:
+        print("DRY-RUN", shlex.join(ssh_command(target, "sudo -n systemctl reboot")))
+        return
+    # The connection drops as the target goes down, so the exit status of this command says nothing.
+    subprocess.run(ssh_command(target, "sudo -n systemctl reboot"), check=False)
+    print(f"==> waiting up to {wait_s} s for {target} to come back", flush=True)
+    time.sleep(
+        20
+    )  # still up for the first seconds of shutdown; do not mistake that for the new boot
+    deadline = time.monotonic() + wait_s
+    while time.monotonic() < deadline:
+        if (
+            subprocess.run(
+                ssh_command(target, "true"), check=False, capture_output=True
+            ).returncode
+            == 0
+        ):
+            print("target is back", flush=True)
+            return
+        time.sleep(5)
+    raise DeployError(f"{target} did not accept ssh within {wait_s} s of the reboot")
+
+
 def cmd_run(
     target: str,
     name: str,
@@ -318,7 +360,9 @@ if [[ $status -ne 0 ]]; then echo "sender exited with status $status" >&2; exit 
     )
 
 
-def cmd_deploy(target: str, with_sipl: bool, name: str | None, dry_run: bool) -> None:
+def cmd_deploy(
+    target: str, with_sipl: bool, name: str | None, dry_run: bool, replace: bool = False
+) -> None:
     root = repo_root()
     if git_output(root, "status", "--porcelain", "--", SOURCE_ROOT):
         raise DeployError(
@@ -330,6 +374,10 @@ def cmd_deploy(target: str, with_sipl: bool, name: str | None, dry_run: bool) ->
         raise DeployError(f"release name {release!r} is not a plain file name")
     directory = f"{RELEASES}/{release}"
 
+    if replace:
+        # Only the release directory is deleted, after any sender is stopped so no running binary is pulled away.
+        cmd_stop(target, dry_run)
+        remote(target, f"rm -rf {directory}", dry_run)
     print(f"==> [1/3] preparing {directory} on {target} (commit {commit})", flush=True)
     remote(
         target,
@@ -452,6 +500,15 @@ def main(argv: list[str] | None = None) -> int:
         "--with-sipl", action="store_true", help="also build the SIPL backend"
     )
     deploy.add_argument("--name", help="release directory name (default: commit)")
+    deploy.add_argument(
+        "--replace",
+        action="store_true",
+        help="delete an existing release of that name first",
+    )
+    reboot = sub.add_parser("reboot", help="reboot the target and wait for ssh")
+    reboot.add_argument(
+        "--wait", type=int, default=300, help="seconds to wait for it to return"
+    )
     parser.add_argument(
         "--dry-run", action="store_true", help="print the commands instead of running"
     )
@@ -465,6 +522,8 @@ def main(argv: list[str] | None = None) -> int:
             cmd_stop_daemon(args.target, args.dry_run)
         elif args.command == "reset":
             cmd_reset(args.target, args.dry_run)
+        elif args.command == "reboot":
+            cmd_reboot(args.target, args.wait, args.dry_run)
         elif args.command == "linktest":
             cmd_linktest(args.target, args.mb, args.dry_run)
         elif args.command == "run":
@@ -480,7 +539,9 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "discover":
             cmd_discover(args.target, args.dry_run)
         else:
-            cmd_deploy(args.target, args.with_sipl, args.name, args.dry_run)
+            cmd_deploy(
+                args.target, args.with_sipl, args.name, args.dry_run, args.replace
+            )
     except DeployError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
