@@ -330,6 +330,7 @@ REVIEW_AMBIGUOUS = (
 )
 REVIEW_TURN = "Click this hand on frames where it is turned differently."
 REVIEW_LOOSE = "Click this hand on more frames where it is held differently (turned, tilted, nearer, farther)."
+REVIEW_THIN = "Click more fingertips of this hand on the frames already clicked."
 REVIEW_POOR = (
     "Check for a click on the wrong fingertip of this hand, and that the controller axes follow the controllers."
 )
@@ -1675,6 +1676,63 @@ def test_a_fit_whose_clicks_do_not_pin_the_hand_down_is_shown_for_review_and_is_
     fits.sigma_m = 0.002
     assert session.fit(some_clicks("left", PINNING))["install"] == {"allowed": True, "reason": None}
     assert session.install("alex", station)["installed"] is True
+
+
+def test_frames_turned_enough_with_one_fingertip_each_are_asked_for_more_fingertips_not_more_frames(
+    recorded, station, monkeypatch, tmp_path
+):
+    # The independent review's case: frames far apart in how they show the hand, one fingertip clicked on each.
+    samples = wrist.worn_take().samples(n_samples=40)
+    frames = [int(round(index)) for index in np.linspace(2, 37, 8)]
+    every = [click for click in wrist.true_clicks(samples, noise_px=2.0, seed=0) if click[0] in frames]
+
+    def a_frame(count: int) -> list[dict]:
+        """The left hand's clicks on those frames, ``count`` fingertips on each, another finger first each time."""
+        kept = [click for click in every if (click[2] - frames.index(click[0])) % 5 < count]
+        return page_clicks([click for click in kept if click[1] == "left"])
+
+    real = memory_session(samples, tmp_path)
+    one = real.fit(a_frame(1))
+    fit = one["fits"]["left"]
+    # Both counts are met and the frames differ far more than a pass needs: the clicks just do not hold the hand.
+    assert (fit["frames"], fit["clicks"]) == (8, 8) and fit["view_turn_deg"] > 60.0
+    assert fit["fingertip_sigma_mm"] > 3.0 and fit["ambiguous"] is False
+    assert (fit["grade"], fit["review"]) == ("review", REVIEW_THIN)
+    assert one["install"]["reason"] == "Fit the right hand first"
+    # What the sentence asks for clears the hand: a second fingertip on the same frames.
+    assert real.fit(a_frame(2))["fits"]["left"]["grade"] == "pass"
+
+    fits = FakeFits()
+    monkeypatch.setattr(glove_offset_session, "optimize", fits)
+    session = _build(recorded, station)
+    # A fingertip on each of nine frames, and then two on each: under two a frame and exactly two.
+    thin = [click for n in range(9) for click in some_clicks("left", 1, sample=n)]
+    full = [click for n in range(9) for click in some_clicks("left", 2, sample=n)]
+    named = "Click more fingertips of the left hand on the frames already clicked."
+
+    def left_fitted(clicks: list[dict], **figures) -> dict:
+        """A session begun again: the right hand fitted soundly, then the left on ``clicks`` with ``figures``.
+        Begun again because a search from every way round, a hand's first fit, is what finds a second answer."""
+        fits.sigma_m, fits.ambiguous, fits.turn_deg = 0.002, False, 40.0
+        session.reset()
+        session.fit(some_clicks("right", PINNING))
+        for name, value in figures.items():
+            setattr(fits, name, value)
+        return session.fit(clicks)
+
+    for unmet, other in (({"sigma_m": 0.02}, REVIEW_LOOSE), ({"ambiguous": True}, REVIEW_AMBIGUOUS)):
+        held = left_fitted(thin, **unmet)
+        assert held["fits"]["left"]["review"] == REVIEW_THIN, unmet
+        assert held["install"] == {"allowed": False, "reason": named}
+        assert refusal_of(lambda: session.install("alex", station)) == (409, named)
+        # At the least turn a pass needs the frames differ enough, and the same is said.
+        assert left_fitted(thin, turn_deg=15.0, **unmet)["fits"]["left"]["review"] == REVIEW_THIN, unmet
+        # Two fingertips a frame already: more of them is not what is missing, and other frames are asked for.
+        assert left_fitted(full, **unmet)["fits"]["left"]["review"] == other, unmet
+    # Frames that do not differ enough are asked for whatever the clicks on them: a second answer says so first.
+    assert left_fitted(thin, turn_deg=14.9, ambiguous=True)["fits"]["left"]["review"] == REVIEW_AMBIGUOUS
+    assert left_fitted(thin, turn_deg=14.9, sigma_m=0.02)["fits"]["left"]["review"] == REVIEW_TURN
+    assert not (station / WRIST_OFFSETS).exists()
 
 
 def fingertips_off_mm(summary: dict, side: str) -> float:

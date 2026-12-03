@@ -160,6 +160,8 @@ _NEEDS_FRAMES = "Click {hand} on {count} more {frames}."
 _NEEDS_CLICKS = "Click {count} more {fingertips} of {hand}."
 _NEEDS_TURN = "Click {hand} on frames where it is turned differently."
 _NEEDS_HOLD = "Click {hand} on more frames where it is held differently (turned, tilted, nearer, farther)."
+#: Said in place of the two sentences that ask for other frames, of a hand whose frames differ enough already.
+_NEEDS_FINGERTIPS = "Click more fingertips of {hand} on the frames already clicked."
 _NEEDS_PREDICTION = (
     "Check the clicks on {hand}, starting with frame {frame}: the other frames put its fingertips elsewhere."
 )
@@ -469,9 +471,12 @@ class GloveOffsetSession:
         # The nearest offset allowed, not the one the clicks ask for: nothing clicked here cures it.
         if result.at_translation_limit:
             return _NEEDS_NEARER
+        # Frames that differ enough with under two clicks each: one fingertip a frame leaves the hand free to
+        # turn about it, and more such frames would not hold it. More fingertips on the same frames do.
+        thin = result.view_turn_deg >= MIN_VIEW_TURN_DEG and result.n_clicks < 2 * fit.frames
         # Said ahead of the counts: it names what is wrong with the clicks, and more of the same would not help.
         if result.ambiguous:
-            return _NEEDS_ONE_ANSWER
+            return _NEEDS_FINGERTIPS if thin else _NEEDS_ONE_ANSWER
         # An error near zero over a few frames says nothing: a wrong offset matches those too.
         if fit.frames < MIN_FRAMES_TO_TRUST:
             count = MIN_FRAMES_TO_TRUST - fit.frames
@@ -485,7 +490,7 @@ class GloveOffsetSession:
             return _NEEDS_TURN
         # A small error over clicks that do not hold the hand says the clicks are matched, not that it is placed.
         if 1000.0 * result.fingertip_sigma_m > MAX_FINGERTIP_SIGMA_MM:
-            return _NEEDS_HOLD
+            return _NEEDS_FINGERTIPS if thin else _NEEDS_HOLD
         # Held by its own clicks and wrong about a frame it was not given: some click is not on its fingertip.
         if result.held_out_px > self._max_held_out_px and result.held_out_frame is not None:
             # The page counts frames from one.

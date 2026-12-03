@@ -1893,6 +1893,10 @@ takes").
         this hand, and that the controller axes follow the controllers.*; if the axes do not, repeat the
         headset calibration).
 
+     Where requirement 2 or 5 holds a hand whose frames already differ enough (requirement 4 is met) and
+     that has fewer than two clicks a frame, the sentence is *Click more fingertips of this hand on the frames
+     already clicked.* instead: one fingertip a frame does not hold the hand however many frames there are.
+
      Beside Install the same sentences name the hand (*Click the left hand on 3 more frames. Click the right
      hand on frames where it is turned differently.*). After a fit the skeletons are drawn again, so page
      through the frames and check that the fingertips sit on the fingers.
