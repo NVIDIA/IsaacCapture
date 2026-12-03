@@ -86,9 +86,9 @@ def _make_session(config: AppConfig, wait_s: int = WAIT_FOR_HEADSET):
     session_cfg.mode = viz.DisplayMode.kXr
     session_cfg.xr_system_wait_seconds = wait_s
     # Controller input needs the tracker's extensions on the XrInstance at
-    # creation. The list is empty when deviceio is unavailable, and the app
-    # then runs without controllers.
-    exts = required_extensions_for_controllers()
+    # creation. The list is empty when the config binds nothing or deviceio
+    # is unavailable, and the app then runs without controllers.
+    exts = required_extensions_for_controllers() if config.bindings.any_bound else []
     if exts:
         session_cfg.required_extensions = exts
     session_cfg.app_name = "televiz"
@@ -162,14 +162,15 @@ def build_pipeline(config: AppConfig, session=None) -> Pipeline:
 
         # Controller input rides the display's own OpenXR session. Any
         # failure leaves the app without controller input and otherwise
-        # unaffected.
+        # unaffected. A config that binds nothing opens no controller.
         controller = None
-        try:
-            from .render.controller_actions import ControllerActions
+        if config.bindings.any_bound:
+            try:
+                from .render.controller_actions import ControllerActions
 
-            controller = ControllerActions(session, config.bindings)
-        except Exception as exc:  # noqa: BLE001
-            log.warning("controller input disabled: %s", exc)
+                controller = ControllerActions(session, config.bindings)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("controller input disabled: %s", exc)
 
         viewpoint = Viewpoint(config.viewpoint, controller=controller, pose_in=pose)
         stages.append(
