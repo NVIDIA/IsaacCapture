@@ -7,7 +7,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { SettingsHttpError } from "./settingsApi";
-import { UPLOAD_NOT_REACHED, UploadHttpError, type UploadStatus } from "./uploadApi";
+import { UPLOAD_NOT_REACHED, UploadHttpError, parseUploadStatus, type UploadStatus } from "./uploadApi";
 import { UploadTab } from "./UploadTab";
 import { UPLOAD_ANSWERS, fakeUploadBackend, uploadAnswer, type FakeUploadBackend, type UploadAnswerName } from "./uploadTestDoubles";
 import { UPLOAD_BUSY_REFRESH_MS } from "./useUploadStatus";
@@ -48,6 +48,7 @@ const BUTTONS: Record<UploadAnswerName, string[]> = {
   paused_recording: [],
   trying_again: ["Pause uploading"],
   stopped: ["Retry now"],
+  stopped_again: ["Retry now"],
   paused: ["Carry on"],
   up_to_date: [],
   key_forgotten: ["Enter access key"],
@@ -174,6 +175,23 @@ describe("the Upload tab", () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry now" }));
     await screen.findByRole("button", { name: "Pause uploading" });
     expect(commands(backend)).toEqual([{ name: "uploadNow", args: ["tok"] }]);
+  });
+
+  it("says when a stop is tried again by itself, and still offers Retry now", async () => {
+    const { backend } = await renderTab("stopped_again");
+    expect(screen.getByRole("heading", { name: "Uploading stopped: the storage could not be reached. Trying again at 14:35." })).not.toBeNull();
+    expect(screen.getByText(/The station tries again by itself every few minutes/)).not.toBeNull();
+    expect(screen.getByText("Trying again at 14:35")).not.toBeNull();
+    expect(backend.status.again_at).toBe("2026-03-09T14:35:00-08:00");
+    fireEvent.click(screen.getByRole("button", { name: "Retry now" }));
+    await screen.findByRole("button", { name: "Pause uploading" });
+    expect(commands(backend)).toEqual([{ name: "uploadNow", args: ["tok"] }]);
+  });
+
+  it("says that a stop which is not tried again waits until it is fixed", async () => {
+    await renderTab("stopped");
+    expect(screen.getByRole("heading", { name: /^Uploading stopped until this is fixed: / })).not.toBeNull();
+    expect(parseUploadStatus({ ...UPLOAD_ANSWERS.stopped, again_at: 7 }).again_at).toBeNull();
   });
 
   it("moves focus to the state line when the pressed button goes with the old state", async () => {

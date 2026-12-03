@@ -48,6 +48,20 @@ SETTLING = {
         "cannot land after a newer one. Uploading then carries on by itself. There is nothing you need to press."
     ),
 }
+#: How a stop begins whose cause does not pass by itself: someone has to put it right, then press Retry now.
+STOPPED_UNTIL_FIXED = "Uploading stopped until this is fixed"
+#: Said under a stop that is tried again by itself.
+COMES_BACK = (
+    "The station tries again by itself every few minutes for as long as takes wait, and carries on when the "
+    "storage answers. There is nothing you need to do."
+)
+#: Said under a stop that stays: nothing is tried until someone presses.
+STAYS_STOPPED = "It is not tried again by itself: follow the steps, then press Retry now."
+#: Said under a stop whose cause passes by itself, on a station that does not send by itself now.
+NOT_BY_ITSELF_OFF = "Upload automatically is off, so it is not tried again by itself: press Retry now."
+NOT_BY_ITSELF_PAUSED = "Uploading is paused, so it is not tried again by itself: press Retry now."
+#: The last step of a stop that is tried again by itself.
+RETRY_AT_ONCE = "Press Retry now to try at once, or leave it: the station tries again by itself."
 #: Said in the line about the key when a key may be in the keychain that the station has no record of.
 KEY_UNRECORDED = (
     "None that this station has a record of. A key may be in this computer's keychain under upload's name; it "
