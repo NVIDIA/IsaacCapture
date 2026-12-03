@@ -738,6 +738,9 @@ def newest_uncorrected_takes(output_root: Path, cameras: Mapping[str, tuple[int,
     the take one promises is the take the other uses. File work."""
     # A name that is not one path component would look outside the episode it is joined to.
     plain = [name for name in cameras if name and name == os.path.basename(name) and "\x00" not in name]
+    # Asked at every listing, and with every camera live there is none to look for: the output is not walked.
+    if not plain:
+        return {}
     found: dict[str, list[tuple[float, str]]] = {name: [] for name in plain}
     for episode in _episodes(output_root):
         for name, takes in found.items():
