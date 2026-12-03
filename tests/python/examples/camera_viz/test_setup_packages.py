@@ -7,6 +7,7 @@ import errno
 import json
 import os
 import pty
+import re
 import select
 import shutil
 import signal
@@ -34,6 +35,7 @@ STAND_IN = """
 import json
 import os
 from pathlib import Path
+import shutil
 import sys
 
 name = Path(sys.argv[0]).name
@@ -57,11 +59,18 @@ elif name == 'uv':
     elif args[:2] == ['pip', 'show']:
         sys.exit(1)
     elif args[:2] == ['pip', 'install']:
-        sys.exit(42)  # Stop at the build handoff; never install or compile anything.
+        # Stop at the build handoff unless a test runs setup to its end;
+        # never install or compile anything either way.
+        sys.exit(0 if os.environ.get('SETUP_INSTALL_OK') else 42)
 elif name == 'sudo' and 'install' in args:
     if os.environ.get('SETUP_APT_FAIL'):
         sys.exit(100)
     Path(os.environ['SETUP_MISSING']).write_text('[]')
+    if 'cmake' in args:
+        shutil.copy(sys.argv[0], Path(sys.argv[0]).with_name('cmake'))
+elif name == 'cmake' and os.environ.get('SETUP_CMAKE_FAIL'):
+    print('CMake Error: synthetic configure failure')
+    sys.exit(1)
 """
 
 
@@ -236,3 +245,132 @@ def test_sender_only_keeps_rtp_provisioning_without_source_build_packages(setup)
     assert not any(call[0] == "dpkg-query" for call in calls)
     apt = next(call for call in calls if call[0] == "sudo" and "install" in call)
     assert not set(ORIN_MISSING).intersection(apt)
+
+
+ARGUS_HEADERS = "/usr/src/jetson_multimedia_api/argus"
+ARGUS_BUILD = (
+    "examples/camera_viz/python/isaaccapture_examples/camera_viz/argus/build.sh"
+)
+ARGUS_SOFT_FAIL = "Argus source build failed - type: argus will be unavailable"
+
+
+def _deploy_install_args():
+    """The _install_deps.sh flags ``camera_viz.sh deploy --with-argus`` sends."""
+    text = (repo_root() / "examples/camera_viz/camera_viz.sh").read_text()
+    base = re.search(r"bash scripts/_install_deps\.sh ([^\"$]*)\$argus_flag", text)
+    flag = re.search(r'--with-argus\)\s+argus_flag="([^"]*)"', text)
+    assert base and flag, "deploy's _install_deps.sh invocation moved"
+    return [*base.group(1).split(), *flag.group(1).split()]
+
+
+@pytest.fixture
+def argus_host(setup, tmp_path, monkeypatch):
+    """A Jetson with Argus headers, no system cmake, and setup that runs to its end."""
+    script = tmp_path / "repo/examples/camera_viz/scripts/_install_deps.sh"
+    text = script.read_text()
+    assert text.count(ARGUS_HEADERS) == 1, "Argus header gate moved"
+    headers = tmp_path / "jetson_multimedia_api/argus"
+    headers.mkdir(parents=True)
+    script.write_text(text.replace(ARGUS_HEADERS, str(headers)))
+    build = tmp_path / "repo" / ARGUS_BUILD
+    build.parent.mkdir(parents=True)
+    shutil.copy(repo_root() / ARGUS_BUILD, build)
+
+    venv_bin = tmp_path / "venv/bin"
+    venv_bin.mkdir()
+    fake_bin = tmp_path / "bin"
+    shutil.copy(fake_bin / "python3", venv_bin / "python")
+    (venv_bin / "activate").write_text(
+        f'export VIRTUAL_ENV="{venv_bin.parent}"\n'
+        '_OLD_PATH="$PATH"; export PATH="$VIRTUAL_ENV/bin:$PATH"\n'
+        'deactivate() { export PATH="$_OLD_PATH"; unset VIRTUAL_ENV; }\n'
+    )
+
+    # Every host tool except cmake, so its absence does not depend on the host.
+    host_bin = tmp_path / "host_bin"
+    host_bin.mkdir()
+    for directory in os.environ["PATH"].split(os.pathsep)[1:]:
+        if not os.path.isdir(directory):
+            continue
+        for entry in os.scandir(directory):
+            link = host_bin / entry.name
+            if entry.name != "cmake" and not link.exists():
+                link.symlink_to(entry.path)
+    monkeypatch.setenv("PATH", f"{fake_bin}{os.pathsep}{host_bin}")
+    monkeypatch.setenv("SETUP_INSTALL_OK", "1")
+    monkeypatch.delenv("SETUP_CMAKE_FAIL", raising=False)
+
+    def run(*args, cmake=False, answers=None):
+        if cmake:
+            shutil.copy(fake_bin / "python3", fake_bin / "cmake")
+        return setup("--wheel", str(setup.wheel), "--no-v4l2", *args, answers=answers)
+
+    return run
+
+
+def _cmake_calls(calls):
+    return [call for call in calls if call[0] == "cmake"]
+
+
+def _apt_installs(calls):
+    return [call for call in calls if call[0] == "sudo" and "install" in call]
+
+
+def test_argus_setup_offers_missing_cmake_before_build(argus_host):
+    code, output, calls = argus_host("--jetson", "--with-argus", answers=["y"])
+    assert code == 0, output
+    assert "Missing system packages for the Argus native source" in output
+    (apt,) = _apt_installs(calls)
+    assert apt[apt.index("--no-install-recommends") + 1 :] == ["cmake"]
+    assert calls.index(apt) < calls.index(_cmake_calls(calls)[0])
+    assert "extras  argus" in output
+    assert "setup complete" in output
+
+
+@pytest.mark.parametrize("answers", [None, ["n"]])
+def test_argus_setup_without_cmake_fails_unless_approved(argus_host, answers):
+    code, output, calls = argus_host("--jetson", "--with-argus", answers=answers)
+    assert code == 1, output
+    assert "sudo apt-get install -y --no-install-recommends cmake" in output
+    assert "aborted" in output
+    assert not _apt_installs(calls)
+    assert "cmake: command not found" not in output
+    assert "setup complete" not in output
+
+
+@pytest.mark.parametrize("mode", [(), ("--sender-only",)])
+def test_argus_build_failure_fails_setup(argus_host, monkeypatch, mode):
+    monkeypatch.setenv("SETUP_CMAKE_FAIL", "1")
+    code, output, calls = argus_host(
+        *mode, "--jetson", "--with-argus", cmake=True, answers=["y"]
+    )
+    assert code == 1, output
+    assert _cmake_calls(calls)
+    assert "--with-argus: the native Argus source build failed" in output
+    assert ARGUS_SOFT_FAIL not in output
+    assert "setup complete" not in output
+
+
+@pytest.mark.parametrize("cmake", [False, True])
+def test_deploy_argus_keeps_soft_fail(argus_host, monkeypatch, cmake):
+    monkeypatch.setenv("SETUP_CMAKE_FAIL", "1")
+    # The RTP prompt that --sender-only always brings is answered; any further
+    # prompt (a cmake offer) gets the default "n" and would abort setup.
+    code, output, calls = argus_host(
+        *_deploy_install_args(), cmake=cmake, answers=["y"]
+    )
+    assert code == 0, output
+    assert not any("cmake" in call for call in _apt_installs(calls))
+    assert "Argus native source" not in output
+    assert ("cmake: command not found" in output) != cmake
+    assert ARGUS_SOFT_FAIL in output
+    assert "setup complete" in output
+
+
+def test_setup_without_argus_is_unchanged(argus_host):
+    code, output, calls = argus_host("--jetson")
+    assert code == 0, output
+    assert not _apt_installs(calls)
+    assert not _cmake_calls(calls)
+    assert "extras  none" in output
+    assert "setup complete" in output

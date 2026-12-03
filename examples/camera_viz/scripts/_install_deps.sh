@@ -13,7 +13,7 @@
 #   --sender-only  sender path only. No isaaccapture, no vulkan deps.
 #
 # Flags: --venv, --wheel, --python, --no-v4l2, --no-oakd, --with-rtp,
-#        --with-argus, --with-zed, --zed-sdk, --build-from-source.
+#        --with-argus, --argus-optional, --with-zed, --zed-sdk, --build-from-source.
 
 set -euo pipefail
 
@@ -55,6 +55,9 @@ WITH_OAKD=true
 # --sender-only forces it on below (streaming is the sender's whole job).
 WITH_RTP=false
 WITH_ARGUS=false
+# ``deploy`` passes --argus-optional so a robot without the Argus toolchain
+# still gets its sender installed; ``setup --with-argus`` fails instead.
+ARGUS_OPTIONAL=false
 WITH_ZED=false
 ZED_SDK_DIR=/usr/local/zed
 # Skip the index probes and build isaaccapture from this checkout. Also the
@@ -77,6 +80,7 @@ while (( $# )); do
         --no-oakd)      WITH_OAKD=false; shift;;
         --with-rtp)     WITH_RTP=true; shift;;
         --with-argus)   WITH_ARGUS=true; shift;;
+        --argus-optional) ARGUS_OPTIONAL=true; shift;;
         --with-zed)     WITH_ZED=true; shift;;
         --zed-sdk)      ZED_SDK_DIR=$2; shift 2;;
         --build-from-source) BUILD_FROM_SOURCE=true; shift;;
@@ -494,6 +498,7 @@ EXTRAS=()
 $WITH_V4L2 && EXTRAS+=(v4l2)
 $WITH_OAKD && EXTRAS+=(oakd)
 $WITH_RTP  && EXTRAS+=(rtp)
+$WITH_ARGUS && EXTRAS+=(argus)
 $WITH_ZED  && EXTRAS+=(zed)
 step "camera_viz setup — ${MODE} mode"
 note "venv    $VENV_DIR"
@@ -658,14 +663,21 @@ if $WITH_V4L2; then
         || die "V4L2 capture is unavailable — see the diagnostics above"
 fi
 
-# Native Argus camera source. Jetson-only and opt-in; failures are non-fatal
-# because some Jetson images may still lack matching libargus/CUDA headers.
+# Native Argus camera source. Jetson-only and opt-in. A failed build stops
+# setup, since the user asked for it; deploy's --argus-optional keeps it
+# non-fatal because some Jetson images may still lack matching libargus/CUDA headers.
 ARGUS_DIR="$CAMERA_VIZ_DIR/python/isaaccapture_examples/camera_viz/argus"
 if $WITH_ARGUS && [[ -d "$ARGUS_DIR" && -d /usr/src/jetson_multimedia_api/argus ]]; then
+    # build.sh runs the system cmake; the wheel build's isolated one is not on PATH.
+    if ! $ARGUS_OPTIONAL && ! command -v cmake >/dev/null 2>&1 \
+            && command -v apt-get >/dev/null 2>&1; then
+        install_system_packages "Argus native source" cmake
+    fi
     echo "==> building native Argus source"
     # shellcheck disable=SC1091
     source "$VENV_DIR/bin/activate"
     if ! "$ARGUS_DIR/build.sh"; then
+        $ARGUS_OPTIONAL || die "--with-argus: the native Argus source build failed (see above) — fix it and re-run setup, or re-run without --with-argus"
         echo "_install_deps.sh: Argus source build failed - type: argus will be unavailable" >&2
     fi
     deactivate
