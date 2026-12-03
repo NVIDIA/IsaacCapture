@@ -5247,3 +5247,16 @@ async def test_a_name_of_the_longest_length_the_takes_carry_is_kept_whole_in_the
     await world.service.install({"operator": name, "what": ["intrinsics"]})
     assert station_store.ledger(world.calibration)["headset"]["operator"] == normalize_operator(name)
     assert len(normalize_operator(name)) == station_store.MAX_OPERATOR_LENGTH
+
+
+def test_a_controllers_dot_on_a_shrunk_picture_sits_where_the_shrinking_put_its_pixel():
+    # A resample keeps the picture's corner in place, so pixel 47 of the full picture lies at 23.25 of one
+    # half as large; scaling the pixel alone would put the dot at 23.5 and draw it a pixel off.
+    hands = {
+        "left": {"in_view": True, "pixel": [47.0, 47.0]},
+        "right": {"in_view": False, "pixel": [9000.0, 9000.0]},
+    }
+    shown = calibration_service._with_controller_dots(np.zeros((80, 80, 3), np.uint8), {"hands": hands}, 0.5)
+    rows, columns = np.nonzero(shown.any(axis=2))
+    assert (rows.min() + rows.max()) / 2 == 23
+    assert (columns.min() + columns.max()) / 2 == 23

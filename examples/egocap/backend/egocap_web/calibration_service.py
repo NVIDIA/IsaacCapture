@@ -655,7 +655,8 @@ def head_track(
 
 def _with_controller_dots(picture: np.ndarray, record: Mapping[str, Any], scale: float = 1.0) -> np.ndarray:
     """A copy of the head camera's picture with a dot where each controller appears in it. ``scale`` is the
-    size of ``picture`` over the size the record's pixels are of, for a picture that was shrunk to be sent."""
+    size of ``picture`` over the size the record's pixels are of, for a picture that was shrunk to be sent:
+    a pixel centre moves as ``camera_model.resampled_K`` moves the principal point."""
     shown = picture.copy()
     radius = max(4, round(min(picture.shape[:2]) / 60))
     for side in SIDES:
@@ -663,7 +664,8 @@ def _with_controller_dots(picture: np.ndarray, record: Mapping[str, Any], scale:
         # A controller outside the picture has a pixel too; only one inside it can be drawn.
         if hand["in_view"]:
             u, v = hand["pixel"]
-            cv2.circle(shown, (round(u * scale), round(v * scale)), radius, _SIDE_COLOURS[side], -1, cv2.LINE_AA)
+            centre = (round((u + 0.5) * scale - 0.5), round((v + 0.5) * scale - 0.5))
+            cv2.circle(shown, centre, radius, _SIDE_COLOURS[side], -1, cv2.LINE_AA)
     return shown
 
 
