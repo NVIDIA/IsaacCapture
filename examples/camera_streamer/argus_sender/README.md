@@ -264,7 +264,9 @@ acquire average/max and selected-frame gaps once per `runtime.log_interval_s`
 (one second by default), even with `runtime.kpi: false`; set the interval to
 zero to disable it. The SOF latency is `n/a` when comparable TSC metadata is
 unavailable. With KPI enabled, `[head-handoff:<stream-id>]` also reports
-priority slot overwrites and alignment drops once per interval. A priority
+priority slot overwrites and alignment drops once per interval, and the SIPL
+backend reports each YUV camera's UYVY-to-NV12 conversion time (mean and
+maximum) and the captures it dropped with no free NV12 picture. A priority
 camera exits after 10 seconds without its first new frame or 1 second without
 a subsequent new frame, including repeated acquisitions of the same frame
 number; the service can then restart it.
