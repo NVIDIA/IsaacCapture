@@ -297,7 +297,9 @@ no records if the run was killed before its first chunk of records was written.
 
 `engines/cuvslam/` is the worked in-process adapter. It runs
 [cuVSLAM](https://github.com/nvidia-isaac/cuVSLAM) stereo visual odometry on the caller's host
-images. It is `user-built-only`: build it locally; nothing installs or packages it.
+images. It is `user-built-only`: build it locally; nothing installs or packages it. It runs on
+x86_64 only, the platform that `build_cuvslam.sh` fetches the SDK for. Pose Provider reads
+frames from a camera plugin on its own host, so the camera must be connected to that host.
 
 ```bash
 src/plugins/pose_provider/engines/cuvslam/build_cuvslam.sh --accept-license --prefix=$HOME/cuvslam
