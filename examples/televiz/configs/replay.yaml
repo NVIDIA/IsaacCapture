@@ -20,7 +20,7 @@ source:
     loop: true
     fps: 30
   # The recording's stereo calibration. Replace it with your rig's.
-  calibration: calibrations/shw5g_calib.yaml
+  calibration: calibrations/example_stereo_calib.yaml
   rectify_alpha: 0.0
 
 pipeline:

@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
-# An example stereo calibration for an SHW5G camera pair. Replace it with
-# your own rig's.
+# An example of the stereo calibration format, with the values of one
+# 2560x1984 camera pair. Replace it with your own rig's.
 #
 # Plain YAML on purpose: the repository's check-yaml hook rejects the
 # !!opencv-matrix tags of OpenCV's FileStorage output. The loader reads both.
