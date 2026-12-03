@@ -34,6 +34,9 @@ the mock sender are not part of this tree's base, so the tools' paths are option
 ``EGOCAP_TIMESYNC_TOOL``, ``EGOCAP_LIVEKIT_SERVER``, ``EGOCAP_BRIDGE``, ``EGOCAP_MOCK_SENDER``). The pure
 helpers sit above the supervisor so they can be tested without
 starting anything.
+
+Run it in the project environment (``uv run``), ``--mock`` included: it imports ``egocap.calibration`` to
+plan rectification, and with it OpenCV, SciPy and zarr.
 """
 
 from __future__ import annotations
@@ -70,8 +73,8 @@ from egocap.calibration.files import (
     load_intrinsics_with_sha256,
     other_camera_problem,
     pose_source_problem,
-    states_pose_source,
     read_json_object,
+    states_pose_source,
 )
 from egocap.calibration.rectification_files import (
     STREAMS_STATE_ENV,
