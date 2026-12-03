@@ -25,7 +25,7 @@ from egocap.recording.episode_layout import (
     episode_dir_names,
     write_manifest,
 )
-from egocap_web import auto_align, session_locks
+from egocap_web import alignment_state, auto_align, session_locks
 from egocap_web.auto_align import AutoAligner
 from egocap_web.session_locks import ALIGNER, CORRECTION, SessionLocks
 from recording_service import Disposition, EpisodeResult, QcDecision
@@ -681,13 +681,30 @@ async def test_only_the_last_line_the_tool_printed_is_logged_and_no_more_than_a_
 async def test_an_episode_the_tool_refuses_is_marked_with_its_reason_and_left_unaligned(tmp_path):
     session = tmp_path / "out" / "s1"
     build_raw(session)
-    write_manifest(session, make_manifest(session, session_id="s1"))
-    aligner = AutoAligner(tmp_path / "out", "not_a_camera")
+    # A take whose own timing evidence qualifies every source, so it is handed to the tool, and whose record
+    # holds no evidence that its rows are continuous, which the tool refuses.
+    write_manifest(session, make_manifest(session, session_id="s1", continuity=None))
+    aligner = AutoAligner(tmp_path / "out", INDEX)
     aligner.submit(_result(index=0, session_id="s1", final_path=session / "episode_0"))
+    assert aligner._queued == {session / "episode_0"}
     task = asyncio.create_task(aligner.run())
     await aligner.close(task, 120)
     marker = tmp_path / "out" / "s1_aligned" / ".episode_0.refused"
     assert marker.read_text().strip() and not (tmp_path / "out" / "s1_aligned" / "episode_0").exists()
+
+
+async def test_a_take_kept_with_an_index_camera_its_evidence_does_not_qualify_is_not_handed_to_the_tool(tmp_path):
+    # What the test above used to make a refusal of: an index camera the take has no evidence for. Kept, such
+    # a take is now judged as the scan at a start judges it, and is not handed to the tool at all.
+    session = tmp_path / "out" / "s1"
+    build_raw(session)
+    write_manifest(session, make_manifest(session, session_id="s1"))
+    aligner = AutoAligner(tmp_path / "out", "not_a_camera")
+    aligner.submit(_result(index=0, session_id="s1", final_path=session / "episode_0"))
+    assert not aligner._queued and aligner.scan() == []
+    state = aligner.last_take_state("ep0")
+    assert (state["state"], state["reason"]) == ("not_needed", alignment_state.NO_TIMING_EVIDENCE)
+    assert not (tmp_path / "out" / "s1_aligned").exists()
 
 
 #: What the child runs first when "the software has been updated": a build that reads the next layout.

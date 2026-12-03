@@ -106,6 +106,15 @@ export const PRACTICE_ALIGNMENT: TakeAlignment = {
   again: false,
 };
 
+/** What the backend says of the alignment of a take a calibration tool recorded: not needed, by intent. */
+export const CALIBRATION_ALIGNMENT: TakeAlignment = {
+  state: "not_needed",
+  word: "Not needed",
+  reason: "This take was recorded by a calibration tool, and calibration takes are not time-aligned.",
+  note: null,
+  again: false,
+};
+
 export const ALIGNMENT_FIXTURES: Record<"waiting" | "aligning" | "aligned" | "failed" | "refused" | "not_needed" | "switched_off", TakeAlignment> = {
   waiting: { state: "waiting", word: "Waiting", reason: null, note: null, again: false },
   aligning: { state: "aligning", word: "Aligning", reason: null, note: null, again: false },
