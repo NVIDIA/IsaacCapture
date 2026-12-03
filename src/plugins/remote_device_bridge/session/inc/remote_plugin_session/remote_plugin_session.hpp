@@ -27,10 +27,13 @@ class RemotePluginSessionImpl;
  *
  * Same contract as the OpenXR plugin session: the session owns its pull channel
  * (opened with the session, with the wrist source HELLO declared) and the owner
- * destroys all push channels before the session. After the transport
- * drops, pushes become silent no-ops and channels stay safe to destroy. Control
- * frames (OPEN_*, CLOSE) are never dropped; once more bytes of them wait on a
- * stalled link than the session allows, the session ends.
+ * destroys all push channels before the session. Once the session is lost
+ * (the link fails or goes silent, the bridge sends a fatal ERROR or something
+ * the protocol does not allow, or the control queue overflows), every push
+ * throws std::runtime_error naming the reason, as a push on a lost OpenXR
+ * session throws; pulls and wrist queries do not throw, and channels stay safe to destroy.
+ * Control frames (OPEN_*, CLOSE) are never dropped; once more bytes of them wait
+ * on a stalled link than the session allows, the session ends.
  * Each push channel has a small latest-wins queue; on a stalled link the oldest
  * samples of that channel are dropped, other channels are unaffected; a sample
  * larger than the whole queue is dropped on arrival. A channel
@@ -38,7 +41,7 @@ class RemotePluginSessionImpl;
  * and its other channels continue. The pull channel exposes no trackers; wrist
  * poses are the latest bridge samples on the pull channel (no interpolation).
  * A pose is reported with tracked=false, its `valid` flag and pose kept, once the
- * session is disconnected, the bridge refused the pull channel, or no newer sample
+ * session is lost, the bridge refused the pull channel, or no newer sample
  * came within a fixed time.
  */
 class RemotePluginSession final : public core::IPluginSession
@@ -69,7 +72,7 @@ public:
     std::unique_ptr<core::ISchemaPushChannel> create_schema_push_channel(const core::SchemaPusherConfig& config) override;
     std::unique_ptr<core::IHandTrackingPushChannel> create_hand_tracking_push_channel(XrHandEXT hand) override;
 
-    //! False once the transport failed; channel creation then throws and pushes are dropped.
+    //! False once the session is lost; channel creation and pushes then throw.
     bool connected() const;
     //! Estimated bridge-to-local clock offset in ns (local ~= bridge + offset), measured from HELLO_ACK onward; after a
     //! disconnect, the last estimate.

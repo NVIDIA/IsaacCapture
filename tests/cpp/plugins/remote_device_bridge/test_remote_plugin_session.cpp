@@ -845,23 +845,47 @@ TEST_CASE("RemotePluginSession keeps the session when the bridge refuses one cha
     }
 }
 
-TEST_CASE("RemotePluginSession survives the bridge dropping the socket", "[remote_device_bridge][unit]")
+TEST_CASE("A push on a lost RemotePluginSession throws like a failed OpenXR push; the rest stays safe",
+          "[remote_device_bridge][unit]")
 {
     FakeBridge bridge;
     {
         RemotePluginSession session(
-            connect_to(bridge.port()), "test_app", { .hand_tracking_push = true, .wrist_tracking_pull = kWristConfig });
+            connect_to(bridge.port()), "test_app",
+            { .schema_push = true, .hand_tracking_push = true, .wrist_tracking_pull = kWristConfig });
         auto channel = session.create_hand_tracking_push_channel(XR_HAND_LEFT_EXT);
+        core::SchemaPusherConfig config;
+        config.collection_id = "tactile";
+        config.max_flatbuffer_size = 64;
+        auto schema = session.create_schema_push_channel(config);
         REQUIRE(bridge.wait_for(protocol::FrameType::OpenHand).has_value());
 
         bridge.drop_connection();
         REQUIRE(wait_until([&] { return !session.connected(); }));
 
+        // Pushes throw std::runtime_error, as a push on a lost OpenXR session does, with the reason the link was lost.
         const auto joints = make_joints(0.5f);
-        REQUIRE_NOTHROW(channel->push(joints.data(), 1));
+        std::string what;
+        try
+        {
+            channel->push(joints.data(), 1);
+        }
+        catch (const std::runtime_error& e)
+        {
+            what = e.what();
+        }
+        REQUIRE_THAT(what, Catch::Matchers::ContainsSubstring("connection closed by the bridge"));
+        const std::vector<uint8_t> bytes(16, 0x5A);
+        REQUIRE_THROWS_AS(schema->push_buffer(bytes.data(), bytes.size(), 1, 1), std::runtime_error);
+        // Caller errors keep their own exception, checked first as in the OpenXR channels.
+        REQUIRE_THROWS_AS(channel->push(nullptr, 1), std::invalid_argument);
+
+        // Pulling and wrist queries do not throw; the wrist is untracked.
         REQUIRE_NOTHROW(session.pull_channel().update());
+        REQUIRE_FALSE(session.pull_channel().wrist_tracking_source().query(XR_HAND_LEFT_EXT, 0).tracked);
         REQUIRE_THROWS_AS(session.create_hand_tracking_push_channel(XR_HAND_RIGHT_EXT), std::runtime_error);
         REQUIRE_NOTHROW(channel.reset());
+        REQUIRE_NOTHROW(schema.reset());
     }
 }
 
@@ -890,7 +914,7 @@ TEST_CASE("RemotePluginSession never reconnects after the link drops", "[remote_
     const auto joints = make_joints(0.4f);
     for (int i = 0; i < 20; ++i)
     {
-        channel->push(joints.data(), i);
+        REQUIRE_THROWS_AS(channel->push(joints.data(), i), std::runtime_error);
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
     // A new HELLO needs a new session (a restarted plugin); nothing connects back on its own.

@@ -350,6 +350,21 @@ public:
         return m_refused_channels.count(kPullChannelId) != 0;
     }
 
+    //! Pushes and channel creation after the session is lost throw, as a push on a lost OpenXR session does.
+    void require_connected() const
+    {
+        if (m_connected.load())
+        {
+            return;
+        }
+        std::string reason;
+        {
+            std::lock_guard<std::mutex> lock(m_state_mutex);
+            reason = m_disconnect_reason;
+        }
+        throw std::runtime_error("RemotePluginSession: the session with the bridge is lost: " + reason);
+    }
+
     void shutdown()
     {
         // Runs once: from the destructor, or from a constructor that throws (and so never destructs). Every
@@ -364,8 +379,8 @@ public:
                 m_queue_cv.wait_for(lock, kShutdownDrain, [this] { return m_sender_done; });
             }
         }
-        m_connected.store(false);
-        m_transport->shutdown();
+        // m_stop is set, so this logs nothing; a session lost earlier already shut its transport down.
+        on_disconnect("the session was closed");
         if (m_sender.joinable())
         {
             m_sender.join();
@@ -377,14 +392,6 @@ public:
     }
 
 private:
-    void require_connected() const
-    {
-        if (!m_connected.load())
-        {
-            throw std::runtime_error("RemotePluginSession: transport is disconnected");
-        }
-    }
-
     //! False, with the session ended, when the frame would pass the control queue's limits.
     bool enqueue_control(protocol::FrameType type, uint16_t channel_id, const std::vector<uint8_t>& payload)
     {
@@ -501,9 +508,15 @@ private:
 
     void on_disconnect(const std::string& reason)
     {
-        if (!m_connected.exchange(false))
         {
-            return;
+            // Before the flag drops, so a push that sees the session lost also sees why.
+            std::lock_guard<std::mutex> lock(m_state_mutex);
+            if (!m_connected.load())
+            {
+                return;
+            }
+            m_disconnect_reason = reason;
+            m_connected.store(false);
         }
         if (!m_stop)
         {
@@ -692,12 +705,13 @@ private:
     core::PluginSessionRequirements m_requirements;
     std::unique_ptr<ITransport> m_transport;
 
-    std::atomic<bool> m_connected{ false };
+    std::atomic<bool> m_connected{ false }; //!< set false only by on_disconnect(), with m_disconnect_reason
     std::atomic<bool> m_stop{ false };
 
-    std::mutex m_state_mutex;
+    mutable std::mutex m_state_mutex;
     uint16_t m_next_channel_id = kPullChannelId + 1;
     std::set<uint16_t> m_open_channels;
+    std::string m_disconnect_reason;
 
     mutable std::mutex m_queue_mutex;
     std::condition_variable m_queue_cv;
@@ -751,10 +765,7 @@ public:
         {
             throw std::invalid_argument("Hand tracking push requires joint locations");
         }
-        if (!m_impl.connected())
-        {
-            return;
-        }
+        m_impl.require_connected();
         m_impl.push_sample(m_channel_id, protocol::encode_hand_sample_frame(
                                              m_channel_id, protocol::HandJoints(joint_locations, XR_HAND_JOINT_COUNT_EXT),
                                              sample_time_local_common_clock_ns));
@@ -800,10 +811,7 @@ public:
             throw std::runtime_error("push_buffer: sample_time_raw_device_clock_ns is negative (" +
                                      std::to_string(sample_time_raw_device_clock_ns) + ")");
         }
-        if (!m_impl.connected())
-        {
-            return;
-        }
+        m_impl.require_connected();
         m_impl.push_sample(m_channel_id, protocol::encode_schema_sample_frame(
                                              m_channel_id, std::span<const uint8_t>(buffer, size),
                                              sample_time_local_common_clock_ns, sample_time_raw_device_clock_ns));
