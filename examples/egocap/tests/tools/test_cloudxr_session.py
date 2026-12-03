@@ -11,16 +11,21 @@ file, the runtime's socket, the log, the headset's port, the status file and a r
 real one's code. Every stand-in serves an install directory of the test's own, which is also what keeps the
 tool, here, from ever touching a real service of the machine. What is asserted is the process table.
 
-No test here can signal a process it did not start, whatever the tool decides. Every stand-in is written into a
-registry when it is started. The process table the tool reads holds the registered processes and nothing else,
-and ``os.kill`` refuses, failing the test, any process that is not registered. A mistake in what the tool takes
-for the service's then fails a test instead of ending processes of the machine. Do not take either guard away to
+No test here signals a process it did not start, whatever the tool decides. Every stand-in is written into a
+registry when it is started, with the time it started, by itself or by the parent that still holds it: while the
+number cannot have gone to another process. The process table the tool reads holds the registered processes and
+nothing else, and ``os.kill`` refuses, failing the test, any process that is not registered. A number is the
+registered process only while a process with that number has the recorded start time; a record without one is
+never taken for a running process. (What is left: a number given again within the same second, which needs every
+number of the system to be used up in that second.) A mistake in what the tool takes for the service's then fails
+a test instead of ending processes of the machine. Do not take either guard away to
 make a test pass, and never run a loosened rule of the tool against the machine's real process table.
 """
 
 from __future__ import annotations
 
 import builtins
+import importlib.util
 import json
 import os
 import shutil
@@ -61,7 +66,12 @@ run()
 STARTER = """\\
 import os, subprocess, sys, time
 daemon = subprocess.Popen([sys.executable, "-c", sys.argv[2]], start_new_session=True)
-open(os.path.join(os.environ["STANDIN_REGISTRY"], str(daemon.pid)), "w").close()
+# As register() of the service does: the start time with the number, written whole.
+started = subprocess.run(["ps", "-o", "lstart=", "-p", str(daemon.pid)], capture_output=True, text=True).stdout
+record = os.path.join(os.environ["STANDIN_REGISTRY"], str(daemon.pid))
+if started.strip():
+    open(record + ".new", "w").write(started.strip())
+    os.replace(record + ".new", record)
 open(sys.argv[1], "w").write(str(daemon.pid))
 while True:
     time.sleep(0.05)
@@ -70,8 +80,15 @@ STAY = "import time\\nwhile True:\\n    time.sleep(0.05)\\n"
 
 
 def register(pid):
-    # Written before anything else: only a registered process is shown to the tool or may be signalled.
-    open(os.path.join(os.environ["STANDIN_REGISTRY"], str(pid)), "w").close()
+    # Written before anything else: only a registered process is shown to the tool or may be signalled. The
+    # start time is read here, by the process itself or by the parent that has not collected it, so the number
+    # is still this process's; the record replaces any other in one step, so no reader sees it half written.
+    started = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True).stdout
+    record = os.path.join(os.environ["STANDIN_REGISTRY"], str(pid))
+    if started.strip():
+        draft = f"{record}.new{os.getpid()}"
+        open(draft, "w").write(started.strip())
+        os.replace(draft, record)
 
 
 def answers(path):
@@ -197,8 +214,9 @@ def _defunct(pid: int) -> bool:
 class Registry:
     """The processes a test started, one file each, and the two guards that keep the tool to them.
 
-    A file is named for the process's number and holds when the process was started, so that a number the system
-    has since given to another process is no longer taken for the one that was registered.
+    A file is named for the process's number and holds when the process was started, written by whoever
+    registers it while the number is certainly its own, so that a number the system has since given to another
+    process is not taken for the one that was registered.
     """
 
     def __init__(self, directory: Path) -> None:
@@ -207,7 +225,12 @@ class Registry:
         self.refused: list[tuple[int, int]] = []
 
     def add(self, pid: int) -> None:
-        (self.directory / str(pid)).write_text("")
+        """Register a child the caller started and has not collected, with the time it started."""
+        started = ss._said(["ps", "-o", "lstart=", "-p", str(pid)]).strip()
+        if started:
+            draft = self.directory / f"{pid}.new{os.getpid()}"
+            draft.write_text(started)
+            os.replace(draft, self.directory / str(pid))
 
     def pids(self) -> set[int]:
         return {int(entry.name) for entry in self.directory.iterdir() if entry.name.isdigit()}
@@ -221,11 +244,9 @@ class Registry:
         same = set()
         for line in listing.splitlines():
             number, _, started = line.strip().partition(" ")
-            record = self.directory / number
-            # A stand-in registers by its number alone; when it started is noted the first time it is seen.
-            if not record.read_text():
-                record.write_text(started.strip())
-            if record.read_text() == started.strip():
+            # A record with no start time says nothing about what has the number now: never running.
+            recorded = (self.directory / number).read_text()
+            if recorded and recorded == started.strip():
                 same.add(int(number))
         return same
 
@@ -320,7 +341,8 @@ class Station:
         return int((self.install / "run" / "worker.pid").read_text())
 
     def clear(self) -> None:
-        # Through the guard, like every other signal of a test: only what is registered.
+        # Through the guard, like every other signal of a test: only what is registered and still has the
+        # start time on its record.
         for pid in self.registry.running():
             try:
                 os.kill(pid, signal.SIGKILL)
@@ -376,6 +398,33 @@ def test_a_helper_rule_gone_wide_reaches_only_processes_the_test_started(station
         assert registry.refused == []
     finally:
         end(bystander)
+
+
+@pytest.mark.parametrize("record", ["", "Thu Jan  1 00:00:00 1970"])
+def test_a_record_without_the_running_process_start_time_is_never_shown_or_signalled(registry, record):
+    # What a stand-in that ended leaves behind, once the system gives its number to another process: the
+    # bystander here has the number of a record that is not its own.
+    bystander = subprocess.Popen([sys.executable, "-c", SLEEPER])
+    try:
+        (registry.directory / str(bystander.pid)).write_text(record)
+        assert bystander.pid in registry.pids()
+        assert bystander.pid not in registry.running()
+        assert bystander.pid not in {process.pid for process in registry.table()}
+        with pytest.raises(ProcessLookupError):
+            os.kill(bystander.pid, signal.SIGKILL)
+        assert runs(bystander.pid)
+    finally:
+        end(bystander)
+
+
+def test_a_registered_process_is_recorded_with_its_start_time_at_once(registry):
+    child = subprocess.Popen([sys.executable, "-c", SLEEPER])
+    try:
+        registry.add(child.pid)
+        assert (registry.directory / str(child.pid)).read_text()
+        assert child.pid in registry.running()
+    finally:
+        end(child)
 
 
 def test_a_signal_to_a_process_outside_the_test_fails_the_test_and_is_not_sent(station, registry, monkeypatch):
@@ -795,7 +844,11 @@ def test_start_of_a_service_that_exits_at_once_fails_with_its_log(station, capsy
 
 
 def test_start_says_when_the_package_is_not_found(station, capsys, monkeypatch):
+    if importlib.util.find_spec("isaaccapture") is not None:
+        pytest.skip("the real package is installed here: without the stand-in first, a start would run it")
     monkeypatch.setenv("PYTHONPATH", str(station.root / "nowhere"))
+    # Whatever this Python finds, no service is started from a test without the stand-in on its path.
+    monkeypatch.setattr(cs, "start_command", lambda *_: pytest.fail("a service would have been started"))
     assert station.tool("start") == 1
     assert "does not find the isaaccapture package" in capsys.readouterr().err
 
@@ -863,6 +916,7 @@ def test_run_as_a_script_status_exits_3_for_an_empty_directory(station):
             "--cloudxr-install-dir",
             str(station.install),
         ],
+        stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
         check=False,
