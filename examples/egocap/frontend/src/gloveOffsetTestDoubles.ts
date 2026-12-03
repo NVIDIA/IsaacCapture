@@ -95,8 +95,13 @@ export const GLOVE_SESSION_FIXTURE: GloveSession = {
   warnings: [],
 };
 
-/** The fixture session as a station with installed offsets starts it: installable as it stands. */
+/** The fixture session on a station with installed offsets, with Install allowed, as the backend allows it once a
+ * hand was fitted there. The fits are left as the fixture has them: the tests that use it read only where the
+ * session started and whether Install is offered. As such a session starts, see `GLOVE_SESSION_NOTHING_FITTED`. */
 export const GLOVE_SESSION_FROM_INSTALLED: GloveSession = { ...GLOVE_SESSION_FIXTURE, start: "installed", turnable: [], install: { allowed: true, reason: null } };
+
+/** The fixture session as a station with installed offsets starts it: no hand fitted yet, so nothing to install. */
+export const GLOVE_SESSION_NOTHING_FITTED: GloveSession = { ...GLOVE_SESSION_FROM_INSTALLED, install: { allowed: false, reason: "Fit a hand first" } };
 
 /** The headset is calibrated, no wrist offsets are installed, nothing was recorded and no session is open. */
 export const GLOVE_OVERVIEW_FIXTURE: GloveOverview = { headIntrinsics: true, headExtrinsics: true, wristOffsets: false, recording: null, session: null };

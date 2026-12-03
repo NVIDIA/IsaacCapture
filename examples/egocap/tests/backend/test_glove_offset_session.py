@@ -104,6 +104,8 @@ KEYS_OF_THE_SAVED_FILE = [
 OPENXR = {"pose_source": "openxr"}
 ANOTHER_TRACKING = "{name} was made with another tracking source or another tool: calibrate again"
 NO_POSE_SOURCE = "{name} does not state its pose source: calibrate again to stamp it"
+#: Why a session that started from the installed offsets installs nothing before it has fitted a hand.
+NOTHING_FITTED = {"allowed": False, "reason": "Fit a hand first"}
 TOO_FEW_FRAMES = (
     "Only 4 head-camera frames show a gloved hand and the fit needs at least 5. "
     "Record a take with both hands held where the head camera can see them."
@@ -402,6 +404,14 @@ def some_clicks(side: str, count: int, sample: int = 0) -> list[dict]:
     ]
 
 
+def fit_a_hand(session) -> dict:
+    """Fit the left hand on enough clicks to pass, with the stand-in fit, and return the summary: a session
+    that started from the installed offsets installs only once it has fitted a hand."""
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(glove_offset_session, "optimize", FakeFits())
+        return session.fit(some_clicks("left", PINNING))
+
+
 def spread_clicks(side: str, per_frame: list[int]) -> list[dict]:
     """Well-formed clicks on one hand: ``per_frame[i]`` fingertips of sample ``i``."""
     return [
@@ -608,7 +618,8 @@ def test_a_station_with_installed_offsets_starts_from_them_and_samples_where_the
     monkeypatch.setattr(glove_offset_session, "build_samples", sampling)
     summary = _build(recorded, station).summary()
     assert summary["start"] == "installed" and summary["fits"] == {"left": None, "right": None}
-    assert summary["install"] == {"allowed": True, "reason": None} and summary["installed"] is False
+    # Nothing is fitted yet, so there is nothing to install: the offsets are the file's own.
+    assert summary["install"] == NOTHING_FITTED and summary["installed"] is False
     for side in SIDES:
         assert np.allclose(wrist_in_controller(offset_of(summary, side)), wrist_in_controller(near_truth()[side]))
         assert given["start_offsets"][side] == offset_of(summary, side)
@@ -1648,12 +1659,12 @@ def test_a_hand_refitted_on_too_little_holds_the_install_on_a_station_with_offse
     install_wrist_offsets(station, near_truth())
     monkeypatch.setattr(glove_offset_session, "optimize", FakeFits())
     session = _build(recorded, station)
-    assert session.summary()["install"] == {"allowed": True, "reason": None}
+    assert session.summary()["install"] == NOTHING_FITTED
     reason = more_frames(4, "the left hand")
     assert session.fit(some_clicks("left", 3))["install"] == {"allowed": False, "reason": reason}
     assert refusal_of(lambda: session.install("alex", station)) == (409, reason)
-    # Back at the installed offsets nothing is in doubt.
-    assert session.reset()["install"] == {"allowed": True, "reason": None}
+    # Back at the installed offsets nothing is in doubt, and nothing is fitted either.
+    assert session.reset()["install"] == NOTHING_FITTED
     # One hand fitted on enough and the other still as installed: that may be installed.
     assert session.fit(some_clicks("left", PINNING))["install"] == {"allowed": True, "reason": None}
     assert session.install("alex", station)["installed"] is True
@@ -1961,18 +1972,42 @@ def test_offsets_stay_installed_until_a_fit_moves_them_or_a_reset_takes_them_bac
     assert session.reset()["installed"] is False
 
 
-def test_installed_offsets_may_be_installed_again_before_any_fit(recorded, station):
+def test_installed_offsets_are_not_installed_again_before_a_hand_is_fitted(recorded, station, monkeypatch):
     install_wrist_offsets(station, near_truth())
+    before = (station / WRIST_OFFSETS).read_bytes()
+    monkeypatch.setattr(glove_offset_session, "optimize", FakeFits())
     session = _build(recorded, station)
+    # The offsets are the station's file as it stands: installing them would write the same file again and
+    # log a calibration nobody made. Said where the page reads why Install is held, and refused by the install.
+    assert session.summary()["install"] == NOTHING_FITTED
+    assert refusal_of(lambda: session.install("alex", station)) == (409, "Fit a hand first")
+    assert (station / WRIST_OFFSETS).read_bytes() == before and not (station / LEDGER_NAME).exists()
+    assert session.summary()["installed"] is False
+    # A hand fitted on too little is held for what it needs, in its own sentence.
+    reason = more_frames(4, "the left hand")
+    assert session.fit(some_clicks("left", 3))["install"] == {"allowed": False, "reason": reason}
+    # One hand fitted so that it passes is enough: the other is installed as the file had it.
+    assert session.fit(some_clicks("left", PINNING))["install"] == {"allowed": True, "reason": None}
     summary = session.install("alex", station)
-    assert summary["installed"] is True and summary["fits"] == {"left": None, "right": None}
+    assert summary["installed"] is True and summary["fits"]["right"] is None
     record = json.loads((station / WRIST_OFFSETS).read_text())
-    # No frame was labelled in this session, and the file says so.
-    assert record["n_samples"] == 0
-    for side in SIDES:
-        assert np.allclose(
-            wrist_in_controller(offsets_from_record(record)[side]), wrist_in_controller(near_truth()[side])
-        )
+    assert (station / WRIST_OFFSETS).read_bytes() != before and (station / LEDGER_NAME).is_file()
+    assert np.allclose(
+        wrist_in_controller(offsets_from_record(record)["right"]), wrist_in_controller(near_truth()["right"])
+    )
+    # Taken back to the installed offsets, the session has fitted nothing again.
+    assert session.reset()["install"] == NOTHING_FITTED
+
+
+def test_a_session_that_starts_from_the_nominal_keeps_naming_the_hands_it_needs(recorded, station, monkeypatch):
+    monkeypatch.setattr(glove_offset_session, "optimize", FakeFits())
+    session = _build(recorded, station)
+    assert session.summary()["start"] == "nominal"
+    assert session.summary()["install"] == {"allowed": False, "reason": "Fit both hands first"}
+    assert session.fit(some_clicks("left", PINNING))["install"] == {
+        "allowed": False,
+        "reason": "Fit the right hand first",
+    }
 
 
 @pytest.mark.parametrize("operator", [None, "", "   ", "\t\n", 7, ["alex"]])
@@ -2022,7 +2057,9 @@ def test_a_name_the_ledger_would_not_keep_as_it_is_spelled_is_refused_and_nothin
 )
 def test_the_ledger_names_the_operator_as_the_takes_and_the_headset_install_do(recorded, station, typed, stored):
     install_wrist_offsets(station, near_truth())
-    _build(recorded, station).install(typed, station)
+    session = _build(recorded, station)
+    fit_a_hand(session)
+    session.install(typed, station)
     entry = json.loads((station / LEDGER_NAME).read_text())["wrist"]
     # The station store's rule, which spells a name as the recording controls spell it on the takes.
     assert entry["operator"] == stored == normalize_operator(typed) == station_store.operator_name(typed)
@@ -2034,7 +2071,9 @@ def test_a_name_as_long_as_the_takes_may_carry_is_recorded_whole_and_a_longer_on
 ):
     install_wrist_offsets(station, near_truth())
     name = "x" * length
-    _build(recorded, station).install(name, station)
+    session = _build(recorded, station)
+    fit_a_hand(session)
+    session.install(name, station)
     assert json.loads((station / LEDGER_NAME).read_text())["wrist"]["operator"] == name
     longer = "x" * (station_store.MAX_OPERATOR_LENGTH + 1)
     session = _build(recorded, station)
@@ -2059,6 +2098,7 @@ def test_offsets_are_not_installed_into_another_directory_than_the_session_was_b
     assert refusal_of(lambda: session.fit(some_clicks("left", PINNING))) == (409, DIRECTORY_CHANGED)
     # Back in the directory it was built from, the session is as good as it was.
     assert session.stale_reason(station) is None and session.summary()["stale"] is None
+    assert fit_a_hand(session)["install"] == {"allowed": True, "reason": None}
     assert session.install("alex", station)["installed"] is True
 
 
@@ -2110,8 +2150,9 @@ def test_a_session_is_not_fitted_or_installed_once_the_headset_calibration_it_wa
     # The very files it was built from, put back, are what it was built from.
     for name in (HEAD_INTRINSICS, HEAD_EXTRINSICS):
         (station / name).write_bytes(kept[name])
-    assert session.stale_reason() is None and session.summary()["install"] == {"allowed": True, "reason": None}
-    assert session.fit(some_clicks("left", PINNING))["stale"] is None
+    assert session.stale_reason() is None and session.summary()["install"] == NOTHING_FITTED
+    fitted = session.fit(some_clicks("left", PINNING))
+    assert fitted["stale"] is None and fitted["install"] == {"allowed": True, "reason": None}
     assert session.install("alex", station)["installed"] is True
 
 
@@ -2154,6 +2195,7 @@ def test_a_sessions_own_install_is_not_a_change_under_it_but_a_later_install_by_
     monkeypatch.setattr(glove_offset_session, "optimize", FakeFits())
     session = _build(recorded, station)
     before = (station / WRIST_OFFSETS).read_bytes()
+    assert session.fit(some_clicks("left", PINNING))["stale"] is None
     assert session.install("alex", station)["installed"] is True
     assert (station / WRIST_OFFSETS).read_bytes() != before and session.stale_reason() is None
     # One hand fitted again and installed, as the guide describes, and once more for good measure.
@@ -2183,6 +2225,7 @@ def test_offsets_that_went_in_before_the_install_failed_are_installed_and_the_re
     monkeypatch.setattr(glove_offset_session, "optimize", FakeFits())
     session = _build(recorded, station)
     before = (station / WRIST_OFFSETS).read_bytes()
+    session.fit(some_clicks("left", PINNING))
     with monkeypatch.context() as patched:
         store = glove_offset_session.station_store
         patched.setattr(store, "install", failing_once_written(store.install, failure))
@@ -2212,6 +2255,7 @@ def test_an_install_that_fails_before_it_wrote_anything_leaves_another_ones_chan
 ):
     install_wrist_offsets(station, near_truth())
     session = _build(recorded, station)
+    fit_a_hand(session)
 
     def failing_unwritten(*arguments, **options):
         raise OSError("the directory could not be written")
@@ -2231,6 +2275,7 @@ def test_an_install_the_store_refuses_while_a_role_change_is_not_finished_says_t
 ):
     install_wrist_offsets(station, near_truth())
     session = _build(recorded, station)
+    fit_a_hand(session)
     before = (station / WRIST_OFFSETS).read_bytes()
     store = glove_offset_session.station_store
     # The note a change of the camera roles leaves while it is not whole: the store installs nothing over it.
@@ -2249,6 +2294,7 @@ def test_a_file_another_program_put_in_just_before_a_failed_install_stays_a_chan
 ):
     install_wrist_offsets(station, near_truth())
     session = _build(recorded, station)
+    fit_a_hand(session)
 
     def replaced_by_another_then_failing(*arguments, **options):
         # Between the session's look at its sources and its own write: another program installs its offsets,
@@ -2271,6 +2317,7 @@ def test_a_file_another_program_put_in_just_before_a_failed_install_stays_a_chan
 def test_a_failed_install_that_left_no_readable_file_is_a_change_too(recorded, station, monkeypatch):
     install_wrist_offsets(station, near_truth())
     session = _build(recorded, station)
+    fit_a_hand(session)
 
     def damaged_then_failing(*arguments, **options):
         (station / WRIST_OFFSETS).write_text("{half a file")
@@ -2286,6 +2333,7 @@ def test_a_failed_install_that_left_no_readable_file_is_a_change_too(recorded, s
 def test_a_look_at_the_sources_waits_for_an_install_to_note_the_file_it_wrote(recorded, station, monkeypatch):
     install_wrist_offsets(station, near_truth())
     session = _build(recorded, station)
+    fit_a_hand(session)
     real = glove_offset_session.station_store.install
     looks: list[str | None] = []
     look = threading.Thread(target=lambda: looks.append(session.stale_reason()))

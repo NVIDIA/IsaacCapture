@@ -15,6 +15,7 @@ import {
   FIT_SHIFT_PX,
   GLOVE_SESSION_FIXTURE,
   GLOVE_SESSION_FROM_INSTALLED,
+  GLOVE_SESSION_NOTHING_FITTED,
   GLOVE_SESSION_ID,
   INSTALLED_UNLOGGED,
   JOINT_ORDER_WARNING,
@@ -2174,6 +2175,15 @@ describe("installing", () => {
     await findTip("Left index");
     expect(held(button("Install"))).toBe(true);
     expect(screen.getByText("Fit the left hand first")).toBeTruthy();
+    fireEvent.click(button("Install"));
+    expect(backend.install).not.toHaveBeenCalled();
+  });
+
+  it("holds Install on a station with installed offsets until a hand is fitted, in the backend's sentence", async () => {
+    const { backend } = renderLabeler({ session: GLOVE_SESSION_NOTHING_FITTED, offsetsInstalled: true });
+    await findTip("Left index");
+    expect(held(button("Install"))).toBe(true);
+    expect(screen.getByText("Fit a hand first")).toBeTruthy();
     fireEvent.click(button("Install"));
     expect(backend.install).not.toHaveBeenCalled();
   });

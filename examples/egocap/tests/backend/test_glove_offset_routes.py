@@ -170,6 +170,16 @@ def _post(client: TestClient, action: str, **body):
     return client.post(f"{SESSION}/{action}", json=body, headers=AUTH)
 
 
+def _fit_a_hand(client: TestClient) -> dict:
+    """Fit the left hand on enough clicks to pass, with the stand-in fit; the session as the fit answers it.
+    A session that started from the installed offsets installs only once it has fitted a hand."""
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(glove_offset_session, "optimize", FakeFits())
+        fitted = _fit(client, some_clicks("left", PINNING))
+    assert fitted.status_code == 200 and fitted.json()["install"] == {"allowed": True, "reason": None}
+    return fitted.json()
+
+
 def _refusal(response) -> tuple[int, str]:
     assert response.headers["cache-control"] == "no-store" and list(response.json()) == ["detail"]
     return response.status_code, response.json()["detail"]
@@ -572,7 +582,7 @@ def test_a_hand_at_the_nominal_is_searched_for_until_enough_clicks_settle_it_and
     assert summary["install"] == {"allowed": True, "reason": None}
 
 
-def test_a_session_started_from_installed_offsets_fits_from_them_and_may_install_at_once(
+def test_a_session_started_from_installed_offsets_fits_from_them_and_installs_once_a_hand_is_fitted(
     tmp_path, recorded, monkeypatch
 ):
     fits = FakeFits()
@@ -581,7 +591,11 @@ def test_a_session_started_from_installed_offsets_fits_from_them_and_may_install
     install_wrist_offsets(host.calibration, near_truth())
     before = (host.calibration / WRIST_OFFSETS).read_text()
     created = _create(client).json()
-    assert created["start"] == "installed" and created["install"] == {"allowed": True, "reason": None}
+    # Nothing is fitted yet: the offsets are the file's own, and there is nothing to install.
+    assert created["start"] == "installed" and created["install"] == {
+        "allowed": False,
+        "reason": "Fit a hand first",
+    }
     assert created["fits"] == {"left": None, "right": None} and created["installed"] is False
     for side in SIDES:
         assert np.allclose(wrist_in_controller(offset_of(created, side)), wrist_in_controller(near_truth()[side]))
@@ -591,15 +605,22 @@ def test_a_session_started_from_installed_offsets_fits_from_them_and_may_install
     assert {call["side"]: call["start"] for call in fits.calls} == {
         side: offset_of(created, side) for side in SIDES
     }
-    # Back at the installed offsets, with nothing fitted, installing is still allowed.
+    # Back at the installed offsets, with nothing fitted, an install would write the same file again: it is
+    # refused as any held install is, with nothing written, nothing logged and the batch left alone.
     assert _post(client, "reset").json() == created
+    assert _refusal(_post(client, "install", operator="alex")) == (409, "Fit a hand first")
+    assert (host.calibration / WRIST_OFFSETS).read_text() == before
+    assert not (host.calibration / LEDGER_NAME).exists() and host.told_of_installs == []
+    # One hand fitted so that it passes: the install goes through, and the other hand is as the file had it.
+    fitted = _fit(client, some_clicks("left", PINNING)).json()
+    assert fitted["install"] == {"allowed": True, "reason": None}
     installed = _post(client, "install", operator="alex")
     assert installed.status_code == 200
-    assert installed.json() == {**created, "installed": True, "recording_batch": BATCH}
+    assert installed.json() == {**fitted, "installed": True, "recording_batch": BATCH}
     assert (host.calibration / WRIST_OFFSETS).read_text() != before
     written = offsets_from_record(json.loads((host.calibration / WRIST_OFFSETS).read_text()))
-    for side in SIDES:
-        assert np.allclose(wrist_in_controller(written[side]), wrist_in_controller(near_truth()[side]))
+    assert np.allclose(wrist_in_controller(written["right"]), wrist_in_controller(near_truth()["right"]))
+    assert not np.allclose(wrist_in_controller(written["left"]), wrist_in_controller(near_truth()["left"]))
 
 
 def test_a_reset_takes_the_offsets_back_and_a_later_fit_or_reset_ends_installed(tmp_path, recorded, monkeypatch):
@@ -803,6 +824,7 @@ def test_what_breaks_unexpectedly_is_logged_and_answered_with_a_fixed_sentence(
     with monkeypatch.context() as patched:
         patched.setattr(glove_offset_session, "optimize", broken)
         assert _refusal(_fit(client, some_clicks("left", 3))) == (500, "the fit could not be carried out")
+    _fit_a_hand(client)
     with monkeypatch.context() as patched:
         patched.setattr(glove_offset_session.station_store, "install", broken)
         assert _refusal(_post(client, "install", operator="alex")) == (500, "the offsets could not be installed")
@@ -821,6 +843,7 @@ def test_an_install_that_failed_after_it_replaced_the_file_can_be_fitted_and_tri
     install_wrist_offsets(host.calibration, near_truth())
     _create(client)
     before = (host.calibration / WRIST_OFFSETS).read_bytes()
+    assert _fit(client, some_clicks("left", PINNING)).status_code == 200
     with monkeypatch.context() as patched:
         store = glove_offset_session.station_store
         patched.setattr(store, "install", failing_once_written(store.install))
@@ -853,6 +876,7 @@ def test_offsets_that_went_in_unlogged_say_so_alone_when_no_batch_was_open_and_s
     client, host = _app(tmp_path, recorded)
     install_wrist_offsets(host.calibration, near_truth())
     _create(client)
+    assert _fit(client, some_clicks("left", PINNING)).status_code == 200
     store = glove_offset_session.station_store
     monkeypatch.setattr(store, "install", failing_once_written(store.install))
     # No session was open: there is nothing to say of the batch, and the sentence ends with the file.
@@ -897,9 +921,15 @@ def test_only_the_lookup_of_a_take_on_disk_is_asked_of_the_service_from_a_worker
     ]
     assert _fit(client, some_clicks("left", 3)).status_code == 200
     assert _post(client, "reset").status_code == 200
+    assert _fit(client, some_clicks("left", PINNING)).status_code == 200
     assert _post(client, "install", operator="alex").status_code == 200
     # A fit and an install each ask where the calibration directory is now, to hold the session to its own.
-    assert [what for what, _ in host.asked][6:] == ["calibration_dir", "calibration_dir", "after_install"]
+    assert [what for what, _ in host.asked][6:] == [
+        "calibration_dir",
+        "calibration_dir",
+        "calibration_dir",
+        "after_install",
+    ]
     # Finding a take follows links and looks at files; everything else is the recorder's state, or memory.
     in_workers = {what for what, thread in host.asked if "asyncio_" in thread}
     assert in_workers == {"resolve_take"}
@@ -982,6 +1012,7 @@ def test_a_change_that_names_a_session_another_browser_has_since_replaced_is_ref
     assert client.get(f"{SESSION}/samples/3/frame?session={mine}", headers=AUTH).status_code == 200
     assert _post(client, "fit", clicks=clicks, session=mine).json()["fits"]["left"]["clicks"] == PINNING
     assert _post(client, "reset", session=mine).json() == second
+    assert _post(client, "fit", clicks=clicks, session=mine).status_code == 200
     assert _post(client, "install", operator="alex", session=mine).json()["installed"] is True
 
 
@@ -995,6 +1026,7 @@ def test_a_change_that_names_no_session_means_the_current_one(tmp_path, recorded
     assert _fit(client, some_clicks("left", PINNING)).json()["id"] == current
     assert _post(client, "fit", clicks=some_clicks("left", PINNING), session=None).json()["id"] == current
     assert _post(client, "reset").json()["id"] == current
+    assert _fit(client, some_clicks("left", PINNING)).json()["id"] == current
     assert _post(client, "install", operator="alex").json()["id"] == current
     assert client.get(f"{SESSION}/samples/0", headers=AUTH).status_code == 200
     # Reading the session is how a page learns which one is current, so that read takes no name.
@@ -1082,6 +1114,7 @@ def test_an_install_whose_batch_could_not_be_ended_says_the_offsets_are_installe
     client, host = _app(tmp_path, recorded)
     install_wrist_offsets(host.calibration, near_truth())
     _create(client)
+    _fit_a_hand(client)
     host.batch_breaks = True
     assert _refusal(_post(client, "install", operator="alex")) == (
         500,
@@ -1128,5 +1161,6 @@ def test_the_install_stamps_the_ledger_with_the_name_the_takes_carry(tmp_path, r
     client, host = _app(tmp_path, recorded)
     install_wrist_offsets(host.calibration, near_truth())
     _create(client)
+    _fit_a_hand(client)
     assert _post(client, "install", operator=" Alex  Kim ").status_code == 200
     assert json.loads((host.calibration / LEDGER_NAME).read_text())["wrist"]["operator"] == "Alex_Kim"

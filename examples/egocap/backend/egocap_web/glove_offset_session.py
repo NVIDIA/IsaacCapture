@@ -179,6 +179,8 @@ _THIS_HAND = "this hand"
 _JPEG_QUALITY = 90
 
 _NO_OPERATOR = "Enter an operator name before installing"
+#: Why a session that started from the installed offsets and has fitted no hand installs nothing.
+_NOTHING_FITTED = "Fit a hand first"
 #: Said in the session's warnings of installed offsets the fit does not begin from; ``problem`` is why.
 _UNTRUSTED_OFFSETS = "{problem}. The fit does not start from that file, and installing replaces it."
 #: Said of installed offsets that state another correction between controller and wrist than this software's:
@@ -518,12 +520,17 @@ class GloveOffsetSession:
 
     def _install_blocker(self, progress: _Progress) -> str | None:
         """Why the offsets may not be installed yet, or None when they may: a hand that has no offset to
-        install, or what each fitted hand still needs to pass."""
+        install, a session that has fitted nothing over the installed offsets it started from, or what each
+        fitted hand still needs to pass."""
         fits = progress.fits
         # Offsets read from the station's file were fitted once already; a hand left at the nominal never was.
         unfitted = [side for side in SIDES if fits[side] is None]
         if self._start == START_NOMINAL and unfitted:
             return f"Fit {_hands(unfitted)} first"
+        # Started from the station's file with no hand fitted here: the offsets are that file's own, and an
+        # install would write the same file again and log it as a calibration nobody made.
+        if len(unfitted) == len(SIDES):
+            return _NOTHING_FITTED
         # Each hand that does not pass, with the same sentence that stands under it, naming the hand.
         needed = [(side, self._unmet(fits[side])) for side in SIDES if fits[side] is not None]
         sentences = [unmet[1].format(hand=f"the {side} hand") for side, unmet in needed if unmet is not None]
