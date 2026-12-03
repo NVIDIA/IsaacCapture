@@ -969,7 +969,11 @@ after a restart.
   queued is dropped, except a take an operator asked for. Such a take is aligned whatever the switch says. A
   take nothing tried reads `switched_off`, a state of its own with `again` true; a failed take stays `failed`
   and says it is not tried while the switch is off. On again, the scan a start makes runs once and queues every
-  take without a copy, one at a time, like a start. The worker reads the setting at each look (15 s) and is
+  take without a copy that nothing has tried, one at a time and in the order of the takes' numbers; a take
+  with failed attempts is handed to the retries instead, so switching on tries none beyond its bound and none
+  whose failure is never retried (a start still tries each once). A take asked for is noted by take
+  (`_asked`), for the one attempt: asking marks a take already queued for a retry, and a later retry is the
+  timer's and stands down while off. The worker reads the setting at each look (15 s) and is
   told at once by the route, so a hand edit of the file is taken up too. The day report's `alignment` gains
   `on`, `switched_off` (a count, apart from `not_aligned`) and `off_note`.
 - **Recording is not waited for.** An alignment runs under `nice -n 10` in its own process and has never stood

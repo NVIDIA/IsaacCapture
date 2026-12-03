@@ -37,8 +37,9 @@ off). Off, the worker aligns nothing by itself: a kept take is not queued, the s
 failed take is tried again. The alignment in hand when it is switched off is left to finish, since its copy is
 published whole or not at all, and the takes still queued are dropped from the queue. A take an operator asks
 for is still aligned. Switched on again, the same scan a start makes finds the takes kept meanwhile and queues
-them, one at a time like any others, without a restart. The setting is read from its file at each look, so the
-worker's copy of it is never older than one look.
+them, one at a time like any others, without a restart; a take that had failed before is left to its retries
+and is not tried beyond their bound for the switch being flipped. The setting is read from its file at each
+look, so the worker's copy of it is never older than one look.
 
 What became of each take is read back from the folder of copies (alignment_state.py): the copy, the refusal
 marker, and a record this worker writes there when an attempt fails for a cause that is not the take's. The
@@ -139,6 +140,13 @@ class _Job:
         return alignment_state.refused_marker(self.final)
 
 
+def _record_order(record: Path) -> tuple[str, int, str]:
+    """Where a take's record comes in the scan: its session's name, then its number; a name that holds no
+    number sorts by itself after the session's numbered ones."""
+    number = record.stem.removeprefix("episode_")
+    return (record.parent.parent.name, int(number) if number.isdigit() else sys.maxsize, record.name)
+
+
 def _staging_of(job: _Job, pid: int) -> list[Path]:
     """The staging directories the process ``pid`` made beside ``job``'s folder of copies: where the tool
     builds a copy before it publishes it by one rename. The tool names its staging after its own process, and
@@ -231,7 +239,7 @@ class AutoAligner:
             jobs: list[_Job] = []
         elif not was:
             logger.info("time alignment was switched on: looking for the takes kept meanwhile")
-            jobs = await asyncio.to_thread(self.scan)
+            jobs = await asyncio.to_thread(self._backlog)
         else:
             jobs = await asyncio.to_thread(self._due)
         for job in jobs:
@@ -372,7 +380,10 @@ class AutoAligner:
         """
         jobs: list[_Job] = []
         groups: set[Path] = set()
-        for path in sorted(self._output_root.glob(f"*/{MANIFEST_DIR}/episode_*.json")):
+        records = self._output_root.glob(f"*/{MANIFEST_DIR}/episode_*.json")
+        # By session, then by the take's number as a number: the names are not padded, and take 10 was not
+        # kept before take 2.
+        for path in sorted(records, key=_record_order):
             try:
                 manifest = read_manifest(path)
                 final = alignment_state.manifest_final(self._output_root, manifest)
@@ -430,6 +441,19 @@ class AutoAligner:
                 await self._look()
             except Exception as exc:  # noqa: BLE001 - a look that failed is made again at the next one
                 logger.warning("the failed alignments could not be looked at: %s", type(exc).__name__)
+
+    def _backlog(self) -> list[_Job]:
+        """What switching alignment on queues: the takes without a copy that nothing has tried, in the
+        scan's order, and the failed ones whose next try has come. A take with failed attempts is handed to
+        the retries and not tried at once, so that flipping the switch never tries a take beyond its bound,
+        nor one whose failure waiting does not mend. Blocking file work."""
+        untried = []
+        for job in self.scan():
+            if alignment_state.read_failure(job.final) is None:
+                untried.append(job)
+            else:
+                self._failed.setdefault(job.final, job)
+        return untried + self._due()
 
     def _due(self) -> list[_Job]:
         """The takes that failed in this run and whose next try has come. A take that has a copy or a refusal

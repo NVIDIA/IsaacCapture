@@ -393,7 +393,8 @@ at this station.
   switched off. **Align now** on a take, and **Align again** on a failed or refused one, still align that take.
 - **On again:** the takes kept meanwhile are found and aligned without a restart, by the same search the backend
   makes when it starts, one take at a time in the background. After a long time off that can take a while; the
-  rows read *Waiting* until their turn.
+  rows read *Waiting* until their turn. A take that had failed before keeps its retries and their limit: one that
+  used them up stays *Failed* until **Align again** is pressed or the backend is started again.
 
 A station with no index camera in its file aligns nothing whatever the box says: it shows no Alignment column,
 and the box says so.

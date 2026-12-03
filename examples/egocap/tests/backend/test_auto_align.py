@@ -763,6 +763,13 @@ def _old(path, days=2):
     os.utime(path, (stamp, stamp))
 
 
+def test_scan_lists_a_sessions_takes_by_their_number_and_not_by_their_names_spelling(tmp_path):
+    for session, index in (("s2", 0), ("s1", 10), ("s1", 2), ("s1", 1)):
+        _write_session_manifest(tmp_path, session, index)
+    listed = [(job.session_id, job.episode_index) for job in AutoAligner(tmp_path, "head").scan()]
+    assert listed == [("s1", 1), ("s1", 2), ("s1", 10), ("s2", 0)]
+
+
 def test_scan_removes_old_staging_directories_beside_a_group_and_keeps_fresh_ones(tmp_path):
     _write_session_manifest(tmp_path, "s1", 0)
     stale = tmp_path / ".s1_aligned.staging-abc"

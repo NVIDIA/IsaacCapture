@@ -150,6 +150,35 @@ async def test_switched_on_again_the_takes_kept_meanwhile_are_aligned_one_at_a_t
     assert aligner.last_take_state("ep3")["state"] == ALIGNED
 
 
+async def test_switching_on_tries_no_take_beyond_its_bound_and_none_that_waiting_does_not_mend(
+    tmp_path, stub_tool
+):
+    switch = _Switch(False)
+    for name in ("spent", "unread", "due", "later", "good"):
+        _write_session_manifest(tmp_path, name, 0)
+    for _ in range(alignment_state.MAX_ATTEMPTS):
+        note_failure(tmp_path / "spent" / "episode_0", alignment_state.STOPPED, now=0.0)
+    note_failure(tmp_path / "unread" / "episode_0", alignment_state.RECORD_UNREADABLE, now=0.0)
+    # Failed once long ago, so its wait is over; and failed once just now, so it is not.
+    note_failure(tmp_path / "due" / "episode_0", alignment_state.STOPPED, now=0.0)
+    note_failure(tmp_path / "later" / "episode_0", alignment_state.STOPPED)
+    aligner = AutoAligner(tmp_path, "head", enabled=switch)
+    task = asyncio.create_task(aligner.run())
+    await asyncio.sleep(0.1)
+
+    switch.on = True
+    await aligner.settings_changed()
+    await _until(lambda: (tmp_path / "due_aligned" / "episode_0").is_dir() and not aligner._queued)
+    # The untried take first, then the one that was due; the other three were not started.
+    assert [Path(call[0]).name for call in _stub_calls(stub_tool)] == ["good", "due"]
+    spent = alignment_state.read_failure(tmp_path / "spent" / "episode_0")
+    assert spent.attempts == alignment_state.MAX_ATTEMPTS
+    assert alignment_state.read_failure(tmp_path / "unread" / "episode_0").attempts == 1
+    # The one not yet due is the retries' to take when its wait is over.
+    assert tmp_path / "later" / "episode_0" in aligner._failed
+    await aligner.close(task, 30)
+
+
 async def test_a_change_made_in_the_settings_file_is_taken_up_at_the_workers_next_look(
     tmp_path, stub_tool, monkeypatch
 ):
