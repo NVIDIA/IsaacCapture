@@ -464,8 +464,9 @@ def test_upload_counts_no_practice_take_as_uploaded_without_a_copy_whatever_beca
     tmp_path, stand_in
 ):
     station = Station(tmp_path, stand_in, auto_align=lambda: False)
-    # A practice batch: kept takes nobody aligned, and one whose alignment failed. None of them is uploaded,
-    # so neither sentence, each of which says "uploaded without one", counts them.
+    # A practice batch: kept takes without a copy, as practice takes are, and one with the record of a failed
+    # attempt that an earlier version left. None of them is uploaded, so neither sentence, each of which says
+    # "uploaded without one", counts them.
     practice = make_session(station.out, session_name(clock="071500"))
     for index in (0, 1, 2):
         add_take(practice, index, "kept", practice=True)

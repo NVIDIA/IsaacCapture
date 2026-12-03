@@ -12,7 +12,8 @@ software is older than a file of the session), and a record there counts the att
 after a wait that doubles with each failure, up to a cap and a number of attempts, unless the cause is one
 that waiting does not mend (an unreadable record, newer software). ``aligning`` and
 ``waiting``: the worker has it in hand or queued. ``not_needed``: a take that is never aligned, one the
-capture checks marked bad or one recorded without the timing evidence the aligner goes by. ``switched_off``:
+capture checks marked bad, one recorded without the timing evidence the aligner goes by, or one recorded in a
+practice batch, whatever an earlier version left beside it. ``switched_off``:
 a take that could be aligned and was left alone because the station's switch for time alignment is off; it is
 a choice and counts as no failure.
 
@@ -35,6 +36,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from egocap.analytics.day_report import is_practice
 from egocap.recording.aligned_writer import episode_qualification
 from egocap.recording.capture_qc import QcDecision
 from egocap.recording.episode_layout import (
@@ -132,6 +134,9 @@ MARKED_BAD = "The capture checks marked this take bad, so it is not aligned."
 #: Why a kept take without the aligner's timing evidence has none: an older recording, or a camera without
 #: a sensor capture time.
 NO_TIMING_EVIDENCE = "This take was recorded without the timing evidence alignment needs."
+#: Why a take of a practice batch has none: it is recorded and checked like any other and stays on the station,
+#: so nothing is made of it for those who use the recordings. Not a fault, and never tried.
+PRACTICE = "This take was recorded in a practice batch, and practice takes are not time-aligned."
 #: Why "Align again" is refused for a take that is not one it applies to. A take that is not needed is refused
 #: with its own reason.
 NO_SUCH_TAKE = "No such take is recorded here."
@@ -384,11 +389,13 @@ def manifest_final(output_root: Path, manifest: EpisodeManifest) -> Path:
 
 
 def kept_for_alignment(manifest: EpisodeManifest) -> bool:
-    """Whether a take's record says it is one the aligner takes: finalized, kept, and not marked bad."""
+    """Whether a take's record says it is one the aligner takes: finalized, kept, not marked bad, and not
+    recorded in a practice batch (by the reading upload and the day's report share: ``is_practice``)."""
     return (
         manifest.storage_phase == "FINALIZED"
         and manifest.finalization == FINALIZATION_KEEP
         and manifest.qc_decision != QcDecision.FLAGGED_BAD.value
+        and not is_practice(manifest)
     )
 
 
@@ -397,10 +404,13 @@ def manifest_alignment(
 ) -> dict[str, Any] | None:
     """The state of the take a record describes; None for a take with no finished data to align (one that
     was rejected or discarded, or still waits). A quarantined take is not needed: it was marked bad and set
-    apart. Reads files."""
+    apart. Neither is a take of a practice batch, and that is all that is said of one: a copy, a refusal or
+    a failed attempt an earlier version left beside it stays where it is and changes nothing. Reads files."""
     if manifest.storage_phase == "QUARANTINED":
         return stated(NOT_NEEDED, MARKED_BAD)
     if manifest.storage_phase != "FINALIZED":
         return None
+    if is_practice(manifest):
+        return stated(NOT_NEEDED, PRACTICE)
     final = manifest_final(output_root, manifest)
     return take_alignment(final, kept=kept_for_alignment(manifest), index_source=index_source, busy=busy, on=on)

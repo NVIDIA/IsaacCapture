@@ -64,6 +64,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from egocap.analytics.day_report import is_practice
 from egocap.recording.aligned_writer import episode_qualification
 from egocap.recording.capture_qc import QcDecision
 from egocap.recording.episode_layout import MANIFEST_DIR, EpisodeManifest, manifest_path, read_manifest
@@ -293,12 +294,16 @@ class AutoAligner:
 
     def submit(self, result: EpisodeResult) -> None:
         """Queue a finished take for alignment; anything other than a kept episode the checks did not mark bad
-        is ignored. A quarantined take is not a kept one, so it never reaches the queue either."""
+        is ignored. A quarantined take is not a kept one, so it never reaches the queue either, and a take of
+        a practice batch is never queued."""
         if result.disposition is not Disposition.KEPT or result.final_path is None:
             return
-        # Said without a look at the disk: a take kept a moment ago has no copy, marker or record yet.
+        # Said without a look at the folder of copies: a take kept a moment ago has no copy, marker or record
+        # of a failure yet.
         if result.qc_decision is QcDecision.FLAGGED_BAD:
             state = alignment_state.stated(alignment_state.NOT_NEEDED, alignment_state.MARKED_BAD)
+        elif self._recorded_as_practice(result):
+            state = alignment_state.stated(alignment_state.NOT_NEEDED, alignment_state.PRACTICE)
         elif not self._session_alignable:
             state = alignment_state.stated(alignment_state.NOT_NEEDED, alignment_state.NO_TIMING_EVIDENCE)
         elif not self._on:
@@ -310,6 +315,17 @@ class AutoAligner:
                 _Job(result.session_id, result.episode_index, result.final_path, result.duration_seconds)
             )
         self._last = (result.episode_id, result.final_path, state)
+
+    def _recorded_as_practice(self, result: EpisodeResult) -> bool:
+        """Whether a kept take was recorded in a practice batch, by its own record: the batch that is open now
+        may be another than the one that recorded it (a take recovered from an earlier session). One small
+        file is read. A record that cannot be read says nothing here: the take goes on as any other, and the
+        aligner's child, which reads the same record, files it as unreadable."""
+        try:
+            manifest = read_manifest(manifest_path(self._output_root / result.session_id, result.episode_index))
+        except Exception:  # noqa: BLE001 - no record there, or one that cannot be read as a take's
+            return False
+        return is_practice(manifest)
 
     def _enqueue(self, job: _Job) -> None:
         """Queue a take unless it is queued or in hand already: one take is never aligned twice at a time."""
@@ -378,7 +394,9 @@ class AutoAligner:
     def _refresh_last(self, final: Path) -> None:
         """Read the last kept take's state again when ``final`` is that take. Blocking file work."""
         last = self._last
-        if last is not None and last[1] == final:
+        # A practice take was said to be not needed at its verdict, and nothing the worker or the switch does
+        # changes that.
+        if last is not None and last[1] == final and last[2].get("reason") != alignment_state.PRACTICE:
             state = alignment_state.take_alignment(
                 final, kept=True, index_source=self._index_source, busy=self._busy(final), on=self._on
             )
@@ -387,10 +405,10 @@ class AutoAligner:
     def scan(self) -> list[_Job]:
         """Every kept episode, in any session, that has no aligned copy and whose evidence allows one.
 
-        Skips a take the capture checks marked bad, episodes already refused (see ``_Job.refused_marker``), and
-        an episode recorded without qualified timing evidence (an older recording, or a station with no tracking
-        delay set), so history is not retried at every start. Also removes staging directories left by a run
-        that was killed long ago. Blocking file work.
+        Skips a take the capture checks marked bad, a take of a practice batch, episodes already refused (see
+        ``_Job.refused_marker``), and an episode recorded without qualified timing evidence (an older recording,
+        or a station with no tracking delay set), so history is not retried at every start. Also removes staging
+        directories left by a run that was killed long ago. Blocking file work.
         """
         jobs: list[_Job] = []
         groups: set[Path] = set()

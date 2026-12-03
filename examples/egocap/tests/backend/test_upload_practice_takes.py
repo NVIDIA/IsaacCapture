@@ -46,7 +46,8 @@ def _on(method: str, marker: str):
 
 
 def _practice_batch(station: Station, name: str = EARLIER, takes: int = 2) -> Path:
-    """An ended practice batch as the recorder leaves it: kept takes, each with a time-aligned copy."""
+    """An ended practice batch with the most there can be to send: kept takes, each with a time-aligned copy as
+    an earlier version made them (a practice take is no longer aligned)."""
     session = make_session(station.out, name)
     for index in range(takes):
         add_take(session, index, "kept", aligned=True, practice=True)

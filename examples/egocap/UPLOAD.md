@@ -212,8 +212,10 @@ trial of a new set-up. It is recorded with the real devices and is like any othe
   beside the recording state at the top, all the time, so that nobody records real data into it by mistake.
   The batch's count reads "Practice takes saved". **New batch** and the `r` key start another practice batch.
 - **Every take recorded in it** is marked as practice in its own record when it starts. It is recorded,
-  checked, kept, flagged or rejected and time-aligned like a real take, so that practice shows what a real
-  take would have shown. The mark cannot be taken off: a practice take never becomes data, and a take
+  checked, kept, flagged or rejected like a real take, so that practice shows what a real take would have
+  shown. It is not time-aligned: no aligned copy is made of a practice take, End of day's Alignment column
+  reads "Not needed" for it, and it has no **Align again**; see
+  [Time-aligned copies](README.md#time-aligned-copies). The mark cannot be taken off: a practice take never becomes data, and a take
   recorded in a real batch cannot be made a practice take afterwards.
 - **Practice lasts until you end it on purpose.** Press **End practice** in the mark. The page asks "End
   practice? Takes recorded from now on are data: they are uploaded like every other take.", and only **End
