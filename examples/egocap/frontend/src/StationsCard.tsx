@@ -561,6 +561,12 @@ function RequiredDevices({
           </label>
         ))}
       </div>
+      {unknown.length > 0 && (
+        // The backend refuses a save that names a device it does not know, so any other tick would be refused with it.
+        <p className="settings-note tone-warning">
+          Untick {listed(unknown)} first: while {unknown.length === 1 ? "it is" : "they are"} ticked, no other change to the required devices can be saved.
+        </p>
+      )}
       <p className="settings-note" id={helpId}>
         {REQUIRED_HELP}
       </p>

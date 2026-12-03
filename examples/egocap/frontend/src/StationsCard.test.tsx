@@ -566,9 +566,13 @@ describe("the tracking devices a station requires", () => {
     const unknown = box("Bench A", "tracker_waist (not known to this software)");
     expect(unknown.checked).toBe(true);
     expect(button("Save").disabled).toBe(true);
+    // A save that still names it is refused whole, so the editor says what to do before anything else is ticked.
+    const first = "Untick tracker_waist first: while it is ticked, no other change to the required devices can be saved.";
+    expect(within(editor("Bench A")).getByText(first)).toBeTruthy();
     fireEvent.click(unknown);
     // Unticked, its box is gone: nothing this software knows could be ticked in its place.
     expect(within(editor("Bench A")).queryByLabelText("tracker_waist (not known to this software)")).toBeNull();
+    expect(within(editor("Bench A")).queryByText(first)).toBeNull();
     fireEvent.click(button("Save"));
     await waitFor(() => expect(backend.updateStation).toHaveBeenCalledWith("tok", "st_1", { required_devices: ["headset"] }));
   });
