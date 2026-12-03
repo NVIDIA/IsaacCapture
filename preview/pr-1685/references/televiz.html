@@ -971,13 +971,13 @@ it. This example’s Apache-2.0 license does not apply to cuVSLAM. Read
 <span id="televiz-tracker-modes"></span><h3><a class="toc-backref" href="#id18" role="doc-backlink">Tracker modes</a><a class="headerlink" href="#tracker-modes" title="Link to this heading">#</a></h3>
 <p><code class="docutils literal notranslate"><span class="pre">pose.mode</span></code> chooses how cuVSLAM tracks the camera:</p>
 <ul class="simple">
-<li><p><code class="docutils literal notranslate"><span class="pre">vo</span></code>, the default, is visual odometry. Every frame takes the same short time, and the tracked
-orientation drifts: about two degrees a minute with the drawn room. A recenter puts the picture
-back in front of you.</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">slam</span></code> adds loop closure, which keeps the orientation from drifting. With cuVSLAM 17.0.1 its
-tracking calls take longer as the map grows: with the drawn room, single calls take 0.1 s after
-four minutes and more than a second after eight, every few seconds, and the picture freezes
-for as long. It suits a short session.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">slam</span></code>, the default, is visual odometry with loop closure, which keeps the orientation from
+drifting: with the drawn room it stays within a degree over 15 minutes. The example limits
+cuVSLAM’s map to 40 keyframes and closes a loop every two seconds at most. cuVSLAM 17.0.1 holds
+a tracking call while it optimizes the map after a loop closure: a few milliseconds at this
+size, and more than a second at cuVSLAM’s own limit of 300 keyframes.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">vo</span></code> is visual odometry alone. The tracked orientation drifts, one to two degrees a minute
+with the drawn room, and a recenter puts the picture back in front of you.</p></li>
 </ul>
 </section>
 </section>
@@ -1004,9 +1004,8 @@ the exception: they are <code class="docutils literal notranslate"><span class="
 
 <span class="nt">pose</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">cuvslam</span><span class="w">              </span><span class="c1"># cuvslam | none (none: display.mode none only)</span>
-<span class="w">  </span><span class="nt">mode</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">vo</span><span class="w">                   </span><span class="c1"># vo: odometry only, smooth but it drifts</span>
-<span class="w">                             </span><span class="c1"># slam: odometry with loop closure; see</span>
-<span class="w">                             </span><span class="c1"># Tracker modes</span>
+<span class="w">  </span><span class="nt">mode</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">slam</span><span class="w">                 </span><span class="c1"># vo: odometry only, smooth but it drifts</span>
+<span class="w">                             </span><span class="c1"># slam: odometry with loop closure</span>
 <span class="w">  </span><span class="nt">downsample</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0</span><span class="w">              </span><span class="c1"># of the pair the tracker reads; the picture</span>
 <span class="w">                             </span><span class="c1"># keeps its resolution. 0: automatic, near</span>
 <span class="w">                             </span><span class="c1"># VGA; 1: off; 2; 4</span>
@@ -1175,10 +1174,11 @@ level at start.</p></li>
 <code class="docutils literal notranslate"><span class="pre">render.composition:</span> <span class="pre">builtin</span></code>.</p></li>
 <li><p><strong>“[MuJoCo] OpenGL error 0x502 in or before mjr_makeContext”</strong> — the drawn room can log this
 once at start. The room is still drawn; judge by the rates that follow.</p></li>
-<li><p><strong>Minutes into a session, the picture freezes for a moment every few seconds</strong> — the config
-sets <code class="docutils literal notranslate"><span class="pre">pose.mode:</span> <span class="pre">slam</span></code>; see <a class="reference internal" href="#televiz-tracker-modes"><span class="std std-ref">Tracker modes</span></a>.</p></li>
-<li><p><strong>The picture is no longer where the camera looks</strong> — odometry drifts; recenter, and see
-<a class="reference internal" href="#televiz-tracker-modes"><span class="std std-ref">Tracker modes</span></a>.</p></li>
+<li><p><strong>The picture hitches every few seconds</strong> — the config sets <code class="docutils literal notranslate"><span class="pre">pose.sync:</span> <span class="pre">true</span></code>, which closes
+loops on the tracking thread and holds a tracking call for a few hundredths of a second. Set
+it to <code class="docutils literal notranslate"><span class="pre">false</span></code>.</p></li>
+<li><p><strong>The picture is no longer where the camera looks</strong> — with <code class="docutils literal notranslate"><span class="pre">pose.mode:</span> <span class="pre">vo</span></code> the orientation
+drifts; recenter, or see <a class="reference internal" href="#televiz-tracker-modes"><span class="std std-ref">Tracker modes</span></a>.</p></li>
 <li><p><strong>Not sure which stage is slow?</strong> — run with <code class="docutils literal notranslate"><span class="pre">--stats</span> <span class="pre">5</span></code> and read
 <a class="reference internal" href="#televiz-statistics"><span class="std std-ref">Statistics</span></a>.</p></li>
 </ul>
