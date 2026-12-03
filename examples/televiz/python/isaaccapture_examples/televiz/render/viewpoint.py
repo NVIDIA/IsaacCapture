@@ -110,7 +110,10 @@ def request_recenter(
 # A recenter on the headset itself shows up here as a jump of the head
 # pose. The rule is a velocity no human head reaches, so it holds at any
 # frame rate. A recenter hidden inside a long gap falls below it and is
-# left to the manual inputs.
+# left to the manual inputs. A pose stream that stalls and catches up
+# while the head moves trips it too (0.03 to 0.12 m between frames 5 to
+# 7 ms apart over CloudXR, 2026-12), so viewpoint.auto_relatch is off
+# unless a config asks for it.
 RECENTER_MIN_ROT_VEL_DPS = 1500.0
 RECENTER_MIN_TRANS_VEL_MPS = 5.0
 # Floor of the time divisor: over a tiny interval, pose noise alone looks

@@ -195,8 +195,9 @@ class ViewpointConfig:
     lazy_delay_s: float = 0.3
     lazy_transition_s: float = 0.1  # <= 0 snaps
     # Recenter when the headset's own origin jumps, which is what a
-    # recenter on the client looks like from here.
-    auto_relatch: bool = True
+    # recenter on the client looks like from here. Off: a pose stream that
+    # stalls and catches up while the head moves looks the same.
+    auto_relatch: bool = False
     # Recenter when the head stays farther than this from the anchor. 0 off.
     auto_recenter_threshold_m: float = 0.0
     # gravity: a recenter changes heading and position only, so it can
