@@ -1354,9 +1354,36 @@ def test_the_example_profile_with_a_stations_values_in_place_starts_three_camera
     ]
 
 
+SENDER_SOURCE = CAMERA_STREAMER / "argus_sender" / "src"
+#: For a test that holds the launcher to the sender's own source, in a tree that carries only this example.
+needs_sender_source = pytest.mark.skipif(
+    not (SENDER_SOURCE / "Config.cpp").is_file() or not (SENDER_SOURCE / "Config.h").is_file(),
+    reason="the sender's source is absent from this tree",
+)
+
+
+def test_a_stream_that_states_no_bitrate_is_counted_at_the_senders_default(
+    recorded_main, station_calibration, tmp_path: Path, capsys
+):
+    """The sum is what a station budgets its link with: a stream left out of it would run at 50 Mbit/s unseen."""
+    profile = _profile(tmp_path, lambda config: config["streams"][1]["output"].pop("bitrate_mbps"))
+    assert [one.bitrate_mbps for one in ss.sender_streams(yaml.safe_load(profile.read_text()))] == [4, 50, 4]
+    assert ss.main(_argv(profile, "--no-rectify")) == 0
+    out = capsys.readouterr().out
+    assert f"sender config {profile}: 3 streams at 30 fps, 58 Mbit/s in all " in out
+    assert "('head' 4, 'left_wrist' 50, 'right_wrist' 4), release egocap-start\n" in out
+
+
+@needs_sender_source
+def test_the_bitrate_counted_for_a_stream_that_states_none_is_the_senders_own_default():
+    header = (SENDER_SOURCE / "Config.h").read_text()
+    assert f"uint32_t bitrateMbps = {ss.SENDER_DEFAULT_BITRATE_MBPS};" in header
+
+
+@needs_sender_source
 def test_the_example_profile_uses_only_keys_the_senders_parser_knows():
     # The sender refuses a key it does not know, after the deploy; its parser lists them in Config.cpp.
-    parser = (CAMERA_STREAMER / "argus_sender" / "src" / "Config.cpp").read_text()
+    parser = (SENDER_SOURCE / "Config.cpp").read_text()
     example = yaml.safe_load(EXAMPLE_PROFILE.read_text())
     keys = set(example)
     for section in ("sipl", "network", "runtime"):

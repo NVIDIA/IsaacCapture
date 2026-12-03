@@ -258,6 +258,10 @@ def receiver_yaml(host: str, port: int, socket_path: str, width: int, height: in
     return receiver_config_yaml(host, port, socket_path, [(name, (width, height))])
 
 
+#: The bitrate the sender gives a stream whose profile states none (``bitrateMbps`` in the sender's Config.h).
+SENDER_DEFAULT_BITRATE_MBPS = 50
+
+
 @dataclass(frozen=True)
 class SenderSettings:
     """The effective sender values the rest of the stack must agree with, for one stream of the profile."""
@@ -389,8 +393,13 @@ def sender_settings(config: dict, index: int = 0) -> SenderSettings:
     return SenderSettings(
         port=_whole_number(network.get("port", 5000), "network.port", "from 1 to 65535", 1, 65535),
         fps=_whole_number(output["fps"], f"streams[{index}].output.fps", "of frames a second", 1),
+        # A stream that states no bitrate runs at the sender's own default, not at nothing: counted as 0 it
+        # would leave the sum the launcher prints, which a station budgets its link with, that much too low.
         bitrate_mbps=_whole_number(
-            output.get("bitrate_mbps", 0), f"streams[{index}].output.bitrate_mbps", "of megabits a second", 0
+            output.get("bitrate_mbps", SENDER_DEFAULT_BITRATE_MBPS),
+            f"streams[{index}].output.bitrate_mbps",
+            "of megabits a second",
+            0,
         ),
         stream_id=str(stream["id"]),
         # SIPL produces full-range pictures; the bridge must say so or the encoded stream signals limited range.
