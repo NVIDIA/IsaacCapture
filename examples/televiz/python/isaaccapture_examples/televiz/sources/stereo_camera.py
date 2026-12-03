@@ -142,12 +142,14 @@ def check_camera(entry, calibration: str = "", rectify_alpha: float = 0.0) -> bo
 
 
 def _is_recording(entry) -> bool:
+    # camera_viz's name for a recording, from its sources/__init__.py.
     return entry.get("type") == "video"
 
 
 def _loops(entry) -> bool:
     """Whether the camera is a recording that plays in a loop, as
-    camera_viz plays one unless its entry says ``loop: false``."""
+    camera_viz plays one unless its entry says ``loop: false``: the default
+    is in its sources/__init__.py."""
     return _is_recording(entry) and bool(entry.get("loop", True))
 
 
@@ -176,6 +178,8 @@ def _recording_length_s(entry) -> Optional[float]:
     finally:
         capture.release()
     try:
+        # camera_viz's rule, in its sources/video_file.py: the entry's fps,
+        # or the file's own rate when the entry gives none.
         fps = float(entry.get("fps") or 0.0) or native_fps
     except (TypeError, ValueError):
         return None
