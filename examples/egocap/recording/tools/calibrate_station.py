@@ -865,6 +865,10 @@ def _camera(args: argparse.Namespace) -> int:
     if args.install:
         try:
             _install(result, args.role, directory, operator, extrinsics_problem)
+        except station_store.StationStoreError as refused:
+            # The store's own sentence, such as a move of lens files a stopped backend left unfinished.
+            print(f"not installed: {refused}", file=sys.stderr)
+            return 1
         except OSError as failure:
             print(f"not installed: the calibration directory could not be written: {failure}", file=sys.stderr)
             return 1

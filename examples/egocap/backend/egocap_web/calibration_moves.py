@@ -61,7 +61,8 @@ from egocap.recording.episode_layout import fsync_dir
 
 logger = logging.getLogger("isaaccapture.egocap.calibration_moves")
 
-JOURNAL_NAME = "role_change_journal.json"
+#: Named by the library, whose install refuses while it stands: the command line installs without this module.
+JOURNAL_NAME = station_store.ROLE_CHANGE_JOURNAL
 #: The layout of the journal this software writes and carries out; a journal of a later one is left alone.
 JOURNAL_VERSION = 1
 
@@ -172,7 +173,8 @@ class MoveStep:
     #: The file name it ends under: the role's that camera fills after the change, its own for a file that is
     #: only recorded, or None when its camera fills no role and the file is set aside in the calibration history.
     destination: str | None
-    #: The SHA-256 of the file's bytes as this step finds them; a file that changed since is not touched.
+    #: The SHA-256 of the file's bytes as this step finds them. A file that changed before the journal is
+    #: written refuses the move; none changes after it, since no install is accepted while the journal stands.
     sha256: str = ""
     #: Whether the step records the file as the camera's, in place, and moves nothing.
     stamps: bool = False

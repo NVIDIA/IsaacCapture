@@ -273,8 +273,8 @@ stays and what is refused. In this directory:
 - `role_change_journal.json` is there only while a move is under way. It is written once every file to be moved
   is staged under a hidden temporary name, and removed when the files lie under their new names and the roles
   are saved. While it is there no take is recorded, no change of the camera roles and no calibration install is
-  accepted, and the launcher does not start (see "What the launcher does at start"). Only a backend start ends
-  it, before it reads a calibration file or a role, in one of these ways:
+  accepted (the page's and `calibrate_station.py --install` alike: the store itself refuses), and the launcher
+  does not start (see "What the launcher does at start"). Only a backend start ends it, before it reads a calibration file or a role, in one of these ways:
   - **Finished.** Every staged copy is there, or already in place: the files are moved, the roles are saved and
     the journal is removed. The Station tab says what the move did.
   - **Dropped.** A staged copy is gone and no calibration file had been changed yet: the journal and the staged

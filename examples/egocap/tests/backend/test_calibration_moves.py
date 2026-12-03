@@ -1325,6 +1325,25 @@ def test_a_failure_after_the_journal_leaves_it_and_the_next_start_finishes_the_m
     assert json.loads((directory / RIGHT).read_text())["camera"] == "cam_b"
 
 
+def test_an_install_between_the_journal_and_the_start_that_ends_it_is_refused_and_undoes_nothing(
+    tmp_path, monkeypatch
+):
+    directory, plan, saved = _half_done(tmp_path, monkeypatch)
+    assert cm.JOURNAL_NAME == station_store.ROLE_CHANGE_JOURNAL
+    before = _hashes(directory)
+    # The command line installs through the library alone: for every file, the library refuses.
+    for name in station_store.CALIBRATION_FILES:
+        with pytest.raises(station_store.StationStoreError) as refused:
+            station_store.install(directory, name, {"camera": "cam_b", "n": 2}, kind="headset", operator="Alex")
+        assert str(refused.value) == station_store.INSTALL_HELD
+    assert _hashes(directory) == before
+    # So the start finishes the move it journalled, and the install then goes in over the moved file.
+    assert cm.recover(directory, saved) == plan.did
+    assert json.loads((directory / LEFT).read_text())["camera"] == "cam_c"
+    station_store.install(directory, LEFT, {"camera": "cam_c", "n": 2}, kind="wrist_left_camera", operator="Alex")
+    assert json.loads((directory / LEFT).read_text())["n"] == 2
+
+
 def test_roles_the_disk_cannot_take_leave_the_move_half_done_until_a_start_saves_them(tmp_path):
     directory = _station(tmp_path)
     plan = cm.plan_moves(directory, BEFORE, SWAP)
