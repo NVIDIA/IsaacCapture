@@ -120,7 +120,8 @@ class Snapshot:
     #: The batch being sent now, else None; with ``retry`` set while a failed request waits to be tried again.
     running: str | None = None
     retry: dict[str, Any] | None = None
-    #: Why sending stopped until someone presses Retry now, else None.
+    #: Why sending stopped, else None. ``again_at`` is when it is tried again by itself and ``again_in_s`` how
+    #: many seconds are left until then; both None for a stop that stays until someone presses Retry now.
     stopped: dict[str, Any] | None = None
     #: Batches uploaded whole on earlier days, which the list leaves out.
     older_uploaded: int = 0
@@ -132,6 +133,27 @@ class Snapshot:
     settling: bool = False
     #: Whether upload's own record could not be read when this run first looked at it.
     state_unreadable: bool = False
+
+
+def _comes_back(snap: Snapshot) -> bool:
+    """Whether uploading has stopped and is tried again by itself: the cause is one that passes by itself,
+    Upload automatically is on and nobody paused. The uploader lifts such a stop by the same rule."""
+    stopped = snap.stopped
+    waits = stopped is not None and stopped.get("again_at") is not None
+    return waits and bool(snap.state["auto"]) and not snap.state["paused"]
+
+
+def _again(snap: Snapshot) -> str:
+    """When a stop is tried again by itself, as it is said: "at 14:35", or "shortly" once that time has come.
+
+    The wait runs on a clock that stands still while the computer sleeps, and a take being recorded holds the
+    try a little longer, so the try can come after the time of day noted at the stop. A time already past is
+    never shown.
+    """
+    stopped = snap.stopped
+    due = text.instant(stopped["again_at"])
+    ahead = bool(stopped.get("again_in_s")) and due is not None and due > snap.now
+    return f"at {text.clock(stopped['again_at'])}" if ahead else "shortly"
 
 
 def _kinds_sentence(row: BatchRow) -> str:
@@ -227,6 +249,8 @@ def _row(row: BatchRow, snap: Snapshot, state: str, next_up: str | None) -> dict
             }.get(state, ("Uploading", "uploading"))
         elif snap.stopped is not None and snap.stopped.get("batch") == row.session_id:
             word, word_state = "Stopped", "stopped"
+            if _comes_back(snap):
+                word, word_state = f"Trying again {_again(snap)}", "trying_again"
         elif not has_key:
             word, word_state = "Waiting for a key", "waiting_for_key"
         elif snap.running is not None and next_up == row.session_id:
@@ -567,7 +591,14 @@ def _lines(snap: Snapshot, state: str) -> dict[str, Any]:
             "disk": "a recording could not be read from this computer's disk",
             "record": "the list of what was uploaded could not be written",
         }.get(stopped["kind"], "the storage could not be reached")
-        headline = f"Uploading stopped: {cause}."
+        comes_back = _comes_back(snap)
+        if comes_back:
+            headline = f"Uploading stopped: {cause}. Trying again {_again(snap)}."
+        elif stopped.get("again_at") is not None:
+            # A cause that passes by itself, on a station that does not send by itself now.
+            headline = f"Uploading stopped: {cause}."
+        else:
+            headline = f"{text.STOPPED_UNTIL_FIXED}: {cause}."
         if row is not None:
             name = text.batch_name(row.day, row.number, today, possessive=True)
             detail = (
@@ -577,6 +608,12 @@ def _lines(snap: Snapshot, state: str) -> dict[str, Any]:
             )
         else:
             detail = "What was uploaded is safe and is not sent again. Recording is not affected."
+        if comes_back:
+            detail += f" {text.COMES_BACK}"
+        elif stopped.get("again_at") is not None:
+            detail += f" {text.NOT_BY_ITSELF_PAUSED if snap.state['paused'] else text.NOT_BY_ITSELF_OFF}"
+        else:
+            detail += f" {text.STAYS_STOPPED}"
         local = stopped["kind"] in ("disk", "record")
         steps = (
             [
@@ -588,7 +625,7 @@ def _lines(snap: Snapshot, state: str) -> dict[str, Any]:
             else [
                 worded["steps"][0],
                 "Press Test connection. It says which part does not answer.",
-                "Press Retry now.",
+                text.RETRY_AT_ONCE if comes_back else "Press Retry now.",
             ]
         )
         actions = ["upload_now"]
@@ -672,6 +709,9 @@ def _header(snap: Snapshot, state: str) -> dict[str, str]:
     elif state in (WAITING, QUEUED):
         lead = "Upload off" if state == WAITING else "Upload"
         words, shape = f"{lead}: {text.count(waiting['batches'], 'batch', 'batches')} waiting", "waiting"
+    elif state == STOPPED and _comes_back(snap):
+        # Not "needs attention": the station is waiting out a cause that passes by itself.
+        words, shape = f"Upload stopped: trying again {_again(snap)}", "retry"
     else:
         words, shape = _HEADER[state]
     if held and state in _READY:
@@ -817,6 +857,8 @@ def describe(snap: Snapshot, at_station: bool, station_problem: str | None = Non
         # Said before the day's report is saved, by the rule the end-of-day command goes by.
         "end_of_day": text.END_OF_DAY_WILL_END if on and ready and _open_here(snap) else None,
         "paused": bool(snap.state["paused"]),
+        # When a stop is tried again by itself, as the backend stored it; None for every other state and stop.
+        "again_at": snap.stopped["again_at"] if state == STOPPED and _comes_back(snap) else None,
         "recording": snap.recording,
         "setup": _setup(snap, at_station),
         "test": _test_part(snap),

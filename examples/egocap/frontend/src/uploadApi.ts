@@ -140,7 +140,8 @@ export interface UploadBatch {
   sentence: string;
   /** Its state in a word or two, such as "Uploading" or "Uploaded at 14:08". */
   word: string;
-  /** `waiting`, `next`, `not_yet`, `uploading`, `paused`, `trying_again`, `stopped`, `waiting_for_key`,
+  /** `waiting`, `next`, `not_yet`, `uploading`, `paused`, `trying_again` (a request waits to be tried again, or
+   * uploading stopped and is tried again by itself), `stopped`, `waiting_for_key`,
    * `will_wait`, `uploaded`, `nothing` or `mock` (it holds only takes recorded with mock capture). */
   state: string;
   /** How far it is, such as "22 of 38 takes, 2.3 GB of 4.0 GB"; empty when it has nothing to upload. */
@@ -258,6 +259,9 @@ export interface UploadStatus {
   end_of_day: string | null;
   /** Whether a take is being recorded now. */
   recording: boolean;
+  /** When uploading that stopped is tried again by itself, as the backend stored it; null in every other state
+   * and for a stop that waits for Retry now. The state line's sentences say the same, with the reason. */
+  again_at: string | null;
   /** The set-up rows. */
   setup: UploadSetup;
   /** The connection test. */
@@ -526,6 +530,7 @@ export function parseUploadStatus(value: unknown): UploadStatus {
     auto: { on: auto.on === true, sentence: textOf(auto.sentence), held: typeof auto.held === "string" ? auto.held : null },
     end_of_day: typeof value.end_of_day === "string" ? value.end_of_day : null,
     recording: value.recording === true,
+    again_at: typeof value.again_at === "string" && value.again_at !== "" ? value.again_at : null,
     setup: parseSetup(value.setup),
     test: parseTest(value.test),
     batches: Array.isArray(value.batches) ? value.batches.map(parseBatch) : [],

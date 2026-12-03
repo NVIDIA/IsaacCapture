@@ -19,7 +19,8 @@ export type RawAnswer = Record<string, unknown>;
  * place for the settings (`settings_*`), a station with no keychain (`memory`), the tab as another device sees it
  * (`remote` with the switch on, `remote_off` with it off), the tab opened on the station computer at an address
  * that does not name it (`address`), an uploader that could not start (`unavailable`), a station that records
- * from mock capture, whose takes are never uploaded (`mock_capture`), an earlier key that may be left in a keychain
+ * from mock capture, whose takes are never uploaded (`mock_capture`), a stop that is tried again by itself
+ * (`stopped_again`; `stopped` is one that waits for Retry now), an earlier key that may be left in a keychain
  * that could not be reached (`key_left`), a keychain that did not give the key back (`held_keychain`), a batch the
  * recorder let go a moment ago (`batch_let_go`), a last test that does not speak for the settings now in force
  * (`test_not_current`), an uploader that waits for the storage to answer a request an earlier run left on its way
@@ -38,6 +39,7 @@ export type UploadAnswerName =
   | "paused_recording"
   | "trying_again"
   | "stopped"
+  | "stopped_again"
   | "paused"
   | "up_to_date"
   | "key_forgotten"
@@ -84,6 +86,7 @@ const WAITING: RawAnswer = {
   end_of_day: null,
   paused: false,
   recording: false,
+  again_at: null,
   setup: {
     settings: {
       set: true,
@@ -441,18 +444,34 @@ const CHANGES: Record<Exclude<UploadAnswerName, "waiting">, RawAnswer> = {
   },
   stopped: {
     state: "stopped",
-    headline: "Uploading stopped: the storage could not be reached.",
-    detail: "Yesterday's batch 4 stopped at take 23 of 38, after 5 tries. The 22 takes already uploaded are safe and are not sent again. Recording is not affected.",
-    steps: [
-      "Check that this computer is on the network: open a site you use every day.",
-      "Press Test connection. It says which part does not answer.",
-      "Press Retry now.",
-    ],
+    headline: "Uploading stopped until this is fixed: a recording could not be read from this computer's disk.",
+    detail: "Yesterday's batch 4 stopped at take 23 of 38, after 5 tries. The 22 takes already uploaded are safe and are not sent again. Recording is not affected. It is not tried again by itself: follow the steps, then press Retry now.",
+    steps: ["Check this computer's recordings disk: this station's log says what could not be read or written.", "Press Retry now."],
     line: { text: "Upload needs attention", shape: "attention" },
     auto: { on: true, sentence: "On, each batch is uploaded when it ends, and End of day ends the open batch and uploads it too. Uploading waits while a take is being recorded. The switch belongs to this station computer, not to one operator.", held: null },
     end_of_day: "Saving the report ends the open batch, which is then uploaded like every other finished batch. With Upload automatically off, saving ends nothing.",
     batches: [
       { id: "session_20260308-160200_aaaaaa", name: "Yesterday, batch 4", day: "2026-03-08", number: 4, open: false, sentence: "16:02 to 17:38. 37 kept and 1 flagged, 4.0 GB.", word: "Stopped", state: "stopped", progress: "22 of 38 takes, 2.3 GB of 4.0 GB", takes: 38, takes_uploaded: 22, copies: 37, copies_uploaded: 21, bytes: 4000000000, bytes_uploaded: 2315789473, kinds: { kept: 37, flagged: 1 }, never: {}, uploaded_at: null },
+      { id: "session_20260309-091400_bbbbbb", name: "Today, batch 1", day: "2026-03-09", number: 1, open: false, sentence: "09:14 to 10:41. 34 kept, 2 flagged and 1 quarantined, 3.9 GB.", word: "Waiting", state: "waiting", progress: "0 of 37 takes, 0 KB of 3.9 GB", takes: 37, takes_uploaded: 0, copies: 34, copies_uploaded: 0, bytes: 3900000000, bytes_uploaded: 0, kinds: { kept: 34, flagged: 2, quarantined: 1 }, never: { discarded: 2, pending: 1 }, uploaded_at: null },
+      { id: "session_20260309-105500_cccccc", name: "Today, batch 2", day: "2026-03-09", number: 2, open: true, sentence: "Open since 10:55. It is uploaded when it ends.", word: "Not yet", state: "not_yet", progress: "0 of 3 takes, 0 KB of 0 KB", takes: 3, takes_uploaded: 0, copies: 0, copies_uploaded: 0, bytes: 0, bytes_uploaded: 0, kinds: { kept: 3 }, never: {}, uploaded_at: null },
+    ],
+    waiting: WAITING_UPLOADING,
+  },
+  stopped_again: {
+    state: "stopped",
+    headline: "Uploading stopped: the storage could not be reached. Trying again at 14:35.",
+    detail: "Yesterday's batch 4 stopped at take 23 of 38, after 5 tries. The 22 takes already uploaded are safe and are not sent again. Recording is not affected. The station tries again by itself every few minutes for as long as takes wait, and carries on when the storage answers. There is nothing you need to do.",
+    again_at: "2026-03-09T14:35:00-08:00",
+    steps: [
+      "Check that this computer is on the network: open a site you use every day.",
+      "Press Test connection. It says which part does not answer.",
+      "Press Retry now to try at once, or leave it: the station tries again by itself.",
+    ],
+    line: { text: "Upload stopped: trying again at 14:35", shape: "retry" },
+    auto: { on: true, sentence: "On, each batch is uploaded when it ends, and End of day ends the open batch and uploads it too. Uploading waits while a take is being recorded. The switch belongs to this station computer, not to one operator.", held: null },
+    end_of_day: "Saving the report ends the open batch, which is then uploaded like every other finished batch. With Upload automatically off, saving ends nothing.",
+    batches: [
+      { id: "session_20260308-160200_aaaaaa", name: "Yesterday, batch 4", day: "2026-03-08", number: 4, open: false, sentence: "16:02 to 17:38. 37 kept and 1 flagged, 4.0 GB.", word: "Trying again at 14:35", state: "trying_again", progress: "22 of 38 takes, 2.3 GB of 4.0 GB", takes: 38, takes_uploaded: 22, copies: 37, copies_uploaded: 21, bytes: 4000000000, bytes_uploaded: 2315789473, kinds: { kept: 37, flagged: 1 }, never: {}, uploaded_at: null },
       { id: "session_20260309-091400_bbbbbb", name: "Today, batch 1", day: "2026-03-09", number: 1, open: false, sentence: "09:14 to 10:41. 34 kept, 2 flagged and 1 quarantined, 3.9 GB.", word: "Waiting", state: "waiting", progress: "0 of 37 takes, 0 KB of 3.9 GB", takes: 37, takes_uploaded: 0, copies: 34, copies_uploaded: 0, bytes: 3900000000, bytes_uploaded: 0, kinds: { kept: 34, flagged: 2, quarantined: 1 }, never: { discarded: 2, pending: 1 }, uploaded_at: null },
       { id: "session_20260309-105500_cccccc", name: "Today, batch 2", day: "2026-03-09", number: 2, open: true, sentence: "Open since 10:55. It is uploaded when it ends.", word: "Not yet", state: "not_yet", progress: "0 of 3 takes, 0 KB of 0 KB", takes: 3, takes_uploaded: 0, copies: 0, copies_uploaded: 0, bytes: 0, bytes_uploaded: 0, kinds: { kept: 3 }, never: {}, uploaded_at: null },
     ],

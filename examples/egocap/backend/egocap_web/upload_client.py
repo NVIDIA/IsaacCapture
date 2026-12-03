@@ -99,6 +99,34 @@ _KIND_OF_CODE = {
     "EntityTooSmall": BROKEN_PARTS,
 }
 
+#: The answers a storage gives while it cannot serve a request for now, by their status. Any other status of 500
+#: or above (not implemented, out of room) is one that waiting does not cure.
+_PASSING_STATUSES = frozenset({429, 500, 502, 503, 504})
+#: The storage's own codes for "later": the ones the table above takes for busy.
+_LATER_CODES = frozenset(code for code, kind in _KIND_OF_CODE.items() if kind == BUSY)
+#: The statuses such a code can come with. With any other (a 403, a 404) the answer says two things at once, and
+#: it is not taken for "later".
+_LATER_STATUSES = _PASSING_STATUSES | {400, 408, 409}
+#: Codes that only say the status again in words, as a gateway in front of a storage writes them. Beside these,
+#: an answer with no code, or with the status itself as its code (what the client gives for an empty or a
+#: non-XML body), names nothing but its status either.
+_RESTATES_STATUS = {
+    429: frozenset({"TooManyRequests"}),
+    500: frozenset({"InternalError", "InternalServerError"}),
+    502: frozenset({"BadGateway"}),
+    503: frozenset({"ServiceUnavailable"}),
+    504: frozenset({"GatewayTimeout"}),
+}
+#: What the client raises when the network or the storage gave no answer: the name was not found or nothing
+#: listens, no connection or no answer in time, a connection closed part-way. A proxy that refused is not
+#: among them: whether that passes cannot be told from here.
+_PASSING_ERRORS = (
+    botocore.exceptions.EndpointConnectionError,
+    botocore.exceptions.ConnectTimeoutError,
+    botocore.exceptions.ReadTimeoutError,
+    botocore.exceptions.ConnectionClosedError,
+)
+
 #: The most parts the storage protocol allows one file.
 MAX_PARTS = 10_000
 
@@ -118,15 +146,20 @@ class StorageError(Exception):
 
     ``kind`` is one of this module's kinds, ``code`` the storage's own short code or the name of the client's
     error, and ``clock_ahead_s`` how many seconds this computer's clock is ahead of the storage's (negative when
-    behind) when the answer stated the storage's time.
+    behind) when the answer stated the storage's time. ``passes_by_itself`` is whether the cause is one that
+    only waiting cures (no network, a storage that is busy or down for now): false unless what was raised is
+    known to be of that sort.
     """
 
-    def __init__(self, kind: str, code: str, clock_ahead_s: float | None = None) -> None:
-        """Keep the three facts; the message is kind and code, which name nothing of the destination."""
+    def __init__(
+        self, kind: str, code: str, clock_ahead_s: float | None = None, *, passes_by_itself: bool = False
+    ) -> None:
+        """Keep the facts; the message is kind and code, which name nothing of the destination."""
         super().__init__(f"{kind} ({code})")
         self.kind = kind
         self.code = code
         self.clock_ahead_s = clock_ahead_s
+        self.passes_by_itself = passes_by_itself
 
     @property
     def retryable(self) -> bool:
@@ -150,6 +183,19 @@ def _short(code: str) -> str:
     return code if code.isascii() and code.isalnum() and len(code) <= 64 else ""
 
 
+def _passes_by_itself(code: str, status: int) -> bool:
+    """Whether a busy answer is one that waiting cures, by its code and status together.
+
+    A code for "later" with a status that can mean later; or a status for "later" whose code names nothing
+    else: none, the status itself, or the status in words. A code this table does not know is not taken for
+    "later" whatever its status: a storage can report a key, a quota or an account that way.
+    """
+    if code in _LATER_CODES:
+        return status in _LATER_STATUSES
+    says_nothing_else = code in ("", str(status)) or code in _RESTATES_STATUS.get(status, ())
+    return status in _PASSING_STATUSES and says_nothing_else
+
+
 def classify(error: BaseException) -> StorageError:
     """The :class:`StorageError` for whatever a request raised. The original is not chained by the caller,
     so its text stays out of every log and traceback."""
@@ -163,13 +209,15 @@ def classify(error: BaseException) -> StorageError:
             # An answer without a body (to a question that has none) carries its status in place of a code.
             by_status = {403: FORBIDDEN, 404: NO_BUCKET if code in ("404", "NotFound") else UNEXPECTED, 429: BUSY}
             kind = by_status.get(status, BUSY if status >= 500 else UNEXPECTED)
-        return StorageError(kind, _short(code) or str(status), _clock_ahead(meta.get("HTTPHeaders", {})))
+        passes = kind == BUSY and _passes_by_itself(code, status)
+        ahead = _clock_ahead(meta.get("HTTPHeaders", {}))
+        return StorageError(kind, _short(code) or str(status), ahead, passes_by_itself=passes)
     name = type(error).__name__
     if isinstance(error, botocore.exceptions.SSLError):
         return StorageError(CERTIFICATE, name)
     if isinstance(error, (botocore.exceptions.HTTPClientError, botocore.exceptions.ConnectionError)):
         # No answer, an answer cut short, a proxy that refused: all of them are "could not be reached".
-        return StorageError(UNREACHABLE, name)
+        return StorageError(UNREACHABLE, name, passes_by_itself=isinstance(error, _PASSING_ERRORS))
     return StorageError(UNEXPECTED, name)
 
 

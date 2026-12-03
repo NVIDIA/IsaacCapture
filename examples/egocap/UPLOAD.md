@@ -40,6 +40,7 @@ repository.
   | Upload paused while recording | A take is being recorded, so uploading waits. It carries on by itself. |
   | Upload paused | Someone pressed Pause uploading. |
   | Upload: trying again | The storage did not answer or was busy. Nothing to do. |
+  | Upload stopped: trying again at 14:35 | The tries ran out because the network or the storage is down for now. The station tries again by itself at that time. Nothing to do. |
   | Upload: waiting for the storage | An earlier request is still unanswered; nothing new is sent until it is. Nothing to do. |
   | Upload: testing the connection | A connection test is running. |
   | Upload waiting: no access key | There is no key on this station. Enter one. |
@@ -239,8 +240,26 @@ by itself; there is nothing to press. With a storage that has stopped answering 
 
 - **"Trying again in ... seconds."** The storage was busy or did not answer. The station tries a few times,
   waiting longer each time. Nothing to do.
-- **"Uploading stopped."** The tries ran out. What was uploaded stays uploaded and is not sent again; recording
-  is not affected. Follow the steps the tab lists, then press **Retry now**. It does not retry by itself.
+- **"Uploading stopped: ... Trying again at 14:35."** The tries ran out, and the cause is one that passes by
+  itself: this computer has no network, the storage's name cannot be looked up, the storage does not answer in
+  time, or it answers that it is busy or down for now. What was uploaded stays uploaded and is not sent again;
+  recording is not affected. With "Upload automatically" on, the station tries again by itself: first after
+  about five minutes, then after longer waits, up to half an hour, for as long as takes wait. It carries on as
+  usual when a try gets through. **Retry now** tries at once. It waits for a take that is being recorded, and
+  it does not try while uploading is paused. After the computer slept the try comes later than the time that
+  was shown, never earlier, and the tab then says "Trying again shortly".
+- **"Uploading stopped: ..."** with "Upload automatically" off. The same causes, on a station that sends only
+  when someone presses: nothing is tried again until you press **Retry now**.
+- **"Uploading stopped until this is fixed: ..."** Something on this computer or at the storage has to be put
+  right first: a recording that cannot be read from the disk, the list of what was uploaded that cannot be
+  written (a full disk does this), files that keep arriving damaged, a proxy that refuses, or an answer the
+  station cannot tell to be passing. It is never tried again by itself. Follow the steps the tab lists, then
+  press **Retry now**.
+- **A refusal** (the key, the signature, a folder that may not be written to, a bucket that is not there, the
+  storage's certificate, this computer's clock, the keychain) is not a stop: the tab names it and what to do,
+  nothing is tried again by itself, and Upload now is held until the connection test passes again.
+- **After the station's services were restarted** a stop is gone: with "Upload automatically" on the station
+  tries once more, and stops again if the cause is still there. A refusal is kept across a restart.
 
 ### The key
 
@@ -733,7 +752,29 @@ All are in [`pyproject.toml`](pyproject.toml), the two runtime ones as regular d
   two read time-outs. A pause is still said before it.
 - A file larger than one part is sent in parts and starts over, not from where it stopped, after an
   interruption.
-- A stop is kept until Retry now or a passing test. It is not retried by itself.
+- **A stop that comes back by itself.** A stop is kept in memory until Retry now, a passing test, a new key or
+  new settings. One kind is also lifted by the worker: a stop whose last failure the storage client marked as
+  passing by itself (`StorageError.passes_by_itself`, decided in `upload_client.classify` from what the client
+  library raised and nowhere else). That is: no connection, a name that could not be looked up, no connection
+  or no answer in time, a connection closed part-way; one of the storage's own codes for "later"
+  (`_LATER_CODES`) with a status that can mean later (`_LATER_STATUSES`: not a 403 or a 404); and an answer
+  of 429, 500, 502, 503 or 504 that names nothing but its status: no code, the status as its code, or the
+  status in words (`_RESTATES_STATUS`). An answer with any other code is false whatever its status, since a
+  storage can report a key, a quota or an account with a 503 and a code of its own. Everything else is false,
+  also every failure made without saying so: a proxy that refused, any other failure of the client library, any other status of 500 or above, files that
+  arrive damaged, parts the storage lost, a recording that cannot be read, a ledger that cannot be written.
+  When in doubt it is false. A refusal that needs someone to act never becomes a stop at all: it is a hold in
+  the saved state.
+  The worker lifts such a stop at the top of a round (`UploadService._come_back`) once its wait is over, and
+  only while "Upload automatically" is on, uploading is not paused, no take is being recorded and the station
+  is ready (a failed test holds it). The round then sends as any other does, so the ledger, the one worker and
+  the wait for a take all apply unchanged. The wait is `_COME_BACK_SECONDS` (five minutes) doubled for each
+  stop in a row up to `_COME_BACK_CAP_SECONDS` (half an hour), and each station waits a share of it between
+  `_COME_BACK_SPREAD` and the whole, picked anew each time. The wait is measured on the monotonic clock,
+  which stands still while the computer sleeps: the try is then late, never early, and the page shows no time
+  of day that is already past. A take or a whole run that gets through, and
+  anything someone does that lifts a stop, starts the row again. With the switch off a stop made by a press
+  stays until the next press: a press is for one run.
 
 Tests: `uv run pytest tests/backend -q` holds the upload modules to full line and branch coverage and reaches
 only the stand-in; `uv run pytest tests/tools -q` covers the leak scan; `npm run test` in `frontend/` covers the
@@ -767,6 +808,9 @@ and from a keychain held in memory by the tests.
   station's aligned take was uploaded.
 - **A configuration folder put back from another day**, and a lost `digest-salt`: that the key is then not used
   and asked for again is known only from the tests' stand-in keychain.
+- **Coming back after a stop.** Which failures pass by themselves was decided from the client library's own
+  errors and the stand-in's answers. What a real storage, a real proxy or a real network outage raises, and
+  whether the waits suit a real site, was not tried.
 - **A storage that stops answering.** "Waiting for the storage to answer an earlier request" was produced with
   the stand-in only; how long a real storage leaves a request unanswered is not known.
 - **A locked keychain.** That a keychain which cannot be reached is told apart from a computer with none, and
