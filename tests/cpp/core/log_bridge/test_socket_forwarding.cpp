@@ -5,6 +5,8 @@
 // ISAACCAPTURE_LOG_SOCKET once per process). The receiver here only checks framing, the one thing a C++ writer can
 // break for every reader: a 4-byte big-endian length, then that many bytes of one JSON object.
 
+#include "emitter_process.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -20,12 +22,9 @@
 #include <poll.h>
 #include <regex>
 #include <set>
-#include <spawn.h>
 #include <string>
 #include <unistd.h>
 #include <vector>
-
-extern char** environ;
 
 namespace
 {
@@ -89,29 +88,10 @@ TEST_CASE("Processes forked without exec forward on their own connections, every
     REQUIRE(::bind(listener, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) == 0);
     REQUIRE(::listen(listener, 64) == 0);
 
-    std::vector<std::string> env_text;
-    for (char** e = environ; *e != nullptr; ++e)
-    {
-        if (std::strncmp(*e, "ISAACCAPTURE_LOG", 16) != 0)
-        {
-            env_text.emplace_back(*e);
-        }
-    }
-    env_text.push_back("ISAACCAPTURE_LOG_SOCKET=" + path);
-    std::vector<char*> envp;
-    for (std::string& e : env_text)
-    {
-        envp.push_back(e.data());
-    }
-    envp.push_back(nullptr);
-    std::string exe = LOG_BRIDGE_TEST_EMITTER;
-    std::string command = "fork-spin";
-    std::string logger = "isaaccapture.tests.fork_spin";
-    std::string children = std::to_string(kChildren);
-    std::string count = std::to_string(kCount);
-    char* argv[] = { exe.data(), command.data(), logger.data(), children.data(), count.data(), nullptr };
-    pid_t emitter = -1;
-    REQUIRE(::posix_spawn(&emitter, exe.c_str(), nullptr, nullptr, argv, envp.data()) == 0);
+    const pid_t emitter = log_bridge_test::spawn_emitter(
+        { "ISAACCAPTURE_LOG_SOCKET=" + path },
+        { "fork-spin", "isaaccapture.tests.fork_spin", std::to_string(kChildren), std::to_string(kCount) });
+    REQUIRE(emitter > 0);
 
     // Serve until the emitter has exited and every connection reached EOF (or 30 s).
     std::map<int, Connection> connections;

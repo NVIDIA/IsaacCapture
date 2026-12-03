@@ -45,8 +45,16 @@ through `fopen(name, "wb")` with no `O_NOFOLLOW` — so a symlink standing at th
 base name has its target truncated *before* `after_open` can look at the
 descriptor. `before_open` (`reserve_log_file`) is what vets the name;
 `after_open` (`harden_log_file`) only re-applies 0600 and `FD_CLOEXEC`, which
-that same reopen would otherwise leave at the umask. Keep both, and do not
-assume a check on the opened file can undo what opening it already did.
+that same reopen would otherwise leave at the umask. `after_open` also makes
+the stream unbuffered, before anything is written. spdlog writes each record
+with one `fwrite`, so unbuffered it is one `write(2)` on the `O_APPEND` file
+whatever its size. That matters for processes forked without exec, which share
+the file through copies of the `FILE*`: with a block buffer their records split
+each other and every child repeats what the parent had buffered at fork, and
+line buffering still splits a record longer than the buffer (measured: 92 of
+1001 records of 5 kB). Python's `FileHandler` flushes each record too. Keep
+both hooks, and do not assume a check on the opened file can undo what opening
+it already did.
 
 Neither hook may log — `sink_it_` holds the sink's mutex across them, so
 logging from there deadlocks. Neither can veto, either (`before_open` returns

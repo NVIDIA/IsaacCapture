@@ -93,12 +93,14 @@ int main(int argc, char** argv)
     }
 
     // One record in this process (which connects it), then `children` processes forked without exec and this one
-    // each log `count` records as fast as they can, at the same time. Exit status 0 once every child exited 0.
-    if (command == "fork-spin" && argc == 5)
+    // each log `count` records as fast as they can, at the same time; with `pad_bytes`, each record also carries that
+    // many 'x'. Exit status 0 once every child exited 0.
+    if (command == "fork-spin" && (argc == 5 || argc == 6))
     {
         auto logger = isaaccapture::Logger::get(argv[2]);
         const int children = std::atoi(argv[3]);
         const int count = std::atoi(argv[4]);
+        const std::string pad = argc == 6 ? " " + std::string(std::strtoul(argv[5], nullptr, 10), 'x') : "";
         logger->info("fork-spin parent ready");
         std::vector<pid_t> pids;
         for (int child = 1; child <= children; ++child)
@@ -108,7 +110,7 @@ int main(int argc, char** argv)
             {
                 for (int i = 0; i < count; ++i)
                 {
-                    logger->info("fork-spin {} {}", child, i);
+                    logger->info("fork-spin {} {}{}", child, i, pad);
                 }
                 _exit(0);
             }
@@ -119,7 +121,7 @@ int main(int argc, char** argv)
         }
         for (int i = 0; i < count; ++i)
         {
-            logger->info("fork-spin 0 {}", i);
+            logger->info("fork-spin 0 {}{}", i, pad);
         }
         bool ok = static_cast<int>(pids.size()) == children;
         for (const pid_t pid : pids)
@@ -150,7 +152,7 @@ int main(int argc, char** argv)
     write_raw(STDERR_FILENO,
               "usage: emit|abort <logger> (<level> <message>)...\n"
               "       spin <logger> <count> <interval_ms>\n"
-              "       fork-spin <logger> <children> <count>\n"
+              "       fork-spin <logger> <children> <count> [pad_bytes]\n"
               "       raw <text> <hold_ms>\n");
     return 2;
 }
