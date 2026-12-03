@@ -341,6 +341,25 @@ def more_frames(count: int, hand: str = "this hand") -> str:
     return f"Click {hand} on {count} more {'frame' if count == 1 else 'frames'}."
 
 
+def held_by_of(review: str | None) -> str | None:
+    """The requirement a review sentence is about, as the summary names it, where the sentence alone says which."""
+    if review is None:
+        return None
+    if re.fullmatch(r"Click this hand on \d more frames?\.", review):
+        return "frames"
+    if re.fullmatch(r"Click \d more fingertips? of this hand\.", review):
+        return "clicks"
+    if review.startswith("Check the clicks on this hand, starting with frame "):
+        return "held_out_px"
+    return {
+        REVIEW_AT_LIMIT: "at_translation_limit",
+        REVIEW_AMBIGUOUS: "ambiguous",
+        REVIEW_TURN: "view_turn_deg",
+        REVIEW_LOOSE: "fingertip_sigma_mm",
+        REVIEW_POOR: "rms_px",
+    }[review]
+
+
 def fit_entry(
     clicks: int,
     frames: int,
@@ -352,9 +371,11 @@ def fit_entry(
     turn_deg: float = 40.0,
     held_out_px: float | None = 3.0,
     held_out_frame: int | None = None,
+    held_by: str | None = None,
 ) -> dict:
     """One hand's fit as the summary shows it: PASS unless ``review`` gives the sentence on what it still needs.
-    ``held_out_frame`` is the frame of the hand's last click unless given, as ``FakeFits`` names it."""
+    ``held_out_frame`` is the frame of the hand's last click unless given, as ``FakeFits`` names it, and
+    ``held_by`` the requirement the sentence is about unless given."""
     return {
         "rms_px": rms_px,
         "clicks": clicks,
@@ -368,6 +389,7 @@ def fit_entry(
         "held_out_frame": (clicks - 1) // 5 if held_out_frame is None else held_out_frame,
         "grade": "pass" if review is None else "review",
         "review": review,
+        "held_by": held_by or held_by_of(review),
     }
 
 
@@ -1525,6 +1547,50 @@ def test_a_fit_with_a_figure_that_is_not_a_number_is_held_and_not_installed(
     assert not (station / WRIST_OFFSETS).exists()
 
 
+def test_a_held_hand_names_the_requirement_that_holds_it_for_the_page_to_show_its_figure(
+    recorded, station, monkeypatch
+):
+    fits = FakeFits()
+    monkeypatch.setattr(glove_offset_session, "optimize", fits)
+    session = _build(recorded, station)
+    sound = {"at_limit": False, "ambiguous": False, "turn_deg": 40.0, "sigma_m": 0.002, "held_out_px": 3.0}
+    sound["rms_px"] = 2.5
+
+    def held_by(clicks: list[dict], **unmet) -> str | None:
+        """What holds the left hand, fitted first on ``clicks`` with every figure sound but the ones given."""
+        for name, value in {**sound, **unmet}.items():
+            setattr(fits, name, value)
+        session.reset()
+        fit = session.fit(clicks)["fits"]["left"]
+        assert (fit["held_by"] is None) == (fit["grade"] == "pass") == (fit["review"] is None)
+        return fit["held_by"]
+
+    enough = some_clicks("left", PINNING)
+    assert held_by(enough) is None
+    # The independent review's case: the fingertips held to the 3 mm a pass needs, the frames 14.7 degrees apart.
+    assert held_by(enough, sigma_m=0.003, turn_deg=14.7) == "view_turn_deg"
+    # Each requirement alone, by the name of the fit's figure it is held against.
+    assert held_by(enough, at_limit=True) == "at_translation_limit"
+    assert held_by(enough, ambiguous=True) == "ambiguous"
+    assert held_by(some_clicks("left", 15)) == "frames"
+    assert held_by([click for n in range(5) for click in some_clicks("left", 1, sample=n)]) == "clicks"
+    assert held_by(enough, sigma_m=0.0031) == "fingertip_sigma_mm"
+    assert held_by(enough, held_out_px=50.0) == "held_out_px"
+    assert held_by(enough, rms_px=50.0) == "rms_px"
+    # The first that is not met, in the order the sentences are said in.
+    assert held_by(enough, at_limit=True, ambiguous=True, turn_deg=3.0) == "at_translation_limit"
+    assert held_by(some_clicks("left", 15), ambiguous=True, turn_deg=3.0, sigma_m=0.02) == "ambiguous"
+    assert held_by(enough, turn_deg=3.0, sigma_m=0.02, held_out_px=50.0, rms_px=50.0) == "view_turn_deg"
+    assert held_by(enough, sigma_m=0.02, held_out_px=50.0, rms_px=50.0) == "fingertip_sigma_mm"
+    assert held_by(enough, held_out_px=50.0, rms_px=50.0) == "held_out_px"
+    # One fingertip a frame on frames that differ: the sentence changes, the requirement it is about does not.
+    thin = [click for n in range(9) for click in some_clicks("left", 1, sample=n)]
+    assert held_by(thin, sigma_m=0.02) == "fingertip_sigma_mm" and held_by(thin, ambiguous=True) == "ambiguous"
+    # A figure that is not a number is no figure to show.
+    assert held_by(enough, turn_deg=float("nan")) == "figures"
+    assert set(session.summary()["fits"]["left"]) >= {"held_by", "rms_px", "frames", "clicks", "view_turn_deg"}
+
+
 def test_a_fit_no_frame_could_be_left_out_of_is_held_in_the_words_of_one_that_does_not_match(
     recorded, station, monkeypatch
 ):
@@ -1548,6 +1614,8 @@ def test_a_fit_no_frame_could_be_left_out_of_is_held_in_the_words_of_one_that_do
     assert summary["fits"]["left"]["held_out_px"] is None and summary["fits"]["left"]["held_out_frame"] is None
     assert summary == json.loads(json.dumps(summary, allow_nan=False))
     assert summary["fits"]["left"]["review"] == REVIEW_POOR
+    # The doubt is the hold-out's, though it has no figure to show.
+    assert summary["fits"]["left"]["held_by"] == "held_out_px"
     assert summary["install"]["allowed"] is False
 
 

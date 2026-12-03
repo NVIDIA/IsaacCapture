@@ -494,7 +494,8 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
     the instruction to check that the controller axes sit on the real controllers. The Fit card shows each
     hand as one block: on its face the hand's name, its state (the backend's word for the fit: **Good** for
     `pass`, **Needs more** for `review`; the page judges no fit itself), how firmly the clicks hold the
-    fingertips (`fingertip_sigma_mm`, with what an install needs) and at most one sentence on what to do next,
+    fingertips (`fingertip_sigma_mm`, with what an install needs; once that is met, the figure the backend's
+    `held_by` names as the one that holds the fit, beside what a pass needs of it) and at most one sentence on what to do next,
     which for a fit is the backend's and names the first requirement of a pass that is not met; behind its
     Details, closed by default, the clicks placed, the fit's error with the clicks and frames it rests on as
     the backend counted them, how differently those frames show the hand and how well the fit predicts frames

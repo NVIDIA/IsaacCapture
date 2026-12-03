@@ -27,7 +27,7 @@ import {
   HAND_SIDES,
   PICTURE_CORNER_PX,
   WRIST_OFFSETS_FILE,
-  fingertipsHeldWords,
+  faceFigureWords,
   fitEvidenceWords,
   gradeLabel,
   type AxesPx,
@@ -1105,8 +1105,9 @@ function handState(session: GloveSession, side: HandSide, placed: number): HandS
 }
 
 /**
- * One hand in the Fit card. Its face holds what the operator acts on: the hand's name, its state, how firmly the
- * clicks hold its fingertips against what an install needs, and at most one sentence on what to do next. The
+ * One hand in the Fit card. Its face holds what the operator acts on: the hand's name, its state, one figure
+ * against what an install needs (how firmly the clicks hold its fingertips, or the figure of the requirement that
+ * holds the fit once that one is met), and at most one sentence on what to do next. The
  * counts, the fit's error, how differently its frames show the hand, how well it predicts frames left out and the
  * fitted offset are behind Details, closed until asked for.
  */
@@ -1127,7 +1128,7 @@ function HandFitBlock({
 }) {
   const fitted = session.fits[side] ?? null;
   const state = handState(session, side, placed);
-  const held = fitted === null ? null : fingertipsHeldWords(fitted, session.install_within_fingertip_mm);
+  const held = fitted === null ? null : faceFigureWords(fitted, session);
   const offset = offsetWords(session.offsets?.[side]);
   return (
     <li className={`glove-hand-row glove-hand--${side}`}>
@@ -1136,7 +1137,7 @@ function HandFitBlock({
         {/* The word is the state: its colour only repeats it. */}
         <span className={`glove-grade glove-grade--${state.tone}`}>{state.word}</span>
         {/* How firmly the clicks hold the hand: a low error alone does not say, and this falls as clicks are
-            added on frames where the hand is held differently. */}
+            added on frames where the hand is held differently. Once that is met, the figure of what holds the fit. */}
         {held !== null && <span className="glove-held">{held}</span>}
         {state.todo !== null && <span className={`settings-note glove-todo${state.tone === "review" ? " tone-warning" : ""}`}>{state.todo}</span>}
       </div>

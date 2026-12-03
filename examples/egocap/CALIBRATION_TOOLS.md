@@ -1882,7 +1882,7 @@ takes").
         Frames of one pose give a few degrees however many they are; a take recorded as the tool asks gives
         30° and more.
      5. Its clicks hold its fingertips to 3 mm or less (*Click this hand on more frames where it is held
-        differently (turned, tilted, nearer, farther).*). This is the figure on the hand's face.
+        differently (turned, tilted, nearer, farther).*). This is the figure on the hand's face until it is met.
      6. It predicts frames that were left out of it: each clicked frame is predicted by a fit of the other
         frames' clicks, and the root-mean-square error of all clicks so predicted is at most 1% of the
         picture's longer side, 12.8 px in a picture 1280 px wide (*Check the clicks on this hand, starting
@@ -1910,6 +1910,12 @@ takes").
      spread asks nothing of the clicks, and the frames left out are predicted whatever the clicks' error is.
      None of the three sees a glove whose skeleton is wrong or a head camera that is off: the controller axes
      are for those.
+   - Once a hand's fingertips are held to 3 mm or less and another requirement holds it, the face shows that
+     requirement's figure in place of the fingertip figure, so the figure is the one the sentence is about:
+     *Clicked on N frames (needs 5 or more)*, *Fitted on N clicks (needs 8 or more)*, *Frames turned N° apart
+     (needs 15° or more)*, *Frames left out predicted to N px (needs 12.8 px or less)* or *Clicks matched to
+     N px (needs 12.8 px or less)*. A requirement with no figure (a second answer, a stop at the furthest
+     offset) leaves the fingertip figure where it is.
    - A fitted hand's Details hold the evidence, each figure beside what a pass needs: *N clicks placed*; *RMS
      N px over N clicks on N frames*, the clicks and the frames as the backend counted them (the RMS is the
      root-mean-square distance, in pixels, between each clicked fingertip and where the fitted offset draws

@@ -75,6 +75,10 @@ export interface HandFit {
   grade?: FitGrade;
   /** The one sentence on what the fit still needs, as the backend's; null or absent for one that passes. */
   review?: string | null;
+  /** Which requirement that sentence is about, by the name of the figure here it is held against (`frames`,
+   * `clicks`, `view_turn_deg`, `fingertip_sigma_mm`, `held_out_px`, `rms_px`) or a name with no figure; null or
+   * absent for a fit that passes and from a backend that does not say. */
+  held_by?: string | null;
 }
 
 /** What a hand's fit needs to pass, as the backend holds it; each figure stands beside a fit's own in its details. */
@@ -99,7 +103,7 @@ function neededWords(limit: number | undefined, unit: string, direction: "or mor
 /**
  * What a fit rests on beyond its error, a line each, for the details of a hand: how differently its frames show
  * the hand, and how well it predicts frames left out of it. A line is left out when the backend gives no figure
- * for it. These are the evidence a pass is held to; the face of a hand shows only the fingertip figure.
+ * for it. These are the evidence a pass is held to; the face of a hand shows one figure (`faceFigureWords`).
  */
 export function fitEvidenceWords(fit: HandFit, needs: PassNeeds | undefined): string[] {
   const lines: string[] = [];
@@ -137,6 +141,36 @@ export function fingertipsHeldWords(fit: HandFit, installWithinMm: number | unde
   return `Fingertips held to ±${spread < 10 ? spread.toFixed(1) : spread.toFixed(0)} mm${needed}`;
 }
 
+/**
+ * The figure of the requirement that holds a fit, in words, beside what a pass needs of it; null where the backend
+ * names no requirement, one that has no figure, or the fingertip figure itself (`fingertipsHeldWords`).
+ */
+function heldByWords(fit: HandFit, session: Pick<GloveSession, "pass_needs" | "review_above_rms_px">): string | null {
+  const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+  const needs = session.pass_needs;
+  if (fit.held_by === "frames" && finite(fit.frames)) return `Clicked on ${fit.frames} ${fit.frames === 1 ? "frame" : "frames"}${neededWords(needs?.frames, "", "or more")}`;
+  if (fit.held_by === "clicks" && finite(fit.clicks)) return `Fitted on ${fit.clicks} ${fit.clicks === 1 ? "click" : "clicks"}${neededWords(needs?.clicks, "", "or more")}`;
+  // To a tenth: a turn just under what a pass needs must not read as the need itself.
+  if (fit.held_by === "view_turn_deg" && finite(fit.view_turn_deg)) return `Frames turned ${fit.view_turn_deg.toFixed(1)}° apart${neededWords(needs?.view_turn_deg, "°", "or more")}`;
+  if (fit.held_by === "held_out_px" && finite(fit.held_out_px)) return `Frames left out predicted to ${fit.held_out_px.toFixed(1)} px${neededWords(needs?.held_out_px, " px", "or less")}`;
+  if (fit.held_by === "rms_px" && finite(fit.rms_px)) return `Clicks matched to ${fit.rms_px.toFixed(1)} px${neededWords(session.review_above_rms_px, " px", "or less")}`;
+  return null;
+}
+
+/**
+ * The one figure on a hand's face: how firmly the clicks hold its fingertips, unless that is within what an
+ * install needs and the backend names another requirement as the one that holds the fit; then that requirement's
+ * figure, so the figure shown is the one the sentence beside it is about. Null for a fit with no figure to show.
+ */
+export function faceFigureWords(fit: HandFit, session: Pick<GloveSession, "install_within_fingertip_mm" | "pass_needs" | "review_above_rms_px">): string | null {
+  const held = fingertipsHeldWords(fit, session.install_within_fingertip_mm);
+  const within = session.install_within_fingertip_mm;
+  // The backend's own figure against the backend's own limit: which figure to show, not a grade of the fit.
+  const spreadMet = typeof fit.fingertip_sigma_mm === "number" && typeof within === "number" && fit.fingertip_sigma_mm <= within;
+  if (fit.grade !== "review" || !spreadMet) return held;
+  return heldByWords(fit, session) ?? held;
+}
+
 /** `GET /api/calibration/glove/session`, and the reply to creating, fitting, resetting and installing it. */
 export interface GloveSession {
   /** What tells this session from one built after it; absent from a backend that does not tell them apart. */
@@ -163,6 +197,9 @@ export interface GloveSession {
   offsets: Record<HandSide, HandOffset>;
   /** Each hand's latest fit, or null while it has none. */
   fits: Record<HandSide, HandFit | null>;
+  /** The `rms_px` above which a fit does not pass, in pixels of this session's pictures; absent from a backend
+   * that does not say. */
+  review_above_rms_px?: number;
   /** The largest `fingertip_sigma_mm` a fit may have and be installed; absent from a backend with no such rule. */
   install_within_fingertip_mm?: number;
   /** Everything a hand's fit needs to pass; absent from a backend that does not say. */

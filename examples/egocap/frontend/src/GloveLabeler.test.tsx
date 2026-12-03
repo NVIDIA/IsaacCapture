@@ -1752,6 +1752,19 @@ describe("fitting", () => {
     expect(handRows()[0]).toEqual(["Left hand", "Good", "Fingertips held to ±3.1 mm (needs 8 mm or less)"]);
   });
 
+  it("shows on the face the figure of the requirement that holds a hand whose fingertips are held well enough", async () => {
+    const needs = { frames: 5, clicks: 8, view_turn_deg: 15, fingertip_sigma_mm: 3, held_out_px: 12.8 };
+    const NEEDS_TURN = "Click this hand on frames where it is turned differently.";
+    // Five neighboring frames: the fingertip figure is at what a pass needs, and the frames hold the hand.
+    const left = { rms_px: 3.9, clicks: 25, frames: 5, fingertip_sigma_mm: 3.0, view_turn_deg: 14.7, held_out_px: 4.61, grade: "review", review: NEEDS_TURN, held_by: "view_turn_deg" };
+    const right = { ...left, fingertip_sigma_mm: 3.4, held_by: "fingertip_sigma_mm", review: "Hold it." };
+    renderLabeler({ session: { ...GLOVE_SESSION_FIXTURE, install_within_fingertip_mm: 3, pass_needs: needs, fits: { left, right } } as GloveSession });
+    await findTip("Left index");
+    expect(handRows()[0]).toEqual(["Left hand", "Needs more", "Frames turned 14.7° apart (needs 15° or more)", NEEDS_TURN]);
+    // A hand its fingertip figure holds shows that figure, as before.
+    expect(handRows()[1]).toEqual(["Right hand", "Needs more", "Fingertips held to ±3.4 mm (needs 3 mm or less)", "Hold it."]);
+  });
+
   it("shows behind Details what a pass is held to besides the fingertip figure, each beside what it needs", async () => {
     const needs = { frames: 5, clicks: 8, view_turn_deg: 15, fingertip_sigma_mm: 3, held_out_px: 12.8 };
     const NEEDS_TURN = "Click this hand on frames where it is turned differently.";

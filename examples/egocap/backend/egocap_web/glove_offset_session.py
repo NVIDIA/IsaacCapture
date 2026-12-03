@@ -169,6 +169,8 @@ _NEEDS_PREDICTION = (
 _NEEDS_MATCH = (
     "Check for a click on the wrong fingertip of {hand}, and that the controller axes follow the controllers."
 )
+#: The name of the requirement that holds a fit one of whose figures is not a number: no figure of the fit's.
+_NO_FIGURE = "figures"
 #: How a sentence names the hand under that hand's own name.
 _THIS_HAND = "this hand"
 
@@ -460,9 +462,11 @@ class GloveOffsetSession:
         """What tells this session from the one that replaces it; a change that names another is refused."""
         return self._id
 
-    def _unmet(self, fit: _HandFit) -> str | None:
-        """The first requirement of a pass that one hand's fit does not meet, as a sentence that has ``{hand}``
-        where the hand is named, or None for a fit that passes: the one rule the grade and the install go by.
+    def _unmet(self, fit: _HandFit) -> tuple[str, str] | None:
+        """The first requirement of a pass that one hand's fit does not meet, or None for a fit that passes: the
+        one rule the grade and the install go by. A requirement is given as its name, which is the name of the
+        fit's figure it is held against (``_fit_shown``), and a sentence on what to do that has ``{hand}``
+        where the hand is named.
 
         A fit passes when it did not stop at the furthest offset the tool fits, has no second answer, rests on
         enough clicks over enough frames that show the hand turned differently enough, is held by its clicks
@@ -475,37 +479,40 @@ class GloveOffsetSession:
         figures = [result.rms_px, result.fingertip_sigma_m, result.view_turn_deg]
         figures += [] if result.held_out_px == NOT_HELD_OUT_PX else [result.held_out_px]
         if not all(math.isfinite(figure) for figure in figures):
-            return _NEEDS_MATCH
+            return _NO_FIGURE, _NEEDS_MATCH
         # The nearest offset allowed, not the one the clicks ask for: nothing clicked here cures it.
         if result.at_translation_limit:
-            return _NEEDS_NEARER
+            return "at_translation_limit", _NEEDS_NEARER
         # Frames that differ enough with under two clicks each: one fingertip a frame leaves the hand free to
         # turn about it, and more such frames would not hold it. More fingertips on the same frames do.
         thin = result.view_turn_deg >= MIN_VIEW_TURN_DEG and result.n_clicks < 2 * fit.frames
         # Said ahead of the counts: it names what is wrong with the clicks, and more of the same would not help.
         if result.ambiguous:
-            return _NEEDS_FINGERTIPS if thin else _NEEDS_ONE_ANSWER
+            return "ambiguous", _NEEDS_FINGERTIPS if thin else _NEEDS_ONE_ANSWER
         # An error near zero over a few frames says nothing: a wrong offset matches those too.
         if fit.frames < MIN_FRAMES_TO_TRUST:
             count = MIN_FRAMES_TO_TRUST - fit.frames
-            return _NEEDS_FRAMES.format(hand="{hand}", count=count, frames="frame" if count == 1 else "frames")
+            frames = "frame" if count == 1 else "frames"
+            return "frames", _NEEDS_FRAMES.format(hand="{hand}", count=count, frames=frames)
         if result.n_clicks < MIN_CLICKS_TO_TRUST:
             count = MIN_CLICKS_TO_TRUST - result.n_clicks
             fingertips = "fingertip" if count == 1 else "fingertips"
-            return _NEEDS_CLICKS.format(hand="{hand}", count=count, fingertips=fingertips)
+            return "clicks", _NEEDS_CLICKS.format(hand="{hand}", count=count, fingertips=fingertips)
         # Frames of one pose leave the wrist free to slide and the hand to roll, however many they are.
         if result.view_turn_deg < MIN_VIEW_TURN_DEG:
-            return _NEEDS_TURN
+            return "view_turn_deg", _NEEDS_TURN
         # A small error over clicks that do not hold the hand says the clicks are matched, not that it is placed.
         if 1000.0 * result.fingertip_sigma_m > MAX_FINGERTIP_SIGMA_MM:
-            return _NEEDS_FINGERTIPS if thin else _NEEDS_HOLD
+            return "fingertip_sigma_mm", _NEEDS_FINGERTIPS if thin else _NEEDS_HOLD
         # Held by its own clicks and wrong about a frame it was not given: some click is not on its fingertip.
         if result.held_out_px > self._max_held_out_px and result.held_out_frame is not None:
             # The page counts frames from one.
-            return _NEEDS_PREDICTION.format(hand="{hand}", frame=result.held_out_frame + 1)
+            return "held_out_px", _NEEDS_PREDICTION.format(hand="{hand}", frame=result.held_out_frame + 1)
         # With no frame to name, the same doubt in the words of a fit that does not match its own clicks.
-        if result.held_out_px > self._max_held_out_px or result.rms_px > self._poor_rms_px:
-            return _NEEDS_MATCH
+        if result.held_out_px > self._max_held_out_px:
+            return "held_out_px", _NEEDS_MATCH
+        if result.rms_px > self._poor_rms_px:
+            return "rms_px", _NEEDS_MATCH
         return None
 
     def _install_blocker(self, progress: _Progress) -> str | None:
@@ -518,17 +525,18 @@ class GloveOffsetSession:
             return f"Fit {_hands(unfitted)} first"
         # Each hand that does not pass, with the same sentence that stands under it, naming the hand.
         needed = [(side, self._unmet(fits[side])) for side in SIDES if fits[side] is not None]
-        sentences = [unmet.format(hand=f"the {side} hand") for side, unmet in needed if unmet is not None]
+        sentences = [unmet[1].format(hand=f"the {side} hand") for side, unmet in needed if unmet is not None]
         return " ".join(sentences) or None
 
-    def _grade(self, fit: _HandFit) -> tuple[str, str | None]:
-        """The word for one hand's fit, and what it still needs when the word is ``REVIEW``."""
+    def _grade(self, fit: _HandFit) -> tuple[str, str | None, str | None]:
+        """The word for one hand's fit, and for the word ``REVIEW`` what it still needs, as a sentence, and the
+        name of the requirement that holds it."""
         unmet = self._unmet(fit)
-        return (PASS, None) if unmet is None else (REVIEW, unmet.format(hand=_THIS_HAND))
+        return (PASS, None, None) if unmet is None else (REVIEW, unmet[1].format(hand=_THIS_HAND), unmet[0])
 
     def _fit_shown(self, fit: _HandFit) -> dict[str, Any]:
         """One hand's fit as the summary carries it: its error, what it rests on, and the word for it."""
-        grade, review = self._grade(fit)
+        grade, review, held_by = self._grade(fit)
         return {
             "rms_px": fit.result.rms_px,
             "clicks": fit.result.n_clicks,
@@ -549,6 +557,10 @@ class GloveOffsetSession:
             "grade": grade,
             # The one sentence on what the fit still needs; None for one that passes.
             "review": review,
+            # Which requirement that sentence is about, by the name of the figure above it is held against
+            # (``rms_px`` to ``held_out_px``; ``_NO_FIGURE`` for a fit with a figure that is not a number): the
+            # page shows that figure on the hand's face. None for a fit that passes.
+            "held_by": held_by,
         }
 
     def summary(self) -> dict[str, Any]:

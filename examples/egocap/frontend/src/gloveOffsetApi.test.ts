@@ -16,6 +16,7 @@ import {
   resetGloveSession,
   staleReason,
   turnGloveHand,
+  faceFigureWords,
   fitEvidenceWords,
 } from "./gloveOffsetApi";
 import {
@@ -360,6 +361,48 @@ describe("a refusal or a silent backend", () => {
       expect(settled.mock.calls[0][0], what).toMatchObject({ name: "AbortError" });
       await outcome;
     }
+  });
+});
+
+describe("the one figure on a hand's face", () => {
+  const session = { install_within_fingertip_mm: 3, review_above_rms_px: 12.8, pass_needs: { frames: 5, clicks: 8, view_turn_deg: 15, fingertip_sigma_mm: 3, held_out_px: 12.8 } };
+  const met = { rms_px: 3.9, clicks: 25, frames: 5, fingertip_sigma_mm: 3.0, view_turn_deg: 14.7, held_out_px: 4.61, grade: "review" as const, review: "Do something." };
+  const SPREAD = "Fingertips held to ±3.0 mm (needs 3 mm or less)";
+
+  it("is the figure of the requirement that holds the fit once the fingertips are held well enough", () => {
+    // The independent review's case: the fingertip figure is met, and the frames are what hold the hand.
+    expect(faceFigureWords({ ...met, held_by: "view_turn_deg" }, session)).toBe("Frames turned 14.7° apart (needs 15° or more)");
+    expect(faceFigureWords({ ...met, frames: 3, held_by: "frames" }, session)).toBe("Clicked on 3 frames (needs 5 or more)");
+    expect(faceFigureWords({ ...met, frames: 1, held_by: "frames" }, session)).toBe("Clicked on 1 frame (needs 5 or more)");
+    expect(faceFigureWords({ ...met, clicks: 7, held_by: "clicks" }, session)).toBe("Fitted on 7 clicks (needs 8 or more)");
+    expect(faceFigureWords({ ...met, clicks: 1, held_by: "clicks" }, session)).toBe("Fitted on 1 click (needs 8 or more)");
+    expect(faceFigureWords({ ...met, held_out_px: 20.04, held_by: "held_out_px" }, session)).toBe("Frames left out predicted to 20.0 px (needs 12.8 px or less)");
+    expect(faceFigureWords({ ...met, rms_px: 14.26, held_by: "rms_px" }, session)).toBe("Clicks matched to 14.3 px (needs 12.8 px or less)");
+    // Without the backend's needs the figure stands alone.
+    expect(faceFigureWords({ ...met, held_by: "view_turn_deg" }, { install_within_fingertip_mm: 3 })).toBe("Frames turned 14.7° apart");
+    expect(faceFigureWords({ ...met, rms_px: 14.26, held_by: "rms_px" }, { install_within_fingertip_mm: 3 })).toBe("Clicks matched to 14.3 px");
+  });
+
+  it("stays the fingertip figure while that is not met, for a fit that passes, and where no other figure is named", () => {
+    const LOOSE = "Fingertips held to ±3.1 mm (needs 3 mm or less)";
+    // Not met: the figure the operator watches fall, whatever is said first.
+    expect(faceFigureWords({ ...met, fingertip_sigma_mm: 3.1, held_by: "view_turn_deg" }, session)).toBe(LOOSE);
+    expect(faceFigureWords({ ...met, fingertip_sigma_mm: 3.1, held_by: "fingertip_sigma_mm" }, session)).toBe(LOOSE);
+    expect(faceFigureWords({ ...met, grade: "pass", review: null, held_by: null }, session)).toBe(SPREAD);
+    // A pass shows the fingertip figure even from a backend that named a requirement beside it.
+    expect(faceFigureWords({ ...met, grade: "pass", held_by: "view_turn_deg" }, session)).toBe(SPREAD);
+    // A requirement with no figure, one this page does not know, and a backend that names none.
+    for (const held_by of ["ambiguous", "at_translation_limit", "figures", "something new", null, undefined, 7 as never]) expect(faceFigureWords({ ...met, held_by }, session), String(held_by)).toBe(SPREAD);
+    // A named figure the fit does not carry, or carries as no number.
+    expect(faceFigureWords({ ...met, view_turn_deg: undefined, held_by: "view_turn_deg" }, session)).toBe(SPREAD);
+    expect(faceFigureWords({ ...met, frames: undefined, held_by: "frames" }, session)).toBe(SPREAD);
+    expect(faceFigureWords({ ...met, clicks: Number.NaN, held_by: "clicks" }, session)).toBe(SPREAD);
+    expect(faceFigureWords({ ...met, held_out_px: null, held_by: "held_out_px" }, session)).toBe(SPREAD);
+    expect(faceFigureWords({ ...met, rms_px: Number.POSITIVE_INFINITY, held_by: "rms_px" }, session)).toBe(SPREAD);
+    // A backend with no bar for the fingertips: nothing says the figure is met.
+    expect(faceFigureWords({ ...met, held_by: "view_turn_deg" }, {})).toBe("Fingertips held to ±3.0 mm");
+    // No fingertip figure at all: nothing to show.
+    expect(faceFigureWords({ rms_px: 2, clicks: 9, grade: "review", held_by: "rms_px" }, session)).toBeNull();
   });
 });
 
