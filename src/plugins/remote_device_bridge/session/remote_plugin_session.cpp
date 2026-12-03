@@ -52,6 +52,11 @@ constexpr std::chrono::milliseconds kShutdownDrain{ 500 };
 // newest samples; a fast channel can never evict a slow one.
 constexpr size_t kMaxQueuedSamplesPerChannel = 4;
 constexpr size_t kMaxQueuedBytesPerChannel = 8u * 1024u * 1024u;
+// A wrist pose not refreshed for this long (a bridge held up in a push) is reported
+// with tracked=false.
+constexpr std::chrono::milliseconds kWristMaxAge{ 250 };
+// The session opens its pull channel first, with this id, as it is created; push channels take the ids after it.
+constexpr uint16_t kPullChannelId = 1;
 
 using FrameBytes = std::vector<uint8_t>; // one encoded wire message, header included
 
@@ -205,18 +210,26 @@ public:
         return stats;
     }
 
-    //! Allocates a channel id and queues its OPEN_* frame; ids are never reused within a session.
+    //! Allocates a channel id (kPullChannelId for OPEN_PULL) and queues its OPEN_* frame; ids are never reused within
+    //! a session.
     uint16_t open_channel(protocol::FrameType type, std::vector<uint8_t> payload)
     {
         require_connected();
         uint16_t channel_id = 0;
         {
             std::lock_guard<std::mutex> lock(m_state_mutex);
-            if (m_next_channel_id == 0)
+            if (type == protocol::FrameType::OpenPull)
+            {
+                channel_id = kPullChannelId;
+            }
+            else if (m_next_channel_id == 0)
             {
                 throw std::runtime_error("RemotePluginSession: channel ids exhausted");
             }
-            channel_id = m_next_channel_id++;
+            else
+            {
+                channel_id = m_next_channel_id++;
+            }
             m_open_channels.insert(channel_id);
         }
         if (type == protocol::FrameType::OpenHand || type == protocol::FrameType::OpenSchema)
@@ -304,18 +317,30 @@ public:
         m_queue_cv.notify_one();
     }
 
+    //! The latest bridge sample of `hand`. Reported with tracked=false (pose and `valid` kept) once the session is
+    //! lost, the bridge refused the pull channel, or no newer sample came within kWristMaxAge.
     core::WristTrackingSample latest_wrist(XrHandEXT hand) const
     {
         core::WristTrackingSample sample;
+        int64_t received_ns = 0;
         {
             std::lock_guard<std::mutex> lock(m_wrist_mutex);
             sample = m_wrist[hand_index(hand)];
+            received_ns = m_wrist_received_ns[hand_index(hand)];
         }
-        if (!m_connected.load())
+        if (!m_connected.load() || pull_refused() ||
+            core::os_monotonic_now_ns() - received_ns > std::chrono::nanoseconds(kWristMaxAge).count())
         {
             sample.tracked = false;
         }
         return sample;
+    }
+
+    //! True once the bridge refused the pull channel (ERROR on its id); the refusal table is the one record of it.
+    bool pull_refused() const
+    {
+        std::lock_guard<std::mutex> lock(m_queue_mutex);
+        return m_refused_channels.count(kPullChannelId) != 0;
     }
 
     void shutdown()
@@ -587,12 +612,26 @@ private:
             {
             case protocol::FrameType::WristSample:
             {
+                // The bridge sends them on the pull channel only. One that arrives after the bridge refused the pull
+                // channel was sent before it did, and is dropped; any other channel is a protocol error. (The pull
+                // channel closes only as the session is destroyed, when nothing can query the wrist source any more.)
+                if (frame.header.channel_id != kPullChannelId)
+                {
+                    on_disconnect("WRIST_SAMPLE on channel " + std::to_string(frame.header.channel_id) +
+                                  ", which is not the pull channel");
+                    break;
+                }
+                if (pull_refused())
+                {
+                    break;
+                }
                 // sample_time_local_common_clock_ns is dropped: core::WristTrackingSample has no timestamp field and
-                // queries return the latest sample.
+                // queries return the latest sample; its age is taken from when it arrived.
                 const protocol::WristSample sample = protocol::decode_wrist_sample(frame.payload);
                 m_wrist_rx.fetch_add(1);
                 std::lock_guard<std::mutex> lock(m_wrist_mutex);
                 m_wrist[hand_index(sample.hand)] = sample.sample;
+                m_wrist_received_ns[hand_index(sample.hand)] = t_recv_ns;
                 break;
             }
             case protocol::FrameType::Ping:
@@ -635,7 +674,7 @@ private:
     std::atomic<bool> m_stop{ false };
 
     std::mutex m_state_mutex;
-    uint16_t m_next_channel_id = 1;
+    uint16_t m_next_channel_id = kPullChannelId + 1;
     std::set<uint16_t> m_open_channels;
 
     mutable std::mutex m_queue_mutex;
@@ -657,6 +696,7 @@ private:
 
     mutable std::mutex m_wrist_mutex;
     core::WristTrackingSample m_wrist[2];
+    int64_t m_wrist_received_ns[2] = {}; //!< local monotonic receive time of each m_wrist sample
 
     mutable std::mutex m_clock_mutex;
     ClockOffsetEstimator m_clock;

@@ -34,9 +34,10 @@ class RemotePluginSessionImpl;
  * larger than the whole queue is dropped on arrival. A channel
  * the bridge refuses (ERROR on its channel id) turns into a no-op; the session
  * and its other channels continue. The pull channel exposes no trackers; wrist
- * poses are the latest bridge samples (no interpolation). Once the session is
- * disconnected the last pose is kept with its `valid` flag but reported with
- * tracked=false.
+ * poses are the latest bridge samples on the pull channel (no interpolation).
+ * A pose is reported with tracked=false, its `valid` flag and pose kept, once the
+ * session is disconnected, the bridge refused the pull channel, or no newer sample
+ * came for 250 ms.
  */
 class RemotePluginSession final : public core::IPluginSession
 {

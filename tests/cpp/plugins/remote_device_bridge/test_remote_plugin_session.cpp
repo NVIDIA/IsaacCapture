@@ -401,6 +401,14 @@ public:
     }
 };
 
+//! Hands a frame of `type` on `channel_id` to the session as if the bridge had sent it.
+void deliver_frame(BlockingTransport& link, protocol::FrameType type, uint16_t channel_id, const std::vector<uint8_t>& payload)
+{
+    std::vector<uint8_t> frame = protocol::encode_frame(type, channel_id, payload);
+    protocol::stamp_header(frame, 1, core::os_monotonic_now_ns());
+    link.deliver(std::move(frame));
+}
+
 bool wait_until(const std::function<bool()>& predicate, std::chrono::milliseconds timeout = kWait)
 {
     const auto deadline = std::chrono::steady_clock::now() + timeout;
@@ -690,11 +698,7 @@ TEST_CASE("RemotePluginSession reports the cached wrist pose as untracked once t
 
     // Every way the receive or send side can end the session.
     const auto deliver = [&link](protocol::FrameType type, const std::vector<uint8_t>& payload)
-    {
-        std::vector<uint8_t> frame = protocol::encode_frame(type, protocol::kSessionChannelId, payload);
-        protocol::stamp_header(frame, 2, core::os_monotonic_now_ns());
-        link.deliver(std::move(frame));
-    };
+    { deliver_frame(link, type, protocol::kSessionChannelId, payload); };
     std::chrono::milliseconds disconnect_wait = kWait;
     SECTION("the bridge closes the connection")
     {
@@ -1222,4 +1226,71 @@ TEST_CASE("RemotePluginSession ignores an ERROR for a channel it never opened", 
     REQUIRE(link.wait_handled());
     REQUIRE(session.stats().refused_channels.count(open_closed->header.channel_id) == 0);
     REQUIRE(session.connected());
+}
+
+TEST_CASE("RemotePluginSession takes wrist samples only from its open pull channel", "[remote_device_bridge][unit]")
+{
+    auto transport = std::make_unique<BlockingTransport>();
+    BlockingTransport& link = *transport;
+    RemotePluginSession session(std::move(transport), "test_app", { .wrist_tracking_pull = kWristConfig });
+    const auto open_pull = link.wait_for(protocol::FrameType::OpenPull);
+    REQUIRE(open_pull.has_value());
+    const uint16_t pull_id = open_pull->header.channel_id;
+    core::IWristTrackingSource& source = session.pull_channel().wrist_tracking_source();
+
+    SECTION("a WRIST_SAMPLE on a channel that is not the pull channel is a protocol error, never a pose")
+    {
+        deliver_frame(link, protocol::FrameType::WristSample, static_cast<uint16_t>(pull_id + 7),
+                      protocol::encode_wrist_sample(tracked_wrist(XR_HAND_LEFT_EXT, 1.2f)));
+        CHECK(wait_until([&] { return !session.connected(); }));
+        const core::WristTrackingSample left = source.query(XR_HAND_LEFT_EXT, 0);
+        CHECK_FALSE(left.valid);
+        CHECK_FALSE(left.tracked);
+    }
+    SECTION("once the bridge refuses the pull channel, its pose is no longer tracked and later samples are ignored")
+    {
+        deliver_frame(link, protocol::FrameType::WristSample, pull_id,
+                      protocol::encode_wrist_sample(tracked_wrist(XR_HAND_LEFT_EXT, 1.2f)));
+        REQUIRE(wait_until([&] { return source.query(XR_HAND_LEFT_EXT, 0).tracked; }));
+
+        deliver_frame(link, protocol::FrameType::Error, pull_id, protocol::encode_error("no wrist source"));
+        deliver_frame(link, protocol::FrameType::WristSample, pull_id,
+                      protocol::encode_wrist_sample(tracked_wrist(XR_HAND_LEFT_EXT, 1.5f)));
+        REQUIRE(link.wait_handled());
+        REQUIRE(session.stats().refused_channels.count(pull_id) == 1);
+        const core::WristTrackingSample left = source.query(XR_HAND_LEFT_EXT, 0);
+        CHECK_FALSE(left.tracked);
+        CHECK(left.pose.position.y == 1.2f); // the sample after the refusal was not taken
+        CHECK(session.connected());
+    }
+}
+
+TEST_CASE("RemotePluginSession reports a wrist pose untracked once the bridge stops refreshing it",
+          "[remote_device_bridge][unit]")
+{
+    // The link stays up (the transport hands out HEARTBEATs), but no WRIST_SAMPLE follows the first one, as when the
+    // bridge's run thread is held in a long push.
+    auto transport = std::make_unique<BlockingTransport>();
+    BlockingTransport& link = *transport;
+    RemotePluginSession session(std::move(transport), "test_app", { .wrist_tracking_pull = kWristConfig });
+    const auto open_pull = link.wait_for(protocol::FrameType::OpenPull);
+    REQUIRE(open_pull.has_value());
+    core::IWristTrackingSource& source = session.pull_channel().wrist_tracking_source();
+
+    deliver_frame(link, protocol::FrameType::WristSample, open_pull->header.channel_id,
+                  protocol::encode_wrist_sample(tracked_wrist(XR_HAND_LEFT_EXT, 1.2f)));
+    REQUIRE(wait_until([&] { return source.query(XR_HAND_LEFT_EXT, 0).tracked; }));
+    const auto received = std::chrono::steady_clock::now();
+
+    REQUIRE(wait_until([&] { return !source.query(XR_HAND_LEFT_EXT, 0).tracked; }, std::chrono::milliseconds(1500)));
+    const auto untracked_after = std::chrono::steady_clock::now() - received;
+    INFO("untracked after " << std::chrono::duration_cast<std::chrono::milliseconds>(untracked_after).count() << " ms");
+    CHECK(untracked_after >= std::chrono::milliseconds(200));
+    CHECK(source.query(XR_HAND_LEFT_EXT, 0).valid); // the pose stays usable
+    REQUIRE(session.connected());
+
+    // A fresh sample is tracked again.
+    deliver_frame(link, protocol::FrameType::WristSample, open_pull->header.channel_id,
+                  protocol::encode_wrist_sample(tracked_wrist(XR_HAND_LEFT_EXT, 1.3f)));
+    REQUIRE(wait_until([&] { return source.query(XR_HAND_LEFT_EXT, 0).tracked; }));
 }
