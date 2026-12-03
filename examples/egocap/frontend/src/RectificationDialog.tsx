@@ -206,7 +206,8 @@ function formOf(camera: RectificationCamera): PlanForm {
   };
 }
 
-/** The geometry a card's controls describe, or why the planner could not be given it. The backend checks the same. */
+/** The geometry a card's controls describe, or why the planner could not be given it. A first check only: the
+ * planner checks these again and more (the balance's range, the oversample's limit), and its sentence is shown. */
 function geometryOf(form: PlanForm): { geometry: RectificationGeometry } | { problem: string } {
   const size: [number, number] = [Number(form.width), Number(form.height)];
   // The video encoder takes only even sizes, and the planner refuses an odd or empty one.
@@ -253,11 +254,13 @@ function switchedOn(camera: RectificationCamera): boolean {
 /**
  * What a card's controls would save for its role. Switched off, the role is sent with its geometry all the same:
  * the backend keeps it for the day the role is switched on. Null, which saves nothing for the role, while the
- * controls hold no geometry to send; for a role that is switched on the caller rules that out before sending.
+ * controls hold no geometry to send and nothing is saved for the role; for a role that is switched on the caller
+ * rules that out before sending. Null is "remove" to the backend, so a switched-off role whose controls do not read
+ * is sent what is saved for it, switched off: a half-typed field must not cost the role its saved values.
  */
 function entryOf(form: PlanForm, camera: RectificationCamera): RectificationPlan | null {
   const checked = geometryOf(form);
-  if ("problem" in checked) return null;
+  if ("problem" in checked) return !form.enabled && camera.plan !== null ? { ...camera.plan, enabled: false } : null;
   // A role with no controls and nothing saved holds only the size its card opened with: no choice of the operator's.
   if (!form.enabled && !usable(camera) && camera.plan === null) return null;
   return { enabled: form.enabled, ...checked.geometry };

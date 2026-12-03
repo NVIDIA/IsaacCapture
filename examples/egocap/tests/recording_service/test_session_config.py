@@ -146,10 +146,10 @@ async def test_a_routed_group_copy_carries_the_declarations(tmp_path, own):
 
 
 def _pre_frame_type_digest(config: ServiceConfig) -> str:
-    qc = dataclasses.asdict(config.qc)
-    if config.qc.capture is None:
-        del qc["capture"]
-    else:
+    # The two fields the quality policy had then, spelled out: a field added since is no part of an old digest.
+    qc = {"required_sources": config.qc.required_sources}
+    if config.qc.capture is not None:
+        qc["capture"] = dataclasses.asdict(config.qc.capture)
         qc["capture_algorithm_version"] = impl.ALGORITHM_VERSION
         del qc["capture"]["source"]  # where the thresholds were read from is not part of the digest
     canonical = {

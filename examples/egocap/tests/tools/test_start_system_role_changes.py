@@ -167,7 +167,7 @@ def _a_timesync_tool_that_is_missing(case):
 
 
 def _a_receiver_environment_that_cannot_be_set_up(case):
-    def fails():
+    def fails(_output=None):
         raise subprocess.CalledProcessError(1, ["bash", "setup.sh"])
 
     case.monkeypatch.delenv("EGOCAP_RECEIVER", raising=False)

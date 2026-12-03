@@ -214,8 +214,15 @@ def location_problem(directory: Path, keep_out: Iterable[Path] = ()) -> str | No
     and the calibration directory, whose contents are copied and shared.
     """
     resolved = directory.resolve()
-    # A source tree is this code's own, or anything under version control.
-    under_git = any((parent / ".git").exists() for parent in (resolved, *resolved.parents))
+    # A source tree is this code's own, or anything under version control. A login's home directory that is
+    # itself a checkout (its settings files kept in git) is not one: every directory of the login lies in it,
+    # the default place for these settings included, and a station that never set upload up would be refused.
+    home = Path.home().resolve()
+    under_git = any(
+        (parent / ".git").exists()
+        for parent in (resolved, *resolved.parents)
+        if not (resolved != home and _inside(home, parent))
+    )
     if _inside(resolved, _SOURCE_ROOT) or under_git:
         return IN_SOURCE
     if any(_inside(resolved, other.resolve()) for other in keep_out):
@@ -554,10 +561,10 @@ class SettingsStore:
             return None
         path = self._directory / CA_FILE_NAME
         try:
-            intact = (
-                _private_problem(path, stat.S_IRWXG | stat.S_IRWXO) is None and path.read_text() == settings.ca_pem
-            )
-        except OSError:
+            private = _private_problem(path, stat.S_IRWXG | stat.S_IRWXO) is None
+            intact = private and path.read_text(encoding="utf-8") == settings.ca_pem
+        except (OSError, UnicodeDecodeError):
+            # A copy that cannot be read as text is a changed copy.
             intact = False
         # The settings are the authority: a copy that is missing, changed or another user's is replaced.
         if not intact:

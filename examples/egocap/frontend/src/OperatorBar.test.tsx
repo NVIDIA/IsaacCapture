@@ -62,9 +62,9 @@ describe("deriveRecIndicator", () => {
   it("tells the operator to discard again, and to restart the backend if that fails, when the take's encoder outlived a kill", () => {
     const held = snap({ episodePhase: "RECOVERY_REQUIRED", readyToRecord: false, pendingTakes: [takeHeldByEncoder()] });
     expect(deriveRecIndicator(held, true)).toEqual({ label: "RECOVERY", variant: "warning", hint: "A video encoder was still running when the take was stopped -- discard the take again; if that fails, restart the backend" });
-    // A take whose encoder a discard stops is an ordinary one to resolve: nothing says to restart.
+    // A take whose encoder a discard stops is never offered Recover: nothing says to restart, nor to recover.
     const discardable = snap({ episodePhase: "RECOVERY_REQUIRED", readyToRecord: false, pendingTakes: [takeWithVideoInDoubt()] });
-    expect(deriveRecIndicator(discardable, true)).toMatchObject({ label: "RECOVERY", hint: "An interrupted take is holding Record -- recover or discard it" });
+    expect(deriveRecIndicator(discardable, true)).toMatchObject({ label: "RECOVERY", hint: "An interrupted take is holding Record -- discard it" });
     // Only the open session's take holds Record: an earlier session's row changes nothing here.
     const earlier = snap({ episodePhase: "RECOVERY_REQUIRED", readyToRecord: false, pendingTakes: [pendingTake(), takeHeldByEncoder({ current: false })] });
     expect(deriveRecIndicator(earlier, true).hint).toBe("An interrupted take is holding Record -- recover or discard it");

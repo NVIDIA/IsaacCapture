@@ -46,9 +46,12 @@ export function takeNumber(episodeId: string, location: string | null = null): s
   return found === null ? episodeId : found[1];
 }
 
-/** The headline over a take's result, such as "Take 3 kept, but flagged". */
+/** The headline over a take's result, such as "Take 3 kept, but flagged". A take of an earlier session carries
+ * its session's name, as its row among the waiting takes did. */
 export function outcomeHeadline(result: EpisodeResultSummary): string {
-  const take = `Take ${takeNumber(result.episodeId, result.location)}`;
+  const session = result.episodeId.includes("/") ? result.episodeId.slice(0, result.episodeId.lastIndexOf("/")) : null;
+  const of = result.earlierSession && session !== null ? ` · ${session}` : "";
+  const take = `Take ${takeNumber(result.episodeId, result.location)}${of}`;
   // An unrecognised outcome is set off from the take's name, so it cannot be read as one of the known endings.
   return result.outcome === "unknown" ? `${take}: ${OUTCOME_VIEW.unknown.headline}` : `${take} ${OUTCOME_VIEW[result.outcome].headline}`;
 }
@@ -75,10 +78,17 @@ export function counted(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
+/** True for a take Recover is never offered for: the backend holds a video encoder of it, so it cannot be
+ * finished. Wherever the page says how such a take is let go of, it names Discard alone. */
+export function onlyDiscarded(take: PendingTake): boolean {
+  return take.blocksNewBatch;
+}
+
 /** What follows from `take` holding Record: until when it is held, which for a take whose encoder outlived a kill
  * is another discard or, when that fails, the backend's restart. */
 export function holdsRecordWords(take: PendingTake): string {
-  return take.needsRestart ? "Record is held until this take is discarded or the backend is restarted." : "Record is held until this take is recovered or discarded.";
+  if (take.needsRestart) return "Record is held until this take is discarded or the backend is restarted.";
+  return onlyDiscarded(take) ? "Record is held until this take is discarded." : "Record is held until this take is recovered or discarded.";
 }
 
 /** What is said wherever a take, a new batch or a tool's start is held back by a take only a restart lets go of. */

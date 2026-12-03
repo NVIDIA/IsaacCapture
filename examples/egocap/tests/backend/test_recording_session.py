@@ -164,6 +164,33 @@ async def test_open_happy_path(tmp_path: Path):
     await coordinator.close()
 
 
+async def test_file_work_before_a_session_opens_runs_in_a_thread_ahead_of_its_configuration(tmp_path: Path):
+    """What a new session rests on is prepared off the event loop, once per session that is really opened,
+    and the configuration is read after it."""
+    order: list[tuple[str, bool]] = []
+    loop_thread = threading.current_thread()
+    factory = make_config_factory(tmp_path)
+
+    def configured() -> ServiceConfig:
+        order.append(("configuration", threading.current_thread() is loop_thread))
+        return factory()
+
+    coordinator = RecordingSessionCoordinator(configured, queue_capacity=8, readiness_check=ALWAYS_READY)
+    coordinator.before_session_opens = lambda: order.append(
+        ("prepared", threading.current_thread() is loop_thread)
+    )
+    await coordinator.open()
+    assert order == [("prepared", False), ("configuration", True)]
+    # A session that is already open is not prepared again, and the next one is.
+    with pytest.raises(CoordinatorBusyError):
+        await coordinator.open()
+    assert len(order) == 2
+    await coordinator.close()
+    await coordinator.open()
+    assert order[2:] == [("prepared", False), ("configuration", True)]
+    await coordinator.close()
+
+
 async def test_open_twice_is_rejected(tmp_path: Path):
     coordinator = make_coordinator(tmp_path)
     await coordinator.open()
@@ -330,6 +357,32 @@ async def test_real_capture_callback_to_zarr_round_trip(tmp_path: Path):
     assert pico["capture_time"][0] == pytest.approx(5.0)
     manus = group["manus_glove"]
     assert manus["left_hand_pose"].shape == (1, 25, 4, 4)
+    await coordinator.close()
+
+
+async def test_a_new_capture_sessions_descriptor_is_checked_in_a_recording_session_that_stayed_open(tmp_path):
+    coordinator = make_coordinator(tmp_path, numeric_sources=(PICO_CONTROLLER_SPEC, MANUS_GLOVE_SPEC))
+    await coordinator.open()
+    coordinator.set_task("t")
+    first = await coordinator.start_episode()
+    coordinator.on_capture_frame(_fake_tracking_frame(head_x=1.0, capture_time_ns=1_000_000_000))
+    assert (await coordinator.stop_episode(first.episode_id)).disposition is Disposition.KEPT
+    # Capture was restarted between the takes; the batch, and so the recording session, stayed as it was. The new
+    # capture session describes its tracking in a way the conversion does not support.
+    second = await coordinator.start_episode()
+    other = dataclasses.replace(_tracking_descriptor(), fields=_tracking_descriptor().fields[:-1])
+    unsupported = dataclasses.replace(
+        _fake_tracking_frame(head_x=2.0, capture_time_ns=2_000_000_000), description=other
+    )
+    coordinator.on_capture_frame(unsupported)
+    assert coordinator._tracking_supported is False
+    assert "tracking descriptor unsupported for recording" in coordinator._last_issue
+    # The descriptor it supports is accepted again when it comes back.
+    coordinator.on_capture_frame(_fake_tracking_frame(head_x=3.0, capture_time_ns=3_000_000_000))
+    assert coordinator._tracking_supported is True
+    result = await coordinator.stop_episode(second.episode_id)
+    group = zarr.open_group(str(result.final_path), mode="r")
+    assert list(group["pico_controller"]["head_pose"][:, 0, 3]) == [3.0]
     await coordinator.close()
 
 
@@ -1009,6 +1062,31 @@ async def test_a_take_about_to_start_is_announced_once_before_the_recorder_opens
     await coordinator.start_episode()
     assert seen == [(None, None), OperationKind.STARTING]
     assert coordinator.snapshot().service.phase is RecordingPhase.RECORDING
+    await coordinator.close()
+
+
+@pytest.mark.parametrize("with_work_before", [False, True])
+async def test_a_listener_that_fails_when_a_take_is_announced_does_not_fail_the_take(
+    tmp_path: Path, caplog, with_work_before
+):
+    coordinator = make_coordinator(tmp_path)
+    coordinator.set_task("t")
+
+    def broken() -> None:
+        raise RuntimeError("the copy could not be held")
+
+    async def before(_operator, _devices) -> None:
+        return None
+
+    coordinator.on_episode_starting = broken
+    if with_work_before:
+        coordinator.before_take = before
+    with caplog.at_level("ERROR"):
+        await coordinator.start_episode()
+    assert coordinator.snapshot().service.phase is RecordingPhase.RECORDING
+    assert [r.getMessage() for r in caplog.records if "on_episode_starting" in r.getMessage()] == [
+        "on_episode_starting raised; the take starts all the same"
+    ]
     await coordinator.close()
 
 

@@ -18,6 +18,7 @@ from egocap_web.recording_session import CoordinatorBusyError
 from egocap_web.station_service import TAKE_IN_PROGRESS
 from egocap_web.stations import StationError
 from recording_service import RecordingPhase, StateError
+from recording_service.recording_service import ENCODER_STILL_RUNNING
 
 
 def _coordinator(
@@ -89,10 +90,7 @@ async def test_a_change_that_would_start_a_new_batch_is_refused_while_an_interru
     # take, or, for an encoder that outlived a kill, a restart of the backend.
     for note, said in (
         ("writing step failed: boom; encoder release unconfirmed", app_module.DISCARD_INTERRUPTED_TAKE),
-        (
-            "encoder still running after it was killed; data kept, restart the recorder",
-            app_module.RESTART_FOR_INTERRUPTED_TAKE,
-        ),
+        (ENCODER_STILL_RUNNING, app_module.RESTART_FOR_INTERRUPTED_TAKE),
     ):
         held = _coordinator(RecordingPhase.RECOVERY_REQUIRED, episode=object(), why_pending=(note,))
         with pytest.raises(StationError) as refused:
