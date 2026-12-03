@@ -2046,6 +2046,11 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--sender-verbose", action="store_true", help="run the Orin sender with --verbose (per-second frame rates)"
     )
+    parser.add_argument(
+        "--reboot-orin",
+        action="store_true",
+        help="reboot the Orin first, to free cameras the driver will not release",
+    )
     parser.add_argument("--skip-deploy", action="store_true", help="reuse the release named by --release")
     parser.add_argument(
         "--no-cloudxr",
@@ -2382,12 +2387,22 @@ def main(argv: Sequence[str] | None = None) -> int:
             # nvargus-daemon returns at boot and holds the cameras, which SIPL capture needs free; a sender left
             # by an earlier run outlives its ssh session.
             subprocess.run([*deploy, "stop"], check=False, timeout=ORIN_COMMAND_TIMEOUT_S, **helper)
+            if args.reboot_orin:
+                # The reboot command waits for ssh itself, so it gets no short timeout.
+                subprocess.run([*deploy, "reboot"], check=True, **helper)
             if sender.sipl:
                 subprocess.run([*deploy, "stop-daemon"], check=True, timeout=ORIN_COMMAND_TIMEOUT_S, **helper)
             if not args.skip_deploy:
                 print("deploying the sender to", args.orin)
                 subprocess.run(
-                    [*deploy, "deploy", *(["--with-sipl"] if sender.sipl else []), "--name", args.release],
+                    [
+                        *deploy,
+                        "deploy",
+                        *(["--with-sipl"] if sender.sipl else []),
+                        "--replace",
+                        "--name",
+                        args.release,
+                    ],
                     check=True,
                     **helper,
                 )
