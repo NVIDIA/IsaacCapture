@@ -587,8 +587,11 @@ class AutoAligner:
                 f"the aligner was stopped after its limit of {limit:.0f} s", alignment_state.TOOK_TOO_LONG
             ) from None
         except asyncio.CancelledError:
-            # Cancelled at shutdown: stop the child rather than leave it running past the recorder.
-            process.kill()
+            # Cancelled at shutdown: stop the child rather than leave it running past the recorder. A child
+            # that ended in this very moment has nothing to kill, and saying so must not take the place of
+            # the cancellation: the worker would go back to its queue and whoever stops it would wait for ever.
+            with contextlib.suppress(ProcessLookupError):
+                process.kill()
             await process.wait()
             raise
         finally:

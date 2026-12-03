@@ -84,6 +84,8 @@ async def test_a_child_that_hangs_is_stopped_the_take_is_failed_and_the_next_tak
         (by_hand / "episode_7").mkdir(parents=True)
         # The queue moves on: the take behind the one that hung is aligned.
         await _until(lambda: (tmp_path / "then_good_aligned" / "episode_0").is_dir())
+        # The copy appears with the child's last statement: the worker lets go of it a moment later.
+        await _until(lambda: aligner._process is None and not aligner._queued)
 
     # No process is left behind, whether it ended when asked or had to be killed.
     assert _gone(pid) and aligner._process is None
@@ -153,3 +155,35 @@ async def test_a_limit_that_cannot_be_worked_out_starts_no_child(tmp_path, stub_
     assert _stub_calls(stub_tool) == [] and aligner._process is None
     assert alignment_state.read_failure(tmp_path / "hang" / "episode_1").kind == alignment_state.NOT_STARTED
     await aligner.close(task, 5)
+
+
+async def test_a_shutdown_that_finds_the_child_just_ended_still_stops_the_worker(tmp_path, monkeypatch):
+    class _Ended:
+        """A child that ended by itself in the moment the worker is cancelled: nothing is left to kill."""
+
+        pid, returncode = 4242, None
+
+        async def communicate(self):
+            await asyncio.Event().wait()
+
+        def kill(self):
+            raise ProcessLookupError
+
+        async def wait(self):
+            return 0
+
+    async def started(*_command, **_pipes):
+        return _Ended()
+
+    # No process is started: the worker is handed one that says what a child just ended says.
+    monkeypatch.setattr(auto_align.asyncio, "create_subprocess_exec", started)
+    final = tmp_path / "good" / "episode_1"
+    aligner = AutoAligner(tmp_path, "head")
+    aligner.submit(_result(index=1, final_path=final))
+    task = asyncio.create_task(aligner.run())
+    await _until(lambda: aligner._process is not None)
+    # Bounded here: a worker that took the missing child for a failed attempt would go on for ever.
+    await asyncio.wait_for(aligner.close(task, 0.05), 5)
+    assert task.cancelled() and aligner._process is None
+    # And the take is not filed as failed for having been interrupted.
+    assert alignment_state.read_failure(final) is None
