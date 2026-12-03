@@ -45,7 +45,7 @@ STREAMS = (
     ("right_wrist", (640, 496), "wrist_right"),
 )
 ROLE_ARGS = [arg for name, _size, role in STREAMS for arg in ("--stream-role", f"{name}={role}")]
-TRACKS = {"head": "sensing-head", "left_wrist": "sensing-wrist-left", "right_wrist": "sensing-wrist-right"}
+TRACKS = {"head": "sensing-head", "left_wrist": "sensing-left_wrist", "right_wrist": "sensing-right_wrist"}
 #: A different view saved for each role, so a table made from another role's entry would not pass for its own.
 PLAN = {
     "ego": _entry(),
@@ -172,11 +172,11 @@ def test_the_bridge_is_given_a_stream_and_a_rectify_step_for_each_camera_with_it
         "--gpu-step",
         f"head:rectify={workdir / 'rectify_ego.icrmap'}",
         "--stream",
-        "left_wrist=sensing-wrist-left:1",
+        "left_wrist=sensing-left_wrist:1",
         "--gpu-step",
         f"left_wrist:rectify={workdir / 'rectify_wrist_left.icrmap'}",
         "--stream",
-        "right_wrist=sensing-wrist-right:1",
+        "right_wrist=sensing-right_wrist:1",
         "--gpu-step",
         f"right_wrist:rectify={workdir / 'rectify_wrist_right.icrmap'}",
         "--fps",
@@ -261,8 +261,8 @@ def test_the_descriptor_declares_each_camera_under_its_own_track_at_the_size_it_
             "timestamp_basis": "capture_monotonic_us",
             "streams": [
                 {"name": "head", "track": "sensing-head", "width": 480, "height": 360, "fps": 30},
-                {"name": "left_wrist", "track": "sensing-wrist-left", "width": 320, "height": 240, "fps": 30},
-                {"name": "right_wrist", "track": "sensing-wrist-right", "width": 400, "height": 300, "fps": 30},
+                {"name": "left_wrist", "track": "sensing-left_wrist", "width": 320, "height": 240, "fps": 30},
+                {"name": "right_wrist", "track": "sensing-right_wrist", "width": 400, "height": 300, "fps": 30},
             ],
         }
     }
@@ -337,8 +337,8 @@ def test_what_becomes_of_each_stream_is_printed_with_its_role_its_size_and_its_t
     out = capsys.readouterr().out
     workdir = recorded_main.workdir
     assert "stream 'head': ego, 640x496, track sensing-head\n" in out
-    assert "stream 'left_wrist': wrist_left, 640x480, track sensing-wrist-left\n" in out
-    assert "stream 'right_wrist': wrist_right, 640x496, track sensing-wrist-right\n" in out
+    assert "stream 'left_wrist': wrist_left, 640x480, track sensing-left_wrist\n" in out
+    assert "stream 'right_wrist': wrist_right, 640x496, track sensing-right_wrist\n" in out
     assert "stream 'head': rectified as ego, 640x496 to 480x360, field of view " in out
     assert f"degrees; table {workdir / 'rectify_ego.icrmap'}\n" in out
     # Beside two corrected cameras, the one that is not corrected is said as a warning.
@@ -365,9 +365,9 @@ def test_a_camera_whose_role_is_not_switched_on_is_published_as_received_beside_
         "--gpu-step",
         f"head:rectify={workdir / 'rectify_ego.icrmap'}",
         "--stream",
-        "left_wrist=sensing-wrist-left:2",
+        "left_wrist=sensing-left_wrist:2",
         "--stream",
-        "right_wrist=sensing-wrist-right:1",
+        "right_wrist=sensing-right_wrist:1",
         "--gpu-step",
         f"right_wrist:rectify={workdir / 'rectify_wrist_right.icrmap'}",
     ]
@@ -396,8 +396,8 @@ def test_no_rectify_publishes_all_three_cameras_as_received_and_the_state_says_i
     assert "--gpu-step" not in bridge
     assert [bridge[at + 1] for at, word in enumerate(bridge) if word == "--stream"] == [
         "head=sensing-head:2",
-        "left_wrist=sensing-wrist-left:2",
-        "right_wrist=sensing-wrist-right:2",
+        "left_wrist=sensing-left_wrist:2",
+        "right_wrist=sensing-right_wrist:2",
     ]
     state = _state(recorded_main)
     assert state["no_rectify"] is True
@@ -410,7 +410,7 @@ def test_no_rectify_publishes_all_three_cameras_as_received_and_the_state_says_i
     assert state["cameras"]["left_wrist"]["published_size_wh"] == [320, 240]
     out = capsys.readouterr().out
     assert "rectification is off (--no-rectify): the video is published as received" in out
-    assert "stream 'left_wrist': wrist_left, 640x480, track sensing-wrist-left\n" in out
+    assert "stream 'left_wrist': wrist_left, 640x480, track sensing-left_wrist\n" in out
 
 
 def test_skip_deploy_reuses_the_release_for_all_three_cameras_and_still_uploads_their_profile(
@@ -529,8 +529,8 @@ def test_capture_servers_own_loader_reads_the_three_stream_descriptor(
     offered = load_livekit_streams(recorded_main.workdir / "streams.yaml")
     assert [(stream.name, stream.track, stream.width, stream.height, stream.fps) for stream in offered] == [
         ("head", "sensing-head", 480, 360, 30.0),
-        ("left_wrist", "sensing-wrist-left", 320, 240, 30.0),
-        ("right_wrist", "sensing-wrist-right", 400, 300, 30.0),
+        ("left_wrist", "sensing-left_wrist", 320, 240, 30.0),
+        ("right_wrist", "sensing-right_wrist", 400, 300, 30.0),
     ]
     assert {(stream.room, stream.publisher) for stream in offered} == {("egocap-room", "egocap-bridge")}
 
@@ -696,17 +696,15 @@ def test_two_streams_are_bridged_too_and_a_role_no_stream_fills_is_only_warned_o
     ) in capsys.readouterr().out
 
 
-def test_every_role_has_a_track_of_its_own_and_a_profiles_only_stream_keeps_the_head_track():
-    assert sorted(ss.ROLE_TRACKS) == sorted(ROLE_INTRINSICS)
-    assert len(set(ss.ROLE_TRACKS.values())) == len(ROLE_INTRINSICS)
-    assert ss.MAX_STREAMS == len(ROLE_INTRINSICS) == 3
-    assert ss.stream_tracks(["head"], {"head": "ego"}) == {"head": "sensing-head"}
-    # Whatever role it is given: the one-stream start publishes the track it always did.
-    assert ss.stream_tracks(["cam"], {"cam": "wrist_left"}) == {"cam": "sensing-head"}
-    assert ss.stream_tracks(["a", "b"], {"a": "wrist_right", "b": "ego"}) == {
-        "a": "sensing-wrist-right",
-        "b": "sensing-head",
-    }
+def test_a_track_is_named_for_its_stream_and_for_nothing_else():
+    assert ss.stream_track("head") == "sensing-head"
+    # A stream called as a role is, is still only its own id: which role it fills is said elsewhere.
+    assert [ss.stream_track(name) for name in ("cam", "wrist_left", "left wrist")] == [
+        "sensing-cam",
+        "sensing-wrist_left",
+        "sensing-left wrist",
+    ]
+    assert not hasattr(ss, "ROLE_TRACKS") and not hasattr(ss, "stream_tracks")
 
 
 # --- profiles the launcher cannot start --------------------------------------------------------------------------
@@ -760,7 +758,7 @@ def test_a_stream_that_is_not_mono_among_several_is_refused_and_named(recorded_m
 
 def test_two_streams_under_one_id_are_refused(recorded_main, tmp_path: Path, capsys):
     assert _refused(recorded_main, capsys, _argv(_profile(tmp_path, _same_id))) == (
-        "error: the sender config names two streams 'head'; give each stream an id of its own\n"
+        "error: the sender config names two streams 'head'; give each stream its own id\n"
     )
 
 
@@ -769,8 +767,8 @@ def test_streams_at_different_rates_are_refused_since_the_bridge_takes_one_rate(
 ):
     assert _refused(recorded_main, capsys, _argv(_profile(tmp_path, _faster_wrist))) == (
         "error: the sender config's streams run at different rates ('head' 30, 'left_wrist' 30, 'right_wrist' 60 "
-        "fps) and the camera bridge takes one rate for all of them; set the same output.fps on every stream, or "
-        "pass --fps\n"
+        "fps) and must share one output.fps, which the camera bridge runs them all at; set the same output.fps "
+        "on every stream, or pass --fps\n"
     )
 
 
@@ -784,8 +782,9 @@ def test_a_stream_that_states_no_size_among_several_is_refused_and_no_cameras_si
     recorded_main, tmp_path: Path, capsys
 ):
     assert _refused(recorded_main, capsys, _argv(_profile(tmp_path, _unsized_wrist))) == (
-        "error: the sender config must set streams[1].output.width and height: with more than one stream each "
-        "states the size of its own picture; or pass --width and --height when every camera sends the same size\n"
+        "error: the sender config must set streams[1].output.width and height: with more than one stream, every "
+        "stream's output.width and height state the size of its own picture; or pass --width and --height when "
+        "every camera sends the same size\n"
     )
     # One of the two flags leaves the other dimension to be assumed.
     assert "must set streams[1].output.width and height" in _refused(
@@ -1245,7 +1244,8 @@ def test_whole_numbers_written_as_text_are_taken_as_the_sender_takes_them(record
             stream["output"].update(fps="30", bitrate_mbps="6")
 
     config = ss.load_sender_config(_profile(tmp_path, as_text))
-    assert [(one.port, one.fps, one.bitrate_mbps) for one in ss.sender_streams(config)] == [(5001, 30, 6)] * 3
+    settings = ss.sender_settings(config)
+    assert (settings.port, settings.fps, ss.stream_bitrates(config)) == (5001, 30, (6, 6, 6))
 
 
 def test_a_one_stream_profile_with_a_rate_that_is_a_word_gets_the_sentence_too(recorded_main, tmp_path, capsys):
@@ -1426,7 +1426,8 @@ def test_a_stream_that_states_no_bitrate_is_counted_at_the_senders_default(
 ):
     """The sum is what a station budgets its link with: a stream left out of it would run at 50 Mbit/s unseen."""
     profile = _profile(tmp_path, lambda config: config["streams"][1]["output"].pop("bitrate_mbps"))
-    assert [one.bitrate_mbps for one in ss.sender_streams(yaml.safe_load(profile.read_text()))] == [4, 50, 4]
+    assert ss.stream_bitrates(yaml.safe_load(profile.read_text())) == (4, 50, 4)
+    assert ss.sender_settings(yaml.safe_load(profile.read_text())).total_bitrate_mbps == 58
     assert ss.main(_argv(profile, "--no-rectify")) == 0
     out = capsys.readouterr().out
     assert f"sender config {profile}: 3 streams at 30 fps, 58 Mbit/s in all " in out
@@ -1628,27 +1629,25 @@ def test_a_one_stream_start_writes_the_files_and_says_the_lines_it_did_before_th
     assert not any(line.startswith("stream 'head': ego") for line in out)
 
 
-def test_a_one_stream_start_keeps_the_head_track_and_the_head_role_whatever_the_stream_is_called(
+def test_a_one_stream_start_is_on_its_own_streams_track_and_keeps_the_head_role_whatever_it_is_called(
     recorded_main, tmp_path: Path
 ):
     profile = one_camera._profile_with_stream_id(tmp_path, "left_wrist")
     assert ss.main([*one_camera.ORIN_ARGV, *one_camera.CAMERA_ARGS, "--sender-config", str(profile)]) == 0
     bridge = _child(recorded_main, "bridge").command
-    assert bridge[bridge.index("--stream") + 1] == "left_wrist=sensing-head:2"
+    assert bridge[bridge.index("--stream") + 1] == "left_wrist=sensing-left_wrist:2"
     assert _state(recorded_main)["cameras"]["left_wrist"]["role"] == "ego"
 
 
-def test_two_mono_streams_load_now_and_one_without_a_role_gets_a_track_of_its_own(tmp_path: Path):
+def test_two_mono_streams_load_in_the_profiles_order(tmp_path: Path):
     def head_and_left(config):
         del config["streams"][2]
 
     config = ss.load_sender_config(_profile(tmp_path, head_and_left))
-    assert [one.stream_id for one in ss.sender_streams(config)] == ["head", "left_wrist"]
-    assert [one.index for one in ss.sender_streams(config)] == [0, 1]
-    assert ss.stream_tracks(["head", "left_wrist"], {"left_wrist": "ego"}) == {
-        "head": "sensing-camera-1",
-        "left_wrist": "sensing-head",
-    }
+    settings = ss.sender_settings(config)
+    assert settings.stream_ids == ("head", "left_wrist")
+    received = yaml.safe_load(ss.receiver_yaml("h", 1, "s", ss.stream_sizes(settings, None, None)))["streams"]
+    assert [(one["index"], one["name"]) for one in received] == [(0, "head"), (1, "left_wrist")]
 
 
 # --- stopping ----------------------------------------------------------------------------------------------------

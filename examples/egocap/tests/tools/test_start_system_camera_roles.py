@@ -56,14 +56,14 @@ def test_three_streams_with_no_saved_roles_start_as_received_under_tracks_of_the
     three._save_plan(station_calibration, three.PLAN)
     assert ss.main(_argv(tmp_path)) == 0
     out = capsys.readouterr().out
-    assert "stream 'head': no camera role, 640x496, track sensing-camera-1\n" in out
-    assert "stream 'right_wrist': no camera role, 640x496, track sensing-camera-3\n" in out
+    assert "stream 'head': no camera role, 640x496, track sensing-head\n" in out
+    assert "stream 'right_wrist': no camera role, 640x496, track sensing-right_wrist\n" in out
     assert (
         "'head', 'left_wrist' and 'right_wrist' have no camera role and are published as received: identify the "
         f"cameras on {ON_THE_PAGE}, then start the stack again to apply the roles\n"
     ) in out
     bridge = _bridge(recorded_main)
-    assert "--stream head=sensing-camera-1:2 --stream left_wrist=sensing-camera-2:2" in bridge
+    assert "--stream head=sensing-head:2 --stream left_wrist=sensing-left_wrist:2" in bridge
     assert "--gpu-step" not in bridge and recorded_main.tables == {}
     state = _state(recorded_main)
     assert [(camera.role, camera.rectified) for camera in state.cameras.values()] == [(None, False)] * 3
@@ -91,8 +91,8 @@ def test_the_saved_roles_of_the_station_in_use_decide_the_tracks_and_the_correct
     assert ss.main(_argv(tmp_path)) == 0
     out = capsys.readouterr().out
     assert "stream 'head' (port label 'J1'): ego, 640x496, track sensing-head\n" in out
-    assert "stream 'left_wrist' (port label 'port B'): wrist_left, 640x480, track sensing-wrist-left\n" in out
-    assert "stream 'right_wrist': wrist_right, 640x496, track sensing-wrist-right\n" in out
+    assert "stream 'left_wrist' (port label 'port B'): wrist_left, 640x480, track sensing-left_wrist\n" in out
+    assert "stream 'right_wrist': wrist_right, 640x496, track sensing-right_wrist\n" in out
     assert "no camera role" not in out and "--stream-role" not in out
     assert {name: camera.role for name, camera in _state(recorded_main).cameras.items()} == {
         "head": "ego",
@@ -126,16 +126,16 @@ def test_with_no_station_in_use_the_camera_setup_states_the_port_labels(
     assert ss.main([*_argv(tmp_path), "--no-rectify"]) == 0
     out = capsys.readouterr().out
     assert "stream 'head' (port label 'J1'): ego, 640x496, track sensing-head\n" in out
-    assert "stream 'right_wrist' (port label 'J3'): no camera role, 640x496, track sensing-camera-3\n" in out
-    assert "stream 'left_wrist': no camera role, 640x480, track sensing-camera-2\n" in out
+    assert "stream 'right_wrist' (port label 'J3'): no camera role, 640x496, track sensing-right_wrist\n" in out
+    assert "stream 'left_wrist': no camera role, 640x480, track sensing-left_wrist\n" in out
 
 
 def test_with_no_station_in_use_the_camera_setup_holds_the_roles(recorded_main, saved_roles_file, tmp_path: Path):
     OperatorSettingsStore(saved_roles_file).update({"camera_roles": {"ego": "left_wrist"}}, None, None)
     assert ss.main([*_argv(tmp_path), "--no-rectify"]) == 0
     bridge = _bridge(recorded_main)
-    assert "--stream head=sensing-camera-1:2 --stream left_wrist=sensing-head:2" in bridge
-    assert "--stream right_wrist=sensing-camera-3:2" in bridge
+    assert "--stream head=sensing-head:2 --stream left_wrist=sensing-left_wrist:2" in bridge
+    assert "--stream right_wrist=sensing-right_wrist:2" in bridge
 
 
 def test_wrists_exchanged_where_no_lens_file_followed_are_not_corrected_with_each_others_lenses(
@@ -157,9 +157,9 @@ def test_a_station_that_assigns_two_of_three_cameras_starts_the_third_without_a_
     _station_in_use(saved_roles_file, {"ego": "head", "wrist_right": "right_wrist"})
     assert ss.main([*_argv(tmp_path), "--no-rectify"]) == 0
     out = capsys.readouterr().out
-    assert "stream 'left_wrist': no camera role, 640x480, track sensing-camera-2\n" in out
+    assert "stream 'left_wrist': no camera role, 640x480, track sensing-left_wrist\n" in out
     assert "'left_wrist' has no camera role and is published as received: identify the cameras on " in out
-    assert "--stream head=sensing-head:2 --stream left_wrist=sensing-camera-2:2" in _bridge(recorded_main)
+    assert "--stream head=sensing-head:2 --stream left_wrist=sensing-left_wrist:2" in _bridge(recorded_main)
 
 
 # --- roles the rectification plan switches on and no stream fills ---------------------------------------------
@@ -337,7 +337,7 @@ def test_saved_roles_that_cannot_be_read_give_no_stream_a_role_and_the_stack_sti
         "WARNING: the saved camera roles cannot be read (the station registry is not valid JSON); no stream is "
         "given a camera role from them\n"
     ) in out
-    assert "--stream head=sensing-camera-1:2" in _bridge(recorded_main)
+    assert "--stream head=sensing-head:2" in _bridge(recorded_main)
 
 
 def test_stream_role_is_refused_while_the_saved_roles_cannot_be_read(
@@ -362,12 +362,12 @@ def test_a_one_stream_start_with_nothing_saved_is_the_head_camera_and_saves_noth
     state = _state(recorded_main)
     ((name, camera),) = state.cameras.items()
     assert (camera.role, state.devices, state.capture_backend) == ("ego", {name: "0"}, "sipl")
-    assert "=sensing-head:" in _bridge(recorded_main)
+    assert f"--stream {name}=sensing-{name}:" in _bridge(recorded_main)
     assert not saved_roles_file.exists() and not station_store_path(saved_roles_file).exists()
     assert "no camera role" not in capsys.readouterr().out
 
 
-def test_a_one_stream_start_takes_the_role_the_station_gives_its_stream_and_keeps_the_head_track(
+def test_a_one_stream_start_takes_the_role_the_station_gives_its_stream_and_keeps_its_own_track(
     recorded_main, saved_roles_file
 ):
     (name,) = [
@@ -376,7 +376,7 @@ def test_a_one_stream_start_takes_the_role_the_station_gives_its_stream_and_keep
     _station_in_use(saved_roles_file, {"wrist_left": name})
     assert ss.main([*one_camera.ORIN_ARGV, *one_camera.CAMERA_ARGS]) == 0
     assert _state(recorded_main).cameras[name].role == "wrist_left"
-    assert f"--stream {name}=sensing-head:" in _bridge(recorded_main)
+    assert f"--stream {name}=sensing-{name}:" in _bridge(recorded_main)
 
 
 def test_a_one_stream_start_is_no_head_camera_when_the_station_names_another_camera_as_its_head(
