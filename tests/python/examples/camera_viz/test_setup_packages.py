@@ -179,7 +179,11 @@ def _install_calls(calls):
 
 @pytest.mark.parametrize("packages", [ORIN_MISSING, THOR_MISSING])
 @pytest.mark.parametrize("argus", [(), ("--with-argus",)])
-def test_source_setup_provisions_qa_packages_before_build(setup, packages, argus):
+def test_source_setup_provisions_qa_packages_before_build(
+    setup, tmp_path, packages, argus
+):
+    if argus:  # QA's Orin has the Multimedia API headers --with-argus needs
+        _fake_argus_headers(tmp_path)
     code, output, calls = setup(
         "--jetson", "--build-from-source", *argus, packages=packages, answers=["yes"]
     )
@@ -263,15 +267,20 @@ def _deploy_install_args():
     return [*base.group(1).split(), *flag.group(1).split()]
 
 
-@pytest.fixture
-def argus_host(setup, tmp_path, monkeypatch):
-    """A Jetson with Argus headers, no system cmake, and setup that runs to its end."""
+def _fake_argus_headers(tmp_path):
+    """Point the copied setup script's Argus header gate at a temporary dir."""
     script = tmp_path / "repo/examples/camera_viz/scripts/_install_deps.sh"
     text = script.read_text()
     assert text.count(ARGUS_HEADERS) == 1, "Argus header gate moved"
     headers = tmp_path / "jetson_multimedia_api/argus"
     headers.mkdir(parents=True)
     script.write_text(text.replace(ARGUS_HEADERS, str(headers)))
+
+
+@pytest.fixture
+def argus_host(setup, tmp_path, monkeypatch):
+    """A Jetson with Argus headers, no system cmake, and setup that runs to its end."""
+    _fake_argus_headers(tmp_path)
     build = tmp_path / "repo" / ARGUS_BUILD
     build.parent.mkdir(parents=True)
     shutil.copy(repo_root() / ARGUS_BUILD, build)
@@ -373,4 +382,34 @@ def test_setup_without_argus_is_unchanged(argus_host):
     assert not _apt_installs(calls)
     assert not _cmake_calls(calls)
     assert "extras  none" in output
+    assert "setup complete" in output
+
+
+def _no_argus_headers(tmp_path):
+    shutil.rmtree(tmp_path / "jetson_multimedia_api")
+
+
+@pytest.mark.parametrize("mode", [(), ("--sender-only",)])
+def test_argus_setup_without_headers_fails_before_install(argus_host, tmp_path, mode):
+    _no_argus_headers(tmp_path)
+    code, output, calls = argus_host(*mode, "--jetson", "--with-argus", cmake=True)
+    assert code == 1, output
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", output)
+    assert re.search(
+        r"^error: --with-argus: .*jetson_multimedia_api/argus", plain, re.M
+    )
+    # Stopped before the banner, the venv and any package work.
+    assert "extras" not in output
+    assert not [call for call in calls if call[0] in ("uv", "sudo", "cmake")]
+    assert "setup complete" not in output
+
+
+def test_deploy_argus_without_headers_warns_and_drops_argus(argus_host, tmp_path):
+    _no_argus_headers(tmp_path)
+    code, output, calls = argus_host(*_deploy_install_args(), cmake=True, answers=["y"])
+    assert code == 0, output
+    assert "warning:" in output and "jetson_multimedia_api/argus" in output
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", output).replace("\r", "")
+    assert re.search(r"^\s*extras  rtp$", plain, re.M), plain
+    assert not _cmake_calls(calls)
     assert "setup complete" in output

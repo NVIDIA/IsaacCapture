@@ -94,6 +94,16 @@ if [[ "$MODE" == sender ]]; then
     WITH_RTP=true
 fi
 
+# The Argus build needs the Jetson Multimedia API headers. Without them
+# nothing would be built, so stop before any install work (setup), or drop
+# argus with a warning (deploy's --argus-optional).
+ARGUS_HEADERS=/usr/src/jetson_multimedia_api/argus
+if $WITH_ARGUS && [[ ! -d "$ARGUS_HEADERS" ]]; then
+    $ARGUS_OPTIONAL || die "--with-argus: the Jetson Multimedia API headers are missing ($ARGUS_HEADERS) — install nvidia-l4t-jetson-multimedia-api and re-run setup, or re-run without --with-argus"
+    warn "--with-argus: the Jetson Multimedia API headers are missing ($ARGUS_HEADERS) — skipping the native Argus source; type: argus will be unavailable"
+    WITH_ARGUS=false
+fi
+
 # Select the toolkit CuPy will discover, without guessing from the driver.
 cuda_info=$(python3 "$HERE/check_cuda.py" --detect) || die "CUDA toolkit detection failed"
 IFS=$'\t' read -r cuda_root cuda_major cuda_minor cupy_cuda_path <<< "$cuda_info"
@@ -667,7 +677,7 @@ fi
 # setup, since the user asked for it; deploy's --argus-optional keeps it
 # non-fatal because some Jetson images may still lack matching libargus/CUDA headers.
 ARGUS_DIR="$CAMERA_VIZ_DIR/python/isaaccapture_examples/camera_viz/argus"
-if $WITH_ARGUS && [[ -d "$ARGUS_DIR" && -d /usr/src/jetson_multimedia_api/argus ]]; then
+if $WITH_ARGUS && [[ -d "$ARGUS_DIR" && -d "$ARGUS_HEADERS" ]]; then
     # build.sh runs the system cmake; the wheel build's isolated one is not on PATH.
     if ! $ARGUS_OPTIONAL && ! command -v cmake >/dev/null 2>&1 \
             && command -v apt-get >/dev/null 2>&1; then
