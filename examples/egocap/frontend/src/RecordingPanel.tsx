@@ -337,11 +337,18 @@ export function RecordingPanel({
   // applies the fresh batch identity/context via the next observed
   // snapshot; rejection (e.g. a second tab's concurrent request against
   // the now-stale id) preserves the existing batch and shows the reason.
-  const handleNewBatch = useCallback(() => {
-    if (!eligibility.newBatch.allowed || batchId === null) return;
-    const target: RecordingBatchIdentity = { batchId };
-    void runCommand("restarting", () => actions.onNewBatch?.(target));
-  }, [eligibility, batchId, actions, runCommand]);
+  // What the batch is (real, or practice) is chosen here, as it starts, and by nothing afterwards: the button
+  // and the `r` key start a real one, the practice button a practice one.
+  const startBatch = useCallback(
+    (practice: boolean) => {
+      if (!eligibility.newBatch.allowed || batchId === null) return;
+      const target: RecordingBatchIdentity = { batchId };
+      void runCommand("restarting", () => actions.onNewBatch?.(target, practice));
+    },
+    [eligibility, batchId, actions, runCommand],
+  );
+  const handleNewBatch = useCallback(() => startBatch(false), [startBatch]);
+  const handleNewPracticeBatch = useCallback(() => startBatch(true), [startBatch]);
 
   // Recover and Discard of a pending take, of the open session or of an earlier one. "ok" only says the step
   // ran: what became of the take arrives in the snapshot and is shown as the last result.
@@ -722,6 +729,7 @@ export function RecordingPanel({
   // flight it reads "idle" even while the backend has a genuinely
   // interrupted take retained and blocking Record. Without this, the
   // panel showed "Idle" with no persistent indication that a take waits.
+  const practiceBatch = recordingSnapshot?.practice === true;
   const statusLabel =
     ui.phase === "idle" && recordingSnapshot?.episodePhase === "RECOVERY_REQUIRED"
       ? "Recovery required"
@@ -845,12 +853,19 @@ export function RecordingPanel({
             </button>
           </p>
         )}
+        {/* Standing for as long as the batch is a practice batch, so that no real data is recorded into it by
+            mistake. */}
+        {practiceBatch && <PracticeBatchChip />}
         <p className="recording-status">
           <span className="recording-status-phase">{statusLabel}</span>
           <span className="recording-status-fact">
             Episode: {recordingSnapshot === null ? "—" : (recordingSnapshot.currentEpisodeId ?? "none")}
           </span>
-          <span className="recording-status-fact">Saved: {recordingSnapshot?.savedCount ?? "—"}</span>
+          {/* The batch's own count, which starts again with every batch. In a practice batch it counts practice
+              takes, and says so: none of them is data that is delivered. */}
+          <span className="recording-status-fact">
+            {practiceBatch ? "Practice takes saved" : "Saved"}: {recordingSnapshot?.savedCount ?? "—"}
+          </span>
           {elapsedMs !== null && <span className="recording-status-fact recording-status-elapsed">Elapsed: {formatElapsed(elapsedMs)}</span>}
           <span className="recording-status-task">
             Task: {recordingSnapshot === null ? "—" : recordingSnapshot.taskText || "unset"}
@@ -963,6 +978,16 @@ export function RecordingPanel({
           >
             New batch (<kbd>r</kbd>)
           </button>
+          {/* The other way to start a batch: every take recorded in it is practice and stays on the station. */}
+          <button
+            type="button"
+            className="recording-button recording-button--secondary"
+            onClick={handleNewPracticeBatch}
+            disabled={!eligibility.newBatch.allowed}
+            title={eligibility.newBatch.reason ?? PRACTICE_BATCH_HINT}
+          >
+            New practice batch
+          </button>
         </div>
         {ui.feedback !== null && !takeShown && (
           <p className="recording-feedback" role="status">
@@ -971,6 +996,20 @@ export function RecordingPanel({
         )}
       </div>
     </section>
+  );
+}
+
+/** What the practice button does, said on hover while nothing holds it. */
+const PRACTICE_BATCH_HINT = "Starts a batch for learning or a rehearsal: its takes are recorded and checked as usual, stay on this station and are never uploaded.";
+
+/** The standing mark of a practice batch: what it is, and how to leave it. Shown wherever the page shows the
+ * batch that is being recorded into. */
+export function PracticeBatchChip() {
+  return (
+    <p className="practice-chip" role="status">
+      <span className="practice-chip-word">Practice batch</span>
+      <span className="practice-chip-note">Takes recorded now stay on this station and are never uploaded. Press New batch to record real data.</span>
+    </p>
   );
 }
 

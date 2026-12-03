@@ -106,6 +106,7 @@ function activeSnapshot(overrides: Partial<RecordingSnapshot> = {}): RecordingSn
     taskDetails: "",
     defaultOperator: null,
     autoFillOperatorName: false,
+    practice: false,
     savedCount: 0,
     flaggedCount: 0,
     quarantinedCount: 0,

@@ -170,6 +170,10 @@ export interface RecordingSnapshot {
    * all -- off by default (station YAML's auto_fill_operator_name). Even when true,
    * this never means auto-commit: the operator still has to press "Set operator". */
   autoFillOperatorName: boolean;
+  /** Whether this batch was started as a practice batch: every take recorded in it is marked as practice in its
+   * own record and is never uploaded. Set when the batch starts and the same for as long as it lasts; false from
+   * a backend that does not say. */
+  practice: boolean;
   /** Good takes of this batch: those the checks kept. A take marked bad or rejected is counted below instead. */
   savedCount: number;
   /** Takes of this batch the checks marked bad and left with their session. */
@@ -235,7 +239,9 @@ export interface RecordingActions {
   onStartEpisode?: (target: RecordingBatchIdentity) => Promise<RecordingCommandResult>;
   onStopEpisode?: (target: RecordingEpisodeIdentity) => Promise<RecordingCommandResult>;
   onDiscardEpisode?: (target: RecordingEpisodeIdentity) => Promise<RecordingCommandResult>;
-  onNewBatch?: (target: RecordingBatchIdentity) => Promise<RecordingCommandResult>;
+  /** Ends the batch and starts the next one, as a practice batch when `practice` is true and as a real one
+   * otherwise. What a batch is cannot be changed once it has started. */
+  onNewBatch?: (target: RecordingBatchIdentity, practice: boolean) => Promise<RecordingCommandResult>;
   /** Finishes a pending take: runs its checks if they did not run, then keeps, quarantines, rejects or closes it
    * as they decide. "ok" means the step ran; what became of the take is the next snapshot's `lastResult`. */
   onRecoverPending?: (target: RecordingEpisodeIdentity) => Promise<RecordingCommandResult>;

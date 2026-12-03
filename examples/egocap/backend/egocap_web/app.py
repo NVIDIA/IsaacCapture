@@ -88,7 +88,7 @@ from .recording_adapter import (
     validate_tracking_descriptor,
 )
 from .recording_command import RecordingContext, held_by_encoder, interrupted_take
-from .recording_session import CoordinatorBusyError, RecordingSessionCoordinator, TaskContext
+from .recording_session import PRACTICE_MARKER, CoordinatorBusyError, RecordingSessionCoordinator, TaskContext
 from .recordings import router as recordings_router
 from .rectification_routes import router as rectification_router
 from .rectification_service import RectificationService
@@ -914,6 +914,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # Written into each take's record when it starts: a take recorded from the mock is never uploaded.
         capture_is_synthetic=lambda: _capture_is_synthetic(monitor),
         capture_facts=lambda: capture_session_facts(monitor.native),
+        # A practice batch stays one across a restart of the backend: nothing recorded after it becomes data
+        # until the operator starts a real batch.
+        practice_marker=recording_output_root / PRACTICE_MARKER,
     )
     monitor.set_recording(coordinator)
     # Whose glove calibration files capture runs with, and the guided calibration; it restarts capture or gives

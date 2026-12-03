@@ -27,9 +27,9 @@ FOLDER_NAMES = {
 
 #: What upload never sends, said under the list of batches.
 NEVER_UPLOADED = (
-    "Never uploaded: pending, rejected and discarded takes, calibration takes, takes recorded with mock "
-    "capture, and the day's report and notes. Time-aligned copies go to their own folder, and so do flagged "
-    "and quarantined takes."
+    "Never uploaded: pending, rejected and discarded takes, calibration takes, takes of a practice batch, takes "
+    "recorded with mock capture, and the day's report and notes. Time-aligned copies go to their own folder, "
+    "and so do flagged and quarantined takes."
 )
 #: What the day's report says in its upload column, by state. A take recorded with mock capture has a word of
 #: its own: it does not wait, and nothing about it is stuck.
@@ -38,6 +38,7 @@ UPLOAD_WORDS = {
     "waiting": "Waiting",
     "never": "Never",
     "mock": "Mock capture: never uploaded",
+    "practice": "Practice: never uploaded",
     "odd": "Held: a file in it cannot be sent as it is",
 }
 #: While the uploader waits for the storage to answer a request of an earlier run, before it sends anything new.
@@ -71,11 +72,19 @@ KEY_UNRECORDED = (
 MOCK_NOTICE = {
     "headline": "This station is recording from mock capture.",
     "detail": (
-        "Takes recorded now are practice takes: they stay on this computer and are never uploaded. Nothing is "
-        "stuck. Takes recorded from the real devices are uploaded as usual."
+        "Takes recorded now stay on this computer and are never uploaded. Nothing is stuck. Takes recorded from "
+        "the real devices are uploaded as usual."
     ),
 }
 MOCK_BATCH_OPEN = "It is being recorded with mock capture, so it is not uploaded."
+#: Said of an open batch that was started as a practice batch.
+PRACTICE_BATCH_OPEN = "It is a practice batch: its takes stay on this station and are never uploaded."
+#: The notice's line under its count, while practice takes are listed.
+PRACTICE_DETAIL = (
+    "A take recorded in a practice batch is marked as practice in its own record and is never uploaded, "
+    "whatever the checks made of it. Nothing is stuck, and the mark cannot be taken off afterwards. Takes of "
+    "every other batch are uploaded as usual."
+)
 #: Added to what is said of an open batch that holds real takes and takes recorded with mock capture.
 MOCK_TAKES_NEVER = "Its takes recorded with mock capture are never uploaded."
 #: Said of a batch that is not open on this station and not yet known to have ended: one that ended a moment
@@ -108,6 +117,7 @@ WHAT_GOES_WHERE = (
     ("Rejected", "Nowhere"),
     ("Discarded", "Nowhere"),
     ("A calibration take", "Nowhere"),
+    ("Recorded in a practice batch", "Nowhere"),
     ("Recorded with mock capture", "Nowhere"),
 )
 WHAT_GOES_WHERE_NOTE = (
@@ -525,12 +535,20 @@ def odd_takes(number: int) -> str:
     )
 
 
+def practice_takes(number: int) -> str:
+    """How many practice takes are held back, for the notice and the answer's own line."""
+    held = "practice take is" if number == 1 else "practice takes are"
+    return f"{number} {held} held back on this station: never uploaded."
+
+
 def unmarked_takes(number: int) -> str:
     """What the page says of takes still to send whose record does not say whether their capture was
     synthetic: they are sent, and as what."""
     if number == 1:
-        return "1 take was recorded before this version marked practice takes; it is sent as a real take."
-    return f"{number} takes were recorded before this version marked practice takes; they are sent as real takes."
+        return "1 take was recorded before this version marked mock-capture takes; it is sent as a real take."
+    return (
+        f"{number} takes were recorded before this version marked mock-capture takes; they are sent as real takes."
+    )
 
 
 def takes_held(number: int) -> str:

@@ -155,20 +155,28 @@ def _kinds_sentence(row: BatchRow) -> str:
     parts = [f"{number} {outcome}" for outcome, number in row.counts.items() if number]
     if not parts:
         never, mock = sum(row.never.values()), row.never.get("mock", 0)
-        if never and mock == never:
+        if _only(row, "practice"):
             # Said for what it is: a practice batch is not one whose upload went wrong.
+            return f"{text.count(never, 'practice take')}, never uploaded"
+        if never and mock == never:
+            # And so is a batch of nothing but mock capture.
             return f"{text.count(mock, 'take')} recorded with mock capture, never uploaded"
         return f"{text.count(never, 'take')}, none of them uploaded" if never else "no takes"
     return " and ".join([", ".join(parts[:-1]), parts[-1]]) if len(parts) > 1 else parts[0]
 
 
+def _only(row: BatchRow, why: str) -> bool:
+    """Whether a batch holds takes and every one of them is never uploaded for the one reason ``why``."""
+    return row.takes == 0 and row.never.get(why, 0) > 0 and row.never[why] == sum(row.never.values())
+
+
 def _only_mock(row: BatchRow) -> bool:
     """Whether a batch holds takes and every one of them was recorded with mock capture."""
-    return row.takes == 0 and row.never.get("mock", 0) > 0 and row.never["mock"] == sum(row.never.values())
+    return _only(row, "mock")
 
 
-def _practice(row: BatchRow, snap: Snapshot) -> bool:
-    """Whether an open batch is a practice batch: the capture side serves its mock and it holds no real take."""
+def _mock_batch(row: BatchRow, snap: Snapshot) -> bool:
+    """Whether an open batch is one of mock capture: the capture side serves its mock and it holds no real take."""
     return bool(snap.mock_capture) and row.takes == 0
 
 
@@ -197,9 +205,13 @@ def _row(row: BatchRow, snap: Snapshot, state: str, next_up: str | None) -> dict
         word, word_state = ("Will wait", "will_wait") if not has_key else ("Not yet", "not_yet")
     elif row.ended is False:
         # Open: it is never sent as it is. One that holds no real take while the capture side serves its mock
-        # is a practice batch, said so rather than as one that will be sent.
-        practice = _practice(row, snap)
-        if practice:
+        # is a batch of mock capture, and one started as practice a practice batch: each is said so, rather
+        # than as one that will be sent.
+        mock_batch = _mock_batch(row, snap)
+        if _only(row, "practice"):
+            # Started as a practice batch, by its takes' own records: never promised an upload.
+            why = text.PRACTICE_BATCH_OPEN
+        elif mock_batch:
             why = text.MOCK_BATCH_OPEN
         elif snap.recording:
             why = "A take is being recorded."
@@ -213,8 +225,10 @@ def _row(row: BatchRow, snap: Snapshot, state: str, next_up: str | None) -> dict
             why += f" {text.MOCK_TAKES_NEVER}"
         sentence = f"Open since {text.clock(row.started_at)}. {why}" if row.started_at else f"Open. {why}"
         word, word_state = ("Will wait", "will_wait") if not has_key else ("Not yet", "not_yet")
-        if practice:
+        if mock_batch:
             word, word_state = "Mock capture", "mock"
+        if _only(row, "practice"):
+            word, word_state = "Practice", "practice"
     else:
         sentence = (
             f"{span}. {_kinds_sentence(row)}, {text.size(row.bytes)}."
@@ -224,11 +238,15 @@ def _row(row: BatchRow, snap: Snapshot, state: str, next_up: str | None) -> dict
         if row.takes and row.never.get("mock"):
             # Beside the takes that are uploaded, the ones that never are, so nobody looks for them.
             sentence += f" {text.count(row.never['mock'], 'take')} recorded with mock capture: never uploaded."
+        if row.takes and row.never.get("practice"):
+            sentence += f" {text.count(row.never['practice'], 'practice take')}: never uploaded."
         if row.never.get("odd"):
             # Held, and said to be: a take that is not sent for what one of its files is must not look lost.
             sentence += f" {text.odd_takes(row.never['odd'])}"
         if _only_mock(row):
             word, word_state = "Mock capture", "mock"
+        elif _only(row, "practice"):
+            word, word_state = "Practice", "practice"
         elif row.takes == 0:
             word, word_state = "Nothing to upload", "nothing"
         elif row.done:
@@ -653,8 +671,11 @@ def _lines(snap: Snapshot, state: str) -> dict[str, Any]:
         )
         detail = ""
         if open_row is not None:
-            # What is promised for the open batch is what its own row says: nothing for a practice batch.
-            if _practice(open_row, snap):
+            # What is promised for the open batch is what its own row says: nothing for a practice batch or
+            # one of mock capture.
+            if _only(open_row, "practice"):
+                ends = text.PRACTICE_BATCH_OPEN
+            elif _mock_batch(open_row, snap):
                 ends = text.MOCK_BATCH_OPEN
             else:
                 ends = (
@@ -795,9 +816,10 @@ def _switch_held(on: bool, ready: bool, at_station: bool, station_problem: str |
     return text.NOT_A_LOOPBACK_ADDRESS if station_problem == ODD_ADDRESS else text.AUTO_AT_STATION
 
 
-def _open_here(snap: Snapshot) -> bool:
-    """Whether a recorder of this station has a batch open, as the uploader last saw it."""
-    return any(row.ended is False for row in snap.rows)
+def _open_to_upload(snap: Snapshot) -> bool:
+    """Whether the batch open here is one that ending would send: any open batch but a practice batch, which
+    End of day leaves open since nothing of it is uploaded."""
+    return any(row.ended is False and not _only(row, "practice") for row in snap.rows)
 
 
 def describe(snap: Snapshot, at_station: bool, station_problem: str | None = None) -> dict[str, Any]:
@@ -827,6 +849,12 @@ def describe(snap: Snapshot, at_station: bool, station_problem: str | None = Non
         notices.append({"id": "takes_held", "headline": text.takes_held(held["takes"]), "detail": detail})
     if snap.mock_capture:
         notices.append({"id": "mock", **text.MOCK_NOTICE})
+    # Counted over every batch listed, an open one too: how many practice takes are held back.
+    practice = sum(row.never.get("practice", 0) for row in snap.rows)
+    if practice:
+        notices.append(
+            {"id": "practice", "headline": text.practice_takes(practice), "detail": text.PRACTICE_DETAIL}
+        )
     ready = state in _READY
     on = bool(snap.state["auto"])
     # Counted over every batch, an open one too: its takes are sent once it has ended.
@@ -849,7 +877,7 @@ def describe(snap: Snapshot, at_station: bool, station_problem: str | None = Non
             "held": _switch_held(on, ready, at_station, station_problem),
         },
         # Said before the day's report is saved, by the rule the end-of-day command goes by.
-        "end_of_day": text.END_OF_DAY_WILL_END if on and ready and _open_here(snap) else None,
+        "end_of_day": text.END_OF_DAY_WILL_END if on and ready and _open_to_upload(snap) else None,
         "paused": bool(snap.state["paused"]),
         # When a stop is tried again by itself, as the backend stored it; None for every other state and stop.
         "again_at": snap.stopped["again_at"] if state == STOPPED and _comes_back(snap) else None,
@@ -860,6 +888,8 @@ def describe(snap: Snapshot, at_station: bool, station_problem: str | None = Non
         "batches_note": "A batch can be uploaded once it has ended.",
         "waiting": _waiting_totals(snap.rows),
         "takes_held": held,
+        # The practice takes of the batches listed, which are never uploaded; said in a notice while there are any.
+        "practice_takes": practice,
         # Said while such takes are still to send, so it is read before they leave the station.
         "unmarked_takes": unmarked,
         "unmarked_note": text.unmarked_takes(unmarked) if unmarked else None,

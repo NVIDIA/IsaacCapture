@@ -64,7 +64,7 @@ export function tallyRows(tally: Tally): TallyRow[] {
 export interface TakeUpload {
   /** `uploaded`, `waiting` (it will be, or will be again after a correction), `never` (a pending, rejected,
    * discarded or calibration take) or `mock` (recorded with mock capture, so never uploaded), or a word this page
-   * does not know. */
+   * does not know. `practice` is a take of a practice batch, which is never uploaded either. */
   state: string;
   /** When it was uploaded, as the backend stored it; null for a take that was not. */
   at: string | null;
@@ -93,6 +93,9 @@ export interface ReportEpisode {
   operator: string;
   /** The recorder's own notes on the take, as fixed sentences. */
   issues: string[];
+  /** Whether the take was recorded in a practice batch. It keeps its outcome, is never uploaded, and is counted
+   * under `practice` and in no outcome's count. False from a backend that does not say. */
+  practice: boolean;
   /** What the capture checks decided, as recorded; null when nothing was decided. */
   qc_decision: string | null;
   /** The findings that decided what became of the take, one sentence each; for a pending take, why it waits. */
@@ -115,7 +118,10 @@ export interface ReportSession {
   station: string | null;
   /** When the session was opened, as local `YYYY-MM-DDTHH:MM:SS`; null when its name does not say. */
   started_at: string | null;
+  /** The session's takes that are data, by outcome. Practice takes are not among them. */
   by_disposition: Tally;
+  /** The session's practice takes, whatever became of them. */
+  practice: TallyEntry;
   episodes: ReportEpisode[];
   /** Take records the day does not count, one backend line each, naming the record's file: one that cannot be
    * read, or one found in a session folder it was not written for (a folder copied or renamed by hand). A session
@@ -127,7 +133,9 @@ export interface DayReport {
   date: string;
   /** The station the report is limited to; null when it is not limited to one. */
   station: string | null;
-  totals: { episodes: number; seconds: number; by_disposition: Tally };
+  /** The day's takes that are data: how many, their recorded time, and each outcome's share. `practice` counts
+   * the takes of practice batches apart: they are in none of the other three. */
+  totals: { episodes: number; seconds: number; by_disposition: Tally; practice: TallyEntry };
   sessions: ReportSession[];
 }
 
@@ -247,14 +255,21 @@ function parseEpisode(value: unknown): ReportEpisode {
     reasons: sentences(value.reasons),
     warnings: sentences(value.warnings),
     media_removed: typeof value.media_removed === "boolean" ? value.media_removed : null,
+    practice: value.practice === true,
     upload: parseUpload(value.upload),
   };
+}
+
+/** A count of practice takes with their time; none for a backend that sends none. */
+function parsePractice(value: unknown): TallyEntry {
+  const sent = isRecord(value) ? value : {};
+  return { count: typeof sent.count === "number" ? sent.count : 0, seconds: typeof sent.seconds === "number" ? sent.seconds : 0 };
 }
 
 /** One session with its takes read by `parseEpisode`. */
 function parseSession(value: unknown): ReportSession {
   if (!isRecord(value) || !Array.isArray(value.episodes) || !isRecord(value.by_disposition)) throw new SettingsParseError("day report is malformed");
-  return { ...(value as unknown as ReportSession), episodes: value.episodes.map(parseEpisode), problems: sentences(value.problems) };
+  return { ...(value as unknown as ReportSession), practice: parsePractice(value.practice), episodes: value.episodes.map(parseEpisode), problems: sentences(value.problems) };
 }
 
 /** Checks the parts the dialog reads without guarding, and fills in what a backend of another version leaves out. */
@@ -265,7 +280,8 @@ export function parseReply(value: unknown): DayReportReply {
     throw new SettingsParseError("day report is malformed");
   }
   parseUptime(record.uptime);
-  return { ...(value as DayReportReply), report: { ...(report as unknown as DayReport), sessions: report.sessions.map(parseSession) } };
+  const totals = { ...(report.totals as unknown as DayReport["totals"]), practice: parsePractice(report.totals.practice) };
+  return { ...(value as DayReportReply), report: { ...(report as unknown as DayReport), totals, sessions: report.sessions.map(parseSession) } };
 }
 
 /** The headers of a change: the credential and the JSON type. */

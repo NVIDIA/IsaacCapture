@@ -128,6 +128,20 @@ def test_set_task_details_are_optional():
     assert "details" not in parse_recording_command(raw).payload
 
 
+@pytest.mark.parametrize("practice", [True, False])
+def test_new_batch_takes_a_plain_yes_or_no_for_practice(practice):
+    payload = {"batch_id": "b1", "practice": practice}
+    command = parse_recording_command({"request_id": "r9", "action": "new_batch", "payload": payload})
+    assert command.payload["practice"] is practice
+
+
+@pytest.mark.parametrize("practice", ["true", "no", 1, 0, None, [], {}])
+def test_new_batch_refuses_a_practice_word_that_is_not_a_plain_yes_or_no(practice):
+    payload = {"batch_id": "b1", "practice": practice}
+    with pytest.raises(RecordingCommandError, match="payload.practice must be true or false"):
+        parse_recording_command({"request_id": "r9", "action": "new_batch", "payload": payload})
+
+
 def test_new_batch_accepts_flat_batch_id():
     command = parse_recording_command({"request_id": "r9", "action": "new_batch", "payload": {"batch_id": "b1"}})
     assert command.action == "new_batch"

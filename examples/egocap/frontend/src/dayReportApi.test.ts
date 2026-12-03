@@ -166,4 +166,23 @@ describe("a tally read row by row", () => {
     expect(rows[rows.length - 1]).toEqual({ name: "archived", known: null, count: 2, seconds: 30 });
     expect(rows.some((row) => row.name === "expired")).toBe(false);
   });
+
+  it("reads the practice takes apart from the day's data, and none from a backend that counts none", () => {
+    const [session] = DAY_REPORT_FIXTURE.report.sessions;
+    const marked = { ...session, practice: { count: 1, seconds: 125 }, episodes: [session.episodes[0], { ...session.episodes[1], practice: true }] };
+    const totals = { ...DAY_REPORT_FIXTURE.report.totals, practice: { count: 1, seconds: 125 } };
+    const parsed = parseReply({ ...DAY_REPORT_FIXTURE, report: { ...DAY_REPORT_FIXTURE.report, totals, sessions: [marked] } });
+    expect(parsed.report.totals.practice).toEqual({ count: 1, seconds: 125 });
+    expect(parsed.report.sessions[0].practice).toEqual({ count: 1, seconds: 125 });
+    expect(parsed.report.sessions[0].episodes.map((episode) => episode.practice)).toEqual([false, true]);
+    // An older backend sends none of the three: no take is a practice take, and the counts are zero.
+    const { practice: _total, ...olderTotals } = DAY_REPORT_FIXTURE.report.totals;
+    const { practice: _session, ...olderSession } = session;
+    const { practice: _take, ...olderTake } = session.episodes[0];
+    const older = parseReply({ ...DAY_REPORT_FIXTURE, report: { ...DAY_REPORT_FIXTURE.report, totals: olderTotals, sessions: [{ ...olderSession, episodes: [{ ...olderTake, practice: "yes" }] }] } });
+    expect(older.report.totals.practice).toEqual({ count: 0, seconds: 0 });
+    expect(older.report.sessions[0].practice).toEqual({ count: 0, seconds: 0 });
+    expect(older.report.sessions[0].episodes[0].practice).toBe(false);
+    expect(parseReply({ ...DAY_REPORT_FIXTURE, report: { ...DAY_REPORT_FIXTURE.report, totals: { ...olderTotals, practice: { count: "2" } } } }).report.totals.practice).toEqual({ count: 0, seconds: 0 });
+  });
 });

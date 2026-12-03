@@ -313,8 +313,16 @@ def _validate_set_task(payload: dict[str, Any]) -> None:
 
 
 def _validate_batch_target(payload: dict[str, Any]) -> None:
-    """Requires a batch id -- used by actions that target the batch alone (start/new_batch)."""
+    """Requires a batch id -- used by the action that targets the batch alone (start)."""
     _require_str(payload, "batch_id")
+
+
+def _validate_new_batch(payload: dict[str, Any]) -> None:
+    """Requires a batch id, and takes ``practice``: whether the batch that starts is a practice batch, whose
+    takes are never uploaded. It is a plain yes or no; left out, the batch is a real one."""
+    _require_str(payload, "batch_id")
+    if "practice" in payload and not isinstance(payload["practice"], bool):
+        raise RecordingCommandError("payload.practice must be true or false")
 
 
 def _validate_episode_target(payload: dict[str, Any]) -> None:
@@ -332,7 +340,7 @@ _PAYLOAD_VALIDATORS: dict[str, Any] = {
     "start_episode": _validate_batch_target,
     "stop_episode": _validate_episode_target,
     "discard_episode": _validate_episode_target,
-    "new_batch": _validate_batch_target,
+    "new_batch": _validate_new_batch,
     # A pending take is named by its episode id, which holds its session: one of the open session and one of
     # an earlier session are resolved by the same two commands.
     "recover_pending": _validate_episode_target,
@@ -614,6 +622,9 @@ class RecordingContext:
             # text at all -- off by default. Even when true, the frontend must still require an
             # explicit "Set operator" action; this never means auto-commit.
             "auto_fill_operator_name": self.auto_fill_operator_name,
+            # Whether this batch is a practice batch: its takes are marked so and never uploaded, and the page
+            # says it for as long as the batch lasts.
+            "practice": self.coordinator.practice,
             "saved_count": self.saved_count,
             "flagged_count": self.flagged_count,
             "quarantined_count": self.quarantined_count,
@@ -761,7 +772,8 @@ class RecordingContext:
                     # Not tried: the session of such a take cannot be closed, and a new batch that fails to
                     # close it leaves the recording session failed, with nothing but a restart to follow.
                     return "rejected", held
-                await self.coordinator.new_batch()
+                # The operator's own choice for the batch that starts; a page that does not say starts a real one.
+                await self.coordinator.new_batch(practice=command.payload.get("practice", False))
                 return "ok", None
             if command.action in ("recover_pending", "discard_pending"):
                 return await self._resolve_pending(command)

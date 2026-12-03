@@ -64,6 +64,7 @@ function recording(overrides: Partial<RecordingSnapshot> = {}): RecordingSnapsho
     taskDetails: "",
     defaultOperator: null,
     autoFillOperatorName: false,
+    practice: false,
     savedCount: 3,
     flaggedCount: 0,
     quarantinedCount: 0,

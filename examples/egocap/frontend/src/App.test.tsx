@@ -567,6 +567,7 @@ describe("Settings modal recording isolation", () => {
       recordingSnapshot: {
         batchId: "b1", episodePhase: "RECORDING", currentEpisodeId: "e1", currentEpisodeElapsedMs: 0,
         taskText: "Fold towel", taskDetails: "", defaultOperator: null, autoFillOperatorName: false,
+        practice: false,
         savedCount: 0, flaggedCount: 0, quarantinedCount: 0, rejectedCount: 0, lastResult: null, pendingTakes: [], readyToRecord: true, notReadyReason: null, revision: 0,
       },
     }));

@@ -126,6 +126,14 @@ before any file is written. An existing derived episode is refused, never replac
 - Upload sends beside a take only what the recorder's own record of a session's files names. Give a session a
   new file through `calibration_assets`, never by writing it there, and it is recorded and uploaded with it.
   Copies made from a recording, other than the time-aligned ones, are not uploaded.
+- What keeps a take on the station whatever became of it has one rule, `upload_plan.stays_on_station`, read
+  from the take's own record: a practice take, or one recorded with mock capture. A new way to send a take
+  starts from the batch's plan, and a new reason to keep one local is added to that rule, never beside it.
+  Whether a take is a practice take has one reading, `egocap.analytics.day_report.is_practice`: only a record
+  that says exactly no is a real take.
+- Whether the batch being recorded is a practice batch is the coordinator's, changed only in `new_batch` once
+  the session before is released, and frozen into each take's record at its start. Do not add a way to set or
+  clear the mark on a take, and do not let a rotation that no operator chose, or a restart, leave practice.
 - The time aligner links a take's videos into its aligned copy. Upload holds a take for a file with a second
   name, and knows that one (`upload_plan._aligned_twin`). Anything else that gives a recorded file a second
   name gets its takes held: copy, or teach upload the place in that one function, with its tests.

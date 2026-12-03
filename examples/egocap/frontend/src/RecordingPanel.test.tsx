@@ -45,6 +45,7 @@ function activeSnapshot(overrides: Partial<RecordingSnapshot> = {}): RecordingSn
     taskDetails: "",
     defaultOperator: null,
     autoFillOperatorName: false,
+    practice: false,
     savedCount: 0,
     flaggedCount: 0,
     quarantinedCount: 0,
@@ -272,7 +273,7 @@ describe("RecordingPanel", () => {
       rerender(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot({ batchId: "b2" })} actions={{ onNewBatch }} />);
     });
 
-    expect(onNewBatch).toHaveBeenCalledWith({ batchId: "b1" });
+    expect(onNewBatch).toHaveBeenCalledWith({ batchId: "b1" }, false);
     expect(statusText()).toMatch(/Saved: 0/);
     expect(statusText()).toMatch(/Pour water into the cup\./);
   });
@@ -372,6 +373,7 @@ describe("RecordingPanel", () => {
         rerender(
           <RecordingPanel {...defaultOperatorProps}
             recordingSnapshot={activeSnapshot({
+              practice: false,
               savedCount: 1,
               lastResult: takeResult("kept", { episodeId: "e1", durationMs: 3000 }),
             })}
@@ -1119,5 +1121,64 @@ describe("Settings owns recording shortcuts", () => {
     // W stops on one press; a start is S twice.
     for (const key of episodePhase === "RECORDING" ? ["w"] : ["s", "s"]) fireEvent.keyDown(window, { key });
     expect(command).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts a practice batch from its own button, and a real one from New batch and the r key", async () => {
+    const onNewBatch = vi.fn().mockResolvedValue({ outcome: "ok", reason: null });
+    render(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot()} actions={{ onNewBatch }} />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "New practice batch" }));
+    });
+    expect(onNewBatch).toHaveBeenLastCalledWith({ batchId: "b1" }, true);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /new batch \(r\)/i }));
+    });
+    expect(onNewBatch).toHaveBeenLastCalledWith({ batchId: "b1" }, false);
+    await act(async () => {
+      fireEvent.keyDown(window, { key: "r" });
+    });
+    expect(onNewBatch).toHaveBeenLastCalledWith({ batchId: "b1" }, false);
+    expect(onNewBatch).toHaveBeenCalledTimes(3);
+  });
+
+  it("holds the practice button for the same reasons as New batch", () => {
+    const onNewBatch = vi.fn();
+    render(
+      <RecordingPanel
+        {...defaultOperatorProps}
+        recordingSnapshot={activeSnapshot({ episodePhase: "RECORDING", currentEpisodeId: "e1", currentEpisodeElapsedMs: 0 })}
+        actions={{ onNewBatch }}
+      />,
+    );
+    const practice = screen.getByRole("button", { name: "New practice batch" }) as HTMLButtonElement;
+    expect(practice.disabled).toBe(true);
+    expect(practice.title).toMatch(/stop\/save or discard the current take first/i);
+    fireEvent.click(practice);
+    expect(onNewBatch).not.toHaveBeenCalled();
+  });
+
+  it("says for as long as the batch is a practice batch that its takes are never uploaded", () => {
+    const { rerender } = render(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot({ practice: true, savedCount: 2 })} actions={{}} />);
+    const chip = screen.getByRole("status");
+    expect(chip.textContent).toBe("Practice batchTakes recorded now stay on this station and are never uploaded. Press New batch to record real data.");
+    // The batch's own count says what it counts.
+    expect(statusText()).toMatch(/Practice takes saved: 2/);
+    // While a take of the batch is recorded the mark stands as it did.
+    rerender(
+      <RecordingPanel
+        {...defaultOperatorProps}
+        recordingSnapshot={activeSnapshot({ practice: true, savedCount: 2, episodePhase: "RECORDING", currentEpisodeId: "e1", currentEpisodeElapsedMs: 0 })}
+        actions={{}}
+      />,
+    );
+    expect(document.querySelector(".practice-chip")).not.toBeNull();
+    // A real batch has no such mark, and its count is the plain one.
+    rerender(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot({ savedCount: 2 })} actions={{}} />);
+    expect(document.querySelector(".practice-chip")).toBeNull();
+    expect(statusText()).toMatch(/Saved: 2/);
+    expect(statusText()).not.toMatch(/Practice/);
+    // Before the first snapshot nothing is claimed either way.
+    rerender(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={null} actions={{}} />);
+    expect(document.querySelector(".practice-chip")).toBeNull();
   });
 });

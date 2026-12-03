@@ -172,6 +172,7 @@ export function recordingSnapshot(overrides: Partial<RecordingSnapshot> = {}): R
     taskDetails: "",
     defaultOperator: null,
     autoFillOperatorName: false,
+    practice: false,
     savedCount: 0,
     flaggedCount: 0,
     quarantinedCount: 0,

@@ -55,6 +55,7 @@ from .upload_plan import (
     ALIGNED_GROUP_NAMES,
     MOCK,
     ODD,
+    PRACTICE,
     UNLISTED,
     BatchPlan,
     EndedBatches,
@@ -564,9 +565,9 @@ class UploadService:
 
     def take_states(self, session_id: str) -> dict[str, dict[str, Any]]:
         """Whether each take of a batch was uploaded, by take: ``uploaded`` with when, ``waiting``, ``never``,
-        or ``mock`` for a take recorded with mock capture, which is never uploaded and is not waiting either.
-        Each with the word the report shows. For the day's report, which says whether and never where. Reads
-        the batch's records: call it off the event loop."""
+        ``mock`` for a take recorded with mock capture or ``practice`` for one of a practice batch, neither
+        of which is ever uploaded or waiting. Each with the word the report shows. For the day's report,
+        which says whether and never where. Reads the batch's records: call it off the event loop."""
         states: dict[str, dict[str, Any]] = {}
         if not is_plain_name(session_id):
             # Not the name of a session directly under the output: nothing is read for it.
@@ -580,7 +581,7 @@ class UploadService:
             state = "uploaded" if sent else "waiting"
             states[take.episode_id] = {"state": state, "at": at, "word": upload_word(state, at)}
         for episode_id, reason in plan.skipped.items():
-            state = "mock" if reason == MOCK else "never"
+            state = reason if reason in (MOCK, PRACTICE) else "never"
             # A take held for a file that is not sent as it is has a word of its own: it is not simply "never".
             word = upload_word(ODD) if reason == ODD else upload_word(state)
             states[episode_id] = {"state": state, "at": None, "word": word}

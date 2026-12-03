@@ -241,4 +241,12 @@ describe("the recording snapshot's counts and pending takes", () => {
   ])("refuses a snapshot with %s", (_what, fields) => {
     expect(parseRecordingSnapshot(wireSnapshot(fields))).toBeNull();
   });
+
+  it("takes a batch for a practice batch only when the backend says so outright", () => {
+    expect(parseRecordingSnapshot(wireSnapshot({ practice: true }))?.practice).toBe(true);
+    expect(parseRecordingSnapshot(wireSnapshot({ practice: false }))?.practice).toBe(false);
+    // A backend that predates practice batches says nothing, and any other word is not a yes.
+    expect(parseRecordingSnapshot(wireSnapshot())?.practice).toBe(false);
+    for (const word of ["true", 1, null, {}]) expect(parseRecordingSnapshot(wireSnapshot({ practice: word }))?.practice).toBe(false);
+  });
 });

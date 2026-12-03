@@ -145,6 +145,7 @@ const WAITING: RawAnswer = {
   batches_note: "A batch can be uploaded once it has ended.",
   waiting: { batches: 2, takes: 75, bytes: 7900000000 },
   takes_held: { batches: 0, takes: 0 },
+  practice_takes: 0,
   unmarked_takes: 0,
   unmarked_note: null,
   older_uploaded: 0,
@@ -1023,7 +1024,7 @@ const CHANGES: Record<Exclude<UploadAnswerName, "waiting">, RawAnswer> = {
     detail: "Today's batch 3 is still open. It is being recorded with mock capture, so it is not uploaded.",
     actions: [],
     notices: [
-      { id: "mock", headline: "This station is recording from mock capture.", detail: "Takes recorded now are practice takes: they stay on this computer and are never uploaded. Nothing is stuck. Takes recorded from the real devices are uploaded as usual." },
+      { id: "mock", headline: "This station is recording from mock capture.", detail: "Takes recorded now stay on this computer and are never uploaded. Nothing is stuck. Takes recorded from the real devices are uploaded as usual." },
     ],
     line: { text: "Upload up to date", shape: "ok" },
     auto: { on: true, sentence: "On, each batch is uploaded when it ends, and End of day ends the open batch and uploads it too. Uploading waits while a take is being recorded. The switch belongs to this station computer, not to one operator.", held: null },

@@ -1295,6 +1295,12 @@ button.step:hover {
   border-left-color: var(--accent);
 }
 
+/* Practice takes are apart from every outcome: a dashed edge, as on the recording page's own mark. */
+.wrap-up-tile--practice {
+  border-left-style: dashed;
+  border-left-color: var(--warning);
+}
+
 /* Each reason of a take on a line of its own. */
 .wrap-up-finding {
   display: block;
@@ -2495,6 +2501,38 @@ below for the narrow/stacked layout). */
 
 .recording-status-fact {
   color: var(--text-secondary);
+}
+
+/* A practice batch is said in words and by a border, never by colour alone. */
+.practice-chip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin: 0 0 8px;
+  padding: 6px 10px;
+  border: 2px dashed var(--warning);
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+.practice-chip-word {
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.practice-chip-note {
+  color: var(--text-secondary);
+}
+
+.op-practice {
+  padding: 2px 9px;
+  border: 2px dashed var(--warning);
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
 }
 
 .recording-status-elapsed {

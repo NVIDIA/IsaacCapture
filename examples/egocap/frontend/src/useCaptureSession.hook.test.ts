@@ -673,6 +673,7 @@ describe("useCaptureSession (effect integration)", () => {
       taskDetails: "", // this wire body predates task details, so none
       defaultOperator: null,
       autoFillOperatorName: false,
+      practice: false,
       savedCount: 0,
       // This wire body predates the counts of takes that were not kept and the pending takes, so none.
       flaggedCount: 0,
