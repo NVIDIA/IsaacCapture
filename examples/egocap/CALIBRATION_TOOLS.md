@@ -1569,7 +1569,9 @@ calibration at all. The gloves decide that when capture loads them. Record a tak
 take its file is then named in the tool (see "A glove that does not accept its file"). The tool refuses the files
 in words when one is missing, is not named `.mcal`, is empty or is larger than 1 MiB, and, as it refuses a
 calibration, without an operator name, while a take is being recorded or waits, while a calibration runs, and at a
-backend that was not given the folder; nothing is stored then. No key presses this action.
+backend that was not given the folder; nothing is stored then. While the two files are being written no take
+starts: Record answers *glove calibration files are being stored for an operator; record again in a moment*. No
+key presses this action.
 
 **Taking the files out.** Where the tool shows an operator's pair as *found*, *Take these calibration files out*
 gives the two files, to move the calibration to another station or to keep a copy. They are used as they are: the

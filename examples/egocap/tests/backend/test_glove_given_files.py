@@ -276,6 +276,46 @@ async def test_given_files_are_refused_under_a_take_during_a_calibration_and_for
     assert _files(rig.station.directory) == before
 
 
+async def test_a_take_that_was_past_its_own_checks_is_not_admitted_while_the_given_files_are_written(
+    rig, monkeypatch
+):
+    write_pair(rig.station.directory, "Alex", OLD["left"], OLD["right"])
+    await _capturing(rig)
+    real, writing, release = pairs.save_given, threading.Event(), threading.Event()
+
+    def held(*args):
+        writing.set()
+        release.wait(10.0)
+        real(*args)
+
+    monkeypatch.setattr(service, "save_given", held)
+    # A take of the operator in use with nothing pending: its look at the folder is over and it took no lock.
+    await rig.gloves.before_take("Alex")
+    assert rig.gloves.take_gate("Alex") is None
+    storing = asyncio.ensure_future(rig.gloves.use_files("Alex", _sent(GIVEN["left"]), _sent(GIVEN["right"])))
+    await asyncio.to_thread(writing.wait, 10.0)
+    # The recorder asks the gate next. Admitted now, the take's session would copy the pair during the write.
+    assert rig.gloves.take_gate("Alex") == service.STORING_FILES
+    assert service.STORING_FILES == (
+        "glove calibration files are being stored for an operator; record again in a moment"
+    )
+    # A take that records with no glove opens a session that copies the pair all the same.
+    assert rig.gloves.take_gate("Alex", ()) == service.STORING_FILES
+    release.set()
+    assert await storing == "Alex"
+    assert rig.gloves.take_gate("Alex") != service.STORING_FILES
+    await rig.recording("Alex")
+    assert _files(rig.station.directory) == {ALEX[0]: GIVEN["left"], ALEX[1]: GIVEN["right"]}
+
+
+async def test_the_gate_is_given_back_when_the_folder_refuses_or_does_not_take_the_given_files(rig, monkeypatch):
+    await _capturing(rig)
+    (rig.station.directory / ALEX[1]).mkdir()
+    with pytest.raises(GloveRefusal):
+        await rig.gloves.use_files("Alex", _sent(GIVEN["left"]), _sent(GIVEN["right"]))
+    assert rig.gloves.take_gate("Alex") != service.STORING_FILES
+
+
 async def test_a_given_pair_the_folder_cannot_take_is_refused_with_the_folders_sentence_and_changes_nothing(rig):
     await _capturing(rig)
     # Something that is no file has one of the pair's names, so the pair cannot be put in place.
