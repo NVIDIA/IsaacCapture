@@ -119,7 +119,8 @@ class SourceConfig:
 class PoseConfig:
     type: str = "cuvslam"  # cuvslam | none
     # vo: stereo visual odometry, smooth but it drifts. slam: odometry plus
-    # loop closure, whose corrections come back with the tracked pose.
+    # loop closure over a small map, whose corrections come back with the
+    # tracked pose.
     mode: str = "slam"
     # Box-filter the pair fed to the tracker; the displayed image keeps its
     # resolution. Near-VGA input tracks more stably than high resolution.
@@ -127,7 +128,7 @@ class PoseConfig:
     downsample: int = 0
     # slam only. False runs loop closure on background workers and the
     # correction arrives a few frames later. True runs it on the tracking
-    # thread: same-frame corrections, at a latency that grows with the map.
+    # thread: same-frame corrections, and a longer call when a loop closes.
     sync: bool = False
 
     def __post_init__(self) -> None:
