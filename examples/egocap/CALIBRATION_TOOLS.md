@@ -1645,10 +1645,10 @@ The order of work on a station whose camera's picture is to be corrected:
 
 1. Start the capture stack with that camera's video as received: with nothing saved for it yet, or with the
    launcher's `--no-rectify`.
-2. Calibrate the camera's lens with Headset calibration and install the result.
+2. Calibrate the camera's lens and install the result: with Headset calibration for the head camera, with
+   Wrist camera calibration for a wrist camera.
 3. In the Rectification tool, switch the camera's correction on, choose the corrected picture, preview it (the
-   calibration take just kept serves as the picture) and
-save.
+   calibration take just kept serves as the picture) and save.
 4. Start the capture stack again. The video is corrected from then on, and a position-only solve, which
    looks through the camera, uses the corrected camera.
 
