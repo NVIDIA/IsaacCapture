@@ -435,7 +435,7 @@ void EgoCamera::Impl::publish_calibration(const std::shared_ptr<ob::Config>& pip
 {
     core::OrbbecEgoCalibrationT value;
     value.device_uid = device_->getDeviceInfo()->getUid();
-    value.capture_epoch = capture_epoch_ + (recovering_ ? 1U : 0U);
+    value.capture_epoch = capture_epoch_;
     std::string sdk_calibration_error;
     try
     {

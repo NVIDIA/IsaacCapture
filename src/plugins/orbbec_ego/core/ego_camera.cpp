@@ -380,6 +380,7 @@ std::string EgoCamera::Impl::stop_capture_producers(bool device_removal_confirme
     append_error(errors, device_state_.stop(device_removal_confirmed));
     append_error(errors, video_pipeline_.stop(device_removal_confirmed));
     append_error(errors, imu_pipeline_.stop(device_removal_confirmed));
+    reconnect_imu_observation_.reset();
     return errors;
 }
 

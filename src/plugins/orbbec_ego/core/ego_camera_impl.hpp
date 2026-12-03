@@ -212,8 +212,10 @@ private:
     void reset_stream_readiness();
     void stop_capture_for_reconnect(bool device_removal_confirmed = false);
     void begin_recovery(const std::string& reason);
-    void wait_for_recovery_stability() const;
     void attempt_reconnect();
+    std::shared_ptr<ob::Config> start_reconnect_pipelines();
+    void validate_reconnect_imu() const;
+    void finish_reconnect(const std::shared_ptr<ob::Config>& pipeline_config);
 
     // Device controls.
     void prepare_controls(const std::vector<PropertySetting>& settings);
@@ -314,6 +316,12 @@ private:
     std::chrono::steady_clock::time_point last_device_poll_{};
     std::chrono::steady_clock::time_point recovery_deadline_{};
     std::chrono::steady_clock::time_point next_reconnect_attempt_{};
+    struct ReconnectImuObservation
+    {
+        std::chrono::steady_clock::time_point deadline;
+        std::shared_ptr<ob::Config> pipeline_config;
+    };
+    std::optional<ReconnectImuObservation> reconnect_imu_observation_;
     int64_t capture_epoch_started_ns_ = 0;
     uint32_t capture_epoch_ = 0;
     std::atomic<bool> accepting_callbacks_{ true };
