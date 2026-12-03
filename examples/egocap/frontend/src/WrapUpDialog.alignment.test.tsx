@@ -9,7 +9,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { DayReportReply, ReportEpisode, TakeAlignment } from "./dayReportApi";
-import { ALIGNMENT_FIXTURES, DAY_REPORT_FIXTURE, PRACTICE_ALIGNMENT, UPTIME_FIXTURE } from "./dayReportTestDoubles";
+import { ALIGNMENT_FIXTURES, CALIBRATION_ALIGNMENT, DAY_REPORT_FIXTURE, PRACTICE_ALIGNMENT, UPTIME_FIXTURE } from "./dayReportTestDoubles";
 import { SettingsHttpError } from "./settingsApi";
 import { fakeUploadBackend } from "./uploadTestDoubles";
 import { WrapUpDialog, type WrapUpBackend } from "./WrapUpDialog";
@@ -85,6 +85,16 @@ describe("each take's alignment in End of day", () => {
     expect(alignmentCells(sessions).slice(0, 3)).toEqual(["Not needed", "Not needed", "Aligned"]);
     expect(within(sessions).getByText("Not needed", { selector: "tr:nth-child(1) span" }).getAttribute("title")).toBe(PRACTICE_ALIGNMENT.reason);
     // Not a fault and nothing to ask for: neither Align now nor Align again, and no count of takes not aligned.
+    expect(within(sessions).queryByRole("button", { name: /Align take/ })).toBeNull();
+    expect(within(sessions).queryByRole("status")).toBeNull();
+    expect(sessions.textContent).not.toMatch(/not aligned/);
+  });
+
+  it("reads Not needed for a calibration take, with the backend's sentence on hover, no button and no count", async () => {
+    // As the backend lists a calibration take, one an earlier version had refused included: not a take "not aligned".
+    const sessions = await renderDay(fakeBackend(alignedDay([CALIBRATION_ALIGNMENT, aligned, notNeeded, null, null, notNeeded], null)));
+    expect(alignmentCells(sessions).slice(0, 2)).toEqual(["Not needed", "Aligned"]);
+    expect(within(sessions).getByText("Not needed", { selector: "tr:nth-child(1) span" }).getAttribute("title")).toBe(CALIBRATION_ALIGNMENT.reason);
     expect(within(sessions).queryByRole("button", { name: /Align take/ })).toBeNull();
     expect(within(sessions).queryByRole("status")).toBeNull();
     expect(sessions.textContent).not.toMatch(/not aligned/);

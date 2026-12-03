@@ -13,7 +13,7 @@ after a wait that doubles with each failure, up to a cap and a number of attempt
 that waiting does not mend (an unreadable record, newer software). ``aligning`` and
 ``waiting``: the worker has it in hand or queued. ``not_needed``: a take that is never aligned, one the
 capture checks marked bad, one recorded without the timing evidence the aligner goes by, or one recorded in a
-practice batch, whatever an earlier version left beside it. ``switched_off``:
+practice batch or by a calibration tool, whatever an earlier version left beside it. ``switched_off``:
 a take that could be aligned and was left alone because the station's switch for time alignment is off; it is
 a choice and counts as no failure.
 
@@ -137,6 +137,9 @@ NO_TIMING_EVIDENCE = "This take was recorded without the timing evidence alignme
 #: Why a take of a practice batch has none: it is recorded and checked like any other and stays on the station,
 #: so nothing is made of it for those who use the recordings. Not a fault, and never tried.
 PRACTICE = "This take was recorded in a practice batch, and practice takes are not time-aligned."
+#: Why a take a calibration tool recorded has none: the tools read the take as it was recorded, and it is
+#: never uploaded. Not a fault, and never tried.
+CALIBRATION = "This take was recorded by a calibration tool, and calibration takes are not time-aligned."
 #: Why "Align again" is refused for a take that is not one it applies to. A take that is not needed is refused
 #: with its own reason.
 NO_SUCH_TAKE = "No such take is recorded here."
@@ -388,14 +391,26 @@ def manifest_final(output_root: Path, manifest: EpisodeManifest) -> Path:
     return output_root / manifest.session_id / manifest.final_path
 
 
+def never_aligned(manifest: EpisodeManifest) -> str | None:
+    """Why a take is never time-aligned by what it was recorded as, in a sentence; None for a take that is
+    data. A take of a practice batch (by the reading upload and the day's report share: ``is_practice``) and
+    a take a calibration tool recorded (``capture_checks_exempt``, which is what upload goes by too) are not
+    data: neither is ever uploaded, so no copy is made of either."""
+    if is_practice(manifest):
+        return PRACTICE
+    if manifest.capture_checks_exempt:
+        return CALIBRATION
+    return None
+
+
 def kept_for_alignment(manifest: EpisodeManifest) -> bool:
-    """Whether a take's record says it is one the aligner takes: finalized, kept, not marked bad, and not
-    recorded in a practice batch (by the reading upload and the day's report share: ``is_practice``)."""
+    """Whether a take's record says it is one the aligner takes: finalized, kept, not marked bad, and
+    neither a practice take nor a calibration take (``never_aligned``)."""
     return (
         manifest.storage_phase == "FINALIZED"
         and manifest.finalization == FINALIZATION_KEEP
         and manifest.qc_decision != QcDecision.FLAGGED_BAD.value
-        and not is_practice(manifest)
+        and never_aligned(manifest) is None
     )
 
 
@@ -404,13 +419,15 @@ def manifest_alignment(
 ) -> dict[str, Any] | None:
     """The state of the take a record describes; None for a take with no finished data to align (one that
     was rejected or discarded, or still waits). A quarantined take is not needed: it was marked bad and set
-    apart. Neither is a take of a practice batch, and that is all that is said of one: a copy, a refusal or
-    a failed attempt an earlier version left beside it stays where it is and changes nothing. Reads files."""
+    apart. Neither is a take of a practice batch or of a calibration tool, and that is all that is said of
+    one: a copy, a refusal or a failed attempt an earlier version left beside it stays where it is and
+    changes nothing. Reads files."""
     if manifest.storage_phase == "QUARANTINED":
         return stated(NOT_NEEDED, MARKED_BAD)
     if manifest.storage_phase != "FINALIZED":
         return None
-    if is_practice(manifest):
-        return stated(NOT_NEEDED, PRACTICE)
+    never = never_aligned(manifest)
+    if never is not None:
+        return stated(NOT_NEEDED, never)
     final = manifest_final(output_root, manifest)
     return take_alignment(final, kept=kept_for_alignment(manifest), index_source=index_source, busy=busy, on=on)

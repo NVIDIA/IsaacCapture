@@ -136,7 +136,7 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
   above the sessions and in each session's summary line. The page composes none of these sentences. Settings,
   Devices has the station's switch for it (*Time alignment*, `auto_align` of the operator settings); while it is off
   End of day shows the backend's sentence that it is, and a take left alone reads *Switched off* with *Align now*.
-  A take of a practice batch reads *Not needed* in both places, with the backend's sentence on hover and no button.
+  A take of a practice batch, and a take a calibration tool recorded, reads *Not needed* in both places, with the backend's sentence on hover and no button.
 - `READY` is claimed only when the backend would admit a take **and** this browser has an operator name and the control token;
   until then it says `SET UP` and what is missing. A command in flight shows at once (`STOPPING` while a take is written,
   `RECOVERING` while a pending one is finished), because the backend's own phase only changes when the command finishes. A stale feed shows `NO FEED`, never a retained

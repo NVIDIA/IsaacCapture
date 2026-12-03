@@ -955,7 +955,7 @@ after a restart.
 | `refused` | `<group>_aligned/.episode_<n>.refused`, written when the tool exits 1, holding what it said. | Never. |
 | `failed` | `<group>_aligned/.episode_<n>.failed`: `{"kind", "attempts", "at"}`, written when an attempt ends any other way (`took_too_long`, `record_unreadable` for the tool's 2, `newer_software` for its 3, `stopped`, `not_started`). Removed when the take is aligned, refused or asked for again. | After `RETRY_FIRST_WAIT_SECONDS` (60 s), doubling to at most `RETRY_WAIT_CAP_SECONDS` (900 s), until `MAX_ATTEMPTS` (6) have failed. |
 | `aligning`, `waiting` | The running worker: the take in hand, the takes queued. A kept take with timing evidence, no copy and no file of the two above is `waiting` too, and the scan at the next start takes it. | |
-| `not_needed` | The take's record: marked bad (flagged or quarantined), or recorded in a practice batch (`practice`), which is asked before any file beside the take is looked at. Or the take itself: no qualified timing evidence for the index camera and every source that took part, the rule the start-up scan goes by. | |
+| `not_needed` | The take's record: marked bad (flagged or quarantined), or recorded in a practice batch (`practice`) or by a calibration tool (`capture_checks_exempt`), which is asked before any file beside the take is looked at. Or the take itself: no qualified timing evidence for the index camera and every source that took part, the rule the start-up scan goes by. | |
 
 - **Where it is told.** `alignment: {"state", "word", "reason", "attempts", "next_try_at", "note", "again"}` on
   each take of `GET /api/day-report` and of the saved report (null for a take with no finished data), with
@@ -972,15 +972,17 @@ after a restart.
   unaligned take once, as it always did, whatever its count. A failure of a kind in
   `alignment_state.NOT_RETRIED` (`record_unreadable`, `newer_software`) is never due: waiting mends neither,
   so it waits for a start or for "Align again". A failure whose record could not be written is
-  not retried in that run. A calibration take is kept like any other and is aligned like any other.
-- **Practice takes are not aligned.** `alignment_state.kept_for_alignment` is false for a take whose record
-  says `practice`, and that one rule is what `submit`, the scan at a start, the search when the switch goes on
-  and the retries go by: none queues it, so no child is started and no copy made. Its state is `not_needed`
-  with the sentence `alignment_state.PRACTICE` and `again` false, whatever lies in the folder of copies: a
-  copy, a `.refused` or a `.failed` an earlier version left reads the same and is neither retried nor
-  removed. `POST /api/day-report/align` answers 409 with that sentence. Such a take is in neither
-  `not_aligned` nor `switched_off`, and the upload plan never lists it, so the Upload tab's sentences about
-  takes without a copy do not count it.
+  not retried in that run.
+- **Practice takes and calibration takes are not aligned.** `alignment_state.never_aligned` gives the sentence
+  for a take whose record says `practice` (`PRACTICE`) or `capture_checks_exempt` (`CALIBRATION`, the flag a
+  calibration tool's take carries and upload goes by), and `kept_for_alignment` is false for both. That one
+  rule is what `submit`, the scan at a start, the search when the switch goes on and the retries go by: none
+  queues such a take, so no child is started and no copy made. Its state is `not_needed` with that sentence
+  and `again` false, whatever lies in the folder of copies: a copy, a `.refused` or a `.failed` an earlier
+  version left reads the same and is neither retried nor removed. `POST /api/day-report/align` answers 409
+  with the sentence. Such a take is in neither `not_aligned` nor `switched_off`, and the upload plan never
+  lists it, so the Upload tab's sentences about takes without a copy do not count it. What was said to be
+  not needed at a take's verdict stays on `last_result` through a flip of the switch.
 - **The time limit.** `ALIGN_TIME_LIMIT_SECONDS` (600 s) plus `ALIGN_SECONDS_PER_RECORDED_SECOND` (2) for each
   recorded second of the take. A child still running then is sent the request to stop, killed 5 s later if it is
   still there, and waited for; the staging directory it left is removed, the take is filed `took_too_long`, and
