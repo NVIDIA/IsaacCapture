@@ -299,6 +299,8 @@ the line names the record's file, never a directory, and carries nothing the par
 that cannot be opened reads `episode_3.json: the file cannot be read`. A record found in a session folder it was
 not written for is such a line too, not a take, so a copied session does not count its takes twice. A sidecar
 that cannot be listed is one line of its own (`the take records cannot be listed`), never an empty session.
+A session's `notes` hold what is no uncounted record: a sentence when the takes of one folder carry more than one
+studio, which is what a studio correction stopped part-way leaves.
 
 A correction ([`day_report_routes.py`](egocap_web/day_report_routes.py)) accepts only a recorded session inside the
 recording output: a recording-service session directly under it, or a studio's group one level below that carries
