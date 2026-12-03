@@ -81,7 +81,8 @@ TEST_CASE("EGO auxiliary schemas round trip", "[unit][ego][schema]")
     CHECK(restored_imu.samples[0].z_si() == 3);
     CHECK(restored_imu.samples[0].sample_time_raw_device_clock_ns() == 200);
     CHECK(restored_imu.capture_epoch == 2);
-    CHECK(restored_imu.temperature_c == 24.5f);
+    REQUIRE(restored_imu.temperature_c.has_value());
+    CHECK(*restored_imu.temperature_c == 24.5f);
 
     core::OrbbecEgoCalibrationT calibration;
     calibration.device_uid = "ego";
@@ -93,6 +94,17 @@ TEST_CASE("EGO auxiliary schemas round trip", "[unit][ego][schema]")
     flatbuffers::GetRoot<core::OrbbecEgoCalibration>(calibration_builder.GetBufferPointer())->UnPackTo(&restored_calibration);
     CHECK(restored_calibration.device_uid == "ego");
     CHECK(restored_calibration.capture_epoch == 2);
+}
+
+TEST_CASE("EGO IMU batches distinguish missing temperature from zero Celsius", "[unit][ego][schema]")
+{
+    core::OrbbecEgoImuBatchT batch;
+    CHECK_FALSE(core::pack<core::OrbbecEgoImuBatch>(batch)->temperature_c().has_value());
+
+    batch.temperature_c = 0.0f;
+    const auto encoded = core::pack<core::OrbbecEgoImuBatch>(batch);
+    REQUIRE(encoded->temperature_c().has_value());
+    CHECK(*encoded->temperature_c() == 0.0f);
 }
 
 TEST_CASE("EGO camera record retains timestamp", "[unit][ego][schema]")

@@ -59,6 +59,19 @@ def test_camera_payload_and_retained_record_views():
     assert OrbbecEgoFrameMetadataRecord(None, DeviceDataTimestamp(1, 2, 3)).data is None
 
 
+@pytest.mark.parametrize("temperature", [None, 0.0, 24.5])
+def test_imu_batch_temperature_round_trip(temperature):
+    batch = OrbbecEgoImuBatch(temperature_c=temperature)
+    record = OrbbecEgoImuBatchRecord(batch, DeviceDataTimestamp(1, 2, 3))
+    assert record.data.temperature_c == temperature
+
+
+def test_imu_batch_temperature_defaults_to_missing():
+    assert OrbbecEgoImuBatch().temperature_c is None
+    with pytest.raises(ValueError, match="temperature must be finite or None"):
+        OrbbecEgoImuBatch(temperature_c=float("nan"))
+
+
 def test_auxiliary_payloads_and_nested_calibration():
     imu = OrbbecEgoImuBatch(
         sensor=OrbbecEgoImuSensor.Gyro,

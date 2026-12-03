@@ -8,6 +8,7 @@ namespace core;
 enum OrbbecEgoImuSensor : byte { Accel = 0, Gyro = 1 }
 
 struct OrbbecEgoImuSample {
+  // Accel samples are in m/s^2 and Gyro samples are in rad/s.
   x_si: double;
   y_si: double;
   z_si: double;
@@ -19,11 +20,12 @@ table OrbbecEgoImuBatch {
   sensor: OrbbecEgoImuSensor (id: 0);
   sequence_number: uint64 (id: 1);
   sample_rate_hz: uint32 (id: 2);
+  // Configured range in g for Accel and degrees/s for Gyro.
   full_scale: float (id: 3);
   samples: [OrbbecEgoImuSample] (id: 4);
   capture_epoch: uint32 (id: 5);
-  // IMU temperature reported with the batch's latest sample.
-  temperature_c: float (id: 6);
+  // IMU temperature of the batch's latest sample, absent when unavailable.
+  temperature_c: float = null (id: 6);
 }
 
 table OrbbecEgoImuBatchRecord {

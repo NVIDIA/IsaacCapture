@@ -10,6 +10,7 @@
 #include <schema/orbbec_ego_device_state_utils.hpp>
 #include <schema/orbbec_ego_imu_generated.h>
 
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -42,8 +43,11 @@ inline void bind_orbbec_ego(py::module& m)
     serialized_class<OrbbecEgoImuBatch>(m, "OrbbecEgoImuBatch", "Encoded EGO payload.")
         .def(py::init(
                  [](OrbbecEgoImuSensor sensor, uint64_t sequence_number, uint32_t sample_rate_hz, float full_scale,
-                    const std::vector<OrbbecEgoImuSample>& samples, uint32_t capture_epoch, float temperature_c)
+                    const std::vector<OrbbecEgoImuSample>& samples, uint32_t capture_epoch,
+                    std::optional<float> temperature_c)
                  {
+                     if (temperature_c && !std::isfinite(*temperature_c))
+                         throw py::value_error("EGO IMU temperature must be finite or None");
                      OrbbecEgoImuBatchT native;
                      native.sensor = sensor;
                      native.sequence_number = sequence_number;
@@ -51,12 +55,13 @@ inline void bind_orbbec_ego(py::module& m)
                      native.full_scale = full_scale;
                      native.samples = samples;
                      native.capture_epoch = capture_epoch;
-                     native.temperature_c = temperature_c;
+                     if (temperature_c)
+                         native.temperature_c = *temperature_c;
                      return pack<OrbbecEgoImuBatch>(native);
                  }),
              py::arg("sensor") = OrbbecEgoImuSensor_Accel, py::arg("sequence_number") = 0, py::arg("sample_rate_hz") = 0,
              py::arg("full_scale") = 0.0f, py::arg("samples") = std::vector<OrbbecEgoImuSample>{},
-             py::arg("capture_epoch") = 0, py::arg("temperature_c") = 0.0f)
+             py::arg("capture_epoch") = 0, py::arg("temperature_c") = py::none())
         .def_property_readonly("sensor", field(&OrbbecEgoImuBatch::sensor))
         .def_property_readonly("sequence_number", field(&OrbbecEgoImuBatch::sequence_number))
         .def_property_readonly("sample_rate_hz", field(&OrbbecEgoImuBatch::sample_rate_hz))
@@ -77,7 +82,12 @@ inline void bind_orbbec_ego(py::module& m)
                                    return values;
                                })
         .def_property_readonly("capture_epoch", field(&OrbbecEgoImuBatch::capture_epoch))
-        .def_property_readonly("temperature_c", field(&OrbbecEgoImuBatch::temperature_c));
+        .def_property_readonly("temperature_c",
+                               [](const Serialized<OrbbecEgoImuBatch>& self) -> py::object
+                               {
+                                   const auto temperature = self->temperature_c();
+                                   return temperature ? py::cast(*temperature) : py::none();
+                               });
 
     bind_record<OrbbecEgoImuBatchRecord, OrbbecEgoImuBatch>(m, "OrbbecEgoImuBatchRecord", "OrbbecEgoImuBatch");
 

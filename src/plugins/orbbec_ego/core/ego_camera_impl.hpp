@@ -20,6 +20,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -105,7 +106,7 @@ private:
         std::vector<core::OrbbecEgoImuSample> samples;
         uint64_t sequence = 0;
         int64_t first_local_ns = 0;
-        float latest_temperature_c = 0.0f;
+        std::optional<float> latest_temperature_c;
     };
 
     static constexpr size_t kMaxQueuedEvents = 4096;
@@ -174,7 +175,10 @@ private:
     void publish_periodic_device_state(const std::string& final_error = {}, bool direct = false);
 
     // IMU capture.
-    void add_imu_sample(core::OrbbecEgoImuSensor sensor, const OBFloat3D& value, float temperature, uint64_t timestamp_us);
+    void add_imu_sample(core::OrbbecEgoImuSensor sensor,
+                        const OBFloat3D& value,
+                        std::optional<float> temperature,
+                        uint64_t timestamp_us);
     void flush_imu(core::OrbbecEgoImuSensor sensor);
     void start_imu();
     void wait_for_auxiliary_readiness();

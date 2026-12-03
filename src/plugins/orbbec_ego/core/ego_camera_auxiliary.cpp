@@ -10,6 +10,7 @@
 
 #include <oxr_utils/os_time.hpp>
 
+#include <cmath>
 #include <iostream>
 #include <iterator>
 #include <optional>
@@ -25,6 +26,24 @@ using detail::to_ob_sensor;
 
 namespace
 {
+
+template <typename ImuFrame>
+std::optional<float> read_imu_temperature(const ImuFrame& frame)
+{
+    try
+    {
+        const auto temperature = frame.getTemperature();
+        if (std::isfinite(temperature))
+            return temperature;
+    }
+    catch (const ob::Error& error)
+    {
+        const auto type = error.getExceptionType();
+        if (type != OB_EXCEPTION_TYPE_NOT_IMPLEMENTED && type != OB_EXCEPTION_TYPE_UNSUPPORTED_OPERATION)
+            throw;
+    }
+    return std::nullopt;
+}
 
 OBIMUSampleRate imu_rate(uint32_t rate)
 {
@@ -239,7 +258,7 @@ void EgoCamera::Impl::drain_events()
 
 void EgoCamera::Impl::add_imu_sample(core::OrbbecEgoImuSensor sensor,
                                      const OBFloat3D& value,
-                                     float temperature,
+                                     std::optional<float> temperature,
                                      uint64_t timestamp_us)
 {
     auto& pending = sensor == core::OrbbecEgoImuSensor_Accel ? accel_pending_ : gyro_pending_;
@@ -268,7 +287,8 @@ void EgoCamera::Impl::flush_imu(core::OrbbecEgoImuSensor sensor)
     batch.full_scale =
         sensor == core::OrbbecEgoImuSensor_Accel ? config_.accel_full_scale_g : config_.gyro_full_scale_dps;
     batch.capture_epoch = capture_epoch_;
-    batch.temperature_c = pending.latest_temperature_c;
+    if (pending.latest_temperature_c)
+        batch.temperature_c = *pending.latest_temperature_c;
     batch.samples.swap(pending.samples);
     enqueue(ImuEvent{ std::move(batch), local_ns, device_ns });
 }
@@ -296,7 +316,7 @@ void EgoCamera::Impl::start_imu()
                                      {
                                          const auto frame = raw->as<ob::AccelFrame>();
                                          add_imu_sample(core::OrbbecEgoImuSensor_Accel, frame->getValue(),
-                                                        frame->getTemperature(), frame->getTimeStampUs());
+                                                        read_imu_temperature(*frame), frame->getTimeStampUs());
                                          if (!active_accel_ready_.exchange(true, std::memory_order_acq_rel))
                                              auxiliary_readiness_wake_.notify_all();
                                      }
@@ -310,7 +330,7 @@ void EgoCamera::Impl::start_imu()
                                      {
                                          const auto frame = raw->as<ob::GyroFrame>();
                                          add_imu_sample(core::OrbbecEgoImuSensor_Gyro, frame->getValue(),
-                                                        frame->getTemperature(), frame->getTimeStampUs());
+                                                        read_imu_temperature(*frame), frame->getTimeStampUs());
                                          if (!active_gyro_ready_.exchange(true, std::memory_order_acq_rel))
                                              auxiliary_readiness_wake_.notify_all();
                                      }
