@@ -131,7 +131,8 @@ int main()
 
     // Every option is tried against the step factory before anything starts; the first refusal is reported.
     std::vector<std::string> tried;
-    const auto make = [&tried](const std::string& spec) {
+    const auto make = [&tried](const std::string& spec)
+    {
         tried.push_back(spec);
         if (spec.rfind("sine-warp", 0) != 0)
             throw std::invalid_argument("unknown GPU step '" + spec + "'");
