@@ -568,7 +568,8 @@ panel of its own, never drawn over a camera picture, and it changes nothing in w
   is drawn at the open hand's scale, so closing the hand does not zoom in.
 - The hands differ in colour and in the shape of their joints (discs on the left hand, diamonds on the right), and
   each half is named under the drawing. A glove that sends nothing leaves a dashed outline and the words "No data
-  from the left glove" (or right). "Not enough valid joints from the left glove" means it reports, but not the wrist and
+  from the left glove" (or right). While there is no current tracking sample at all (none yet, the feed not live,
+  or the last one stale) both halves say "No current tracking data" and name no glove. "Not enough valid joints from the left glove" means it reports, but not the wrist and
   knuckles a drawing is built on. "Left hand, some joints missing" means the hand is drawn without the joints
   flagged invalid: a dashed line bridges a gap, and nothing is drawn past the last valid joint of a finger. The
   drawing's text alternative says the same for both hands.

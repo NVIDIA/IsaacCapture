@@ -76,6 +76,25 @@ describe("HandView with both gloves sending", () => {
   });
 });
 
+describe("HandView easing the size of a hand", () => {
+  it("eases once per sample, however often the panel renders with that sample", () => {
+    vi.useFakeTimers();
+    // A smaller hand: it starts out drawn small, at the size eased from the hand before it, and nothing clamps it.
+    const smaller = handDisplay(syntheticHand("left").map(([x, y, z]) => [x * 0.7, y * 0.7, z * 0.7] as [number, number, number]));
+    const view = mount(handSample(LEFT, RIGHT));
+    const before = discs(view.container);
+    view.rerender(<HandView trackingSample={handSample(smaller, RIGHT)} onHide={view.onHide} />);
+    const eased = discs(view.container);
+    // It is drawn part of the way toward its own size.
+    expect(eased).not.toEqual(before);
+    // The staleness tick renders again with the same, still current, sample: the picture must not move.
+    act(() => {
+      vi.advanceTimersByTime(1_000);
+    });
+    expect(discs(view.container)).toEqual(eased);
+  });
+});
+
 describe("HandView with a glove that sends nothing", () => {
   it("leaves a dashed outline in that half and says so, in the caption and in the text alternative", () => {
     const { container } = mount(handSample(ABSENT_HAND, RIGHT));
@@ -105,8 +124,9 @@ describe("HandView with a glove that sends nothing", () => {
 
   it("shows no hand before any tracking sample has arrived", () => {
     const { container } = mount(null);
-    expect(spoken()).toBe("Both hands as the gloves report them. The left glove sends nothing; the right glove sends nothing.");
-    expect(captions(container)).toEqual(["✗No data from the left glove", "✗No data from the right glove"]);
+    // No sample is not a fault of either glove, so neither is named.
+    expect(spoken()).toBe("Both hands as the gloves report them. No current tracking data for the left hand; none for the right hand.");
+    expect(captions(container)).toEqual(["✗No current tracking data", "✗No current tracking data"]);
     expect(container.querySelectorAll(".hand-view-outline")).toHaveLength(2);
   });
 
@@ -117,7 +137,7 @@ describe("HandView with a glove that sends nothing", () => {
     act(() => {
       vi.advanceTimersByTime(3_000);
     });
-    expect(captions(container)).toEqual(["✗No data from the left glove", "✗No data from the right glove"]);
+    expect(captions(container)).toEqual(["✗No current tracking data", "✗No current tracking data"]);
     expect(container.querySelector(".hand-view-hand--left")).toBeNull();
   });
 });
