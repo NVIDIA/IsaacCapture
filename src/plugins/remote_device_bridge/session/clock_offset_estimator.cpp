@@ -38,14 +38,16 @@ void ClockOffsetEstimator::add_sample(int64_t remote_t_send_ns, int64_t local_t_
 
 void ClockOffsetEstimator::add_two_way_sample(int64_t t1_ns, int64_t t2_ns, int64_t t3_ns, int64_t t4_ns)
 {
-    const int64_t rtt_ns = saturating_sub(saturating_sub(t4_ns, t1_ns), saturating_sub(t3_ns, t2_ns));
+    // Exact in 128 bits, clamped once at the end: clamping the differences first would change the result (a halved
+    // clamp, or an RTT whose sign flips).
+    const __int128 rtt_ns = (static_cast<__int128>(t4_ns) - t1_ns) - (static_cast<__int128>(t3_ns) - t2_ns);
     if (rtt_ns < 0)
     {
         return;
     }
     // local - remote, the same sign as the one-way offset.
-    const int64_t offset_ns = saturating_add(saturating_sub(t1_ns, t2_ns), saturating_sub(t4_ns, t3_ns)) / 2;
-    m_exchanges.push_back(Exchange{ rtt_ns, offset_ns });
+    const __int128 offset_ns = ((static_cast<__int128>(t1_ns) - t2_ns) + (static_cast<__int128>(t4_ns) - t3_ns)) / 2;
+    m_exchanges.push_back(Exchange{ clamp_to_int64(rtt_ns), clamp_to_int64(offset_ns) });
     if (m_exchanges.size() > m_two_way_window)
     {
         m_exchanges.pop_front();

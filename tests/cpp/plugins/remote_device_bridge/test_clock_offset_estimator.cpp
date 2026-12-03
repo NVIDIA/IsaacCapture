@@ -219,7 +219,8 @@ TEST_CASE("Clock arithmetic on extreme wire times clamps instead of overflowing"
     two_way.add_two_way_sample(kMin, kMax, kMax, 0);
     CHECK(two_way.offset_source() == ClockOffsetEstimator::Source::TwoWay);
     CHECK(two_way.rtt_last_ns() == kMax);
-    CHECK(two_way.offset_ns() == kMin / 2);
+    // ((t1 - t2) + (t4 - t3)) / 2 is about -1.5 * 2^63 exactly, so it clamps to the minimum.
+    CHECK(two_way.offset_ns() == kMin);
 }
 
 TEST_CASE("The one-way window cutoff saturates on extreme receive times", "[remote_device_bridge][unit]")
@@ -233,4 +234,28 @@ TEST_CASE("The one-way window cutoff saturates on extreme receive times", "[remo
     CHECK(one_way.offset_ns() == kMin + 10);
     one_way.add_sample(-5, kMin + 30);
     CHECK(one_way.offset_ns() == kMin + 10);
+}
+
+TEST_CASE("The two-way offset and RTT are exact before they are clamped", "[remote_device_bridge][unit]")
+{
+    constexpr int64_t kMin = std::numeric_limits<int64_t>::min();
+    constexpr int64_t kMax = std::numeric_limits<int64_t>::max();
+
+    // (t1 - t2) + (t4 - t3) = 2 * kMax - 18 does not fit in int64, its half kMax - 9 does.
+    ClockOffsetEstimator large;
+    large.add_two_way_sample(kMax - 10, 0, 0, kMax - 8);
+    CHECK(large.offset_source() == ClockOffsetEstimator::Source::TwoWay);
+    CHECK(large.rtt_last_ns() == 2);
+    CHECK(large.offset_ns() == kMax - 9);
+
+    ClockOffsetEstimator small;
+    small.add_two_way_sample(kMin + 8, 0, 0, kMin + 10);
+    CHECK(small.offset_ns() == kMin + 9);
+
+    // t4 - t1 = 2^63 + 5 and t3 - t2 = 2^63 + 10 both clamp to kMax, but the RTT is -5: the exchange is discarded,
+    // not kept as a zero-RTT best exchange.
+    ClockOffsetEstimator negative;
+    negative.add_two_way_sample(kMin, kMin, 10, 5);
+    CHECK(negative.offset_source() == ClockOffsetEstimator::Source::OneWay);
+    CHECK(negative.rtt_min_ns() == 0);
 }

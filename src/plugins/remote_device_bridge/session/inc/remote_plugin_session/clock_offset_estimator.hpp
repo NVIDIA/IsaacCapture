@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -109,33 +110,24 @@ private:
     State m_state = State::Waiting;
 };
 
-//! a + b clamped to the int64_t range. Clock arithmetic uses it because times come off the wire, where a peer may
-//! send any value.
-inline int64_t saturating_add(int64_t a, int64_t b)
+//! `value` clamped to the int64_t range. Clock arithmetic is done exactly in 128 bits and clamped once, because times
+//! come off the wire, where a peer may send any value.
+inline int64_t clamp_to_int64(__int128 value)
 {
-    if (b > 0 && a > std::numeric_limits<int64_t>::max() - b)
-    {
-        return std::numeric_limits<int64_t>::max();
-    }
-    if (b < 0 && a < std::numeric_limits<int64_t>::min() - b)
-    {
-        return std::numeric_limits<int64_t>::min();
-    }
-    return a + b;
+    return static_cast<int64_t>(
+        std::clamp<__int128>(value, std::numeric_limits<int64_t>::min(), std::numeric_limits<int64_t>::max()));
 }
 
-//! a - b clamped to the int64_t range; see saturating_add.
+//! a + b clamped to the int64_t range.
+inline int64_t saturating_add(int64_t a, int64_t b)
+{
+    return clamp_to_int64(static_cast<__int128>(a) + b);
+}
+
+//! a - b clamped to the int64_t range.
 inline int64_t saturating_sub(int64_t a, int64_t b)
 {
-    if (b < 0 && a > std::numeric_limits<int64_t>::max() + b)
-    {
-        return std::numeric_limits<int64_t>::max();
-    }
-    if (b > 0 && a < std::numeric_limits<int64_t>::min() + b)
-    {
-        return std::numeric_limits<int64_t>::min();
-    }
-    return a - b;
+    return clamp_to_int64(static_cast<__int128>(a) - b);
 }
 
 //! True when a mapped sample time is older than now - max_age; max_age <= 0 disables the guard. After a link
