@@ -5,7 +5,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
-#include <pose_engine_cuvslam/cuvslam_trust.hpp>
+#include <pose_engine_cuvslam_trust/cuvslam_trust.hpp>
 
 #include <array>
 #include <cmath>
@@ -98,11 +98,11 @@ CuvslamTrust anchored()
     return trust;
 }
 
-// The identity moved @p metres along X and turned @p degrees about Z.
-Transform moved(double metres, double degrees)
+// The identity moved @p meters along X and turned @p degrees about Z.
+Transform moved(double meters, double degrees)
 {
     const double half = degrees * std::numbers::pi / 360.0;
-    return Transform{ { metres, 0.0, 0.0 }, { 0.0, 0.0, std::sin(half), std::cos(half) } };
+    return Transform{ { meters, 0.0, 0.0 }, { 0.0, 0.0, std::sin(half), std::cos(half) } };
 }
 
 } // namespace

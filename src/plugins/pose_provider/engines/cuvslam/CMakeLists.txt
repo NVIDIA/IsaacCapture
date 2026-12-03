@@ -15,6 +15,9 @@ set(CUVSLAM_CUDA_LIBRARY_DIR "" CACHE PATH
     "Directory of the CUDA runtime, cuBLAS, cuSOLVER and cuSPARSE libraries that libcuvslam.so needs; empty uses the \
 CUDA toolkit's")
 
+# The trust rules need no SDK, so every build defines them and pose_provider_tests checks them.
+add_subdirectory(trust)
+
 if(POSE_ENGINE_CUVSLAM)
     find_package(Threads REQUIRED)
 
@@ -53,12 +56,9 @@ if(POSE_ENGINE_CUVSLAM)
         cuvslam_calibration.hpp
         cuvslam_engine.cpp
         cuvslam_engine.hpp
-        inc/pose_engine_cuvslam/cuvslam_trust.hpp
     )
 
     target_include_directories(pose_engine_cuvslam
-        INTERFACE
-            $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/inc>
         PRIVATE
             ${POSE_ENGINE_CUVSLAM_INCLUDE_DIRS}
     )
@@ -69,6 +69,7 @@ if(POSE_ENGINE_CUVSLAM)
         PRIVATE
             ${POSE_ENGINE_CUVSLAM_LIBRARIES}
             ${cuda_libraries}
+            pose_provider::pose_engine_cuvslam_trust
             Threads::Threads
     )
 

@@ -12,6 +12,7 @@ add_executable(pose_provider_tests
     mcap_impl.cpp
     test_camera_input.cpp
     test_camera_reader_input.cpp
+    test_cuvslam_trust.cpp
     test_pose_provider.cpp
     test_stub_contract.cpp
     test_undistort.cpp
@@ -25,6 +26,7 @@ target_link_libraries(pose_provider_tests
         mcap::mcap
         pose_provider::pose_camera_input
         pose_provider::pose_camera_reader
+        pose_provider::pose_engine_cuvslam_trust
         pose_provider::pose_engine_stub
         pose_provider::pose_provider_core
         pose_provider::pose_provider_testing

@@ -5,10 +5,9 @@
 // Odometry::Track() per accepted group in admission order; CuvslamTrust decides what each result reports.
 #pragma once
 
-#include "inc/pose_engine_cuvslam/cuvslam_trust.hpp"
-
 #include <cuvslam/cuvslam2.h>
 #include <pose_engine_api/pose_engine.hpp>
+#include <pose_engine_cuvslam_trust/cuvslam_trust.hpp>
 
 #include <condition_variable>
 #include <cstddef>

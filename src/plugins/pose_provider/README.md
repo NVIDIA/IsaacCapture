@@ -22,6 +22,7 @@ stream through an interchangeable pose estimation engine.
 | `undistort/` | `pose_provider::pose_undistort` | Undistortion of one camera image to a distortion-free pinhole of the same size and optical frame: the widest valid output calibration, its map and bilinear `Gray8` resampling |
 | `engines/stub/` | `pose_provider::pose_engine_stub` | Adapter of the full contract with no engine library behind it |
 | `engines/cuvslam/` | `pose_provider::pose_engine_cuvslam` | In-process cuVSLAM stereo visual odometry adapter; user-built only |
+| `engines/cuvslam/trust/` | `pose_provider::pose_engine_cuvslam_trust` | Header-only trust rules of the cuVSLAM adapter and its SlamWorld anchoring, on plain values; needs no cuVSLAM SDK, so every build has it |
 | `core/` | `pose_provider::pose_provider_core` | `PoseProvider`: one run's lifecycle, camera input, setup resolution, input preparation, pose output, run log, status and failure handling around one engine adapter; links no adapter |
 | `app/` | `pose_provider_plugin` | The plugin executable; links the adapter that `POSE_ENGINE_TARGET` names and the `CameraReader` camera input. Its manifest is [`plugin.yaml`](plugin.yaml) |
 
@@ -58,8 +59,9 @@ To use an engine adapter instead of the stub, also pass
 `POSE_ENGINE_TARGET` names the adapter that `pose_provider_plugin` links: the one enabled
 adapter, or the stub. `pose_provider_tests` checks the stub against the engine contract, a
 scripted camera input and the `CameraReader` input against the camera input contract, the
-latter against a `Publisher` and an `Endpoint` in the test process, and the undistortion on
-synthetic lenses, and runs `PoseProvider` on a scripted camera input with the stub and with
+latter against a `Publisher` and an `Endpoint` in the test process, the undistortion on
+synthetic lenses and the cuVSLAM adapter's trust rules on hand-written poses and
+covariances, and runs `PoseProvider` on a scripted camera input with the stub and with
 a scripted engine, with an output that records what it would publish and a run log it reads
 back; the `pose_engine_*` tests check adapter registration. The build places
 `pose_provider_plugin` beside a copy of `plugin.yaml` in `build/src/plugins/pose_provider/`,
@@ -315,9 +317,8 @@ CMake finds (`CUDAToolkit_ROOT` selects one); their majors can differ. Without a
 `CUVSLAM_CUDA_LIBRARY_DIR` to a directory holding those libraries, such as the `nvidia/cu13/lib`
 directory that NVIDIA's CUDA 13 Python wheels install. `CUDA_VISIBLE_DEVICES` selects the GPU.
 
-With the adapter, the build also has `pose_provider_cuvslam_tests`: unit tests of the adapter's
-trust check and anchoring, and cases that run `PoseProvider` with cuVSLAM on a scripted camera input
-of synthetic stereo images, which need a GPU. Build it with
+With the adapter, the build also has `pose_provider_cuvslam_tests`: cases that run `PoseProvider`
+with cuVSLAM on a scripted camera input of synthetic stereo images, which need a GPU. Build it with
 `cmake --build build --target pose_provider_cuvslam_tests`.
 `ctest --test-dir build -L pose_provider` runs it with the plugin's other tests, and `-L gpu`
 selects the GPU cases.
