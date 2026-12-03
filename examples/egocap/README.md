@@ -546,13 +546,23 @@ uv run python tools/cloudxr_session.py restart   # stop, then start
 ```
 
 - **`status`** changes nothing. It exits 0 when a runtime is serving and 3 when not, and then lists processes an
-  earlier run left behind.
+  earlier run left behind. Its `headset:` line says whether the headset is streaming, in the service's own words.
+  In the few seconds after a start the service has not reported yet, and the line says "not reported yet ...
+  ask again in a few seconds"; a service started without `--setup-oob` never reports. While the service waits
+  for something done at the headset the line says what, and for how long nothing has changed: "Put the headset
+  on and bring its browser with the CloudXR page to the front (leave any other application)" while it verifies
+  or opens the browser, to put it on or wake it while it sleeps, and to connect the cable and accept the USB
+  debugging prompt while the headset is not seen over USB. The service waits in these states for as long as it
+  takes, and neither it nor this tool restarts anything by itself: with another application in front the page
+  cannot stream, and it resumes once the browser is in front again. If it stays, run `restart`.
 - **`start`** runs the service's own entry point, `python -m isaaccapture.cloudxr.service start --setup-oob
   --usb-local` (the headset set up over its USB cable, as [`capture_server/README.md`](capture_server/README.md)
   describes), from the built checkout in `ISAAC_ROOT` where that is set. What follows a bare `--` replaces those
   options and is passed on as it is: `start -- --accept-eula --setup-oob --usb-local` the first time, to accept the
   CloudXR license; `start -- --setup-oob` for a headset on Wi-Fi. It refuses when a service is already there, and
-  on a failure prints the end of the service's log.
+  on a failure prints the end of the service's log. It waits (90 s by default, `--timeout`) only for the runtime
+  to be ready, not for the headset: its last lines say to bring the headset's browser to the front, and `status`
+  tells when the headset streams.
 - **`stop`** lists the processes it would stop and asks; `--yes` skips the question, and where there is nobody to
   ask (a script, a pipe) nothing is stopped without it. Run it without `--yes` first and read the list: the lines
   marked `service`, `runtime` or `helper` are the processes that will be ended, together with what one that
