@@ -3,6 +3,8 @@
 
 #include "inc/gpu_ops/rectify.hpp"
 
+#include "inc/gpu_ops/rectify_grid.hpp"
+
 #include <utility>
 
 namespace camera_bridge
@@ -49,6 +51,10 @@ std::string RectifyStep::prepare(const ImageSize& input)
         return file + " was made for a " + std::to_string(table.source.width) + "x" +
                std::to_string(table.source.height) + " picture, not the " + std::to_string(input.width) + "x" +
                std::to_string(input.height) + " one this step receives";
+    if (!rectify_output_fits_grid(table.output.width, table.output.height))
+        return file + " has a " + std::to_string(table.output.width) + "x" + std::to_string(table.output.height) +
+               " output, above the " + std::to_string(kRectifyMaxOutputWidth) + "x" +
+               std::to_string(kRectifyMaxOutputHeight) + " this step can produce";
     const size_t luma_bytes = table.luma.size() * sizeof(RemapEntry);
     const size_t chroma_bytes = table.chroma.size() * sizeof(RemapEntry);
     if (cudaMalloc(reinterpret_cast<void**>(&m_luma), luma_bytes) != cudaSuccess ||
