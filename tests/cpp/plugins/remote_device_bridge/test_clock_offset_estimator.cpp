@@ -221,3 +221,16 @@ TEST_CASE("Clock arithmetic on extreme wire times clamps instead of overflowing"
     CHECK(two_way.rtt_last_ns() == kMax);
     CHECK(two_way.offset_ns() == kMin / 2);
 }
+
+TEST_CASE("The one-way window cutoff saturates on extreme receive times", "[remote_device_bridge][unit]")
+{
+    constexpr int64_t kMin = std::numeric_limits<int64_t>::min();
+
+    // local_t_recv - window would overflow below kMin + window; the samples stay and the estimate is defined.
+    ClockOffsetEstimator one_way(200, 5'000'000'000);
+    one_way.add_sample(0, kMin + 20);
+    one_way.add_sample(0, kMin + 10);
+    CHECK(one_way.offset_ns() == kMin + 10);
+    one_way.add_sample(-5, kMin + 30);
+    CHECK(one_way.offset_ns() == kMin + 10);
+}
