@@ -946,6 +946,12 @@ bool serve_client(std::unique_ptr<ITransport> transport,
         logger()->error("[bridge c{}] fatal: {}", client_id, e.what());
         ok = false;
     }
+    catch (...)
+    {
+        // Nothing may unwind out of a child into the parent's code (BridgeServer::run would stop its siblings).
+        logger()->error("[bridge c{}] fatal: unknown exception", client_id);
+        ok = false;
+    }
     logger()->info("[bridge c{}] session closed", client_id);
     return ok;
 }
@@ -1166,7 +1172,14 @@ void BridgeServer::admit_client(std::unique_ptr<ITransport> client, const std::s
                 _exit(1);
             }
             m_listener.close();
-            send_bridge_full(*client);
+            try
+            {
+                send_bridge_full(*client);
+            }
+            catch (...)
+            {
+                // Nothing may unwind out of a child into the parent's code.
+            }
             _exit(0);
         }
         if (pid < 0)

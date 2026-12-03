@@ -68,8 +68,9 @@ struct FakeBehavior
     int left_push_delay_ms = 0; //!< left-hand pushes only take this long
     XrResult hand_create_result = XR_SUCCESS; //!< xrCreatePushDeviceNV result the fake reports
     int pull_update_delay_ms = 0; //!< stands in for the OpenXR work of a real pull update
-    int session_create_delay_ms = 0; //!< the session factory takes this long, like an OpenXR session waiting for a
-                                     //!< headset
+    //! The session factory takes this long, like an OpenXR session waiting for a headset.
+    int session_create_delay_ms = 0;
+    std::string session_throws_for; //!< the session factory throws a non-std exception for this app name
 };
 FakeBehavior g_fake;
 
@@ -240,6 +241,10 @@ public:
         : m_pull(requirements.wrist_tracking_pull)
     {
         std::this_thread::sleep_for(Ms(g_fake.session_create_delay_ms));
+        if (app_name == g_fake.session_throws_for)
+        {
+            throw 42; // not a std::exception
+        }
         log_event("session open app=" + app_name);
     }
     ~FakeSession() override
@@ -759,6 +764,27 @@ TEST_CASE("A push that blocks longer than the peer timeout does not drop the cli
     CHECK(stayed);
     CHECK(bridge.count("push hand left") >= 50); // pushes resumed after the slow one
     CHECK(bridge.count("peer timeout") == 0);
+}
+
+TEST_CASE("A non-std exception in one client's process ends only that client", "[remote_device_bridge][unit]")
+{
+    g_fake.session_throws_for = "thrower";
+    BridgeProcess bridge;
+    g_fake = {};
+    std::unique_ptr<RemotePluginSession> healthy = connect(bridge.port(), "healthy");
+    auto hand = healthy->create_hand_tracking_push_channel(XR_HAND_LEFT_EXT);
+    const Streamer streamer(*hand);
+    REQUIRE(bridge.wait_log("push hand left"));
+
+    REQUIRE_THROWS(connect(bridge.port(), "thrower")); // its process ends without an ACK
+    REQUIRE(bridge.wait_log("exited (status 1)"));
+    const size_t before = bridge.count("push hand left");
+    std::this_thread::sleep_for(Ms(500));
+    INFO("bridge log:\n" << bridge.log());
+    CHECK(healthy->connected());
+    CHECK(bridge.count("push hand left") >= before + 20);
+    CHECK(bridge.count("exited (signal") == 0);
+    CHECK(bridge.count("[bridge c1] session closed") == 0);
 }
 
 TEST_CASE("Killing one client process leaves the bridge and the other clients running", "[remote_device_bridge][unit]")
