@@ -124,7 +124,8 @@ contains `,`, and the group contains no `:`.
   A camera that states all four, as the profile below takes them, reaches Ready; a stream
   without a lens or pose fails the run with `Setup`.
 - **Not supported:** formats other than `GRAY8` and `RGBA8`, more than one camera, and IMU
-  input; streams in GPU memory are not supported yet.
+  input; streams in GPU memory are not supported yet. An image that its camera SDK flags as
+  suspect (`IMAGE_FLAG_SDK_WARNING`) is used like any other: the flag is not read.
 
 The built-in camera profile takes `Gray8` global-shutter stereo. A stream that states a
 rolling shutter, or states no shutter or no timed event, fails the run with `Setup`; a
