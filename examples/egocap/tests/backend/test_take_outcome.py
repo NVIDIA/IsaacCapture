@@ -27,6 +27,7 @@ from egocap_web.take_outcome import (
     public_notes,
 )
 from recording_service import Disposition, EpisodeResult, PendingEpisode, QcDecision
+from recording_service.recording_service import ENCODER_STILL_RUNNING
 
 ROOT = Path("/data/recordings")
 SESSION = "session_20261125-101500_abc123"
@@ -721,7 +722,7 @@ def test_a_note_about_an_encoder_is_said_as_well_as_the_note_it_was_appended_to(
 # --- a take whose video encoder did not stop ----------------------------------------------------
 
 #: The recorder's note on a take whose discard found an encoder still running after it was killed.
-_STILL_RUNNING = "encoder still running after it was killed; data kept, restart the recorder"
+_STILL_RUNNING = ENCODER_STILL_RUNNING
 _RUNNING = (
     "A video encoder of this take was still running when the take was stopped. Discard the take again; if that "
     "fails, restart the backend."

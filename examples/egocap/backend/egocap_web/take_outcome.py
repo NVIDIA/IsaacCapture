@@ -33,6 +33,7 @@ from egocap.recording.episode_layout import (
     EpisodeManifest,
 )
 from recording_service import Disposition, EpisodeResult, PendingEpisode
+from recording_service.recording_service import ENCODER_STILL_RUNNING
 
 from .readiness_text import readiness_sentence
 from .recording_adapter import MANUS_GLOVE_SOURCE, PICO_CONTROLLER_SOURCE
@@ -299,9 +300,9 @@ _VIDEO_UNFINISHED = (
     "A video encoder did not confirm that it finished this take's video, so the take was not saved. Discard the "
     "take; that also stops the encoder."
 )
-#: How the recorder's note begins, or what it appends, when a take's data was being removed and an encoder was
-#: still running after it was asked to stop, terminated and killed. Nothing this backend can do ends that.
-_ENCODER_STILL_RUNNING = "encoder still running after it was killed"
+#: The recorder's own note, whole or appended to another, when a take's data was being removed and an encoder
+#: was still running after it was asked to stop, terminated and killed. Nothing this backend can do ends that.
+_ENCODER_STILL_RUNNING = ENCODER_STILL_RUNNING
 _ENCODER_RUNNING = (
     "A video encoder of this take was still running when the take was stopped. Discard the take again; if that "
     "fails, restart the backend."
