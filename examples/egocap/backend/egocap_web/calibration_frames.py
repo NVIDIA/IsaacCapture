@@ -129,16 +129,28 @@ class WatchedLiveKitSource:
         self._frames = frames
         self._before_join = before_join
 
+    def stand(self) -> None:
+        """Have the source keep the video room joined between takes."""
+        self._source.stand()
+
+    def problem(self) -> str | None:
+        """Why a take's video could not begin now, as the source says it; None when it could."""
+        return self._source.problem()
+
+    async def close(self) -> None:
+        """Have the source leave the video room for good: the frames noted are of a room that was left."""
+        try:
+            await self._source.close()
+        finally:
+            self._frames.clear()
+
     async def prepare(self) -> None:
-        """Join the room before the take's storage opens, as the source does, once anything that had to
-        leave for the take has left."""
+        """Have the take's video ready before its storage opens, as the source does, once anything that had
+        to end for the take has ended. ``before_join`` is awaited before every take's video begins, whether
+        or not the source joins a room for it."""
         if self._before_join is not None:
             await self._before_join()
         await self._source.prepare()
-
-    def joined(self) -> bool:
-        """Whether the take being started gets video from the room, as the source answers it."""
-        return self._source.joined()
 
     def start(self, ingress: Any, on_failure: Callable[[str], None]) -> None:
         """Begin feeding the take, through an ingress that notes each frame."""

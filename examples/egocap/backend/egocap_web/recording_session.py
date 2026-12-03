@@ -298,8 +298,8 @@ class RecordingSessionCoordinator:
         self._scan_failure: str | None = None
         # One read at a time, so a read that started earlier can never overwrite the result of a later one.
         self._scan_lock = asyncio.Lock()
-        # Optional LiveKit video for each take: joined before storage opens, fed after the ingress starts, left
-        # before the ingress is retired.
+        # Optional LiveKit video for each take: ready before the take is admitted (the application's source
+        # stands in the room between takes), fed from the press, its feed ended as the ingress is closed.
         self._livekit_source = livekit_source
         # The station's estimated delay per tracking source, applied to every take's tracking times.
         self._tracking_latency = dict(tracking_latency or {})
@@ -364,9 +364,8 @@ class RecordingSessionCoordinator:
         self.on_episode_starting: Callable[[], None] | None = None
         # The starts that were asked for and have not been answered yet.
         self._takes_asked = 0
-        #: Called when a take's data begins: where the take was asked for when its cameras all come through
-        #: capture, and once it can write when it has video from a room. A take announced here that then does
-        #: not start is followed by ``on_episode_not_started``.
+        #: Called when a take's data begins: where the take was asked for. A take announced here that then
+        #: does not start is followed by ``on_episode_not_started``.
         self.on_episode_started: Callable[[], None] | None = None
         #: Called when a take announced by ``on_episode_started`` did not start after all, and holds nothing.
         self.on_episode_not_started: Callable[[], None] | None = None
@@ -437,10 +436,12 @@ class RecordingSessionCoordinator:
         return await asyncio.shield(task)
 
     async def _until_room_left(self, work: Coroutine[Any, Any, _T]) -> _T:
-        """Run an operation's work, and end only once a leave of the video room it began has finished.
+        """Run an operation's work, and end only once the take's video source, which it began to stop, has
+        stopped.
 
-        A take is cut and finished while its room is being left (``_leave_room``); the operation that follows,
-        the next take's join or a live check among them, still finds the room left, as it always did.
+        A take is cut and finished while its video source is stopped (``_leave_room``): the recorder's own
+        source ends its feed and stays in the room, a source joined for one use leaves it. The operation that
+        follows finds the source stopped either way.
         """
         try:
             return await work
@@ -448,17 +449,16 @@ class RecordingSessionCoordinator:
             await self._room_left()
 
     def _leave_room(self) -> None:
-        """Begin leaving the video room without waiting for it; ``_room_left`` waits.
+        """Begin stopping the take's video source without waiting for it; ``_room_left`` waits.
 
-        Leaving waits on the network, and nothing that finishes a take needs the room: the take is drained,
-        sealed and checked meanwhile.
+        Stopping can wait on the network (a source that leaves its room), and nothing that finishes a take
+        needs it: the take is drained, sealed and checked meanwhile.
         """
         if self._room_leave is None or self._room_leave.done():
             self._room_leave = asyncio.create_task(self._leave_quietly())
 
     async def _leave_quietly(self) -> None:
-        """Stop the video source and leave its room; what that raises is logged and fails neither a take
-        nor a shutdown."""
+        """Stop the take's video source; what that raises is logged and fails neither a take nor a shutdown."""
         assert self._livekit_source is not None
         try:
             await self._livekit_source.stop()
@@ -466,7 +466,7 @@ class RecordingSessionCoordinator:
             logger.exception("leaving the video room failed")
 
     async def _room_left(self) -> None:
-        """Wait for a leave of the video room that is under way; returns at once when there is none."""
+        """Wait for a stop of the video source that is under way; returns at once when there is none."""
         leave = self._room_leave
         if leave is None:
             return
@@ -690,13 +690,12 @@ class RecordingSessionCoordinator:
             raise
 
     async def _start_episode_with_storage(self, frozen_context: TaskContext) -> EpisodeInfo:
-        """Start the take from where it was asked for: hold what capture delivers, then open what writes it.
+        """Start the take from where it was asked for: hold what is captured, then open what writes it.
 
-        A take whose cameras all reach the recorder through capture begins here, at the press. Its ingress
-        holds the tracking and the pictures while storage opens and the encoders start, and hands them over
-        in order once the take can write. Video from a room is fed only then (a decoded frame is too large to
-        hold), so a take with such video begins then, tracking and video together: tracking that began
-        earlier would have the capture checks judge the cameras over a span they were not recorded for.
+        The take begins here, at the press. Its ingress holds the tracking and the pictures capture delivers,
+        and the frames of the video room the recorder already stands in, while storage opens and the encoders
+        start, and hands them over in order once the take can write. Tracking and video begin together: the
+        capture checks judge a camera over the take's span.
         """
         # A callable is resolved per take: LiveKit frame sizes are known only once the session has started.
         ingress = RecordingIngress(
@@ -704,10 +703,24 @@ class RecordingSessionCoordinator:
             queue_bytes=self._queue_bytes() if callable(self._queue_bytes) else self._queue_bytes,
             convert=partial(convert_raw_item, latency=self._tracking_latency),
         )
+        # Whom a failure of the video feed is told to: the episode once there is one. Before that the take is
+        # only held, so the feed's failure closes the ingress and the start refuses with the feed's reason.
+        episode_of: list[tuple[_RecordingService, str]] = []
+        feed_failures: list[str] = []
+
+        def video_failed(message: str) -> None:
+            """Settle the take the feed failed under, or fail the start that has no take yet."""
+            if episode_of:
+                self._schedule_failure_settlement(*episode_of[0], message)
+            else:
+                feed_failures.append(message)
+                ingress.close()
+
         try:
-            if self._livekit_source is None or not self._livekit_source.joined():
-                self._begin_take(ingress)
-            return await self._open_take(frozen_context, ingress)
+            self._begin_take(ingress)
+            if self._livekit_source is not None:
+                self._livekit_source.start(ingress, video_failed)
+            return await self._open_take(frozen_context, ingress, episode_of, feed_failures)
         except BaseException:
             # A start that ended before its ingress was given an episode leaves nothing behind: what was held
             # is dropped with the ingress. One that failed later keeps its ingress, as a take that records.
@@ -730,9 +743,16 @@ class RecordingSessionCoordinator:
             if self.on_episode_not_started is not None:
                 self.on_episode_not_started()
 
-    async def _open_take(self, frozen_context: TaskContext, ingress: RecordingIngress) -> EpisodeInfo:
+    async def _open_take(
+        self,
+        frozen_context: TaskContext,
+        ingress: RecordingIngress,
+        episode_of: list[tuple[_RecordingService, str]],
+        feed_failures: list[str],
+    ) -> EpisodeInfo:
         """Open storage, start the episode and give ``ingress`` to it; refuse, with the episode settled,
-        when the start was overtaken meanwhile."""
+        when the start was overtaken meanwhile. ``episode_of`` is given the episode for the video feed's
+        failures; ``feed_failures`` holds what the feed failed with while the take was only held."""
         with self._clock.stage("recording session"):
             service = await self._open_storage_if_needed()
         # Recheck readiness/closing intent right after storage finished
@@ -792,23 +812,19 @@ class RecordingSessionCoordinator:
             if settled is not None and settled.disposition is Disposition.RECOVERY_REQUIRED:
                 # The discard could not remove the take, so it waits. Said, for the same reason as above.
                 self._emit_result(settled)
+            if feed_failures:
+                raise CoordinatorBusyError(f"LiveKit video is not ready: {feed_failures[0]}")
             if ingress.failure is not None:
                 raise CoordinatorBusyError(f"the take could not hold what capture delivered: {ingress.failure}")
             raise CoordinatorBusyError("start was superseded before activation")
         episode_id = episode.episode_id
+        # From here a failure of the ingress or of the video feed settles the take, through one path.
+        episode_of.append((service, episode_id))
         ingress.bind(
             partial(service.submit_sample, episode_id),
             lambda message: self._schedule_failure_settlement(service, episode_id, message),
         )
         await ingress.start()
-        if self._current_ingress is not ingress:
-            # A take with video from a room begins here, once it can write: see _start_episode_with_storage.
-            self._begin_take(ingress)
-        if self._livekit_source is not None:
-            # A feed failure settles the take through the same path as an ingress failure.
-            self._livekit_source.start(
-                ingress, lambda message: self._schedule_failure_settlement(service, episode_id, message)
-            )
         return episode
 
     def _schedule_failure_settlement(self, service: _RecordingService, episode_id: str, message: str) -> None:

@@ -127,18 +127,39 @@ A stream that cannot be recorded at all still fails, as before. A report never f
 take, and the page says so: a warning is listed as "Advisory: does not hold recording.", the Devices step reads
 "recording is not blocked", and each sentence above names the recorder as what checks next. A report is one browser's
 observation, and a browser can fail to receive video the recorder would receive (another network path, a codec
-the browser lacks). What refuses a take is the recorder itself, which joins the room when the take starts and
-gives up, with its reason, when a stream sends no frame within ten seconds.
+the browser lacks). What refuses a take is the recorder itself, which stands in the room and says in the
+recording readiness when a camera's video is not arriving.
 
-A check of the backend's own would need one of two things, and neither is built:
+## The recorder stands in the room
 
-- The backend staying in the room between takes: the recorder's receiver joined for as long as the session offers
-  the streams, with a take attaching to that connection. This is a second subscriber to every camera for the whole
-  day (the server forwards each stream once more, and counting frames without decoding them needs the receiver to
-  read transport statistics instead of pictures), plus a reconnect policy the take-length connection does not need.
-- Asking the LiveKit server, through its room service API, whether the publisher is in the room and publishes the
-  track. That carries no media, and needs the server's HTTP API reachable from the backend and a token with the
-  room-administration grant. It says the track is published, not that frames flow.
+The backend joins the room as soon as a capture session offers streams it can record, and stays in it between
+takes: one more subscriber to every recorded camera for as long as the session runs. A take then begins at the
+press. Nothing of the join is waited for at Record: the room, a first frame of every camera checked against its
+configured size, and a usable clock mapping were all had before.
+
+- **Readiness.** While the recorder is not in the room, or a camera's video is not arriving, Record is refused
+  with the reason the page already shows: `video not ready: joining the video room`, `... reconnecting to the
+  video room`, `... <camera>: its sender is not publishing it`, `... <camera>: no frame for N s`, or the clock
+  mapping's own sentence. It is never waited for silently.
+- **Rejoining.** The room is left and joined again, by itself, when the connection is lost, when the session
+  offers other streams, and when the publisher's clock mapping jumped (a jump is remembered for the life of a
+  connection and would refuse every later take). A join that fails is tried again after 0.5 s, 1 s, 2 s and
+  then every 5 s. A camera whose sender stops publishing is not a reason to rejoin: its track comes back by
+  itself. The room is never taken from under a take: a take's own feed ends it, with the reason, and whatever
+  was wrong is dealt with once the take is over.
+- **Between takes** the SDK goes on decoding every stream, which keeps each on its keyframes so that a take can
+  begin with any frame; the recorder re-encodes, so a take need not begin on a keyframe. The decoded frames are
+  counted (that is how a silent camera is noticed) and let go: none is copied, queued or kept.
+- **A take's video** begins with the first frame captured at or after the press. Its frames are held in the
+  take's ingress, with the tracking, while the take's files are opened; the ingress has room for half a second
+  of every stream at its own rate, and a start that outlasts it is refused in words with nothing left recording.
+- **A take's timing evidence** holds the clock mapping in force when the take began and those adopted since,
+  and counts rejected exchanges since then, not since the room was joined.
+- **Leaving.** When the session offers no stream to record any more (capture stopped) and at shutdown. Never
+  per take.
+
+The page's own reports of what its preview receives are unchanged by the second subscriber: each is one
+browser's reception.
 
 ## Joined for a calibration check
 
@@ -152,11 +173,11 @@ exchange and the placing of each frame's time are a take's, and so are the condi
 `timestamp_basis`, `width`, `height` and `fps` in the streams file, a publisher that answers clock-sync requests,
 and CaptureServer on the same computer. Nothing is recorded.
 
-The backend leaves the room when the check is stopped, when no page has asked about it for 20 seconds, when a
+The check leaves the room when it is stopped, when no page has asked about it for 20 seconds, when a
 take starts (the check ends first; a check is refused while a take records), when its video fails, when the
-check has run for ten minutes, and at shutdown. This is an operator's explicit action for a bounded time; it is
-not the standing connection the checklist does without, and between checks and takes the backend is still not
-in the room.
+check has run for ten minutes, and at shutdown. It joins under an identity of its own, beside the recorder
+that stands in the room between takes: the two are separate subscribers, and the rule between them is the
+one there always was, that a check and a take never run together.
 
 Leaving is guarded. The frame receiver disconnects from the room whatever an earlier step of its leave raised,
 and the recorder's source leaves the room whatever stopping its feed raised; both hold for a take as well. What
@@ -210,12 +231,13 @@ corrected video is what the launcher is for.
   subscribed track is called silent.
 - Whether a browser tab that is in view but covered by another window keeps presenting frames; a tab the browser
   reports hidden sends no report.
-- How long the recorder takes to get a take's video ready. It joins the room for every take, and the take's data
-  begins only once the room is joined, every camera has sent a first frame and the clock mapping is usable: the
-  page says `STARTING` until then. None of the three was timed against a real room; the backend logs each
-  (`getting the take's video ready took ... (joining the room ..., first frame of every camera ..., clock
-  mapping ...)`), as a warning when they took over 0.3 s together. Staying in the room between takes would
-  remove the wait; its costs are listed under [Checked before a take](#checked-before-a-take).
+- The recorder standing in the room was exercised against the suite's stand-in for the frame receiver only,
+  over hundreds of takes and tens of room drops, never against a real room. Not measured: what three streams
+  decoded all day cost the PC in processor and memory between takes; whether the real library reports a lost
+  room, a returned track and a clock jump the way the stand-in does; how long a rejoin takes (the backend logs
+  it: `getting the take's video ready took ... (joining the room ..., first frame of every camera ..., clock
+  mapping ...)`, once per join and no longer per take); and how long a real station takes to open a take's
+  files, against the half second of frames the take can hold.
 - The room join for a calibration check was run against the recorder's test stand-in for the frame receiver only,
   never against a real room or publisher. Whether a second viewer from the backend beside the operator's page
   changes what the page receives, and how a LiveKit picture's mapped time and a tracking sample's time lie

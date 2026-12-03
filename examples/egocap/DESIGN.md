@@ -251,9 +251,9 @@ reason, and a take's outcome is
 reported once its check actually completes, not assumed from the stop command alone. A take's
 data ends at the press that stops it; it is then sealed and checked, the page says it is being
 saved, and the next take can start once that is done. A take's data begins at the press that
-starts it when the station's cameras are read by CaptureServer: the recorder holds what is
-captured while it opens the take's files. A take with video from a LiveKit room begins once the
-room is joined and the video can be written, and the page says it is starting until then. The outcome
+starts it: the recorder holds what is captured while it opens the take's files. For video from a
+LiveKit room it stands in the room between takes, so that a take joins nothing; while it is not in
+the room Record is refused with the reason. The outcome
 stays above the cameras until the next take starts, in the backend's own sentences, and an outcome
 the page does not recognise is shown as unknown rather than as kept.
 

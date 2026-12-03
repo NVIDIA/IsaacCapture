@@ -370,10 +370,13 @@ class _UnstampedReceiver:
         self.clock_sync = self._Clock()
         self.counters = {16: StreamCounters()}
         self._sent = False
+        self.may_send = asyncio.Event()
+        self.may_send.set()
 
     async def next_frame_or_lost(self, stream_id, timeout=None):
         if self._sent:
             await asyncio.Event().wait()
+        await self.may_send.wait()
         self._sent = True
         return ReceivedFrame(
             stream_id=stream_id,
@@ -389,6 +392,12 @@ class _UnstampedReceiver:
 class _RealFeedSource(FakeSource):
     """A source whose ``start`` runs the real feed, so its own failure reason reaches the coordinator."""
 
+    def __init__(self, events: list[str], after_start: bool = False) -> None:
+        super().__init__(events)
+        self.receiver = _UnstampedReceiver()
+        if after_start:
+            self.receiver.may_send.clear()
+
     def start(self, ingress, on_failure) -> None:
         super().start(ingress, on_failure)
         stream = p.LiveKitCameraStream(
@@ -400,9 +409,7 @@ class _RealFeedSource(FakeSource):
             track="t",
             timestamp_basis=p.LiveKitTimestampBasis.SENSOR_CAPTURE_MONOTONIC_US,
         )
-        self.feed = LiveKitRecordingFeed(
-            _UnstampedReceiver(), [stream], ingress, {16: "head"}, on_failure=on_failure
-        )
+        self.feed = LiveKitRecordingFeed(self.receiver, [stream], ingress, {16: "head"}, on_failure=on_failure)
         self.feed.start()
 
     def stop_feeding(self) -> None:
@@ -414,12 +421,28 @@ class _RealFeedSource(FakeSource):
         await self.feed.stop()
 
 
-async def test_a_frame_without_a_publisher_timestamp_ends_the_take_and_leaves_it_recoverable(tmp_path):
+async def test_a_frame_without_a_publisher_timestamp_while_the_take_is_only_held_refuses_the_start(tmp_path):
+    # The feed runs from the press, while the take's files are still being opened: its failure then has no
+    # take to settle, so the start is refused with the feed's reason and nothing is left recording.
     source = _RealFeedSource([])
     coordinator = make_coordinator(tmp_path, source)
     await coordinator.open()
     coordinator.set_task("t")
+    with pytest.raises(CoordinatorBusyError, match="LiveKit video is not ready: head: a frame arrived without"):
+        await coordinator.start_episode()
+    snap = coordinator.snapshot()
+    assert snap.service.phase is RecordingPhase.IDLE and coordinator._current_ingress is None
+    assert coordinator.pending_episodes() == () and source.events[-1] == "stop"
+    await coordinator.close()
+
+
+async def test_a_frame_without_a_publisher_timestamp_ends_the_take_and_leaves_it_recoverable(tmp_path):
+    source = _RealFeedSource([], after_start=True)
+    coordinator = make_coordinator(tmp_path, source)
+    await coordinator.open()
+    coordinator.set_task("t")
     await coordinator.start_episode()
+    source.receiver.may_send.set()
     for _ in range(300):
         snap = coordinator.snapshot()
         if snap.service.phase is RecordingPhase.RECOVERY_REQUIRED and snap.active_operation is None:

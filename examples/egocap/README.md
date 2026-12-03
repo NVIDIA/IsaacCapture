@@ -353,9 +353,10 @@ says at its top when a station runs with the rule off or weakened.
   worst, the page said so 1 ms after the press, and a stopped take was sealed, checked and published 0.75 s after
   the press at the median (0.80 s at worst), which is when the next take can start. The integrity check decodes
   every frame, so that wait grows with the length of the take. Not measured: the GPU writer's start and release,
-  and a station whose video comes through LiveKit, where every take waits for the recorder to join the room,
-  receive a first frame of every camera and get a clock mapping before its data begins. The backend's log says
-  how long each took (`the start of take ... took`, `getting the take's video ready took`,
+  and a station whose video comes through LiveKit. There the recorder stands in the video room between takes, so
+  a take's start joins nothing; that was run against a stand-in for the room only (see
+  [`LIVEKIT_PREVIEW.md`](LIVEKIT_PREVIEW.md#the-recorder-stands-in-the-room)). The backend's log says how long
+  each took (`the start of take ... took`, `getting the take's video ready took` once per join of the room,
   `episode ...: stop took`), as a warning when a start took over 0.3 s or a stop over 1 s.
 - **What the tests do not show.** A recorder was stopped by killing its process, or by imitating that inside one
   process at each step; the power was never cut. Most backend tests of the list of waiting takes run with the wait

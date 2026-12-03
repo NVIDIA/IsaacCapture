@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import time
 from types import SimpleNamespace
 
@@ -448,3 +449,27 @@ def test_a_bad_qc_configuration_blocks_recording_by_its_public_reason(accepted_t
         monitor, "station is invalid", None, app_module.QC_CONFIG_INVALID
     )()
     assert both == (False, "station is invalid")
+
+
+def test_the_ingress_has_room_for_what_each_stream_sends_while_a_take_s_files_are_opened():
+    # A take begins at the press and holds each stream's decoded frames until it can write them.
+    stream = _full(16, p.LiveKitTimestampBasis.SENSOR_CAPTURE_MONOTONIC_US)
+    sixty = SimpleNamespace(streams=(dataclasses.replace(stream, fps=60.0),))
+    slow = SimpleNamespace(streams=(dataclasses.replace(stream, fps=5.0),))
+    frame_bytes = FULL_WIDTH * FULL_HEIGHT * 3
+    assert app_module._LIVEKIT_START_HOLD_SECONDS == 0.5
+    assert app_module._livekit_ingress_bytes(sixty) == 30 * frame_bytes
+    # A slow stream keeps the few frames a consumer that stalls a moment needs.
+    assert app_module._livekit_ingress_bytes(slow) == app_module._LIVEKIT_INGRESS_FRAMES_PER_STREAM * frame_bytes
+
+
+def test_readiness_is_capture_s_reason_first_and_then_the_video_room_s():
+    problem: list[str | None] = [None]
+    capture: list[tuple[bool, str | None]] = [(True, None)]
+    check = app_module._held_while_video_not_ready(lambda: problem[0], lambda: capture[0])
+    assert check() == (True, None)
+    problem[0] = "video not ready: reconnecting to the video room"
+    assert check() == (False, "video not ready: reconnecting to the video room")
+    # Capture that does not run is the earlier fact: the room is joined only for a session that runs.
+    capture[0] = (False, "capture is not running")
+    assert check() == (False, "capture is not running")

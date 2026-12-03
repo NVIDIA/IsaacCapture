@@ -154,31 +154,46 @@ async def test_a_start_that_takes_longer_than_the_ingress_can_hold_is_refused_an
     await station.coordinator.close()
 
 
-class NoVideo(FakeSource):
-    """The video source of a session that offers no stream through a room."""
-
-    def joined(self) -> bool:
-        return False
-
-
-@pytest.mark.parametrize(("source", "kept"), [(FakeSource, [3.0]), (NoVideo, [1.0, 3.0])])
-async def test_a_take_with_video_from_a_room_begins_once_it_can_write_and_one_without_at_the_press(
-    tmp_path, monkeypatch, source, kept
+async def test_a_take_with_video_from_a_room_begins_at_the_press_and_its_feed_runs_from_then(
+    tmp_path, monkeypatch
 ):
-    station = Station(tmp_path, monkeypatch, livekit_source=source([]))
+    source = FakeSource([])
+    station = Station(tmp_path, monkeypatch, livekit_source=source)
     starting = await station.asked()
-    # With video from a room the tracking must not begin before the video can: nothing is held yet.
-    assert station.events == (["started"] if source is NoVideo else [])
+    # The recorder stands in the room: the take is held, and the feed has the ingress, before any file is open.
+    assert station.events == ["started"] and source.events == ["prepare", "start"]
+    assert source.ingress is station.coordinator._current_ingress and not source.ingress.bound
     station.deliver(1.0)
     station.may_open.set()
     episode = await starting
-    assert station.events == ["started"]
     station.deliver(3.0)
-    assert head_x(await station.coordinator.stop_episode(episode.episode_id)) == kept
+    assert head_x(await station.coordinator.stop_episode(episode.episode_id)) == [1.0, 3.0]
     await station.coordinator.close()
 
 
-async def test_a_start_that_fails_once_the_ingress_feeds_the_take_keeps_the_ingress(tmp_path, monkeypatch):
+async def test_a_video_feed_that_fails_while_the_take_is_only_held_refuses_the_start(tmp_path, monkeypatch):
+    source = FakeSource([])
+    station = Station(tmp_path, monkeypatch, livekit_source=source)
+    starting = await station.asked()
+    source.on_failure("head: the LiveKit track was lost")
+    assert not source.ingress.accepting
+    station.may_open.set()
+    with pytest.raises(CoordinatorBusyError, match="LiveKit video is not ready: head: the LiveKit track was lost"):
+        await starting
+    assert station.events == ["started", "not started"] and source.events[-1] == "stop"
+    assert station.coordinator.pending_episodes() == ()
+    # Once the take records, the same failure settles the take instead.
+    episode = await station.coordinator.start_episode("alex")
+    source.on_failure("head: the LiveKit track was lost")
+    for _ in range(300):
+        if station.coordinator.snapshot().service.phase is RecordingPhase.RECOVERY_REQUIRED:
+            break
+        await asyncio.sleep(0.01)
+    assert [p.episode_id for p in station.coordinator.pending_episodes()] == [episode.episode_id]
+    await station.coordinator.close()
+
+
+async def test_a_feed_that_cannot_be_started_refuses_the_start_and_holds_nothing(tmp_path, monkeypatch):
     class FeedCannotStart(FakeSource):
         def start(self, ingress, on_failure) -> None:
             raise ValueError("no recording source for a stream")
@@ -186,12 +201,8 @@ async def test_a_start_that_fails_once_the_ingress_feeds_the_take_keeps_the_ingr
     station = Station(tmp_path, monkeypatch, livekit_source=FeedCannotStart([]))
     with pytest.raises(ValueError, match="no recording source"):
         await station.coordinator.start_episode("alex")
-    # The episode is being recorded and its ingress still feeds it: Stop settles it as it always did.
     coordinator = station.coordinator
-    assert coordinator._current_ingress is not None and coordinator._current_ingress.bound
-    assert station.events == ["started"]
-    episode = coordinator.snapshot().service.episode
-    assert (await coordinator.stop_episode(episode.episode_id)).disposition is Disposition.KEPT
+    assert coordinator._current_ingress is None and station.events == ["started", "not started"]
     await coordinator.close()
 
 

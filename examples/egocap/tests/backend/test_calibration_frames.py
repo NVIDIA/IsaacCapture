@@ -38,7 +38,6 @@ class Source:
         self.ingress = None
         self.on_failure = None
         self.stop_error: Exception | None = None
-        self.in_room = True
 
     async def prepare(self) -> None:
         self.calls.append("prepare")
@@ -55,8 +54,15 @@ class Source:
         self.calls.append("loss")
         return {HEAD: {"received": 3, "missing_frames": 1}}
 
-    def joined(self) -> bool:
-        return self.in_room
+    def stand(self) -> None:
+        self.calls.append("stand")
+
+    def problem(self) -> str | None:
+        self.calls.append("problem")
+        return "video not ready: joining the video room"
+
+    async def close(self) -> None:
+        self.calls.append("close")
 
     def stop_feeding(self) -> None:
         self.calls.append("stop_feeding")
@@ -210,12 +216,17 @@ async def test_the_watched_source_passes_on_what_the_receiver_lost_which_the_rec
     assert source.calls == ["start", "loss"]
 
 
-def test_the_watched_source_says_whether_the_take_has_video_from_the_room_as_the_source_does():
+async def test_the_watched_source_passes_standing_in_the_room_on_and_forgets_its_frames_when_the_room_is_left():
     source = Source()
-    watched = WatchedLiveKitSource(source, NewestFrames())
-    assert watched.joined() is True
-    source.in_room = False
-    assert watched.joined() is False
+    frames = NewestFrames()
+    watched = WatchedLiveKitSource(source, frames)
+    watched.stand()
+    assert watched.problem() == "video not ready: joining the video room"
+    watched.start(Ingress(), lambda reason: None)
+    source.ingress.offer(sample(HEAD, np.zeros((4, 6, 3), dtype=np.uint8)))
+    assert frames.newest(HEAD) is not None
+    await watched.close()
+    assert source.calls == ["stand", "problem", "start", "close"] and frames.newest(HEAD) is None
 
 
 def test_the_watched_source_ends_the_feed_through_the_source():
@@ -231,5 +242,15 @@ def test_the_watched_source_answers_every_call_the_recorder_makes_of_its_livekit
         for name, member in vars(LiveKitRecordingSource).items()
         if callable(member) and not name.startswith("_")
     }
-    assert public == {"prepare", "joined", "start", "loss", "timing_evidence", "stop_feeding", "stop"}
+    assert public == {
+        "stand",
+        "problem",
+        "close",
+        "prepare",
+        "start",
+        "loss",
+        "timing_evidence",
+        "stop_feeding",
+        "stop",
+    }
     assert public <= {name for name in vars(WatchedLiveKitSource) if not name.startswith("_")}

@@ -285,6 +285,11 @@ LIVEKIT_REASONS = [
     "the publisher did not answer clock-sync requests, so its frame times cannot be placed",
     "the publisher's clock mapping jumped before the take started",
     "the clock mapping is uncertain by 3.21 ms, over the 2.00 ms budget (EGOCAP_LIVEKIT_SYNC_BUDGET_MS)",
+    "joining the video room",
+    "reconnecting to the video room",
+    "the video room could not be joined; see the backend log",
+    "wrist_left: its sender is not publishing it",
+    "head-cam.2: no frame for 3 s",
 ]
 
 
@@ -324,8 +329,10 @@ async def test_the_sentences_the_livekit_source_refuses_a_start_with_are_the_one
 
     source = inspect.getsource(livekit_recording.LiveKitRecordingSource)
     raised = [line for line in source.splitlines() if "raise RuntimeError(" in line and "problem" not in line]
-    assert len(raised) == 5  # three per stream, the first-frame timeout and the join timeout
-    assert len(livekit_recording._START_REFUSALS) == len(LIVEKIT_REASONS) == 8
+    # Three per stream, the first-frame timeout, the join timeout, and the standing source's own sentence.
+    assert len(raised) == 6
+    # The standing source says one of five more: joining, reconnecting, cannot join, not published, silent.
+    assert len(livekit_recording._START_REFUSALS) == len(LIVEKIT_REASONS) == 13
 
 
 # --- a recordings disk that refuses a write is named, from the error number ---------------------------

@@ -133,9 +133,9 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
   `RECOVERING` while a pending one is finished), because the backend's own phase only changes when the command finishes. A stale feed shows `NO FEED`, never a retained
   `REC`.
 - A take is shown by what the recorder holds of it (`takeClock.ts`), not by whether its command was answered. It is
-  `REC`, with its timer running, from the moment the backend says it holds the take's data: for cameras read by
-  CaptureServer that is the press that started it, while the take's files are still being opened. A take whose
-  video comes through a room says `STARTING` until that video can be written. From the press that stops it the
+  `REC`, with its timer running, from the moment the backend says it holds the take's data: the press that
+  started it, while the take's files are still being opened. `STARTING` shows only for a start that is still
+  doing what comes before a take (a new operator's glove calibration being loaded). From the press that stops it the
   take is `SAVING` and its timer stands still: it takes no more data, and Record is offered again once it is
   sealed and checked. A start or a stop that is refused after all returns to what the backend then says, with the
   refusal.
