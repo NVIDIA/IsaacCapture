@@ -47,6 +47,18 @@ _ALIGN_TOOL = Path(__file__).resolve().parents[2] / "recording" / "tools" / "ali
 _STALE_STAGING_SECONDS = 24 * 3600
 #: How soon the worker looks again when a correction holds the session it is about to align.
 _LOCK_RETRY_SECONDS = 0.2
+#: The most of the tool's summary line that goes into the log.
+_MAX_SUMMARY_CHARS = 300
+
+
+def _summary_line(stdout: bytes) -> str:
+    """The last line the align tool printed, cut to a length a log line can carry; empty when it printed none.
+
+    The tool ends with its one summary line. Anything a library printed before it, at whatever length, stays
+    out of the backend's log.
+    """
+    lines = [line.strip() for line in stdout.decode(errors="replace").splitlines() if line.strip()]
+    return lines[-1][:_MAX_SUMMARY_CHARS] if lines else ""
 
 
 @dataclass(frozen=True)
@@ -234,7 +246,7 @@ class AutoAligner:
             raise RuntimeError(reason or f"aligner exited with status {process.returncode}")
         # The tool's one line says how many frames were kept and what camera lag was taken off: nothing else
         # in this log would show a take that was aligned without the lag.
-        said = stdout.decode(errors="replace").strip()
+        said = _summary_line(stdout)
         logger.info(
             "%s episode %d was time-aligned%s", job.session_id, job.episode_index, f" ({said})" if said else ""
         )
