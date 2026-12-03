@@ -525,6 +525,7 @@ class RecordingContext:
         self.coordinator.on_episode_started = self._on_episode_started
         self.coordinator.on_episode_not_started = self._on_episode_not_started
         self.coordinator.on_episode_ending = self._on_episode_ending
+        self.coordinator.on_episode_not_ended = self._on_episode_not_ended
         self.coordinator.on_episode_result = self._on_episode_result
         self.coordinator.on_batch_rotated = self._on_batch_rotated
 
@@ -561,6 +562,12 @@ class RecordingContext:
         """The take takes no more data: its elapsed time stands still while it is drained and finished."""
         if self._episode_started_monotonic is not None and self._episode_ended_monotonic is None:
             self._episode_ended_monotonic = time.monotonic()
+            self._changed()
+
+    def _on_episode_not_ended(self) -> None:
+        """The take's stop or discard was refused: it is not being ended, so the page offers the command again."""
+        if self._episode_ended_monotonic is not None:
+            self._episode_ended_monotonic = None
             self._changed()
 
     def _on_episode_result(self, result: EpisodeResult) -> None:

@@ -375,6 +375,9 @@ class RecordingSessionCoordinator:
         self.on_episode_not_started: Callable[[], None] | None = None
         #: Called at the instant a take stops taking data, before it is drained and finished.
         self.on_episode_ending: Callable[[], None] | None = None
+        #: Called when a stop or a discard that ``on_episode_ending`` announced is refused: the take is still the
+        #: recorder's, nothing is ending it, and the command can be sent again.
+        self.on_episode_not_ended: Callable[[], None] | None = None
         self.on_episode_result: Callable[[EpisodeResult], None] | None = None
         #: Called with each episode finalized as kept, including one recovered after an interruption.
         self.on_episode_kept: Callable[[EpisodeResult], None] | None = None
@@ -716,7 +719,9 @@ class RecordingSessionCoordinator:
             """Settle the take the feed failed under, or fail the start that has no take yet."""
             if episode_of:
                 self._schedule_failure_settlement(*episode_of[0], message)
-            else:
+            elif ingress.accepting:
+                # The feed's own failure. One that only says the ingress takes nothing more is not: the hold
+                # overflowed or capture was lost, and the start is refused with that.
                 feed_failures.append(message)
                 ingress.close()
 
@@ -816,10 +821,11 @@ class RecordingSessionCoordinator:
             if settled is not None and settled.disposition is Disposition.RECOVERY_REQUIRED:
                 # The discard could not remove the take, so it waits. Said, for the same reason as above.
                 self._emit_result(settled)
-            if feed_failures:
-                raise CoordinatorBusyError(f"LiveKit video is not ready: {feed_failures[0]}")
+            # The ingress's own failure first: once it has failed, whatever the video feed says is its echo.
             if ingress.failure is not None:
                 raise CoordinatorBusyError(f"the take could not hold what capture delivered: {ingress.failure}")
+            if feed_failures:
+                raise CoordinatorBusyError(f"LiveKit video is not ready: {feed_failures[0]}")
             raise CoordinatorBusyError("start was superseded before activation")
         episode_id = episode.episode_id
         # From here a failure of the ingress or of the video feed settles the take, through one path.
@@ -894,6 +900,11 @@ class RecordingSessionCoordinator:
         result = await service.interrupt_episode(episode_id, self._last_issue)
         self._emit_result(result)
         return result
+
+    def _say_not_ended(self) -> None:
+        """Tell whoever shows the take that its end was refused: nothing is ending it now."""
+        if self.on_episode_not_ended is not None:
+            self.on_episode_not_ended()
 
     def _emit_result(self, result: EpisodeResult) -> None:
         """The one place ``on_episode_result`` is invoked -- covers the
@@ -974,6 +985,7 @@ class RecordingSessionCoordinator:
             # Still genuinely in flight -- refuse this Stop rather than
             # act past an ingress that hasn't actually released yet; the
             # caller sees an ordinary busy rejection and may retry.
+            self._say_not_ended()
             raise CoordinatorBusyError(retirement.failure or "ingress did not settle yet")
         failure = retirement.failure or interruption
         if failure is not None:
@@ -1023,6 +1035,7 @@ class RecordingSessionCoordinator:
         # -- refuse until it's actually confirmed retired.
         retirement = await self._retire_current_ingress()
         if not retirement.settled:
+            self._say_not_ended()
             raise CoordinatorBusyError(retirement.failure or "ingress did not settle yet")
         result = await service.discard_episode(episode_id)
         self._emit_result(result)

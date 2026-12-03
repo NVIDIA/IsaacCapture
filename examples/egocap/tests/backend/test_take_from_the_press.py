@@ -193,6 +193,70 @@ async def test_a_video_feed_that_fails_while_the_take_is_only_held_refuses_the_s
     await station.coordinator.close()
 
 
+ECHO = "head: the recording ingress is no longer accepting frames"
+
+
+async def test_a_hold_that_overflowed_is_what_the_start_is_refused_for_whatever_the_video_feed_then_says(
+    tmp_path, monkeypatch
+):
+    source = FakeSource([])
+    station = Station(tmp_path, monkeypatch, livekit_source=source, queue_capacity=2)
+    starting = await station.asked()
+    for x in (1.0, 2.0, 3.0):
+        station.deliver(x)
+    assert source.ingress.failure is not None
+    # The feed finds the ingress closed and says so: that is the overflow's echo, not a fault of the video.
+    source.on_failure(ECHO)
+    station.may_open.set()
+    with pytest.raises(CoordinatorBusyError) as refused:
+        await starting
+    assert "could not hold what capture delivered" in str(refused.value) and "LiveKit" not in str(refused.value)
+    await station.coordinator.close()
+
+
+async def test_capture_lost_while_held_is_not_blamed_on_the_video_feed(tmp_path, monkeypatch):
+    source = FakeSource([])
+    station = Station(tmp_path, monkeypatch, livekit_source=source)
+    starting = await station.asked()
+    station.coordinator.on_capture_lost("the capture server went away")
+    source.on_failure(ECHO)
+    station.may_open.set()
+    with pytest.raises(CoordinatorBusyError) as refused:
+        await starting
+    assert "start was superseded before activation" in str(refused.value) and "LiveKit" not in str(refused.value)
+    await station.coordinator.close()
+
+
+async def test_a_refused_stop_leaves_the_take_recording_with_nothing_said_to_be_ending_it(tmp_path, monkeypatch):
+    station = Station(tmp_path, monkeypatch)
+    context = RecordingContext(coordinator=station.coordinator, control_token=TEST_CONTROL_TOKEN)
+    started = await handle_recording_command(_command("start_episode", {"batch_id": context.batch_id}), context)
+    episode_id = started["snapshot"]["current_episode_id"]
+    station.deliver(1.0)
+    settle = RecordingIngress.stop
+
+    async def still_draining(ingress):
+        ingress.close()
+        return False
+
+    monkeypatch.setattr(RecordingIngress, "stop", still_draining)
+    for action in ("stop_episode", "discard_episode"):
+        refused = await handle_recording_command(
+            _command(action, {"batch_id": context.batch_id, "episode_id": episode_id}, "r2"), context
+        )
+        assert refused["outcome"] == "rejected"
+        # The take is still the recorder's and no operation is ending it: the page offers the command again.
+        said = refused["snapshot"]
+        assert (said["episode_phase"], said["current_episode_id"]) == ("RECORDING", episode_id)
+        assert said["current_episode_ending"] is False and said["current_episode_elapsed_ms"] is not None
+    monkeypatch.setattr(RecordingIngress, "stop", settle)
+    stopped = await handle_recording_command(
+        _command("stop_episode", {"batch_id": context.batch_id, "episode_id": episode_id}, "r3"), context
+    )
+    assert stopped["outcome"] == "ok" and stopped["snapshot"]["current_episode_elapsed_ms"] is None
+    await station.coordinator.close()
+
+
 async def test_a_feed_that_cannot_be_started_refuses_the_start_and_holds_nothing(tmp_path, monkeypatch):
     class FeedCannotStart(FakeSource):
         def start(self, ingress, on_failure) -> None:
