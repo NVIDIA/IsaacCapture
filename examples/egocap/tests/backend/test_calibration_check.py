@@ -250,8 +250,8 @@ async def test_a_check_is_refused_with_the_reason_when_the_calibration_cannot_be
     )
     foreign = after(lambda made: made.install(HEAD_EXTRINSICS, {"T_headset_camera": POSITION["T_headset_camera"]}))
     assert await refused(foreign.service.start(start), 409) == (
-        "calibrate the headset first: head_camera_extrinsics.json was made with another tracking source or "
-        "another tool: calibrate again"
+        "calibrate the headset first: head_camera_extrinsics.json does not state its pose source: calibrate "
+        "again to stamp it"
     )
     assert (await refused(world.service.start({"board": {"squares": [1, 1]}}), 400)) != ""
     # Nothing was started by any of them.
