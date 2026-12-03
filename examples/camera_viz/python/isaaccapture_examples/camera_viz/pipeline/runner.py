@@ -70,8 +70,10 @@ STOP_CHECK_INTERVAL_S = 0.5
 
 # How long stop() waits for one source's stop(). Sources do not all bound
 # their own: a native Argus stop can wait forever on a sensor that never
-# delivered a frame. Twice the 5 s the sources give their own producer
-# threads, so a slow but healthy close is not cut short.
+# delivered a frame. V4L2, video file, RTP, OAK-D and the synthetic scene
+# join their producer within 5 s; the synthetic sources in synthetic.py and
+# ZED join theirs with no timeout (ZED's may be inside camera.open()), so one
+# of those taking over 10 s to stop is reported as stuck and exits 1.
 SOURCE_STOP_TIMEOUT_S = 10.0
 
 
