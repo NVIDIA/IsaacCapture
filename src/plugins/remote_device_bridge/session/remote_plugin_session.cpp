@@ -470,17 +470,32 @@ private:
         m_queue_cv.notify_all();
     }
 
-    //! The bridge refused one channel: its pushes become no-ops, the session and other channels continue.
+    //! The bridge refused one channel: its pushes become no-ops, the session and other channels continue. An ERROR
+    //! for a channel that is not open (closed meanwhile, or never opened) changes nothing, so the refusal table only
+    //! ever holds channels this plugin opened; a repeated ERROR for a refused channel changes nothing either.
     void refuse_channel(uint16_t channel_id, const std::string& reason)
     {
-        logger()->warn("bridge refused channel {}: {}", channel_id, reason);
-        std::lock_guard<std::mutex> lock(m_queue_mutex);
-        m_refused_channels[channel_id] = reason;
-        if (const auto it = m_sample_queues.find(channel_id); it != m_sample_queues.end())
         {
-            m_queued_samples -= it->second.frames.size();
-            m_sample_queues.erase(it);
+            std::lock_guard<std::mutex> lock(m_state_mutex);
+            if (m_open_channels.count(channel_id) == 0)
+            {
+                logger()->debug("bridge refused channel {}, which is not open; ignored", channel_id);
+                return;
+            }
         }
+        {
+            std::lock_guard<std::mutex> lock(m_queue_mutex);
+            if (!m_refused_channels.emplace(channel_id, reason).second)
+            {
+                return; // refused before: the first reason stays, and is logged once
+            }
+            if (const auto it = m_sample_queues.find(channel_id); it != m_sample_queues.end())
+            {
+                m_queued_samples -= it->second.frames.size();
+                m_sample_queues.erase(it);
+            }
+        }
+        logger()->warn("bridge refused channel {}: {}", channel_id, reason);
     }
 
     //! Sends are done outside the queue lock: a stalled send must not block the plugin's push().

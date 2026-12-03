@@ -1169,3 +1169,57 @@ TEST_CASE("RemotePluginSession answers only the newest PING while its link is st
     }
     REQUIRE(bridge_clock.offset_source() == ClockOffsetEstimator::Source::TwoWay);
 }
+
+TEST_CASE("RemotePluginSession ignores an ERROR for a channel it never opened", "[remote_device_bridge][unit]")
+{
+    auto transport = std::make_unique<BlockingTransport>();
+    BlockingTransport& link = *transport;
+    RemotePluginSession session(std::move(transport), "test_app", { .hand_tracking_push = true });
+    auto hand = session.create_hand_tracking_push_channel(XR_HAND_LEFT_EXT);
+    const auto open = link.wait_for(protocol::FrameType::OpenHand);
+    REQUIRE(open.has_value());
+
+    // Refusals for ids the plugin never opened would each keep a peer-chosen reason in the refusal table.
+    const std::string reason(1024, 'r');
+    for (uint16_t id = 1000; id < 2000; ++id)
+    {
+        std::vector<uint8_t> error =
+            protocol::encode_frame(protocol::FrameType::Error, id, protocol::encode_error(reason));
+        protocol::stamp_header(error, id, core::os_monotonic_now_ns());
+        link.deliver(std::move(error));
+    }
+    REQUIRE(link.wait_handled());
+    REQUIRE(session.stats().refused_channels.empty());
+    REQUIRE(session.connected());
+
+    // A refusal of an open channel still lands.
+    std::vector<uint8_t> error = protocol::encode_frame(
+        protocol::FrameType::Error, open->header.channel_id, protocol::encode_error("hand left is owned"));
+    protocol::stamp_header(error, 1, core::os_monotonic_now_ns());
+    link.deliver(std::move(error));
+    REQUIRE(link.wait_handled());
+    REQUIRE(session.stats().refused_channels.size() == 1);
+    REQUIRE(session.stats().refused_channels.at(open->header.channel_id) == "hand left is owned");
+
+    // A second ERROR for the same channel keeps the first reason.
+    std::vector<uint8_t> again =
+        protocol::encode_frame(protocol::FrameType::Error, open->header.channel_id, protocol::encode_error("other"));
+    protocol::stamp_header(again, 2, core::os_monotonic_now_ns());
+    link.deliver(std::move(again));
+    REQUIRE(link.wait_handled());
+    REQUIRE(session.stats().refused_channels.at(open->header.channel_id) == "hand left is owned");
+
+    // An ERROR that arrives after the plugin closed the channel (the bridge refused it meanwhile) changes nothing.
+    auto closed = session.create_hand_tracking_push_channel(XR_HAND_RIGHT_EXT);
+    const auto open_closed = link.wait_for(protocol::FrameType::OpenHand);
+    REQUIRE(open_closed.has_value());
+    closed.reset();
+    REQUIRE(link.wait_for(protocol::FrameType::Close).has_value());
+    std::vector<uint8_t> late = protocol::encode_frame(
+        protocol::FrameType::Error, open_closed->header.channel_id, protocol::encode_error("hand right is owned"));
+    protocol::stamp_header(late, 3, core::os_monotonic_now_ns());
+    link.deliver(std::move(late));
+    REQUIRE(link.wait_handled());
+    REQUIRE(session.stats().refused_channels.count(open_closed->header.channel_id) == 0);
+    REQUIRE(session.connected());
+}
