@@ -57,6 +57,20 @@ void report_slot_overwrite_risk(const WorkerConfig& config,
         << std::flush;
 }
 
+void report_late_frames_dropped(const WorkerConfig& config, uint64_t dropped_since_report, uint64_t dropped_total)
+{
+    std::cerr
+        << "\n!!!!!!!!!! LATE FRAMES on stream '" << config.stream << "': " << dropped_since_report
+        << " picture(s) DROPPED !!!!!!!!!!\n"
+        << "  Notices queued behind this bridge's copy loop were too old to copy safely before the receiver's ring\n"
+        << "  rewrites their slots, so they were discarded instead of being published late.\n"
+        << "  Cause: this consumer is reading too slowly (starved GPU or CPU), or the receiver is delivering frames\n"
+        << "  in bursts after a stall. Fix the stall; do not trust recordings of this period.\n"
+        << "  Pictures dropped for this reason so far: " << dropped_total << " (reported at most every "
+        << kOverwriteReportInterval.count() << " s)\n\n"
+        << std::flush;
+}
+
 struct PlaneLayout
 {
     size_t y_offset = 0;
@@ -240,8 +254,23 @@ struct StreamWorker::Impl
         std::deque<QueuedNotice> queue;
         uint64_t total_read = 0;
         const std::size_t ring_slots = stream.slots.size();
+        auto last_late_report = std::chrono::steady_clock::now() - kOverwriteReportInterval;
+        uint64_t unreported_late = 0;
         const auto take = [&](FrameNotice&& read)
-        { stats.skipped += enqueue_notice(queue, total_read, ring_slots, std::move(read)); };
+        {
+            const std::size_t dropped = enqueue_notice(queue, total_read, ring_slots, std::move(read));
+            if (dropped == 0)
+                return;
+            stats.skipped += dropped;
+            unreported_late += dropped;
+            const auto now = std::chrono::steady_clock::now();
+            if (now - last_late_report >= kOverwriteReportInterval)
+            {
+                last_late_report = now;
+                report_late_frames_dropped(config, unreported_late, stats.skipped.load());
+                unreported_late = 0;
+            }
+        };
         while (running)
         {
             if (queue.empty())

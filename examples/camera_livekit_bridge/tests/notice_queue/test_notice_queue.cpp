@@ -83,10 +83,10 @@ void test_burst_longer_than_ring()
     for (uint64_t k = 0; k < 10; ++k)
     {
         dropped += f.read_sequential(k);
-        check(f.queue.size() <= f.ring_slots - 1, "queue never exceeds ring_slots - 1");
+        check(f.queue.size() <= f.ring_slots - 2, "queue never exceeds ring_slots - 2");
     }
-    check(dropped == 5, "the five oldest are dropped");
-    check((f.ordinals() == std::vector<uint64_t>{ 6, 7, 8, 9, 10 }), "survivors are the newest, in order");
+    check(dropped == 6, "the six oldest are dropped");
+    check((f.ordinals() == std::vector<uint64_t>{ 7, 8, 9, 10 }), "survivors are the newest, in order");
 }
 
 void test_slot_reuse_keeps_newer_generation()
@@ -113,7 +113,7 @@ void test_later_count_across_drops()
     {
         f.read_sequential(k);
         check(f.later_count() == f.total_read - f.queue.front().ordinal, "later count tracks notices read after front");
-        check(f.later_count() <= f.ring_slots - 2, "a kept front entry has at most ring_slots - 2 later notices");
+        check(f.later_count() <= f.ring_slots - 3, "a kept front entry leaves a slot of headroom");
     }
 
     // Slot reuse drops the front; its later count still counts the dropped notice.
@@ -124,12 +124,29 @@ void test_later_count_across_drops()
     g.read(2, 1);
     check(g.queue.front().ordinal == 2 && g.later_count() == 2, "later count includes a notice dropped after the front");
 
-    // Boundary: ring_slots - 2 later notices is kept, ring_slots - 1 is treated as possibly overwritten.
+    // Boundary: ring_slots - 3 later notices is kept, ring_slots - 2 would leave no room for a notice during the copy.
     Fixture h(6);
-    for (uint64_t k = 0; k < 5; ++k)
+    for (uint64_t k = 0; k < 4; ++k)
         h.read_sequential(k);
-    check(h.queue.size() == 5 && h.later_count() == 4, "a later count of ring_slots - 2 is kept");
-    check(h.read_sequential(5) == 1 && h.queue.front().ordinal == 2, "a later count of ring_slots - 1 is dropped");
+    check(h.queue.size() == 4 && h.later_count() == 3, "a later count of ring_slots - 3 is kept");
+    check(h.read_sequential(4) == 1 && h.queue.front().ordinal == 2, "a later count of ring_slots - 2 is dropped");
+}
+
+void test_sustained_backlog_never_fails_the_post_copy_check()
+{
+    // The worker copies the front entry while one more notice arrives; that must not make the front look overwritten.
+    Fixture f(6);
+    for (uint64_t k = 0; k < 200; ++k)
+    {
+        f.read_sequential(k);
+        if (f.queue.size() >= f.ring_slots - 2)
+        {
+            const uint64_t front = f.queue.front().ordinal;
+            f.queue.pop_front();
+            f.read_sequential(++k);
+            check(f.total_read - front + 1 < f.ring_slots, "a picked entry survives the notice that arrives mid-copy");
+        }
+    }
 }
 
 void test_one_slot_ring_only_supersedes_same_slot()
@@ -149,6 +166,7 @@ int main()
     test_burst_longer_than_ring();
     test_slot_reuse_keeps_newer_generation();
     test_later_count_across_drops();
+    test_sustained_backlog_never_fails_the_post_copy_check();
     test_one_slot_ring_only_supersedes_same_slot();
     if (g_failures == 0)
         std::cout << "all notice_queue tests passed\n";
