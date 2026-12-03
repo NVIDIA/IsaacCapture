@@ -159,7 +159,8 @@ class WristOffset:
 
     #: Turn of the hand about its wrist origin: fixed-axis xyz Euler angles in degrees.
     rot_deg: tuple[float, float, float] = (0.0, 0.0, 0.0)
-    #: Shift of the wrist origin along the controller's axes, in meters.
+    #: Where the controller's origin lies from the wrist origin, along the controller's axes, in meters: the
+    #: wrist origin is at minus this (``wrist_in_controller``).
     trans_m: tuple[float, float, float] = (0.0, 0.0, 0.0)
 
 
@@ -216,8 +217,8 @@ class FitResult:
 def wrist_in_controller(offset: WristOffset) -> np.ndarray:
     """The wrist frame in the controller frame: ``T_world_wrist = T_world_controller @ wrist_in_controller``.
 
-    The rotation comes last, at the wrist origin, so it turns the hand in place; the translation moves that
-    origin along the controller's axes.
+    The rotation comes last, at the wrist origin, so it turns the hand in place; the translation puts that
+    origin at minus ``trans_m`` along the controller's axes.
     """
     shift = homogeneous(np.eye(3), -np.asarray(offset.trans_m, dtype=np.float64))
     return shift @ _CORR @ euler_pose(*offset.rot_deg)

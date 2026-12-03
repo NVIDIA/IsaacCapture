@@ -197,8 +197,9 @@ describe("what is read before the first click", () => {
 });
 
 describe("a hand's offset in words", () => {
-  it("names each axis, the turn in degrees and the shift in millimetres", () => {
+  it("names each axis, the turn in degrees and where the wrist origin lies in millimetres, which is minus the offset's translation", () => {
     expect(offsetWords({ rot_deg: [1.5, -2.2, 0.46], trans_m: [0.004, -0.0127, 0.0213] })).toBe(FITTED_OFFSET_WORDS);
+    expect(FITTED_OFFSET_WORDS).toBe("Offset from the controller: turned x 1.5°, y -2.2°, z 0.5°; wrist origin at x -4 mm, y 13 mm, z -21 mm.");
     expect(offsetWords({ rot_deg: [0, 0, 0], trans_m: [0, 0, 0] })).toBe(NO_OFFSET_WORDS);
   });
 

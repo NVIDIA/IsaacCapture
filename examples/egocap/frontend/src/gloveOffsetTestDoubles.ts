@@ -58,10 +58,10 @@ const NO_OFFSET: HandOffset = { rot_deg: [0, 0, 0], trans_m: [0, 0, 0] };
 export const FITTED_OFFSET: HandOffset = { rot_deg: [1.5, -2.2, 0.46], trans_m: [0.004, -0.0127, 0.0213] };
 
 /** A hand's fitted offset as the page says it. */
-export const FITTED_OFFSET_WORDS = "Offset from the controller: turned x 1.5°, y -2.2°, z 0.5°; shifted x 4 mm, y -13 mm, z 21 mm.";
+export const FITTED_OFFSET_WORDS = "Offset from the controller: turned x 1.5°, y -2.2°, z 0.5°; wrist origin at x -4 mm, y 13 mm, z -21 mm.";
 
 /** A hand's offset as the page says it while it is still the offset the fixture session starts from, which the fixture leaves at nothing. */
-export const NO_OFFSET_WORDS = "Offset from the controller: turned x 0°, y 0°, z 0°; shifted x 0 mm, y 0 mm, z 0 mm.";
+export const NO_OFFSET_WORDS = "Offset from the controller: turned x 0°, y 0°, z 0°; wrist origin at x 0 mm, y 0 mm, z 0 mm.";
 
 /** How far a fit moves every projected point of the fake backend's overlays, in pixels across. */
 export const FIT_SHIFT_PX = 8;

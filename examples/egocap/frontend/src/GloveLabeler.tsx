@@ -222,15 +222,18 @@ function threeNumbers(value: unknown): value is [number, number, number] {
 
 /**
  * A hand's offset from its controller as it stands: how far the wrist is turned about each axis, in degrees, and
- * shifted along each of the controller's, in millimetres. The axes are the ones drawn on the picture. Null for an
- * offset the backend did not send whole.
+ * where its origin lies along each of the controller's, in millimetres. The axes are the ones drawn on the picture.
+ * The offset's `trans_m` is the other way round (the wrist origin is at minus it), so it is negated here: read
+ * against the controller's axes, the words must point where the wrist's axes are drawn. Null for an offset the
+ * backend did not send whole.
  */
 export function offsetWords(offset: HandOffset | undefined): string | null {
   if (offset === undefined || !threeNumbers(offset.rot_deg) || !threeNumbers(offset.trans_m)) return null;
   // Through a number and back, so a turn too small to show reads 0 and not -0.0.
   const turned = offset.rot_deg.map((angle, axis) => `${AXES[axis]} ${Number(angle.toFixed(1))}°`).join(", ");
-  const shifted = offset.trans_m.map((meters, axis) => `${AXES[axis]} ${Math.round(meters * 1000)} mm`).join(", ");
-  return `Offset from the controller: turned ${turned}; shifted ${shifted}.`;
+  // Minus nothing reads 0 in a template, so a shift too small to show has no sign.
+  const origin = offset.trans_m.map((meters, axis) => `${AXES[axis]} ${Math.round(-meters * 1000)} mm`).join(", ");
+  return `Offset from the controller: turned ${turned}; wrist origin at ${origin}.`;
 }
 
 /** What the Fit card says of a fit that starts from the station's offsets. */

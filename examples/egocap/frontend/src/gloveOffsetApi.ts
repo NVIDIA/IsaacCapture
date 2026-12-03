@@ -41,7 +41,7 @@ export const PICTURE_CORNER_PX = -0.5;
 export interface HandOffset {
   /** The rotation, as three angles in degrees. */
   rot_deg: [number, number, number];
-  /** The translation, in meters. */
+  /** The translation, in meters: the wrist origin lies at minus this along the controller's axes. */
   trans_m: [number, number, number];
 }
 

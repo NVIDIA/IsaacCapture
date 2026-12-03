@@ -1921,8 +1921,9 @@ takes").
      root-mean-square distance, in pixels, between each clicked fingertip and where the fitted offset draws
      it); *Views: turned N° apart (needs 15° or more); farthest N times as far as nearest*; *Frames left out:
      predicted to N px (needs 12.8 px or less)*, or *none yet, the clicks are on one frame*; and the offset
-     the fit left, *Offset from the controller: turned x N°, y N°, z N°; shifted x N mm, y N mm, z N mm.*,
-     where an offset no strap would leave can be seen before it is installed.
+     the fit left, *Offset from the controller: turned x N°, y N°, z N°; wrist origin at x N mm, y N mm, z N mm.*,
+     where an offset no strap would leave can be seen before it is installed. The millimetres say where the
+     wrist's origin lies along the controller's axes as drawn, which is minus the file's `trans_offset_m`.
    - The state is the backend's word for the fit: `pass` reads **Good** and `review` reads **Needs more**. The
      word and the install go by the one rule above.
    - Every threshold was chosen on synthetic labelling sessions with known truth: 40176 fits over takes of one
