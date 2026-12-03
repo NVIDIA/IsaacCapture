@@ -24,10 +24,17 @@ access to hand pose and palm tactile data from a custom liquid-metal tactile
 glove. The external DGlove application communicates with the glove, processes
 sensor data, and estimates hand pose. It sends Protobuf frames over UDP. The
 plugin validates the incoming frames and publishes them as FlatBuffers
-`DAYANGloveFrame` records for downstream applications.
+`DAYANGloveFrame` records for downstream applications. The illustration shows hand pose, a continuous surface heatmap, and a particle heatmap from left to right.
 
-The illustration shows hand pose, a continuous surface heatmap, and a particle
-heatmap from left to right.
+<table align="center" width="480">
+<tr><td width="480">
+
+[VIDEO_URL](https://github.com/user-attachments/assets/7fcf5024-e2e7-4618-b48a-7b1e5c86c827)
+
+</td></tr>
+</table>
+
+The operator wears a DAYANGlove to control a simulated MANO hand in Isaac Sim. When the fingers touch the bottle, collision constraints limit further closing. Squeezing harder can increase the contact load within the finger actuators’ torque limits. Contact friction lets the hand grasp and lift the bottle. When the hand opens, the bottle falls under gravity. The tactile map stays fixed on screen as the hand moves. It can show simulated normal contact pressure (kPa), raw tactile readings from the glove (ADC), or changes in ADC relative to an unloaded baseline, so viewers can see how the readings change from light touch to a firm grasp.
 
 ## Data
 
