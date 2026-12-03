@@ -10,12 +10,14 @@ tests/recording_service.
 """
 
 import shutil
+import threading
 from pathlib import Path
 
 import numpy as np
 import pytest
 import zarr
 
+from egocap.recording import dataset_check
 from egocap.recording.dataset_check import (
     CheckResult,
     Outcome,
@@ -230,3 +232,29 @@ def test_reader_does_not_treat_the_sequence_as_a_field(episode):
     reader = EpisodeReader(path)
     assert "source_sequence" not in {f.name for f in reader.numeric_spec("tracker").fields}
     assert all("source_sequence" not in row.fields for row in reader.numeric_rows("tracker"))
+
+
+def test_the_cameras_videos_are_decoded_together_not_one_after_another(episode, monkeypatch):
+    path, counts = episode
+    together = threading.Barrier(2, timeout=5.0)
+    decode = dataset_check._decoded_frames
+
+    def decoded_with_the_other(video):
+        # Decoded one after another, the first would wait here for the second until the barrier gives up.
+        together.wait()
+        return decode(video)
+
+    monkeypatch.setattr(dataset_check, "_decoded_frames", decoded_with_the_other)
+
+    assert _check(path, counts).outcome is Outcome.PASSED
+    assert not together.broken
+
+
+def test_a_missing_video_is_named_beside_the_one_that_is_checked(episode):
+    path, counts = episode
+    (path / "cam.mp4").unlink()
+
+    report = _check(path, counts)
+
+    assert report.outcome is Outcome.FAILED
+    assert report.issues == ("cam: mp4 missing",)

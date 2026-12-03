@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import dataclasses
 from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -178,12 +179,17 @@ def check_episode(
     record("numeric_values_finite", value_issues)
 
     video_issues = []
+    paths = {vspec.name: pending_dir / f"{vspec.name}.mp4" for vspec in video}
+    present = [name for name, path in paths.items() if path.is_file()]
+    # Every frame of every camera is decoded, which lasts as long as the take was. The cameras' files are
+    # independent and the decoder works outside the interpreter's lock, so they are decoded together.
+    with ThreadPoolExecutor(max_workers=len(present) or 1, thread_name_prefix="video-check") as pool:
+        outcomes = dict(zip(present, pool.map(_decoded_frames, (paths[name] for name in present)), strict=True))
     for vspec in video:
-        path = pending_dir / f"{vspec.name}.mp4"
-        if not path.is_file():
+        if vspec.name not in outcomes:
             video_issues.append(f"{vspec.name}: mp4 missing")
             continue
-        decoded, problem = _decoded_frames(path)
+        decoded, problem = outcomes[vspec.name]
         stamped = lengths.get(vspec.name, {}).get("capture_time", 0)
         if problem:
             video_issues.append(f"{vspec.name}: {problem}")
