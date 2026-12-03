@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include <oxr_utils/os_time.hpp>
+#include <remote_plugin_session/clock_offset_estimator.hpp>
 #include <remote_plugin_session/protocol_frame.hpp>
 #include <remote_plugin_session/protocol_payloads.hpp>
 #include <remote_plugin_session/remote_plugin_session.hpp>
@@ -1108,4 +1109,63 @@ TEST_CASE("RemotePluginSession does not send a sample its sender took before the
     REQUIRE_FALSE(link.wait_for(protocol::FrameType::HandSample, std::chrono::milliseconds(300)).has_value());
     REQUIRE(session.stats().sent_hand == 0);
     REQUIRE(session.connected());
+}
+
+TEST_CASE("RemotePluginSession answers only the newest PING while its link is stalled, then every PING again",
+          "[remote_device_bridge][unit]")
+{
+    auto transport = std::make_unique<BlockingTransport>();
+    BlockingTransport& link = *transport;
+    RemotePluginSession session(std::move(transport), "test_app", { .schema_push = true });
+    core::SchemaPusherConfig filler_config;
+    filler_config.collection_id = "filler";
+    filler_config.max_flatbuffer_size = 64;
+    auto filler = session.create_schema_push_channel(filler_config);
+    REQUIRE(link.wait_for(protocol::FrameType::OpenSchema).has_value());
+
+    link.hold(true);
+    const std::vector<uint8_t> filler_bytes = { 0xAB };
+    filler->push_buffer(filler_bytes.data(), filler_bytes.size(), 0, 0);
+    REQUIRE(wait_until([&] { return link.blocked(); }));
+
+    // A peer that PINGs far faster than the link drains.
+    constexpr int kPings = 1000;
+    int64_t newest_ping_ns = 0;
+    for (int i = 0; i < kPings; ++i)
+    {
+        std::vector<uint8_t> ping = protocol::encode_frame(protocol::FrameType::Ping, protocol::kSessionChannelId, {});
+        newest_ping_ns = core::os_monotonic_now_ns();
+        protocol::stamp_header(ping, static_cast<uint32_t>(i), newest_ping_ns);
+        link.deliver(std::move(ping));
+    }
+    REQUIRE(link.wait_handled());
+
+    ClockOffsetEstimator bridge_clock; // what the bridge makes of the PONGs it gets
+    const auto add_pong = [&](const protocol::Frame& frame)
+    {
+        const protocol::Pong pong = protocol::decode_pong(frame.payload);
+        bridge_clock.add_two_way_sample(
+            pong.ping_sent_ns, pong.ping_received_ns, frame.header.t_send_monotonic_ns, core::os_monotonic_now_ns());
+        return pong;
+    };
+
+    link.hold(false);
+    REQUIRE(link.wait_for(protocol::FrameType::SchemaSample).has_value());
+    const auto stalled = link.wait_for(protocol::FrameType::Pong);
+    REQUIRE(stalled.has_value());
+    REQUIRE(add_pong(*stalled).ping_sent_ns == newest_ping_ns);
+    REQUIRE_FALSE(link.wait_for(protocol::FrameType::Pong, std::chrono::milliseconds(300)).has_value());
+
+    // Unstalled, every PING gets its PONG again, and the exchanges reach the bridge's estimator.
+    for (int i = 0; i < 10; ++i)
+    {
+        std::vector<uint8_t> ping = protocol::encode_frame(protocol::FrameType::Ping, protocol::kSessionChannelId, {});
+        const int64_t sent_ns = core::os_monotonic_now_ns();
+        protocol::stamp_header(ping, static_cast<uint32_t>(kPings + i), sent_ns);
+        link.deliver(std::move(ping));
+        const auto frame = link.wait_for(protocol::FrameType::Pong);
+        REQUIRE(frame.has_value());
+        REQUIRE(add_pong(*frame).ping_sent_ns == sent_ns);
+    }
+    REQUIRE(bridge_clock.offset_source() == ClockOffsetEstimator::Source::TwoWay);
 }

@@ -363,6 +363,20 @@ private:
         m_queue_cv.notify_one();
     }
 
+    //! At most one PONG waits to be sent: a newer PING replaces the answer to an older one. Each PONG is a complete
+    //! exchange on its own (t3 is stamped as it leaves), so the bridge's estimate only loses exchanges that would have
+    //! left during a stall, and a peer that PINGs faster than the link drains cannot grow the queue.
+    void queue_pong(const protocol::Pong& pong)
+    {
+        FrameBytes frame =
+            protocol::encode_frame(protocol::FrameType::Pong, protocol::kSessionChannelId, protocol::encode_pong(pong));
+        {
+            std::lock_guard<std::mutex> lock(m_queue_mutex);
+            m_pending_pong = std::move(frame);
+        }
+        m_queue_cv.notify_one();
+    }
+
     //! Stamps seq/t_send and sends one frame; t_send is taken here, as the frame is written, so a PONG that waited
     //! in the queue still reports when it left. Constructor thread during the handshake, sender thread after.
     bool send_now(FrameBytes& frame, protocol::FrameType type)
@@ -384,15 +398,17 @@ private:
         return true;
     }
 
-    //! Waits until `deadline` for work. Control frames first and in order, then one sample per channel (round-robin)
-    //! so a 180 Hz channel cannot starve a 60 Hz one. Empty when the deadline passed.
+    //! Waits until `deadline` for work. Control frames first and in order, then the pending PONG, then one sample per
+    //! channel (round-robin) so a 180 Hz channel cannot starve a 60 Hz one. Empty when the deadline passed.
     std::vector<FrameBytes> next_batch(std::chrono::steady_clock::time_point deadline)
     {
         std::vector<FrameBytes> batch;
         std::unique_lock<std::mutex> lock(m_queue_mutex);
-        m_queue_cv.wait_until(
-            lock, deadline,
-            [this] { return m_stop || !m_connected.load() || !m_control_queue.empty() || m_queued_samples > 0; });
+        m_queue_cv.wait_until(lock, deadline,
+                              [this] {
+                                  return m_stop || !m_connected.load() || !m_control_queue.empty() || m_pending_pong ||
+                                         m_queued_samples > 0;
+                              });
         for (FrameBytes& frame : m_control_queue)
         {
             batch.push_back(std::move(frame));
@@ -401,6 +417,11 @@ private:
         if (m_stop)
         {
             return batch;
+        }
+        if (m_pending_pong)
+        {
+            batch.push_back(std::move(*m_pending_pong));
+            m_pending_pong.reset();
         }
         for (auto& [channel_id, queue] : m_sample_queues)
         {
@@ -561,10 +582,9 @@ private:
             }
             case protocol::FrameType::Ping:
             {
-                // The PING's send time is its header t_send. Queued as control (never dropped); the PONG's own send
-                // time is stamped by send_now() when the sender thread writes it.
-                enqueue_control(protocol::FrameType::Pong, protocol::kSessionChannelId,
-                                protocol::encode_pong(protocol::Pong{ frame.header.t_send_monotonic_ns, t_recv_ns }));
+                // The PING's send time is its header t_send; the PONG's own send time is stamped by send_now() when
+                // the sender thread writes it.
+                queue_pong(protocol::Pong{ frame.header.t_send_monotonic_ns, t_recv_ns });
                 break;
             }
             case protocol::FrameType::Error:
@@ -606,6 +626,7 @@ private:
     mutable std::mutex m_queue_mutex;
     std::condition_variable m_queue_cv;
     std::deque<FrameBytes> m_control_queue;
+    std::optional<FrameBytes> m_pending_pong; //!< the answer to the newest PING not yet sent
     std::map<uint16_t, ChannelQueue> m_sample_queues;
     std::map<uint16_t, std::string> m_refused_channels;
     bool m_sender_done = false;
