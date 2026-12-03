@@ -151,6 +151,13 @@ def _parsed(stamp: str | None) -> datetime.datetime | None:
         return None
 
 
+def instant(stamp: str | None) -> datetime.datetime | None:
+    """A stored time as a moment that can be compared with now, or None for one that is missing, unreadable
+    or stored without its offset."""
+    parsed = _parsed(stamp)
+    return parsed if parsed is not None and parsed.tzinfo is not None else None
+
+
 def clock(stamp: str | None) -> str:
     """The time of day of a stored time, as HH:MM; empty for none."""
     parsed = _parsed(stamp)

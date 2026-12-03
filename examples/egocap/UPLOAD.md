@@ -264,7 +264,8 @@ by itself; there is nothing to press. With a storage that has stopped answering 
   recording is not affected. With "Upload automatically" on, the station tries again by itself: first after
   about five minutes, then after longer waits, up to half an hour, for as long as takes wait. It carries on as
   usual when a try gets through. **Retry now** tries at once. It waits for a take that is being recorded, and
-  it does not try while uploading is paused.
+  it does not try while uploading is paused. After the computer slept the try comes later than the time that
+  was shown, never earlier, and the tab then says "Trying again shortly".
 - **"Uploading stopped: ..."** with "Upload automatically" off. The same causes, on a station that sends only
   when someone presses: nothing is tried again until you press **Retry now**.
 - **"Uploading stopped until this is fixed: ..."** Something on this computer or at the storage has to be put
@@ -789,9 +790,12 @@ All are in [`pyproject.toml`](pyproject.toml), the two runtime ones as regular d
   new settings. One kind is also lifted by the worker: a stop whose last failure the storage client marked as
   passing by itself (`StorageError.passes_by_itself`, decided in `upload_client.classify` from what the client
   library raised and nowhere else). That is: no connection, a name that could not be looked up, no connection
-  or no answer in time, a connection closed part-way; and an answer of 429, 500, 502, 503 or 504, or one of
-  the storage's own codes for "later". Everything else is false, also every failure made without saying so: a
-  proxy that refused, any other failure of the client library, any other status of 500 or above, files that
+  or no answer in time, a connection closed part-way; one of the storage's own codes for "later"
+  (`_LATER_CODES`) with a status that can mean later (`_LATER_STATUSES`: not a 403 or a 404); and an answer
+  of 429, 500, 502, 503 or 504 that names nothing but its status: no code, the status as its code, or the
+  status in words (`_RESTATES_STATUS`). An answer with any other code is false whatever its status, since a
+  storage can report a key, a quota or an account with a 503 and a code of its own. Everything else is false,
+  also every failure made without saying so: a proxy that refused, any other failure of the client library, any other status of 500 or above, files that
   arrive damaged, parts the storage lost, a recording that cannot be read, a ledger that cannot be written.
   When in doubt it is false. A refusal that needs someone to act never becomes a stop at all: it is a hold in
   the saved state.
@@ -800,7 +804,9 @@ All are in [`pyproject.toml`](pyproject.toml), the two runtime ones as regular d
   is ready (a failed test holds it). The round then sends as any other does, so the ledger, the one worker and
   the wait for a take all apply unchanged. The wait is `_COME_BACK_SECONDS` (five minutes) doubled for each
   stop in a row up to `_COME_BACK_CAP_SECONDS` (half an hour), and each station waits a share of it between
-  `_COME_BACK_SPREAD` and the whole, picked anew each time. A take or a whole run that gets through, and
+  `_COME_BACK_SPREAD` and the whole, picked anew each time. The wait is measured on the monotonic clock,
+  which stands still while the computer sleeps: the try is then late, never early, and the page shows no time
+  of day that is already past. A take or a whole run that gets through, and
   anything someone does that lifts a stop, starts the row again. With the switch off a stop made by a press
   stays until the next press: a press is for one run.
 

@@ -144,10 +144,16 @@ def _comes_back(snap: Snapshot) -> bool:
 
 
 def _again(snap: Snapshot) -> str:
-    """When a stop is tried again by itself, as it is said: "at 14:35", or "shortly" once that time has come
-    (a take being recorded holds it a little longer)."""
+    """When a stop is tried again by itself, as it is said: "at 14:35", or "shortly" once that time has come.
+
+    The wait runs on a clock that stands still while the computer sleeps, and a take being recorded holds the
+    try a little longer, so the try can come after the time of day noted at the stop. A time already past is
+    never shown.
+    """
     stopped = snap.stopped
-    return f"at {text.clock(stopped['again_at'])}" if stopped.get("again_in_s") else "shortly"
+    due = text.instant(stopped["again_at"])
+    ahead = bool(stopped.get("again_in_s")) and due is not None and due > snap.now
+    return f"at {text.clock(stopped['again_at'])}" if ahead else "shortly"
 
 
 def _kinds_sentence(row: BatchRow) -> str:
