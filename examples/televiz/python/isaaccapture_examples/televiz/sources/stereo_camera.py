@@ -53,6 +53,9 @@ log = logging.getLogger("isaaccapture.televiz.sources.stereo_camera")
 START_ALLOWANCE_S = 15.0
 #: How long it may then go without delivering one.
 GAP_ALLOWANCE_S = 3.0
+#: How long a recording that does not loop may, before it is taken to have
+#: played out.
+RECORDING_END_S = 1.0
 #: How long to wait before asking the camera again when it had nothing new.
 POLL_S = 0.001
 #: How many captures in a row may carry a timestamp that does not increase.
@@ -272,6 +275,7 @@ class StereoCameraStage(Stage):
         self._restarts = 0
         # A recording has played on since setup(): begin it again.
         self._rewind = False
+        self._plays_once = False  # a recording that does not loop
 
     def stats_extra(self):
         dropped = getattr(self._camera, "dropped_captures", 0)
@@ -297,6 +301,7 @@ class StereoCameraStage(Stage):
         self._camera = camera
         self._waiting_since = self._clock()
         self._rewind = _is_recording(self._config.camera)
+        self._plays_once = self._rewind and not _loops(self._config.camera)
         if _loops(self._config.camera):
             self._recording_start = self._learn_start()
 
@@ -400,9 +405,14 @@ class StereoCameraStage(Stage):
             self._recording_start.play_begins()
 
     def _check_delivery(self) -> None:
-        """Fail when the camera has gone too long without a capture."""
+        """Fail when the camera has gone too long without a capture. A
+        recording that does not loop has played out: that ends the run."""
         waited = self._clock() - self._waiting_since
         name = self._camera.spec.name
+        if self._delivered and self._plays_once and waited > RECORDING_END_S:
+            log.info("camera %r: the recording has played out, stopping", name)
+            self._stop_event.set()
+            return
         if self._delivered and waited > GAP_ALLOWANCE_S:
             raise RuntimeError(
                 f"camera {name!r} delivered nothing for {GAP_ALLOWANCE_S:.0f} s"
