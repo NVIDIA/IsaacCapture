@@ -1908,27 +1908,37 @@ def test_a_stream_that_is_not_rectified_has_no_lens_file_to_speak_of(recorded_ma
 
 
 def _pose_warnings(capsys) -> list[str]:
-    return [line for line in capsys.readouterr().out.splitlines() if line.startswith("WARNING: ")]
+    """The lines the launcher said about the position file: its warnings and its notes."""
+    return [line for line in capsys.readouterr().out.splitlines() if line.startswith(("WARNING: ", "note: "))]
 
 
-@pytest.mark.parametrize(
-    "stamp",
-    [
-        pytest.param({}, id="no stamp"),
-        pytest.param({"pose_source": "another tracker"}, id="another source"),
-        pytest.param({"pose_source": None}, id="null"),
-    ],
-)
-def test_a_position_file_not_stamped_for_openxr_poses_is_warned_of_and_the_stack_still_starts(
+def test_a_position_file_stamped_for_another_pose_source_is_warned_of_and_the_stack_still_starts(
+    recorded_main, station_calibration, capsys
+):
+    station_calibration.mkdir(parents=True)
+    (station_calibration / HEAD_EXTRINSICS).write_text(
+        json.dumps({"T_headset_camera": np.eye(4).tolist(), "pose_source": "another tracker"})
+    )
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 0
+    assert _pose_warnings(capsys) == [
+        f"WARNING: {HEAD_EXTRINSICS} was made with another tracking source or another tool: calibrate again"
+    ]
+    assert [child.name for child in recorded_main.children][:3] == ["sender", "livekit", "capture-server"]
+
+
+@pytest.mark.parametrize("stamp", [pytest.param({}, id="absent"), pytest.param({"pose_source": None}, id="null")])
+def test_a_position_file_that_states_no_pose_source_is_a_note_and_not_a_warning(
     recorded_main, station_calibration, capsys, stamp
 ):
+    """A station calibrated before the stamp existed has such a file: it is told, without a WARNING on
+    every start."""
     station_calibration.mkdir(parents=True)
     (station_calibration / HEAD_EXTRINSICS).write_text(
         json.dumps({"T_headset_camera": np.eye(4).tolist(), **stamp})
     )
     assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 0
     assert _pose_warnings(capsys) == [
-        f"WARNING: {HEAD_EXTRINSICS} was made with another tracking source or another tool: calibrate again"
+        f"note: {HEAD_EXTRINSICS} does not state its pose source: calibrate again to stamp it"
     ]
     assert [child.name for child in recorded_main.children][:3] == ["sender", "livekit", "capture-server"]
 
@@ -1951,7 +1961,7 @@ def test_the_position_file_is_warned_of_and_a_lens_file_is_not_asked(recorded_ma
     (station_calibration / HEAD_INTRINSICS).write_text(json.dumps(rectify_helpers.fisheye_record()))
     assert ss.main(["--mock"]) == 0
     assert _pose_warnings(capsys) == [
-        f"WARNING: {HEAD_EXTRINSICS} was made with another tracking source or another tool: calibrate again",
+        f"note: {HEAD_EXTRINSICS} does not state its pose source: calibrate again to stamp it",
     ]
 
 

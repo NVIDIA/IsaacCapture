@@ -70,6 +70,7 @@ from egocap.calibration.files import (
     load_intrinsics_with_sha256,
     other_camera_problem,
     pose_source_problem,
+    states_pose_source,
     read_json_object,
 )
 from egocap.calibration.rectification_files import (
@@ -562,22 +563,28 @@ def plan_rectifications(
 
 
 def report_pose_sources(directory: Path) -> None:
-    """Print a warning for the station's head-camera position when it does not say its poses are the OpenXR
-    ones this stack records.
+    """Say when the station's head-camera position does not say its poses are the OpenXR ones this stack
+    records.
 
     Said and not refused: recording does not read it, and the tools that do say the same and build nothing
-    on such a file. A file made from another tracking source reads without complaint and is wrong here.
+    on such a file. A file that names another tracking source reads without complaint and is wrong here, so
+    it is a WARNING. A file that names none is what every station calibrated before the stamp has: it is
+    said as a note, so those stations do not start under a warning each time.
     """
     path = directory / HEAD_EXTRINSICS
     # A station not yet calibrated has none, and the page's checklist is what asks for it.
     if absent(path):
         return
+    label = "WARNING"
     try:
-        problem = pose_source_problem(read_json_object(path), HEAD_EXTRINSICS)
+        record = read_json_object(path)
+        problem = pose_source_problem(record, HEAD_EXTRINSICS)
+        if not states_pose_source(record):
+            label = "note"
     except CalibrationFileError as unreadable:
         problem = str(unreadable)
     if problem is not None:
-        print(f"WARNING: {problem}")
+        print(f"{label}: {problem}")
 
 
 def bridge_divisor(rectification: StreamRectification | None) -> int:
