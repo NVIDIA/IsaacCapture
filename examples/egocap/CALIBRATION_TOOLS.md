@@ -56,15 +56,18 @@ write nowhere else, and never inside a recording.
 
 **The tracking a pose file was made with.** The head camera's position is a transform between tracked poses,
 right only for the poses it was made with, so the file states `"pose_source": "openxr"`. A file
-without that stamp reads like any other and is wrong here by a fixed transform nothing shows, so nothing builds
-on it, and each reader says *head_camera_extrinsics.json was made with another tracking source or another tool:
-calibrate again*:
+that names another source reads like any other and is wrong here by a fixed transform nothing shows, and a file
+that names none cannot be told apart from it, so nothing builds on either. Each reader says
+*head_camera_extrinsics.json was made with another tracking source or another tool: calibrate again* of the
+first, and *head_camera_extrinsics.json does not state its pose source: calibrate again to stamp it* of the
+second:
 
 - the checklist's calibration item reports the file as it reports a missing one;
 - the tools' overview lists the sentence as the file's problem, and Headset calibration's Set up shows it under
   the file among those installed;
-- the launcher prints the sentence as a `WARNING:` line when the capture stack starts, and starts all the same,
-  since recording does not read the file;
+- the launcher prints the sentence when the capture stack starts (as a `WARNING:` line for a file that names
+  another source, as a `note:` line for one that names none), and starts all the same, since recording does
+  not read the file;
 - the time aligner takes no camera lag from such a position file (see "Camera lag in aligned takes").
 
 A lens file is not asked for the stamp: a lens is the same whatever tracks the headset.
@@ -1035,7 +1038,8 @@ fisheye model, while a radial-tangential model of a wide lens turns over inside 
    until the capture stack is started again (see "Notes on the station").
 6. **Says when a pose file was made with other tracking.** For an installed `head_camera_extrinsics.json`
    that is not stamped `"pose_source": "openxr"`, or cannot be read, it prints a
-   `WARNING:` line and starts all the same (see "The calibration directory").
+   `WARNING:` line and starts all the same (see "The calibration directory"). A file that states no pose
+   source at all, as every file made before the stamp does, is a `note:` line.
 
 It prints what becomes of each stream:
 
@@ -1045,6 +1049,7 @@ stream 'head': rectified as ego, 2560x1984 to 640x480 (corrected at 1920x1440, t
 WARNING: stream 'head': <a warning of the plan>
 WARNING: stream 'head': head_camera_intrinsics.json is not stamped for a camera, so it cannot be checked against the camera in this role
 WARNING: head_camera_extrinsics.json was made with another tracking source or another tool: calibrate again
+note: head_camera_extrinsics.json does not state its pose source: calibrate again to stamp it
 stream 'head': published as received; no rectification is switched on for it
 WARNING: the rectification plan switches on wrist_left, which no bridged stream fills; that camera is not rectified
 rectification is off (--no-rectify): the video is published as received
