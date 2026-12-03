@@ -86,6 +86,28 @@ def test_a_reading_that_is_not_gravity_is_rejected(caplog):
     assert "was the camera moving?" in caplog.text
 
 
+def test_what_the_imu_queued_before_the_window_is_left_out(caplog):
+    """The first batch holds every sample since the camera opened."""
+
+    def frames():
+        opening = np.tile(G * _tilted(20.0), (1600, 1))
+        yield SimpleNamespace(
+            timestamp_ns=0, imu_accel=opening, R_cam_from_imu=np.eye(3)
+        )
+        for frame in _frames(lambda k: _tilted(0.0)):
+            frame.timestamp_ns += FRAME_NS
+            yield frame
+
+    aligner = GravityAligner(WINDOW_S, np.eye(4))
+    with caplog.at_level(logging.INFO, logger="isaaccapture.televiz.stages.gravity"):
+        for frame in frames():
+            if aligner.update(frame) == "ready":
+                aligned = aligner.compose(np.eye(3))
+                break
+    assert "start tilt of 0.0 deg corrected" in caplog.text
+    np.testing.assert_allclose(aligned[:3, :3], np.eye(3), atol=1e-9)
+
+
 def test_a_camera_without_an_imu_turns_the_alignment_off(caplog):
     aligner = GravityAligner(WINDOW_S, np.eye(4))
     states = []
