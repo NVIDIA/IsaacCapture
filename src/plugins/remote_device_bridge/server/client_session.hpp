@@ -18,7 +18,8 @@ namespace remote_device_bridge::detail
 //! source.
 constexpr int kWristRateHz = 90;
 
-//! Runs one client to completion in the forked child; false after a fatal error.
+//! Runs one client to completion in the forked child. False when the session ended on an error (fail(), a fatal
+//! exception, a refused handshake); true when the client left, also after channel refusals.
 bool serve_client(std::unique_ptr<remote_plugin_session::ITransport> transport,
                   uint32_t client_id,
                   const BridgeOptions& options,

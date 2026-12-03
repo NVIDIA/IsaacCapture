@@ -176,6 +176,11 @@ struct HandshakeRefused
 {
 };
 
+//! The client left during the handshake: it hung up before its HELLO, or the HELLO_ACK sent to it was not delivered.
+struct ClientLeft
+{
+};
+
 //! An owner outside this bridge (a local plugin) makes xrCreatePushDeviceNV fail with XR_ERROR_RUNTIME_FAILURE (-2,
 //! seen 2026-09-29; XR_NVX1_device_interface has no dedicated code). plugin_utils throws it as a std::system_error
 //! in the "XrResult" category. Any other result stays a session error.
@@ -191,7 +196,8 @@ bool push_device_owned_elsewhere(const std::exception& e)
 class ClientSession
 {
 public:
-    //! Reads HELLO, creates the session and answers HELLO_ACK; throws HandshakeRefused when the client is refused.
+    //! Reads HELLO, creates the session and answers HELLO_ACK; throws HandshakeRefused when the client is refused,
+    //! ClientLeft when it left first.
     ClientSession(std::unique_ptr<ITransport> transport,
                   uint32_t client_id,
                   const BridgeOptions& options,
@@ -227,7 +233,8 @@ public:
         }
     }
 
-    void run(const std::atomic<bool>& stop)
+    //! False when the session ended on an error (fail(), which is what sets m_done while the session runs).
+    bool run(const std::atomic<bool>& stop)
     {
         constexpr auto period = std::chrono::nanoseconds(1'000'000'000 / kWristRateHz);
         auto next_tick = std::chrono::steady_clock::now() + period;
@@ -242,7 +249,7 @@ public:
             }
             if (!apply_queued())
             {
-                return;
+                return !m_done.load();
             }
 
             if (m_reader_closed.load())
@@ -251,7 +258,7 @@ public:
                 // frames (typically CLOSE for the pull channel) that landed between the swap above and the check.
                 if (!apply_queued())
                 {
-                    return;
+                    return !m_done.load();
                 }
                 if (m_reader_error.empty())
                 {
@@ -263,14 +270,14 @@ public:
                     log_stats(std::chrono::steady_clock::now() - (next_stats - m_options.stats_period));
                     fail(m_reader_error);
                 }
-                return;
+                return !m_done.load();
             }
 
             const int64_t now_ns = core::os_monotonic_now_ns();
             if (now_ns - m_last_recv_ns.load() > std::chrono::nanoseconds(remote_plugin_session::kPeerTimeout).count())
             {
                 logger()->warn("{} no frames from the client within the peer timeout; closing", m_tag);
-                return;
+                return !m_done.load();
             }
 
             const auto now = std::chrono::steady_clock::now();
@@ -283,7 +290,7 @@ public:
                 else if (now >= *send_failed_deadline)
                 {
                     logger()->warn("{} sending to the client failed; closing", m_tag);
-                    return;
+                    return !m_done.load();
                 }
             }
             if (now >= next_tick)
@@ -306,6 +313,7 @@ public:
                 next_stats += m_options.stats_period;
             }
         }
+        return !m_done.load();
     }
 
 private:
@@ -341,10 +349,12 @@ private:
         uint64_t tx_wrist = 0;
     };
 
-    //! The client gets the logged reason as a HELLO_ACK refusal before the connection closes.
-    [[noreturn]] void refuse_handshake(const std::string& reason)
+    //! The client gets the logged reason as a HELLO_ACK refusal before the connection closes. Logged at error level
+    //! when the bridge itself failed (its session factory), at warning level when the client sent something wrong.
+    [[noreturn]] void refuse_handshake(const std::string& reason, bool bridge_error = false)
     {
-        logger()->warn("{} {}; dropping connection", m_tag, reason);
+        logger()->log(
+            bridge_error ? spdlog::level::err : spdlog::level::warn, "{} {}; dropping connection", m_tag, reason);
         send(protocol::FrameType::HelloAck, protocol::kSessionChannelId,
              protocol::encode_hello_ack(protocol::HelloAck{ false, reason }));
         throw HandshakeRefused{};
@@ -357,6 +367,11 @@ private:
         if (received == ReceiveResult::Malformed)
         {
             refuse_handshake("bad HELLO (malformed frame: bad magic or payload over the size limit)");
+        }
+        if (received == ReceiveResult::Closed)
+        {
+            logger()->info("{} client left before its HELLO", m_tag);
+            throw ClientLeft{};
         }
         if (received != ReceiveResult::Ok)
         {
@@ -393,7 +408,7 @@ private:
         }
         catch (const std::exception& e)
         {
-            refuse_handshake(std::string("plugin session creation failed: ") + e.what());
+            refuse_handshake(std::string("plugin session creation failed: ") + e.what(), true);
         }
         logger()->info("{} plugin session ready", m_tag);
         m_wrist_declared = hello.requirements.wrist_tracking_pull.has_value();
@@ -402,7 +417,8 @@ private:
              protocol::encode_hello_ack(protocol::HelloAck{ true, "" }));
         if (m_send_failed)
         {
-            refuse_handshake("HELLO_ACK not delivered");
+            logger()->info("{} HELLO_ACK not delivered; the client left", m_tag);
+            throw ClientLeft{};
         }
         // The client sends nothing while it waits for HELLO_ACK, so the peer timeout starts now, not at HELLO: the
         // session factory above may take longer than kPeerTimeout (an OpenXR session waiting for a headset).
@@ -988,7 +1004,6 @@ private:
     std::atomic<bool> m_reader_closed{ false };
     std::atomic<bool> m_done{ false };
     std::atomic<bool> m_send_failed{ false };
-    bool m_failed = false; //!< the run thread called fail()
 };
 
 } // namespace
@@ -1008,9 +1023,15 @@ bool serve_client(std::unique_ptr<ITransport> transport,
     try
     {
         ClientSession session(std::move(transport), client_id, options, session_factory, hand_owners, csv);
-        session.run(stop);
+        // A session that ended on an error (a push or pull that threw, a bad frame, a protocol error) is a failure;
+        // a client that left, or channels refused while the session went on, are not.
+        ok = session.run(stop);
     }
     catch (const HandshakeRefused&)
+    {
+        ok = false;
+    }
+    catch (const ClientLeft&)
     {
     }
     catch (const std::exception& e)

@@ -74,7 +74,9 @@ struct FakeBehavior
     //! The session factory takes this long, like an OpenXR session waiting for a headset.
     int session_create_delay_ms = 0;
     std::string session_throws_for; //!< the session factory throws a non-std exception for this app name
+    std::string session_throws_std_for; //!< the session factory throws std::runtime_error for this app name
     int schema_push_delay_ms = 0; //!< every schema push takes this long
+    bool hand_push_throws = false; //!< hand pushes throw std::runtime_error, like a failed OpenXR push
     //! A HEARTBEAT sent by a thread that has received bytes is written, then held this long, like a send() into a link
     //! that takes that long to drain (see __wrap_send). In a bridge child that is the reader and also the run thread
     //! (it read HELLO); the run thread sends HEARTBEATs only while idle, so a test that holds it in a push holds only
@@ -162,6 +164,10 @@ public:
     void push(const XrHandJointLocationEXT*, int64_t sample_time_local_common_clock_ns) override
     {
         log_event(std::string("push start hand ") + side(m_hand)); // the run thread is inside the push from here
+        if (g_fake.hand_push_throws)
+        {
+            throw std::runtime_error(std::string("hand ") + side(m_hand) + " push failed");
+        }
         if (m_pushes++ == 0 && g_fake.first_push_delay_ms > 0)
         {
             std::this_thread::sleep_for(Ms(g_fake.first_push_delay_ms));
@@ -290,6 +296,10 @@ public:
         if (app_name == g_fake.session_throws_for)
         {
             throw 42; // not a std::exception
+        }
+        if (app_name == g_fake.session_throws_std_for)
+        {
+            throw std::runtime_error("no OpenXR runtime");
         }
         log_event("session open app=" + app_name);
     }
@@ -1909,4 +1919,55 @@ TEST_CASE("Frames the run thread has taken but not applied yet count against the
     CHECK(error->header.channel_id == protocol::kSessionChannelId);
     CHECK(protocol::decode_error(error->payload) ==
           "too many bytes queued: more than 67108864 bytes of frames waiting while the bridge is busy");
+}
+
+TEST_CASE("A client process exits 1 when its session ends on an error, 0 when the client leaves",
+          "[remote_device_bridge][unit]")
+{
+    std::string expected;
+    std::optional<BridgeProcess> bridge;
+    SECTION("a push fails")
+    {
+        g_fake.hand_push_throws = true;
+        bridge.emplace();
+        g_fake = {};
+        RawClient client(bridge->port());
+        REQUIRE(accepted(client));
+        REQUIRE(client.send(protocol::FrameType::OpenHand, 1, protocol::encode_open_hand(XR_HAND_LEFT_EXT)));
+        REQUIRE(client.send_hand_sample(1, core::os_monotonic_now_ns()));
+        REQUIRE(client.wait_for(protocol::FrameType::Error).has_value());
+        expected = "exited (status 1)";
+    }
+    SECTION("the session factory fails")
+    {
+        g_fake.session_throws_std_for = "raw";
+        bridge.emplace();
+        g_fake = {};
+        RawClient client(bridge->port());
+        REQUIRE_FALSE(accepted(client));
+        expected = "exited (status 1)";
+    }
+    SECTION("the client leaves")
+    {
+        bridge.emplace();
+        RawClient client(bridge->port());
+        REQUIRE(accepted(client));
+        REQUIRE(client.send(protocol::FrameType::OpenHand, 1, protocol::encode_open_hand(XR_HAND_LEFT_EXT)));
+        REQUIRE(bridge->wait_log("open hand left"));
+        expected = "exited (status 0)";
+    }
+    SECTION("a channel is refused, then the client leaves")
+    {
+        bridge.emplace();
+        RawClient client(bridge->port());
+        REQUIRE(accepted(client));
+        REQUIRE(client.send(
+            protocol::FrameType::OpenSchema, 2, protocol::encode_open_schema(schema_config("too_big", 1u << 20))));
+        REQUIRE(client.wait_for(protocol::FrameType::Error).has_value());
+        expected = "exited (status 0)";
+    }
+    const bool exited = bridge->wait_log("exited (status");
+    INFO("bridge log:\n" << bridge->log());
+    REQUIRE(exited);
+    CHECK(bridge->count(expected) == 1);
 }
