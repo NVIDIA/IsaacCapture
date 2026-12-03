@@ -389,9 +389,26 @@ std::optional<EnginePose> CuvslamPoseEngine::track(const EngineImageGroup& group
         estimate.world_from_rig ? &estimate.world_from_rig->covariance_xyz_rpy : nullptr, pose, group.fusion_time_ns))
     {
     case CuvslamTrustStep::Restart:
-        // cuVSLAM 17.0.1 has no reset call: a new Odometry tracks the next group in a new world.
+        // cuVSLAM 17.0.1 has no reset call: a new Odometry tracks the next group in a new world. A rebuild that throws
+        // leaves none, and the fatal error then discards every later group.
         odometry_.reset();
-        odometry_ = std::make_unique<cuvslam::Odometry>(make_cuvslam_rig(setup_), cuvslam::Odometry::GetDefaultConfig());
+        try
+        {
+            odometry_ =
+                std::make_unique<cuvslam::Odometry>(make_cuvslam_rig(setup_), cuvslam::Odometry::GetDefaultConfig());
+        }
+        catch (const std::exception& e)
+        {
+            failure = "cuVSLAM could not restart its odometry after image group " + std::to_string(group.group_id) +
+                      ": " + e.what();
+            return std::nullopt;
+        }
+        catch (...)
+        {
+            failure = "cuVSLAM could not restart its odometry after image group " + std::to_string(group.group_id) +
+                      " with an unknown exception";
+            return std::nullopt;
+        }
         return EnginePose{ group.group_id, group.anchor, Transform{}, TrackingState::Initializing };
     case CuvslamTrustStep::Hold:
         return EnginePose{ group.group_id, group.anchor, Transform{}, TrackingState::Initializing };

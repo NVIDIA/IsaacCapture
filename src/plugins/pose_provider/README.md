@@ -333,7 +333,10 @@ selects the GPU cases.
   covariance diagonal is finite and non-negative and whose x, y and z variances sum to at most
   25 square meters, half a second at 30 Hz. An all-zero diagonal after a fresh odometry's first
   group fails this check, and a group that fails it restarts cuVSLAM's odometry for the next
-  group.
+  group. Each restart builds the new odometry on the adapter's worker thread. Under load that
+  can take longer than a frame period, and a group that arrives while `image_capacity` groups
+  are pending is dropped, so the 15 consecutive groups are the ones the adapter accepted and
+  can span more than 15 frames.
 - **Lost tracking:** after the first `Tracking` pose, the run fails on a group without a pose, with
   a pose that is not finite, with a negative or non-finite variance on its covariance diagonal, or
   with an all-zero diagonal, which cuVSLAM reports when its map is empty; cuVSLAM odometry may then
