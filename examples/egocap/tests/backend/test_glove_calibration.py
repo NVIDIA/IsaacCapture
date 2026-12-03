@@ -1260,6 +1260,10 @@ async def test_a_reason_quoted_from_the_capture_server_is_one_bounded_line_and_n
     assert reasons.quoted("cannot use /var/lib/somewhere: permission denied") == reasons.SEE_LOG
     assert reasons.quoted("cannot launch C:\\somewhere\\worker") == reasons.SEE_LOG
     assert reasons.quoted(None) == reasons.SEE_LOG and reasons.quoted("  ") == reasons.SEE_LOG
+    # A ratio or a date is no path, and is shown; a path that begins or ends with a digit is still withheld.
+    assert reasons.quoted("3/4 frames arrived since 2026/12/03") == "3/4 frames arrived since 2026/12/03"
+    for path in ("no such file: /srv/7/3", "cannot read gloves/2", "cannot read 2/gloves", "see /2026/12"):
+        assert reasons.quoted(path) == reasons.SEE_LOG
     assert len(reasons.quoted("x" * 1000)) == 240
 
 
