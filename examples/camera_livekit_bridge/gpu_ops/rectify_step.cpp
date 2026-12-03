@@ -19,8 +19,12 @@ RectifyStep::~RectifyStep()
 
 void RectifyStep::release()
 {
-    cudaFree(m_luma);
-    cudaFree(m_chroma);
+    // Nothing is asked of CUDA for a step that uploaded nothing: one is made and dropped before any device is
+    // chosen, to check the command line.
+    if (m_luma != nullptr)
+        cudaFree(m_luma);
+    if (m_chroma != nullptr)
+        cudaFree(m_chroma);
     m_luma = nullptr;
     m_chroma = nullptr;
     m_source = {};
