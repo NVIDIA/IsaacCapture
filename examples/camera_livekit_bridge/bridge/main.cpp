@@ -5,6 +5,7 @@
 
 #include "stream_worker.hpp"
 
+#include <gpu_ops/gpu_step.hpp>
 #include <gpu_ops/gpu_step_spec.hpp>
 #include <livekit_publisher/livekit_session.hpp>
 #include <nvenc/cuda_context.hpp>
@@ -208,6 +209,20 @@ int main(int argc, char** argv)
     {
         std::cerr << "--gpu-step '" << stray->stream << ":" << stray->spec << "' is for stream '" << stray->stream
                   << "', and no --stream has that NAME\n";
+        return 2;
+    }
+    if (const GpuStepOption* shared = gpu_step_shared_between_cameras(gpu_steps, streams.size()))
+    {
+        std::cerr << "--gpu-step '" << shared->spec << "' names no stream, so all " << streams.size()
+                  << " streams would use the one table; a table is for one camera: --gpu-step STREAM:" << shared->spec
+                  << "\n";
+        return 2;
+    }
+    // Making a step touches no device, so a mistyped name or a missing argument stops the bridge here, with the flag,
+    // before the room is joined.
+    if (const auto refused = first_refused_gpu_step(gpu_steps, [](const std::string& spec) { make_gpu_step(spec); }))
+    {
+        std::cerr << "--gpu-step '" << refused->option << "': " << refused->reason << "\n";
         return 2;
     }
 

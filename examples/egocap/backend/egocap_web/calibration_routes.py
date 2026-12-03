@@ -13,23 +13,12 @@ of its own; the overview only carries whether a saved rectification waits for a 
 
 from __future__ import annotations
 
-from collections.abc import Awaitable
-from typing import Any
-
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
 
-from .calibration_common import CalibrationRefusal, admitted, admitted_body, jpeg, refused, reply
+from .calibration_common import CalibrationRefusal, admitted, admitted_body, answer, jpeg, refused, reply
 
 router = APIRouter(prefix="/api/calibration")
-
-
-async def _answer(work: Awaitable[dict[str, Any]]) -> JSONResponse:
-    """The reply to a service call: what it returned, or the refusal it raised."""
-    try:
-        return reply(await work)
-    except CalibrationRefusal as refusal:
-        return refused(refusal)
 
 
 @router.get("")
@@ -38,7 +27,7 @@ async def read_overview(request: Request) -> JSONResponse:
     host, refusal = admitted(request)
     if host is None:
         return refusal  # type: ignore[return-value]
-    return await _answer(host.overview())
+    return await answer(host.overview())
 
 
 @router.post("/recording")
@@ -47,7 +36,7 @@ async def start_recording(request: Request) -> JSONResponse:
     host, body, refusal = await admitted_body(request)
     if body is None:
         return refusal  # type: ignore[return-value]
-    return await _answer(host.start_recording(body))
+    return await answer(host.start_recording(body))
 
 
 @router.get("/recording")
@@ -56,7 +45,7 @@ async def poll_recording(request: Request) -> JSONResponse:
     host, refusal = admitted(request)
     if host is None:
         return refusal  # type: ignore[return-value]
-    return await _answer(host.poll_recording())
+    return await answer(host.poll_recording())
 
 
 @router.post("/recording/stop")
@@ -65,7 +54,7 @@ async def stop_recording(request: Request) -> JSONResponse:
     host, body, refusal = await admitted_body(request)
     if body is None:
         return refusal  # type: ignore[return-value]
-    return await _answer(host.stop_recording())
+    return await answer(host.stop_recording())
 
 
 @router.post("/recording/cancel")
@@ -74,7 +63,7 @@ async def cancel_recording(request: Request) -> JSONResponse:
     host, body, refusal = await admitted_body(request)
     if body is None:
         return refusal  # type: ignore[return-value]
-    return await _answer(host.cancel_recording())
+    return await answer(host.cancel_recording())
 
 
 @router.post("/camera/solve")
@@ -83,7 +72,7 @@ async def start_solve(request: Request) -> JSONResponse:
     host, body, refusal = await admitted_body(request)
     if body is None:
         return refusal  # type: ignore[return-value]
-    return await _answer(host.start_solve(body))
+    return await answer(host.start_solve(body))
 
 
 @router.get("/camera/job")
@@ -128,4 +117,4 @@ async def install_calibration(request: Request) -> JSONResponse:
     host, body, refusal = await admitted_body(request)
     if body is None:
         return refusal  # type: ignore[return-value]
-    return await _answer(host.install(body))
+    return await answer(host.install(body))

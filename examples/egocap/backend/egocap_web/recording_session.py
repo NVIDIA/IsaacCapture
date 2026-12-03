@@ -339,6 +339,9 @@ class RecordingSessionCoordinator:
         self.on_episode_result: Callable[[EpisodeResult], None] | None = None
         #: Called with each episode finalized as kept, including one recovered after an interruption.
         self.on_episode_kept: Callable[[EpisodeResult], None] | None = None
+        #: File work a new session rests on, done in a worker thread before the session's configuration is read
+        #: on the event loop. It must not raise; what it finds is its owner's to report.
+        self.before_session_opens: Callable[[], Any] | None = None
         self.on_batch_rotated: Callable[[], None] | None = None
 
     @property
@@ -433,6 +436,8 @@ class RecordingSessionCoordinator:
                     f"a recording session ({self._status.value}) already exists; close it before opening a new one"
                 )
             return self._service
+        if self.before_session_opens is not None:
+            await asyncio.to_thread(self.before_session_opens)
         self._status = SessionStatus.OPENING
         service = _RecordingService(self._config_factory())
         # Assigned BEFORE the await below: a failure or cancellation here

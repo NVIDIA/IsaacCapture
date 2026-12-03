@@ -40,9 +40,14 @@ camera_livekit_bridge ... --stream head=sensing-head:2 --stream wrist1=sensing-w
 - The value is cut at the first `=`, and the stream ends at the last `:` before it. Everything after that `=` is the
   step's own argument, so a path may contain colons, commas and equals signs.
 - A step for a stream that no `--stream` names stops the bridge at start with the flag and the stream.
-- The first step receives the source size and each later step the size the step before it produces. Of the known
-  steps only `rectify` changes the size. The stream's own `:DIV` downscale is added last, so it shrinks the result of
-  the steps. Run corrections such as rectification at full resolution and let the downscale come after.
+- A value no step can be made from (an unknown name, a `rectify` without a path, too many numbers) stops the bridge
+  with the flag and the reason, before it joins the room.
+- A `rectify` without `STREAM:` is refused when more than one `--stream` is given: a table is for one camera, and two
+  cameras of one resolution would otherwise both pass the size check with the first one's table.
+- The first step receives the source size and each later step the size the step before it produces. A step may
+  change the size; the table of known steps says which do. The stream's own `:DIV` downscale is added last, so it
+  shrinks the result of the steps. Run corrections such as rectification at full resolution and let the downscale
+  come after.
 - A step that cannot run on a stream (an odd size, a missing or damaged table file, a table for another size, a size
   NV12 cannot hold) stops the bridge at start with the stream, its size, the step and the reason.
 
@@ -133,19 +138,26 @@ sample there. The `rectify` step does the sampling. It does not do the finding.
   position `(sx, sy)` (the ray of the ideal pinhole camera, distorted with the lens model and projected with the real
   intrinsics), folds any crop and resize into the same positions, and writes one remap table file per camera and
   picture size. The step does not interpret calibration files or lens models, so every planning rule stays in that
-  tool.
-- **Use.** `--gpu-step STREAM:rectify=PATH`. Cameras differ, so name the stream. `PATH` is everything after the `=`;
+  tool. In this repository that tool is egocap's calibration library (`write_remap_table`, run by
+  `examples/egocap/recording/tools/calibrate_station.py table` and by egocap's launcher). The step sees the picture as
+  `camera_receiver` publishes it, after the receiver's rotation, so a table is planned for that orientation and
+  carries no flip of its own.
+- **Use.** `--gpu-step STREAM:rectify=PATH`. Cameras differ, so name the stream; with more than one `--stream` the
+  bridge refuses a `rectify` that names none. `PATH` is everything after the `=`;
   the file's name does not matter, only its contents.
 - **Size.** The picture the step receives must have the table's source size; that picture is the stream's when
   `rectify` is the first step. The step produces the table's output size. A `:DIV` downscale still comes after, and
   the encoder is created for the result.
 - **Start.** The file is read once, when the stream starts. A missing, unreadable or refused file, or a table made
   for another picture size, stops the bridge with the stream, its size, the step and one sentence that names the file
-  by its base name. Both tables (below) are uploaded to the GPU once and freed with the step; nothing is allocated per
-  frame.
+  by its base name. Both tables (below) are uploaded to the GPU once, the step waits for the upload before the first
+  frame, and they are freed with the step; nothing is allocated per frame. An upload that fails is reported with
+  CUDA's own name for the error.
 - **Luma.** For each output pixel the kernel reads `(sx, sy)`. When the position is inside the source,
   `0 <= sx <= width - 1` and `0 <= sy <= height - 1`, it samples the source luma there bilinearly, rounds half up and
-  clamps to 0..255. Otherwise it writes the fill. The test is a positive predicate, so a NaN takes the fill.
+  clamps to 0..255. Otherwise it writes the fill. The test is a positive predicate, so a NaN takes the fill. The edge
+  is a hard cut: a position less than a pixel outside the source takes the fill whole, where `cv::remap` with a
+  constant border blends the edge pixel with the border over that last pixel.
 - **Chroma.** The chroma plane is half size, and chroma sample `(cx, cy)` sits at luma position `(2cx, 2cy + 0.5)`.
   When the table is loaded, a half-size chroma table is built on the host: each chroma sample takes the luma entries at
   `(2cx, 2cy)` and `(2cx, 2cy + 1)`. If either has no source pixel, neither has the chroma sample, and U and V take
@@ -175,7 +187,7 @@ Little-endian: a fixed header, then the payload.
 | 24 | 4 | u32 output height |
 | 28 | 4 | u32 flags, 0 |
 | 32 | 8 | u64 FNV-1a 64-bit hash of the payload bytes |
-| 40 | 8 | u64 reserved, 0 |
+| 40 | 8 | u64 not used: a writer puts 0 and the reader does not read it |
 | 48 | 8 x output width x output height | payload: row-major, one entry per output luma pixel, each two float32 `(sx, sy)` |
 
 - `(sx, sy)` is the position in the source luma plane that output pixel `(u, v)` samples, in pixels, x to the right
@@ -187,6 +199,8 @@ Little-endian: a fixed header, then the payload.
   that size (2^24) a float32 holds every pixel position exactly.
 - The reader refuses a wrong magic, another header size, flags other than 0, an odd or zero size, a size above
   16777216, a length that does not match the sizes, and a payload that does not match its hash.
+- The `rectify` step takes a narrower output than the reader: at most 2097120 wide and 524280 high, which is what
+  one launch of its kernels covers (`gpu_ops/inc/gpu_ops/rectify_grid.hpp`). It refuses a larger table at start.
 
 ### How it is built and tested
 
@@ -196,6 +210,8 @@ Little-endian: a fixed header, then the payload.
   call them. `remap_nv12_reference()` runs the same functions on the CPU.
 - Each interpolation is one explicit fused multiply-add. Left to the compiler, some targets fuse `a + t * (b - a)`
   and others do not, and the device and the CPU reference would then round differently next to a half.
+- `tests/gpu_step_spec` and `tests/rectify_grid` need no GPU: how a `--gpu-step` value is split, which values are
+  refused before the bridge connects, and the largest output the kernels can be launched for.
 - `tests/remap_table` needs no GPU: the file reader and its refusals, the chroma table and its clamp at the source's
   borders, and the CPU reference on identity, shifted, filled and resized tables with pitched pictures.
 - `tests/gpu_pipeline` needs a GPU: the kernels' output must equal the CPU reference byte for byte, row padding

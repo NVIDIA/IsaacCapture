@@ -163,6 +163,33 @@ async def test_open_happy_path(tmp_path: Path):
     await coordinator.close()
 
 
+async def test_file_work_before_a_session_opens_runs_in_a_thread_ahead_of_its_configuration(tmp_path: Path):
+    """What a new session rests on is prepared off the event loop, once per session that is really opened,
+    and the configuration is read after it."""
+    order: list[tuple[str, bool]] = []
+    loop_thread = threading.current_thread()
+    factory = make_config_factory(tmp_path)
+
+    def configured() -> ServiceConfig:
+        order.append(("configuration", threading.current_thread() is loop_thread))
+        return factory()
+
+    coordinator = RecordingSessionCoordinator(configured, queue_capacity=8, readiness_check=ALWAYS_READY)
+    coordinator.before_session_opens = lambda: order.append(
+        ("prepared", threading.current_thread() is loop_thread)
+    )
+    await coordinator.open()
+    assert order == [("prepared", False), ("configuration", True)]
+    # A session that is already open is not prepared again, and the next one is.
+    with pytest.raises(CoordinatorBusyError):
+        await coordinator.open()
+    assert len(order) == 2
+    await coordinator.close()
+    await coordinator.open()
+    assert order[2:] == [("prepared", False), ("configuration", True)]
+    await coordinator.close()
+
+
 async def test_open_twice_is_rejected(tmp_path: Path):
     coordinator = make_coordinator(tmp_path)
     await coordinator.open()

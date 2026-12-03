@@ -259,16 +259,28 @@ def camera_stamp_note(record: Mapping[str, Any], name: str) -> str | None:
     return f"{name} is not stamped for a camera, so it cannot be checked against the camera in this role"
 
 
+def states_pose_source(record: Mapping[str, Any]) -> bool:
+    """Whether a head-camera position record says which poses it was made with, whatever it names.
+
+    False for a file from before the stamp existed, the usual case on a station calibrated earlier, so a
+    caller can say that more quietly than a file that names another source.
+    """
+    return record.get(POSE_SOURCE_KEY) is not None
+
+
 def pose_source_problem(record: Mapping[str, Any], name: str) -> str | None:
     """Why the head-camera position in the file ``name`` must not be built on; None when it may.
 
     It is a transform between tracked poses, right only for the poses it was made with. A record this
-    project's tools write says its poses are the OpenXR ones. One that does not was made with another
-    tracking source or by another tool: it reads without complaint and is wrong here by a fixed transform
-    nothing shows. A lens file is not asked: a lens is the same whatever tracks the headset.
+    project's tools write says its poses are the OpenXR ones. One that states another source reads without
+    complaint and is wrong here by a fixed transform nothing shows. One that states none cannot be told
+    apart from it, and its sentence says only what is known: the stamp is missing. A lens file is not
+    asked: a lens is the same whatever tracks the headset.
     """
     if record.get(POSE_SOURCE_KEY) == OPENXR_POSES:
         return None
+    if not states_pose_source(record):
+        return f"{name} does not state its pose source: calibrate again to stamp it"
     return f"{name} was made with another tracking source or another tool: calibrate again"
 
 

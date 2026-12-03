@@ -54,6 +54,11 @@ if "crash" in group.name:
     sys.exit(3)
 if "says" in group.name:
     print(f"aligned episode_{slot}: 46 of 48 frames, no camera lag taken off")
+if "chatty" in group.name:
+    for row in range(500):
+        print(f"a library's progress line {row}")
+    print("aligned " + "x" * 5000)
+    print()
 (group.with_name(group.name + "_aligned") / f"episode_{slot}").mkdir(parents=True)
 """
 
@@ -577,6 +582,24 @@ async def test_a_summary_the_tool_printed_is_carried_in_the_log_line_and_no_summ
         "session_a episode 1 was time-aligned (aligned episode_1: 46 of 48 frames, no camera lag taken off)",
         "session_a episode 2 was time-aligned",
     ]
+
+
+async def test_only_the_last_line_the_tool_printed_is_logged_and_no_more_than_a_bounded_length_of_it(
+    tmp_path, stub_tool, caplog
+):
+    """A tool that prints before its summary, or a summary of any length, cannot fill the backend's log."""
+    aligner = AutoAligner(tmp_path, "head")
+    aligner.submit(_result(index=1, final_path=tmp_path / "chatty" / "episode_1"))
+    task = asyncio.create_task(aligner.run())
+    with caplog.at_level(logging.INFO, logger=auto_align.logger.name):
+        await aligner.close(task, 30)
+    assert [record.getMessage() for record in caplog.records] == [
+        "session_a episode 1 was time-aligned (aligned "
+        + "x" * (auto_align._MAX_SUMMARY_CHARS - len("aligned "))
+        + ")"
+    ]
+    assert auto_align._summary_line(b"") == auto_align._summary_line(b" \n\n") == ""
+    assert auto_align._summary_line(b"first\r\n  last  \n") == "last"
 
 
 async def test_an_episode_the_tool_refuses_is_marked_with_its_reason_and_left_unaligned(tmp_path):

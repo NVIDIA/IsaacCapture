@@ -239,7 +239,7 @@ class RecordingCommand:
     """One parsed, structurally valid recording command from the browser.
     ``operator_token`` is intentionally untyped/unvalidated here -- a
     missing, blank or malformed operator name is an ordinary business
-    rejection (see ``_normalize_operator``), not a protocol violation that
+    rejection (see ``normalize_operator``), not a protocol violation that
     should close the connection. ``control_token`` is likewise
     untyped/unvalidated -- apply()'s own check decides whether it actually
     matches the server's secret, not this parse step. ``repr=False`` so a
@@ -252,7 +252,7 @@ class RecordingCommand:
     control_token: object = field(default=None, repr=False)
 
 
-#: Bound for a normalized operator name (see _normalize_operator and
+#: Bound for a normalized operator name (see normalize_operator and
 #: apply()'s own gate).
 _MAX_OPERATOR_LENGTH = 128
 
@@ -266,10 +266,6 @@ def normalize_operator(raw_value: object) -> str | None:
         return None
     normalized = re.sub(r"\s+", "_", raw_value.strip())
     return normalized or None
-
-
-#: The name this module's own code uses; other modules that start takes import the public one.
-_normalize_operator = normalize_operator
 
 
 def _require_str(payload: dict[str, Any], field_name: str) -> None:
@@ -676,7 +672,7 @@ class RecordingContext:
         # Every action reaching this point already mutates (see
         # _PAYLOAD_VALIDATORS/parse_recording_command), so this is
         # unconditional, not a per-action list to keep in sync.
-        operator = _normalize_operator(command.operator_token)
+        operator = normalize_operator(command.operator_token)
         if operator is None:
             return "rejected", "Enter an operator name before using recording controls"
         try:
