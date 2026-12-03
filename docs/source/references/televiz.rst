@@ -26,9 +26,11 @@ Requirements
 
 - Ubuntu 22.04 or 24.04 on x86_64 with an NVIDIA GPU and the CUDA Toolkit 12 or 13; see the
   :doc:`system requirements </references/requirements>`.
-- The tools for a source build of Isaac Capture: git, a C++ compiler, CMake, and make
-  (``sudo apt install git build-essential cmake``), plus the prerequisites listed in
-  :doc:`/development/build_from_source/index`.
+- The tools for a source build of Isaac Capture: git, a C++ compiler, CMake 3.24 or newer, and
+  make (``sudo apt install git build-essential cmake``; the ``cmake`` of Ubuntu 22.04 is too
+  old), plus the prerequisites listed in :doc:`/development/build_from_source/index`. They
+  include what the visualization module is built from, the Vulkan headers among them
+  (``sudo apt install libvulkan-dev``).
 - **Camera — optional:** a stereo camera from :ref:`televiz-cameras`.
   ``configs/synthetic.yaml`` draws one, so the first run needs none.
 - For the headset view, an XR headset to connect as the CloudXR client — follow the
@@ -48,8 +50,10 @@ Run every command from the repository root.
 1. **Isaac Capture.** Build it from source with the visualization module (``BUILD_VIZ``, on when
    Vulkan and the CUDA Toolkit are detected) and install its wheel into ``.venv``, following
    :doc:`/development/build_from_source/index` through
-   :ref:`step 4 <build-from-source-install-package>`. Activate that environment in every terminal
-   you install or run from:
+   :ref:`step 4 <build-from-source-install-package>`. The configure step must print
+   ``-- BUILD_VIZ: ON``: with ``OFF`` the module is left out and the example cannot run, and
+   the same line shows which of Vulkan and the CUDA Toolkit was not found. Activate that
+   environment in every terminal you install or run from:
 
    .. code-block:: bash
 
@@ -167,7 +171,8 @@ EULA on first launch, or pass ``--accept-eula``), and waits for the headset. Con
 as in :ref:`connect-xr-headset`.
 
 **You should see** an image plane 2 m in front of you. After two seconds it starts to swing left
-and right, nodding a little, as the drawn camera turns.
+and right, nodding a little, as the drawn camera turns. The log warns that the camera is assumed
+level at start; the drawn camera has no IMU, and it is level.
 
 First-session checklist
 ^^^^^^^^^^^^^^^^^^^^^^^
@@ -216,6 +221,10 @@ Attach the camera to the machine that runs the example and name its config:
 .. code-block:: bash
 
    python -m isaaccapture_examples.televiz examples/televiz/configs/zed.yaml
+
+In the headset mode the camera and the tracker start once the headset has connected. To check a
+camera before putting the headset on, run its config once without a display, as in the
+:ref:`first run <televiz-first-run>`: ``--mode none --max-runtime 10 --stats 5``.
 
 **You should see** an image plane 2 m in front of you, its orientation locked to the camera. Turn
 your head and it stays put in the world; rotate the camera and the plane rotates with it. With an
@@ -381,7 +390,8 @@ Configuration
 
 A single YAML drives the example. Every key is shown with its default; a section or key left out
 keeps it. An unknown key is an error, so a typo fails at startup instead of being ignored, and a
-relative path is resolved against the config file's directory.
+relative path is resolved against the config file's directory. The keys of ``source.camera`` are
+the exception: they are ``camera_viz``'s, which ignores one it does not know.
 
 .. code-block:: yaml
 
