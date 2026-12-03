@@ -219,6 +219,9 @@ def _layout_digest(config: ServiceConfig) -> str:
 def _digest(config: ServiceConfig) -> str:
     """Stable digest of the parts of the configuration an episode's data layout depends on."""
     qc = asdict(config.qc)
+    # What an exempt take may leave empty changes no take's layout, and leaving it out keeps every digest
+    # written before the field existed.
+    del qc["not_required_when_exempt"]
     if config.qc.capture is None:
         del qc["capture"]  # absent, not null, so a take recorded before capture QC existed keeps its digest
     else:
@@ -807,6 +810,10 @@ class RecordingService:
         missing = [s for s in cfg.qc.required_sources if s not in names]
         if missing:
             raise ConfigurationError(f"required sources not configured: {missing}")
+        # Only a required source can be let off; any other name is a typing mistake that would let off nothing.
+        unknown = [s for s in cfg.qc.not_required_when_exempt if s not in cfg.qc.required_sources]
+        if unknown:
+            raise ConfigurationError(f"sources not required of an exempt take are not required sources: {unknown}")
         if cfg.routing is not None and (problems := cfg.routing.problems()):
             raise ConfigurationError("routing: " + "; ".join(problems))
         try:  # first, so the capture checks below only ever see well-formed source declarations
@@ -1058,6 +1065,13 @@ class RecordingService:
                     )
                 continue
             _copy_file_atomic(session_copy, group_copy)
+
+    def _required_sources(self, manifest: EpisodeManifest) -> tuple[str, ...]:
+        """The sources this take must hold rows of: every required one, less those an exempt take is let off."""
+        required = self._config.qc.required_sources
+        if not manifest.capture_checks_exempt:
+            return required
+        return tuple(s for s in required if s not in self._config.qc.not_required_when_exempt)
 
     def _same_configuration(self, manifest: EpisodeManifest) -> bool:
         """Whether this service may finish the take.
@@ -1321,7 +1335,7 @@ class RecordingService:
                     session_path / m.pending_path,
                     self._config.numeric_sources,
                     self._config.video_sources,
-                    self._config.qc.required_sources,
+                    self._required_sources(m),
                     {s: c["accepted"] for s, c in m.counts.items()},
                 )
                 if report.outcome is Outcome.ERROR:

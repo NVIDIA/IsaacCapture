@@ -133,7 +133,9 @@ rule exactly and says what it leaves unjudged.
 
 A take started as exempt from the capture checks is otherwise an ordinary saved take: it is checked for storage
 integrity only, counts as kept and is handed to time alignment, and its metadata says `capture_qc_exempt: true`.
-That is for a calibration recording, which holds still on purpose. The headset calibration under Settings,
+That is for a calibration recording, which holds still on purpose. Where the station expects gloves
+(`gloves_expected`), such a take need not hold glove rows either: its tool films a board, and the integrity check
+still asks for the controller and every camera. The headset calibration under Settings,
 Devices records every take of its own that way, and
 the page says of such a take that the capture checks did not run on it. No recording command can ask for it:
 a take started with Record is always judged. A calibration take that is interrupted, or that the integrity

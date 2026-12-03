@@ -382,7 +382,9 @@ def _recording_config_factory(
         # going untracked (the whole-row omission policy in
         # recording_adapter.py) must not by itself invalidate an
         # otherwise-good take, and a station without gloves records no
-        # glove row at all.
+        # glove row at all. A take exempt from the capture checks (a
+        # calibration recording) is let off the glove: its tool films a
+        # board, and no hand need be tracked meanwhile.
         gloves = (MANUS_GLOVE_SPEC.name,) if qc_policy.gloves_expected else ()
         required = (PICO_CONTROLLER_SPEC.name, *gloves, *(v.name for v in video_sources))
         # Which streams the checks read follows from what this session records; the thresholds are the policy's.
@@ -393,7 +395,7 @@ def _recording_config_factory(
             output_root=output_root,
             numeric_sources=(PICO_CONTROLLER_SPEC, MANUS_GLOVE_SPEC),
             video_sources=video_sources,
-            qc=QcConfig(required_sources=required, capture=capture_qc),
+            qc=QcConfig(required_sources=required, capture=capture_qc, not_required_when_exempt=gloves),
             # A take the checks mark bad is finalized apart from its session where the station says so.
             quarantine=qc_policy.quarantine,
             calibration_assets=_session_calibration_assets(session_files, opens_sessions=opens_sessions),
