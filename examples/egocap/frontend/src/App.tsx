@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useEffect, useId, useMemo, useReducer, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useId, useReducer, useRef, useState, type CSSProperties } from "react";
 import { useCaptureSession, type ConnectionPhase } from "./useCaptureSession";
 import { liveKitStreams, type PreviewSnapshot } from "./captureProtocol";
 import {
@@ -36,7 +36,7 @@ import {
   maxSidebarWidth,
   saveSidebarWidth,
 } from "./sidebarWidth";
-import { deviceTone, handDevices, retainedTone, type Tone } from "./deviceHealth";
+import { deviceTone, retainedTone, useHandDevices, type Tone } from "./deviceHealth";
 import { HandView } from "./HandView";
 import { loadHandViewShown, saveHandViewShown } from "./handViewSetting";
 import { PoseViserPanel } from "./PoseViserPanel";
@@ -517,8 +517,8 @@ export default function App() {
   } = useCaptureSession();
   const feedHealth = feedHealthFromPhase(phase);
   const response = snapshot === null ? null : snapshotToLegacyStatus(snapshot);
-  // The hands' devices change with the capture status alone, so the hand view is redrawn for nothing else.
-  const hands = useMemo(() => handDevices(snapshot === null ? null : snapshotToLegacyStatus(snapshot)), [snapshot]);
+  // The same object until a hand's device changes, so the hand view is not redrawn by every status message.
+  const hands = useHandDevices(response);
   const presentation = derivePresentation(response, phase === "connected");
   const recordingActions = buildRecordingActions(sendRecordingCommand);
   // A live take frames the cameras in red, so the state reads from across the room; never from a stale feed.
@@ -546,7 +546,8 @@ export default function App() {
   }, []);
   // Open or closed is this browser's choice too, flipped by the button on the panel's edge and by Settings.
   const [sidebarOpen, setSidebarOpen] = useState(loadSidebarOpen);
-  // What the last open or close did, for a screen reader. Empty until the operator does either.
+  // What the operator last did to the side panel (opened it, closed it, hid its hand view), for a screen reader.
+  // Empty until one of those happens.
   const [sidebarNotice, setSidebarNotice] = useState("");
   const sidebarToggleRef = useRef<HTMLButtonElement | null>(null);
   /** Open or close the side panel, remember the choice and say what happened. */
@@ -578,6 +579,7 @@ export default function App() {
    * not a button, so Space still switches voice commands afterwards. */
   const hideHandView = useCallback(() => {
     showHandView(false);
+    setSidebarNotice("The hand view is hidden. Show it again in Settings, under Display.");
     sidebarRef.current?.focus();
   }, [showHandView]);
   const unavailable = response === null && feedHealth === "unavailable";
@@ -787,7 +789,8 @@ export default function App() {
             {/* The boundary between the main column and the side panel: the open/close button, then the divider. */}
             <div className="op-rail">
               <SidebarToggle ref={sidebarToggleRef} open={sidebarOpen} controls={SIDEBAR_ID} onToggle={toggleSidebar} />
-              {/* Always in the page, so a screen reader hears that the panel went or came back. */}
+              {/* The side panel's one live region. It stands outside the panel, which leaves the page when closed,
+                  so a screen reader hears that the panel or its hand view went, and how to get the hand view back. */}
               <p className="visually-hidden" role="status">
                 {sidebarNotice}
               </p>
@@ -823,10 +826,6 @@ export default function App() {
                       <HandView trackingSample={presentation.live ? trackingSample : null} onHide={hideHandView} handDevices={hands} />
                     </section>
                   )}
-                  {/* Always in the page, so a screen reader hears the change when the panel goes and learns where to bring it back. */}
-                  <p className="visually-hidden" role="status">
-                    {handViewShown ? "" : "The hand view is hidden. Show it again in Settings, under Display."}
-                  </p>
                   <section className="op-panel op-panel--3d" aria-label="3D view">
                     <PoseViserPanel
                       visualization={snapshot?.visualization ?? null}

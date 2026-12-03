@@ -88,11 +88,8 @@ def take_disposition(output_root: Path, episode_dir: Path) -> str | None:
     finished one. ``ManifestError``, in words fit to show, when a record stands there and cannot be used: what
     became of the take is then not known.
     """
-    try:
-        identity = read_identity(Path(episode_dir))
-    except AttributeError:
-        # Metadata that is no object names no take.
-        identity = None
+    # Damaged metadata, or metadata that is no object, names no take: the reader answers None for both.
+    identity = read_identity(Path(episode_dir))
     named = _EPISODE_ID.match(identity) if isinstance(identity, str) else None
     # A directory that names no take, or a session by a name that is no folder's, is nobody's.
     if named is None or named.group(1) in (".", ".."):
@@ -233,6 +230,25 @@ def _episode_record(
     }
 
 
+def _studio_notes(episodes: list[dict[str, Any]]) -> list[str]:
+    """A sentence for each folder whose takes carry more than one studio label.
+
+    A studio correction relabels a folder's takes one after another, so one stopped part-way (the process
+    killed) leaves two labels in one folder with nothing else to show for it. Takes in different folders (a
+    routed group, the quarantine folder) may differ by design and are not compared.
+    """
+    labels: dict[str, set[str]] = {}
+    for episode in episodes:
+        if episode["studio"] is not None:
+            labels.setdefault(episode["location"].rpartition("/")[0], set()).add(episode["studio"])
+    return [
+        f"The takes in {folder} carry more than one studio ({', '.join(sorted(found))}). If a studio correction "
+        "was interrupted, correct the studio again."
+        for folder, found in sorted(labels.items())
+        if len(found) > 1
+    ]
+
+
 def _session_record(
     session_path: Path, date: str, active_episode_id: str | None, describe: Describe | None
 ) -> tuple[dict[str, Any], dict[str, dict[str, float]]] | None:
@@ -270,6 +286,7 @@ def _session_record(
         "by_disposition": tally,
         "episodes": episodes,
         "problems": problems if unreadable_today else [],
+        "notes": _studio_notes(episodes),
     }
     return record, tally
 

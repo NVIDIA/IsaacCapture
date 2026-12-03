@@ -77,6 +77,9 @@ defaults file (`egocap/config/data_check/data_check_config.yaml`) and a station'
 | `duration` (`duration_limits_s`, with `duration_marks_bad`): the longest single-source time span outside the limits | `FLAGGED_BAD`. Without `duration_marks_bad` it is the advisory `duration_warning` |
 | `flat_motion`, `dead_stream` (a pose stream frozen the whole episode, noted as sensor dropout when pinned at identity), `zero_pose:<source>/<field>` (rows holding a 4x4 block below `zero_pose_eps`, with the row count stored), `frame_drops:<camera>` (more than `max_dropped_frames` in any `drop_window_s`), `camera_rate_measurable:<camera>` (the take was too short for a camera rate, so `camera_min_fps` and `camera_fps_deviation` said nothing), `camera_fps_deviation:<camera>` (average rate more than `fps_deviation_pct` above or below the expected rate, which is what catches a rate declared too low), `resolution:<camera>` (`camera_expected_size`: the encoded file's frame size differs from the declared one) | advisory: warnings only; `frame_drops` is also saved as the native `frame_drops` metadata |
 
+The station policy (`capture_qc_policy`) has no key for `avatar_hand_sources` or `pico_body`: `capture_config_for`
+leaves both unset, so those two gates run only for an application that builds its `CaptureQcConfig` itself.
+
 `camera_min_fps_enabled`, `freeze_enabled` and `dead_stream_enabled` switch one check off and leave the others on
 the same streams running. A switchable check reports under a different name as a gate and as an advisory, so a
 stored report says which it was without the policy.

@@ -7,6 +7,7 @@
  * status only. Shared by the page's status bar and its session details so both agree on what is healthy.
  */
 
+import { useMemo } from "react";
 import {
   DeviceState,
   StatusReason,
@@ -82,7 +83,8 @@ export type HandDevices = Record<"left" | "right", HandDevice | null>;
 /** What is known of the hands' devices before any capture status has arrived. */
 export const NO_HAND_DEVICES: HandDevices = { left: null, right: null };
 
-/** The device of each hand and whether it delivers, by the rule the station checklist holds a required device to:
+/** The device of each hand and whether it delivers, by the rule the station checklist holds a required device to
+ * (`DELIVERING_WHILE_DEGRADED` in `backend/egocap_web/setup_checks.py`, which changes together with this):
  * connected, or degraded only because its calibration file was refused, under which a glove still streams. A hand
  * is told by the capture session's path for its device (`/hand/left`), whatever provider reports it. */
 export function handDevices(response: CaptureStatusResponse | null): HandDevices {
@@ -94,6 +96,19 @@ export function handDevices(response: CaptureStatusResponse | null): HandDevices
     return { delivering, state: deviceStateLabel(device.status).toLowerCase() };
   };
   return { left: of("left"), right: of("right") };
+}
+
+/** `handDevices` as one object that stays the same object for as long as neither hand's values change. A status
+ * message arrives several times a second and is a new object every time; keyed on it, whatever draws the hands
+ * would be redrawn with every message and not only when a glove comes or goes. */
+export function useHandDevices(response: CaptureStatusResponse | null): HandDevices {
+  const found = handDevices(response);
+  const key = JSON.stringify([found.left, found.right]);
+  // Rebuilt from the key, so the object changes exactly when the key does.
+  return useMemo(() => {
+    const [left, right] = JSON.parse(key) as [HandDevice | null, HandDevice | null];
+    return { left, right };
+  }, [key]);
 }
 
 /** The reason shown on a chip: nothing for a healthy device, otherwise its error text or its status reason. */

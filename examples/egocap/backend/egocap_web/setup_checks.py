@@ -93,7 +93,8 @@ class CheckItem:
 #: delivers its data. One only: a glove that streams its skeleton although its calibration file was rejected.
 #: Every other reason the session gives a degraded device (no current data, a device error) says the opposite:
 #: a glove with no usable skeleton, a controller with a pose lost. A reason added to the session later is not
-#: here until somebody has read what it means for the data.
+#: here until somebody has read what it means for the data. The page's hand view states the same rule for a
+#: glove (``handDevices`` in ``frontend/src/deviceHealth.ts``): a reason added here is added there.
 DELIVERING_WHILE_DEGRADED = frozenset({"CALIBRATION_FAILED"})
 
 

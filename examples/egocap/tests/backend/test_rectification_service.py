@@ -63,6 +63,7 @@ from egocap_web.rectification_service import (
     read_plans,
     record_size_problem,
     recorded_rectification,
+    release_planner,
     restarts_waiting,
     role_camera,
     standing,
@@ -1055,6 +1056,27 @@ def test_a_calibration_that_is_not_for_the_picture_the_bridge_receives_says_both
 # --- a picture to preview on ----------------------------------------------------------------------------------
 
 
+async def test_a_listing_with_a_live_picture_of_every_camera_does_not_walk_the_recording_output(
+    station, output, monkeypatch
+):
+    """The listing is read whenever the tool is open. With nothing to look for, the output, which grows by a
+    directory with every take, is left alone."""
+    write_take(output / "session_a" / "episode_0", HEAD, smooth_image((64, 48)))
+    walked = []
+    walk = rectification_service._episodes
+    monkeypatch.setattr(rectification_service, "_episodes", lambda root: walked.append(root) or walk(root))
+    service, host = tool(station, output)
+    host.live = {camera: b"jpeg" for _role, camera in ROLES if camera is not None}
+    listing = await service.listing()
+    assert {row["preview_source"] for row in listing["cameras"] if row["camera"] is not None} == {"live"}
+    assert walked == []
+    assert newest_uncorrected_takes(output, {}) == {} and walked == []
+    # One camera without a live picture is looked for, as before.
+    del host.live[HEAD]
+    assert (await service.listing())["cameras"][0]["preview_source"] == "take"
+    assert walked == [output]
+
+
 def test_the_newest_take_that_holds_a_cameras_video_as_received_is_found_however_sessions_are_grouped(output):
     picture = smooth_image((64, 48))
     assert newest_uncorrected_takes(output, any_size(HEAD, WRIST)) == {}
@@ -1196,6 +1218,35 @@ async def test_file_work_and_planning_run_one_at_a_time_on_a_worker_of_their_own
 
     await asyncio.gather(*(planned(work) for _ in range(4)))
     assert most == [1, 1, 1, 1]
+
+
+async def test_the_planning_worker_let_go_drops_what_waits_and_a_later_plan_gets_a_new_worker():
+    """When the application stops, plans waiting their turn are not made for nobody, the plan under way is not
+    waited for, and an application started later in the process still has a worker."""
+    from egocap_web import rectification_service
+
+    started, finish = threading.Event(), threading.Event()
+
+    def under_way() -> str:
+        started.set()
+        finish.wait(10)
+        return threading.current_thread().name
+
+    first = asyncio.ensure_future(planned(under_way))
+    await asyncio.to_thread(started.wait, 10)
+    waiting = asyncio.ensure_future(planned(lambda: "made for nobody"))
+    await asyncio.sleep(0)
+    before = rectification_service._PLANNER
+    release_planner()
+    assert rectification_service._PLANNER is None
+    with pytest.raises(asyncio.CancelledError):
+        await waiting
+    # Let go a second time, with none held, is nothing.
+    release_planner()
+    assert await planned(lambda: 7) == 7
+    assert rectification_service._PLANNER not in (None, before)
+    finish.set()
+    assert (await first).startswith("egocap-planning")
 
 
 async def test_an_oversample_is_checked_by_the_planner_saved_listed_and_used_by_the_preview(station, output):

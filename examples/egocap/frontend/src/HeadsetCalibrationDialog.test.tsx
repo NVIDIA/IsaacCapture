@@ -11,6 +11,7 @@ import {
   CAMERA_RECORDING_FIXTURE,
   FISHEYE_INTRINSICS_FIXTURE,
   JOB_DONE_FIXTURE,
+  SOLVE_ID_FIXTURE,
   JOB_FAILED_FIXTURE,
   JOB_RUNNING_FIXTURE,
   OVERVIEW_FIXTURE,
@@ -19,7 +20,7 @@ import {
   CHECK_FIXTURE,
 } from "./calibrationTestDoubles";
 import { CHECK_JOINS_ROOM } from "./CalibrationRecorder";
-import type { CalibrationFile, CalibrationOverview, CalibrationRecording, CalibrationRecordingRequest, CameraJob, CameraJobResult } from "./calibrationTypes";
+import type { CalibrationFile, CalibrationOverview, CalibrationRecording, CalibrationRecordingRequest, CameraJob, CameraJobResult, NamedCameraJob } from "./calibrationTypes";
 import { InstallRefusal } from "./calibrationApi";
 import { HeadsetCalibrationDialog, SOLVE_POLL_MS, SUBJECT_WORDS, type HeadsetCalibrationDialogProps } from "./HeadsetCalibrationDialog";
 import { SettingsHttpError } from "./settingsApi";
@@ -94,8 +95,11 @@ async function recordAndKeep() {
   await settle();
 }
 
+/** The name of a solve started after the fixtures': the backend names every solve it starts. */
+const OTHER_SOLVE = "solve-2";
+
 /** A finished solve with other grades, install decisions or parts than the fixture's. */
-function doneJob(result: Partial<CameraJobResult>, job: Partial<CameraJob> = {}): CameraJob {
+function doneJob(result: Partial<CameraJobResult>, job: Partial<NamedCameraJob> = {}): NamedCameraJob {
   return { ...JOB_DONE_FIXTURE, ...job, result: { ...(JOB_DONE_FIXTURE.result as CameraJobResult), ...result } };
 }
 
@@ -1067,7 +1071,7 @@ describe("Result", () => {
     install.focus();
     fireEvent.click(install);
     await settle();
-    expect(backend.install).toHaveBeenCalledWith("tok", "alex", ["intrinsics"]);
+    expect(backend.install).toHaveBeenCalledWith("tok", "alex", ["intrinsics"], SOLVE_ID_FIXTURE);
     // The button stays to hold focus and says the part is installed; pressing it again installs nothing.
     expect([install.textContent, install.getAttribute("aria-disabled"), document.activeElement === install]).toEqual(["✓ Installed", "true", true]);
     fireEvent.click(install);
@@ -1078,7 +1082,7 @@ describe("Result", () => {
     expect(currentStep()).toBe("Result");
     fireEvent.click(within(region("Position on the headset")).getByRole("button", { name: "Install position" }));
     await settle();
-    expect(backend.install).toHaveBeenLastCalledWith("tok", "alex", ["extrinsics"]);
+    expect(backend.install).toHaveBeenLastCalledWith("tok", "alex", ["extrinsics"], SOLVE_ID_FIXTURE);
     expect(within(region("Result")).getByRole("status").textContent).toBe("Installed on this station from this solve: head_camera_intrinsics.json, head_camera_extrinsics.json.");
     // The pictures stay as they were: only the job's list of installed files changed.
     expect(backend.loadPick).toHaveBeenCalledTimes(3);
@@ -1091,7 +1095,7 @@ describe("Result", () => {
     backend.install.mockResolvedValueOnce({ ...JOB_DONE_FIXTURE, installed: ["head_camera_intrinsics.json", "head_camera_extrinsics.json"] });
     fireEvent.click(within(region("Position on the headset")).getByRole("button", { name: "Install position" }));
     await settle();
-    expect(backend.install).toHaveBeenCalledWith("tok", "alex", ["extrinsics"]);
+    expect(backend.install).toHaveBeenCalledWith("tok", "alex", ["extrinsics"], SOLVE_ID_FIXTURE);
     // The intrinsics went in with it: their button is spent as well, and the note has nothing left to announce.
     expect(within(region("Intrinsics")).getByRole("button").textContent).toBe("✓ Installed");
     expect(within(region("Position on the headset")).getByRole("button").textContent).toBe("✓ Installed");
@@ -1168,7 +1172,7 @@ describe("Result", () => {
     const { backend } = await renderResult();
     const dialog = screen.getByRole("dialog", { name: "Headset calibration" });
     // Another browser had another take of the head camera solved since this result was read.
-    const other = doneJob({ extrinsics: null, grade: { overall: "excellent", intrinsics: "excellent", extrinsics: null, field_of_view: "Corners seen out to 37 degrees from the axis.", feedback: [] } }, { mode: "intrinsic", take: NEW_TAKE });
+    const other = doneJob({ extrinsics: null, grade: { overall: "excellent", intrinsics: "excellent", extrinsics: null, field_of_view: "Corners seen out to 37 degrees from the axis.", feedback: [] } }, { mode: "intrinsic", take: NEW_TAKE, id: OTHER_SOLVE });
     backend.job = other;
     const install = button("Install intrinsics");
     install.focus();
@@ -1192,7 +1196,7 @@ describe("Result", () => {
 
   it("drops the notice once something is installed from the solve it showed instead", async () => {
     const { backend } = await renderResult();
-    backend.job = { ...JOB_DONE_FIXTURE, take: NEW_TAKE };
+    backend.job = { ...JOB_DONE_FIXTURE, take: NEW_TAKE, id: OTHER_SOLVE };
     fireEvent.click(button("Install intrinsics"));
     await settle();
     expect(screen.getByRole("alert").textContent).toMatch(/^Nothing was installed/);
@@ -1210,7 +1214,7 @@ describe("Result", () => {
     await settle();
     expect(within(region("Intrinsics")).getByRole("button").textContent).toBe("✓ Installed");
     // Another take of the head camera was solved since: its intrinsics were never installed from this page.
-    backend.job = { ...JOB_DONE_FIXTURE, take: NEW_TAKE };
+    backend.job = { ...JOB_DONE_FIXTURE, take: NEW_TAKE, id: OTHER_SOLVE };
     fireEvent.click(button("Install position"));
     await settle();
     expect(backend.install).toHaveBeenCalledTimes(1);
@@ -1223,7 +1227,7 @@ describe("Result", () => {
   it("takes the same take solved again for another solve: its figures are not the ones that were reviewed", async () => {
     const { backend } = await renderResult();
     const found = JOB_DONE_FIXTURE.result?.intrinsics ?? {};
-    backend.job = doneJob({ intrinsics: { ...found, rms_px: 0.44, fx: 512.7 } });
+    backend.job = doneJob({ intrinsics: { ...found, rms_px: 0.44, fx: 512.7 } }, { id: OTHER_SOLVE });
     fireEvent.click(button("Install intrinsics"));
     await settle();
     expect(backend.install).not.toHaveBeenCalled();
@@ -1233,7 +1237,7 @@ describe("Result", () => {
 
   it("shows whatever the backend holds when that is no longer a finished solve", async () => {
     const { backend } = await renderResult();
-    backend.job = { ...JOB_RUNNING_FIXTURE, take: NEW_TAKE };
+    backend.job = { ...JOB_RUNNING_FIXTURE, take: NEW_TAKE, id: OTHER_SOLVE };
     fireEvent.click(button("Install intrinsics"));
     await settle();
     expect(backend.install).not.toHaveBeenCalled();
@@ -1246,7 +1250,7 @@ describe("Result", () => {
     const { backend } = await renderResult();
     const reads = backend.loadOverview.mock.calls.length;
     // The backend still held this solve when asked, and another by the time the install arrived.
-    const other = doneJob({ extrinsics: null, grade: { overall: "excellent", intrinsics: "excellent", extrinsics: null, field_of_view: "Corners seen out to 37 degrees from the axis.", feedback: [] } }, { mode: "intrinsic", take: NEW_TAKE, installed: ["head_camera_intrinsics.json"] });
+    const other = doneJob({ extrinsics: null, grade: { overall: "excellent", intrinsics: "excellent", extrinsics: null, field_of_view: "Corners seen out to 37 degrees from the axis.", feedback: [] } }, { mode: "intrinsic", take: NEW_TAKE, id: OTHER_SOLVE, installed: ["head_camera_intrinsics.json"] });
     backend.install.mockResolvedValueOnce(other);
     fireEvent.click(button("Install intrinsics"));
     await settle();
@@ -1262,7 +1266,7 @@ describe("Result", () => {
     const reads = backend.loadOverview.mock.calls.length;
     // The backend wrote the files from the solve it held when asked. By the time it answered, another browser had
     // started a solve, and the answer describes that one: nothing is installed from it.
-    const started: CameraJob = { ...JOB_RUNNING_FIXTURE, mode: "intrinsic", take: NEW_TAKE };
+    const started: CameraJob = { ...JOB_RUNNING_FIXTURE, mode: "intrinsic", take: NEW_TAKE, id: OTHER_SOLVE };
     const needed = "The batch that is open does not carry this calibration: start a new batch on the recording page, and the takes after it will.";
     backend.install.mockImplementationOnce(async () => {
       backend.job = started;
@@ -1281,7 +1285,7 @@ describe("Result", () => {
     expect(backend.loadOverview).toHaveBeenCalledTimes(reads + 1);
     expect(currentStep()).toBe("Solve");
     expect(within(region("Solving")).getByText(`Ego (head) · ${STANDARD} · ${NEW_TAKE}`)).toBeTruthy();
-    backend.job = doneJob({ extrinsics: null, grade: { overall: "excellent", intrinsics: "excellent", extrinsics: null, field_of_view: "Corners seen out to 37 degrees from the axis.", feedback: [] } }, { mode: "intrinsic", take: NEW_TAKE });
+    backend.job = doneJob({ extrinsics: null, grade: { overall: "excellent", intrinsics: "excellent", extrinsics: null, field_of_view: "Corners seen out to 37 degrees from the axis.", feedback: [] } }, { mode: "intrinsic", take: NEW_TAKE, id: OTHER_SOLVE });
     await settle(SOLVE_POLL_MS);
     // Its result comes up with nothing marked or reported as installed, under the same notice.
     expect(within(region("Intrinsics")).getByRole("button").textContent).toBe("Install intrinsics");
@@ -1295,7 +1299,7 @@ describe("Result", () => {
 
   it("takes a finished solve that names no installed file of the part for one started during the install as well", async () => {
     const { backend } = await renderResult();
-    const other = doneJob({}, { take: NEW_TAKE, installed: ["head_camera_intrinsics.json"] });
+    const other = doneJob({}, { take: NEW_TAKE, id: OTHER_SOLVE, installed: ["head_camera_intrinsics.json"] });
     backend.install.mockImplementationOnce(async () => {
       backend.job = other;
       return { ...other, recording_batch: { ended: true, new_batch_needed: false, note: "A new batch was started, so the takes recorded from now on carry this calibration." } };
@@ -1319,7 +1323,7 @@ describe("Result", () => {
     expect(button("Install intrinsics")).toBeTruthy();
   });
 
-  it("asks the install and the picked frames of the solve on screen by name, when the backend names its solves", async () => {
+  it("asks the install and the picked frames of the solve on screen by name", async () => {
     const { backend } = await renderResult({ ...JOB_DONE_FIXTURE, id: "solve-7" });
     expect(backend.loadPick.mock.calls.map(([token, index, , solve]) => [token, index, solve])).toEqual([["tok", 0, "solve-7"], ["tok", 1, "solve-7"], ["tok", 2, "solve-7"]]);
     fireEvent.click(button("Install intrinsics"));
@@ -1433,7 +1437,7 @@ describe("Result", () => {
     const detail = `the calibration could not be written; head_camera_intrinsics.json was installed before that. ${ended}`;
     backend.install.mockImplementationOnce(async () => {
       backend.job = { ...backend.job, installed: ["head_camera_intrinsics.json"] };
-      throw new InstallRefusal(detail, 503, ["head_camera_intrinsics.json"], { ended: true, new_batch_needed: false, note: ended });
+      throw new InstallRefusal(detail, 503, ["head_camera_intrinsics.json"]);
     });
     fireEvent.click(button("Install position"));
     await settle();
@@ -1545,7 +1549,7 @@ describe("opening the tool again", () => {
   });
 
   it("leaves the take to the backend when the solve to run again names none", async () => {
-    const { backend } = await renderDialog({}, fakeHeadsetBackend({ camera_job: { state: "failed", error: "the board was not found" } }));
+    const { backend } = await renderDialog({}, fakeHeadsetBackend({ camera_job: { state: "failed", id: "solve-2", error: "the board was not found" } }));
     fireEvent.click(button("Back to set up"));
     expect(solveLastNote()).toBe("The last solve was of: the last take kept.");
     fireEvent.click(button("Solve the last take again"));
@@ -2112,7 +2116,7 @@ describe("the two names the tool is opened under", () => {
     // The head tool shows its finished solve; before Install is pressed the station's solve becomes a wrist camera's.
     const backend = fakeHeadsetBackend({ camera_job: JOB_DONE_FIXTURE });
     await renderDialog({}, backend);
-    backend.job = { ...JOB_DONE_FIXTURE, role: "wrist_left", mode: "intrinsic", take: OLD_TAKE };
+    backend.job = { ...JOB_DONE_FIXTURE, role: "wrist_left", mode: "intrinsic", take: OLD_TAKE, id: OTHER_SOLVE };
     fireEvent.click(button("Install intrinsics"));
     await settle();
     expect(backend.install).not.toHaveBeenCalled();

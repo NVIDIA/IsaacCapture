@@ -8,10 +8,11 @@ SPDX-License-Identifier: Apache-2.0
 
 A station's recordings can be related to the tracked headset and hands only when the station is calibrated: each
 camera's intrinsics and where the head camera sits on the headset. The tools on the recording page make those
-calibrations from ordinary recorded takes and install them into the station's calibration directory. A further tool chooses how each camera's picture is
-corrected into the picture of an ideal pinhole camera (rectified); the capture stack applies that choice to the
-video when it starts, before the video is shown and recorded. A command-line tool runs the same camera solve
-offline, writes rectified copies of takes and builds the remap table a camera bridge corrects with.
+calibrations from ordinary recorded takes and install them into the station's calibration directory. A further
+tool chooses how each camera's picture is corrected into the picture of an ideal pinhole camera (rectified); the
+capture stack applies that choice to the video when it starts, before the video is shown and recorded. A
+command-line tool runs the same camera solve offline, writes rectified copies of takes and builds the remap
+table a camera bridge corrects with.
 
 This guide is for the operator calibrating a station, and after that for whoever maintains the code. The glove
 maker's own calibration (the finger tracking itself) is a separate thing, made for each operator: the Glove
@@ -151,15 +152,18 @@ write nowhere else, and never inside a recording.
 
 **The tracking a pose file was made with.** The head camera's position is a transform between tracked poses,
 right only for the poses it was made with, so the file states `"pose_source": "openxr"`. A file
-without that stamp reads like any other and is wrong here by a fixed transform nothing shows, so nothing builds
-on it, and each reader says *head_camera_extrinsics.json was made with another tracking source or another tool:
-calibrate again*:
+that names another source reads like any other and is wrong here by a fixed transform nothing shows, and a file
+that names none cannot be told apart from it, so nothing builds on either. Each reader says
+*head_camera_extrinsics.json was made with another tracking source or another tool: calibrate again* of the
+first, and *head_camera_extrinsics.json does not state its pose source: calibrate again to stamp it* of the
+second:
 
 - the checklist's calibration item reports the file as it reports a missing one;
 - the tools' overview lists the sentence as the file's problem, and Headset calibration's Set up shows it under
   the file among those installed;
-- the launcher prints the sentence as a `WARNING:` line when the capture stack starts, and starts all the same,
-  since recording does not read the file;
+- the launcher prints the sentence when the capture stack starts (as a `WARNING:` line for a file that names
+  another source, as a `note:` line for one that names none), and starts all the same, since recording does
+  not read the file;
 - the time aligner takes no camera lag from such a position file (see "Camera lag in aligned takes").
 
 A lens file is not asked for the stamp: a lens is the same whatever tracks the headset.
@@ -660,15 +664,15 @@ camera, for every tool and mode.
   window leaves room for, in its own shape. Its column stays where it is when the dialog is scrolled through the
   measures beside it, so neither the picture nor the buttons are ever at the end of a scroll, and starting a take
   never scrolls the dialog.
-- **The measures**, under *Board*, *Picture* and *Head*: each a name, a figure and a bar. The figure carries what the guide asks of it: *Views of the board*
-  reads *12 of 30*, *Picture covered* reads *60% of at least 80%*, *Head moved* reads *3.4 of at least 4.5 cm*,
-  *Position uncertainty* reads *0.9 of at most 0.67 times the board's wander*, and *Tilt between the counted
-  views* reads *40% of what is needed*. Under the fisheye model *Reach into each corner* reads *at least 82% of
-  the way*, with the four corners under it (*Top left 60%*, and so on). Where the guide asks nothing of a figure,
-  as of the picture's figures in a take that solves only the position, the figure stands alone. A bar is drawn
-  only where the guide states what the figure is held to; the page keeps no limits of its own. A bar can go down,
-  and the bars step back while nothing counts. Once the tracking is split, the head's figures are headed *Over the
-  longest of N stretches of tracking*.
+- **The measures**, under *Board*, *Picture* and *Head*: each a name, a figure and a bar. The figure carries what
+  the guide asks of it: *Views of the board* reads *12 of 30*, *Picture covered* reads *60% of at least 80%*,
+  *Head moved* reads *3.4 of at least 4.5 cm*, *Position uncertainty* reads *0.9 of at most 0.67 times the board's
+  wander*, and *Tilt between the counted views* reads *40% of what is needed*. Under the fisheye model *Reach into
+  each corner* reads *at least 82% of the way*, with the four corners under it (*Top left 60%*, and so on). Where
+  the guide asks nothing of a figure, as of the picture's figures in a take that solves only the position, the
+  figure stands alone. A bar is drawn only where the guide states what the figure is held to; the page keeps no
+  limits of its own. A bar can go down, and the bars step back while nothing counts. Once the tracking is split,
+  the head's figures are headed *Over the longest of N stretches of tracking*.
 - **The head-tracking line**: *Head tracking: tracked, its position moving N mm for each degree turned; under N mm
   it counts as lost.*, *Head tracking: lost, its position moving N mm for each degree turned; under N mm it counts
   as lost.*, or *Head tracking: the head turned too little in the last 2 s to tell whether its position is
@@ -1178,7 +1182,8 @@ Three things about a name matter here:
   apart; one of the two operators has to use another name*. The backend tells this from the folder it was given.
 
 The backend must be told the same folder, in `EGOCAP_GLOVE_CALIBRATION_DIR`; the launcher gives both programs one
-folder (`--glove-calibration-dir`, by default `gloves/` under the calibration directory). Without it the backend
+folder (`--glove-calibration-dir`, by default `gloves/` under the calibration directory) when the run asks for the
+glove plugin or names the folder; a run without gloves is given none. Without it the backend
 still chooses a pair by name from CaptureServer's list, but it can neither save a calibration made from the page
 nor copy the files into sessions, and says so.
 
@@ -1899,6 +1904,10 @@ One line at the top says what is shown and what it rests on, in the backend's wo
   cannot be used or is not a file a recorder wrote, nothing tells which of the station's cameras the video is
   from, the take is not in the session it was recorded in, or the take cannot say how its video was recorded.
 
+A video that declares another number of frames than the take recorded adds a sentence to that line with every
+frame: *The video declares 148 frames and the take recorded 150, so a picture may be shown with another frame's
+time.* The frames are still shown.
+
 Three views of the same frame, all at once or one of them larger (*Show*: *All three views*, *As recorded*,
 *Lens's whole view*, *Stored framing*):
 
@@ -1945,7 +1954,7 @@ stated: the plan gets the oversample its reduction needs, as a copy does. Values
 hold the views as they were, with the reason.
 
 **Stepping through.** A slider over the take's frames with *Previous frame* and *Next frame*, the frame's number
-and its time: *Frame 71 of 0 to 149 · 2.37 s of 4.97 s*. Frames are numbered from 0, as the rows of the take's
+and its time: *Frame 71, last frame 149 · 2.37 s of 4.97 s*. Frames are numbered from 0, as the rows of the take's
 files are, and the time is counted from the camera's first frame by the capture times the recorder wrote. With
 the slider in focus the arrow keys step one frame, Shift with an arrow ten frames, Page Up and Page Down one
 second, and Home and End go to the first and last frame. Under the views are their figures with units: the
@@ -2116,8 +2125,9 @@ with no distortion. Its camera matrix comes about step by step:
 **The stated view.** A matrix stated in place of balance and scale (the tool's *Stated camera matrix*, `K` in the
 plan entry, `--matrix FX FY CX CY` on the command line) is used exactly as given: it is the camera matrix of the
 published picture, whatever the oversample. It has to be an ideal pinhole camera's: *the output camera matrix must
-be 3x3 with positive focal lengths, no skew and a last row of 0 0 1*. No view is fitted and the centring is not judged; a stated view that
-folds, looks past what the lens model holds to, or leaves pixels without a source is refused like any other.
+be 3x3 with positive focal lengths, no skew and a last row of 0 0 1*. No view is fitted and the centring is not
+judged; a stated view that folds, looks past what the lens model holds to, or leaves pixels without a source is
+refused like any other.
 
 #### Oversample
 
@@ -2252,7 +2262,8 @@ one to three mono streams, one for each station camera (see the root [`README.md
    until the capture stack is started again (see "Notes on the station").
 6. **Says when a pose file was made with other tracking.** For an installed `head_camera_extrinsics.json`
    that is not stamped `"pose_source": "openxr"`, or cannot be read, it prints a
-   `WARNING:` line and starts all the same (see "The calibration directory").
+   `WARNING:` line and starts all the same (see "The calibration directory"). A file that states no pose
+   source at all, as every file made before the stamp does, is a `note:` line.
 
 It prints what becomes of each stream. The first three lines and the last are those of a profile with several
 streams: what each stream was taken for, and what the streams ask of the link together.
@@ -2266,7 +2277,9 @@ stream 'head': rectified as ego, 2560x1984 to 640x480 (corrected at 1920x1440, t
 WARNING: stream 'head': <a warning of the plan>
 WARNING: stream 'head': head_camera_intrinsics.json is not stamped for a camera, so it cannot be checked against the camera in this role (a profile's only stream; among several this is a refusal)
 WARNING: head_camera_extrinsics.json was made with another tracking source or another tool: calibrate again
+note: head_camera_extrinsics.json does not state its pose source: calibrate again to stamp it
 stream 'head': published as received; no rectification is switched on for it
+WARNING: stream 'left_wrist': published as received; no rectification is switched on for it
 WARNING: the rectification plan switches on wrist_left, which no bridged stream fills; that camera is not rectified
 rectification is off (--no-rectify): the video is published as received
 sender config <path>: 3 streams at 30 fps, 12 Mbit/s in all ('head' 4, 'left_wrist' 4, 'right_wrist' 4), release egocap-start
@@ -2313,9 +2326,9 @@ error: <profile> still holds placeholders (sipl.platform_config_json, streams[0]
 error: the sender config gives streams 'head' and 'left_wrist' the same camera (cameras[0].device 0); give each stream the device of its own camera
 error: the sender config must give streams[1] exactly one camera: cameras is a list of one entry that names its device, since a mono stream has one camera
 error: the sender config's streams[1].id must be a name, not a list or a mapping
-error: the sender config's streams[1].output.fps must be a whole number of frames a second, got 29.97
-error: the sender config's streams[2].output.bitrate_mbps must be a whole number of megabits a second, got '4M'
-error: the sender config's network.port must be a whole number from 1 to 65535, got 70000
+error: the sender config's streams[1].output.fps must be a whole number of frames a second, got 29.97 (the sender reads a whole number here and refuses a fraction or a word)
+error: the sender config's streams[2].output.bitrate_mbps must be a whole number of megabits a second, got '4M' (the sender reads a whole number here and refuses a fraction or a word)
+error: the sender config's network.port must be a whole number from 1 to 65535, got 70000 (the sender reads a whole number here and refuses a fraction or a word)
 ```
 
 The last six are what the sender itself would refuse, but only once it is deployed and started; they hold for a
@@ -2604,8 +2617,8 @@ a `rectification.json` that lists it), when neither the session nor the station 
 calibration cannot be read, and when the planner refuses the calibration or the view.
 
 The copy follows the rules the bridge states for its step and its downscale: one bilinear pass through the plan's
-maps, then a box filter by the oversample. It is computed with OpenCV on the CPU, so it is not the bridge's output
-pixel for pixel. Where one pass would skip source pixels and no `--oversample` is given, the copy is made at the
+maps, then a box filter by the oversample. It is computed with OpenCV on the CPU, so it is the bridge's output in
+geometry, not pixel for pixel. Where one pass would skip source pixels and no `--oversample` is given, the copy is made at the
 oversample that avoids it, and the report says so: `corrected at 1920x1440, an oversample of 3, then box-filtered
 down to the output size`. A station records the same picture only when its plan states the same oversample.
 
@@ -2615,7 +2628,10 @@ behind. Every frame is written in order, so frame `i` of a rectified video is fr
 the take's own times and tracking apply to it. A video that ends before the frames the take recorded for it is
 damaged, and the run fails without a copy. One that goes on past them is not the take's video, and the run stops
 at the first frame too many, however long the video is: `head_human_camera.mp4 holds more frames than the 300 the
-take recorded: the video is not the take's own, so no copy was made of it`. A video that declares a picture of
+take recorded: the video is not the take's own, so no copy was made of it`. A take that holds no frame times
+for a camera, as a folder of videos alone does not, gives nothing to count against: the copy is made, its record
+marks the camera `"frame_count_checked": false`, and the report says that a video cut short gives a shorter copy.
+A frame that is not of the video's size ends the run and names the video. A video that declares a picture of
 more than 32 766 pixels a side is left out before a frame of it is decoded. A writer that fails is reported with
 what the encoder program said, where it said why: `... could not be written: the encoder said '...'`.
 
@@ -2704,15 +2720,9 @@ start its children with. What that leaves unknown:
   the camera bridge. The step's rule, the table file and what the bridge tests without a GPU are described in
   [`../camera_livekit_bridge/GPU_PROCESSING.md`](../camera_livekit_bridge/GPU_PROCESSING.md). The preview and the
   offline copy follow that rule with OpenCV on the CPU; that the bridge's output equals them has not been seen.
-- **Three cameras through the launcher have been run on an Orin once, in one way.** On one station, through the
-  Argus backend, at one frame rate, published as received (not corrected), from the launcher to the page.
-  Everything else of the three-stream start was run against stand-ins for the programs it starts, and both example
-  profiles hold a placeholder for every station value. Not yet run on hardware: three cameras corrected live, each
-  with its own camera's calibration; the SIPL backend with three cameras; a recording of three cameras, and with
-  it that their takes are time-aligned; and what happens when one camera drops. A station still checks for itself
-  which stream is which camera, what its GPU carries with three decode, remap and encode pipelines, and what its
-  link between the Orin and the PC carries. [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md#not-yet-verified-on-hardware) says how
-  to check each.
+- **Three cameras through the launcher have been run on an Orin once, in one way.** What was and was
+  not run, and what a station must still check, is in
+  [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md#not-yet-verified-on-hardware), the one place it is kept.
 - **No real board was captured.** How far towards the rim of a real wide-angle lens the board is still detected,
   and so whether the reach the guide and the fisheye grade ask for can be had, is not measured; neither is the
   fisheye solve on a real lens. The live guide judges blur by the board's size in the picture, not by where the
@@ -2991,9 +3001,9 @@ start its children with. What that leaves unknown:
   plan, remap table file), `rectification_files` (the files that carry a rectification from one program to the
   next: the plan, the launcher's streams state, the record of what was done
   to a take's pictures, each with its name, layout and reader), `rectify_take` (the offline copy), `station_store`
-  (install, history, ledger, the operator-name rule), `files` (file names and readers), `frames` (axis conventions). It imports nothing from the
-  backend and is held to full branch coverage by `tests/recording/unit/test_calibration_*.py`, which build their
-  takes in the test.
+  (install, history, ledger, the operator-name rule), `files` (file names and readers), `frames` (axis
+  conventions). It imports nothing from the backend and is held to full branch coverage by
+  `tests/recording/unit/test_calibration_*.py`, which build their takes in the test.
 - **Backend:** the `calibration_*` and `rectification_*` modules, `take_inspection` (looking
   through a kept take), `rectified_copy` (the corrected copy as a job) and `streams_state` of
   [`backend/egocap_web/`](backend/egocap_web/), with routes under `/api/calibration`; see
@@ -3031,9 +3041,9 @@ What holds everywhere:
   backend's tools, the command line and the offline copy all ask that module whether a take was recorded
   corrected.
 - Each limit has one home: grades and the install policy in `grading.py`, the measures they judge the views by and
-  the fewest views and corners in `intrinsics.py` and `extrinsics.py`, "ready" in `guidance.py`, the rectification gates and plan checks in `rectify.py`, frame picking and the tracking gap in
-  `camera_pipeline.py`, what the head must have done and the lag search in `extrinsics.py`. This guide
-  repeats them for the operator; change both.
+  the fewest views and corners in `intrinsics.py` and `extrinsics.py`, "ready" in `guidance.py`, the rectification
+  gates and plan checks in `rectify.py`, frame picking and the tracking gap in `camera_pipeline.py`, what the head
+  must have done and the lag search in `extrinsics.py`. This guide repeats them for the operator; change both.
 - How an operator's glove calibration files are named has one home, `glove_pairs.pair_for`, and the name of the
   folder's environment variable another, `egocap.core.data_root`, which the launcher and the backend both import.
 - What the page's tools, the launcher and the command line must agree on is defined once, in the library, and each

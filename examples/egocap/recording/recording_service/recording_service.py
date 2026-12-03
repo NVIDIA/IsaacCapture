@@ -102,6 +102,7 @@ from .models import (
     Disposition,
     EpisodeInfo,
     EpisodeResult,
+    FrozenSessionError,
     NumericSample,
     PendingEpisode,
     PixelFormat,
@@ -109,6 +110,7 @@ from .models import (
     RecordingSnapshot,
     ServiceConfig,
     SessionInfo,
+    SessionNotFoundError,
     SourceCounts,
     StateError,
     SubmissionResult,
@@ -224,6 +226,9 @@ def _layout_digest(config: ServiceConfig) -> str:
 def _digest(config: ServiceConfig) -> str:
     """Stable digest of the parts of the configuration an episode's data layout depends on."""
     qc = asdict(config.qc)
+    # What an exempt take may leave empty changes no take's layout, and leaving it out keeps every digest
+    # written before the field existed.
+    del qc["not_required_when_exempt"]
     if config.qc.capture is None:
         del qc["capture"]  # absent, not null, so a take recorded before capture QC existed keeps its digest
     else:
@@ -827,6 +832,10 @@ class RecordingService:
         missing = [s for s in cfg.qc.required_sources if s not in names]
         if missing:
             raise ConfigurationError(f"required sources not configured: {missing}")
+        # Only a required source can be let off; any other name is a typing mistake that would let off nothing.
+        unknown = [s for s in cfg.qc.not_required_when_exempt if s not in cfg.qc.required_sources]
+        if unknown:
+            raise ConfigurationError(f"sources not required of an exempt take are not required sources: {unknown}")
         if cfg.routing is not None and (problems := cfg.routing.problems()):
             raise ConfigurationError("routing: " + "; ".join(problems))
         try:  # first, so the capture checks below only ever see well-formed source declarations
@@ -893,7 +902,7 @@ class RecordingService:
         else:
             path = root / session_id
             if "/" in session_id or session_id.startswith(".") or not path.is_dir():
-                raise ConfigurationError(f"no session {session_id!r} under {root}")
+                raise SessionNotFoundError(f"no session {session_id!r} under {root}")
         try:
             self._lock = SessionLock(path)
         except BlockingIOError as exc:
@@ -968,7 +977,7 @@ class RecordingService:
                 continue
             problem = f"calibration asset {asset.name!r}: session copy is missing, changed or was never preserved"
             if asset.required:
-                raise ConfigurationError(problem)
+                raise FrozenSessionError(problem)
             self._issues.append("optional " + problem)
 
     def _check_frozen_frame_types(self, session_path: Path) -> None:
@@ -990,13 +999,13 @@ class RecordingService:
                 raise ValueError("a source is declared twice")
             declared = {e["name"]: e.get("frame_type", default) for e in entries}
         except (OSError, yaml.YAMLError, AttributeError, KeyError, TypeError, ValueError) as exc:
-            raise ConfigurationError(f"{path} has no readable source declarations: {exc}") from exc
+            raise FrozenSessionError(f"{path} has no readable source declarations: {exc}") from exc
         for spec in self._config.numeric_sources:
             if spec.name not in declared:
-                raise ConfigurationError(f"source {spec.name!r} is not declared in {path}; open a new session")
+                raise FrozenSessionError(f"source {spec.name!r} is not declared in {path}; open a new session")
             requested = _DEFAULT_NUMERIC_FRAME_TYPE if spec.frame_type is None else spec.frame_type
             if declared[spec.name] != requested:
-                raise ConfigurationError(
+                raise FrozenSessionError(
                     f"source {spec.name!r} was frozen with frame type {declared[spec.name]!r} but is now "
                     f"{requested!r}; open a new session to record with the new frame type"
                 )
@@ -1094,6 +1103,13 @@ class RecordingService:
                 with contextlib.suppress(OSError):
                     seeded.unlink()
             raise
+
+    def _required_sources(self, manifest: EpisodeManifest) -> tuple[str, ...]:
+        """The sources this take must hold rows of: every required one, less those an exempt take is let off."""
+        required = self._config.qc.required_sources
+        if not manifest.capture_checks_exempt:
+            return required
+        return tuple(s for s in required if s not in self._config.qc.not_required_when_exempt)
 
     def _same_configuration(self, manifest: EpisodeManifest) -> bool:
         """Whether this service may finish the take.
@@ -1365,7 +1381,7 @@ class RecordingService:
                     session_path / m.pending_path,
                     self._config.numeric_sources,
                     self._config.video_sources,
-                    self._config.qc.required_sources,
+                    self._required_sources(m),
                     {s: c["accepted"] for s, c in m.counts.items()},
                 )
                 if report.outcome is Outcome.ERROR:

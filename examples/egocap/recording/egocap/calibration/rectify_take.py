@@ -558,7 +558,14 @@ def _write_rectified(
                         f"{stream.video.name} holds more frames than the {stream.recorded_frames} the take "
                         "recorded: the video is not the take's own, so no copy was made of it"
                     )
-                rectified = stream.plan.remap(frame)
+                try:
+                    rectified = stream.plan.remap(frame)
+                except RectificationError as refused:
+                    # A picture that changes size part-way cannot be corrected by the one plan made for it.
+                    raise RectifyTakeError(
+                        f"{stream.video.name}: frame {frames} is not of the video's size ({refused}), so no copy "
+                        "was made of it"
+                    ) from None
                 with _unwritable(what):
                     writer.write(rectified)
                 frames += 1
@@ -586,6 +593,10 @@ def _entry(stream: _Stream, frames: int) -> dict[str, Any]:
     # Only where it happened: why the station's lens stands in for a session file that was there and not read.
     if stream.session_unread is not None:
         entry["session_calibration_unread"] = stream.session_unread
+    # Only where it happened: a take with no frame-time rows gives nothing to count the video's frames against,
+    # so a video cut short gives a shorter copy that passes for the whole.
+    if stream.recorded_frames is None:
+        entry["frame_count_checked"] = False
     return entry
 
 
@@ -603,9 +614,10 @@ def _station_differs(entry: Mapping[str, Any], station_file: Path) -> bool:
 
 def rectified_notes(entry: Mapping[str, Any], station_file: Path) -> list[str]:
     """What an operator should know of one rectified camera beyond its figures, a sentence each: whose
-    calibration the copy rests on when that is not the plain case, how much of the picture is black, and at
-    what size it was corrected. ``entry`` is the camera's entry of the copy's record and ``station_file`` the
-    station's intrinsics file for the camera's role, named as the station names it. Reads that file."""
+    calibration the copy rests on when that is not the plain case, that its frames could not be counted against
+    the take, how much of the picture is black, and at what size it was corrected. ``entry`` is the camera's
+    entry of the copy's record and ``station_file`` the station's intrinsics file for the camera's role, named
+    as the station names it. Reads that file."""
     notes = []
     calibration, own = entry["calibration"]["file"], entry["calibration_source"] == "session"
     # A take is corrected with the lens calibration it was recorded under. When the station has moved on, or
@@ -620,6 +632,12 @@ def rectified_notes(entry: Mapping[str, Any], station_file: Path) -> list[str]:
         notes.append(
             f"{held}, so the station's was used as it is now, which may not be the calibration the take was "
             "recorded under"
+        )
+    # Absent from a record means checked: the mark is written only where the check could not be made.
+    if not entry.get("frame_count_checked", True):
+        notes.append(
+            f"the take does not say how many frames it recorded, so the copy's {entry['frames']} could not be "
+            "checked against it: a video cut short gives a shorter copy"
         )
     if entry["outside_share"] > 0:
         notes.append(f"{share_text(entry['outside_share'])} of the picture has no source pixel and is black")
@@ -656,6 +674,7 @@ def rectify_episode(
     video_as_received: bool = False,
     max_source_pixels: int | None = None,
     encoder_threads: int | None = None,
+    before_camera: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     """Write a rectified copy of an episode's camera videos to ``out_episode_dir`` and return its record.
 
@@ -664,7 +683,8 @@ def rectify_episode(
     session has none, the one in ``station_calibration_dir``. A video that is not named, was recorded already
     corrected, has no usable calibration or is refused by the planner is left out, and the record says why.
     Each is made as the camera bridge makes a corrected stream: one pass through the plan's maps at its
-    oversample, then a box filter. Where a camera asks for it, the oversample is raised to what keeps the pass
+    oversample, then a box filter. That is the same geometry, not the same pixels: the bridge works on its own
+    pixel format and arithmetic. Where a camera asks for it, the oversample is raised to what keeps the pass
     from skipping source pixels; the record's ``oversample`` says what was used.
     The record, also written into the copy under ``RECORD_NAME``, is ``{"version": ..., "written_at": ...,
     "encoder": {"name": ..., "quality": ...}, "cameras": {camera: description}}``. The output must be new and
@@ -680,6 +700,10 @@ def rectify_episode(
     where a caller sets that bound, is left out before a frame of it is decoded. An encoder that is a program
     of its own runs at the lowest priority (``ENCODER_NICENESS``), and on at most ``encoder_threads`` threads
     where a caller that shares the computer with a recorder gives that bound; left out, it uses what it likes.
+
+    ``before_camera`` is called with each camera that was asked for before its video is opened and its plan is
+    made, which is the heavy work that precedes the first frame: a caller that must stand aside for other work
+    waits there, or raises to end the copy before anything is created.
 
     A take that is not in its recorded session and carries no record of its own cannot say whether its video
     was recorded corrected, and is refused unless ``video_as_received`` states that it was not.
@@ -708,7 +732,10 @@ def rectify_episode(
     entries: dict[str, dict[str, Any]] = {}
     streams: list[_Stream] = []
     for video in _videos(episode):
-        planned = _planned(video, cameras.get(video.stem), given, sessions, station_dir, max_source_pixels)
+        request = cameras.get(video.stem)
+        if request is not None and before_camera is not None:
+            before_camera(video.stem)
+        planned = _planned(video, request, given, sessions, station_dir, max_source_pixels)
         if isinstance(planned, _Stream):
             streams.append(planned)
         else:

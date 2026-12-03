@@ -46,9 +46,12 @@ export function takeNumber(episodeId: string, location: string | null = null): s
   return found === null ? episodeId : found[1];
 }
 
-/** The headline over a take's result, such as "Take 3 kept, but flagged". */
+/** The headline over a take's result, such as "Take 3 kept, but flagged". A take of an earlier session carries
+ * its session's name, as its row among the waiting takes did. */
 export function outcomeHeadline(result: EpisodeResultSummary): string {
-  const take = `Take ${takeNumber(result.episodeId, result.location)}`;
+  const session = result.episodeId.includes("/") ? result.episodeId.slice(0, result.episodeId.lastIndexOf("/")) : null;
+  const of = result.earlierSession && session !== null ? ` · ${session}` : "";
+  const take = `Take ${takeNumber(result.episodeId, result.location)}${of}`;
   // An unrecognised outcome is set off from the take's name, so it cannot be read as one of the known endings.
   return result.outcome === "unknown" ? `${take}: ${OUTCOME_VIEW.unknown.headline}` : `${take} ${OUTCOME_VIEW[result.outcome].headline}`;
 }

@@ -15,7 +15,7 @@ import base64
 import json
 import math
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Awaitable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -207,6 +207,14 @@ def reply(body: dict[str, Any], status: int = 200) -> JSONResponse:
 def refused(refusal: CalibrationRefusal) -> JSONResponse:
     """The reply for a refusal: its sentence as ``detail``, and whatever it carries beside it."""
     return reply({**refusal.extra, "detail": refusal.detail}, refusal.status)
+
+
+async def answer(work: Awaitable[dict[str, Any]]) -> JSONResponse:
+    """The reply to a service call of either tool: what it returned, or the refusal it raised."""
+    try:
+        return reply(await work)
+    except CalibrationRefusal as refusal:
+        return refused(refusal)
 
 
 def jpeg(data: bytes) -> Response:

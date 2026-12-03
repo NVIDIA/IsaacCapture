@@ -705,6 +705,8 @@ describe("RecordingPanel", () => {
       expect(box.type).toBe("text");
       expect(box.getAttribute("autocomplete")).toBe("off");
       expect(box.getAttribute("name")).toBeNull();
+      // Nor does its id say what it holds.
+      expect(box.id).not.toMatch(/token|secret|pass|key|credential/i);
       expect(box.style.getPropertyValue("-webkit-text-security") || (box.style as unknown as Record<string, string>).WebkitTextSecurity).toBe("disc");
       expect(box.closest("form")).toBeNull();
       expect(container.querySelector('input[type="password"]')).toBeNull();
@@ -755,6 +757,20 @@ describe("RecordingPanel", () => {
     expect(setControlToken).toHaveBeenCalledExactlyOnceWith("typed-token");
   });
 
+  it("does not set the control token on the Enter that confirms an input method's composition", () => {
+    const setControlToken = vi.fn();
+    render(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot()} controlToken={null} setControlToken={setControlToken} />);
+    const box = screen.getByLabelText(/control token/i) as HTMLInputElement;
+    fireEvent.change(box, { target: { value: "half-composed" } });
+    fireEvent.keyDown(box, { key: "Enter", isComposing: true });
+    // Some browsers report the composing Enter by its key code alone.
+    fireEvent.keyDown(box, { key: "Enter", keyCode: 229 });
+    expect(setControlToken).not.toHaveBeenCalled();
+    expect(box.value).toBe("half-composed");
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(setControlToken).toHaveBeenCalledExactlyOnceWith("half-composed");
+  });
+
   it("lets nothing be copied, cut or dragged out of the control token's box", () => {
     render(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot()} controlToken={null} />);
     const box = screen.getByLabelText(/control token/i) as HTMLInputElement;
@@ -781,13 +797,10 @@ describe("RecordingPanel", () => {
   });
 
   it("a token that becomes null externally (not via the Clear button) still resets a stale draft", () => {
-    // The Clear button's own onClick already empties the draft itself, so a
-    // test that goes through it can pass even if the draft-reset effect is
-    // broken/removed. This exercises the effect in isolation: an unsubmitted
-    // draft is sitting in the entry form, a token arrives from elsewhere
-    // (unmounting the form without ever touching the draft), and the token
-    // is cleared externally again (e.g. the backend_instance_id auto-clear)
-    // -- the reappearing form must not show the old draft text.
+    // An unsubmitted draft is in the box, a token arrives from elsewhere (which takes the box off the page),
+    // and the token is cleared from outside again (the backend restarted). The box that comes back is a new
+    // one and empty by itself; what the panel's reset is for is the button beside it, which must not stay
+    // enabled over an empty box.
     const { rerender } = render(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot()} controlToken={null} />);
     fireEvent.change(screen.getByLabelText(/control token/i), { target: { value: "stale-draft" } });
     expect((screen.getByLabelText(/control token/i) as HTMLInputElement).value).toBe("stale-draft");
@@ -797,6 +810,7 @@ describe("RecordingPanel", () => {
 
     rerender(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot()} controlToken={null} />);
     expect((screen.getByLabelText(/control token/i) as HTMLInputElement).value).toBe("");
+    expect((screen.getByRole("button", { name: "Set control token" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("clearing the control token mid task-edit stops Save from sending a command with no credential", async () => {

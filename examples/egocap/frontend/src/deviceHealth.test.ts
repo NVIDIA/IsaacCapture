@@ -4,9 +4,10 @@
 
 /** The operator health chips: short names, tones, reasons only for problems, and a retained feed never looks healthy. */
 import { describe, expect, it } from "vitest";
+import { renderHook } from "@testing-library/react";
 import { DeviceState, StatusReason } from "./captureStatus";
 import type { CaptureStatusResponse } from "./captureStatus";
-import { NO_HAND_DEVICES, chipsNeedingAttention, deriveHealthChips, deviceChipLabel, deviceTone, handDevices, retainedTone } from "./deviceHealth";
+import { NO_HAND_DEVICES, chipsNeedingAttention, deriveHealthChips, deviceChipLabel, deviceTone, handDevices, retainedTone, useHandDevices } from "./deviceHealth";
 
 const device = (id: string, status: number, error = "", reason = 0) => ({
   id,
@@ -151,5 +152,25 @@ describe("handDevices", () => {
     const both = { ...device("acme/hands", DeviceState.DISCONNECTED), path: "/hand/both" };
     const pathless = { ...device("acme/hand/left", DeviceState.DISCONNECTED), path: null };
     expect(handDevices(response([both, pathless], []))).toEqual(NO_HAND_DEVICES);
+  });
+});
+
+describe("useHandDevices", () => {
+  const hand = (side: string, status: number) => ({ ...device(`manus/hand/${side}`, status), path: `/hand/${side}` });
+
+  it("hands back the same object for every status message that says the same of both hands", () => {
+    const message = () => response([device("openxr/headset", DeviceState.CONNECTED), hand("left", DeviceState.CONNECTED), hand("right", DeviceState.DISCONNECTED)], []);
+    const view = renderHook(({ status }) => useHandDevices(status), { initialProps: { status: message() } });
+    const first = view.result.current;
+    expect(first).toEqual(handDevices(message()));
+    // A new message, a new object, the same hands: whatever draws the hands has nothing to redraw.
+    view.rerender({ status: message() });
+    expect(view.result.current).toBe(first);
+    // A glove that comes back is a change.
+    view.rerender({ status: response([hand("left", DeviceState.CONNECTED), hand("right", DeviceState.CONNECTED)], []) });
+    expect(view.result.current).not.toBe(first);
+    expect(view.result.current.right?.delivering).toBe(true);
+    view.rerender({ status: null as unknown as CaptureStatusResponse });
+    expect(view.result.current).toEqual(NO_HAND_DEVICES);
   });
 });

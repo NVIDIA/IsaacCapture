@@ -27,7 +27,7 @@ from capture_server.calibration import CalibrationConfig
 from capture_server.client import CaptureClient, DeviceQueryError, RequestRejectedError
 from capture_server.server import ServerConfig
 from egocap_web import app as app_module
-from egocap_web import capture_status
+from egocap_web import capture_status, reasons
 from egocap_web import glove_pairs as pairs
 from egocap_web import glove_service as service
 from egocap_web.glove_service import GloveRefusal
@@ -1290,14 +1290,18 @@ async def test_shutdown_does_not_wait_for_a_calibration_that_will_not_stop(make_
 
 
 async def test_a_reason_quoted_from_the_capture_server_is_one_bounded_line_and_never_names_a_path():
-    assert service.quoted("the worker did not respond within 20 s; it may be blocked inside the SDK") == (
+    assert reasons.quoted("the worker did not respond within 20 s; it may be blocked inside the SDK") == (
         "the worker did not respond within 20 s; it may be blocked inside the SDK"
     )
-    assert service.quoted("two\n  lines") == "two lines"
-    assert service.quoted("cannot use /var/lib/somewhere: permission denied") == service.SEE_LOG
-    assert service.quoted("cannot launch C:\\somewhere\\worker") == service.SEE_LOG
-    assert service.quoted(None) == service.SEE_LOG and service.quoted("  ") == service.SEE_LOG
-    assert len(service.quoted("x" * 1000)) == 240
+    assert reasons.quoted("two\n  lines") == "two lines"
+    assert reasons.quoted("cannot use /var/lib/somewhere: permission denied") == reasons.SEE_LOG
+    assert reasons.quoted("cannot launch C:\\somewhere\\worker") == reasons.SEE_LOG
+    assert reasons.quoted(None) == reasons.SEE_LOG and reasons.quoted("  ") == reasons.SEE_LOG
+    # A ratio or a date is no path, and is shown; a path that begins or ends with a digit is still withheld.
+    assert reasons.quoted("3/4 frames arrived since 2026/12/03") == "3/4 frames arrived since 2026/12/03"
+    for path in ("no such file: /srv/7/3", "cannot read gloves/2", "cannot read 2/gloves", "see /2026/12"):
+        assert reasons.quoted(path) == reasons.SEE_LOG
+    assert len(reasons.quoted("x" * 1000)) == 240
 
 
 # --- one change at a time, and files that land or change while nobody looks --------------------------------------

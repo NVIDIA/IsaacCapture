@@ -50,6 +50,9 @@ server is not. The launcher is told where the programs are that it cannot find b
 The timesync tool, ``src/core/timesync/tools/timesync_tool.py``, is used from where it is unless
 ``--timesync-tool`` (or ``EGOCAP_TIMESYNC_TOOL``) names another. The pure helpers sit above the supervisor so they
 can be tested without starting anything.
+
+Run it in the project environment (``uv run``), ``--mock`` included: it imports ``egocap.calibration`` to
+plan rectification, and with it OpenCV, SciPy and zarr.
 """
 
 from __future__ import annotations
@@ -93,6 +96,7 @@ from egocap.calibration.files import (
     other_camera_problem,
     pose_source_problem,
     read_json_object,
+    states_pose_source,
 )
 from egocap.calibration.rectification_files import (
     STREAMS_STATE_ENV,
@@ -294,6 +298,10 @@ def receiver_yaml(host: str, port: int, socket_path: str, width: int, height: in
     return receiver_config_yaml(host, port, socket_path, [(name, (width, height))])
 
 
+#: The bitrate the sender gives a stream whose profile states none (``bitrateMbps`` in the sender's Config.h).
+SENDER_DEFAULT_BITRATE_MBPS = 50
+
+
 @dataclass(frozen=True)
 class SenderSettings:
     """The effective sender values the rest of the stack must agree with, for one stream of the profile."""
@@ -425,8 +433,13 @@ def sender_settings(config: dict, index: int = 0) -> SenderSettings:
     return SenderSettings(
         port=_whole_number(network.get("port", 5000), "network.port", "from 1 to 65535", 1, 65535),
         fps=_whole_number(output["fps"], f"streams[{index}].output.fps", "of frames a second", 1),
+        # A stream that states no bitrate runs at the sender's own default, not at nothing: counted as 0 it
+        # would leave the sum the launcher prints, which a station budgets its link with, that much too low.
         bitrate_mbps=_whole_number(
-            output.get("bitrate_mbps", 0), f"streams[{index}].output.bitrate_mbps", "of megabits a second", 0
+            output.get("bitrate_mbps", SENDER_DEFAULT_BITRATE_MBPS),
+            f"streams[{index}].output.bitrate_mbps",
+            "of megabits a second",
+            0,
         ),
         stream_id=str(stream["id"]),
         # SIPL produces full-range pictures; the bridge must say so or the encoded stream signals limited range.
@@ -447,7 +460,12 @@ def _whole_number(value: Any, key: str, said: str, least: int, most: int | None 
         value = int(value)
     whole = isinstance(value, int) and not isinstance(value, bool)
     if not whole or value < least or (most is not None and value > most):
-        raise StartupError(f"the sender config's {key} must be a whole number {said}, got {value!r}")
+        # Said with the sender's own rule, so that the refusal of a profile that used to start reads as what
+        # it is: the sender would have refused the same value after the deploy.
+        raise StartupError(
+            f"the sender config's {key} must be a whole number {said}, got {value!r} "
+            "(the sender reads a whole number here and refuses a fraction or a word)"
+        )
     return value
 
 
@@ -831,10 +849,11 @@ def plan_stream_rectification(
 
 
 def refuse_one_lens_for_two_cameras(streams: Sequence[BridgedStream], directory: Path) -> None:
-    """Refuse to correct two bridged streams from calibration files that are one file by their content: a lens
+    """Refuse to correct two bridged streams from calibration files that are the same byte for byte: a lens
     file copied under a second role's name describes one of the two cameras and bends the other's picture.
 
-    Asked before any stream is planned, of the files' bytes alone. A file that cannot be read is left to the
+    Asked before any stream is planned, of the files' bytes alone: a copy saved again with other bytes is not
+    seen here. A file that cannot be read is left to the
     planning of its own stream, which says so in its own sentence.
     """
     seen: dict[str, BridgedStream] = {}
@@ -864,11 +883,16 @@ def plan_rectifications(
     enabled = enabled_rectifications(directory)
     refuse_one_lens_for_two_cameras([stream for stream in streams if stream.role in enabled], directory)
     planned: dict[str, StreamRectification] = {}
+    # Beside a corrected camera an uncorrected one is easy to miss on the page, so its line is a warning.
+    mixed = any(stream.role in enabled for stream in streams)
     for stream in streams:
         entry = enabled.get(stream.role)
         # A stream without a role, or whose role has no entry switched on, is published as it arrives.
         if entry is None:
-            print(f"stream {stream.name!r}: published as received; no rectification is switched on for it")
+            print(
+                f"{'WARNING: ' if mixed else ''}stream {stream.name!r}: published as received; "
+                "no rectification is switched on for it"
+            )
             continue
         rectification = planned[stream.name] = plan_stream_rectification(
             stream, entry, directory, run_dir, several=len(streams) > 1
@@ -902,22 +926,28 @@ def plan_rectifications(
 
 
 def report_pose_sources(directory: Path) -> None:
-    """Print a warning for the station's head-camera position when it does not say its poses are the OpenXR
-    ones this stack records.
+    """Say when the station's head-camera position does not say its poses are the OpenXR ones this stack
+    records.
 
     Said and not refused: recording does not read it, and the tools that do say the same and build nothing
-    on such a file. A file made from another tracking source reads without complaint and is wrong here.
+    on such a file. A file that names another tracking source reads without complaint and is wrong here, so
+    it is a WARNING. A file that names none is what every station calibrated before the stamp has: it is
+    said as a note, so those stations do not start under a warning each time.
     """
     path = directory / HEAD_EXTRINSICS
     # A station not yet calibrated has none, and the page's checklist is what asks for it.
     if absent(path):
         return
+    label = "WARNING"
     try:
-        problem = pose_source_problem(read_json_object(path), HEAD_EXTRINSICS)
+        record = read_json_object(path)
+        problem = pose_source_problem(record, HEAD_EXTRINSICS)
+        if not states_pose_source(record):
+            label = "note"
     except CalibrationFileError as unreadable:
         problem = str(unreadable)
     if problem is not None:
-        print(f"WARNING: {problem}")
+        print(f"{label}: {problem}")
 
 
 def bridge_divisor(rectification: StreamRectification | None) -> int:
@@ -964,6 +994,13 @@ def published_cameras(
             )
         )
     return cameras
+
+
+def glove_plugin_requested(environ: Mapping[str, str]) -> bool:
+    """Whether this run asks capture for the glove plugin: ``EGOCAP_CAPTURE_PLUGINS``, which the backend
+    inherits from this launcher, names ``manus``. A value the backend will refuse is its to report."""
+    names = (name.strip().lower() for name in environ.get("EGOCAP_CAPTURE_PLUGINS", "").split(","))
+    return "manus" in names
 
 
 def check_station_cameras(station_config: Path, capture_cameras: Sequence[str]) -> None:
@@ -1041,12 +1078,16 @@ def viser_endpoint(environ: Mapping[str, str]) -> tuple[str, int] | None:
     backend reads it (``egocap_web.config.visualization_from_env``); None when it is switched off.
 
     Also None for a setting the backend itself refuses: that refusal is the backend's to make, with its words.
+    None as well for a number that is no port: there is nothing to ask the system about, and the question
+    would end this launcher in a traceback. The 3D view's own server reports it when it cannot listen there.
     """
     if environ.get("EGOCAP_VISER_ENABLED", "1").strip().lower() not in ("1", "true", "yes"):
         return None
     try:
         port = int(environ.get("EGOCAP_VISER_PORT", "8085"))
     except ValueError:
+        return None
+    if not 1 <= port <= 65535:
         return None
     return environ.get("EGOCAP_VISER_HOST", "127.0.0.1"), port
 
@@ -1709,15 +1750,17 @@ def control_token(log: Path) -> str | None:
     return None
 
 
-def ensure_receiver_environment() -> None:
-    """Run the receiver's own ``setup.sh`` when its venv or its native decoder is missing; it is idempotent."""
+def ensure_receiver_environment(output: Mapping[str, int] | None = None) -> None:
+    """Run the receiver's own ``setup.sh`` when its venv or its native decoder is missing; it is idempotent.
+    ``output`` are the launcher's output arguments for a helper (``RunLog.for_helper``), so that what the setup
+    prints is in the launcher's log like every other helper's; without them it goes to the terminal."""
     receiver_dir = REPO_ROOT / "examples/camera_streamer/camera_receiver"
     has_venv = receiver_venv_python(receiver_dir).is_file()
     has_codec = any((receiver_dir / "codec").glob("_camera_receiver_codec*.so"))
     if has_venv and has_codec:
         return
     print("setting up the camera receiver environment (first run)", flush=True)
-    subprocess.run(["bash", str(receiver_dir / "setup.sh")], check=True)
+    subprocess.run(["bash", str(receiver_dir / "setup.sh")], check=True, **(output or {}))
 
 
 def receiver_venv_python(receiver_dir: Path) -> Path:
@@ -1859,7 +1902,9 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--glove-calibration-dir",
         type=Path,
         help="folder of the operators' glove calibration files (.mcal), given to CaptureServer and to the backend "
-        f"alike (default: {GLOVE_CALIBRATION_SUBDIR}/ under the calibration directory)",
+        f"alike (default: {GLOVE_CALIBRATION_SUBDIR}/ under the calibration directory, in a run that asks for "
+        "the glove plugin with EGOCAP_CAPTURE_PLUGINS=manus; with no gloves and no folder named, neither is "
+        "given one)",
     )
     parser.add_argument("--backend-port", type=port_number, default=8010)
     parser.add_argument(
@@ -1950,6 +1995,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         # backend saves a new calibration there and copies the files into sessions.
         glove_dir = args.glove_calibration_dir or station_calibration / GLOVE_CALIBRATION_SUBDIR
         glove_calibration = glove_dir.resolve()
+        # Given only to a run with gloves, or when the folder was named: the flag also switches on
+        # CaptureServer's calibration feature, which a station without gloves has no use for.
+        with_gloves = args.glove_calibration_dir is not None or glove_plugin_requested(os.environ)
         # Planned before anything is started, so a plan that cannot be built stops a stack that is not yet up.
         rectifications: dict[str, StreamRectification] = {}
         report_streams(bridged)
@@ -2017,7 +2065,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
 
         if chain and args.receiver == default_receiver_command():
-            ensure_receiver_environment()
+            ensure_receiver_environment(helper)
             # The default was resolved before this setup created the receiver's environment, so resolve it again.
             # An explicit --receiver or EGOCAP_RECEIVER is not the default and is never replaced.
             args.receiver = default_receiver_command()
@@ -2076,8 +2124,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 *(arg for camera in args.capture_camera for arg in ("--camera", camera)),
                 # The descriptor advertises a LiveKit stream, so it is given only when something publishes one.
                 *(["--livekit-streams", str(workdir / "streams.yaml")] if chain else []),
-                "--manus-calibration-dir",
-                str(glove_calibration),
+                *(["--manus-calibration-dir", str(glove_calibration)] if with_gloves else []),
             ],
             env={"PYTHONPATH": pythonpath},
             cwd=EGOCAP_ROOT,
@@ -2109,7 +2156,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 # What each bridged camera is published as in this run, rectification included.
                 STREAMS_STATE_ENV: str(workdir / STREAMS_STATE_FILE),
                 # The folder CaptureServer was given above, by its whole path.
-                GLOVE_CALIBRATION_DIR_ENV: str(glove_calibration),
+                **({GLOVE_CALIBRATION_DIR_ENV: str(glove_calibration)} if with_gloves else {}),
                 "LIVEKIT_API_KEY": LIVEKIT_DEV_KEY,
                 "LIVEKIT_API_SECRET": LIVEKIT_DEV_SECRET,
             },
