@@ -747,6 +747,20 @@ describe("RecordingPanel", () => {
     expect(setControlToken).toHaveBeenCalledExactlyOnceWith("typed-token");
   });
 
+  it("does not set the control token on the Enter that confirms an input method's composition", () => {
+    const setControlToken = vi.fn();
+    render(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot()} controlToken={null} setControlToken={setControlToken} />);
+    const box = screen.getByLabelText(/control token/i) as HTMLInputElement;
+    fireEvent.change(box, { target: { value: "half-composed" } });
+    fireEvent.keyDown(box, { key: "Enter", isComposing: true });
+    // Some browsers report the composing Enter by its key code alone.
+    fireEvent.keyDown(box, { key: "Enter", keyCode: 229 });
+    expect(setControlToken).not.toHaveBeenCalled();
+    expect(box.value).toBe("half-composed");
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(setControlToken).toHaveBeenCalledExactlyOnceWith("half-composed");
+  });
+
   it("lets nothing be copied, cut or dragged out of the control token's box", () => {
     render(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot()} controlToken={null} />);
     const box = screen.getByLabelText(/control token/i) as HTMLInputElement;

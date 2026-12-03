@@ -808,8 +808,10 @@ export function RecordingPanel({
                 {...secretBoxProps(maskedBox)}
                 onChange={(event) => setControlTyped(event.target.value.trim() !== "")}
                 onKeyDown={(event) => {
-                  // Enter sets the token, as it did when this was a form.
+                  // Enter sets the token, as it did when this was a form. An Enter that confirms an input
+                  // method's composition belongs to the composition and sets nothing.
                   if (event.key === "Enter") {
+                    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
                     event.preventDefault();
                     enterControlToken();
                   }
