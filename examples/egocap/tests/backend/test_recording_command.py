@@ -897,3 +897,11 @@ async def test_the_operator_gate_holds_a_take_of_any_caller_with_its_reason_afte
     )
     assert started["outcome"] == "ok" and asked[-1] == "Alex"
     await coordinator.close()
+
+
+def test_the_operator_name_is_normalized_under_one_name_in_the_module():
+    """The calibration tools import ``normalize_operator``; the module keeps no second, private name for it."""
+    from egocap_web import recording_command
+
+    assert recording_command.normalize_operator(" Alex  Kim ") == "Alex_Kim"
+    assert not hasattr(recording_command, "_normalize_operator")

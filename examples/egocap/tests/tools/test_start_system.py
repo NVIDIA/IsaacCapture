@@ -1355,16 +1355,33 @@ def test_without_the_camera_chain_nothing_is_bridged_and_the_backend_still_gets_
     assert state["cameras"] == {} and state["version"] == 1 and state["no_rectify"] is False
 
 
-def test_the_capture_server_and_the_backend_are_given_one_folder_of_glove_calibration_files(
-    recorded_main, station_calibration, tmp_path: Path
+def test_a_run_without_gloves_gives_neither_program_a_folder_of_glove_calibration_files(
+    recorded_main, station_calibration, monkeypatch
 ):
+    for plugins in (None, "", "other"):
+        recorded_main.children.clear()
+        if plugins is None:
+            monkeypatch.delenv("EGOCAP_CAPTURE_PLUGINS", raising=False)
+        else:
+            monkeypatch.setenv("EGOCAP_CAPTURE_PLUGINS", plugins)
+        assert ss.main(["--mock"]) == 0
+        assert "--manus-calibration-dir" not in _child(recorded_main, "capture-server").command
+        assert ss.GLOVE_CALIBRATION_DIR_ENV not in _child(recorded_main, "backend").env
+
+
+def test_the_capture_server_and_the_backend_are_given_one_folder_of_glove_calibration_files(
+    recorded_main, station_calibration, tmp_path: Path, monkeypatch
+):
+    monkeypatch.setenv("EGOCAP_CAPTURE_PLUGINS", " Manus ")
     assert ss.main(["--mock"]) == 0
     capture = _child(recorded_main, "capture-server").command
     default = str(station_calibration.resolve() / "gloves")
     assert capture[capture.index("--manus-calibration-dir") + 1] == default
     assert _child(recorded_main, "backend").env[ss.GLOVE_CALIBRATION_DIR_ENV] == default
     recorded_main.children.clear()
-    # A folder named on the command line goes to both by its whole path: the two are started elsewhere.
+    # A folder named on the command line goes to both by its whole path: the two are started elsewhere. It is
+    # given as named, with or without the plugin.
+    monkeypatch.delenv("EGOCAP_CAPTURE_PLUGINS")
     named = tmp_path / "pairs"
     assert ss.main(["--mock", "--glove-calibration-dir", str(named)]) == 0
     capture = _child(recorded_main, "capture-server").command
@@ -1928,27 +1945,37 @@ def test_a_stream_that_is_not_rectified_has_no_lens_file_to_speak_of(recorded_ma
 
 
 def _pose_warnings(capsys) -> list[str]:
-    return [line for line in capsys.readouterr().out.splitlines() if line.startswith("WARNING: ")]
+    """The lines the launcher said about the position file: its warnings and its notes."""
+    return [line for line in capsys.readouterr().out.splitlines() if line.startswith(("WARNING: ", "note: "))]
 
 
-@pytest.mark.parametrize(
-    "stamp",
-    [
-        pytest.param({}, id="no stamp"),
-        pytest.param({"pose_source": "another tracker"}, id="another source"),
-        pytest.param({"pose_source": None}, id="null"),
-    ],
-)
-def test_a_position_file_not_stamped_for_openxr_poses_is_warned_of_and_the_stack_still_starts(
+def test_a_position_file_stamped_for_another_pose_source_is_warned_of_and_the_stack_still_starts(
+    recorded_main, station_calibration, capsys
+):
+    station_calibration.mkdir(parents=True)
+    (station_calibration / HEAD_EXTRINSICS).write_text(
+        json.dumps({"T_headset_camera": np.eye(4).tolist(), "pose_source": "another tracker"})
+    )
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 0
+    assert _pose_warnings(capsys) == [
+        f"WARNING: {HEAD_EXTRINSICS} was made with another tracking source or another tool: calibrate again"
+    ]
+    assert [child.name for child in recorded_main.children][:3] == ["sender", "livekit", "capture-server"]
+
+
+@pytest.mark.parametrize("stamp", [pytest.param({}, id="absent"), pytest.param({"pose_source": None}, id="null")])
+def test_a_position_file_that_states_no_pose_source_is_a_note_and_not_a_warning(
     recorded_main, station_calibration, capsys, stamp
 ):
+    """A station calibrated before the stamp existed has such a file: it is told, without a WARNING on
+    every start."""
     station_calibration.mkdir(parents=True)
     (station_calibration / HEAD_EXTRINSICS).write_text(
         json.dumps({"T_headset_camera": np.eye(4).tolist(), **stamp})
     )
     assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 0
     assert _pose_warnings(capsys) == [
-        f"WARNING: {HEAD_EXTRINSICS} was made with another tracking source or another tool: calibrate again"
+        f"note: {HEAD_EXTRINSICS} does not state its pose source: calibrate again to stamp it"
     ]
     assert [child.name for child in recorded_main.children][:3] == ["sender", "livekit", "capture-server"]
 
@@ -1971,7 +1998,7 @@ def test_the_position_file_is_warned_of_and_a_lens_file_is_not_asked(recorded_ma
     (station_calibration / HEAD_INTRINSICS).write_text(json.dumps(rectify_helpers.fisheye_record()))
     assert ss.main(["--mock"]) == 0
     assert _pose_warnings(capsys) == [
-        f"WARNING: {HEAD_EXTRINSICS} was made with another tracking source or another tool: calibrate again",
+        f"note: {HEAD_EXTRINSICS} does not state its pose source: calibrate again to stamp it",
     ]
 
 

@@ -17,6 +17,9 @@ No text from the client library or the storage leaves this module: an error mess
 address, and the storage's holds the bucket and the object's name. A failure is raised as a
 :class:`StorageError` that carries only its kind, the storage's own short code and, when the storage stated its
 time, how far this computer's clock is from it.
+
+Importing this module switches the ``botocore`` and ``urllib3`` loggers off for the whole process, for every
+other user of those libraries too: see the comment where it is done.
 """
 
 from __future__ import annotations
