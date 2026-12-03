@@ -91,6 +91,13 @@ export function holdsRecordWords(take: PendingTake): string {
   return onlyDiscarded(take) ? "Record is held until this take is discarded." : "Record is held until this take is recovered or discarded.";
 }
 
+/** What the header and the Record button's reason say while an interrupted take holds Record: how it is let go
+ * of. Only the open session's take holds Record, and one Recover is never offered for is said to be discarded. */
+export function interruptedTakeHolds(pendingTakes: readonly PendingTake[]): string {
+  const discardOnly = pendingTakes.some((take) => take.current && onlyDiscarded(take));
+  return `An interrupted take is holding Record -- ${discardOnly ? "discard it" : "recover or discard it"}`;
+}
+
 /** What is said wherever a take, a new batch or a tool's start is held back by a take only a restart lets go of. */
 export const RESTART_THE_BACKEND = "A video encoder was still running when the take was stopped -- discard the take again; if that fails, restart the backend";
 
