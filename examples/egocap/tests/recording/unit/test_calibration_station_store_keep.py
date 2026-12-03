@@ -102,6 +102,25 @@ def test_a_held_directory_makes_an_install_wait_its_turn(tmp_path):
     assert order == ["released", "installed"]
 
 
+def test_nothing_is_installed_while_a_move_of_lens_files_is_not_finished(tmp_path):
+    (tmp_path / HEAD_INTRINSICS).write_text('{"n": 0}')
+    (tmp_path / station_store.ROLE_CHANGE_JOURNAL).write_text("{}")
+    before = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
+    for name in station_store.CALIBRATION_FILES:
+        with pytest.raises(StationStoreError) as refused:
+            install(tmp_path, name, {"n": 1}, kind="headset", operator="Alex", now=NOON)
+        assert str(refused.value) == station_store.INSTALL_HELD
+    assert (
+        "role_change_journal.json" in station_store.INSTALL_HELD
+        and "Start the backend" in station_store.INSTALL_HELD
+    )
+    # No file, no history and no ledger entry: the move ends against the bytes it found.
+    assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == before
+    (tmp_path / station_store.ROLE_CHANGE_JOURNAL).unlink()
+    install(tmp_path, HEAD_INTRINSICS, {"n": 1}, kind="headset", operator="Alex", now=NOON)
+    assert json.loads((tmp_path / HEAD_INTRINSICS).read_text())["n"] == 1
+
+
 def test_a_camera_stamp_is_what_the_checks_of_a_roles_camera_read(tmp_path):
     record = {"K": [], **camera_stamp("cam_b")}
     assert json.loads(json.dumps(record))["camera"] == "cam_b"

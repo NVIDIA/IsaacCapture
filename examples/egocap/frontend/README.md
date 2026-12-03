@@ -294,10 +294,11 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
       every change of the station in use is made at the press.
     - *A change that fails.* After a save, a change of the station in use, a deletion or a confirmation that
       failed, the dialog reads the listing again (`onReload`), since a failed change can still have changed what
-      the backend says. A refusal reads "Not saved: ..." (a confirmation: "Not confirmed: ..."). A 503 does not:
-      the backend had begun to move the files and could not finish, and its next start may still carry the change
-      out, so its sentence is shown as it is (`roleChangeFailure.ts`), and the listing read again brings the
-      standing warning (`assignment.half_done`) under the list. Under the card that sentence is said once: the
+      the backend says. A refusal reads "Not saved: ..." (a confirmation: "Not confirmed: ..."), and so does a
+      503 that began no move (the registry or the settings could not be written). An answer whose body says
+      `half_done` does not: the backend had begun to move the files and could not finish, and its next start may
+      still carry the change out, so its sentence is shown as it is (`roleChangeFailure.ts`), and the listing read
+      again brings the standing warning (`assignment.half_done`) under the list. Under the card that sentence is said once: the
       card's own line is left out when the standing warning says the same.
     - *A file that names no camera.* Such a file is a warning and holds nothing: no take is held for it, with one
       camera assigned or several. For each entry of `assignment.unconfirmed` (a role's lens file, or, with `kind:

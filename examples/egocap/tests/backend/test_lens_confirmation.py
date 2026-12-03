@@ -344,6 +344,36 @@ def test_a_confirmation_needs_the_token_and_one_that_cannot_be_written_changes_n
     assert _hashes(rig.calibration) == before
 
 
+def test_a_request_for_several_files_whose_second_cannot_be_written_confirms_none_of_them(tmp_path, monkeypatch):
+    rig = _whole_station(tmp_path, unstamped=(LEFT, RIGHT))
+    client = rig.client()
+    _station_in_use(client)
+    before = _hashes(rig.calibration)
+    real, calls = cm._write_staged, []
+
+    def fails_on_the_second(path, content):
+        calls.append(path)
+        if len(calls) == 2:
+            raise OSError(28, "No space left on device")
+        real(path, content)
+
+    monkeypatch.setattr(cm, "_write_staged", fails_on_the_second)
+    refused = client.post(
+        "/api/camera-roles/confirm-lens", json=_pairs((LEFT, "cam_b"), (RIGHT, "cam_c")), headers=AUTH
+    )
+    assert (refused.status_code, refused.json()) == (
+        400,
+        {
+            "detail": "right_wrist_camera_intrinsics.json could not be written (No space left on device); nothing "
+            "was changed"
+        },
+    )
+    # "Nothing was changed" holds for the whole request: the first file still waits to be confirmed.
+    assert _hashes(rig.calibration) == before
+    waiting = client.get("/api/stations").json()["assignment"]["unconfirmed"]
+    assert [lens["file"] for lens in waiting] == [LEFT, RIGHT]
+
+
 def test_with_no_station_in_use_the_camera_setups_files_are_confirmed_for_its_cameras(tmp_path):
     rig = _whole_station(tmp_path, unstamped=(RIGHT,))
     rig.settings.update({"camera_roles": THREE}, None, None)

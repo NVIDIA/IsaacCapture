@@ -107,14 +107,18 @@ export interface EffectiveSettings {
 
 /** The backend answered, but not with 200: `message` carries its `detail` or the HTTP status. */
 export class SettingsHttpError extends Error {
-  /** The HTTP status, kept where a caller treats one refusal differently from the rest: the station routes' 409, a
-   * dry run's 403, and the 503 of a change of camera roles the backend began and could not finish. */
+  /** The HTTP status, kept where a caller treats one refusal differently from the rest: the station routes' 409 and
+   * a dry run's 403. */
   readonly status?: number;
+  /** Whether the backend said (`half_done` in the body) that it began to move the calibration files and could not
+   * finish. A 503 without it changed nothing: the registry or the settings could not be saved, or it is starting. */
+  readonly halfDone: boolean;
 
-  /** Keep the public reason and, when given, the status it came with. */
-  constructor(message: string, status?: number) {
+  /** Keep the public reason and, when given, the status it came with and whether a move was left half-done. */
+  constructor(message: string, status?: number, halfDone = false) {
     super(message);
     this.status = status;
+    this.halfDone = halfDone;
   }
 }
 
@@ -193,17 +197,20 @@ export interface ToolInfo {
   unavailable_reason: string | null;
 }
 
-/** Extract an intentionally public API error, falling back to the HTTP status. `withStatus` keeps the status on
- * the error, for the one call whose caller words a 503 otherwise than a refusal. */
+/** Extract an intentionally public API error, falling back to the HTTP status. `withStatus` keeps the status and
+ * the body's `half_done` on the error, for the one call whose caller words a move left half-done otherwise than
+ * a refusal. */
 async function failureOf(response: Response, withStatus = false): Promise<SettingsHttpError> {
   let detail = `HTTP ${response.status}`;
+  let halfDone = false;
   try {
-    const body = (await response.json()) as { detail?: unknown };
+    const body = (await response.json()) as { detail?: unknown; half_done?: unknown };
     if (typeof body.detail === "string") detail = body.detail;
+    halfDone = body.half_done === true;
   } catch {
     // A non-JSON error body keeps the status-code message.
   }
-  return withStatus ? new SettingsHttpError(detail, response.status) : new SettingsHttpError(detail);
+  return withStatus ? new SettingsHttpError(detail, response.status, halfDone) : new SettingsHttpError(detail);
 }
 
 /** Check the station setup fields required by the settings controls. */

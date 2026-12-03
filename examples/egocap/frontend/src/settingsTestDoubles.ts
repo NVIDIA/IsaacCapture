@@ -544,7 +544,7 @@ export function fakeStationRegistry(initial: StationListing = STATIONS_FIXTURE, 
         },
       };
       listing = { ...listing, assignment: judged([]) };
-      throw new SettingsHttpError(HALF_DONE_FIXTURE, 503);
+      throw new SettingsHttpError(HALF_DONE_FIXTURE, 503, true);
     }
     files = plan.files;
     listing = { ...listing, assignment: judged(plan.did) };
