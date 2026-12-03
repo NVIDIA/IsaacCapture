@@ -440,10 +440,10 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
   assigned the ego role, otherwise the one named `head*`, otherwise the first) takes the left two-thirds and the others
   stack on the right, in the order the session lists them; each tile carries its name and measured / advertised Hz and
   latency on the picture, and in a small tile that caption wraps onto further lines inside the tile. A picture is
-  never cropped, so a tile shows black beside or above it where the tile's shape differs from the camera's. With
-  three 16:9 cameras the stage is filled when it is about 2.7 times as wide as it is tall; a narrower main column (a
-  wide side panel) leaves black above and below the pictures, a wider one beside them. A live take puts a red frame
-  around the stage.
+  never cropped, so a tile shows black beside or above it where the tile's shape differs from the camera's. The
+  stage is filled when its shape is that of the pictures laid side by side as the tiles are (the main one large,
+  the others stacked beside it); a narrower main column (a wide side panel) leaves black above and below the
+  pictures, a wider one beside them. A live take puts a red frame around the stage.
 - **Control dock (bottom).** Record / Stop-Save / Discard are large; an unset operator or control-token field leads the dock,
   and once set shrinks to a quiet line. The dock hides the recording panel's own header and status line, since the bar
   above shows them, and the panel draws the last take's outcome above the cameras, not here.
@@ -669,7 +669,8 @@ panel of its own, never drawn over a camera picture, and it changes nothing in w
   is drawn at the open hand's scale, so closing the hand does not zoom in.
 - The hands differ in colour and in the shape of their joints (discs on the left hand, diamonds on the right), and
   each half is named under the drawing. A glove that sends nothing leaves a dashed outline and the words "No data
-  from the left glove" (or right). "Not enough valid joints from the left glove" means it reports, but not the wrist and
+  from the left glove" (or right). While there is no current tracking sample at all (none yet, the feed not live,
+  or the last one stale) both halves say "No current tracking data" and name no glove. "Not enough valid joints from the left glove" means it reports, but not the wrist and
   knuckles a drawing is built on. "Left hand, some joints missing" means the hand is drawn without the joints
   flagged invalid: a dashed line bridges a gap, and nothing is drawn past the last valid joint of a finger. The
   drawing's text alternative says the same for both hands.
@@ -700,8 +701,9 @@ at its word, and `handJoints.test.ts` holds them to a synthetic hand, not to a g
 these takes under a minute:
 
 - **Joint order.** Hold both hands open with the fingers spread. Each finger must be one line from the wrist to its
-  tip, the joints evenly along it, with no bone crossing to another finger. Then bend one finger at a time, thumb
-  to little finger: only that finger's line may shorten, in that order across the drawing. Crossed bones or the
+  tip, the joints in order along it with the gaps shrinking toward the tip, and no bone crossing to another
+  finger. Then bend one finger at a time, thumb to little finger: only that finger's line may shorten, in that
+  order across the drawing. Crossed bones or the
   wrong finger moving mean the glove's joints arrive in another order than the stream declares. The recorder
   converts hands by that same declared order (`recording_adapter.py`), so every take recorded with that glove is
   mislabelled: stop recording with it and check the recorded order and the source, where the glove's skeleton

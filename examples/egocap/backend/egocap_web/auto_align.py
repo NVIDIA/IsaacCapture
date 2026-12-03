@@ -42,7 +42,7 @@ from egocap.recording.episode_layout import (
 )
 from recording_service import Disposition, EpisodeResult
 
-from .session_locks import ALIGNER, SessionLocks
+from .session_locks import ALIGNER, SessionLocks, identity
 
 logger = logging.getLogger("isaaccapture.egocap_web.auto_align")
 
@@ -52,6 +52,18 @@ _ALIGN_TOOL = Path(__file__).resolve().parents[2] / "recording" / "tools" / "ali
 _STALE_STAGING_SECONDS = 24 * 3600
 #: How soon the worker looks again when a correction holds the session it is about to align.
 _LOCK_RETRY_SECONDS = 0.2
+#: The most of the tool's summary line that goes into the log.
+_MAX_SUMMARY_CHARS = 300
+
+
+def _summary_line(stdout: bytes) -> str:
+    """The last line the align tool printed, cut to a length a log line can carry; empty when it printed none.
+
+    The tool ends with its one summary line. Anything a library printed before it, at whatever length, stays
+    out of the backend's log.
+    """
+    lines = [line.strip() for line in stdout.decode(errors="replace").splitlines() if line.strip()]
+    return lines[-1][:_MAX_SUMMARY_CHARS] if lines else ""
 
 
 @dataclass(frozen=True)
@@ -175,10 +187,16 @@ class AutoAligner:
 
     async def _align_holding(self, job: _Job) -> None:
         """Align one episode while holding its session's lock, so its labels cannot change under the copy."""
-        # Resolving asks the filesystem, which stays off the event loop.
-        group = await asyncio.to_thread(job.final.parent.resolve)
+
+        def located() -> tuple[Path, tuple[int, int] | Path]:
+            """The episode's group and what its lock is kept under: both ask the filesystem."""
+            group = job.final.parent.resolve()
+            return group, identity(group)
+
+        # Off the event loop, and once: each try at the lock below then only looks at the registry.
+        group, key = await asyncio.to_thread(located)
         # A correction is brief; waiting here, not in a thread, keeps a shutdown able to cancel the wait.
-        while self._locks.acquire(group, ALIGNER) is not None:
+        while self._locks.acquire(group, ALIGNER, key=key) is not None:
             await asyncio.sleep(_LOCK_RETRY_SECONDS)
         try:
             await self._align(job)
@@ -246,7 +264,7 @@ class AutoAligner:
             raise RuntimeError(reason or f"aligner exited with status {process.returncode}")
         # The tool's one line says how many frames were kept and what camera lag was taken off: nothing else
         # in this log would show a take that was aligned without the lag.
-        said = stdout.decode(errors="replace").strip()
+        said = _summary_line(stdout)
         logger.info(
             "%s episode %d was time-aligned%s", job.session_id, job.episode_index, f" ({said})" if said else ""
         )

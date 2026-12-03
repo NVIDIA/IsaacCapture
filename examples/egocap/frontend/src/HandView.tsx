@@ -6,12 +6,13 @@
  * The hand view: both hands as the gloves report them, side by side in a panel of their own, the left on the
  * left. Each is drawn flat with the wrist at the bottom and the fingers up, at a size taken from the hand itself,
  * so it shows how the fingers are bent and not where the hand is in the room. Nothing is drawn over a camera
- * picture. A glove that sends nothing leaves a dashed outline and says so in words.
+ * picture. A glove that sends nothing leaves a dashed outline and says so in words; with no current tracking
+ * sample both halves say that instead, and name no glove.
  *
  * The hands are told apart by colour and by the shape of their joints (discs on the left, diamonds on the
  * right), and every state is also a sentence under the drawing and in the drawing's text alternative.
  */
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { currentTracking } from "./CaptureTree";
 import { DRAWN_JOINTS, fitScale, flattenHand, handBones, smoothReach, type FlatPoint, type HandCell, type HandSide } from "./handProjection";
 import { HAND_WRIST, handJointIndex } from "./handJoints";
@@ -56,8 +57,14 @@ type HandState =
   | "partial"
   /** The glove is reporting, but not the joints a drawing is built on. */
   | "unusable"
-  /** No data for this hand: absent from the sample, or no current sample at all. */
-  | "silent";
+  /** The current sample has no data for this hand. */
+  | "silent"
+  /** There is no current sample: none has arrived, the feed is not live, or the last one has gone stale. Nothing
+   * is known about either glove then, so neither is blamed. */
+  | "no-sample";
+
+/** The caption of both halves while there is no current sample. It names the tracking data, not a glove. */
+const NO_SAMPLE_CAPTION = "No current tracking data";
 
 /** The sentences for each side and state: the caption under the drawing, and the clause that goes into the
  * drawing's text alternative (the left clause opens the sentence, the right one follows a semicolon). */
@@ -67,12 +74,14 @@ const WORDS: Record<HandSide, Record<HandState, { caption: string; spoken: strin
     partial: { caption: "Left hand, some joints missing", spoken: "Left hand tracked, some joints missing" },
     unusable: { caption: "Not enough valid joints from the left glove", spoken: "The left glove sends too few valid joints" },
     silent: { caption: "No data from the left glove", spoken: "The left glove sends nothing" },
+    "no-sample": { caption: NO_SAMPLE_CAPTION, spoken: "No current tracking data for the left hand" },
   },
   right: {
     tracked: { caption: "Right hand", spoken: "right hand tracked" },
     partial: { caption: "Right hand, some joints missing", spoken: "right hand tracked, some joints missing" },
     unusable: { caption: "Not enough valid joints from the right glove", spoken: "the right glove sends too few valid joints" },
     silent: { caption: "No data from the right glove", spoken: "the right glove sends nothing" },
+    "no-sample": { caption: NO_SAMPLE_CAPTION, spoken: "none for the right hand" },
   },
 };
 
@@ -82,6 +91,7 @@ const CAPTION_MARK: Record<HandState, { mark: string; tone: string } | null> = {
   partial: { mark: "!", tone: "warning" },
   unusable: { mark: "✗", tone: "critical" },
   silent: { mark: "✗", tone: "critical" },
+  "no-sample": { mark: "✗", tone: "critical" },
 };
 
 /** One hand ready to draw. */
@@ -100,10 +110,13 @@ function fmt(value: number): string {
   return value.toFixed(1);
 }
 
+/** What both halves show while there is no current sample. */
+const NO_SAMPLE: DrawnHand = { state: "no-sample", points: null, reach: null };
+
 /** Works out what one half shows from the hand in the current sample. */
-function drawHand(hand: HandDisplay | null, side: HandSide, previousReach: number | null): DrawnHand {
+function drawHand(hand: HandDisplay, side: HandSide, previousReach: number | null): DrawnHand {
   // A hand the sample marks absent can still carry leftover joint values; they are not a measurement.
-  if (hand === null || !hand.present) return { state: "silent", points: null, reach: null };
+  if (!hand.present) return { state: "silent", points: null, reach: null };
   const flat = flattenHand(hand.joints, side);
   if (flat === null) return { state: "unusable", points: null, reach: null };
   const reach = smoothReach(previousReach, flat.reach);
@@ -193,11 +206,18 @@ export const HandView = memo(function HandView({ trackingSample, onHide }: HandV
   // committed after the render: a state update here would draw every sample twice.
   const reaches = useRef<Record<HandSide, number | null>>({ left: null, right: null });
   const tracking = currentTracking(trackingSample, performance.now());
-  const left = drawHand(tracking?.handLeft ?? null, "left", reaches.current.left);
-  const right = drawHand(tracking?.handRight ?? null, "right", reaches.current.right);
+  // One easing step per sample: a render that brings no new sample (the tick above, a parent's render) must draw
+  // the picture it drew before, or the easing rate would follow how often React renders.
+  const { left, right } = useMemo(
+    () => ({
+      left: tracking === null ? NO_SAMPLE : drawHand(tracking.handLeft, "left", reaches.current.left),
+      right: tracking === null ? NO_SAMPLE : drawHand(tracking.handRight, "right", reaches.current.right),
+    }),
+    [tracking],
+  );
   useEffect(() => {
     reaches.current = { left: left.reach, right: right.reach };
-  });
+  }, [left, right]);
 
   return (
     <div className="hand-view">

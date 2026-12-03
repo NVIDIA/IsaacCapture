@@ -379,7 +379,7 @@ def _ego(client: TestClient) -> tuple[str, str | None]:
 def test_a_livekit_camera_passes_once_an_operators_page_reports_its_frames_and_warns_again_when_none_does(
     tmp_path, monkeypatch
 ):
-    _host(monkeypatch, "10.0.0.42")
+    _host(monkeypatch, "192.0.2.42")
     world = _World()
     world.livekit_cameras = frozenset({"cam_head"})
     client = _client(tmp_path, world)
@@ -433,7 +433,7 @@ def test_a_livekit_camera_passes_once_an_operators_page_reports_its_frames_and_w
 def test_a_preview_report_needs_the_token_and_a_well_formed_bounded_body_and_otherwise_changes_nothing(
     tmp_path, monkeypatch, body, headers, status, detail
 ):
-    _host(monkeypatch, "10.0.0.42")
+    _host(monkeypatch, "192.0.2.42")
     world = _World()
     world.livekit_cameras = frozenset({"cam_head"})
     client = _client(tmp_path, world)

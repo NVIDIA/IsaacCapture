@@ -3,9 +3,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Synthetic hands for tests and for the hand view's drawing harness. A hand is built by wire position alone
- * (palm, wrist, four thumb joints, then five per finger), never through the tables in handJoints.ts, so a test
- * can hold those tables to it. The proportions follow the mock capture server's hand; nothing here was measured
+ * Synthetic hands for tests. A hand is built by wire position alone (palm, wrist, four thumb joints, then five
+ * per finger), never through the tables in handJoints.ts, so a test can hold those tables to it. The proportions follow the mock capture server's hand; nothing here was measured
  * on a person or a glove.
  */
 import type { HandSide } from "./handProjection";

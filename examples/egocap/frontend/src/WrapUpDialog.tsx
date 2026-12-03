@@ -619,6 +619,11 @@ function SessionDetails({
           Take record not counted: {problem}
         </p>
       ))}
+      {session.notes.map((note) => (
+        <p key={note} className="settings-note tone-warning">
+          {note}
+        </p>
+      ))}
       {session.episodes.length > 0 && (
         <div className="data-table-wrapper">
           <table className="data-table wrap-up-table">

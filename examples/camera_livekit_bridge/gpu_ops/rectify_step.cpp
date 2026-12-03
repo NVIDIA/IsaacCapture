@@ -3,6 +3,8 @@
 
 #include "inc/gpu_ops/rectify.hpp"
 
+#include "inc/gpu_ops/rectify_grid.hpp"
+
 #include <utility>
 
 namespace camera_bridge
@@ -19,8 +21,12 @@ RectifyStep::~RectifyStep()
 
 void RectifyStep::release()
 {
-    cudaFree(m_luma);
-    cudaFree(m_chroma);
+    // Nothing is asked of CUDA for a step that uploaded nothing: one is made and dropped before any device is
+    // chosen, to check the command line.
+    if (m_luma != nullptr)
+        cudaFree(m_luma);
+    if (m_chroma != nullptr)
+        cudaFree(m_chroma);
     m_luma = nullptr;
     m_chroma = nullptr;
     m_source = {};
@@ -45,15 +51,27 @@ std::string RectifyStep::prepare(const ImageSize& input)
         return file + " was made for a " + std::to_string(table.source.width) + "x" +
                std::to_string(table.source.height) + " picture, not the " + std::to_string(input.width) + "x" +
                std::to_string(input.height) + " one this step receives";
+    if (!rectify_output_fits_grid(table.output.width, table.output.height))
+        return file + " has a " + std::to_string(table.output.width) + "x" + std::to_string(table.output.height) +
+               " output, above the " + std::to_string(kRectifyMaxOutputWidth) + "x" +
+               std::to_string(kRectifyMaxOutputHeight) + " this step can produce";
     const size_t luma_bytes = table.luma.size() * sizeof(RemapEntry);
     const size_t chroma_bytes = table.chroma.size() * sizeof(RemapEntry);
-    if (cudaMalloc(reinterpret_cast<void**>(&m_luma), luma_bytes) != cudaSuccess ||
-        cudaMalloc(reinterpret_cast<void**>(&m_chroma), chroma_bytes) != cudaSuccess ||
-        cudaMemcpy(m_luma, table.luma.data(), luma_bytes, cudaMemcpyHostToDevice) != cudaSuccess ||
-        cudaMemcpy(m_chroma, table.chroma.data(), chroma_bytes, cudaMemcpyHostToDevice) != cudaSuccess)
+    cudaError_t status = cudaMalloc(reinterpret_cast<void**>(&m_luma), luma_bytes);
+    if (status == cudaSuccess)
+        status = cudaMalloc(reinterpret_cast<void**>(&m_chroma), chroma_bytes);
+    if (status == cudaSuccess)
+        status = cudaMemcpy(m_luma, table.luma.data(), luma_bytes, cudaMemcpyHostToDevice);
+    if (status == cudaSuccess)
+        status = cudaMemcpy(m_chroma, table.chroma.data(), chroma_bytes, cudaMemcpyHostToDevice);
+    // The copies are on the default stream and frames run on another, which does not wait for it: wait here, so no
+    // frame can be remapped through a table that is still being written.
+    if (status == cudaSuccess)
+        status = cudaStreamSynchronize(nullptr);
+    if (status != cudaSuccess)
     {
         release();
-        return "cannot put " + file + " on the GPU";
+        return "cannot put " + file + " on the GPU: " + cudaGetErrorString(status);
     }
     m_source = table.source;
     m_output = table.output;
