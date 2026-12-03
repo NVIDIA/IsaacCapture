@@ -199,7 +199,10 @@ describe("hand view on the recording screen", () => {
 
   it("hides from its own button, remembers that, and hands focus to the side panel it was in", () => {
     const { container } = mount({ trackingSample: hands() });
-    expect(container.querySelector(".op-sidebar [role='status']")?.textContent).toBe("");
+    // One live region speaks for the side panel, and it is outside the panel, which leaves the page when closed.
+    expect(container.querySelectorAll(".op-body [role='status']")).toHaveLength(1);
+    expect(container.querySelector(".op-sidebar [role='status']")).toBeNull();
+    expect(container.querySelector(".op-rail [role='status']")?.textContent).toBe("");
     const hide = screen.getByRole("button", { name: "Hide the hand view" });
     hide.focus();
     fireEvent.click(hide);
@@ -208,7 +211,7 @@ describe("hand view on the recording screen", () => {
     expect(window.localStorage.getItem("egocap.handView")).toBe("off");
     // The button is gone with the panel: focus is on the side panel, not dropped to the top of the page.
     expect(document.activeElement).toBe(screen.getByRole("complementary", { name: "3D view and details" }));
-    expect(container.querySelector(".op-sidebar [role='status']")?.textContent).toBe("The hand view is hidden. Show it again in Settings, under Display.");
+    expect(container.querySelector(".op-rail [role='status']")?.textContent).toBe("The hand view is hidden. Show it again in Settings, under Display.");
     // The rest of the page is as it was.
     expect(container.querySelector(".op-stage .camera-grid")).not.toBeNull();
     expect(container.querySelector(".op-dock .recording-panel")).not.toBeNull();
