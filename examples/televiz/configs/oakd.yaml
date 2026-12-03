@@ -32,7 +32,7 @@ source:
 
 pose:
   type: cuvslam
-  mode: vo     # slam adds loop closure; see the guide's Tracker modes
+  mode: slam
 
 corrections:
   gravity_align_s: 2.0   # hold the camera still for this long at start
