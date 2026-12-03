@@ -531,6 +531,9 @@ class CaptureStatusMonitor:
         the caller (FastAPI's lifespan) returns immediately and the
         application can serve the status page while connection/acceptance
         is still in progress."""
+        # Not asked for again when it fails or ends, unlike what ``restart`` and ``resume`` launch. A first start
+        # that does not come up is the deployment's to fix (no server, a refused configuration) and stays on the
+        # page as its reason. A session the backend itself took down has nobody else to bring it back.
         self._launch(keep_trying=False, note=None)
 
     def _launch(self, *, keep_trying: bool, note: str | None) -> None:
