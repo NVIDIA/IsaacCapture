@@ -72,6 +72,13 @@ descriptor it then owns; `file_helper::open()` offers no such moment — it call
 iteration that succeeds. Closing this needs an RAII guard on the per-record
 logging path, which would pin `/dev/null` onto the host's fd 0/1/2 while held.
 
+**Known gap, not an oversight to re-report:** rotation stays per process.
+Each process's `rotating_file_sink` counts only the bytes it wrote itself, so a
+file shared with forked children can grow past `kFileMaxBytes` unrotated
+(measured: one 30 MB file from a parent and 4 children), and the process that
+rotates first renames the file under its siblings, which go on appending to
+the backup. Records stay whole either way.
+
 ## Socket forwarding is the only C++ route into Python
 
 Each target that statically links `log_bridge_core` owns its own

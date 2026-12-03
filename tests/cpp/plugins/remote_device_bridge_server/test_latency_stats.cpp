@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <sstream>
 #include <string>
 #include <unistd.h>
@@ -61,6 +62,22 @@ TEST_CASE("format_clock_stats renders the status line suffix", "[remote_device_b
     INFO(line);
     REQUIRE(line ==
             " | age_ms p50=25.0 p99=49.5 max=50.0 | rtt_ms min=140.0 last=151.0 | offset_ms=5000.000 clock=two-way");
+}
+
+TEST_CASE("SampleCsv writes any curl_m in full", "[remote_device_bridge][unit]")
+{
+    // SampleCsvRow::curl_m takes any float, the widest included.
+    const std::string path =
+        (std::filesystem::temp_directory_path() / ("remote_device_bridge_curl_" + std::to_string(::getpid()) + ".csv"))
+            .string();
+    {
+        const SampleCsv csv(path);
+        REQUIRE(csv.write({ 1, 2, 3, 4, 5, "hand_left", 6, -std::numeric_limits<float>::max() }));
+    }
+    const std::string text = read_file(path);
+    std::remove(path.c_str());
+    REQUIRE(text == std::string(SampleCsv::kHeader) +
+                        "1,2,3,4,0.000,hand_left,6,-340282346638528859811704183484516925440.00000\n");
 }
 
 TEST_CASE("SampleCsv writes the header once and forked clients append rows", "[remote_device_bridge][unit]")

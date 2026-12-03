@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
+#include <limits>
 #include <stdexcept>
 #include <unistd.h>
 
@@ -45,10 +46,12 @@ std::string format_row(const SampleCsvRow& row)
     std::snprintf(times, sizeof(times), "%lld,%lld,%lld,%lld,%.3f,", static_cast<long long>(row.push_mono_ns),
                   static_cast<long long>(row.recv_mono_ns), static_cast<long long>(row.capture_sender_ns),
                   static_cast<long long>(row.capture_mapped_ns), static_cast<double>(row.age_ns) / 1e6);
-    char curl[32] = "";
+    constexpr int kCurlDecimals = 5;
+    // Any float: sign, max_exponent10 + 1 integer digits, '.', the decimals, NUL.
+    char curl[std::numeric_limits<float>::max_exponent10 + 4 + kCurlDecimals] = "";
     if (row.curl_m)
     {
-        std::snprintf(curl, sizeof(curl), "%.5f", static_cast<double>(*row.curl_m));
+        std::snprintf(curl, sizeof(curl), "%.*f", kCurlDecimals, static_cast<double>(*row.curl_m));
     }
     return times + csv_field(row.channel) + "," + std::to_string(row.seq) + "," + curl + "\n";
 }
