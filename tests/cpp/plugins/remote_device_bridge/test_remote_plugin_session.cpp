@@ -488,7 +488,9 @@ TEST_CASE("RemotePluginSession stops waiting for HELLO_ACK once a stop is reques
     // A bridge that accepts the connection and never answers. It reads until the plugin hangs up, and hangs up itself
     // after 5 s so the test ends even if the stop request is ignored.
     TcpSocket listener = TcpSocket::listen(Endpoint{ "127.0.0.1", 0 }, 1);
-    std::thread silent_bridge(
+    // std::jthread joins on every exit: a throw or failed REQUIRE before the join() below cannot end the binary in
+    // std::terminate.
+    std::jthread silent_bridge(
         [&listener]
         {
             TcpSocket client = listener.accept(kWait);
@@ -501,7 +503,7 @@ TEST_CASE("RemotePluginSession stops waiting for HELLO_ACK once a stop is reques
         });
 
     std::atomic<bool> stop{ false };
-    std::thread ctrl_c(
+    std::jthread ctrl_c(
         [&stop]
         {
             std::this_thread::sleep_for(std::chrono::milliseconds{ 300 });
@@ -893,7 +895,8 @@ TEST_CASE("RemotePluginSession never reconnects after the link drops", "[remote_
 {
     TcpSocket listener = TcpSocket::listen(Endpoint{ "127.0.0.1", 0 }, 4);
     std::unique_ptr<ITransport> bridge_side;
-    std::thread accept_once(
+    // std::jthread: joined also when the constructor below throws (a refused or silent bridge).
+    std::jthread accept_once(
         [&]
         {
             bridge_side = TcpTransport::accept(listener, kWait);
