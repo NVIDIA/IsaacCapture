@@ -593,6 +593,10 @@ def _entry(stream: _Stream, frames: int) -> dict[str, Any]:
     # Only where it happened: why the station's lens stands in for a session file that was there and not read.
     if stream.session_unread is not None:
         entry["session_calibration_unread"] = stream.session_unread
+    # Only where it happened: a take with no frame-time rows gives nothing to count the video's frames against,
+    # so a video cut short gives a shorter copy that passes for the whole.
+    if stream.recorded_frames is None:
+        entry["frame_count_checked"] = False
     return entry
 
 
@@ -610,9 +614,10 @@ def _station_differs(entry: Mapping[str, Any], station_file: Path) -> bool:
 
 def rectified_notes(entry: Mapping[str, Any], station_file: Path) -> list[str]:
     """What an operator should know of one rectified camera beyond its figures, a sentence each: whose
-    calibration the copy rests on when that is not the plain case, how much of the picture is black, and at
-    what size it was corrected. ``entry`` is the camera's entry of the copy's record and ``station_file`` the
-    station's intrinsics file for the camera's role, named as the station names it. Reads that file."""
+    calibration the copy rests on when that is not the plain case, that its frames could not be counted against
+    the take, how much of the picture is black, and at what size it was corrected. ``entry`` is the camera's
+    entry of the copy's record and ``station_file`` the station's intrinsics file for the camera's role, named
+    as the station names it. Reads that file."""
     notes = []
     calibration, own = entry["calibration"]["file"], entry["calibration_source"] == "session"
     # A take is corrected with the lens calibration it was recorded under. When the station has moved on, or
@@ -627,6 +632,12 @@ def rectified_notes(entry: Mapping[str, Any], station_file: Path) -> list[str]:
         notes.append(
             f"{held}, so the station's was used as it is now, which may not be the calibration the take was "
             "recorded under"
+        )
+    # Absent from a record means checked: the mark is written only where the check could not be made.
+    if not entry.get("frame_count_checked", True):
+        notes.append(
+            f"the take does not say how many frames it recorded, so the copy's {entry['frames']} could not be "
+            "checked against it: a video cut short gives a shorter copy"
         )
     if entry["outside_share"] > 0:
         notes.append(f"{share_text(entry['outside_share'])} of the picture has no source pixel and is black")

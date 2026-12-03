@@ -170,6 +170,14 @@ def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def uncounted(frames):
+    """The note of a copy whose take has no frame-time rows, as the ``episode`` fixture has none."""
+    return (
+        f"the take does not say how many frames it recorded, so the copy's {frames} could not be checked against "
+        "it: a video cut short gives a shorter copy"
+    )
+
+
 # --- what is written -------------------------------------------------------------------------------------------
 
 
@@ -217,6 +225,8 @@ def test_the_record_holds_each_cameras_plan_and_what_the_copy_adds_and_is_what_t
         "calibration_source": "session",
         "source_video": "head.mp4",
         "frames": 4,
+        # The fixture is a directory of videos with no frame-time rows.
+        "frame_count_checked": False,
     }
     # What the plan's own record says of the correction is all there is to say of how it was applied.
     assert record["cameras"]["head"]["oversample"] == 1 and "samples_per_side" not in record["cameras"]["head"]
@@ -876,6 +886,19 @@ def test_a_video_with_as_many_frames_as_the_take_recorded_is_copied_whole(tmp_pa
     take = recorded_episode(tmp_path, video_frames=5, time_rows=5)
     record = rectify_episode(take, tmp_path / "derived" / "episode_5", HEAD, encoder=ENCODER)
     assert record["cameras"]["head"]["frames"] == 5
+    # Counted against the take's rows, so the record carries no mark and the operator is told nothing.
+    head = record["cameras"]["head"]
+    assert "frame_count_checked" not in head and rectified_notes(head, take.parent / HEAD_INTRINSICS) == []
+
+
+def test_a_copy_of_a_take_with_no_frame_time_rows_says_its_frames_were_not_counted_against_the_take(
+    episode, tmp_path
+):
+    record = rectify_episode(episode, tmp_path / "derived" / "episode_3", CAMERAS, encoder=ENCODER)
+    head, wrist = record["cameras"]["head"], record["cameras"]["wrist"]
+    assert (head["frame_count_checked"], wrist["frame_count_checked"]) == (False, False)
+    assert rectified_notes(head, episode.parent / HEAD_INTRINSICS) == [uncounted(4)]
+    assert rectified_notes(wrist, episode.parent / LEFT_WRIST_INTRINSICS) == [uncounted(3)]
 
 
 def test_a_frame_of_another_size_than_the_videos_is_refused_by_the_videos_name_and_nothing_is_left(
@@ -1204,14 +1227,15 @@ def test_the_notes_of_a_camera_rectified_with_the_takes_own_calibration_say_when
     )
     entry = record["cameras"]["head"]
     assert rectified_notes(entry, station / HEAD_INTRINSICS) == [
-        f"the station's {HEAD_INTRINSICS} is another calibration by now; the take's own was used"
+        f"the station's {HEAD_INTRINSICS} is another calibration by now; the take's own was used",
+        uncounted(4),
     ]
     # The same lens written out again is the same calibration, and a station without a readable file has none.
     again = install(tmp_path, "again.json", dict(reversed(list(good_record().items()))) | {"note": "copied"})
     unreadable = tmp_path / "unreadable.json"
     unreadable.write_text("{")
     for same in (again, unreadable, tmp_path / "missing.json"):
-        assert rectified_notes(entry, same) == []
+        assert rectified_notes(entry, same) == [uncounted(4)]
 
 
 def test_the_notes_of_a_camera_rectified_with_the_stations_calibration_say_it_may_not_be_the_takes(
@@ -1223,7 +1247,8 @@ def test_the_notes_of_a_camera_rectified_with_the_stations_calibration_say_it_ma
     )
     assert rectified_notes(record["cameras"]["head"], station / HEAD_INTRINSICS) == [
         f"the take's session holds no {HEAD_INTRINSICS}, so the station's was used as it is now, which may not be "
-        "the calibration the take was recorded under"
+        "the calibration the take was recorded under",
+        uncounted(4),
     ]
 
 
@@ -1237,6 +1262,7 @@ def test_the_notes_say_how_much_of_a_wide_view_is_black_and_at_what_size_a_small
     width, height = entry["table_size_wh"]
     assert entry["oversample"] > 1 and entry["outside_share"] > 0
     assert rectified_notes(entry, episode.parent / HEAD_INTRINSICS) == [
+        uncounted(4),
         f"{share_text(entry['outside_share'])} of the picture has no source pixel and is black",
         f"corrected at {width}x{height}, an oversample of {entry['oversample']}, then box-filtered down to the "
         "output size",
@@ -1951,7 +1977,8 @@ def test_a_session_lens_file_a_recorder_did_not_write_is_not_read_and_the_copy_s
     assert head["session_calibration_unread"] == unread
     assert rectified_notes(head, station / HEAD_INTRINSICS) == [
         f"in the take's session {unread}, so the station's was used as it is now, which may not be the "
-        "calibration the take was recorded under"
+        "calibration the take was recorded under",
+        uncounted(4),
     ]
     # Where the station holds none either, the camera is left out, and told why.
     with pytest.raises(RectifyTakeError) as refused:

@@ -2371,8 +2371,10 @@ behind. Every frame is written in order, so frame `i` of a rectified video is fr
 the take's own times and tracking apply to it. A video that ends before the frames the take recorded for it is
 damaged, and the run fails without a copy. One that goes on past them is not the take's video, and the run stops
 at the first frame too many, however long the video is: `head_human_camera.mp4 holds more frames than the 300 the
-take recorded: the video is not the take's own, so no copy was made of it`. A frame that is not of the video's
-size ends the run and names the video. A video that declares a picture of
+take recorded: the video is not the take's own, so no copy was made of it`. A take that holds no frame times
+for a camera, as a folder of videos alone does not, gives nothing to count against: the copy is made, its record
+marks the camera `"frame_count_checked": false`, and the report says that a video cut short gives a shorter copy.
+A frame that is not of the video's size ends the run and names the video. A video that declares a picture of
 more than 32 766 pixels a side is left out before a frame of it is decoded. A writer that fails is reported with
 what the encoder program said, where it said why: `... could not be written: the encoder said '...'`.
 
