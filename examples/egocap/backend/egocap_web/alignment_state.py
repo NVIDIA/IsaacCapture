@@ -145,6 +145,10 @@ ALIGNMENT_OFF = (
 )
 #: What a failed take is told while the switch is off, in place of when it is tried next.
 _NO_RETRY_WHILE_OFF = "It is not tried again while time alignment is switched off."
+#: What a failed take is told while the worker holds it for another try.
+_QUEUED_AGAIN = "It is waiting to be tried again."
+#: What it is told once its wait is over and the worker has not looked yet.
+_DUE_NOW = "It is tried again in a moment."
 #: What the aligner's tool puts in front of its reason on the error stream.
 _TOOL_PREFIX = "not aligned: "
 #: The longest reason shown; the tool's own are a line of a few dozen words.
@@ -270,15 +274,23 @@ def stated(state: str, reason: str | None = None, **more: Any) -> dict[str, Any]
     return told
 
 
-def _failed(failure: Failure, on: bool = True) -> dict[str, Any]:
-    """The answer for a take whose last attempt failed: why, how many times it was tried, and when it is
-    tried next, or that it is not until someone asks, or while alignment is switched off (``on`` False)."""
+def _failed(failure: Failure, on: bool = True, queued: bool = False) -> dict[str, Any]:
+    """The answer for a take whose last attempt failed: why, how many times it was tried, and what comes
+    next. ``queued`` is whether the worker holds it for another try now, which goes before all else: a start
+    queues a take that used up its tries, and an operator may ask for one while alignment is switched off.
+    Else it says when it is tried next, or that it is not until someone asks, or while alignment is switched
+    off (``on`` False). A time that has come is not given as one to wait for."""
     times = "once" if failure.attempts == 1 else f"{failure.attempts} times"
-    again = next_try(failure) if on else None
-    if not on:
+    again = None if queued or not on else next_try(failure)
+    if queued:
+        then = _QUEUED_AGAIN
+    elif not on:
         then = _NO_RETRY_WHILE_OFF
     elif again is None:
         then = "It is not tried again until Align again is pressed or the backend is next started."
+    elif again <= time.time():
+        # Due, and the worker's next look takes it: within seconds, so no time of day is worth naming.
+        again, then = None, _DUE_NOW
     else:
         then = f"Next try at {_clock(again)}."
     return stated(
@@ -313,7 +325,7 @@ def take_alignment(
     # Before the queue is asked: a take that waits for another try still says why the last one failed.
     failure = read_failure(final)
     if failure is not None:
-        return _failed(failure, on)
+        return _failed(failure, on, queued=busy == WAITING)
     if busy == WAITING:
         return stated(WAITING)
     if not _has_timing_evidence(final, index_source):

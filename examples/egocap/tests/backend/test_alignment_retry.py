@@ -224,3 +224,37 @@ def test_only_the_two_failures_waiting_does_not_mend_are_left_untried():
         )
     for kind in alignment_state.NOT_RETRIED:
         assert alignment_state.next_try(Failure(kind, 1, 100.0)) is None
+
+
+def test_a_take_that_used_up_its_tries_and_is_queued_by_a_start_does_not_say_it_is_not_tried_again(tmp_path):
+    _write_session_manifest(tmp_path, "s1", 0)
+    final = tmp_path / "s1" / "episode_0"
+    for _ in range(alignment_state.MAX_ATTEMPTS):
+        note_failure(final, alignment_state.STOPPED)
+    aligner = AutoAligner(tmp_path, "head")
+    assert _state(aligner, tmp_path, "s1", 0)["note"].endswith("or the backend is next started.")
+    # A start tries every take without a copy once, whatever its count.
+    for job in aligner.scan():
+        aligner._enqueue(job)
+    state = _state(aligner, tmp_path, "s1", 0)
+    assert (state["state"], state["attempts"], state["next_try_at"]) == (
+        FAILED,
+        alignment_state.MAX_ATTEMPTS,
+        None,
+    )
+    assert state["note"].endswith(". It is waiting to be tried again.") and "not tried again" not in state["note"]
+
+
+def test_a_failed_take_never_names_a_next_try_that_is_already_past(tmp_path):
+    final = tmp_path / "s1" / "episode_0"
+    note_failure(final, alignment_state.STOPPED, now=1000.0)
+    due = alignment_state.take_alignment(final, kept=True, index_source="head")
+    # Its wait ended long ago and the worker's next look takes it: no time of day to wait for.
+    assert due["next_try_at"] is None and "Next try at" not in due["note"]
+    assert due["note"].endswith(". It is tried again in a moment.")
+    # Queued, it waits its turn, and that is said whatever the switch says: someone asked for it.
+    for on in (True, False):
+        queued = alignment_state.take_alignment(
+            final, kept=True, index_source="head", busy=alignment_state.WAITING, on=on
+        )
+        assert queued["next_try_at"] is None and queued["note"].endswith(". It is waiting to be tried again.")

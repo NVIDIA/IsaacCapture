@@ -944,7 +944,9 @@ after a restart.
   each take of `GET /api/day-report` and of the saved report (null for a take with no finished data), with
   `report.alignment: {"not_aligned", "note"}` counting the failed and refused takes of the day; and on
   `last_result` of the recording snapshot, for the last kept take. A station with no index camera sends none of
-  them. `again` is true for a failed or a refused take: the two "Align again" applies to.
+  them. `again` is true for a failed or a refused take: the two "Align again" applies to. `next_try_at` is
+  only ever a time still to come: a failed take that is queued for another try, or whose wait is over, has
+  none, and its `note` says it waits to be tried again.
 - **Every sentence is fixed text.** A failure's reason is the sentence for its kind. A refusal's reason is what
   the tool said only when that is one line with no path in it; anything else, the interpreter's text for a
   child that broke included, is replaced by a sentence that points at the log.
