@@ -139,7 +139,8 @@ def test_a_recording_that_is_not_there_fails_when_the_config_is_loaded(tmp_path)
         "  calibration: rig.yaml\n",
     )
     shutil.copy(
-        EXAMPLE_DIR / "configs/calibrations/shw5g_calib.yaml", tmp_path / "rig.yaml"
+        EXAMPLE_DIR / "configs/calibrations/example_stereo_calib.yaml",
+        tmp_path / "rig.yaml",
     )
     complaint = rf"no recording at {re.escape(str(recording))}: none ships with"
     with pytest.raises(ConfigError, match=complaint):
