@@ -411,6 +411,27 @@ async def test_a_take_that_cannot_be_opened_is_refused_in_words(tool, output, mo
 # --- one frame, of a take recorded as received -------------------------------------------------------------------
 
 
+async def test_a_video_with_another_number_of_frames_than_the_take_recorded_is_shown_with_a_warning(tool, output):
+    # The wrist video, written again two frames short of the five rows of its times.
+    short = cv2.VideoWriter(str(output / TAKE / f"{WRIST}.mp4"), cv2.VideoWriter_fourcc(*"mp4v"), FPS, SIZE)
+    for _ in range(3):
+        short.write(np.zeros((SIZE[1], SIZE[0], 3), np.uint8))
+    short.release()
+    ask = {**ASK, "camera": WRIST, "role": None}
+    plain = "Shown as recorded only: which of the station's cameras this video is from is not known."
+    warned = (
+        f"{plain} The video declares 3 frames and the take recorded 5, so a picture may be shown with another "
+        "frame's time."
+    )
+    # With every frame, and the frame is still shown.
+    for index in (0, 2):
+        reply = await tool.frame({**ask, "frame": index})
+        assert reply["headline"] == warned and reply["views"]["recorded"]["jpeg"]
+    # A video whose count agrees, and one whose container states none, carry no such sentence.
+    assert (await tool.frame(ASK))["headline"].endswith(f"{LENS_WORDS}.")
+    assert take_inspection._count_problem(0, 5) is None
+
+
 async def test_a_frame_recorded_as_received_is_shown_three_ways_with_the_takes_own_calibration(tool, host, output):
     # The station has solved the head camera again since: its file must take no part.
     freeze(host.directory, HEAD_INTRINSICS, good_record(K=camera_matrix(505.0, 318.0, 242.0).tolist()))

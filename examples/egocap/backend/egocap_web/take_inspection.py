@@ -446,6 +446,9 @@ class _OpenVideo:
     recorded_note: str | None
     #: Why the record of a corrected video's correction does not describe this video, or None when it does.
     record_problem: str | None
+    #: That the video declares another number of frames than the take's times have rows, or None when it does
+    #: not: frame ``i`` may then not be row ``i``, and the time shown beside a picture not its own.
+    count_problem: str | None
     #: The index of the frame the decoder gives next.
     position: int = 0
     #: The frames decoded last, by index, the one used last at the end.
@@ -615,7 +618,32 @@ def _open_video(episode: Path, camera: str) -> _OpenVideo:
         raise CalibrationRefusal(409, bounded(f"this take holds no frames of camera {camera!r}"))
     recorded, applied, note = _how_recorded(episode, camera)
     problem = _record_problem(episode, camera, size) if recorded == RECORDED_CORRECTED else None
-    return _OpenVideo(episode, camera, capture, times, fps, size, recorded, applied, note, problem)
+    declared = int(capture.get(cv2.CAP_PROP_FRAME_COUNT))
+    return _OpenVideo(
+        episode,
+        camera,
+        capture,
+        times,
+        fps,
+        size,
+        recorded,
+        applied,
+        note,
+        problem,
+        _count_problem(declared, len(times)),
+    )
+
+
+def _count_problem(declared: int, recorded: int) -> str | None:
+    """The sentence for a video that declares another number of frames than the take recorded, else None. A
+    warning and no refusal: a container's count can be absent or wrong while every frame is there."""
+    # A container that states no count says nothing either way.
+    if declared <= 0 or declared == recorded:
+        return None
+    return (
+        f"The video declares {declared} frames and the take recorded {recorded}, so a picture may be shown "
+        "with another frame's time."
+    )
 
 
 # --- the views of a frame ---------------------------------------------------------------------------------------
@@ -822,6 +850,9 @@ def _frame_reply(video: _OpenVideo, request: FrameRequest, take: str) -> dict[st
     if size_wh(frame) != video.size_wh:
         raise CalibrationRefusal(409, f"{video.camera}.mp4 changes its picture size; the take is damaged")
     headline, calibration = _headline(video, request)
+    # Said with every frame: which pictures stand beside the wrong time cannot be told from the count alone.
+    if video.count_problem is not None:
+        headline = f"{headline} {video.count_problem}"
     return finite(
         {
             "take": take,

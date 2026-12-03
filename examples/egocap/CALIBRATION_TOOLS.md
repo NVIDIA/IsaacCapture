@@ -1731,6 +1731,10 @@ One line at the top says what is shown and what it rests on, in the backend's wo
   cannot be used or is not a file a recorder wrote, nothing tells which of the station's cameras the video is
   from, the take is not in the session it was recorded in, or the take cannot say how its video was recorded.
 
+A video that declares another number of frames than the take recorded adds a sentence to that line with every
+frame: *The video declares 148 frames and the take recorded 150, so a picture may be shown with another frame's
+time.* The frames are still shown.
+
 Three views of the same frame, all at once or one of them larger (*Show*: *All three views*, *As recorded*,
 *Lens's whole view*, *Stored framing*):
 
