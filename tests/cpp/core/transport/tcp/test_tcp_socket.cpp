@@ -8,6 +8,7 @@
 #include <tcp/tcp_socket.hpp>
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <csignal>
@@ -376,6 +377,55 @@ TEST_CASE("TcpSocket::send_all gives up on a peer that stops reading within one 
 
     INFO("elapsed " << std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count() << " ms, "
                     << g_alarm_ticks << " signals");
+    CHECK_FALSE(sent);
+    CHECK(elapsed >= core::kMidReadStall - std::chrono::milliseconds{ 100 });
+    CHECK(elapsed < core::kMidReadStall + std::chrono::milliseconds{ 1000 });
+}
+
+TEST_CASE("TcpSocket::send_all keeps its deadline against a peer that drains a few bytes at a time",
+          "[transport_tcp][unit]")
+{
+    TcpSocket listener = TcpSocket::listen(Endpoint{ "127.0.0.1", 0 }, 1);
+    TcpSocket client = TcpSocket::connect(Endpoint{ "127.0.0.1", listener.local_port() }, kWait);
+    TcpSocket server = listener.accept(kWait);
+    REQUIRE(server.valid());
+
+    // The peer takes 64 bytes every half millisecond (about 128 KB/s) for as long as the send lasts, so 64 MiB cannot
+    // get through within the send timeout. The kernel still reports EAGAIN between the bits of room it frees, so this
+    // also held before send_all checked its clock after partial progress; it pins the contract for a slow peer.
+    std::atomic<bool> stop{ false };
+    std::atomic<size_t> drained{ 0 };
+    std::thread peer(
+        [&]
+        {
+            // Also the watchdog: a send that never gives up (the bug) is cut off after 15 s, so the test fails
+            // instead of draining 64 MiB for minutes.
+            const auto give_up = std::chrono::steady_clock::now() + std::chrono::seconds{ 15 };
+            std::array<uint8_t, 64> buffer{};
+            while (!stop.load())
+            {
+                if (std::chrono::steady_clock::now() >= give_up)
+                {
+                    client.shutdown();
+                    break;
+                }
+                if (server.recv_all(buffer.data(), buffer.size(), std::chrono::milliseconds{ 1 }) == RecvResult::Ok)
+                {
+                    drained += buffer.size();
+                }
+                std::this_thread::sleep_for(std::chrono::microseconds{ 500 });
+            }
+        });
+    const std::vector<uint8_t> data(64u * 1024u * 1024u, 0x55);
+    const auto start = std::chrono::steady_clock::now();
+    const bool sent = client.send_all(data.data(), data.size());
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    stop = true;
+    peer.join();
+
+    INFO("elapsed " << std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count() << " ms, peer drained "
+                    << drained.load() << " bytes");
+    CHECK(drained.load() > 0);
     CHECK_FALSE(sent);
     CHECK(elapsed >= core::kMidReadStall - std::chrono::milliseconds{ 100 });
     CHECK(elapsed < core::kMidReadStall + std::chrono::milliseconds{ 1000 });
