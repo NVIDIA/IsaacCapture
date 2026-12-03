@@ -106,8 +106,11 @@ the file it was read from and the values it was made from (`camera_latency_s`,
 at INFO. Its `valid_timestamps` are then the index frames' recorded times less `camera_lag`, the
 moments the pictures show on the tracking's time base, while each camera's own `capture_time`
 stays as recorded. An episode whose `latency` has no `camera_lag` was aligned on its recorded
-times: its session had no such file, or one that states no usable lag or was not made with this
-project's tracking. A take whose `latency` already has an entry of that name is refused. An
+times: its session had no such file, or one that cannot be read, states no usable lag, or does not
+say it was made with this project's tracking; the aligner's log says which, as a warning. Such an
+episode stays as it is when the session's file is repaired afterwards: an aligned episode is never
+replaced, so the lag comes off only when the take is aligned again into a session that does not
+hold it yet (`tools/align_episode.py`). A take whose `latency` already has an entry of that name is refused. An
 episode whose session states a lag for a stated tracking latency, while the take does not say which
 latency it was recorded under, is refused. The session's calibration files, the lens files and
 `rectification.json` among them, are carried into the aligned session as they are. See

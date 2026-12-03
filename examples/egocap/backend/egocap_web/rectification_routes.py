@@ -13,13 +13,12 @@ and refuses with a sentence for the operator.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable
 from typing import Any
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from .calibration_common import NOT_READY, CalibrationRefusal, admitted, admitted_body, refused, reply
+from .calibration_common import NOT_READY, admitted, admitted_body, answer, reply
 
 router = APIRouter(prefix="/api/calibration/rectification")
 
@@ -34,14 +33,6 @@ def _not_ready() -> JSONResponse:
     return reply({"detail": NOT_READY}, 503)
 
 
-async def _answer(work: Awaitable[dict[str, Any]]) -> JSONResponse:
-    """The reply to a service call: what it returned, or the refusal it raised."""
-    try:
-        return reply(await work)
-    except CalibrationRefusal as refusal:
-        return refused(refusal)
-
-
 @router.get("")
 async def read_rectification(request: Request) -> JSONResponse:
     """For each camera role: its calibration, the correction saved for it, what this run applies, and whether
@@ -50,7 +41,7 @@ async def read_rectification(request: Request) -> JSONResponse:
     if refusal is not None:
         return refusal
     tool = _tool(request)
-    return _not_ready() if tool is None else await _answer(tool.listing())
+    return _not_ready() if tool is None else await answer(tool.listing())
 
 
 @router.post("/preview")
@@ -60,7 +51,7 @@ async def preview_rectification(request: Request) -> JSONResponse:
     if body is None:
         return refusal  # type: ignore[return-value]
     tool = _tool(request)
-    return _not_ready() if tool is None else await _answer(tool.preview(body))
+    return _not_ready() if tool is None else await answer(tool.preview(body))
 
 
 @router.put("/plan")
@@ -71,4 +62,4 @@ async def save_rectification(request: Request) -> JSONResponse:
     if body is None:
         return refusal  # type: ignore[return-value]
     tool = _tool(request)
-    return _not_ready() if tool is None else await _answer(tool.save_plan(body))
+    return _not_ready() if tool is None else await answer(tool.save_plan(body))

@@ -133,6 +133,13 @@ describe("the outcome of the last take", () => {
     });
   });
 
+  it("names the session of a take that an earlier session left behind", () => {
+    area(recordingSnapshot({ lastResult: takeResult("discarded", { earlierSession: true }) }));
+    expect(lastTake().headline).toBe(`Take 1 · ${SESSION} discarded0:00`);
+    expect(outcomeHeadline(takeResult("kept", { earlierSession: true }))).toBe(`Take 1 · ${SESSION} kept`);
+    expect(outcomeHeadline(takeResult("kept"))).toBe("Take 1 kept");
+  });
+
   it.each(["flagged", "quarantined", "rejected", "rejected_data_kept", "discarded", "interrupted", "unknown"] as const)("never draws a %s take with the kept take's mark or headline", (outcome: ShownOutcome) => {
     const kept = outcomeHeadline(takeResult("kept"));
     area(recordingSnapshot({ lastResult: takeResult(outcome) }));

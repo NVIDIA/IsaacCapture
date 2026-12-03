@@ -44,8 +44,10 @@ describe("the recording snapshot's take result", () => {
       warnings: DROP_WARNINGS,
       location: `${SESSION}/episode_1`,
       issues: [],
+      earlierSession: false,
       durationMs: 2000,
     });
+    expect(lastResultOf(wireResult({ earlier_session: true }))?.earlierSession).toBe(true);
   });
 
   it.each([
@@ -89,6 +91,7 @@ describe("the recording snapshot's take result", () => {
       warnings: [],
       location: null,
       issues: [],
+      earlierSession: false,
       durationMs: 2000,
     });
   });

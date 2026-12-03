@@ -72,6 +72,9 @@ export interface EpisodeResultSummary {
   location: string | null;
   /** The recorder's own notes on the take, as fixed sentences; usually none. */
   issues: readonly string[];
+  /** True for a take of an earlier session that was recovered or discarded from the page: its number alone
+   * could be read as a take of the open batch, so its session is named with it. */
+  earlierSession: boolean;
   /** This episode's final duration (ms), frozen at the moment it ended --
    * so a just-finished take's duration stays visible/accounted for
    * instead of the elapsed display simply vanishing the instant

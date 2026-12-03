@@ -682,7 +682,9 @@ describe("while the take records", () => {
   it("shows the lead alone for a guide that sends nothing else it can read", async () => {
     const backend = fakeRecorderBackend();
     await renderRecording({}, backend);
-    backend.recording = { ...CAMERA_RECORDING_FIXTURE, guide: { available: true, unavailable_reason: null, ready: false, hints: ["Show the board to the camera."], coverage: "soon", views: "many", head: 3, hands: [] } };
+    // A key the page does not know (`hands`) rides along, as it would from a backend that sends more.
+    const unreadable = { available: true, unavailable_reason: null, ready: false, hints: ["Show the board to the camera."], coverage: "soon", views: "many", head: 3, hands: [] };
+    backend.recording = { ...CAMERA_RECORDING_FIXTURE, guide: unreadable };
     await settle(RECORDER_POLL_MS);
     expect(screen.getByRole("status").textContent).toBe("Show the board to the camera.");
     expect(screen.queryByRole("list", { name: "After that" })).toBeNull();

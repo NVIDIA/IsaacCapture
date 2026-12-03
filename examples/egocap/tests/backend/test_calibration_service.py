@@ -150,8 +150,9 @@ WRIST_LOST = [1, 0, *[1] * 24]
 #: A head camera's position on the headset as this project's tools write it: solved against the OpenXR poses.
 #: The stamp is the library's own, which is the only statement of it.
 POSITION = {POSE_SOURCE_KEY: OPENXR_POSES, "T_headset_camera": synthetic.T_HEADSET_CAMERA.tolist()}
-#: The sentence for a head-camera position or wrist offsets that do not say so.
+#: The sentence for a head-camera position or wrist offsets that name another source, and for one that names none.
 ANOTHER_TRACKING = "{name} was made with another tracking source or another tool: calibrate again"
+NO_POSE_SOURCE = "{name} does not state its pose source: calibrate again to stamp it"
 #: One numeric source is all a real recording service needs to keep a take in these tests.
 NUMERIC = NumericSourceSpec("s", (FieldSpec("v", "float64"),))
 
@@ -2654,9 +2655,12 @@ def test_a_position_that_does_not_say_which_tracking_made_it_is_not_trusted():
     assert calibration_service.pose_source_problem is pose_source_problem
     said = "head_camera_extrinsics.json was made with another tracking source or another tool: calibrate again"
     assert said == ANOTHER_TRACKING.format(name=name)
-    # No stamp, another source's, or something that is no name at all.
-    for unstamped in ({}, {"pose_source": "lighthouse"}, {"pose_source": None}, {"pose_source": ["openxr"]}):
-        assert pose_source_problem({**POSITION, **unstamped} if unstamped else {}, name) == said
+    # Another source's, or something that is no name at all.
+    for another in ({"pose_source": "lighthouse"}, {"pose_source": ["openxr"]}):
+        assert pose_source_problem({**POSITION, **another}, name) == said
+    # No stamp, or a null one: the sentence says only that the stamp is missing.
+    for unstamped in ({}, {**POSITION, "pose_source": None}):
+        assert pose_source_problem(unstamped, name) == NO_POSE_SOURCE.format(name=name)
 
 
 async def test_a_position_made_with_another_tracking_source_holds_neither_the_take_nor_the_solve_that_replace_it(
@@ -3476,7 +3480,7 @@ async def test_the_overview_shows_what_is_installed_which_cameras_are_live_and_w
     assert "camera" not in files["head_camera_extrinsics.json"]
     # A position that does not say which tracking made it is listed with why it is not built on; a lens is a
     # lens whoever solved it, and is never asked, and the offsets are a station file this page only lists.
-    assert files["head_camera_extrinsics.json"]["problem"] == ANOTHER_TRACKING.format(
+    assert files["head_camera_extrinsics.json"]["problem"] == NO_POSE_SOURCE.format(
         name="head_camera_extrinsics.json"
     )
     assert "problem" not in files["wrist_calibration_offsets.json"]

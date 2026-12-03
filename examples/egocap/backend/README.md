@@ -116,7 +116,8 @@ and the note stays in the backend log.
   A camera rejection has one reason per camera: its average rate against the minimum when its rate while it ran
   was what failed, otherwise how many frames it recorded and about how many a take of that length holds.
 - `saved_count` counts good takes only; `flagged_count`, `quarantined_count` and `rejected_count` count the rest
-  of the batch. A take of an earlier session resolved from the page sets `last_result` and adds to no count.
+  of the batch. A take of an earlier session resolved from the page sets `last_result` with `earlier_session: true`
+  (the page then names the session in the headline) and adds to no count.
 - `pending_takes` lists every take that waits for the operator: the open session's unresolved one (`current`),
   which holds Record; takes of the open session that the integrity check rejected whose data is still on disk
   (`phase` `REJECTED`), which hold nothing and are rows only while that session is open; then what earlier
@@ -296,7 +297,9 @@ A session whose name says it was opened on a later day than the report's is pass
 opened on that day or earlier, or with no date in its name, is always read, since it may hold the day's takes.
 A manifest that cannot be read, or that holds values of the wrong shape, is reported with its session, never dropped;
 the line names the record's file, never a directory, and carries nothing the parser or the system said: one
-that cannot be opened reads `episode_3.json: the file cannot be read`. A record found in a session folder it was
+that cannot be opened reads `episode_3.json: the file cannot be read`. A session whose files cannot be read
+at all (the read fails with an operating-system error) is passed over without a line, like an entry that is not
+a session, unless only its records cannot be listed. A record found in a session folder it was
 not written for is such a line too, not a take, so a copied session does not count its takes twice. A sidecar
 that cannot be listed is one line of its own (`the take records cannot be listed`), never an empty session.
 A session's `notes` hold what is no uncounted record: a sentence when the takes of one folder carry more than one

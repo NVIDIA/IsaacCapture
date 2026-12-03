@@ -118,13 +118,19 @@ export function useModalFocus(open: boolean) {
 
 /** Close a dialog on Escape from any focused control, as every dialog does. */
 export function useEscapeToClose(open: boolean, onClose: () => void) {
+  // The handler as of the last render. Dialogs pass a new function each render, and the listener must not be
+  // taken off and put back for each: it reads the handler from here when the key comes.
+  const latest = useRef(onClose);
+  useEffect(() => {
+    latest.current = onClose;
+  });
   useEffect(() => {
     if (!open) return;
     /** Escape releases the dialog wherever focus is. */
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape") latest.current();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  }, [open]);
 }

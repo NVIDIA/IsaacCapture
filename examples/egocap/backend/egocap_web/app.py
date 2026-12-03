@@ -80,7 +80,7 @@ from .recording_command import RecordingContext, interrupted_take
 from .recording_session import CoordinatorBusyError, RecordingSessionCoordinator, TaskContext
 from .recordings import router as recordings_router
 from .rectification_routes import router as rectification_router
-from .rectification_service import RectificationService
+from .rectification_service import RectificationService, release_planner
 from .session_locks import SessionLocks
 from .settings_routes import EffectiveSettings
 from .settings_routes import router as settings_router
@@ -216,17 +216,15 @@ def _session_calibration_assets(
     the station's: a session of corrected video that did not say so would be taken for raw video by everything
     that reads it later.
 
-    ``opens_sessions`` False names the same files without looking for them, for a configuration that only
-    looks at what earlier sessions left (see ``_recording_config_factory``).
+    ``opens_sessions`` says which configuration asks (see ``_recording_config_factory``). Both are answered
+    the same, from memory: the files are written by the coordinator before it opens a session, never here.
     """
     station = _station_calibration_assets()
     if session_files is None:
         return station
-    if opens_sessions:
-        # Written again here when a copy went away since the backend started. What cannot be had is the
-        # recorder's to refuse this session over, and holds every take after it in the tools' own words
-        # (``_held_without_session_files``).
-        session_files.ensure()
+    # From memory: the coordinator has the copies written again, in a thread, before it asks for this
+    # (``before_session_opens``). What cannot be had is the recorder's to refuse this session over, and holds
+    # every take after it in the tools' own words (``_held_without_session_files``).
     run = {
         file.name: CalibrationAsset(name=file.name, path=file.source, required=True)
         for file in session_files.files
@@ -339,9 +337,10 @@ def _recording_config_factory(
 
     ``opens_sessions`` False is for the configuration that looks at, and resolves, the takes earlier sessions
     left pending. It names the run's files, so a take of a corrected run is found recorded under this
-    configuration, and does not write them again: it is built every few seconds, during a take too, and a file
-    found missing then would hold recording in the middle of that take. A session reopened to resolve a take
-    reads its own copies, never the run's."""
+    configuration. Neither configuration writes them: this one is built every few seconds, during a take too,
+    and a file found missing then would hold recording in the middle of that take, so the copies are written
+    only where the coordinator is about to open a session (``before_session_opens``). A session reopened to
+    resolve a take reads its own copies, never the run's."""
 
     def factory() -> ServiceConfig:
         if qc_policy is None:
@@ -385,7 +384,9 @@ def _recording_config_factory(
         # going untracked (the whole-row omission policy in
         # recording_adapter.py) must not by itself invalidate an
         # otherwise-good take, and a station without gloves records no
-        # glove row at all.
+        # glove row at all. A take exempt from the capture checks (a
+        # calibration recording) is let off the glove: its tool films a
+        # board, and no hand need be tracked meanwhile.
         gloves = (MANUS_GLOVE_SPEC.name,) if qc_policy.gloves_expected else ()
         required = (PICO_CONTROLLER_SPEC.name, *gloves, *(v.name for v in video_sources))
         # Which streams the checks read follows from what this session records; the thresholds are the policy's.
@@ -396,7 +397,7 @@ def _recording_config_factory(
             output_root=output_root,
             numeric_sources=(PICO_CONTROLLER_SPEC, MANUS_GLOVE_SPEC),
             video_sources=video_sources,
-            qc=QcConfig(required_sources=required, capture=capture_qc),
+            qc=QcConfig(required_sources=required, capture=capture_qc, not_required_when_exempt=gloves),
             # A take the checks mark bad is finalized apart from its session where the station says so.
             quarantine=qc_policy.quarantine,
             calibration_assets=_session_calibration_assets(session_files, opens_sessions=opens_sessions),
@@ -786,6 +787,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         tracking_latency=resolved_station.latency if resolved_station is not None else None,
         capture_facts=lambda: capture_session_facts(monitor.native),
     )
+    # A copy that went away since the backend started is written again before each session opens. That is file
+    # work, so the coordinator does it in a thread, not in the configuration it reads on the event loop.
+    coordinator.before_session_opens = session_files.ensure
     monitor.set_recording(coordinator)
     # The station registry sits beside the operator settings. Its selected station names what is recorded and
     # shown; with no station selected the deployment's own label stays in effect.
@@ -934,8 +938,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             await app.state.calibration_check.aclose()
         except Exception:  # noqa: BLE001 -- the check's leave must not cut the shutdown short
             logger.exception("The live calibration check could not be closed")
-        # A camera solve runs in a worker thread, which would hold the process until it had finished.
+        # A camera solve runs in a worker thread: it is told to stop, and waited for no longer than a moment.
         await calibration.aclose()
+        # Previews and listings still waiting for the planning worker are of no use to a page that is gone.
+        release_planner()
         try:
             if visualization is not None:
                 await visualization.stop()

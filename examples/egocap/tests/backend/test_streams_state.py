@@ -394,7 +394,13 @@ def test_the_recorder_is_told_to_copy_the_runs_files_into_every_session_and_to_r
     state, directory = corrected_run(tmp_path)
     monkeypatch.setattr(app_module, "calibration_dir", lambda: directory)
     files = SessionFiles(state, lambda: directory)
+    # Asking for the assets is asked on the event loop and does no file work: nothing is written by it.
+    unwritten = app_module._session_calibration_assets(files)
+    assert not any(asset.path.exists() for asset in unwritten if asset.required)
+    # The coordinator has them written, in a thread, before each session opens.
+    assert files.ensure() is None
     assets = app_module._session_calibration_assets(files)
+    assert assets == unwritten
     by_name = {asset.name: asset for asset in assets}
     # The station's files keep their names and order, and the corrected role's own file is now the run's:
     # under the usual name a reader finds the camera the session's video was recorded with.
@@ -410,7 +416,7 @@ def test_the_recorder_is_told_to_copy_the_runs_files_into_every_session_and_to_r
     # Every other station file stays the station's own, and optional.
     others = [asset for asset in assets if asset.name not in (HEAD_FILE, SESSION_RECORD_NAME, HEAD_LENS_FILE)]
     assert all(asset.path == directory / asset.name and not asset.required for asset in others)
-    # Asking for the assets writes what is not there yet: the recorder copies files, not promises.
+    # What was written is there to copy: the recorder copies files, not promises.
     assert all(by_name[name].path.is_file() for name in (HEAD_FILE, SESSION_RECORD_NAME, HEAD_LENS_FILE))
     assert json.loads(by_name[SESSION_RECORD_NAME].path.read_text()) == state.session_record()
     assert by_name[HEAD_LENS_FILE].path.read_bytes() == (directory / HEAD_FILE).read_bytes()
@@ -432,7 +438,9 @@ def test_the_configuration_that_only_looks_at_earlier_sessions_names_the_runs_fi
     # It is built every few seconds to list what earlier sessions left: it neither writes a copy nor looks for one.
     looking = configuration(False)
     assert sorted(path.name for path in run.iterdir()) == ["streams_state.json"] and files.problem is None
-    # A session about to record needs the copies, and writes them.
+    # A session about to record needs the copies: the coordinator has them written before it opens one, as
+    # the application wires it (``before_session_opens``), and the configuration only names them.
+    assert files.ensure() is None
     recording = configuration(True)
     assert all(asset.path.is_file() for asset in recording.calibration_assets if asset.required)
     # Both name the same files, so a take of this run is found recorded under the configuration that looks.
@@ -445,7 +453,9 @@ def test_the_configuration_that_only_looks_at_earlier_sessions_names_the_runs_fi
     with caplog.at_level(logging.INFO, logger=LOGGER):
         assert configuration(False).calibration_assets == recording.calibration_assets
     assert files.problem is None and caplog.records == []
-    configuration(True)
+    # Nor does the configuration of a session about to open: it is the write before the open that finds it.
+    assert configuration(True).calibration_assets == recording.calibration_assets and files.problem is None
+    files.ensure()
     assert files.problem == LENS_CHANGED.format(name=HEAD_FILE)
 
 
@@ -478,6 +488,7 @@ async def test_a_look_at_earlier_sessions_during_a_take_does_not_hold_the_take_f
         readiness_check=app_module._held_without_session_files(files, qc_takes.ALWAYS_READY),
         watch_seconds=0.0,
     )
+    coordinator.before_session_opens = files.ensure
     coordinator.set_task("pour water")
     episode = await coordinator.start_episode("alex")
     frames = qc_takes.take_frames()

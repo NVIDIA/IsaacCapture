@@ -45,6 +45,7 @@ import {
   type CalibrationPart,
   type CalibrationRecording,
   type CameraJob,
+  type NamedCameraJob,
   type CameraJobResult,
   type CameraRole,
   type CameraSolveMode,
@@ -69,10 +70,10 @@ export interface HeadsetCalibrationBackend {
   /** Reads where the solve stands, and its result once done. */
   loadJob: (controlToken: string, signal: AbortSignal) => Promise<CameraJob>;
   /** Fetches one frame the solve picked, with its detected corners drawn. `solve`, here and in an install, is the
-   * id of the solve on screen when the backend names its solves: one that holds another refuses the call as a conflict. */
-  loadPick: (controlToken: string, index: number, signal: AbortSignal, solve?: string) => Promise<Blob>;
+   * id of the solve on screen: a backend that holds another by then refuses the call as a conflict. */
+  loadPick: (controlToken: string, index: number, signal: AbortSignal, solve: string) => Promise<Blob>;
   /** Installs parts of the finished solve and answers with the job, naming the files installed. */
-  install: (controlToken: string, operator: string, what: CalibrationPart[], solve?: string) => Promise<CameraJob>;
+  install: (controlToken: string, operator: string, what: CalibrationPart[], solve: string) => Promise<CameraJob>;
 }
 
 /** The backend's own routes; the dialog uses these unless a test passes fakes. */
@@ -188,7 +189,11 @@ function modelOf(form: SetupForm, overview: CalibrationOverview): LensModel | nu
   return form.model ?? knownLensModel(cameraOf(form, overview)?.default_model);
 }
 
-/** The board the form describes, in meters, or why no printed board could be that. The backend checks the same. */
+/**
+ * The board the form describes, in meters, or why no printed board could be that. A first check only: the library
+ * also refuses more than 64 squares a side, a square of a meter or more, and a dictionary it does not know or with
+ * too few markers for the board, and its sentence is shown as it comes.
+ */
 function boardOf(form: SetupForm): { board: BoardSpec } | { problem: string } {
   const squares: [number, number] = [Number(form.squaresX), Number(form.squaresY)];
   const square = Number(form.squareMm);
@@ -259,11 +264,10 @@ function subjectOf(of: { role?: CameraRole | null; model?: LensModel | null; tak
   return [ROLE_LABELS[of.role ?? ""] ?? of.role, model === null ? null : `${model} lens model`, of.take].filter((part) => typeof part === "string").join(" · ");
 }
 
-/** What tells one solve from another on this page: the name the backend gives it, else what it is of and
- * everything it found, since a take solved again then differs only in its result. The files installed from it
- * are left out: installing does not make it another solve. */
+/** What tells one solve from another on this page: the name the backend gives it. Installing from it does not
+ * make it another solve. Empty while the backend holds none. */
 function solveKey(job: CameraJob): string {
-  return typeof job.id === "string" ? JSON.stringify({ id: job.id }) : JSON.stringify([job.role, job.mode, job.model ?? null, job.take, job.result]);
+  return job.id ?? "";
 }
 
 /** The choices the dialog opens with: what is in progress if anything is, else the first camera and the board last used. */
@@ -637,7 +641,7 @@ function Grade({ grade }: { grade: string | null | undefined }) {
 
 /** One picked frame. It is fetched only once it scrolls into view: a solve picks dozens, and each is a request
  * that carries the credential, so an `<img>` cannot load it by itself. */
-function PickedFrame({ index, controlToken, loadPick, solve }: { index: number; controlToken: string; loadPick: HeadsetCalibrationBackend["loadPick"]; solve: string | undefined }) {
+function PickedFrame({ index, controlToken, loadPick, solve }: { index: number; controlToken: string; loadPick: HeadsetCalibrationBackend["loadPick"]; solve: string }) {
   const holder = useRef<HTMLLIElement>(null);
   // Where the browser cannot say what is in view, every frame counts as in view.
   const [inView, setInView] = useState(typeof IntersectionObserver === "undefined");
@@ -654,8 +658,8 @@ function PickedFrame({ index, controlToken, loadPick, solve }: { index: number; 
     if (!inView) return;
     const controller = new AbortController();
     let url: string | null = null;
-    // Asked of the solve on screen by name, where the backend names its solves: a frame of another is refused.
-    (solve === undefined ? loadPick(controlToken, index, controller.signal) : loadPick(controlToken, index, controller.signal, solve)).then(
+    // Asked of the solve on screen by name: a frame of another is refused.
+    loadPick(controlToken, index, controller.signal, solve).then(
       (blob) => {
         if (controller.signal.aborted) return;
         url = URL.createObjectURL(blob);
@@ -795,7 +799,7 @@ function ResultStep({
   onJob,
   onReplaced,
 }: {
-  job: CameraJob;
+  job: NamedCameraJob;
   result: CameraJobResult;
   controlToken: string;
   operatorName: string;
@@ -833,11 +837,11 @@ function ResultStep({
       if (solveKey(held) !== shown) return onReplaced(held, "nothing");
       let next: CameraJob;
       try {
-        next = job.id === undefined ? await backend.install(controlToken, operatorName, [part]) : await backend.install(controlToken, operatorName, [part], job.id);
+        next = await backend.install(controlToken, operatorName, [part], job.id);
       } catch (error) {
         // Asked of the solve on screen by name, the install is refused as a conflict when another took its place
         // after the look above. Any other conflict is the install policy's, and is shown as it came.
-        if (job.id === undefined || !(error instanceof SettingsHttpError && error.status === 409)) throw error;
+        if (!(error instanceof SettingsHttpError && error.status === 409)) throw error;
         const now = await backend.loadJob(controlToken, controller.signal).catch(() => null);
         if (now === null || solveKey(now) === shown) throw error;
         return onReplaced(now, "nothing");
@@ -1320,7 +1324,7 @@ export function HeadsetCalibrationDialog({ onClose, controlToken, operatorName, 
           </>
         )}
         {job?.state === "idle" && <p className="settings-note tone-warning">No solve is running or finished on the backend any more.</p>}
-        {job !== null && result !== undefined && (
+        {job !== null && job.state !== "idle" && result !== undefined && (
           // Keyed by the solve, so nothing a part's install left on screen is carried over to another solve's result.
           <ResultStep key={solveKey(job)} job={job} result={result} controlToken={controlToken} operatorName={operatorName} backend={backend} onJob={installedJob} onReplaced={replacedJob} />
         )}

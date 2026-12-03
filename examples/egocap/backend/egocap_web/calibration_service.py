@@ -1986,8 +1986,9 @@ class CalibrationService:
         }
 
     async def aclose(self) -> None:
-        """Stop what runs in the background, when the application stops. A solve is told to stop and given a
-        moment to notice: its worker thread would otherwise hold the process until it had finished."""
+        """Stop what runs in the background, when the application stops. A solve is told to stop and waited
+        for, for a bounded time. That bounds this wait and nothing more: a solve inside a long OpenCV call
+        notices the stop only when the call returns, and its worker thread holds the process until then."""
         job, watcher = self._job, self._watcher
         waited = [task for task in (watcher, job.task if job is not None else None) if task is not None]
         if job is not None:
