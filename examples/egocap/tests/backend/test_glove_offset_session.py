@@ -1475,6 +1475,36 @@ def test_each_requirement_of_a_pass_holds_the_hand_alone_with_its_own_sentence(r
     assert session.install("alex", station)["installed"] is True
 
 
+#: Every figure a pass is held to with every value that is no number, but for frames left out predicted
+#: endlessly far off: that is how a fit says no frame could be left out, and has its own test.
+NOT_NUMBERS = [
+    (figure, value)
+    for figure in ("rms_px", "sigma_m", "turn_deg", "held_out_px")
+    for value in (float("nan"), float("inf"), -float("inf"))
+    if (figure, value) != ("held_out_px", float("inf"))
+]
+
+
+@pytest.mark.parametrize(("figure", "value"), NOT_NUMBERS)
+def test_a_fit_with_a_figure_that_is_not_a_number_is_held_and_not_installed(
+    recorded, station, monkeypatch, figure, value
+):
+    fits = FakeFits()
+    monkeypatch.setattr(glove_offset_session, "optimize", fits)
+    session = _build(recorded, station)
+    both = some_clicks("left", PINNING) + some_clicks("right", PINNING)
+    assert session.fit(both)["install"] == {"allowed": True, "reason": None}
+    # Not a number exceeds no limit, and an endless turn is past the least one: neither says the hand is placed.
+    setattr(fits, figure, value)
+    held = session.fit(both)
+    assert [held["fits"][side]["grade"] for side in SIDES] == ["review", "review"]
+    assert [held["fits"][side]["review"] for side in SIDES] == [REVIEW_POOR, REVIEW_POOR]
+    reason = " ".join(REVIEW_POOR.replace("this hand", f"the {side} hand") for side in SIDES)
+    assert held["install"] == {"allowed": False, "reason": reason}
+    assert refusal_of(lambda: session.install("alex", station)) == (409, reason)
+    assert not (station / WRIST_OFFSETS).exists()
+
+
 def test_a_fit_no_frame_could_be_left_out_of_is_held_in_the_words_of_one_that_does_not_match(
     recorded, station, monkeypatch
 ):

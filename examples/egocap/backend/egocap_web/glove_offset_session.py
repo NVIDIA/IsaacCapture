@@ -20,6 +20,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import logging
+import math
 import os
 import secrets
 import threading
@@ -468,6 +469,12 @@ class GloveOffsetSession:
         leaves its own clicks no further off than a sound fit does.
         """
         result = fit.result
+        # Every test below holds a figure that exceeds its limit, and one that is not a number exceeds nothing:
+        # it is held here, as a fit that says nothing of its clicks. No frame to leave out is a figure.
+        figures = [result.rms_px, result.fingertip_sigma_m, result.view_turn_deg]
+        figures += [] if result.held_out_px == NOT_HELD_OUT_PX else [result.held_out_px]
+        if not all(math.isfinite(figure) for figure in figures):
+            return _NEEDS_MATCH
         # The nearest offset allowed, not the one the clicks ask for: nothing clicked here cures it.
         if result.at_translation_limit:
             return _NEEDS_NEARER
