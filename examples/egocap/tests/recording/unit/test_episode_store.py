@@ -330,6 +330,7 @@ def test_read_manifest_rejects_noncanonical_paths_and_indices(tmp_path: Path) ->
         (NumericSourceSpec("s", (FieldSpec("a/b", "float64"),)), None, "safe array name"),
         (NumericSourceSpec("s", (FieldSpec(".v", "float64"),)), None, "safe array name"),
         (NumericSourceSpec("s", (FieldSpec("receive_time", "float64"),)), None, "timestamp"),
+        (NumericSourceSpec("s", (FieldSpec("source_sequence", "int64"),)), None, "collides"),
         (NumericSourceSpec("s", (FieldSpec("v", "not-a-dtype"),)), None, "invalid dtype"),
         (NumericSourceSpec("s", (FieldSpec("v", "U4"),)), None, "bool, integer or float"),
         (NumericSourceSpec("s", (FieldSpec("v", "float64", (2, -1)),)), None, "invalid shape"),
@@ -467,10 +468,10 @@ def test_current_records_are_validated_strictly(tmp_path: Path, changes) -> None
         read_manifest(_checked_record(tmp_path, **changes))
 
 
-def test_schema_version_four_is_written_and_readable_versions_include_it(tmp_path: Path) -> None:
+def test_schema_version_five_is_written_and_readable_versions_include_it(tmp_path: Path) -> None:
     write_manifest(tmp_path, _manifest(0))
-    assert json.loads(manifest_path(tmp_path, 0).read_text())["schema_version"] == 4 == MANIFEST_SCHEMA_VERSION
-    assert set(READABLE_SCHEMA_VERSIONS) == {1, 2, 3, 4}
+    assert json.loads(manifest_path(tmp_path, 0).read_text())["schema_version"] == 5 == MANIFEST_SCHEMA_VERSION
+    assert set(READABLE_SCHEMA_VERSIONS) == {1, 2, 3, 4, 5}
 
 
 def test_a_version_three_manifest_without_continuity_reads_as_no_evidence(tmp_path: Path) -> None:
@@ -508,3 +509,18 @@ def test_a_version_newer_than_this_reader_is_still_refused(tmp_path: Path) -> No
     manifest_path(tmp_path, 1).write_text(json.dumps(data))
     found, problems = scan_manifests(tmp_path)
     assert [m.episode_index for m in found] == [0] and "schema_version" in problems[0]
+
+
+def test_evidence_that_is_not_an_object_reads_as_none_and_a_damaged_block_is_dropped(tmp_path: Path) -> None:
+    manifest = _manifest(0)
+    manifest.evidence = {"timing": {"a": 1}, "capture_session": {"b": 2}}
+    write_manifest(tmp_path, manifest)
+    file = manifest_path(tmp_path, 0)
+    assert read_manifest(file).evidence == manifest.evidence
+    data = json.loads(file.read_text())
+    for evidence, expected in [
+        ("damaged", None),
+        ({"timing": [1], "capture_session": {"b": 2}}, {"capture_session": {"b": 2}}),
+    ]:
+        file.write_text(json.dumps({**data, "evidence": evidence}))
+        assert read_manifest(file).evidence == expected

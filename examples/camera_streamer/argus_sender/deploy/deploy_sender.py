@@ -20,6 +20,9 @@ It never stops, replaces or starts a service and never opens a camera; a release
 refused rather than overwritten. `run` starts a built release for a bounded time with a config from this machine and
 opens the cameras; it prints a note, and does not stop anything, if another camera process is running. `run` succeeds when the
 sender ends at its time limit and fails with the sender's own exit status otherwise; `deploy` fails if any unit test fails.
+The remaps are Git LFS files: `deploy` copies them as LFS pointers when Git LFS is not set up here or
+GIT_LFS_SKIP_SMUDGE=1 is set. It names those files and goes on, because the build and the unit tests do not read them;
+`run` refuses, before it starts the sender, a config that names a remap which is such a pointer on the target.
 `stop-daemon` stops nvargus-daemon (it returns at boot and holds the cameras that SIPL capture needs free); it is a no-op
 when the daemon is already stopped, never disables or uninstalls it, and refuses while a sender started by `run` is alive.
 `reset` also changes the target's state: it needs passwordless sudo there, refuses while a sender started
@@ -41,7 +44,28 @@ RELEASES = "~/camera-streamer/releases"
 RUN_CONFIG = "src/configs/run-config.yaml"
 SIPL_ROOT = "/usr/src/jetson_sipl_api/sipl"
 SOURCE_ROOT = "examples/camera_streamer/argus_sender"
+# The SHW5G head camera's platform file ships in the release; the driver and tuning files are system-wide.
+SIPL_PLATFORM_FILE = "shw5g_csi_cd.json"
+SIPL_PLATFORM_NAME = "SHW5G_2"
+SIPL_SYSTEM_FILES = (
+    "/usr/lib/nvsipl_drv/libnvuddf_shw5g_cameramodule_library.so",
+    "/usr/lib/nvsipl_drv/libnvsipl_qry_vb1940.so",
+    "/var/nvidia/nvcam/settings/sipl/SHW5G.nito",
+)
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+# The first line of a Git LFS pointer, as a grep pattern.
+LFS_POINTER_LINE = "^version https://git-lfs.github.com/spec/v1"
+# One YAML scalar on a line. A quote that does not close on its line matches nothing and is passed over alone, so it
+# cannot hide the lines after it.
+YAML_SCALAR = re.compile(
+    r"""
+      "((?:[^"\\\n]|\\.)*)"            # double-quoted
+    | '((?:[^'\n]|'')*)'               # single-quoted
+    | (?:^|(?<=\s))\#.*                # a comment, matched so that it is skipped whole
+    | ([^\s"':,\[\]{}][^\s,\[\]{}]*)  # a plain word
+    """,
+    re.MULTILINE | re.VERBOSE,
+)
 
 
 class DeployError(Exception):
@@ -79,6 +103,22 @@ def git_output(root: Path, *args: str) -> str:
     return subprocess.run(
         ["git", "-C", str(root), *args], capture_output=True, text=True, check=True
     ).stdout.strip()
+
+
+def remap_names(config: str) -> list[str]:
+    """The remap files a sender config names: its scalars that end in `.remap`, outside comments, as written.
+
+    Remaps are tracked with Git LFS by that suffix, so only such a name can stand for a pointer. Taking every scalar
+    rather than the value of `remap.file` needs no YAML parser and holds for block, flow, quoted and anchored values.
+    An unquoted path is split at a space, comma or bracket and a backslash escape is not decoded, so such a path is
+    not found on the target and is left to the sender.
+    """
+    names = []
+    for double, single, plain in YAML_SCALAR.findall(config):
+        name = double or single.replace("''", "'") or plain
+        if name.endswith(".remap") and name not in names:
+            names.append(name)
+    return names
 
 
 def cmd_check(target: str, dry_run: bool) -> None:
@@ -241,7 +281,13 @@ exit 1
 
 
 def cmd_run(
-    target: str, name: str, config: Path, seconds: int, env: list[str], dry_run: bool
+    target: str,
+    name: str,
+    config: Path,
+    seconds: int,
+    env: list[str],
+    dry_run: bool,
+    verbose: bool = False,
 ) -> None:
     """Run a deployed release for a bounded time, in the foreground, with a config from this machine."""
     if not NAME.fullmatch(name):
@@ -253,6 +299,8 @@ def cmd_run(
         if not re.fullmatch(r"[A-Z_][A-Z0-9_]*=[A-Za-z0-9_.:/-]*", item):
             raise DeployError(f"--env {item!r} is not NAME=VALUE with a plain value")
     env_prefix = "env " + " ".join(env) + " " if env else ""
+    remaps = remap_names(config.read_text(encoding="utf-8", errors="replace"))
+    verbose_flag = " --verbose" if verbose else ""
     guard = f"""
 set -e
 d={directory}
@@ -263,6 +311,20 @@ if systemctl is-active --quiet camera-argus-sender.service 2>/dev/null; then
 fi
 if pgrep -x argus_sender >/dev/null; then
     echo "note: another camera process is running" >&2
+fi
+"""
+    if remaps:
+        # The sender opens a relative remap path from its config's directory; test the same path here.
+        guard += f"""
+pointers=""
+for f in {shlex.join(remaps)}; do
+    [[ $f == /* ]] || f=$d/{RUN_CONFIG.rpartition("/")[0]}/$f
+    if [[ -f $f ]] && grep -q -a '{LFS_POINTER_LINE}' "$f" 2>/dev/null; then pointers+="$f"$'\\n'; fi
+done
+if [[ -n $pointers ]]; then
+    echo "the config names these remap files, which are Git LFS pointers, not data; run 'git lfs install && git lfs pull' here, deploy again under a new --name and run that release:" >&2
+    printf '%s' "$pointers" >&2
+    exit 1
 fi
 """
     upload = ssh_command(target, f"cat > {directory}/{RUN_CONFIG}")
@@ -280,7 +342,7 @@ cd $d
 # SIGINT first: the sender drains its encoder and returns every camera buffer on SIGINT/SIGTERM.
 status=0
 started=$(cut -d' ' -f1 /proc/uptime)
-{env_prefix}timeout --signal=INT --kill-after=15 {seconds} ./build/argus_sender --config {RUN_CONFIG} || status=$?
+{env_prefix}timeout --signal=INT --kill-after=15 {seconds} ./build/argus_sender --config {RUN_CONFIG}{verbose_flag} || status=$?
 elapsed=$(awk -v s="$started" -v e="$(cut -d' ' -f1 /proc/uptime)" 'BEGIN {{ printf "%d", e - s }}')
 # errexit off for the rest: a login shell also runs the target's logout files on exit, and a failing last command in
 # one would otherwise replace the exit status chosen here.
@@ -328,19 +390,28 @@ def cmd_deploy(target: str, with_sipl: bool, name: str | None, dry_run: bool) ->
         producer = subprocess.Popen(archive, stdout=subprocess.PIPE)
         consumer = subprocess.run(extract, stdin=producer.stdout, check=False)
         producer.stdout.close()
-        if producer.wait() != 0 or consumer.returncode != 0:
-            raise DeployError("copying the source failed")
+        archived = producer.wait()
+        if archived != 0 or consumer.returncode != 0:
+            message = "copying the source failed"
+            # A positive status is git's own failure; a negative one is the pipe closing under it.
+            if archived > 0:
+                message += (
+                    "; if Git LFS could not fetch the remap files, deploying under a new --name with"
+                    " GIT_LFS_SKIP_SMUDGE=1 set copies their pointers instead, which is enough for a config that"
+                    " names no remap"
+                )
+            raise DeployError(message)
 
-    # Without Git LFS set up here, `git archive` writes pointer text in place of the remap files; deploying that would
-    # build a sender whose maps cannot load.
+    # Without Git LFS set up here, or with GIT_LFS_SKIP_SMUDGE=1, `git archive` writes pointer text in place of the
+    # remap files. The build and the unit tests do not read them, so this only names them; `run` refuses a config that
+    # needs one.
     remote(
         target,
         f"""
-bad=$(find {directory}/src -name '*.remap' -print0 | xargs -0 -r grep -l -a '^version https://git-lfs.github.com/spec/v1' || true)
+bad=$(find {directory}/src -name '*.remap' -print0 | xargs -0 -r grep -l -a '{LFS_POINTER_LINE}' || true)
 if [[ -n "$bad" ]]; then
-    echo "these remap files are Git LFS pointers, not data; run 'git lfs install && git lfs pull' here and deploy again:" >&2
+    echo "note: these remap files are Git LFS pointers, not data; a config that names one of them cannot be run from this release. To run one, run 'git lfs install && git lfs pull' here and deploy again under a new --name:" >&2
     echo "$bad" >&2
-    exit 1
 fi
 """,
         dry_run,
@@ -363,6 +434,27 @@ echo "built and tested: {directory}/build/argus_sender  (not activated, no camer
 """,
         dry_run,
     )
+    if with_sipl:
+        # The release carries the platform file; the drivers and tuning it needs are system-wide and installed by
+        # the sensing setup, so check that they are there and that SIPL accepts the platform file, read-only.
+        print(
+            "==> checking the SIPL platform file and system prerequisites", flush=True
+        )
+        remote(
+            target,
+            f"""
+set -e
+cd {directory}
+for f in {" ".join(SIPL_SYSTEM_FILES)}; do
+    [[ -e $f ]] || {{ echo "missing $f; run the sensing setup (src/plugins/sensing/scripts/setup.sh) on the target" >&2; exit 1; }}
+done
+command -v nvsipl_query >/dev/null || {{ echo "nvsipl_query is not installed on the target" >&2; exit 1; }}
+nvsipl_query -t src/configs/{SIPL_PLATFORM_FILE} -c {SIPL_PLATFORM_NAME} | grep -q "Resolution: 2560x1984" \\
+    || {{ echo "SIPL does not accept src/configs/{SIPL_PLATFORM_FILE} for {SIPL_PLATFORM_NAME}" >&2; exit 1; }}
+echo "SIPL accepts src/configs/{SIPL_PLATFORM_FILE} ({SIPL_PLATFORM_NAME})"
+""",
+            dry_run,
+        )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -393,6 +485,11 @@ def main(argv: list[str] | None = None) -> int:
         metavar="NAME=VALUE",
         help="environment variable for the sender (repeatable)",
     )
+    run.add_argument(
+        "--verbose",
+        action="store_true",
+        help="run the sender with --verbose (per-second delivered frame rates)",
+    )
     deploy = sub.add_parser("deploy", help="copy, build and test; never activates")
     deploy.add_argument(
         "--with-sipl", action="store_true", help="also build the SIPL backend"
@@ -421,6 +518,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.seconds,
                 args.env,
                 args.dry_run,
+                args.verbose,
             )
         elif args.command == "discover":
             cmd_discover(args.target, args.dry_run)

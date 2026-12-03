@@ -52,7 +52,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Callable, Coroutine
+import logging
+from collections.abc import Callable, Coroutine, Sequence
 from dataclasses import dataclass, replace
 from enum import Enum
 from functools import partial
@@ -60,7 +61,12 @@ from typing import TYPE_CHECKING, Any, TypeVar
 
 from capture_server.client import CameraImage, CaptureFrame
 from egocap_web.livekit_recording import tracking_event_time
-from egocap_web.recording_adapter import RecordingIngress, convert_raw_item, validate_tracking_descriptor
+from egocap_web.recording_adapter import (
+    RecordingIngress,
+    TrackingSkipLog,
+    convert_raw_item,
+    validate_tracking_descriptor,
+)
 from recording_service import (
     CloseResult,
     Disposition,
@@ -171,6 +177,8 @@ class CoordinatorSnapshot:
 #: keeping -- callers (including tests) must supply a real decision.
 ReadinessCheck = Callable[[], tuple[bool, str | None]]
 
+_logger = logging.getLogger(__name__)
+
 
 class RecordingSessionCoordinator:
     """Owns one ``RecordingService`` instance for this backend process's
@@ -190,8 +198,12 @@ class RecordingSessionCoordinator:
         initial_context: TaskContext | None = None,
         livekit_source: LiveKitRecordingSource | None = None,
         tracking_latency: dict[str, float] | None = None,
+        capture_facts: Callable[[], dict[str, Any] | None] | None = None,
     ) -> None:
         self._config_factory = config_factory
+        # Reads the capture session's own facts when a take stops; injected because this coordinator must not
+        # import the capture client.
+        self._capture_facts = capture_facts
         # Optional LiveKit video for each take: joined before storage opens, fed after the ingress starts, left
         # before the ingress is retired.
         self._livekit_source = livekit_source
@@ -199,6 +211,10 @@ class RecordingSessionCoordinator:
         self._tracking_latency = dict(tracking_latency or {})
         #: The clock-mapping evidence of the take in progress, gathered when its video source stops.
         self._timing_evidence: dict[str, Any] | None = None
+        #: Per-stage counters of the take in progress (receiver loss, ingress queue), gathered when it stops.
+        self._pipeline_evidence: dict[str, Any] | None = None
+        # Hand ticks the take's conversion omitted on purpose; fresh for every take.
+        self._skip_log = TrackingSkipLog()
         self._queue_capacity = queue_capacity
         self._queue_bytes = queue_bytes
         self._readiness_check = readiness_check
@@ -428,6 +444,8 @@ class RecordingSessionCoordinator:
         # Operations run one at a time and an unsettled take's ingress is still current (refused above), so no
         # pending stop can still need the evidence cleared here.
         self._timing_evidence = None
+        self._pipeline_evidence = None
+        self._skip_log = TrackingSkipLog()
         if self._livekit_source is None:
             return await self._start_episode_with_storage(frozen_context)
         # LiveKit video must be flowing before any storage is opened, so a missing camera fails the start itself.
@@ -479,7 +497,7 @@ class RecordingSessionCoordinator:
             queue_bytes=self._queue_bytes() if callable(self._queue_bytes) else self._queue_bytes,
             submit=partial(service.submit_sample, episode_id),
             on_failure=lambda message: self._schedule_failure_settlement(service, episode_id, message),
-            convert=partial(convert_raw_item, latency=self._tracking_latency),
+            convert=partial(convert_raw_item, latency=self._tracking_latency, skips=self._skip_log),
         )
         await ingress.start()
         self._current_ingress = ingress
@@ -552,6 +570,7 @@ class RecordingSessionCoordinator:
             # _attempt_settle_pending_interruption's own CoordinatorBusyError handling).
             raise CoordinatorBusyError(retirement.failure or "ingress did not settle yet")
         self._last_issue = f"recording pipeline failed during recording: {retirement.failure or message}"
+        self._attach_evidence(service, episode_id, interrupted=retirement.failure or message)
         result = await service.interrupt_episode(episode_id, self._last_issue)
         self._emit_result(result)
         return result
@@ -611,12 +630,11 @@ class RecordingSessionCoordinator:
             # operator's own "stop" intent doesn't change the fact that
             # this specific take's data is not trustworthy as recorded.
             self._last_issue = f"recording pipeline failed before stop: {failure}"
+            self._attach_evidence(service, episode_id, interrupted=failure)
             result = await service.interrupt_episode(episode_id, self._last_issue)
             self._emit_result(result)
             return result
-        if self._timing_evidence is not None:
-            service.set_episode_timing(episode_id, self._timing_evidence)
-            self._timing_evidence = None
+        self._attach_evidence(service, episode_id)
         result = await service.stop_episode(episode_id)
         self._emit_result(result)
         return result
@@ -642,6 +660,60 @@ class RecordingSessionCoordinator:
         self._emit_result(result)
         return result
 
+    def _attach_evidence(
+        self, service: _RecordingService, episode_id: str, *, interrupted: str | None = None
+    ) -> None:
+        """Hand the take its timing evidence and capture session; diagnostics never stop it being saved or kept.
+
+        ``interrupted`` is the reason a take is being retained instead of saved: its counters are then marked
+        partial, since the take ended before its sources did. Whatever cannot be read or written is logged and left
+        out, so a missing block means unavailable and never changes the take's disposition.
+        """
+        timing, self._timing_evidence = self._timing_evidence, None
+        if timing is not None:
+            try:
+                service.set_episode_timing(episode_id, timing)
+            except Exception:  # noqa: BLE001 -- metadata is best effort; the recording itself is what matters
+                _logger.exception("the timing evidence could not be recorded")
+        facts = self._read_capture_facts()
+        pipeline, self._pipeline_evidence = self._pipeline_evidence, None
+        if interrupted is not None:
+            base = pipeline if pipeline is not None else {"status": "unavailable"}
+            pipeline = {
+                **base,
+                "interrupted": interrupted,
+                "status": "partial" if base["status"] == "complete" else base["status"],
+            }
+        self._attach_capture_session(service, episode_id, facts, pipeline)
+
+    @staticmethod
+    def _attach_capture_session(
+        service: _RecordingService, episode_id: str, facts: dict[str, Any] | None, pipeline: dict[str, Any] | None
+    ) -> None:
+        """Attach the capture facts and pipeline counters to the take; metadata never stops it being saved.
+
+        Facts that cannot be written fall back to the pipeline block alone.
+        """
+        merged = {**(facts or {}), **({"pipeline": pipeline} if pipeline is not None else {})}
+        for candidate in (merged, {"pipeline": pipeline} if pipeline is not None else {}):
+            if not candidate:
+                return
+            try:
+                service.set_episode_capture_session(episode_id, candidate)
+                return
+            except Exception:  # noqa: BLE001 -- metadata is best effort; the recording itself is what matters
+                _logger.exception("the capture session facts could not be recorded")
+
+    def _read_capture_facts(self) -> dict[str, Any] | None:
+        """The capture session's facts for the take being stopped, or None when unavailable."""
+        if self._capture_facts is None:
+            return None
+        try:
+            return self._capture_facts()
+        except Exception:  # noqa: BLE001 -- metadata is best effort; the recording itself is what matters
+            _logger.exception("reading the capture session facts failed")
+            return None
+
     async def _retire_current_ingress(self) -> _IngressRetirement:
         """The ONE place a take's ingress is ever retired: ``ingress.stop()``
         is itself the single bounded retirement call (closes admission,
@@ -661,12 +733,25 @@ class RecordingSessionCoordinator:
         if ingress is None:
             return _IngressRetirement(settled=True, failure=None)
         # What the tracking times are, whatever media the take has: the same latency its conversion applied.
+        # Diagnostics are best effort: an unreadable source leaves its block out and never blocks retirement.
+        unavailable: list[str] = []
         evidence: dict[str, Any] = {"event_time": tracking_event_time(self._tracking_latency)}
+        receiver_loss = None
         if self._livekit_source is not None:
             # Read before the room is left: the clock mappings the take was recorded under, merged with the above.
-            media = self._livekit_source.timing_evidence()
-            if media is not None:
-                evidence = {**media, "event_time": {**media.get("event_time", {}), **evidence["event_time"]}}
+            try:
+                media = self._livekit_source.timing_evidence()
+                if media is not None:
+                    evidence = {**media, "event_time": {**media.get("event_time", {}), **evidence["event_time"]}}
+            except Exception:  # noqa: BLE001 -- see above
+                _logger.exception("reading the LiveKit timing evidence failed")
+                unavailable.append("livekit_timing")
+            try:
+                receiver_loss = self._livekit_source.loss()
+            except Exception:  # noqa: BLE001 -- see above
+                _logger.exception("reading the LiveKit receiver loss failed")
+            if receiver_loss is None:
+                unavailable.append("livekit_receiver")
         self._timing_evidence = evidence
         if self._livekit_source is not None:
             # The producer stops first, so nothing is offered to an ingress that is draining.
@@ -677,9 +762,35 @@ class RecordingSessionCoordinator:
                 settled=False,
                 failure=ingress.failure or "ingress did not settle (conversion work still unresolved)",
             )
+        # Counters are read once the ingress has drained, so every offered item is accounted for.
+        self._pipeline_evidence = self._pipeline_counters(ingress, receiver_loss, self._skip_log, unavailable)
         if self._current_ingress is ingress:
             self._current_ingress = None
         return _IngressRetirement(settled=True, failure=ingress.failure)
+
+    @staticmethod
+    def _pipeline_counters(
+        ingress: RecordingIngress,
+        receiver_loss: dict[str, Any] | None,
+        skips: TrackingSkipLog,
+        unavailable: Sequence[str] = (),
+    ) -> dict[str, Any]:
+        """What each stage between the camera and the store counted for this take.
+
+        Every count starts at zero when the take begins: the ingress is created for the take, and receiver loss
+        is the change since then. Items offered before the take are in no count. ``unavailable`` names a stage
+        whose counters or timing could not be read; ``status`` is then ``partial`` rather than ``complete``.
+        Rows written are in the episode's sealed counts. Stages outside this process (the camera sender and
+        sensor) are visible only through the per-row source sequence.
+        """
+        stages: dict[str, Any] = {"ingress": ingress.counters()}
+        if receiver_loss is not None:
+            stages["livekit_receiver"] = receiver_loss
+        stages["tracking_skips"] = skips.summary()
+        stages["status"] = "partial" if unavailable else "complete"
+        if unavailable:
+            stages["unavailable"] = list(unavailable)
+        return stages
 
     def _require_matching_active_episode(self, service: _RecordingService, episode_id: str) -> None:
         """Validates the EXACT active episode identity BEFORE any

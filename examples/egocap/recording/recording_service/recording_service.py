@@ -109,6 +109,14 @@ _ENCODERS = ("opencv_mp4v", "ffmpeg_h264", "ffmpeg_h264_nvenc")
 _DEFAULT_NUMERIC_FRAME_TYPE = "NumericFrame"
 
 
+_INT64_MAX = 2**63 - 1
+
+
+def _storable_sequence(sequence: int | None) -> int | None:
+    """The sequence as stored: a value outside the non-negative int64 range is recorded as unknown."""
+    return sequence if sequence is not None and 0 <= sequence <= _INT64_MAX else None
+
+
 def _sha256(path: Path) -> str:
     """SHA-256 of a file's bytes."""
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -177,8 +185,11 @@ class _Take:
         self.operation = ""
         self.error: str | None = None
         # Timing evidence for this take (clock mappings and their quality), written to the kept episode's
-        # attributes. Held in memory only: a take recovered after a crash has none, and says nothing of timing.
+        # attributes. Also saved in the manifest once the take is sealed or retained, so recovery restores it.
         self.timing: dict[str, Any] | None = None
+        # The capture session behind this take (clock, effective configuration, streams, device status), likewise
+        # saved in the manifest and written to the kept episode's attributes.
+        self.capture_session: dict[str, Any] | None = None
         self.released = store is None
         # Work ownership: ``operating`` while a lifecycle operation owns the take,
         # ``in_flight`` while a storage call is running even if its waiter went away.
@@ -191,6 +202,15 @@ class _Take:
     def episode_id(self) -> str:
         """The stable episode identity."""
         return self.manifest.episode_id
+
+    def evidence_record(self) -> dict[str, Any] | None:
+        """The timing evidence and capture session this take holds, as its manifest stores them, or None."""
+        record = {
+            name: value
+            for name, value in (("timing", self.timing), ("capture_session", self.capture_session))
+            if value is not None
+        }
+        return record or None
 
     def note_continuity(self, source: str, row: int, continuity: tuple[str, str | int] | None) -> None:
         """Record the continuity evidence of one accepted row of ``source``.
@@ -311,11 +331,24 @@ class RecordingService:
     def set_episode_timing(self, episode_id: str, timing: dict[str, Any]) -> None:
         """Attach timing evidence (JSON-serializable) to the active episode; it is written with its attributes.
 
-        Call before ``stop_episode``. It replaces any earlier value, is not persisted in the recovery manifest, and
-        raises ``StateError`` if the episode is not the active one.
+        Call before ``stop_episode`` or ``interrupt_episode``. It replaces any earlier value and raises
+        ``StateError`` if the episode is not the active one. It is saved in the manifest once the take is sealed or
+        retained, so a recovered take keeps it; a take recovered from a manifest without it has none.
         """
-        json.dumps(timing)  # a value that cannot be written must fail here, not while the take is finalizing
+        # Stored as the manifest will read it back: a value that cannot be written (or has keys that cannot be
+        # sorted once written) must fail or be normalized here, not while the take is finalizing.
+        timing = json.loads(json.dumps(timing))
         self._active(episode_id, "set timing").timing = timing
+
+    def set_episode_capture_session(self, episode_id: str, facts: dict[str, Any]) -> None:
+        """Attach the capture session's facts (JSON-serializable) to the active episode's attributes.
+
+        Same contract as :meth:`set_episode_timing`: call before ``stop_episode`` or ``interrupt_episode``; it
+        replaces any earlier value, is saved in the manifest once the take is sealed or retained, and raises
+        ``StateError`` if the episode is not the active one.
+        """
+        facts = json.loads(json.dumps(facts))  # as for the timing: stored as the manifest will read it back
+        self._active(episode_id, "set capture session").capture_session = facts
 
     async def discard_episode(self, episode_id: str) -> EpisodeResult:
         """Close admission, settle all work, and delete only this episode's unfinished output."""
@@ -414,6 +447,11 @@ class RecordingService:
                 raise ValidationError(
                     f"{sample.source}: continuity must be a (scope, identity) pair of str and str|int"
                 )
+        sequence = sample.source_sequence
+        # The type is checked here; a value outside the storable range is metadata gone wrong, not a reason to
+        # fail the take, so ``_copy`` records it as unknown.
+        if sequence is not None and (not isinstance(sequence, int) or isinstance(sequence, bool)):
+            raise ValidationError(f"{sample.source}: source_sequence must be an integer or None")
         if isinstance(sample, NumericSample):
             if kind != "numeric":
                 raise ValidationError(f"{sample.source} is a video source")
@@ -460,6 +498,7 @@ class RecordingService:
                 float(sample.receive_time),
                 {k: np.array(v, copy=True) for k, v in sample.fields.items()},
                 sample.continuity,
+                _storable_sequence(sample.source_sequence),
             )
         intrinsics = (
             None if sample.intrinsics is None else np.array(sample.intrinsics, dtype=np.float64, copy=True)
@@ -472,6 +511,7 @@ class RecordingService:
             float(sample.receive_time),
             intrinsics,
             sample.continuity,
+            _storable_sequence(sample.source_sequence),
         )
 
     # -- task and call ownership --------------------------------------------------
@@ -965,13 +1005,20 @@ class RecordingService:
         """Append one sample to the store (runs on the storage thread) and record its progress."""
         assert take.store is not None
         if isinstance(sample, NumericSample):
-            take.store.append_numeric(sample.source, sample.capture_time, sample.receive_time, sample.fields)
+            take.store.append_numeric(
+                sample.source, sample.capture_time, sample.receive_time, sample.fields, sample.source_sequence
+            )
         else:
             frame = sample.image
             if sample.pixel_format is PixelFormat.RGB8:
                 frame = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
             take.store.append_video(
-                sample.source, frame, sample.capture_time, sample.receive_time, sample.intrinsics
+                sample.source,
+                frame,
+                sample.capture_time,
+                sample.receive_time,
+                sample.intrinsics,
+                sample.source_sequence,
             )
         take.written[sample.source] += 1
         span = take.span.setdefault(sample.source, [sample.capture_time, sample.capture_time])
@@ -1014,6 +1061,7 @@ class RecordingService:
                         },
                         continuity=take.continuity_record(),
                         duration_seconds=take.duration(),
+                        evidence=take.evidence_record(),
                         storage_phase="SEALED",
                     )
                 except Exception as exc:  # noqa: BLE001 - reported as a clear, final failure of this take
@@ -1079,7 +1127,7 @@ class RecordingService:
                             take,
                             write_episode_attributes,
                             session_path / m.pending_path,
-                            self._attributes(m, take.timing),
+                            self._attributes(m, take.timing, take.capture_session),
                         )
                     final = await self._call(take, finalize_episode_dir, session_path, m)
                     await self._checkpoint(take, storage_phase="FINALIZED")
@@ -1141,7 +1189,12 @@ class RecordingService:
         for name, value in changes.items():
             setattr(take.manifest, name, value)
 
-    def _attributes(self, m: EpisodeManifest, timing: dict[str, Any] | None = None) -> dict[str, Any]:
+    def _attributes(
+        self,
+        m: EpisodeManifest,
+        timing: dict[str, Any] | None = None,
+        capture_session: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         """Dataset-level metadata written to a kept episode, using the names existing readers consume.
 
         Only checks that actually ran are reported: the mandatory integrity check is recorded, and capture
@@ -1176,6 +1229,8 @@ class RecordingService:
         }
         if timing:
             attributes["timing"] = timing
+        if capture_session:
+            attributes["capture_session"] = capture_session
         if m.assignment is not None:
             attributes.update(
                 {"studio": m.studio, "route_group": m.assignment["group"], "output_index": m.assignment["slot"]}
@@ -1234,6 +1289,10 @@ class RecordingService:
             if not take.released:
                 message += "; encoder release unconfirmed"
         m.issues = [*m.issues, message]
+        # An interrupted take keeps what it had: the row counts so far, and its pipeline and timing evidence.
+        if m.storage_phase == "WRITING":
+            m.counts = {s: {"accepted": take.accepted[s], "written": take.written[s]} for s in take.accepted}
+        m.evidence = take.evidence_record() or m.evidence
         if m.storage_phase in UNRESOLVED_PHASES:
             try:
                 await self._call(take, write_manifest, self._root(""), m)
@@ -1337,6 +1396,11 @@ class RecordingService:
         for source, counts in manifest.counts.items():
             take.accepted[source] = counts["accepted"]
             take.written[source] = counts["written"]
+        # Evidence recorded before the interruption is carried through recovery and flagged as restored.
+        stored = manifest.evidence or {}
+        take.timing = stored.get("timing")
+        session = stored.get("capture_session")
+        take.capture_session = {**session, "restored_from_manifest": True} if session is not None else None
         self._retained[episode_id] = take
         return take
 

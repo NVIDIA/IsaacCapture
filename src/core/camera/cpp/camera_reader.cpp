@@ -6,6 +6,7 @@
 #include "inc/camera/cuda_pool.hpp"
 #include "inc/camera/endpoint_path.hpp"
 #include "inc/camera/host_pool.hpp"
+#include "inc/camera/imu_ring.hpp"
 #include "inc/camera/message_socket.hpp"
 #include "inc/camera/messages.hpp"
 
@@ -42,6 +43,16 @@ struct Received
     ProtocolMessage message;
     std::vector<UniqueFd> descriptors;
 };
+
+// When a wait of `timeout` ends: the last moment the clock can name, for a timeout that would
+// end later than that.
+std::chrono::steady_clock::time_point deadline_after(std::chrono::milliseconds timeout)
+{
+    const auto now = std::chrono::steady_clock::now();
+    const auto room =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::time_point::max() - now);
+    return timeout < room ? now + timeout : std::chrono::steady_clock::time_point::max();
+}
 
 // Waits for one message. Nothing on timeout.
 std::optional<Received> receive(MessageSocket& socket, std::span<std::byte> buffer, std::chrono::milliseconds timeout)
@@ -131,7 +142,7 @@ Answer shake_hands(MessageSocket& socket,
     {
         throw CameraDisconnected("the camera plugin closed the connection");
     }
-    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    const auto deadline = deadline_after(timeout);
     for (;;)
     {
         const auto left =
@@ -304,6 +315,13 @@ struct PoolView
     std::optional<CudaPoolView> cuda;
 };
 
+// A reader's mapping of the ring of its camera's inertial sensor. A frame set keeps it, so
+// that its samples can be had after the frame set was given back and its reader is gone.
+struct ImuSamples
+{
+    ImuRingView ring;
+};
+
 // Shared by a reader and the frame sets it handed out, so a frame set can be given back after
 // its reader is gone.
 class ReaderState
@@ -347,7 +365,7 @@ public:
     // The next frame event from the socket; nothing on timeout.
     std::optional<FrameEvent> take(std::chrono::milliseconds timeout)
     {
-        const auto deadline = std::chrono::steady_clock::now() + timeout;
+        const auto deadline = deadline_after(timeout);
         for (;;)
         {
             const auto left =
@@ -372,7 +390,7 @@ public:
     // The newest frame set, for a newest-order reader.
     std::optional<FrameEvent> take_newest(std::chrono::milliseconds timeout)
     {
-        auto deadline = std::chrono::steady_clock::now() + timeout;
+        auto deadline = deadline_after(timeout);
         if (asked)
         {
             // An earlier call asked and stopped waiting. A frame set that arrived for it since
@@ -417,12 +435,14 @@ public:
     GroupDescription group;
     ReaderOptions options;
     std::vector<PoolView> pools; // one per stream
+    std::shared_ptr<const ImuSamples> imu; // empty for a camera without an inertial sensor
     std::atomic<std::uint32_t> held{ 0 }; // frame sets handed out and not yet given back
 
     // The reading thread only.
     std::vector<std::byte> buffer;
     bool asked = false; // the plugin owes this reader a frame set
     std::uint64_t last_taken = 0; // the sequence of the last frame set handed out; 0 for none
+    std::optional<std::uint64_t> imu_taken; // where the samples of the last frame set handed out ended
 
 private:
     std::mutex m_send_mutex; // guards the encoder and sending on the socket
@@ -464,13 +484,17 @@ CudaAddress ImageView::cuda_plane(std::uint32_t index) const
     return cuda_planes[index];
 }
 
-FrameSet::FrameSet(std::shared_ptr<detail::ReaderState> state, const FrameEvent& event)
-    : m_state(std::move(state)), m_event(event)
+FrameSet::FrameSet(std::shared_ptr<detail::ReaderState> state, const FrameEvent& event, std::uint64_t imu_begin)
+    : m_state(std::move(state)), m_event(event), m_imu(m_state->imu), m_imu_begin(imu_begin)
 {
     ++m_state->held;
 }
 
-FrameSet::FrameSet(FrameSet&& other) noexcept : m_state(std::move(other.m_state)), m_event(other.m_event)
+FrameSet::FrameSet(FrameSet&& other) noexcept
+    : m_state(std::move(other.m_state)),
+      m_event(other.m_event),
+      m_imu(std::move(other.m_imu)),
+      m_imu_begin(other.m_imu_begin)
 {
 }
 
@@ -481,6 +505,8 @@ FrameSet& FrameSet::operator=(FrameSet&& other) noexcept
         release();
         m_state = std::move(other.m_state);
         m_event = other.m_event;
+        m_imu = std::move(other.m_imu);
+        m_imu_begin = other.m_imu_begin;
     }
     return *this;
 }
@@ -516,6 +542,11 @@ ImageView FrameSet::image(std::size_t stream) const
     }
     const std::span<const std::byte> slot = pool.host->slot(info.slot);
     return { &description, info, slot, {}, 0 };
+}
+
+std::vector<ImuSample> FrameSet::imu() const
+{
+    return m_imu ? m_imu->ring.read(m_imu_begin, m_event.imu_count) : std::vector<ImuSample>();
 }
 
 void FrameSet::release() noexcept
@@ -571,9 +602,17 @@ CameraReader CameraReader::open(const std::string& group, const ReaderOptions& o
         throw CameraReaderError("the camera plugin described group '" + group +
                                 "' in a way that cannot be read: " + problem);
     }
-    if (answer.descriptors.size() != entry.group.streams.size())
+    // A plugin that speaks this build's version sends the ring of the camera's inertial
+    // sensor after the pools; an older one knows of no such sensor.
+    const bool with_imu = entry.group.imu.has_value() && answer.response.protocol_version >= IMU_PROTOCOL_VERSION;
+    if (answer.descriptors.size() != entry.group.streams.size() + (with_imu ? 1 : 0))
     {
-        throw CameraReaderError("the camera plugin did not send group '" + group + "' with one pool per stream");
+        throw CameraReaderError("the camera plugin did not send group '" + group +
+                                "' with one pool per stream, and the ring of its inertial sensor if it has one");
+    }
+    if (!with_imu)
+    {
+        entry.group.imu.reset();
     }
     state->group = std::move(entry.group);
     state->options = { options.window, resolved_order(options) };
@@ -594,6 +633,11 @@ CameraReader CameraReader::open(const std::string& group, const ReaderOptions& o
             }
             state->pools.push_back(std::move(pool));
         }
+        if (state->group.imu)
+        {
+            state->imu = std::make_shared<const detail::ImuSamples>(detail::ImuSamples{
+                ImuRingView(std::move(answer.descriptors[state->group.streams.size()]), state->group.imu->capacity) });
+        }
     }
     catch (const std::exception& error)
     {
@@ -613,6 +657,12 @@ CameraReader::~CameraReader() = default;
 const GroupDescription& CameraReader::group() const
 {
     return m_state->group;
+}
+
+std::vector<ImuSample> CameraReader::imu(std::uint64_t from) const
+{
+    const std::shared_ptr<const detail::ImuSamples>& imu = m_state->imu;
+    return imu ? imu->ring.read(from, imu->ring.written()) : std::vector<ImuSample>();
 }
 
 std::optional<FrameSet> CameraReader::next(std::chrono::milliseconds timeout)
@@ -640,7 +690,11 @@ std::optional<FrameSet> CameraReader::next(std::chrono::milliseconds timeout)
         throw;
     }
     state.last_taken = event->sequence;
-    return FrameSet(m_state, *event);
+    // The samples that go with a frame set are those since the one before. A plugin's count
+    // is not trusted to go forward.
+    const std::uint64_t imu_begin = std::min(state.imu_taken.value_or(event->imu_count), event->imu_count);
+    state.imu_taken = event->imu_count;
+    return FrameSet(m_state, *event, imu_begin);
 }
 
 int CameraReader::descriptor() const

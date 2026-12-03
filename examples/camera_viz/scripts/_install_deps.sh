@@ -95,11 +95,37 @@ cuda_info=$(python3 "$HERE/check_cuda.py" --detect) || die "CUDA toolkit detecti
 IFS=$'\t' read -r cuda_root cuda_major cuda_minor cupy_cuda_path <<< "$cuda_info"
 note "CUDA $cuda_major.$cuda_minor at $cuda_root"
 
-# System-dep check. apt-installable bits are NOT auto-installed — we
-# only probe what's present and, if anything is missing, print the
-# exact ``apt-get install`` command for the user to run and exit. The
-# venv side (uv pip) is fully automated; the system side is opt-in by
-# the user so setup never escalates privileges on their behalf.
+# System packages require explicit approval; Python packages stay in the venv.
+install_system_packages() {
+    local context="$1"
+    shift
+    (( $# )) || return 0
+
+    cat >&2 <<EOF
+Missing system packages for the $context:
+  $*
+
+The exact command:
+  sudo apt-get update
+  sudo apt-get install -y --no-install-recommends $*
+EOF
+
+    local ans=""
+    if ( : </dev/tty ) 2>/dev/null; then
+        read -r -p "Run those apt-get commands now? [y/N] " ans </dev/tty || ans=""
+    fi
+    case "$ans" in
+        y|Y|[yY][eE][sS])
+            if ! sudo -n true 2>/dev/null; then
+                echo "    sudo password required (one-time)"
+            fi
+            sudo apt-get update -qq
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$@"
+            ;;
+        *) die "aborted — install the packages above and re-run";;
+    esac
+}
+
 check_system_deps() {
     if ! $WITH_RTP; then
         return 0
@@ -166,43 +192,32 @@ check_system_deps() {
         pkgs+=("cuda-nvrtc-${cuda_major}-${cuda_minor}")
     fi
 
-    if [[ ${#pkgs[@]} -eq 0 ]]; then
-        return 0
+    if (( ${#pkgs[@]} )); then
+        install_system_packages "RTP path" "${pkgs[@]}"
     fi
-
-    cat >&2 <<EOF
-Missing system packages for the RTP path:
-  ${pkgs[*]}
-
-The exact command:
-  sudo apt-get update
-  sudo apt-get install -y --no-install-recommends ${pkgs[*]}
-
-(Only the RTP path needs these — it is opt-in via --with-rtp, and always on
-for --sender-only. Direct mode works without them.)
-EOF
-
-    local ans=""
-    if [[ -e /dev/tty ]]; then
-        # NOTE: do NOT redirect stderr — ``read -p`` writes the prompt to
-        # stderr, and we want the user to actually see it.
-        read -r -p "Run those apt-get commands now? [y/N] " ans </dev/tty || ans=""
-    fi
-    case "${ans,,}" in
-        y|yes)
-            if ! sudo -n true 2>/dev/null; then
-                echo "    sudo password required (one-time)"
-            fi
-            sudo apt-get update -qq
-            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${pkgs[@]}"
-            ;;
-        *)
-            die "aborted — install the packages above and re-run"
-            exit 1
-            ;;
-    esac
 }
 check_system_deps
+
+check_source_build_deps() {
+    command -v apt-get >/dev/null 2>&1 || return 0
+
+    # Default Linux wheel build, including Televiz. The backend supplies CMake;
+    # formatting tools are deliberately not an end-user installation dependency.
+    local required=(
+        build-essential pkg-config libvulkan-dev libegl-dev libwayland-dev
+        libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev
+        libxext-dev libxkbcommon-dev glslang-tools patchelf
+    )
+    local pkgs=() pkg
+    for pkg in "${required[@]}"; do
+        if [[ "$(dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null)" != "install ok installed" ]]; then
+            pkgs+=("$pkg")
+        fi
+    done
+    if (( ${#pkgs[@]} )); then
+        install_system_packages "isaaccapture source build (Televiz)" "${pkgs[@]}"
+    fi
+}
 
 # JetPack ships versioned libs (libnvrtc.so.13) without the unversioned
 # symlink + ld.so cache entry that desktop CUDA creates. cupy looks up
@@ -446,13 +461,14 @@ EOF
 isaaccapture can be built from this checkout instead:
   $REPO_ROOT
 
-That is a full C++ / CUDA / Vulkan build and takes a while. First install
-the source-build prerequisites from the Prerequisites and One time setup
-sections of:
+That is a full C++ / CUDA / Vulkan build and takes a while. Setup checks
+the Ubuntu build packages below; CUDA toolkit requirements are described in:
   $REPO_ROOT/docs/source/development/build_from_source/index.rst
 camera_viz needs the visualization module (isaaccapture.viz), which is built only when the
 Vulkan headers (libvulkan-dev) and the CUDA toolkit are found.
 EOF
+
+    check_source_build_deps
 
     if ! $BUILD_FROM_SOURCE; then
         local ans=""
@@ -461,8 +477,8 @@ EOF
             # the prompt there.
             read -r -p "Build isaaccapture from source now? [y/N] " ans </dev/tty || ans=""
         fi
-        case "${ans,,}" in
-            y|yes) ;;
+        case "$ans" in
+            y|Y|[yY][eE][sS]) ;;
             *)
                 die "aborted — pass --build-from-source to skip this prompt";;
         esac

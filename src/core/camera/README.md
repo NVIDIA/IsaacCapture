@@ -93,6 +93,8 @@ while (auto frames = reader.next(std::chrono::seconds(1)))
 - **`next` returns nothing on timeout** and throws `CameraDisconnected` when the plugin is
   gone. A camera that stops delivering while its plugin runs is a timeout as well: the
   reader decides how long without a frame set is too long, and the plugin's log says why.
+  The loop above ends at the first second without one. A camera that went away comes back
+  on the same reader, so a reader that is to go on with it calls `next` again.
   Called by a reader that already holds its window's worth, it throws
   `CameraWindowExhausted` at once, because no frame set could arrive.
 - **Opening checks the plugin's answer.** It fails with a `CameraReaderError` that says why:
@@ -204,6 +206,61 @@ if (left.stream->on_gpu())
   where no driver is installed. Built without the toolkit, it reports such a camera as one it
   cannot map.
 
+### Camera parameters and inertial samples
+
+A camera says what it knows about itself, and a reader has it with the group's description.
+
+```cpp
+const StreamDescription& left = reader.group().streams[0];
+if (left.intrinsics)
+{
+    // A pinhole in pixels, for the image as it is published, and what the lens does to it.
+    use(left.intrinsics->fx, left.intrinsics->fy, left.intrinsics->cx, left.intrinsics->cy);
+    use(left.intrinsics->distortion_model, left.intrinsics->distortion);
+}
+
+while (auto frames = reader.next(std::chrono::seconds(1)))
+{
+    for (const ImuSample& sample : frames->imu())   // since the frame set before
+    {
+        integrate(sample.time_ns, sample.acceleration, sample.angular_velocity);
+    }
+}
+```
+
+- **Intrinsics** are `fx`, `fy`, `cx`, `cy` in pixels, counted as OpenCV counts them, from
+  the centre of the upper-left pixel, and a distortion model with its coefficients: `NONE` for an ideal pinhole, which is what a rectified image has; `OPENCV`
+  for OpenCV's model, with as many of `k1 k2 p1 p2 k3 k4 k5 k6 s1 s2 s3 s4 tx ty` as the lens
+  has, which for OpenCV is the first four, five, eight, twelve or all fourteen; `FISHEYE` for
+  OpenCV's fisheye model, `k1 k2 k3 k4`. The coefficients are in OpenCV's
+  order, so they go to `cv::undistort` and `cv::fisheye` as they are.
+- **A pose** says where a sensor is in the camera's reference frame, which the plugin's
+  README names: a position in metres and a unit quaternion `x y z w` that turns the sensor's
+  frame into the reference frame. Frames are optical ones: x to the right, y down, z forward.
+  `stream.pose` is the sensor of a stream, and the pose of the inertial sensor is with it.
+- **A shutter and a capture moment** say how a stream's sensor exposes an image (`shutter`:
+  `GLOBAL`, every row over the same time, or `ROLLING`, row after row) and which moment of
+  that exposure a frame set's `capture_ns` marks (`capture_moment`: the start, the middle or
+  the end of the exposure, or the end of the readout). Of a rolling shutter it is the first
+  row's exposure that is meant.
+- **What a camera does not say is empty**, not zero. A camera whose SDK has no calibration
+  has no `intrinsics`, and a reader asks before it uses them. A shutter and a capture moment
+  the camera does not say are `UNKNOWN`.
+- **Inertial samples** are what the camera's inertial sensor measured, if it has one
+  (`group().imu`): a time on the host's monotonic clock, the same clock as a frame set's
+  timeline, the sensor's own time, the acceleration in metres per second squared and the
+  angular velocity in radians per second, both in the sensor's frame.
+- **A frame set comes with the samples since the frame set before.** `frames->imu()` are the
+  samples that had come when the frame set was published, after those of the frame set this
+  reader was given before; compare their times with `timeline().capture_ns`. This holds in
+  either order: a reader that skips frame sets skips no sample. A reader's first frame set
+  has none.
+- **Samples are kept for a while, not for ever.** The plugin keeps about two seconds of them
+  (`group().imu->capacity`). A reader that was away for longer gets the newest, and
+  `imu_count()` says how many there were.
+- **Between frame sets** a reader reads on with `reader.imu(frames->imu_end())`: samples are
+  there as soon as the camera has them, and do not wait for a frame.
+
 ### Python
 
 The same reader as `isaaccapture.camera`:
@@ -273,6 +330,19 @@ with CameraReader.open("head") as reader:
   array is kept until the device has finished what reads it.
 - `bgra8` and `rgba8` images are `(height, width, 4)`, `gray8` is `(height, width)`; `nv12`
   has two planes, `plane(0)` and `plane(1)`. `data` is the flat bytes of the whole slot.
+- A stream's `intrinsics` and `pose`, and the group's `imu`, are `None` when the camera does
+  not say, and its `shutter` and `capture_moment` are then the string `'unknown'`.
+  `intrinsics.matrix` is the 3 by 3 camera matrix and `intrinsics.distortion` the
+  coefficients, as OpenCV takes them. `frames.imu` is a NumPy array of records, one per
+  sample, with the fields `time_ns`, `device_time_ns`, `acceleration` and
+  `angular_velocity`; `reader.imu(frames.imu_end)` reads on between frame sets. Ask for
+  `frames.imu` before the frame set is given back.
+
+  ```python
+  lens = reader.group.streams[0].intrinsics
+  flat = cv2.undistort(pixels, lens.matrix, np.array(lens.distortion))
+  turned = frames.imu["angular_velocity"]          # shape (samples, 3), radians per second
+  ```
 - The synthetic camera plugin ships in the package under `plugins/camera_synthetic`. The
   plugin manager, given `BUNDLED_PLUGINS_DIR` (the package's `plugins` directory, from
   `isaaccapture.teleop_session_manager`) as its search path, starts it by its name,
@@ -300,6 +370,8 @@ the plugin that publishes a camera
 ([How a reader finds its camera](#how-a-reader-finds-its-camera)); none of them links a camera
 SDK. [`camera_synthetic`](../../plugins/camera_synthetic) is the plugin that needs no hardware
 and the one to copy; see [Writing a camera plugin](#writing-a-camera-plugin).
+[`camera_zed`](../../plugins/camera_zed) and [`camera_oak`](../../plugins/camera_oak) are
+plugins for a vendor's SDK.
 
 `run_camera_plugin` is everything a plugin's `main` does. It reads the arguments, chooses the
 cameras, takes the endpoint, opens the cameras through the plugin's backend, serves until
@@ -344,6 +416,29 @@ plugins. A file that names cameras, but none for this plugin's backend, stops th
 an error that names the file and lists its cameras with their backends. That is how a
 misspelt backend shows.
 
+**A camera that is not there, or goes away.** A plugin runs with whichever of its cameras
+are there, also with none. Every two seconds it looks again for each camera that is not
+running, and it serves a camera from when it is first opened; until then a reader that asks
+for it is told that no plugin publishes it, and asks again. Why a camera is not served is
+logged once, and again when the reason changes.
+
+A camera that goes away while the plugin runs, unplugged or no longer answering, is let go
+of and looked for like the others. Its readers stay connected. They get no frame set while it
+is away (`next` returns nothing), and neither does a reader that opens it meanwhile: what the
+camera saw before it left is not handed out. When it is back its frame sets go on, in the next
+generation, and the samples of its inertial sensor go on in their numbering. A camera that
+comes back with other streams than it had, another size or format, or without the inertial
+sensor it had, is not taken back, because its readers have the memory of the camera it was;
+the log says so, and the plugin has to be started again for it. The plugin takes a camera
+that comes back under an id for the one that left: the description stays as it was first
+given, the camera's parameters with it. So a camera whose options leave the device to its
+backend, the first one found, stays that device for as long as the plugin runs: while it is
+away the plugin waits for it and does not take another in its place.
+
+A plugin that serves what it finds plugged in also finds a camera that is plugged in later.
+What is wrong with the configuration as written still stops a plugin: an option a backend
+does not accept, a file without a camera for its backend.
+
 **Where it listens.** On `camera-<instance>.sock` in the user's endpoint directory
 ([Where a plugin listens](#where-a-plugin-listens)). A plugin's instance name is the name of
 its backend, so the synthetic plugin listens on `camera-synthetic.sock`. A second plugin of
@@ -368,7 +463,8 @@ accepted and not used. A plugin can also be run by hand or from a service. A rea
 starts it ([Reading cameras](#reading-cameras)).
 
 A misspelt argument, option or setting is an error, not something ignored. `SIGINT` and
-`SIGTERM` stop the plugin cleanly; readers see their connection close. `--help` prints the
+`SIGTERM` stop the plugin cleanly, also while it is still opening its cameras; readers see
+their connection close. `--help` prints the
 arguments under the name of the executable.
 
 Every ten seconds the plugin logs, per camera, how many frame sets it published. It warns
@@ -385,15 +481,26 @@ function that returns a `Backend` (`camera_source.hpp`):
 - a `name`: what a camera's configuration says in `backend:`, and the plugin's instance name;
 - a `description`: a short phrase without a full stop, which the plugin's `--help` shows
   after the backend's name;
-- `open`, which is called once with every camera the plugin is to serve and returns one
-  `CameraSource` per camera. What the SDK has open is the backend's, not a camera's: an SDK
-  that serves a whole rig from one object, or keeps state for the process, opens it once in
-  that call and lets the sources share it;
+- `open`, which is given cameras and returns one entry per camera: its `CameraSource`, or
+  for a camera that is not there (not plugged in, held by another process) the reason. What
+  the SDK has open is the backend's, not a camera's: an SDK that serves a whole rig from one
+  object, or keeps state for the process, opens it once in that call and lets the sources
+  share it. The plugin calls `open` with all its cameras first, and then every two seconds
+  with the ones that are not running, so the call returns promptly for a camera that is not
+  there and does not log. An option the backend does not accept is an error, which stops the
+  plugin;
 - optionally `discover`, which returns the cameras that are plugged in, for a plugin that is
   not told which to serve.
 
 Each source publishes one group. It reads its options through `OptionReader` and calls
 `finish()`, so a misspelt option is refused.
+
+A source says when its camera is gone (`lost()`): it ends its thread, and the plugin stops
+it, lets go of it and asks `open` for the camera again until it is back. The camera then goes
+on in its group, so the source that `open` returns for it is the same device, also when the
+backend chose it, and describes the streams it had.
+Sources that share what the SDK has open say so together, so that it is opened once for all
+of them. A backend has no reconnect loop of its own.
 
 A source gets the slot for an image through its `FrameOutput` in one of two ways:
 
@@ -420,6 +527,20 @@ gap a drop leaves is the only way a reader sees what was lost before publication
 interface and the protocol carry no encoded video and no encoder control. A consumer that
 streams or records is a reader: it reads the frames and encodes them itself, with the
 settings its own purpose needs, and what it does about a lost or late frame is its own.
+
+**What a camera knows of itself goes into its description.** A stream's `intrinsics` are for
+the image as the source publishes it: a source that asks its SDK for a scaled, cropped or
+rectified image gives the parameters of that image. A `pose` is relative to the camera's
+reference frame, which the plugin's README names, and one frame serves every camera of a
+device. A `shutter` and a `capture_moment` are what the SDK or the sensor's data sheet says.
+What the SDK does not give stays empty.
+
+**A camera with an inertial sensor** says so in its description (`GroupDescription::imu`, with
+the rate) and hands over the samples with `add_imu()`, as they come and the oldest first,
+from one thread, which need not be the capture thread. A sample is both instruments at one
+time, in SI units: a source whose SDK gives the acceleration and the angular velocity apart
+puts them together, at the time of the one it takes as the clock. Its `time_ns` is on the
+host's monotonic clock.
 
 **A camera whose frames are on a GPU** describes its streams with `MemoryKind::CUDA` and the
 device they are on (`cuda_device_uuid()` in `cuda_pool.hpp`). Its slots are then memory of
@@ -645,6 +766,36 @@ What differs:
   does not link against it. `cuda_unavailable()` says why CUDA memory cannot be used in this
   process: built without the CUDA Toolkit, no driver, or no device.
 
+#### Sample ring
+
+`ImuRing` holds the newest samples of one inertial sensor, in shared host memory of the
+kind a host pool is made of: sealed, and mapped read-only by a reader with `ImuRingView`.
+
+```cpp
+ImuRing ring(capacity, "camera.head.imu");
+ring.write(samples);                                      // the owner, as samples come
+
+ImuRingView view(std::move(received_descriptor), capacity);
+std::vector<ImuSample> since = view.read(begin, end);     // a reader, whenever it likes
+```
+
+- **Samples are numbered** from the first one written, and a sample keeps its number. The
+  ring starts with the count of samples written, and sample n is at place n modulo the
+  capacity. A frame set carries the count at its publication, which is how a reader knows
+  which samples go with it.
+- **Nothing waits.** The owner writes a sample over the oldest and then raises the count; a
+  reader copies the range it wants and looks at the count again, and drops what the owner
+  reached meanwhile. There is no lock between processes and no message per sample. Both
+  sides go through the ring word by word as atomics, with a memory fence before the owner
+  writes over a sample and before the reader looks at the count again, so that what a reader
+  keeps is whole on any processor.
+- **Why a ring and not the frame event.** Samples come several hundred times a second on a
+  thread of their own. In the event, a reader that skips frame sets would lose the samples
+  of the ones it skipped, and every sample would wait for the next frame.
+- **The layout is part of the protocol**, like a pool's: the count is a `uint64` at offset 0,
+  the samples start at offset 64, and a sample is 40 bytes (two `int64` times, then six
+  `float32`). `camera_protocol.fbs` has it.
+
 #### Message socket
 
 `MessageListener` and `MessageSocket` are the connection: a Unix domain socket of the
@@ -730,7 +881,8 @@ reader                                  plugin
   |  (version, group, window, order)       |
   |--------------------------------------->|
   |  handshake response (the group) with   |
-  |  one pool descriptor per stream        |
+  |  one pool descriptor per stream, and   |
+  |  the inertial sensor's ring            |
   |<---------------------------------------|
   |  acquire (after which frame set)       |   newest order only: once per frame set
   |--------------------------------------->|
@@ -803,6 +955,10 @@ and an older peer would build them.
   unaffected, and a reader that asks for it is told why it cannot have it.
 - **A request for something added later**, such as a delivery order, is refused with the
   reason.
+- **Version 2** sends the descriptor of an inertial sensor's ring after the pools'. A reader
+  of version 1 is sent the pools alone, which is what it expects, and reads the camera
+  without its samples. Camera parameters and the count of samples in a frame set are fields
+  that only inform: an older reader passes them over, and for an older plugin they are empty.
 
 #### Codec
 
@@ -903,10 +1059,21 @@ start with `camera_`, and in a build with the Python bindings the Python tests b
   the command line is the plugin's backend's; a plugin takes its own cameras from a file it
   shares with other plugins; a file with cameras and none for the plugin's backend is refused
   with what it names. The host with a camera that publishes on demand, with one whose SDK owns
-  the buffers, with one that cannot start, and across a camera restart. `run_camera_plugin` on
+  the buffers, with one that cannot start, across a camera restart, and with a camera that
+  is added while it serves, is lost and is taken back. `run_camera_plugin` on
   a thread, stopped with the signal a plugin process is stopped with: the instance name is the
-  backend's unless it is given; the backend is opened once with all its cameras; what is
-  served without arguments; what ends a plugin with an error; what is answered with the usage.
+  backend's unless it is given; the backend is opened once with all its cameras; a camera
+  that is not there is waited for and served when it comes; one that goes away and comes
+  back goes on for its readers; a camera found after the plugin started; what is served
+  without arguments; what ends a plugin with an error; a stop signal that another thread of
+  the process is handed; what is answered with the usage.
+
+  Camera parameters and inertial samples: a description with them is encoded and read back
+  as it was, and refused when a number in it cannot be; a lens model of a newer plugin
+  leaves the pinhole readable, and its shutter or capture moment reads as unknown; a sample
+  ring keeps the newest samples, numbers them, and is read while it is written; a frame set comes with the samples since the one before, for a
+  reader that takes every frame set and for one that skips; the ring's descriptor goes to a
+  reader that knows of it and not to an older one.
 - **Integration** (`ctest -L integration`): the cases that start a second process. One sends
   it a pool over the socket: it maps the pool, sees the owner's writes and cannot write itself.
   The others have the reader in the test process and `camera_test_peer`
@@ -929,4 +1096,5 @@ its own: a reader that is told nothing finds the plugin; a listing names the end
 plugin; two plugins side by side are both found by group; a group on two plugins, and a
 group nobody publishes, are errors that name the endpoints and the directory. The cases
 that read a camera in CUDA memory as a CuPy array need a CUDA device and CuPy
-(`uv run --extra dev --extra cuda pytest`), and are skipped without.
+(`uv run --extra dev --extra cuda pytest`), and are skipped without. A camera's lens
+parameters and the samples of its inertial sensor are read as OpenCV and NumPy take them.
