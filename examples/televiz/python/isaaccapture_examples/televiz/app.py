@@ -19,6 +19,7 @@ import os
 import signal
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -91,20 +92,29 @@ def _make_session(config: AppConfig, wait_s: int = WAIT_FOR_HEADSET):
     if exts:
         session_cfg.required_extensions = exts
     session_cfg.app_name = "televiz"
+    began = time.monotonic()
     try:
         session = viz.VizSession.create(session_cfg)
     except RuntimeError as exc:
         if not exts:
             raise
         # A runtime that lacks them refuses the session: without them the
-        # app runs as it does without controllers.
+        # app runs as it does without controllers. Any other failure, such
+        # as a headset that did not connect in time, fails again and is the
+        # one reported; the wait is not started over for it.
+        session_cfg.required_extensions = []
+        if wait_s >= 0:
+            waited = time.monotonic() - began
+            session_cfg.xr_system_wait_seconds = max(0, int(wait_s - waited))
+        try:
+            session = viz.VizSession.create(session_cfg)
+        except RuntimeError:
+            raise exc from None
         log.warning(
-            "controller input disabled: no session with the controller "
-            "extensions (%s); trying without them",
+            "controller input disabled: the runtime gave no session with the "
+            "controller extensions (%s)",
             exc,
         )
-        session_cfg.required_extensions = []
-        session = viz.VizSession.create(session_cfg)
     _require_same_gpu(session)
     return session
 
@@ -350,6 +360,11 @@ def main(argv: Optional[list] = None) -> int:
             log.info("stopped before the headset connected")
             runtime.close()
             return 0
+        except RuntimeError as exc:  # no session: the message says why
+            log.error("%s", exc)
+            log.debug("no session", exc_info=True)
+            runtime.close()
+            return 1
         except BaseException:
             runtime.close()
             raise
