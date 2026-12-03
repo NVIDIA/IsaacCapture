@@ -840,6 +840,8 @@ async def test_only_a_take_that_is_asked_for_says_who_its_operator_is_and_before
         ),
         context,
     )
+    # A new batch is refused while the stopped take is still being checked.
+    await coordinator.verdicts_published()
     rotated = await handle_recording_command(
         _command("new_batch", {"batch_id": context.batch_id}, operator_token="Sam"), context
     )
