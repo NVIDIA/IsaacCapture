@@ -137,8 +137,14 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
   started it, while the take's files are still being opened. `STARTING` shows only for a start that is still
   doing what comes before a take (a new operator's glove calibration being loaded). From the press that stops it the
   take is `SAVING` and its timer stands still: it takes no more data, and Record is offered again once it is
-  sealed and checked. A start or a stop that is refused after all returns to what the backend then says, with the
-  refusal.
+  safe on disk (written out, its encoders released, its files synced). Its checks follow while the next take can
+  already be recorded: the take's block says `Take N is being checked` until the backend sends what the checks
+  made of it, and the batch's counts change then. An outcome that arrives after the block has moved on to a later
+  take, or while a take is being recorded, and that is not simply "kept" is shown in a block of its own
+  (`Take checked afterwards`) until the operator presses `Seen`; a reload shows it again for as long as the batch
+  lasts. A line says how many earlier takes are still being checked. A take that a calibration tool started is
+  answered with its verdict as before. A start or a stop that is refused after all returns to what the backend
+  then says, with the refusal.
 - **Start-of-day rail (under the header).** Station, Devices, Record and Wrap up, each done, needing attention, still
   to do, or not needed for this station, with a short reason (`StepRail.tsx`). The first step that is neither done nor
   skipped is highlighted. Station opens Settings on its Station tab, Devices opens Settings on its Devices tab, and

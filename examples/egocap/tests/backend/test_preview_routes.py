@@ -702,7 +702,10 @@ def test_recording_context_survives_a_reconnect_not_scoped_per_connection(unused
                 reply = _recv_recording_reply(ws2, "r3")
                 assert reply["outcome"] == "ok"
                 assert reply["snapshot"]["task_text"] == "Pour water into the cup."
-                assert reply["snapshot"]["saved_count"] == 1
+                # Answered with the take safe on disk; it is counted once its checks have ended.
+                context = client.app.state.recording_context
+                client.portal.call(context.coordinator.verdicts_published)
+                assert context.snapshot()["saved_count"] == 1
     finally:
         server.stop()
 

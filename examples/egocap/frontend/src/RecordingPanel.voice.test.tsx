@@ -113,6 +113,8 @@ function activeSnapshot(overrides: Partial<RecordingSnapshot> = {}): RecordingSn
     rejectedCount: 0,
     lastResult: null,
     pendingTakes: [],
+    checkingTakes: [],
+    checkedTakes: [],
     readyToRecord: true,
     notReadyReason: null,
     revision: 0,

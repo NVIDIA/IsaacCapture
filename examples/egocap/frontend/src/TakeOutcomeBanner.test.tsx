@@ -388,3 +388,50 @@ describe("a take's number", () => {
     expect(takeNumber("e1")).toBe("e1");
   });
 });
+
+describe("a take that is checked after Record is offered again", () => {
+  const second = `${SESSION}/episode_2`;
+
+  it("says the take is being checked, that its data is safe and that the next take can be recorded", () => {
+    area(recordingSnapshot({ lastResult: takeResult("checking"), checkingTakes: [`${SESSION}/episode_1`] }));
+    const { block } = lastTake();
+    expect(within(block).getByRole("heading").textContent).toContain("Take 1 is being checked");
+    expect(block.textContent).toContain("Its data is safe on disk. You can record the next take");
+    // The take shown is the one being checked: it is not counted a second time below.
+    expect(screen.queryByText(/still being checked/)).toBeNull();
+  });
+
+  it("shows a take rejected while the next one is recorded, and keeps it until it is marked seen", () => {
+    const rejected = takeResult("rejected");
+    const recording = recordingSnapshot({ episodePhase: "RECORDING", currentEpisodeId: second, lastResult: rejected, checkedTakes: [rejected] });
+    area(recording);
+    const block = screen.getByRole("region", { name: "Take checked afterwards" });
+    expect(within(block).getByRole("heading").textContent).toContain("Take 1 rejected, and its media removed");
+    expect(block.textContent).toContain(CAMERA_SLOW);
+    // The last take's own block is not drawn while a take is recorded.
+    expect(screen.queryByRole("region", { name: "Last take" })).toBeNull();
+
+    fireEvent.click(within(block).getByRole("button", { name: "Seen" }));
+    expect(screen.queryByRole("region", { name: "Take checked afterwards" })).toBeNull();
+  });
+
+  it("keeps an earlier take's bad outcome beside the result of the take after it, and not twice beside its own", () => {
+    const quarantined = takeResult("quarantined");
+    area(recordingSnapshot({ lastResult: takeResult("checking", { episodeId: second, location: `${second}.pending` }), checkingTakes: [second], checkedTakes: [quarantined] }));
+    expect(within(screen.getByRole("region", { name: "Take checked afterwards" })).getByRole("heading").textContent).toContain("Take 1 quarantined");
+    expect(within(lastTake().block).getByRole("heading").textContent).toContain("Take 2 is being checked");
+    cleanup();
+
+    area(recordingSnapshot({ lastResult: quarantined, checkedTakes: [quarantined] }));
+    expect(screen.queryByRole("region", { name: "Take checked afterwards" })).toBeNull();
+    expect(within(lastTake().block).getByRole("heading").textContent).toContain("Take 1 quarantined");
+  });
+
+  it("counts the earlier takes still being checked, also while a take is recorded", () => {
+    area(recordingSnapshot({ episodePhase: "RECORDING", currentEpisodeId: `${SESSION}/episode_3`, checkingTakes: [`${SESSION}/episode_1`, second] }));
+    expect(screen.getByText("2 earlier takes are still being checked.")).not.toBeNull();
+    cleanup();
+    area(recordingSnapshot({ lastResult: takeResult("checking", { episodeId: second, location: `${second}.pending` }), checkingTakes: [`${SESSION}/episode_1`, second] }));
+    expect(screen.getByText("1 earlier take is still being checked.")).not.toBeNull();
+  });
+});

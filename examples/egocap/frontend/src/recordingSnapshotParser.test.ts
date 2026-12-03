@@ -250,3 +250,27 @@ describe("the recording snapshot's counts and pending takes", () => {
     expect(parseRecordingSnapshot(wireSnapshot(fields))).toBeNull();
   });
 });
+
+describe("the recording snapshot's takes that are checked after Record is offered again", () => {
+  const checking = wireResult({ disposition: "CHECKING", outcome: "checking", qc_decision: null, location: `${SESSION}/episode_1.pending` });
+
+  it("reads a take that is being checked as checking, never as kept", () => {
+    expect(lastResultOf(checking)).toMatchObject({ outcome: "checking", qcDecision: null });
+    // The word with another disposition is not one this page understands.
+    expect(lastResultOf({ ...checking, disposition: "KEPT" }).outcome).toBe("unknown");
+  });
+
+  it("reads which takes are being checked and the outcomes that came in afterwards", () => {
+    const rejected = wireResult({ disposition: "REJECTED", outcome: "rejected", qc_decision: "REJECTED_CAMERA", media_removed: true, location: null });
+    const snapshot = parseRecordingSnapshot(wireSnapshot({ last_result: checking, checking_takes: [`${SESSION}/episode_1`], checked_takes: [rejected] }));
+    expect(snapshot?.checkingTakes).toEqual([`${SESSION}/episode_1`]);
+    expect(snapshot?.checkedTakes).toMatchObject([{ outcome: "rejected", location: null }]);
+  });
+
+  it("takes a backend that sends neither list to have no such take, and drops a snapshot whose lists are broken", () => {
+    expect(parseRecordingSnapshot(wireSnapshot({}))).toMatchObject({ checkingTakes: [], checkedTakes: [] });
+    expect(parseRecordingSnapshot(wireSnapshot({ checking_takes: "one" }))).toBeNull();
+    expect(parseRecordingSnapshot(wireSnapshot({ checked_takes: [null] }))).toBeNull();
+    expect(parseRecordingSnapshot(wireSnapshot({ checked_takes: {} }))).toBeNull();
+  });
+});

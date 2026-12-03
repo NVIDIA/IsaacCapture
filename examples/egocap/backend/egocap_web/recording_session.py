@@ -182,6 +182,8 @@ REJECTED_TAKE_NOT_RECOVERABLE = (
     "This take failed its integrity check and cannot be recovered. It can only be discarded."
 )
 RECORDING_IN_THE_WAY = "finish or discard the take being recorded first"
+#: Why a waiting take is not recovered or discarded yet: the session's earlier takes are being given their places.
+TAKES_BEING_CHECKED = "takes of this session are still being checked"
 SESSION_OPEN_ELSEWHERE = "That take's session is open in another recorder."
 #: Why Record is refused while the recorder's own sign that its session is open has stopped being written (see
 #: ``SessionLock``): a take recorded now could look left behind to another machine that shares the recordings.
@@ -318,6 +320,8 @@ class RecordingSessionCoordinator:
         self._status = SessionStatus.CLOSED
         self._operation: OperationKind | None = None
         self._operation_task: asyncio.Task[Any] | None = None
+        # One task per take answered CHECKING, kept until that take's verdict has been published.
+        self._verdict_tasks: set[asyncio.Task[None]] = set()
         # A configured deployment station YAML seeds this before the first snapshot can ever be
         # published (see app.py's lifespan) -- None (the untouched default) preserves today's
         # empty-task development start.
@@ -905,14 +909,50 @@ class RecordingSessionCoordinator:
         if result.disposition is Disposition.KEPT and self.on_episode_kept is not None:
             self.on_episode_kept(result)
 
-    async def stop_episode(self, episode_id: str) -> EpisodeResult:
+    async def stop_episode(self, episode_id: str, *, wait_for_verdict: bool = True) -> EpisodeResult:
+        """End the take and return what became of it.
+
+        With ``wait_for_verdict`` false the call returns once the take is sealed on disk, with the disposition
+        CHECKING: the next take can be started at once. Its checks follow in the background, and their verdict
+        is published like any take's result (``on_episode_result``, and ``on_episode_kept`` for a kept one)
+        when it is in. A caller that needs the verdict itself (a calibration tool) waits, as before.
+        """
         service = self._require_open()
         self._require_matching_active_episode(service, episode_id)
         return await self._run_operation(
-            OperationKind.STOPPING, partial(self._stop_episode_impl, service, episode_id)
+            OperationKind.STOPPING, partial(self._stop_episode_impl, service, episode_id, wait_for_verdict)
         )
 
-    async def _stop_episode_impl(self, service: _RecordingService, episode_id: str) -> EpisodeResult:
+    def _follow_verdict(self, service: _RecordingService, episode_id: str) -> None:
+        """Publish the verdict of a take that was answered CHECKING, when its checks have ended.
+
+        In a task this coordinator keeps, so that the notice of a kept take outlives whoever asked for the stop.
+        """
+        task = asyncio.create_task(self._publish_verdict(service, episode_id), name=f"verdict-{episode_id}")
+        self._verdict_tasks.add(task)
+        task.add_done_callback(self._verdict_tasks.discard)
+
+    async def _publish_verdict(self, service: _RecordingService, episode_id: str) -> None:
+        """Wait for one take's verdict and publish it; a failure of the wait is logged and publishes nothing."""
+        try:
+            result = await service.episode_verdict(episode_id)
+        except Exception:  # noqa: BLE001 - the take stays on disk as it is and is listed as waiting
+            logger.exception("the verdict of take %s could not be read", episode_id)
+            return
+        self._emit_result(result)
+
+    async def verdicts_published(self) -> None:
+        """Wait until every verdict being followed has been published."""
+        while self._verdict_tasks:
+            await asyncio.wait(set(self._verdict_tasks))
+
+    def takes_being_checked(self) -> tuple[str, ...]:
+        """The open session's takes that are sealed on disk and have no verdict yet, in the order recorded."""
+        return self._service.checking_episodes() if self._service is not None else ()
+
+    async def _stop_episode_impl(
+        self, service: _RecordingService, episode_id: str, wait_for_verdict: bool = True
+    ) -> EpisodeResult:
         # A capture loss or stale source that no settlement has reached
         # yet must not let this Stop save a truncated take as KEPT -- but
         # only a pending interruption for THIS episode: a leftover from a
@@ -958,9 +998,12 @@ class RecordingSessionCoordinator:
         facts = self._read_capture_facts()
         pipeline, self._pipeline_evidence = self._pipeline_evidence, None
         self._attach_capture_session(service, episode_id, facts, pipeline)
-        with clock.stage("sealing, checking and publishing"):
-            result = await service.stop_episode(episode_id)
+        # Named for what the operator waited for: a stop that does not wait is answered once the take is sealed.
+        with clock.stage("sealing, checking and publishing" if wait_for_verdict else "sealing"):
+            result = await service.stop_episode(episode_id, wait_for_verdict=wait_for_verdict)
         self._emit_result(result)
+        if result.disposition is Disposition.CHECKING:
+            self._follow_verdict(service, episode_id)
         clock.log(logger, _SLOW_STOP_SECONDS, f"the stop of take {episode_id}")
         return result
 
@@ -1121,6 +1164,9 @@ class RecordingSessionCoordinator:
         if in_open_session or earlier is None:
             if in_open_session and (writing or self._current_ingress is not None):
                 raise CoordinatorBusyError(RECORDING_IN_THE_WAY)
+            if in_open_session and self.takes_being_checked():
+                # Takes are given their places one at a time: a waiting one is resolved after the checker.
+                raise CoordinatorBusyError(TAKES_BEING_CHECKED)
             # The open service answers for its own takes, and refuses an id it does not know.
             service = self._require_open()
             return await self._run_operation(
@@ -1335,6 +1381,10 @@ class RecordingSessionCoordinator:
         if service is not None:
             session = service.snapshot().session
             close_result = await service.close()
+            if close_result.released:
+                # Closing gave the takes still being checked their verdicts: they are counted in the batch
+                # that recorded them, before it is rotated. A service that did not release may never give one.
+                await self.verdicts_published()
             if not close_result.released:
                 # self._service deliberately stays pointing at the
                 # not-yet-released instance -- a later close()/new_batch
@@ -1429,6 +1479,9 @@ class RecordingSessionCoordinator:
         self._status = SessionStatus.CLOSING
         result = await self._service.close()
         if result.released:
+            # Whoever is told of a kept take (the aligner, upload) hears of the last ones before shutdown goes
+            # on. A service that did not release may never give a verdict, so it is not waited for.
+            await self.verdicts_published()
             self._service = None
         self._status = SessionStatus.CLOSED if result.released else SessionStatus.FAILED
         if not result.released:

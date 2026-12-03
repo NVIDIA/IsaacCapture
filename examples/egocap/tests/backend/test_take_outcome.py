@@ -89,7 +89,7 @@ FROZEN_CONTROLLER = _failed(
 )
 
 
-def test_the_outcomes_are_the_seven_the_page_shows():
+def test_the_outcomes_are_the_ones_the_page_shows():
     assert OUTCOMES == (
         "kept",
         "flagged",
@@ -98,6 +98,7 @@ def test_the_outcomes_are_the_seven_the_page_shows():
         "rejected_data_kept",
         "discarded",
         "interrupted",
+        "checking",
     )
 
 

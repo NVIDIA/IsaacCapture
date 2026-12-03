@@ -230,10 +230,10 @@ async def test_the_page_is_told_the_take_runs_from_the_press_and_stands_still_fr
     seal = RecordingService.stop_episode
     sealing, may_seal = asyncio.Event(), asyncio.Event()
 
-    async def held_stop(service, episode_id):
+    async def held_stop(service, episode_id, **how):
         sealing.set()
         await may_seal.wait()
-        return await seal(service, episode_id)
+        return await seal(service, episode_id, **how)
 
     monkeypatch.setattr(RecordingService, "stop_episode", held_stop)
     woken.clear()
@@ -248,7 +248,10 @@ async def test_the_page_is_told_the_take_runs_from_the_press_and_stands_still_fr
     assert first["current_episode_elapsed_ms"] == second["current_episode_elapsed_ms"]
     may_seal.set()
     saved = (await stopping)["snapshot"]
-    assert saved["last_result"]["disposition"] == "KEPT"
+    # Answered with the take safe on disk; what the checks make of it follows.
+    assert saved["last_result"]["disposition"] == "CHECKING"
+    await station.coordinator.verdicts_published()
+    assert context.snapshot()["last_result"]["disposition"] == "KEPT"
     assert saved["current_episode_elapsed_ms"] is None and saved["current_episode_ending"] is False
     context.unwatch(woken)
     await station.coordinator.close()

@@ -43,6 +43,7 @@ from .recording_session import (
     RECORDING_IN_THE_WAY,
     REJECTED_TAKE_NOT_RECOVERABLE,
     SESSION_OPEN_ELSEWHERE,
+    TAKES_BEING_CHECKED,
     CoordinatorBusyError,
     CoordinatorSnapshot,
     PendingTake,
@@ -51,6 +52,7 @@ from .recording_session import (
     TakeHeld,
 )
 from .take_outcome import (
+    CHECKING,
     FLAGGED,
     KEPT,
     NEEDS_SAME_SETUP,
@@ -66,6 +68,9 @@ from .take_outcome import (
     encoder_held,
     needs_restart,
 )
+
+#: How many outcomes that came in after Record was offered again are listed for a batch.
+_CHECKED_TAKES_LISTED = 50
 
 #: Which of the batch's counts a take's outcome adds to; an outcome not listed (discarded, interrupted) adds to
 #: none. "Saved" is good takes only: one the checks marked bad is counted as flagged or quarantined instead.
@@ -160,6 +165,7 @@ _COMMAND_REFUSALS = (
     ("no matching active episode", "That take is not the one being recorded."),
     ("no active episode", "That take is not the one being recorded."),
     (RECORDING_IN_THE_WAY, "Finish or discard the take being recorded first."),
+    (TAKES_BEING_CHECKED, "Takes are still being checked. Try again when their outcomes are shown."),
     ("an episode is active", "Stop or discard the take being recorded first."),
     ("while RECOVERY_REQUIRED", _TAKE_WAITING),
     ("needs recovery", _TAKE_WAITING),
@@ -466,6 +472,14 @@ class RecordingContext:
     quarantined_count: int = 0
     rejected_count: int = 0
     last_result: dict[str, Any] | None = None
+    #: The batch's takes that are safe on disk and whose checks have not ended, in the order recorded.
+    checking_takes: list[str] = field(default_factory=list)
+    #: What the checks made of each take of the batch whose outcome came after Record was offered again and
+    #: was not simply "kept", oldest first. Kept for the whole batch, so that a take rejected while the next
+    #: one was recorded is still said when the operator looks; the newest are kept when there are very many.
+    checked_takes: list[dict[str, Any]] = field(default_factory=list)
+    #: The last take that a command of the page started, as opposed to one a tool recorded for itself.
+    _own_take: str | None = field(default=None, repr=False)
     #: Monotonic clock basis (time.monotonic()) the current episode started
     #: at, or None when idle -- process-local, never serialized directly;
     #: used only to compute current_episode_elapsed_ms fresh at snapshot
@@ -555,18 +569,46 @@ class RecordingContext:
         An interrupted take is published too, with the reason it waits, so the page can offer to recover or
         discard it instead of showing the previous take's outcome in its place.
         """
+        described = describe_result(result)
+        if result.episode_id in self.checking_takes:
+            self._on_verdict(result, described)
+            return
         self._episode_started_monotonic = None
-        self.last_result = describe_result(result)
-        counted = _COUNT_OF_OUTCOME.get(self.last_result["outcome"])
+        self.last_result = described
+        if described["outcome"] == CHECKING:
+            # Counted when its verdict is in, not now: nobody knows yet which count it adds to.
+            self.checking_takes.append(result.episode_id)
+        self._count(result, described)
+        self._changed()
+
+    def _count(self, result: EpisodeResult, described: dict[str, Any]) -> None:
+        """Add a take to the count of the batch its outcome belongs to, if to any."""
+        counted = _COUNT_OF_OUTCOME.get(described["outcome"])
         # A take of an earlier session, resolved from the page, was not recorded in this batch.
         if counted is not None and result.session_id == self.coordinator.open_session_id():
             setattr(self, counted, getattr(self, counted) + 1)
+
+    def _on_verdict(self, result: EpisodeResult, described: dict[str, Any]) -> None:
+        """Publish the verdict of a take whose stop was answered before its checks had ended.
+
+        Another take may be recording by now, so nothing of the current take's is touched. The verdict takes
+        the place of the take's own "checking" where that is still what is shown, and one that is not simply
+        "kept" is also listed for the batch, where a later take's result cannot displace it.
+        """
+        self.checking_takes.remove(result.episode_id)
+        self._count(result, described)
+        if self.last_result is not None and self.last_result["episode_id"] == result.episode_id:
+            self.last_result = described
+        if described["outcome"] != KEPT:
+            self.checked_takes = [*self.checked_takes, described][-_CHECKED_TAKES_LISTED:]
         self._changed()
 
     def _on_batch_rotated(self) -> None:
         self.batch_id = _new_batch_id()
         self.saved_count = self.flagged_count = self.quarantined_count = self.rejected_count = 0
         self.last_result = None
+        self.checking_takes = []
+        self.checked_takes = []
         self._episode_started_monotonic = None
         self._changed()
 
@@ -667,6 +709,10 @@ class RecordingContext:
             "quarantined_count": self.quarantined_count,
             "rejected_count": self.rejected_count,
             "last_result": self.last_result,
+            # Takes that are safe on disk and still being checked, and the outcomes that came in afterwards and
+            # were not simply "kept" (see the fields).
+            "checking_takes": list(self.checking_takes),
+            "checked_takes": list(self.checked_takes),
             # Every take that waits for the operator: the open session's unresolved one (it blocks Record), takes
             # rejected for integrity whose data is still on disk, and what earlier sessions left behind. The same
             # two commands act on all of them; each row says which of the two it takes.
@@ -791,10 +837,15 @@ class RecordingContext:
                 # The coordinator asks readiness itself, once it has told whose take this is: what that changes
                 # (capture restarting with the operator's glove calibration) is then the reason given. It
                 # refuses in the readiness sentence, the one the snapshot publishes (``TakeHeld``).
-                await self.coordinator.start_episode(operator)
+                started = await self.coordinator.start_episode(operator)
+                self._own_take = started.episode_id
                 return "ok", None
             if command.action == "stop_episode":
-                await self.coordinator.stop_episode(command.payload["episode_id"])
+                # A take started from the page is answered once it is safe on disk: Record is offered again
+                # and the checks follow. A take a tool started is the tool's to judge, so its stop waits for
+                # the verdict the tool reads.
+                episode_id = command.payload["episode_id"]
+                await self.coordinator.stop_episode(episode_id, wait_for_verdict=episode_id != self._own_take)
                 return "ok", None
             if command.action == "discard_episode":
                 await self.coordinator.discard_episode(command.payload["episode_id"])

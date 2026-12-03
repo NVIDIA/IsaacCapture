@@ -300,6 +300,8 @@ class _Take:
         # Set once the take was handed over to be checked after its stop was answered: what its checks made
         # of it, as (result, error).
         self.verdict: asyncio.Future[tuple[Any, Exception | None]] | None = None
+        # True once those checks left the take waiting to be recovered or discarded.
+        self.left_waiting = False
 
     @property
     def episode_id(self) -> str:
@@ -1428,6 +1430,7 @@ class RecordingService:
         take.verdict = self._verdicts[take.episode_id] = asyncio.get_running_loop().create_future()
         self._take = None
         self._phase = RecordingPhase.IDLE
+        self._hold_for_waiting_take()
         if self._checker is None or self._checker.done():
             self._checker = self._own(self._check_in_turn(), "checker")
         return self._result(take, Disposition.CHECKING, tuple(take.manifest.issues))
@@ -1462,8 +1465,28 @@ class RecordingService:
                 take.operation = ""
                 self._refresh_idle(take)
                 del self._checking[take.episode_id]
+            result, error = verdict
+            if error is None:
+                self._last_result = result
+                take.left_waiting = result.disposition is Disposition.RECOVERY_REQUIRED
+                self._hold_for_waiting_take()
             assert take.verdict is not None
             take.verdict.set_result(verdict)
+
+    def _hold_for_waiting_take(self) -> None:
+        """With no current take, make a take the checker left waiting the current one.
+
+        That is the state a stop that waited leaves such a take in: it holds the next start until it is
+        recovered or discarded, and the session says so (RECOVERY_REQUIRED). While another take is current the
+        waiting one cannot take its place, so this is asked again whenever the session falls idle.
+        """
+        if self._take is not None:
+            return
+        waiting = (t for episode_id, t in self._retained.items() if t.left_waiting and episode_id in self._pending)
+        take = next(waiting, None)
+        if take is not None:
+            self._take = take
+            self._phase = RecordingPhase.RECOVERY_REQUIRED
 
     async def _earlier_checks(self) -> None:
         """Wait until every take handed over to the checker has its verdict."""
@@ -1888,6 +1911,7 @@ class RecordingService:
         if self._take is take:
             self._take = None
             self._phase = RecordingPhase.IDLE
+            self._hold_for_waiting_take()
         take.executor.shutdown(wait=False)
         return result
 

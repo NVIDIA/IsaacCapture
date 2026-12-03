@@ -186,11 +186,46 @@ async def test_a_take_whose_check_fails_waits_to_be_resolved_and_holds_the_next_
     assert answered.disposition is Disposition.CHECKING
     assert verdict.disposition is Disposition.RECOVERY_REQUIRED
     assert [p.episode_id for p in service.pending_episodes()] == [first.episode_id]
-    with pytest.raises(StateError, match="unresolved pending"):
+    # As after a stop that waited: the take is the session's current one and the session says it needs resolving.
+    snapshot = service.snapshot()
+    assert snapshot.phase is RecordingPhase.RECOVERY_REQUIRED and snapshot.episode.episode_id == first.episode_id
+    assert snapshot.last_result is verdict
+    with pytest.raises(StateError, match="RECOVERY_REQUIRED"):
         await service.start_episode("t", "op")
     # Sealed, so the same step can be run again once the cause is gone.
     monkeypatch.setattr(impl, "check_episode", real)
     assert (await service.recover_episode(first.episode_id)).disposition is Disposition.KEPT
+    assert service.snapshot().phase is RecordingPhase.IDLE and service.snapshot().episode is None
+
+
+async def test_a_take_left_waiting_while_the_next_is_recorded_holds_the_session_once_that_one_has_ended(
+    tmp_path, own, monkeypatch
+):
+    service = await _open(tmp_path, own)
+    real = impl.check_episode
+
+    def first_fails(pending_dir, *args):
+        # Reached once the second take has stopped: the check stands aside until then.
+        service._stand_aside()
+        if pending_dir.name == "episode_0.pending":
+            raise OSError("the disk went away")
+        return real(pending_dir, *args)
+
+    monkeypatch.setattr(impl, "check_episode", first_fails)
+    first, _ = await _stop_at_once(service)
+    second = await service.start_episode("t", "op")
+    await submit_all(service, second.episode_id, take_samples(start=200.0))
+    answered = await service.stop_episode(second.episode_id, wait_for_verdict=False)
+    verdicts = [await service.episode_verdict(e.episode_id) for e in (first, second)]
+
+    assert answered.disposition is Disposition.CHECKING
+    assert [v.disposition for v in verdicts] == [Disposition.RECOVERY_REQUIRED, Disposition.KEPT]
+    # The second take is filed; the first waits, as the current take, and holds the next start.
+    snapshot = service.snapshot()
+    assert snapshot.phase is RecordingPhase.RECOVERY_REQUIRED and snapshot.episode.episode_id == first.episode_id
+    monkeypatch.setattr(impl, "check_episode", real)
+    assert (await service.recover_episode(first.episode_id)).disposition is Disposition.KEPT
+    assert service.snapshot().phase is RecordingPhase.IDLE
 
 
 async def test_a_take_that_cannot_be_sealed_is_answered_as_it_always_was(tmp_path, own, monkeypatch):

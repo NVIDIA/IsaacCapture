@@ -249,8 +249,14 @@ discarding are one press, and so is a click on any button. A command that
 cannot run — no operator entered, no camera ready, no task set — is rejected with the specific
 reason, and a take's outcome is
 reported once its check actually completes, not assumed from the stop command alone. A take's
-data ends at the press that stops it; it is then sealed and checked, the page says it is being
-saved, and the next take can start once that is done. A take's data begins at the press that
+data ends at the press that stops it; the page says it is being saved until it is safe on disk
+(written out, its encoders released, its files synced), and the next take can start then. Its
+checks follow, one take at a time in the order recorded and never beside a take that is being
+started, recorded or stopped; until they end the page says the take is being checked, and the
+batch's counts change when they do. An outcome that arrives during a later take and is not simply
+"kept" stays on the page until the operator marks it seen. A backend that stops with takes still
+to be checked finds them sealed at its next start and lists them to be recovered, under the rule
+that a take recorded with another configuration is not finished silently. A take's data begins at the press that
 starts it: the recorder holds what is captured while it opens the take's files. For video from a
 LiveKit room it stands in the room between takes, so that a take joins nothing; while it is not in
 the room Record is refused with the reason. The outcome

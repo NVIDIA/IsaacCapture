@@ -79,6 +79,7 @@ const BY_OUTCOME: Record<ShownOutcome, Partial<EpisodeResultSummary>> = {
   rejected_data_kept: { qcDecision: "SKIPPED", reasons: [INTEGRITY_FAILED], location: `${SESSION}/episode_1.pending` },
   discarded: { location: null, durationMs: 0 },
   interrupted: { reasons: [CAMERA_STOPPED], issues: [CAMERA_STOPPED], location: `${SESSION}/episode_1.pending`, durationMs: 1000 },
+  checking: { location: `${SESSION}/episode_1.pending` },
   unknown: { reportedAs: "archived" },
 };
 
@@ -179,6 +180,8 @@ export function recordingSnapshot(overrides: Partial<RecordingSnapshot> = {}): R
     rejectedCount: 0,
     lastResult: null,
     pendingTakes: [],
+    checkingTakes: [],
+    checkedTakes: [],
     readyToRecord: true,
     notReadyReason: null,
     revision: 1,

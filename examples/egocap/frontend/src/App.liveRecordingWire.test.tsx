@@ -105,6 +105,8 @@ const activeSnapshot: RecordingSnapshot = {
   rejectedCount: 0,
   lastResult: null,
   pendingTakes: [],
+  checkingTakes: [],
+  checkedTakes: [],
   readyToRecord: true,
   notReadyReason: null,
   revision: 0,

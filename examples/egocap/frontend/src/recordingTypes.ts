@@ -33,7 +33,7 @@ export type RecordingEpisodePhase =
  * `flagged` and `quarantined` were both marked bad by the capture checks, the first left with its session and the
  * second set apart; `rejected` lost its media, `rejected_data_kept` did not; `interrupted` waits to be recovered
  * or discarded. */
-export type TakeOutcome = "kept" | "flagged" | "quarantined" | "rejected" | "rejected_data_kept" | "discarded" | "interrupted";
+export type TakeOutcome = "kept" | "flagged" | "quarantined" | "rejected" | "rejected_data_kept" | "discarded" | "interrupted" | "checking";
 
 /** A take's outcome as the page shows it: one the backend named, or `unknown` when its report is not one this
  * page can vouch for. Nothing but a report that says `kept` and agrees with itself is ever shown as kept. */
@@ -183,6 +183,12 @@ export interface RecordingSnapshot {
   rejectedCount: number;
   /** What became of the take that last ended or was last resolved; null in a batch with none yet. */
   lastResult: EpisodeResultSummary | null;
+  /** The batch's takes that are safe on disk and whose checks have not ended, in the order recorded. Record is
+   * offered while they are checked; each one's outcome follows. */
+  checkingTakes: readonly string[];
+  /** The outcomes that came in after Record was offered again and were not simply "kept", oldest first, for the
+   * whole batch: a take rejected while the next one was recorded is still said here. */
+  checkedTakes: readonly EpisodeResultSummary[];
   /** Every take that waits for the operator: first the open session's unresolved one, then its takes the
    * integrity check rejected with their data kept, then what earlier sessions of this station left behind, which
    * can be many and of any day. */

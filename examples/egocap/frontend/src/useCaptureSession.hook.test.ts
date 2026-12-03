@@ -681,6 +681,8 @@ describe("useCaptureSession (effect integration)", () => {
       rejectedCount: 0,
       lastResult: null,
       pendingTakes: [],
+      checkingTakes: [],
+      checkedTakes: [],
       readyToRecord: false,
       notReadyReason: null, // this wire body predates the reason, so none
       revision: 0,

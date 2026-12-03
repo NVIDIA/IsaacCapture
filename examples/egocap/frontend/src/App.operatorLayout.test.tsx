@@ -71,6 +71,8 @@ function recording(overrides: Partial<RecordingSnapshot> = {}): RecordingSnapsho
     rejectedCount: 0,
     lastResult: null,
     pendingTakes: [],
+    checkingTakes: [],
+    checkedTakes: [],
     readyToRecord: true,
     notReadyReason: null,
     revision: 1,

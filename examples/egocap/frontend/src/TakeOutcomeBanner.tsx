@@ -12,6 +12,8 @@
  * summary, which lists them.
  */
 
+import { useState } from "react";
+
 import { formatElapsed } from "./formatElapsed";
 import { OutcomeIcon } from "./outcomeMarks";
 import { PendingTakeActions, type PendingAction } from "./PendingTakeActions";
@@ -113,6 +115,20 @@ function ResultBlock({ result, pending, commands }: { result: EpisodeResultSumma
   );
 }
 
+/** The outcome of a take that was checked after Record was offered again, with the button that puts it away. */
+function LaterBlock({ result, onSeen }: { result: EpisodeResultSummary; onSeen: () => void }) {
+  const { shape } = OUTCOME_VIEW[result.outcome];
+  return (
+    <section className={`take-outcome take-outcome--${shape}`} aria-label="Take checked afterwards">
+      <OutcomeIcon shape={shape} className="take-outcome-icon" />
+      <TakeResultBody result={result} />
+      <button type="button" className="recording-button recording-button--secondary recording-button--small" onClick={onSeen}>
+        Seen
+      </button>
+    </section>
+  );
+}
+
 /** The open session's unresolved take when the last result is about another take: it still holds Record. */
 function HeldBlock({ take, commands }: { take: PendingTake; commands: PendingTakeCommands }) {
   // A row the page could not read is not called interrupted: all it knows is that the backend says it holds Record.
@@ -151,20 +167,42 @@ export interface TakeOutcomeAreaProps {
 /** Everything the recording screen says about takes that have ended: the open session's unresolved take, the last
  * result, and how many other takes wait. Nothing while a take is being recorded. */
 export function TakeOutcomeArea({ snapshot, commands, onReviewEarlier }: TakeOutcomeAreaProps) {
+  // The outcomes the operator has said were seen, by take. Kept by the page: a reload shows them again.
+  const [seen, setSeen] = useState<ReadonlySet<string>>(new Set());
   if (snapshot === null) return null;
-  // Once the next take starts, the screen is about that take.
-  if (snapshot.episodePhase !== "IDLE" && snapshot.episodePhase !== "RECOVERY_REQUIRED") return null;
+  const between = snapshot.episodePhase === "IDLE" || snapshot.episodePhase === "RECOVERY_REQUIRED";
+  const shown = between ? snapshot.lastResult : null;
+  // An outcome that came in after Record was offered again stays until it is marked seen, whatever is being
+  // recorded: a take rejected during the next one must not pass unnoticed. Not twice beside the last result.
+  const later = snapshot.checkedTakes.filter((result) => !seen.has(result.episodeId) && result.episodeId !== shown?.episodeId);
+  const waiting = snapshot.checkingTakes.filter((episodeId) => episodeId !== shown?.episodeId).length;
+  const afterwards = (
+    <>
+      {later.map((result) => (
+        <LaterBlock key={result.episodeId} result={result} onSeen={() => setSeen((before) => new Set([...before, result.episodeId]))} />
+      ))}
+      {waiting > 0 && (
+        <p className="take-outcome-earlier" role="status">
+          <OutcomeIcon shape="pending" />
+          <span>{waiting === 1 ? "1 earlier take is still being checked." : `${waiting} earlier takes are still being checked.`}</span>
+        </p>
+      )}
+    </>
+  );
+  // Once the next take starts, the screen is about that take, but for what its predecessors turned out to be.
+  if (!between) return later.length > 0 || waiting > 0 ? <div className="take-outcome-area">{afterwards}</div> : null;
   const last = snapshot.lastResult;
   // A row with no id is one the page could not read: it is nobody's result.
   const lastPending = last === null ? null : (snapshot.pendingTakes.find((take) => take.episodeId !== "" && take.episodeId === last.episodeId) ?? null);
   const held = snapshot.pendingTakes.find((take) => take.current && take !== lastPending) ?? null;
   // The rest hold nothing: a rejected take with its data kept, what earlier sessions left, a row that was not read.
   const others = snapshot.pendingTakes.filter((take) => take !== lastPending && take !== held).length;
-  if (last === null && held === null && others === 0) return null;
+  if (last === null && held === null && others === 0 && later.length === 0 && waiting === 0) return null;
   // "Other" only when a waiting take is shown above, so the count is not read as including that one.
   const other = held !== null || lastPending !== null ? "other " : "";
   return (
     <div className="take-outcome-area">
+      {afterwards}
       {held !== null && <HeldBlock take={held} commands={commands} />}
       {last !== null && <ResultBlock result={last} pending={lastPending} commands={commands} />}
       {others > 0 && (

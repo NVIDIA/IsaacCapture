@@ -274,9 +274,9 @@ def spy_on_service(monkeypatch, events: list[str]) -> list[tuple[str, dict]]:
         calls.append((episode_id, timing))
         return set_timing(self, episode_id, timing)
 
-    async def recording_stop(self, episode_id):
+    async def recording_stop(self, episode_id, **how):
         events.append("stop_episode")
-        return await stop(self, episode_id)
+        return await stop(self, episode_id, **how)
 
     monkeypatch.setattr(RecordingService, "set_episode_timing", recording_set_timing)
     monkeypatch.setattr(RecordingService, "stop_episode", recording_stop)
