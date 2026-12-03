@@ -58,6 +58,7 @@ from .take_outcome import (
     REJECTED,
     REJECTED_DATA_KEPT,
     SETUP_NOT_KNOWN_YET,
+    STILL_RUNNING_AFTER_KILL,
     STILL_RUNNING_AFTER_RETRY,
     STORAGE_SENTENCES,
     describe_pending,
@@ -788,7 +789,9 @@ class RecordingContext:
         if listed is None:
             return "rejected", _NOT_PENDING
         discarding = command.action == "discard_pending"
-        if needs_restart(listed.episode) and not discarding:
+        # Read before the step: afterwards the take's notes say the same whether this kill was the first.
+        killed_before = needs_restart(listed.episode)
+        if killed_before and not discarding:
             # Never recoverable. A discard goes through: the recorder tries again to stop the encoder.
             return "rejected", NOT_RECOVERABLE_ENCODER_RUNNING
         resolve = (
@@ -820,9 +823,9 @@ class RecordingContext:
             take.episode.episode_id == episode_id and needs_restart(take.episode)
             for take in self.coordinator.pending_takes()
         ):
-            # The recorder ran the discard and the encoder outlived the kill again: the take still waits, which
-            # "ok" would not say.
-            return "rejected", STILL_RUNNING_AFTER_RETRY
+            # The recorder ran the discard and the encoder outlived the kill: the take still waits, which "ok"
+            # would not say. Only a second kill that failed leaves the restart as the one thing to do.
+            return "rejected", STILL_RUNNING_AFTER_RETRY if killed_before else STILL_RUNNING_AFTER_KILL
         return "ok", None
 
 

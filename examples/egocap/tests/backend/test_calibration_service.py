@@ -3327,6 +3327,27 @@ async def test_a_tools_take_kept_while_its_encoder_exits_abnormally_waits_and_a_
     await records_again(world)
 
 
+async def test_the_first_discard_that_finds_the_encoder_outliving_its_kill_says_to_discard_again(
+    real_with_cameras, monkeypatch
+):
+    """A waiting take whose encoder was never killed is discarded, and the encoder outlives that kill. It was
+    killed once, so the answer says to discard again, as the take's row does, and not that it was killed again
+    and only a restart is left; the second discard that fails says that."""
+    world = real_with_cameras
+    encoders(monkeypatch, EncoderExitsAbnormally)
+    assert (await world.service.start_recording(CAMERA_TAKE))["phase"] == "recording"
+    episode_id = world.context.snapshot()["current_episode_id"]
+    await world.service.stop_recording()
+    assert waiting_row(world)["needs_restart"] is False
+    monkeypatch.setattr(EncoderExitsAbnormally, "abandon", EncoderSurvivesTheKill.abandon)
+    first = await page(world, "discard_pending", episode_id=episode_id)
+    assert first == ("rejected", take_outcome.STILL_RUNNING_AFTER_KILL)
+    assert first[1].endswith("Discard the take again; if that fails, restart the backend.")
+    assert "again, so" not in first[1] and waiting_row(world)["needs_restart"] is True
+    second = await page(world, "discard_pending", episode_id=episode_id)
+    assert second == ("rejected", take_outcome.STILL_RUNNING_AFTER_RETRY)
+
+
 async def test_a_take_that_fails_to_start_is_shown_as_the_last_take_and_a_discard_removes_it(
     real_with_cameras, monkeypatch
 ):

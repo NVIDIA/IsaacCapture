@@ -40,6 +40,7 @@ from .recording_adapter import MANUS_GLOVE_SOURCE, PICO_CONTROLLER_SOURCE
 __all__ = [
     "NEEDS_RESTART",
     "NOT_RECOVERABLE_ENCODER_RUNNING",
+    "STILL_RUNNING_AFTER_KILL",
     "STILL_RUNNING_AFTER_RETRY",
     "OUTCOMES",
     "STORAGE_SENTENCES",
@@ -314,6 +315,9 @@ NEEDS_RESTART = (
     "again to stop it and removes the take. If that fails, restart the backend; the take is then listed among "
     "the takes waiting for a decision, where it can be discarded."
 )
+#: What a discard is answered with when it is the first to find the encoder outliving its kill: the take's row
+#: says the same, and another Discard may well end it, so nothing here says yet that only a restart is left.
+STILL_RUNNING_AFTER_KILL = _ENCODER_RUNNING
 #: What a discard of such a take is answered with when the encoder outlived the kill once more.
 STILL_RUNNING_AFTER_RETRY = (
     "The take's video encoder is still running after it was killed again, so the take was kept. Restart the "
