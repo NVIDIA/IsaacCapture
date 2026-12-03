@@ -85,9 +85,9 @@ export const FINGERTIPS_NOT_HELD_MM = 1000;
 export function fingertipsHeldWords(fit: HandFit, installWithinMm: number | undefined): string | null {
   const spread = fit.fingertip_sigma_mm;
   if (typeof spread !== "number" || !Number.isFinite(spread)) return null;
-  const needed = typeof installWithinMm === "number" ? `; an install needs ${installWithinMm} mm or less` : "";
-  if (spread >= FINGERTIPS_NOT_HELD_MM) return `fingertips not held by these clicks${needed}`;
-  return `fingertips held to ±${spread < 10 ? spread.toFixed(1) : spread.toFixed(0)} mm${needed}`;
+  const needed = typeof installWithinMm === "number" ? ` (needs ${installWithinMm} mm or less)` : "";
+  if (spread >= FINGERTIPS_NOT_HELD_MM) return `Fingertips not held by these clicks${needed}`;
+  return `Fingertips held to ±${spread < 10 ? spread.toFixed(1) : spread.toFixed(0)} mm${needed}`;
 }
 
 /** `GET /api/calibration/glove/session`, and the reply to creating, fitting, resetting and installing it. */

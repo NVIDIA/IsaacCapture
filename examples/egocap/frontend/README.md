@@ -491,14 +491,15 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
     fingertips on sampled frames, fit, install. The labelling step says which description of the head camera the
     hands are projected with: the corrected picture's for a take recorded corrected, else the camera as calibrated.
     Before any click, a band across the top of the labelling surface shows the session's `warnings` as sent and
-    the instruction to check that the controller axes sit on the real controllers. Each fitted hand's row shows
-    the clicks and frames its fit rests on, as the backend counted them, how firmly those clicks hold the
-    fingertips (`fingertip_sigma_mm`, beside what an install needs), the backend's word for the fit beside
-    its error (**PASS** or **REVIEW**, with the backend's sentence under a fit to review; the page judges no fit
-    itself) and the offset the fit left. The Fit
-    card says where the fit starts: from the installed offsets, or with each hand first drawn as a controller is
-    usually worn on a glove, because none are installed (by the overview's list of files) or because the
-    installed ones could not be started from; where the
+    the instruction to check that the controller axes sit on the real controllers. The Fit card shows each
+    hand as one block: on its face the hand's name, its state (the backend's word for the fit: **Good** for
+    `pass`, **Needs more** for `review`; the page judges no fit itself), how firmly the clicks hold the
+    fingertips (`fingertip_sigma_mm`, with what an install needs) and at most one sentence on what to do next,
+    which for a fit is the backend's; behind its Details, closed by default, the clicks placed, the fit's error
+    with the clicks and frames it rests on as the backend counted them, and the offset the fit left. A hand that
+    may still be turned by hand has its Roll and Swing buttons in its block. One line under the card's title
+    says where the fit starts: from the installed offsets, from how a controller is usually worn, or that the
+    installed ones could not be started from (by the overview's list of files); where the
     session warns of its offsets, the warning is the only statement. An install
     whose file went in while the calibration log could not be written (a 503 that carries `installed: true`) is
     shown as installed, with the backend's sentence beside it.

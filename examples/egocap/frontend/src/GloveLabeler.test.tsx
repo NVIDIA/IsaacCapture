@@ -109,7 +109,11 @@ const held = (control: HTMLElement) => control.getAttribute("aria-disabled") ===
 const instruction = () => document.querySelector(".glove-instruction")?.textContent;
 const frameSrc = () => screen.getByRole("img").getAttribute("src");
 const lines = (selector: string) => Array.from(overlay().querySelectorAll(selector)).map((line) => ["x1", "y1", "x2", "y2"].map((name) => Number(line.getAttribute(name))));
-const handRows = () => within(screen.getByRole("list", { name: "Hands" })).getAllByRole("listitem").map((row) => Array.from(row.children).map((part) => part.textContent));
+const handItems = () => within(screen.getByRole("list", { name: "Hands" })).getAllByRole("listitem");
+/** What each hand's block shows on its face: the hand's name, its state, then the figure and the sentence it has. */
+const handRows = () => handItems().map((row) => Array.from(row.querySelectorAll(".glove-hand-face > *")).map((part) => part.textContent));
+/** What each hand's block keeps behind Details: the clicks placed, what the fit rests on, and its offset. */
+const handDetails = () => handItems().map((row) => Array.from(row.querySelectorAll("details > span")).map((part) => part.textContent));
 
 /** A fingertip's button in the picker beside the picture, by the hand and finger it is for. */
 const pick = (name: string) => screen.getByRole("button", { name: new RegExp(`^Pick ${name.toLowerCase()}, `) }) as HTMLButtonElement;
@@ -1616,132 +1620,190 @@ describe("moving between frames", () => {
 });
 
 describe("fitting", () => {
-  const NONE_INSTALLED = "No offsets are installed on this station, so each hand is first drawn as a controller is usually worn on a glove. The fit does not depend on that.";
-  /** What the Fit card says of where the fit starts: the notes ahead of its list of hands. */
-  const startSaid = () => Array.from(screen.getByRole("region", { name: "Fit" }).querySelectorAll(":scope > p.settings-note")).map((note) => note.textContent);
+  const FROM_NOMINAL = "Starts from how a controller is usually worn.";
+  const NOT_STARTED_FROM = "The offsets installed on this station could not be started from.";
+  /** What the Fit card says of where the fit starts: the one line under its title. */
+  const startSaid = () => Array.from(screen.getByRole("region", { name: "Fit" }).querySelectorAll(":scope > p")).map((note) => note.textContent);
 
-  it("says where the fit starts from", async () => {
+  it("says where the fit starts from, in the one line under the card's title", async () => {
     const { unmount } = renderLabeler();
-    expect(startSaid()).toEqual([NONE_INSTALLED]);
+    expect(startSaid()).toEqual([FROM_NOMINAL]);
     // Nothing on the surface says the fit starts from zero, or that the hand is drawn from what the take shows.
     expect(document.querySelector(".glove-labeler")?.textContent).not.toMatch(/starts from zero|take suggests/);
     unmount();
     renderLabeler({ session: GLOVE_SESSION_FROM_INSTALLED, offsetsInstalled: true });
-    expect(startSaid()).toEqual(["The fit starts from the offsets installed on this station."]);
+    expect(startSaid()).toEqual(["Starts from the offsets installed on this station."]);
   });
 
   it("leaves the session's warning as the one statement when offsets are installed and the fit does not start from them", async () => {
     // Offsets made with another tracking source: installed, and not started from. The band above says why.
     renderLabeler({ session: { ...GLOVE_SESSION_FIXTURE, warnings: [UNTRUSTED_OFFSETS_WARNING] }, offsetsInstalled: true });
     expect(within(screen.getByRole("group", { name: "Before you click" })).getByRole("note").textContent).toBe(UNTRUSTED_OFFSETS_WARNING);
-    expect(startSaid()).toEqual([]);
-    expect(screen.queryByText(NONE_INSTALLED)).toBeNull();
+    expect(startSaid()).toEqual([FROM_NOMINAL]);
     // Said once on the whole surface: the page adds no sentence of its own on why the fit does not start from them.
-    expect(document.querySelector(".glove-labeler")?.textContent?.match(/does not start from/g)).toHaveLength(1);
+    expect(document.querySelector(".glove-labeler")?.textContent?.match(/does not start from|could not be started from/g)).toHaveLength(1);
     // Nor does any sentence still speak of a start from zero, or of a start read off the take.
     expect(document.querySelector(".glove-labeler")?.textContent).not.toMatch(/starts from zero|take suggests/);
-  });
-
-  it("still says that none are installed beside a warning of another kind, since none are", async () => {
-    renderLabeler({ session: { ...GLOVE_SESSION_FIXTURE, warnings: [JOINT_ORDER_WARNING] }, offsetsInstalled: false });
-    expect(startSaid()).toEqual([NONE_INSTALLED]);
   });
 
   it("says only that installed offsets could not be started from when the session gives no reason", async () => {
     // As with a file that is there and cannot be read: the session warns of nothing.
     renderLabeler({ offsetsInstalled: true });
-    expect(startSaid()).toEqual(["The offsets installed on this station could not be started from, so each hand is first drawn as a controller is usually worn on a glove. The fit does not depend on that."]);
+    expect(startSaid()).toEqual([NOT_STARTED_FROM]);
   });
 
-  it("no longer says that none are installed once this fit's offsets were installed, whatever a later fit makes of them", async () => {
+  it("no longer says that installed offsets could not be started from once this fit's own were installed", async () => {
     const sound = { ...GLOVE_SESSION_FIXTURE, fits: { left: { rms_px: 0.04, clicks: 9, frames: 3 }, right: { rms_px: 0.04, clicks: 15, frames: 3 } }, install: { allowed: true, reason: null } };
-    renderLabeler({ session: sound, clicks: THREE_LEFT });
+    renderLabeler({ session: sound, clicks: THREE_LEFT, offsetsInstalled: true });
     await findTip("Left index");
-    expect(startSaid()).toEqual([NONE_INSTALLED]);
+    expect(startSaid()).toEqual([NOT_STARTED_FROM]);
     fireEvent.click(button("Install"));
     await screen.findByText("✓ wrist_calibration_offsets.json was installed.");
-    expect(startSaid()).toEqual([]);
+    expect(startSaid()).toEqual([FROM_NOMINAL]);
     // A later fit changes the offsets as they stand; the station still has the ones installed before it.
     fireEvent.click(button("Fit"));
     await waitFor(() => expect(screen.queryByText("✓ wrist_calibration_offsets.json was installed.")).toBeNull());
-    expect(startSaid()).toEqual([]);
+    expect(startSaid()).toEqual([FROM_NOMINAL]);
     cleanup();
     // A session whose offsets were installed before the tool was opened again starts the same way.
-    renderLabeler({ session: { ...sound, installed: true } });
-    expect(startSaid()).toEqual([]);
+    renderLabeler({ session: { ...sound, installed: true }, offsetsInstalled: true });
+    expect(startSaid()).toEqual([FROM_NOMINAL]);
+  });
+
+  it("keeps the right side lean: one line under Fit, none under Install, and no paragraph on the turns", async () => {
+    renderLabeler();
+    await findTip("Left index");
+    const side = document.querySelector(".glove-labeler-side") as HTMLElement;
+    expect(Array.from(side.querySelectorAll("p")).map((line) => line.textContent)).toEqual([FROM_NOMINAL]);
+    // What Install writes is said on the button, and in the guide.
+    expect(button("Install").title).toBe("Writes wrist_calibration_offsets.json for this station and archives the file it replaces.");
+    expect(side.textContent).not.toMatch(/Works out|quarter turn|Writes |Place at least/);
   });
 
   it("holds Fit until one hand has three clicks, counting clicks on every frame", async () => {
     const { backend } = renderLabeler({ clicks: [click(0, "left", 0, 150, 190), click(5, "left", 1, 180, 190), click(0, "right", 0, 390, 190), click(2, "right", 1, 420, 190)] });
     await findTip("Left index");
     expect(held(button("Fit"))).toBe(true);
-    expect(screen.getByText("Place at least three clicks for one hand to fit.")).toBeTruthy();
+    // Each hand says for itself what it still needs before it can be fitted.
     expect(handRows()).toEqual([
-      ["Left hand", "2 clicks placed", "not fitted yet"],
-      ["Right hand", "2 clicks placed", "not fitted yet"],
+      ["Left hand", "Not fitted yet", "Click at least three of this hand's fingertips, then press Fit."],
+      ["Right hand", "Not fitted yet", "Click at least three of this hand's fingertips, then press Fit."],
+    ]);
+    expect(handDetails()).toEqual([
+      ["2 clicks placed", "not fitted yet"],
+      ["2 clicks placed", "not fitted yet"],
     ]);
     fireEvent.click(button("Fit"));
     expect(backend.fit).not.toHaveBeenCalled();
     placeTip("Left middle", 210, 190);
     expect(held(button("Fit"))).toBe(false);
-    expect(screen.queryByText("Place at least three clicks for one hand to fit.")).toBeNull();
-    expect(handRows()[0]).toEqual(["Left hand", "3 clicks placed", "not fitted yet"]);
+    expect(handRows()[0]).toEqual(["Left hand", "Not fitted yet", "Press Fit."]);
+    expect(handDetails()[0]).toEqual(["3 clicks placed", "not fitted yet"]);
   });
 
-  it("shows the backend's word beside each fit's error, and its sentence under a fit to review", async () => {
-    const POOR = "Does not match the clicks well: check for a click on the wrong fingertip, and that the controller axes follow the controllers. If they do not, repeat the headset calibration.";
+  it("shows the backend's grade as each hand's state, and its sentence under a fit that is not good yet", async () => {
+    const POOR = "Check for a click on the wrong fingertip, and that the controller axes follow the controllers.";
     const graded = { ...GLOVE_SESSION_FIXTURE, fits: { left: { rms_px: 118.8, clicks: 12, frames: 4, grade: "review", review: POOR }, right: { rms_px: 4.3, clicks: 9, frames: 3, grade: "pass", review: null } } } as GloveSession;
     renderLabeler({ session: graded });
     await findTip("Left index");
-    const [left, right] = handRows();
-    // The word comes straight after the error it is about; the offset the fit left the hand with comes last.
-    expect(left).toEqual(["Left hand", "0 clicks placed", "RMS 118.8 px over 12 clicks on 4 frames", "REVIEW", POOR, NO_OFFSET_WORDS]);
-    expect(right).toEqual(["Right hand", "0 clicks placed", "RMS 4.3 px over 9 clicks on 3 frames", "PASS", NO_OFFSET_WORDS]);
+    expect(handRows()).toEqual([
+      ["Left hand", "Needs more", POOR],
+      ["Right hand", "Good"],
+    ]);
+    // The error, the counts and the offset the fit left the hand with are behind Details.
+    expect(handDetails()).toEqual([
+      ["0 clicks placed", "RMS 118.8 px over 12 clicks on 4 frames", NO_OFFSET_WORDS],
+      ["0 clicks placed", "RMS 4.3 px over 9 clicks on 3 frames", NO_OFFSET_WORDS],
+    ]);
     // The word is text; the class only colours it.
-    expect(screen.getByText("REVIEW").className).toBe("glove-grade glove-grade--review");
-    expect(screen.getByText("PASS").className).toBe("glove-grade glove-grade--pass");
+    expect(screen.getByText("Needs more").className).toBe("glove-grade glove-grade--review");
+    expect(screen.getByText("Good").className).toBe("glove-grade glove-grade--pass");
+    expect(screen.getByText(POOR).className).toBe("settings-note glove-todo tone-warning");
   });
 
-  it("judges no fit itself: one the backend did not grade gets no word and no sentence, however large its error", async () => {
+  it("holds on each hand's face its state, the one figure and at most one sentence, and behind Details the rest", async () => {
+    const TURNED = "Click this hand on frames where it is turned differently.";
+    const fitted = { ...GLOVE_SESSION_FIXTURE, turnable: ["right"], install_within_fingertip_mm: 8, fits: { left: { rms_px: 1.9, clicks: 5, frames: 1, fingertip_sigma_mm: 48.2, grade: "review", review: TURNED }, right: null } } as GloveSession;
+    const { unmount } = renderLabeler({ session: fitted, clicks: [click(0, "left", 0, 150, 190)] });
+    await findTip("Left index");
+    const [left, right] = handItems();
+    // Needs more: the name, the state, the figure with what an install needs, one sentence. No count, error or offset.
+    expect(handRows()[0]).toEqual(["Left hand", "Needs more", "Fingertips held to ±48 mm (needs 8 mm or less)", TURNED]);
+    expect(left.querySelector(".glove-hand-face")?.textContent).not.toMatch(/RMS|px|click|frame |Offset|°/);
+    // Not fitted: the name, the state and what to do; no figure, since no fit gave one.
+    expect(handRows()[1]).toEqual(["Right hand", "Not fitted yet", "Click at least three of this hand's fingertips, then press Fit."]);
+    // The details are closed until asked for, and hold the count, the error and the fitted offset.
+    for (const row of [left, right]) expect((row.querySelector("details") as HTMLDetailsElement).open).toBe(false);
+    expect(handDetails()).toEqual([
+      ["1 click placed", "RMS 1.9 px over 5 clicks on 1 frame", NO_OFFSET_WORDS],
+      ["0 clicks placed", "not fitted yet"],
+    ]);
+    expect(Array.from(document.querySelectorAll(".glove-hands summary")).map((summary) => [summary.textContent, summary.getAttribute("aria-label")])).toEqual([
+      ["Details", "Left hand details"],
+      ["Details", "Right hand details"],
+    ]);
+    // Only the hand that may still be turned has its two buttons, in its own block.
+    expect(Array.from(document.querySelectorAll(".glove-hands button")).map((control) => control.getAttribute("aria-label"))).toEqual(["Roll the right hand", "Swing the right hand"]);
+    expect(right.contains(button("Roll the right hand"))).toBe(true);
+    unmount();
+    // Good: the name, the state and the figure, and no sentence.
+    renderLabeler({ session: { ...fitted, fits: { left: { rms_px: 2.3, clicks: 25, frames: 5, fingertip_sigma_mm: 3.14, grade: "pass", review: null }, right: null } } as GloveSession });
+    await findTip("Left index");
+    expect(handRows()[0]).toEqual(["Left hand", "Good", "Fingertips held to ±3.1 mm (needs 8 mm or less)"]);
+  });
+
+  it("asks nothing for a hand left at its installed offset", async () => {
+    renderLabeler({ session: GLOVE_SESSION_FROM_INSTALLED, offsetsInstalled: true, clicks: THREE_LEFT });
+    await findTip("Left index");
+    expect(handRows()).toEqual([
+      ["Left hand", "As installed"],
+      ["Right hand", "As installed"],
+    ]);
+  });
+
+  it("judges no fit itself: one the backend did not grade is only said to be fitted, however large its error", async () => {
     const ungraded = { ...GLOVE_SESSION_FIXTURE, fits: { left: { rms_px: 118.8, clicks: 12 }, right: { rms_px: 4.3, clicks: 9, grade: "excellent" } } } as unknown as GloveSession;
     renderLabeler({ session: ungraded });
     await findTip("Left index");
-    const [left, right] = handRows();
-    expect(left).toEqual(["Left hand", "0 clicks placed", "RMS 118.8 px over 12 clicks", NO_OFFSET_WORDS]);
     // A word this page does not know is not shown as one it does.
-    expect(right).toEqual(["Right hand", "0 clicks placed", "RMS 4.3 px over 9 clicks", NO_OFFSET_WORDS]);
-    expect(screen.queryByText(/Does not match the clicks well/)).toBeNull();
+    expect(handRows()).toEqual([
+      ["Left hand", "Fitted"],
+      ["Right hand", "Fitted"],
+    ]);
+    expect(handDetails()[0]).toEqual(["0 clicks placed", "RMS 118.8 px over 12 clicks", NO_OFFSET_WORDS]);
+    expect(screen.getByText("Fitted", { selector: ".glove-hand--left *" }).className).toBe("glove-grade glove-grade--ungraded");
   });
 
-  it("shows a fit to review without a sentence when the backend gives none", async () => {
+  it("shows a fit that is not good yet without a sentence when the backend gives none", async () => {
     const terse = { ...GLOVE_SESSION_FIXTURE, fits: { left: { rms_px: 9.9, clicks: 12, grade: "review" }, right: null } } as GloveSession;
     renderLabeler({ session: terse });
     await findTip("Left index");
-    expect(handRows()[0]).toEqual(["Left hand", "0 clicks placed", "RMS 9.9 px over 12 clicks", "REVIEW", NO_OFFSET_WORDS]);
+    expect(handRows()[0]).toEqual(["Left hand", "Needs more"]);
   });
 
   it("shows how firmly each fit's clicks hold the fingertips, with what an install needs, and the figure falls with the next fit", async () => {
-    const LOOSE = "These clicks do not pin the hand down: its fingertips could be about 14 mm from where they are drawn, and an install needs 8 mm or less. Click on frames where the hand is held differently (turned, tilted, nearer, farther), and on fingertips that are not in a line.";
+    const LOOSE = "Click this hand on frames where it is held differently (turned, tilted, nearer, farther).";
     const fitted = (left: object, right: object | null) => ({ ...GLOVE_SESSION_FIXTURE, install_within_fingertip_mm: 8, fits: { left, right } }) as GloveSession;
     const first = fitted({ rms_px: 2.1, clicks: 15, frames: 3, fingertip_sigma_mm: 14.2, grade: "review", review: LOOSE }, { rms_px: 1.9, clicks: 5, frames: 1, fingertip_sigma_mm: 1000, grade: "review" });
     const backend = fakeGloveBackend({ session: first });
     backend.fit.mockResolvedValue(fitted({ rms_px: 2.3, clicks: 25, frames: 5, fingertip_sigma_mm: 3.14, grade: "pass", review: null }, null));
     renderLabeler({ backend, session: first, clicks: THREE_LEFT });
     await findTip("Left index");
-    // A low error and a loose hold side by side: the figure and the bar it is held to, then the word and why.
-    expect(handRows()[0]).toEqual(["Left hand", "3 clicks placed", "RMS 2.1 px over 15 clicks on 3 frames", "fingertips held to ±14 mm; an install needs 8 mm or less", "REVIEW", LOOSE, NO_OFFSET_WORDS]);
+    // The figure and the bar it is held to, then what to do about it.
+    expect(handRows()[0]).toEqual(["Left hand", "Needs more", "Fingertips held to ±14 mm (needs 8 mm or less)", LOOSE]);
     // Clicks that leave a direction free have no figure worth reading.
-    expect(handRows()[1]).toEqual(["Right hand", "0 clicks placed", "RMS 1.9 px over 5 clicks on 1 frame", "fingertips not held by these clicks; an install needs 8 mm or less", "REVIEW", NO_OFFSET_WORDS]);
+    expect(handRows()[1]).toEqual(["Right hand", "Needs more", "Fingertips not held by these clicks (needs 8 mm or less)"]);
     fireEvent.click(button("Fit"));
-    await waitFor(() => expect(handRows()[0]).toEqual(["Left hand", "3 clicks placed", "RMS 2.3 px over 25 clicks on 5 frames", "fingertips held to ±3.1 mm; an install needs 8 mm or less", "PASS", NO_OFFSET_WORDS]));
+    await waitFor(() => expect(handRows()[0]).toEqual(["Left hand", "Good", "Fingertips held to ±3.1 mm (needs 8 mm or less)"]));
+    expect(handDetails()[0]).toEqual(["3 clicks placed", "RMS 2.3 px over 25 clicks on 5 frames", NO_OFFSET_WORDS]);
   });
 
   it("says how firmly the fingertips are held without a bar when the backend names none, and nothing when it gives no figure", async () => {
     const session = { ...GLOVE_SESSION_FIXTURE, fits: { left: { rms_px: 2.1, clicks: 15, frames: 3, fingertip_sigma_mm: 9.96 }, right: { rms_px: 2.1, clicks: 15, frames: 3, fingertip_sigma_mm: "loose" } } } as unknown as GloveSession;
     renderLabeler({ session });
     await findTip("Left index");
-    expect(handRows()[0]).toEqual(["Left hand", "0 clicks placed", "RMS 2.1 px over 15 clicks on 3 frames", "fingertips held to ±10.0 mm", NO_OFFSET_WORDS]);
-    expect(handRows()[1]).toEqual(["Right hand", "0 clicks placed", "RMS 2.1 px over 15 clicks on 3 frames", NO_OFFSET_WORDS]);
+    expect(handRows()[0]).toEqual(["Left hand", "Fitted", "Fingertips held to ±10.0 mm"]);
+    expect(handRows()[1]).toEqual(["Right hand", "Fitted"]);
   });
 
   it("sends every click, shows each fitted hand's RMS, the clicks and frames it rests on and its offset, and reads the frame's hands again with the new offsets", async () => {
@@ -1750,8 +1812,8 @@ describe("fitting", () => {
     await findTip("Left index");
     expect(backend.sample).toHaveBeenCalledTimes(1);
     fireEvent.click(button("Fit"));
-    await waitFor(() => expect(handRows()[0]).toEqual(["Left hand", "3 clicks placed", "RMS 4.3 px over 3 clicks on 1 frame", FITTED_OFFSET_WORDS]));
-    expect(handRows()[1]).toEqual(["Right hand", "1 click placed", "not fitted yet"]);
+    await waitFor(() => expect(handDetails()[0]).toEqual(["3 clicks placed", "RMS 4.3 px over 3 clicks on 1 frame", FITTED_OFFSET_WORDS]));
+    expect(handDetails()[1]).toEqual(["1 click placed", "not fitted yet"]);
     expect(backend.fit).toHaveBeenCalledTimes(1);
     // With the id of the session the clicks were placed on, so one built since would refuse them.
     expect(backend.fit).toHaveBeenCalledWith("tok", all, GLOVE_SESSION_ID);
@@ -1823,7 +1885,7 @@ describe("fitting", () => {
     expect(changes).toEqual([]);
     expect(lists).toEqual([]);
     expect(backend.sample).toHaveBeenCalledTimes(1);
-    expect(handRows()[0]).toEqual(["Left hand", "3 clicks placed", "not fitted yet"]);
+    expect(handRows()[0]).toEqual(["Left hand", "Not fitted yet", "Press Fit."]);
   });
 });
 
@@ -1836,9 +1898,9 @@ describe("whether a fit rests on enough to be installed", () => {
     const sound = { ...GLOVE_SESSION_FIXTURE, fits: { left: { rms_px: 0.04, clicks: 9, frames: 3 }, right: { rms_px: 0.04, clicks: 15, frames: 3 } }, install: { allowed: true, reason: null } };
     const { unmount } = renderLabeler({ session: sound });
     await findTip("Left index");
-    expect(handRows()).toEqual([
-      ["Left hand", "0 clicks placed", "RMS 0.0 px over 9 clicks on 3 frames", NO_OFFSET_WORDS],
-      ["Right hand", "0 clicks placed", "RMS 0.0 px over 15 clicks on 3 frames", NO_OFFSET_WORDS],
+    expect(handDetails()).toEqual([
+      ["0 clicks placed", "RMS 0.0 px over 9 clicks on 3 frames", NO_OFFSET_WORDS],
+      ["0 clicks placed", "RMS 0.0 px over 15 clicks on 3 frames", NO_OFFSET_WORDS],
     ]);
     expect(held(button("Install"))).toBe(false);
     expect(screen.queryByText(/before trusting/)).toBeNull();
@@ -1848,7 +1910,7 @@ describe("whether a fit rests on enough to be installed", () => {
     const { backend } = renderLabeler({ session: loose });
     await findTip("Left index");
     // What the fit rests on is shown as the backend counted it, beside the backend's word on whether that is enough.
-    expect(handRows()[0]).toEqual(["Left hand", "0 clicks placed", "RMS 0.0 px over 3 clicks on 1 frame", NO_OFFSET_WORDS]);
+    expect(handDetails()[0]).toEqual(["0 clicks placed", "RMS 0.0 px over 3 clicks on 1 frame", NO_OFFSET_WORDS]);
     expect([held(button("Install")), screen.getByText(LOOSE).className]).toEqual([true, "settings-note tone-warning"]);
     fireEvent.click(button("Install"));
     expect(backend.install).not.toHaveBeenCalled();
@@ -1858,16 +1920,16 @@ describe("whether a fit rests on enough to be installed", () => {
     const { offsets: _offsets, ...unplaced } = GLOVE_SESSION_FIXTURE;
     renderLabeler({ session: { ...unplaced, fits: { left: { rms_px: 4.3, clicks: 9 }, right: null } } as GloveSession });
     await findTip("Left index");
-    expect(handRows()).toEqual([
-      ["Left hand", "0 clicks placed", "RMS 4.3 px over 9 clicks"],
-      ["Right hand", "0 clicks placed", "not fitted yet"],
+    expect(handDetails()).toEqual([
+      ["0 clicks placed", "RMS 4.3 px over 9 clicks"],
+      ["0 clicks placed", "not fitted yet"],
     ]);
   });
 
   it("shows no offset for a hand that was not fitted: the offset is shown with the fit that made it", async () => {
     renderLabeler({ session: { ...GLOVE_SESSION_FROM_INSTALLED, offsets: { left: { rot_deg: [3, 2, 1], trans_m: [0.01, 0.02, 0.03] }, right: { rot_deg: [0, 0, 0], trans_m: [0, 0, 0] } } } });
     await findTip("Left index");
-    expect(handRows()[0]).toEqual(["Left hand", "0 clicks placed", "not fitted yet"]);
+    expect(handDetails()[0]).toEqual(["0 clicks placed", "not fitted yet"]);
   });
 
   it("says nothing of frames while clicks are placed, on however few frames: the fit's reply says what it rests on", async () => {
@@ -1875,7 +1937,7 @@ describe("whether a fit rests on enough to be installed", () => {
     const onFrames = (frames: number) => Array.from({ length: frames }, (_unused, sample) => click(sample, "left", 0, 150, 190));
     for (const frames of [1, 5, 6]) {
       const { unmount } = renderLabeler({ clicks: onFrames(frames) });
-      expect(handRows()[0]).toEqual(["Left hand", `${frames} click${frames === 1 ? "" : "s"} placed`, "not fitted yet"]);
+      expect(handDetails()[0]).toEqual([`${frames} click${frames === 1 ? "" : "s"} placed`, "not fitted yet"]);
       unmount();
     }
   });
@@ -1905,16 +1967,19 @@ describe("the clicks a fit covered", () => {
 });
 
 describe("turning a hand that is drawn the wrong way round", () => {
-  const turns = () => screen.queryByRole("group", { name: "Turn a hand drawn the wrong way round" });
-  const turnButtons = () => within(turns() as HTMLElement).getAllByRole("button").map((control) => control.getAttribute("aria-label"));
+  /** The groups of turn buttons, one in the block of each hand that may still be turned. */
+  const turns = () => screen.queryAllByRole("group", { name: /^Turn the drawn (left|right) hand$/ });
+  const turnButtons = () => turns().flatMap((group) => within(group).getAllByRole("button").map((control) => control.getAttribute("aria-label")));
 
   it("offers a roll and a swing for each hand the session says may still be turned, and says what they are for", async () => {
     renderLabeler();
     await findTip("Left index");
     expect(turnButtons()).toEqual(["Roll the left hand", "Swing the left hand", "Roll the right hand", "Swing the right hand"]);
-    expect(turns()?.querySelector("p")?.textContent).toBe(
-      "A hand that is drawn the wrong way round can be turned a quarter turn at a time until it is fitted: Roll turns it about its own length, Swing points its fingers another way. The fit tries every way round whether it is turned or not.",
-    );
+    // No paragraph explains them on the page: each button's title does, and the guide.
+    expect(turns().map((group) => [group.getAttribute("aria-label"), group.querySelector("p")])).toEqual([
+      ["Turn the drawn left hand", null],
+      ["Turn the drawn right hand", null],
+    ]);
     expect(button("Roll the left hand").title).toBe("Turn the drawn left hand a quarter turn about its own length: the fingers keep pointing the same way and the palm faces another");
     expect(button("Swing the right hand").title).toBe("Turn the drawn right hand a quarter turn end over end: the fingers point another way");
   });
@@ -1922,12 +1987,12 @@ describe("turning a hand that is drawn the wrong way round", () => {
   it("offers none for a session that starts from installed offsets, or from a backend that turns no hand", async () => {
     const { unmount } = renderLabeler({ session: GLOVE_SESSION_FROM_INSTALLED, offsetsInstalled: true });
     await findTip("Left index");
-    expect(turns()).toBeNull();
+    expect(turns()).toEqual([]);
     unmount();
     const { turnable: _turnable, ...silent } = GLOVE_SESSION_FIXTURE;
     renderLabeler({ session: silent });
     await findTip("Left index");
-    expect(turns()).toBeNull();
+    expect(turns()).toEqual([]);
   });
 
   it("turns the hand, reads the frame's hands again and keeps every click", async () => {
@@ -2026,9 +2091,9 @@ describe("resetting", () => {
     expect(backend.reset).toHaveBeenCalledWith("tok", GLOVE_SESSION_ID);
     expect(lists[lists.length - 1]).toEqual([]);
     expect(changes[changes.length - 1].change).toEqual({ kind: "reset" });
-    expect(handRows()).toEqual([
-      ["Left hand", "0 clicks placed", "not fitted yet"],
-      ["Right hand", "0 clicks placed", "not fitted yet"],
+    expect(handDetails()).toEqual([
+      ["0 clicks placed", "not fitted yet"],
+      ["0 clicks placed", "not fitted yet"],
     ]);
     await waitFor(() => expect(tip("Left thumb").getAttribute("transform")).toBe("translate(140 180)"));
     expect(backend.sample.mock.calls.map((call) => call[1])).toEqual([0, 0, 0]);
@@ -2102,7 +2167,7 @@ describe("installing", () => {
     await findTip("Left index");
     expect(screen.getByText("✓ wrist_calibration_offsets.json was installed.")).toBeTruthy();
     fireEvent.click(button("Fit"));
-    await waitFor(() => expect(handRows()[0][2]).toBe("RMS 4.3 px over 3 clicks on 1 frame"));
+    await waitFor(() => expect(handDetails()[0][1]).toBe("RMS 4.3 px over 3 clicks on 1 frame"));
     expect(screen.queryByText(/was installed/)).toBeNull();
   });
 
@@ -2442,7 +2507,7 @@ describe("a change the backend refuses as a conflict", () => {
     const { backend } = renderLabeler({ session: unnamed, clicks: THREE_LEFT });
     await findTip("Left index");
     fireEvent.click(button("Fit"));
-    await waitFor(() => expect(handRows()[0][2]).toBe("RMS 4.3 px over 3 clicks on 1 frame"));
+    await waitFor(() => expect(handDetails()[0][1]).toBe("RMS 4.3 px over 3 clicks on 1 frame"));
     expect(backend.fit).toHaveBeenCalledWith("tok", THREE_LEFT, undefined);
     expect(backend.sample).toHaveBeenCalledWith("tok", 0, expect.any(AbortSignal), undefined);
     expect(backend.frame).toHaveBeenCalledWith("tok", 0, expect.any(AbortSignal), undefined);

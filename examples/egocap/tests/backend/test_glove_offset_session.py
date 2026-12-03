@@ -310,16 +310,15 @@ class FakeFits:
 
 
 #: Why a fit is shown as REVIEW, as the session words each reason.
-REVIEW_AT_LIMIT = "Stopped at the furthest offset this tool fits."
+REVIEW_AT_LIMIT = (
+    "It stopped at the furthest offset this tool fits: strap the controller nearer the wrist and record again."
+)
 REVIEW_AMBIGUOUS = (
-    "These clicks fit the hand turned another way as well as this way, so the fit may be the wrong one of the "
-    "two. Label more frames that show the hand in other poses."
+    "Click this hand on frames where it is turned differently: these clicks fit it turned another way as well."
 )
-REVIEW_TOO_FEW = "Too few clicks or frames to judge it: at least 8 clicks over 3 frames."
-REVIEW_POOR = (
-    "Does not match the clicks well: check for a click on the wrong fingertip, and that the controller axes "
-    "follow the controllers. If they do not, repeat the headset calibration."
-)
+REVIEW_TOO_FEW = "Click this hand on more frames: at least 8 clicks over 3 frames."
+REVIEW_LOOSE = "Click this hand on frames where it is held differently (turned, tilted, nearer, farther)."
+REVIEW_POOR = "Check for a click on the wrong fingertip, and that the controller axes follow the controllers."
 
 
 def fit_entry(
@@ -1496,15 +1495,6 @@ def test_clicks_on_one_frame_are_said_to_fit_the_hand_another_way_and_clicks_ove
     assert whole_take["install"] == {"allowed": True, "reason": None}
 
 
-def review_loose(spread: str) -> str:
-    """The sentence under a fit whose clicks do not hold the offset, with how far the fingertips may be off."""
-    return (
-        f"These clicks do not pin the hand down: its fingertips could be {spread} from where they are drawn, "
-        "and an install needs 8 mm or less. Click on frames where the hand is held differently (turned, tilted, "
-        "nearer, farther), and on fingertips that are not in a line."
-    )
-
-
 def test_a_fit_whose_clicks_do_not_pin_the_hand_down_is_shown_for_review_and_is_not_installed(
     recorded, station, monkeypatch
 ):
@@ -1516,9 +1506,7 @@ def test_a_fit_whose_clicks_do_not_pin_the_hand_down_is_shown_for_review_and_is_
     # Enough clicks on enough frames, an error to be pleased with, and fingertips free to lie 2 cm away.
     fits.sigma_m = 0.0212
     summary = session.fit(some_clicks("left", PINNING))
-    assert summary["fits"]["left"] == fit_entry(
-        clicks=PINNING, frames=3, review=review_loose("about 21 mm"), sigma_mm=21.2
-    )
+    assert summary["fits"]["left"] == fit_entry(clicks=PINNING, frames=3, review=REVIEW_LOOSE, sigma_mm=21.2)
     assert summary["fits"]["right"] == fit_entry(clicks=PINNING, frames=3)
     reason = (
         "The clicks on the left hand do not pin the offset down yet. Click on frames where the hand is held "
@@ -1531,10 +1519,10 @@ def test_a_fit_whose_clicks_do_not_pin_the_hand_down_is_shown_for_review_and_is_
     for sigma_m, allowed in ((0.008, True), (0.00806, False)):
         fits.sigma_m = sigma_m
         assert session.fit(some_clicks("left", PINNING))["install"]["allowed"] is allowed
-    # Clicks that leave a direction free have no figure: the sentence says so in a word.
+    # Clicks that leave a direction free have no figure worth reading: the page says so in place of one.
     fits.sigma_m = 1.0
     free = session.fit(some_clicks("left", PINNING))["fits"]["left"]
-    assert free["review"] == review_loose("anywhere") and free["fingertip_sigma_mm"] == 1000.0
+    assert free["review"] == REVIEW_LOOSE and free["fingertip_sigma_mm"] == 1000.0
     # Too few clicks or frames is said first: it is the simpler thing to put right.
     assert session.fit(some_clicks("left", 5))["fits"]["left"]["review"] == REVIEW_TOO_FEW
     fits.sigma_m = 0.002

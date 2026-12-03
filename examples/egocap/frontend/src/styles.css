@@ -5067,7 +5067,7 @@ from the red, green and blue the axes take. */
   margin: 0;
 }
 
-/* A hand's offset takes a line of its own under its fit: six numbers do not share one with the fit's figures. */
+/* A hand's offset takes a line of its own in its details: six numbers do not share one with the fit's figures. */
 .glove-offset {
   flex-basis: 100%;
   font-variant-numeric: tabular-nums;
@@ -5500,11 +5500,11 @@ view. The frame is fitted whole into it, or magnified and moved inside it; what 
   gap: var(--space-1);
 }
 
+/* One hand: its face (name, state, the one figure, one sentence), its turns while it has any, its details. */
 .glove-hand-row {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-1) var(--space-4);
+  flex-direction: column;
+  gap: var(--space-1);
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--border);
   border-left: 3px solid var(--glove-hand);
@@ -5512,23 +5512,48 @@ view. The frame is fitted whole into it, or magnified and moved inside it; what 
   font-size: 13px;
 }
 
-/* The quarter turns of a hand that is not fitted yet: what they are for, then a row of buttons a hand. */
-.glove-turns {
+.glove-hand-face {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  margin: var(--space-3) 0;
-  font-size: 13px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
 }
 
-.glove-turns .settings-note {
+/* The figure and the sentence each take a line of their own under the name and the state. */
+.glove-held,
+.glove-todo {
+  flex-basis: 100%;
   margin: 0;
 }
 
+.glove-held {
+  font-variant-numeric: tabular-nums;
+}
+
+/* The quarter turns of a hand that is not fitted yet: two small buttons in the hand's own block. */
 .glove-turn {
-  justify-content: flex-start;
-  padding-left: var(--space-3);
-  border-left: 3px solid var(--glove-hand);
+  display: flex;
+  gap: var(--space-2);
+}
+
+.glove-turn button {
+  padding: 0 var(--space-2);
+  font-size: 12px;
+}
+
+/* What the face leaves out, closed until asked for. */
+.glove-hand-details {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.glove-hand-details summary {
+  cursor: pointer;
+  width: fit-content;
+}
+
+.glove-hand-details > span {
+  display: block;
 }
 
 /* The question that stands in for the Reset button until it is answered. */
@@ -5542,7 +5567,7 @@ view. The frame is fitted whole into it, or magnified and moved inside it; what 
 
 /* --- Glove calibration (the fit's word, and the guided calibration dialog) --- */
 
-/* PASS or REVIEW beside a fit's error. The word says it; the colour only repeats the word. */
+/* A hand's state beside its name. The word says it; the colour only repeats the word. */
 .glove-grade {
   padding: 0 var(--space-2);
   border: 1px solid currentColor;
@@ -5558,6 +5583,12 @@ view. The frame is fitted whole into it, or magnified and moved inside it; what 
 
 .glove-grade--review {
   color: var(--warning);
+}
+
+.glove-grade--unfitted,
+.glove-grade--installed,
+.glove-grade--ungraded {
+  color: var(--text-secondary);
 }
 
 /* The guided calibration: the step in hand as one loud line, then both gloves' steps and what to expect. */

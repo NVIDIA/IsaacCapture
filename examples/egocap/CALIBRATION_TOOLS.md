@@ -1858,23 +1858,29 @@ takes").
      be seen; H steps through the three. The fingertips' rings and controls stay.
    - Spread the clicks over frames that show the hand held in different ways, both hands and several fingers.
 3. **Fit.** Fit is offered once a hand has three clicks. Each hand with at least three usable clicks is fitted; a
-   hand with fewer keeps the offsets it had.
+   hand with fewer keeps the offsets it had. The fit works out where each glove's wrist sits relative to its
+   controller, from the clicks on every frame.
+   - The Fit card shows each hand as one block. Its face holds the hand's name, its state (**Not fitted yet**,
+     **Needs more** or **Good**; *As installed* for a hand left at the offset the station has), the one figure
+     to watch (*Fingertips held to ±N mm (needs 8 mm or less)*) and at most one sentence on what to do next: for
+     a hand that is not fitted, *Click at least three of this hand's fingertips, then press Fit.* and then *Press
+     Fit.*; for a fit that needs more, the backend's sentence. Everything else is behind the block's **Details**,
+     closed until opened: the clicks placed, the fit's error and what it rests on, and the fitted offset.
    - Three clicks are the least that can fix a hand's six unknowns, and clicks on one frame, however many, can be
      matched exactly by an offset that is wrong everywhere else. So an install needs at least 8 clicks over 3
      frames for each hand it fitted; until then Install is held with the backend's reason beside it (*Label both
      hands in more frames before installing: at least 8 clicks over 3 frames*). That count is the least the tool
      looks at, not what gives a good offset: three frames that show the hand held one way meet it and leave the
      wrist free to slide centimeters along the line of sight, at an error near zero.
-   - So each fit also states how firmly its clicks hold the hand: *fingertips held to ±N mm; an install needs
-     8 mm or less*, beside the error. The figure is how far an open hand's fingertips may lie from where the fit
+   - So each fit also states how firmly its clicks hold the hand: *Fingertips held to ±N mm (needs 8 mm or
+     less)*, on the hand's face. The figure is how far an open hand's fingertips may lie from where the fit
      puts them, as one standard deviation, predicted from where the clicks lie and how far off clicks are (the
      larger of the fit's own error and 0.4% of the picture's longer side). It falls as clicks are added on frames
      where the hand is held differently (turned, tilted, nearer, farther) and on fingertips that are not in a
      line; clicks on neighboring frames, or on two neighboring fingers, hardly move it. Clicks that leave some
-     direction free altogether read *fingertips not held by these clicks*. A fit above 8 mm is shown for review
-     (*These clicks do not pin the hand down: its fingertips could be about N mm from where they are drawn, and
-     an install needs 8 mm or less. Click on frames where the hand is held differently (turned, tilted, nearer,
-     farther), and on fingertips that are not in a line.*) and cannot be installed (*The clicks on the left hand
+     direction free altogether read *Fingertips not held by these clicks*. A fit above 8 mm needs more
+     (*Click this hand on frames where it is held differently (turned, tilted, nearer, farther).*) and cannot
+     be installed (*The clicks on the left hand
      do not pin the offset down yet. Click on frames where the hand is held differently, and on fingertips that
      are not in a line, and fit again.*).
    - The 8 mm was chosen on 1607 synthetic fits that met the count above and had no second answer, with clicks
@@ -1884,27 +1890,27 @@ takes").
      neighboring frames, which more clicks on other poses release. At 10 mm two of the 120 would pass; at 6 mm
      387 of the 1105 would be held. The figure is a prediction from the clicks, so it does not see a glove whose
      skeleton is wrong or a head camera that is off: the controller axes and the error are for those.
-   - Each fitted hand's row reads *RMS N px over N clicks on N frames*, the clicks and the frames as the backend
-     counted them, and under it the offset the fit left: *Offset from the controller: turned x N°, y N°, z N°;
-     shifted x N mm, y N mm, z N mm.*, so an offset no strap would leave is seen before it is installed. The RMS is
-     the root-mean-square distance, in pixels, between each clicked fingertip and where the fitted offset draws it.
-   - Beside the error stands the backend's word for the fit, **PASS** or **REVIEW**, by one rule. A fit is to be
-     reviewed, in this order, when it stopped at the furthest offset the tool fits (*Stopped at the furthest offset
-     this tool fits.*), when its clicks have a second answer (*These clicks fit the hand turned another way as
-     well as this way, so the fit may be the wrong one of the two. Label more frames that show the hand in other
-     poses.*), when it rests on fewer than 8 clicks over 3 frames (*Too few clicks or frames to judge it:
-     at least 8 clicks over 3 frames.*), when its clicks hold its fingertips more loosely than 8 mm (the sentence
-     above), or when it leaves its clicks further off than 1% of the picture's longer
-     side, 12.8 px in a picture 1280 px wide (*Does not match the clicks well: check for a click on the wrong
-     fingertip, and that the controller axes follow the controllers. If they do not, repeat the headset
-     calibration.*). Otherwise it passes. The sentence is shown under a fit to review. The word is advice: no limit
-     on the error is enforced, and what may be installed is decided by the clicks and frames, the translation
-     limit, whether the clicks have a second answer and how firmly they hold the fingertips. After a fit the
-     skeletons are drawn again, so
-     page through the frames and check that the fingertips sit on the fingers.
+   - A fitted hand's Details read *N clicks placed*, *RMS N px over N clicks on N frames*, the clicks and the
+     frames as the backend counted them, and the offset the fit left: *Offset from the controller: turned x N°,
+     y N°, z N°; shifted x N mm, y N mm, z N mm.*, where an offset no strap would leave can be seen before it is
+     installed. The RMS is the root-mean-square distance, in pixels, between each clicked fingertip and where
+     the fitted offset draws it.
+   - The state is the backend's word for the fit, by one rule: `pass` reads **Good** and `review` reads **Needs
+     more**. A fit needs more, in this order, when it stopped at the furthest offset the tool fits (*It stopped
+     at the furthest offset this tool fits: strap the controller nearer the wrist and record again.*), when its
+     clicks have a second answer (*Click this hand on frames where it is turned differently: these clicks fit it
+     turned another way as well.*), when it rests on fewer than 8 clicks over 3 frames (*Click this hand on more
+     frames: at least 8 clicks over 3 frames.*), when its clicks hold its fingertips more loosely than 8 mm (the
+     sentence above), or when it leaves its clicks further off than 1% of the picture's longer side, 12.8 px in
+     a picture 1280 px wide (*Check for a click on the wrong fingertip, and that the controller axes follow the
+     controllers.*; if the axes do not, repeat the headset calibration). Otherwise it is good. The word is
+     advice: no limit on the error is enforced, and what may be installed is decided by the clicks and frames,
+     the translation limit, whether the clicks have a second answer and how firmly they hold the fingertips.
+     After a fit the skeletons are drawn again, so page through the frames and check that the fingertips sit on
+     the fingers.
    - A fit searched for from every orientation compares the answers its starts reached. When a wrist turned more
      than 30 degrees from the chosen one leaves the clicks an error that is as good, the clicks do not say which
-     of the two the hand is: the fit is shown for review with the sentence above and cannot be installed (*The
+     of the two the hand is: the fit needs more, with the sentence above, and cannot be installed (*The
      clicks on the left hand fit the hand turned another way as well. Label more frames that show the hand in
      other poses, and fit again.*). As good is no more than half as much again as the chosen answer's error, or
      no more than what a carefully placed click is taken to be off by, 0.4% of the picture's longer side (5 px in
@@ -1914,9 +1920,9 @@ takes").
      and which is not flagged. On synthetic takes with clicks three pixels off, a wrist a quarter or a half turn
      from the start about any axis was fitted to within 2 degrees and 5 mm; a search takes a few tenths of a
      second a hand.
-   - A station with no offsets installed starts each hand from the nominal mounting of a controller on a glove:
-     *No offsets are installed on this station, so each hand is first drawn as a controller is usually worn on a
-     glove. The fit does not depend on that.* So does one whose installed offsets are not stamped with the
+   - The one line under the Fit card's title says where the fit starts. A station with no offsets installed
+     starts each hand from the nominal mounting of a controller on a glove: *Starts from how a controller is
+     usually worn.* Each hand is first drawn that way, and the fit does not depend on it. So does one whose installed offsets are not stamped with the
      tracking they were made with, and the band of warnings says so: *wrist_calibration_offsets.json was made
      with another tracking source or another tool: calibrate again. The fit does not start from that file, and
      installing replaces it.* So does one whose installed offsets are written in a newer layout, with that
@@ -1929,8 +1935,7 @@ takes").
      that file. Installing replaces it, and the file it replaces is kept in the archive.* A stated correction
      within a hundredth of a degree of this software's is this software's: a written file rounds. Installed
      offsets that cannot be read at all are not started from either: *The offsets installed on this station
-     could not be started from, so each hand is first drawn as a controller is usually worn on a glove. The fit
-     does not depend on that.* Otherwise *The fit starts from the offsets installed on this station.*
+     could not be started from.* Otherwise *Starts from the offsets installed on this station.*
    - The nominal mounting is one fixed orientation, the same for both hands and for every take
      (`wrist_offset.NOMINAL_START_ROT_DEG`, `[0, 180, 0]`), with the wrist origin at the controller's. It is the
      untouched controller frame turned half a turn about the back-of-hand normal: the controller points back
@@ -1946,11 +1951,12 @@ takes").
      `kRightHandOffset`), which is for another headset's controller on the glove maker's mount and lies about
      156 degrees from it. The nominal only says how a hand is first drawn. A mount it does not suit is drawn
      wrong until the first fit, or until it is turned by hand, and is fitted all the same.
-   - A hand that is still drawn the wrong way round can be turned by hand until it is fitted. Under the hands'
-     rows the Fit card offers, for each such hand, **Roll** (a quarter turn about the hand's own length: the
+   - A hand that is still drawn the wrong way round can be turned by hand, a quarter turn at a time, until it
+     is fitted. Each such hand's block has two small buttons, whose titles say what they do: **Roll** (a quarter turn about the hand's own length: the
      fingers keep pointing the same way and the palm faces another) and **Swing** (a quarter turn end over end:
      the fingers point another way); between them they reach every way round. The fit does not need it: it is
-     for an operator who would rather click on a hand that is drawn the right way round. A turn becomes part of
+     for an operator who would rather click on a hand that is drawn the right way round, and the fit tries every
+     way round whether a hand is turned or not. A turn becomes part of
      where the session starts, so Reset keeps it. A hand that has been fitted, or that starts from installed
      offsets, is not turned (*This hand has been fitted. Reset to turn it by hand.*).
    - A controller can be strapped on any way round, so a hand at the nominal is searched for from every
@@ -1966,7 +1972,8 @@ takes").
    - Reset returns to the starting offsets and clears every click and fit.
 4. **Install.** Allowed once both hands have a fit, or when the fit started from installed offsets (one hand may
    then be fitted again alone), and once each fitted hand rests on enough clicks and frames; the tool says what is
-   missing. It writes `wrist_calibration_offsets.json`, archives it and stamps the ledger under `wrist`, and ends
+   missing, in one line beside the button. It writes `wrist_calibration_offsets.json` for this station, archives
+   the file it replaces and stamps the ledger under `wrist` (the button's title says so), and ends
    the open recording batch as the headset install does. When the file went in and the ledger could not be
    written, the offsets are installed and the batch is ended all the same. The tool then shows *✓
    wrist_calibration_offsets.json was installed.* beside the backend's sentence, *wrist_calibration_offsets.json is

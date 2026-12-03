@@ -262,24 +262,31 @@ describe("before you start", () => {
     // The session is read as it stands now, not taken from an overview as old as the dialog.
     expect(backend.session).toHaveBeenCalledWith("tok");
     expect(backend.createSession).not.toHaveBeenCalled();
-    expect(within(screen.getByRole("list", { name: "Hands" })).getAllByRole("listitem")[0].textContent).toBe(`Left hand0 clicks placedRMS 3.1 px over 9 clicks${NO_OFFSET_WORDS}`);
+    expect(within(screen.getByRole("list", { name: "Hands" })).getAllByRole("listitem")[0].textContent).toContain(`Details0 clicks placedRMS 3.1 px over 9 clicks${NO_OFFSET_WORDS}`);
     expect(screen.getByText(/This session was fitted before the tool was closed. That fit is kept, its clicks are not/)).toBeTruthy();
   });
 
-  it("tells the labelling surface whether offsets are installed at all, so it says none are only when none are", async () => {
-    const noneInstalled = "No offsets are installed on this station, so each hand is first drawn as a controller is usually worn on a glove. The fit does not depend on that.";
+  it("tells the labelling surface whether offsets are installed at all, so it says they were not started from only when some are", async () => {
+    const notStartedFrom = "The offsets installed on this station could not be started from.";
     renderDialog({}, fakeGloveBackend({ overview: { ...GLOVE_OVERVIEW_FIXTURE, session: GLOVE_SESSION_FIXTURE } }));
     fireEvent.click(await screen.findByRole("button", { name: "Continue labelling" }));
     await screen.findByRole("button", { name: "Left index fingertip" });
-    expect(screen.getByText(noneInstalled)).toBeTruthy();
+    expect(screen.getByText("Starts from how a controller is usually worn.")).toBeTruthy();
+    expect(screen.queryByText(notStartedFrom)).toBeNull();
     cleanup();
-    // Offsets that are there and were not started from: the session's warning says why, and nothing contradicts it.
+    // Offsets that are there and were not started from, with no word from the session on why.
+    renderDialog({}, fakeGloveBackend({ overview: { ...GLOVE_OVERVIEW_FIXTURE, wristOffsets: true, session: GLOVE_SESSION_FIXTURE } }));
+    fireEvent.click(await screen.findByRole("button", { name: "Continue labelling" }));
+    await screen.findByRole("button", { name: "Left index fingertip" });
+    expect(screen.getByText(notStartedFrom)).toBeTruthy();
+    cleanup();
+    // With the session's warning saying why, nothing of the page's stands beside it.
     const session = { ...GLOVE_SESSION_FIXTURE, warnings: [UNTRUSTED_OFFSETS_WARNING] };
     renderDialog({}, fakeGloveBackend({ overview: { ...GLOVE_OVERVIEW_FIXTURE, wristOffsets: true, session } }));
     fireEvent.click(await screen.findByRole("button", { name: "Continue labelling" }));
     await screen.findByRole("button", { name: "Left index fingertip" });
     expect(screen.getByText(UNTRUSTED_OFFSETS_WARNING)).toBeTruthy();
-    expect(screen.queryByText(noneInstalled)).toBeNull();
+    expect(screen.queryByText(notStartedFrom)).toBeNull();
   });
 
   it("says nothing about an earlier fit when the session continued has none", async () => {
@@ -1270,7 +1277,7 @@ describe("a session whose sources changed under it", () => {
     placeThreeLeft();
     fireEvent.click(button("Fit"));
     await screen.findByText("RMS 4.3 px over 3 clicks on 1 frame");
-    expect(screen.queryByText(/^Not fitted/)).toBeNull();
+    expect(screen.queryByText(/^Not fitted:/)).toBeNull();
   });
 
   it("says why when an install is refused for it", async () => {

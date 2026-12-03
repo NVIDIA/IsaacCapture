@@ -56,7 +56,6 @@ from egocap.calibration.wrist_offset import (
     JOINT_COUNT,
     QUARTER_TURNS,
     SIDES,
-    UNPINNED_M,
     Click,
     ClickKey,
     FitResult,
@@ -131,26 +130,19 @@ _CLICK_ERROR_SHARE = 0.004
 #: The word a hand's fit is shown with beside its error: ``PASS`` for one that can be believed, ``REVIEW`` for
 #: one to look at again. It is a word for the operator; what may be installed is decided apart from it.
 PASS, REVIEW = "pass", "review"
-#: Why a fit is to be reviewed, in the order the reasons are looked for.
-_REVIEW_AT_LIMIT = "Stopped at the furthest offset this tool fits."
+#: Why a fit is to be reviewed, in the order the reasons are looked for: one short sentence each, on what to do.
+#: The page shows it under the hand, beside the figure it is about.
+_REVIEW_AT_LIMIT = (
+    "It stopped at the furthest offset this tool fits: strap the controller nearer the wrist and record again."
+)
 _REVIEW_AMBIGUOUS = (
-    "These clicks fit the hand turned another way as well as this way, so the fit may be the wrong one of the "
-    "two. Label more frames that show the hand in other poses."
+    "Click this hand on frames where it is turned differently: these clicks fit it turned another way as well."
 )
 _REVIEW_TOO_FEW = (
-    f"Too few clicks or frames to judge it: at least {MIN_CLICKS_TO_TRUST} clicks over "
-    f"{MIN_FRAMES_TO_TRUST} frames."
+    f"Click this hand on more frames: at least {MIN_CLICKS_TO_TRUST} clicks over {MIN_FRAMES_TO_TRUST} frames."
 )
-#: Said of a fit whose clicks do not hold the offset; ``spread`` is how far the fingertips may be off, in words.
-_REVIEW_LOOSE = (
-    "These clicks do not pin the hand down: its fingertips could be {spread} from where they are drawn, and an "
-    f"install needs {MAX_FINGERTIP_SIGMA_MM:g} mm or less. Click on frames where the hand is held differently "
-    "(turned, tilted, nearer, farther), and on fingertips that are not in a line."
-)
-_REVIEW_POOR = (
-    "Does not match the clicks well: check for a click on the wrong fingertip, and that the controller axes "
-    "follow the controllers. If they do not, repeat the headset calibration."
-)
+_REVIEW_LOOSE = "Click this hand on frames where it is held differently (turned, tilted, nearer, farther)."
+_REVIEW_POOR = "Check for a click on the wrong fingertip, and that the controller axes follow the controllers."
 
 #: Fingertips are clicked on the kept frames, so they are compressed lightly.
 _JPEG_QUALITY = 90
@@ -205,14 +197,6 @@ class _HandFit:
     def loose(self) -> bool:
         """Whether the clicks hold the offset too loosely to install it, however well it matches them."""
         return 1000.0 * self.result.fingertip_sigma_m > MAX_FINGERTIP_SIGMA_MM
-
-    @property
-    def spread_words(self) -> str:
-        """How far the fingertips may lie from where the fit puts them, as the operator is told it."""
-        # Clicks that leave a direction free have no figure worth reading.
-        if self.result.fingertip_sigma_m >= UNPINNED_M:
-            return "anywhere"
-        return f"about {1000.0 * self.result.fingertip_sigma_m:.0f} mm"
 
 
 def _fit_figures(fit: _HandFit | None) -> dict[str, Any] | None:
@@ -494,7 +478,7 @@ class GloveOffsetSession:
             return REVIEW, _REVIEW_TOO_FEW
         # A small error over clicks that do not hold the hand says the clicks are matched, not that it is placed.
         if fit.loose:
-            return REVIEW, _REVIEW_LOOSE.format(spread=fit.spread_words)
+            return REVIEW, _REVIEW_LOOSE
         if fit.result.rms_px > self._poor_rms_px:
             return REVIEW, _REVIEW_POOR
         return PASS, None

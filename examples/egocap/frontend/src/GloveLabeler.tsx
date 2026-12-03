@@ -20,7 +20,7 @@
  * fingertips can be drawn on top of one another. A fingertip is picked with the buttons beside the picture or a
  * number key, and after each click the next fingertip of the same hand is picked, so a hand is five clicks in a row.
  */
-import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { reasonSentence } from "./calibrationApi";
 import {
   GloveInstallRefusal,
@@ -228,27 +228,26 @@ export function offsetWords(offset: HandOffset | undefined): string | null {
   return `Offset from the controller: turned ${turned}; shifted ${shifted}.`;
 }
 
-/** How a hand is first drawn when the fit has no installed offsets to start from: the same on every take, and nothing the fit rests on. */
-const AS_USUALLY_WORN = "each hand is first drawn as a controller is usually worn on a glove. The fit does not depend on that";
-/** What the Fit card says where the station has no offsets at all. */
-const NONE_INSTALLED = `No offsets are installed on this station, so ${AS_USUALLY_WORN}.`;
+/** What the Fit card says of a fit that starts from the station's offsets. */
+const FROM_INSTALLED = "Starts from the offsets installed on this station.";
+/** What it says of one that has none to start from: how each hand is first drawn, which the fit does not rest on. */
+const FROM_NOMINAL = "Starts from how a controller is usually worn.";
 /** What it says where the station has offsets and the session, giving no reason, did not start from them. */
-const NOT_STARTED_FROM = `The offsets installed on this station could not be started from, so ${AS_USUALLY_WORN}.`;
+const NOT_STARTED_FROM = "The offsets installed on this station could not be started from.";
+/** What Install does, said on its button: the guide says the rest. */
+const INSTALL_WRITES = `Writes ${WRIST_OFFSETS_FILE} for this station and archives the file it replaces.`;
 
 /**
- * Where the fit starts, as a sentence; null where the page has nothing of its own to say of it. `installed` is
- * whether offsets are on the station at all, `warned` whether the session carries a warning, and `installedHere`
- * whether this session's offsets were installed since it started.
+ * Where the fit starts, as the one line under the Fit card's title. `installed` is whether offsets are on the
+ * station at all, `warned` whether the session carries a warning, and `installedHere` whether this session's
+ * offsets were installed since it started.
  */
-function startWords(session: GloveSession, installed: boolean, warned: boolean, installedHere: boolean): string | null {
-  if (session.start === "installed") return "The fit starts from the offsets installed on this station.";
-  // Offsets installed from this very fit were not there for it to start from, and "none are installed" is no longer so.
-  if (installedHere) return null;
-  if (!installed) return NONE_INSTALLED;
+function startWords(session: GloveSession, installed: boolean, warned: boolean, installedHere: boolean): string {
+  if (session.start === "installed") return FROM_INSTALLED;
   // Offsets are installed and the fit does not start from them. Why is the backend's to say, and it says so among
-  // the session's warnings: a sentence of the page's beside it would only disagree. With no warning, the page
-  // knows only that they were not started from.
-  return warned ? null : NOT_STARTED_FROM;
+  // the session's warnings: a sentence of the page's beside it would only disagree. Offsets installed from this
+  // very fit were not there to start from. With neither, the page knows only that they were not started from.
+  return installed && !warned && !installedHere ? NOT_STARTED_FROM : FROM_NOMINAL;
 }
 
 /** What the keys that change how the picture is shown do: magnify, show less of it, fit it whole, and step through the ways the skeleton is drawn. */
@@ -380,7 +379,6 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
   const sessionId = session.id;
   // What the backend wants read before the first click; none from a backend that has none to give.
   const warnings = Array.isArray(session.warnings) ? session.warnings : [];
-  const start = startWords(session, offsetsInstalled, warnings.length > 0, installedHere);
   // The hands the backend still lets the operator turn by hand; none from a backend that turns none.
   const turnable: HandSide[] = Array.isArray(session.turnable) ? session.turnable : [];
 
@@ -996,57 +994,32 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
         </Card>
       </div>
       <div className="glove-labeler-side">
-        <Card title="Fit" lead="Works out where each glove's wrist sits relative to its controller, from the clicks on every frame.">
-          {start !== null && <p className="settings-note">{start}</p>}
+        <Card title="Fit" lead={startWords(session, offsetsInstalled, warnings.length > 0, installedHere)}>
           <ul className="glove-hands" aria-label="Hands">
-            {HAND_SIDES.map((side) => {
-              const fitted = session.fits[side] ?? null;
-              const offset = offsetWords(session.offsets?.[side]);
-              // The backend's word for the fit and, for one to review, its sentence: the page judges no fit itself.
-              const grade = fitted === null ? null : gradeLabel(fitted);
-              const review = fitted !== null && grade === "REVIEW" && typeof fitted.review === "string" ? fitted.review : null;
-              const held = fitted === null ? null : fingertipsHeldWords(fitted, session.install_within_fingertip_mm);
-              return (
-                <li key={side} className={`glove-hand-row glove-hand--${side}`}>
-                  <span className="settings-list-name">{SIDE_LABEL[side]} hand</span>
-                  <span>{count(placed[side], "click")} placed</span>
-                  {/* The clicks and frames the fit rests on, as the backend counted them. What an install needs of
-                      them is the backend's to say, beside Install. */}
-                  <span>{fitted === null ? "not fitted yet" : `RMS ${fitted.rms_px.toFixed(1)} px over ${count(fitted.clicks, "click")}${typeof fitted.frames === "number" ? ` on ${count(fitted.frames, "frame")}` : ""}`}</span>
-                  {/* How firmly the clicks hold the hand: a low error alone does not say, and this falls as
-                      clicks are added on frames where the hand is held differently. */}
-                  {held !== null && <span>{held}</span>}
-                  {/* The word is the state: its colour only repeats it. */}
-                  {grade !== null && <span className={`glove-grade glove-grade--${grade.toLowerCase()}`}>{grade}</span>}
-                  {review !== null && <span className="settings-note tone-warning">{review}</span>}
-                  {/* Shown with the fit, so an offset no strap would leave is seen before it is installed. */}
-                  {fitted !== null && offset !== null && <span className="settings-note glove-offset">{offset}</span>}
-                </li>
-              );
-            })}
+            {HAND_SIDES.map((side) => (
+              <HandFitBlock
+                key={side}
+                side={side}
+                session={session}
+                placed={placed[side]}
+                // Until a fit places a hand it is drawn as a controller is usually worn, which need not be how it
+                // is worn here. The fit does not rest on that; the turns are for an operator who would rather
+                // click on a hand that is drawn the right way round.
+                turns={
+                  turnable.includes(side) && (
+                    <div className="glove-turn" role="group" aria-label={`Turn the drawn ${side} hand`}>
+                      {HAND_TURNS.map(({ about, label, does }) => (
+                        // Held, not disabled, while a request is on its way: disabling the focused button would drop focus out of the dialog.
+                        <button key={about} type="button" className="settings-quiet" aria-label={`${label} the ${side} hand`} aria-disabled={working} aria-busy={turn.busy} title={`Turn the drawn ${side} hand ${does}`} onClick={() => turnNow(side, about)}>
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  )
+                }
+              />
+            ))}
           </ul>
-          {/* Until a fit places a hand it is drawn as a controller is usually worn, which need not be how it is worn
-              here. The fit does not rest on that; the turns are for an operator who would rather click on a hand that
-              is drawn the right way round. */}
-          {turnable.length > 0 && (
-            <div className="glove-turns" role="group" aria-label="Turn a hand drawn the wrong way round">
-              <p className="settings-note">
-                A hand that is drawn the wrong way round can be turned a quarter turn at a time until it is fitted: Roll turns it about its own length, Swing points its fingers another way. The fit tries every way round whether it is
-                turned or not.
-              </p>
-              {turnable.map((side) => (
-                <div key={side} className={`settings-actions glove-turn glove-hand--${side}`}>
-                  <span className="settings-list-name">{SIDE_LABEL[side]} hand</span>
-                  {HAND_TURNS.map(({ about, label, does }) => (
-                    // Held, not disabled, while a request is on its way: disabling the focused button would drop focus out of the dialog.
-                    <button key={about} type="button" className="settings-quiet" aria-label={`${label} the ${side} hand`} aria-disabled={working} aria-busy={turn.busy} title={`Turn the drawn ${side} hand ${does}`} onClick={() => turnNow(side, about)}>
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              ))}
-            </div>
-          )}
           <div className="settings-actions">
             {/* Held, not disabled, while a request is on its way: disabling the focused button would drop focus out of the dialog. */}
             <button type="button" className="settings-primary" aria-disabled={!canFit || working} aria-busy={fit.busy} onClick={fitNow}>
@@ -1067,15 +1040,14 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
                 Reset
               </button>
             )}
-            {!canFit && <span className="settings-note">Place at least three clicks for one hand to fit.</span>}
             {fit.failure !== null && <span className="settings-note tone-warning">Not fitted: {fit.failure}</span>}
             {turn.failure !== null && <span className="settings-note tone-warning">Not turned: {turn.failure}</span>}
             {reset.failure !== null && <span className="settings-note tone-warning">Not reset: {reset.failure}</span>}
           </div>
         </Card>
-        <Card title="Install" lead={`Writes ${WRIST_OFFSETS_FILE} for this station and archives the file it replaces.`}>
+        <Card title="Install">
           <div className="settings-actions">
-            <button type="button" className="settings-primary" aria-disabled={!session.install.allowed || working} aria-busy={install.busy} onClick={installNow}>
+            <button type="button" className="settings-primary" title={INSTALL_WRITES} aria-disabled={!session.install.allowed || working} aria-busy={install.busy} onClick={installNow}>
               {install.busy ? "Installing…" : "Install"}
             </button>
             {/* Whether a fit rests on enough clicks and frames to be installed is the backend's to say, here and
@@ -1100,6 +1072,82 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
         </Card>
       </div>
     </div>
+  );
+}
+
+/** Where a hand's fit stands, as the word its block leads with and the class that colours the word. */
+interface HandState {
+  /** The word shown. */
+  word: string;
+  /** The class's ending: `pass` and `review` are the backend's grades. */
+  tone: "unfitted" | "installed" | "ungraded" | "pass" | "review";
+  /** What to do next, as one short sentence; null when nothing is asked of the operator. */
+  todo: string | null;
+}
+
+/**
+ * The state of one hand: the backend's grade for a fit, in the operator's words, with the backend's sentence for
+ * a fit that is not good yet. The page judges no fit itself. `placed` is how many clicks the hand has.
+ */
+function handState(session: GloveSession, side: HandSide, placed: number): HandState {
+  const fitted = session.fits[side] ?? null;
+  if (fitted === null) {
+    // A hand that starts from installed offsets may be left as it is: nothing is asked for it.
+    if (session.start === "installed") return { word: "As installed", tone: "installed", todo: null };
+    return { word: "Not fitted yet", tone: "unfitted", todo: placed >= MIN_CLICKS_TO_FIT ? "Press Fit." : "Click at least three of this hand's fingertips, then press Fit." };
+  }
+  const grade = gradeLabel(fitted);
+  if (grade === "PASS") return { word: "Good", tone: "pass", todo: null };
+  if (grade === "REVIEW") return { word: "Needs more", tone: "review", todo: typeof fitted.review === "string" ? fitted.review : null };
+  // A backend that grades no fit, or grades with a word this page does not know.
+  return { word: "Fitted", tone: "ungraded", todo: null };
+}
+
+/**
+ * One hand in the Fit card. Its face holds what the operator acts on: the hand's name, its state, how firmly the
+ * clicks hold its fingertips against what an install needs, and at most one sentence on what to do next. The
+ * counts, the fit's error and the fitted offset are behind Details, closed until asked for.
+ */
+function HandFitBlock({
+  side,
+  session,
+  placed,
+  turns,
+}: {
+  /** The hand. */
+  side: HandSide;
+  /** The labelling session, for the hand's fit and offset. */
+  session: GloveSession;
+  /** How many clicks the hand has, over every frame. */
+  placed: number;
+  /** The buttons that turn a hand still drawn the wrong way round; false for a hand that is not turned by hand. */
+  turns: ReactNode;
+}) {
+  const fitted = session.fits[side] ?? null;
+  const state = handState(session, side, placed);
+  const held = fitted === null ? null : fingertipsHeldWords(fitted, session.install_within_fingertip_mm);
+  const offset = offsetWords(session.offsets?.[side]);
+  return (
+    <li className={`glove-hand-row glove-hand--${side}`}>
+      <div className="glove-hand-face">
+        <span className="settings-list-name">{SIDE_LABEL[side]} hand</span>
+        {/* The word is the state: its colour only repeats it. */}
+        <span className={`glove-grade glove-grade--${state.tone}`}>{state.word}</span>
+        {/* How firmly the clicks hold the hand: a low error alone does not say, and this falls as clicks are
+            added on frames where the hand is held differently. */}
+        {held !== null && <span className="glove-held">{held}</span>}
+        {state.todo !== null && <span className={`settings-note glove-todo${state.tone === "review" ? " tone-warning" : ""}`}>{state.todo}</span>}
+      </div>
+      {turns}
+      <details className="glove-hand-details">
+        <summary aria-label={`${SIDE_LABEL[side]} hand details`}>Details</summary>
+        <span>{count(placed, "click")} placed</span>
+        {/* The clicks and frames the fit rests on, as the backend counted them. */}
+        <span>{fitted === null ? "not fitted yet" : `RMS ${fitted.rms_px.toFixed(1)} px over ${count(fitted.clicks, "click")}${typeof fitted.frames === "number" ? ` on ${count(fitted.frames, "frame")}` : ""}`}</span>
+        {/* Shown with the fit, so an offset no strap would leave can be seen before it is installed. */}
+        {fitted !== null && offset !== null && <span className="glove-offset">{offset}</span>}
+      </details>
+    </li>
   );
 }
 
