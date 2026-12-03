@@ -9,6 +9,8 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+import logging
+import re
 import time
 from collections import defaultdict
 from types import SimpleNamespace
@@ -214,6 +216,26 @@ async def test_prepare_joins_with_a_token_for_the_first_streams_room_and_takes_e
     assert receiver.clock_sync_requested
     assert receiver.events == ["start"]
     assert all(q.empty() for q in receiver.queues.values())
+    await source.stop()
+
+
+@pytest.mark.parametrize(("slow_after", "level"), [(60.0, logging.INFO), (0.0, logging.WARNING)])
+async def test_getting_the_video_ready_says_where_its_time_went_and_warns_when_the_operator_waited(
+    caplog, monkeypatch, slow_after, level
+):
+    monkeypatch.setattr(lrec, "_SLOW_PREPARE_SECONDS", slow_after)
+    streams = [livekit_stream(16)]
+    source = make_source(streams)
+    with caplog.at_level(logging.INFO):
+        await prepare_with_frames(source, streams)
+    (ready,) = [record for record in caplog.records if record.getMessage().startswith("getting the take's video")]
+    assert ready.levelno == level
+    ms = r"\d+ ms"
+    assert re.fullmatch(
+        rf"getting the take's video ready took {ms} \(joining the room {ms}, first frame of every camera {ms}, "
+        rf"clock mapping {ms}, the rest {ms}\)",
+        ready.getMessage(),
+    )
     await source.stop()
 
 

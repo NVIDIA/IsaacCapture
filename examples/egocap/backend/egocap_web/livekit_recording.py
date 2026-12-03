@@ -32,6 +32,7 @@ from urllib.parse import urlparse
 
 from capture_server import protocol as p
 from recording_service import PixelFormat, VideoSample
+from recording_service.stage_clock import StageClock
 
 from .livekit_receiver import LIVEKIT_MISSING, LiveKitFrameReceiver, livekit_available
 from .recording_adapter import MANUS_GLOVE_SOURCE, PICO_CONTROLLER_SOURCE, RecordingIngress
@@ -53,6 +54,9 @@ _MAX_EVIDENCE_MAPPINGS = 64
 #: What a source's ``prepare()`` is waiting for, for a caller that says so while it waits: the room join, each
 #: stream's first frame, or a usable clock mapping from the publisher.
 JOINING, FIRST_FRAME, CLOCK_MAPPING = "joining", "first_frame", "clock_mapping"
+#: Getting a take's video ready (join, first frames, clock mapping) is logged with its stages, as a warning when
+#: it took longer than this: the operator waits for it at every press of Record.
+_SLOW_PREPARE_SECONDS = 0.3
 
 # The bases recorded, and what each one's time means in the saved take.
 _RECORDABLE_BASES: dict[p.LiveKitTimestampBasis, str] = {
@@ -437,36 +441,46 @@ class LiveKitRecordingSource:
         self._budget_ns = uncertainty_budget_ns()
         receiver = LiveKitFrameReceiver(self._streams, self._make_token(self._streams[0].room), clock_sync=True)
         self._receiver = receiver
+        clock = StageClock()
         try:
             self.stage = JOINING
-            await self._join(receiver)
+            with clock.stage("joining the room"):
+                await self._join(receiver)
             self.stage = FIRST_FRAME
-            for stream in self._streams:
-                frame = await asyncio.wait_for(
-                    receiver.next_frame_or_lost(stream.stream_id), self._first_frame_timeout_s
-                )
-                if frame is None:
-                    raise RuntimeError(f"{stream.name}: the LiveKit track was lost before recording started")
-                # A take records the publisher's capture time, so a source that sends none cannot start one.
-                if frame.user_timestamp_us is None:
-                    raise RuntimeError(
-                        f"{stream.name}: the first frame carries no capture time, so it cannot be recorded "
-                        "(the bridge publishes none while time sync is not up)"
-                    )
-                if frame.image.shape[:2] != (stream.height, stream.width):
-                    raise RuntimeError(
-                        f"{stream.name}: frames are {frame.image.shape[1]}x{frame.image.shape[0]}, "
-                        f"expected {stream.width}x{stream.height}"
-                    )
+            with clock.stage("first frame of every camera"):
+                await self._first_frames(receiver)
             self.stage = CLOCK_MAPPING
-            await self._wait_for_mapping(receiver)
+            with clock.stage("clock mapping"):
+                await self._wait_for_mapping(receiver)
             self.stage = None
+            clock.log(logger, _SLOW_PREPARE_SECONDS, "getting the take's video ready")
         except asyncio.TimeoutError as exc:
             await self.stop()
             raise RuntimeError("a LiveKit stream sent no frame before the recording could start") from exc
         except BaseException:
             await self.stop()
             raise
+
+    async def _first_frames(self, receiver: LiveKitFrameReceiver) -> None:
+        """Take every stream's first frame and refuse one that is lost, carries no capture time or has the
+        wrong size."""
+        for stream in self._streams:
+            frame = await asyncio.wait_for(
+                receiver.next_frame_or_lost(stream.stream_id), self._first_frame_timeout_s
+            )
+            if frame is None:
+                raise RuntimeError(f"{stream.name}: the LiveKit track was lost before recording started")
+            # A take records the publisher's capture time, so a source that sends none cannot start one.
+            if frame.user_timestamp_us is None:
+                raise RuntimeError(
+                    f"{stream.name}: the first frame carries no capture time, so it cannot be recorded "
+                    "(the bridge publishes none while time sync is not up)"
+                )
+            if frame.image.shape[:2] != (stream.height, stream.width):
+                raise RuntimeError(
+                    f"{stream.name}: frames are {frame.image.shape[1]}x{frame.image.shape[0]}, "
+                    f"expected {stream.width}x{stream.height}"
+                )
 
     async def _join(self, receiver: LiveKitFrameReceiver) -> None:
         """Run ``receiver.start()`` with a deadline on the wait, never on the join itself.

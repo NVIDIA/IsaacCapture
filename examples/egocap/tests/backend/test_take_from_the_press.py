@@ -12,6 +12,8 @@ is told of its beginning and of its end at once.
 from __future__ import annotations
 
 import asyncio
+import logging
+import re
 from pathlib import Path
 
 import pytest
@@ -295,3 +297,47 @@ async def test_an_ingress_built_ahead_holds_what_it_is_offered_and_feeds_it_in_o
     assert await ingress.stop() is True
     # What was held reaches the take in the order it was offered; the failure before the bind told nobody.
     assert submitted == [1.0, 2.0] and failures == []
+
+
+async def test_a_take_says_where_the_time_of_its_start_and_of_its_stop_went(tmp_path, monkeypatch, caplog):
+    station = Station(tmp_path, monkeypatch, livekit_source=FakeSource([]))
+    with caplog.at_level(logging.INFO):
+        episode = await station.coordinator.start_episode("alex")
+        station.deliver(1.0)
+        await station.coordinator.stop_episode(episode.episode_id)
+    lines = [record.getMessage() for record in caplog.records if " took " in record.getMessage()]
+    ms = r"\d+ ms"
+    name = re.escape(episode.episode_id)
+    assert re.fullmatch(
+        rf"the start of take {name} took {ms} \(video room {ms}, recording session {ms}, files and encoders {ms}, "
+        rf"the rest {ms}\)",
+        lines[0],
+    )
+    # The recorder's own line for the stop names what the take was held for; the coordinator's has the whole.
+    assert re.fullmatch(
+        rf"episode {name}: stop took {ms} \(writing out what was accepted {ms}, seal {ms}, integrity check {ms}, "
+        rf"the rest {ms}\)",
+        lines[1],
+    )
+    assert re.fullmatch(
+        rf"the stop of take {name} took {ms} \(draining what was captured {ms}, sealing, checking and publishing "
+        rf"{ms}, the rest {ms}\)",
+        lines[2],
+    )
+    await station.coordinator.close()
+
+
+async def test_a_slow_start_is_a_warning_with_what_was_done_before_the_take(tmp_path, monkeypatch, caplog):
+    station = Station(tmp_path, monkeypatch)
+
+    async def gloves_loaded(operator, devices):
+        await asyncio.sleep(0.35)
+
+    station.coordinator.before_take = gloves_loaded
+    with caplog.at_level(logging.INFO):
+        episode = await station.coordinator.start_episode("alex")
+    (line,) = [record for record in caplog.records if record.getMessage().startswith("the start of take")]
+    assert line.levelno == logging.WARNING
+    assert re.search(r"took \d+ ms \(before the take 3\d\d ms, recording session", line.getMessage())
+    await station.coordinator.discard_episode(episode.episode_id)
+    await station.coordinator.close()

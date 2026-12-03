@@ -97,6 +97,7 @@ if TYPE_CHECKING:
     from egocap_web.livekit_recording import LiveKitRecordingSource
 from recording_service import RecordingService as _RecordingService
 from recording_service import RecordingSnapshot as ServiceSnapshot
+from recording_service.stage_clock import StageClock
 
 _T = TypeVar("_T")
 
@@ -108,6 +109,10 @@ logger = logging.getLogger("isaaccapture.egocap.recording_session")
 #: service's own internal bound for its close()), since this wraps that
 #: call plus this coordinator's own additional settlement steps.
 _CLOSE_DEADLINE_SECONDS = 35.0
+#: A start, or a stop, that takes longer than this is logged as a warning with its stages: what an operator waits
+#: for at the press, and before the next take. A stop's own stages are in the recording service's line.
+_SLOW_START_SECONDS = 0.3
+_SLOW_STOP_SECONDS = 1.0
 
 
 class SessionStatus(Enum):
@@ -298,6 +303,8 @@ class RecordingSessionCoordinator:
         self._livekit_source = livekit_source
         # The station's estimated delay per tracking source, applied to every take's tracking times.
         self._tracking_latency = dict(tracking_latency or {})
+        # Times the start or the stop under way and its stages, for the line logged when it ends.
+        self._clock = StageClock()
         # The leave of the video room begun when the last take was cut, until it has ended.
         self._room_leave: asyncio.Task[None] | None = None
         #: The clock-mapping evidence of the take in progress, gathered when its video source stops.
@@ -617,6 +624,8 @@ class RecordingSessionCoordinator:
         start itself as one retained operation. The take is announced (``on_episode_starting``) before the
         first thing here that can take time."""
         announce = self.on_episode_starting
+        # From here, where the take was asked for: what the operator waits for is all of it.
+        clock = StageClock()
         # First, so that every check below is made of the station as it stands for this operator.
         if self.before_take is not None:
             # Announced before it: what is done before a take can last seconds, and nothing else says a take
@@ -624,7 +633,8 @@ class RecordingSessionCoordinator:
             if announce is not None:
                 announce()
                 announce = None
-            await self.before_take(operator, devices)
+            with clock.stage("before the take"):
+                await self.before_take(operator, devices)
         if self._closing:
             raise CoordinatorBusyError("recording session is closing")
         if self._service is not None and self._status is SessionStatus.FAILED:
@@ -643,7 +653,14 @@ class RecordingSessionCoordinator:
         # above was refused at once, and no take was coming.
         if announce is not None:
             announce()
-        return await self._run_operation(OperationKind.STARTING, partial(self._start_episode_impl, frozen_context))
+        return await self._run_operation(OperationKind.STARTING, partial(self._timed_start, frozen_context, clock))
+
+    async def _timed_start(self, frozen_context: TaskContext, clock: StageClock) -> EpisodeInfo:
+        """Start the take, and say in one line how long that took since it was asked for and where it went."""
+        self._clock = clock
+        episode = await self._start_episode_impl(frozen_context)
+        clock.log(logger, _SLOW_START_SECONDS, f"the start of take {episode.episode_id}")
+        return episode
 
     async def _start_episode_impl(self, frozen_context: TaskContext) -> EpisodeInfo:
         if self._current_ingress is not None:
@@ -661,7 +678,8 @@ class RecordingSessionCoordinator:
             return await self._start_episode_with_storage(frozen_context)
         # LiveKit video must be flowing before any storage is opened, so a missing camera fails the start itself.
         try:
-            await self._livekit_source.prepare()
+            with self._clock.stage("video room"):
+                await self._livekit_source.prepare()
         except Exception as exc:  # noqa: BLE001 -- any prepare failure is a refused start, never a half-open take
             raise CoordinatorBusyError(f"LiveKit video is not ready: {exc}") from exc
         try:
@@ -715,7 +733,8 @@ class RecordingSessionCoordinator:
     async def _open_take(self, frozen_context: TaskContext, ingress: RecordingIngress) -> EpisodeInfo:
         """Open storage, start the episode and give ``ingress`` to it; refuse, with the episode settled,
         when the start was overtaken meanwhile."""
-        service = await self._open_storage_if_needed()
+        with self._clock.stage("recording session"):
+            service = await self._open_storage_if_needed()
         # Recheck readiness/closing intent right after storage finished
         # opening -- the same "don't trust state from before the last
         # await" pattern as the recheck below, just one await earlier.
@@ -724,14 +743,18 @@ class RecordingSessionCoordinator:
             raise CoordinatorBusyError("start was superseded while storage was opening")
         before = service.snapshot().last_result
         try:
-            episode = await service.start_episode(
-                frozen_context.task_text,
-                frozen_context.operator,
-                task_details=frozen_context.task_details,
-                exempt_from_capture_checks=frozen_context.exempt_from_capture_checks,
-                # Asked now, after the readiness recheck above: the capture session that take's frames come from.
-                synthetic_capture=self._capture_is_synthetic() if self._capture_is_synthetic is not None else None,
-            )
+            with self._clock.stage("files and encoders"):
+                episode = await service.start_episode(
+                    frozen_context.task_text,
+                    frozen_context.operator,
+                    task_details=frozen_context.task_details,
+                    exempt_from_capture_checks=frozen_context.exempt_from_capture_checks,
+                    # Asked now, after the readiness recheck above: the capture session that take's frames come
+                    # from.
+                    synthetic_capture=(
+                        self._capture_is_synthetic() if self._capture_is_synthetic is not None else None
+                    ),
+                )
         except Exception:
             # A start that failed after the take's record was written leaves that take waiting to be discarded.
             # Its result is published like any interrupted take's: otherwise the last result shown would still
@@ -888,7 +911,9 @@ class RecordingSessionCoordinator:
             ready, reason = self._readiness_check()
             if not ready:
                 interruption = f"capture lost: {reason or 'a required source is no longer ready'}"
-        retirement = await self._retire_current_ingress()
+        clock = self._clock = StageClock()
+        with clock.stage("draining what was captured"):
+            retirement = await self._retire_current_ingress()
         if not retirement.settled:
             # Still genuinely in flight -- refuse this Stop rather than
             # act past an ingress that hasn't actually released yet; the
@@ -917,8 +942,10 @@ class RecordingSessionCoordinator:
         facts = self._read_capture_facts()
         pipeline, self._pipeline_evidence = self._pipeline_evidence, None
         self._attach_capture_session(service, episode_id, facts, pipeline)
-        result = await service.stop_episode(episode_id)
+        with clock.stage("sealing, checking and publishing"):
+            result = await service.stop_episode(episode_id)
         self._emit_result(result)
+        clock.log(logger, _SLOW_STOP_SECONDS, f"the stop of take {episode_id}")
         return result
 
     async def discard_episode(self, episode_id: str) -> EpisodeResult:

@@ -117,8 +117,13 @@ from .models import (
     VideoSample,
 )
 from .output_scan import OutputScan
+from .stage_clock import StageClock
 
 logger = logging.getLogger(__name__)
+
+#: An operation on a take (stop, recover, discard) that takes longer than this is logged as a warning, with its
+#: stages: an operator waits that long before the next take.
+_SLOW_OPERATION_SECONDS = 1.0
 
 _ENCODERS = ("opencv_mp4v", "ffmpeg_h264", "ffmpeg_h264_nvenc")
 #: The numeric frame type of a source that declares none.
@@ -286,6 +291,8 @@ class _Take:
         self.in_flight = 0
         self.idle = asyncio.Event()
         self.idle.set()
+        # Times the lifecycle operation under way and its stages, for the line logged when it ends.
+        self.clock = StageClock()
 
     @property
     def episode_id(self) -> str:
@@ -750,6 +757,7 @@ class RecordingService:
     async def _begin(self, take: _Take, name: str, work: Coroutine[Any, Any, EpisodeResult]) -> EpisodeResult:
         """Start a lifecycle operation on the take as an owned task and wait for its result."""
         take.operation = name
+        take.clock = StageClock()
         # The admission barrier is one synchronous step: no sample can be accepted after the command.
         take.admission_closed = True
         take.operating = True
@@ -764,6 +772,8 @@ class RecordingService:
         try:
             result, error = await self._outcome(work)
         finally:
+            # Where the time of ending a take went: an operator waits for it before the next take.
+            take.clock.log(logger, _SLOW_OPERATION_SECONDS, f"episode {take.episode_id}: {take.operation}")
             take.operating = False
             take.operation = ""
             self._refresh_idle(take)
@@ -1306,7 +1316,8 @@ class RecordingService:
         take.admission_closed = True
         take.wake.set()
         if take.worker is not None:
-            await asyncio.wait({take.worker})
+            with take.clock.stage("writing out what was accepted"):
+                await asyncio.wait({take.worker})
         if take.error:
             return await self._retain(take, take.error)
         return await self._finish_impl(take)
@@ -1320,7 +1331,8 @@ class RecordingService:
         try:
             if m.storage_phase == "WRITING":
                 assert take.store is not None
-                counts = await self._call(take, take.store.seal)
+                with take.clock.stage("seal"):
+                    counts = await self._call(take, take.store.seal)
                 take.released = True
                 mismatch = [
                     f"{s}: accepted {take.accepted[s]}, sealed {counts.get(s)}"
@@ -1360,15 +1372,16 @@ class RecordingService:
             if m.storage_phase == "SEALED":
                 if where != "pending":
                     raise FileNotFoundError("a sealed episode must still be in its pending directory")
-                report = await self._call(
-                    take,
-                    check_episode,
-                    session_path / m.pending_path,
-                    self._config.numeric_sources,
-                    self._config.video_sources,
-                    self._config.qc.required_sources,
-                    {s: c["accepted"] for s, c in m.counts.items()},
-                )
+                with take.clock.stage("integrity check"):
+                    report = await self._call(
+                        take,
+                        check_episode,
+                        session_path / m.pending_path,
+                        self._config.numeric_sources,
+                        self._config.video_sources,
+                        self._config.qc.required_sources,
+                        {s: c["accepted"] for s, c in m.counts.items()},
+                    )
                 if report.outcome is Outcome.ERROR:
                     return await self._retain(take, "quality check errored: " + "; ".join(report.issues))
                 capture = None
@@ -1376,9 +1389,10 @@ class RecordingService:
                 if report.outcome is Outcome.PASSED and judged:
                     # Capture quality is judged only on integrity-valid data; the checker reports its own errors.
                     # A take started as exempt is not judged at all, so it records SKIPPED like one with no policy.
-                    capture = await self._call(
-                        take, check_capture_quality, session_path / m.pending_path, self._config.qc.capture
-                    )
+                    with take.clock.stage("capture checks"):
+                        capture = await self._call(
+                            take, check_capture_quality, session_path / m.pending_path, self._config.qc.capture
+                        )
                 decision = decide(capture)
                 if decision is QcDecision.ERROR:
                     # Unlike a measured failure, an unmeasured gate says nothing about the take: keep it SEALED and
