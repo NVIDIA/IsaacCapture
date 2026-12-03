@@ -6,9 +6,9 @@ import { describe, expect, it } from "vitest";
 import { canMaskText, secretBoxProps } from "./secretBox";
 
 describe("canMaskText", () => {
-  it("is true when the browser supports either spelling of the text mask", () => {
-    expect(canMaskText({ supports: (property) => property === "-webkit-text-security" })).toBe(true);
-    expect(canMaskText({ supports: (property) => property === "text-security" })).toBe(true);
+  it("is true when the browser supports either spelling of the text mask, asked for as dots", () => {
+    expect(canMaskText({ supports: (property, value) => property === "-webkit-text-security" && value === "disc" })).toBe(true);
+    expect(canMaskText({ supports: (property, value) => property === "text-security" && value === "disc" })).toBe(true);
   });
 
   it("is false when the browser supports neither spelling, or has no way to be asked", () => {

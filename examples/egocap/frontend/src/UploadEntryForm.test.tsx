@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { SettingsHttpError } from "./settingsApi";
 import { MAX_AUTHORITY_FILE_BYTES, MAX_SETTINGS_FILE_BYTES, NOT_A_SETTINGS_FILE, SETTINGS_FILE_HOLDS_KEY, UPLOAD_NOT_REACHED, UploadHttpError, type UploadStatus } from "./uploadApi";
-import { canMaskText, secretBoxProps } from "./secretBox";
+import { secretBoxProps } from "./secretBox";
 import { UploadTab } from "./UploadTab";
 import { fakeUploadBackend, uploadAnswer, type FakeUploadBackend, type UploadAnswerName } from "./uploadTestDoubles";
 
@@ -152,13 +152,6 @@ describe("the entry form, opened to set upload up", () => {
       expect(said(box(label))).toEqual(said(shared));
       expect(box(label).className).toBe(dots ? "settings-input upload-key-box" : "settings-input");
     }
-  });
-
-  it("tells whether the dots can be drawn from what the browser says it supports", () => {
-    expect(canMaskText({ supports: (property, value) => property === "-webkit-text-security" && value === "disc" })).toBe(true);
-    expect(canMaskText({ supports: (property, value) => property === "text-security" && value === "disc" })).toBe(true);
-    expect(canMaskText({ supports: () => false })).toBe(false);
-    expect(canMaskText(undefined)).toBe(false);
   });
 
   it("saves the settings, then the key, then starts the test, and closes onto the test's checks", async () => {
