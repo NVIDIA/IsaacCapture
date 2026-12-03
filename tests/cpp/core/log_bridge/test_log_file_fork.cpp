@@ -5,6 +5,7 @@
 // (local_sinks() reads the environment once per process).
 
 #include "emitter_process.hpp"
+#include "remove_on_exit.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <sys/wait.h>
@@ -17,6 +18,7 @@
 #include <regex>
 #include <set>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <unistd.h>
 #include <vector>
@@ -30,6 +32,7 @@ TEST_CASE("Processes forked without exec write whole, unrepeated records to the 
     const std::filesystem::path dir =
         std::filesystem::temp_directory_path() / ("log_bridge_file_fork_" + std::to_string(::getpid()));
     std::filesystem::create_directories(dir);
+    const log_bridge_test::RemoveOnExit remove_dir{ dir };
 
     // ISAACCAPTURE_LOG_LEVEL: the console stays quiet; the file takes every level.
     const pid_t emitter =
@@ -76,8 +79,6 @@ TEST_CASE("Processes forked without exec write whole, unrepeated records to the 
             repeated += seen.insert(match[1]).second ? 0 : 1;
         }
     }
-    std::filesystem::remove_all(dir);
-
     const size_t expected = 1 + static_cast<size_t>(kChildren + 1) * kCount;
     INFO("files=" << files << " lines=" << lines << "/" << expected << " malformed=" << malformed
                   << " 'parent ready'=" << ready << " repeated=" << repeated);

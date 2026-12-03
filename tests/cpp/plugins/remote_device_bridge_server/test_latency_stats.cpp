@@ -14,6 +14,7 @@
 #include <limits>
 #include <sstream>
 #include <string>
+#include <system_error>
 #include <unistd.h>
 #include <vector>
 
@@ -32,6 +33,17 @@ std::string read_file(const std::string& path)
     text << in.rdbuf();
     return text.str();
 }
+
+//! Removes `path` (a file or a directory tree) when the scope ends, also when a failed REQUIRE leaves it early.
+struct RemoveOnExit
+{
+    std::filesystem::path path;
+    ~RemoveOnExit()
+    {
+        std::error_code ignored;
+        std::filesystem::remove_all(path, ignored);
+    }
+};
 
 } // namespace
 
@@ -70,12 +82,12 @@ TEST_CASE("SampleCsv writes any curl_m in full", "[remote_device_bridge][unit]")
     const std::string path =
         (std::filesystem::temp_directory_path() / ("remote_device_bridge_curl_" + std::to_string(::getpid()) + ".csv"))
             .string();
+    const RemoveOnExit remove_csv{ path };
     {
         const SampleCsv csv(path);
         REQUIRE(csv.write({ 1, 2, 3, 4, 5, "hand_left", 6, -std::numeric_limits<float>::max() }));
     }
     const std::string text = read_file(path);
-    std::remove(path.c_str());
     REQUIRE(text == std::string(SampleCsv::kHeader) +
                         "1,2,3,4,0.000,hand_left,6,-340282346638528859811704183484516925440.00000\n");
 }
@@ -91,6 +103,7 @@ TEST_CASE("SampleCsv writes the header once and forked clients append rows", "[r
     const std::string path =
         (std::filesystem::temp_directory_path() / ("remote_device_bridge_csv_" + std::to_string(::getpid()) + ".csv"))
             .string();
+    const RemoveOnExit remove_csv{ path };
     {
         const SampleCsv csv(path);
         REQUIRE(csv.write(row));
@@ -108,7 +121,6 @@ TEST_CASE("SampleCsv writes the header once and forked clients append rows", "[r
     REQUIRE(read_file(path) == std::string(SampleCsv::kHeader) + line + schema_line + line);
     REQUIRE(std::string(SampleCsv::kHeader) ==
             "push_mono_ns,recv_mono_ns,capture_sender_ns,capture_mapped_ns,age_ms,channel,seq,curl\n");
-    std::remove(path.c_str());
 
     REQUIRE_THROWS_AS(SampleCsv("/nonexistent_dir/x.csv"), std::runtime_error);
 }

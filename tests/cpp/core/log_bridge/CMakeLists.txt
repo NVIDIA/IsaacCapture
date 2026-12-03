@@ -17,7 +17,7 @@ if(NOT WIN32)
     # tests/python/core/logging_config runs it, and so do the tests that start
     # it through emitter_process.hpp.
     add_subdirectory(emitter)
-    target_sources(log_bridge_tests PRIVATE emitter_process.hpp test_log_file_fork.cpp test_socket_forwarding.cpp)
+    target_sources(log_bridge_tests PRIVATE emitter_process.hpp remove_on_exit.hpp test_log_file_fork.cpp test_socket_forwarding.cpp)
     target_compile_definitions(log_bridge_tests PRIVATE
         LOG_BRIDGE_TEST_EMITTER="$<TARGET_FILE:log_bridge_test_emitter>")
     add_dependencies(log_bridge_tests log_bridge_test_emitter)

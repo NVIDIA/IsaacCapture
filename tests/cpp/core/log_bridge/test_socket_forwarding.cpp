@@ -6,6 +6,7 @@
 // break for every reader: a 4-byte big-endian length, then that many bytes of one JSON object.
 
 #include "emitter_process.hpp"
+#include "remove_on_exit.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <sys/socket.h>
@@ -23,6 +24,7 @@
 #include <regex>
 #include <set>
 #include <string>
+#include <system_error>
 #include <unistd.h>
 #include <vector>
 
@@ -80,6 +82,7 @@ TEST_CASE("Processes forked without exec forward on their own connections, every
     const std::string path =
         (std::filesystem::temp_directory_path() / ("log_bridge_fork_" + std::to_string(::getpid()) + ".sock")).string();
     std::filesystem::remove(path);
+    const log_bridge_test::RemoveOnExit remove_socket{ path };
     const int listener = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     REQUIRE(listener >= 0);
     sockaddr_un addr{};
@@ -155,7 +158,6 @@ TEST_CASE("Processes forked without exec forward on their own connections, every
         log_bridge_test::kill_and_reap(emitter, status);
     }
     ::close(listener);
-    std::filesystem::remove(path);
 
     size_t bad_connections = 0;
     size_t shared_connections = 0;
