@@ -16,6 +16,10 @@ unreadable manifest) is tried again at every start. The log line of an aligned e
 summary: the frames kept, and how much camera lag was taken off the cameras' times (the lag the session's
 head-camera extrinsics state).
 
+An alignment has a time limit that grows with the take's recorded length. A child still running at its limit is
+told to stop, then killed, the staging directory it left is removed, and the take is filed as failed with the
+sentence that it took too long; the worker goes on with the next take.
+
 A take whose attempt failed is tried again by itself: after a wait that doubles with each failure, up to a cap,
 and for a bounded number of attempts (the constants are alignment_state.py's), after which it stays failed until
 someone asks for it again or the backend is next started. A refused take is never tried again by itself. A retry
@@ -39,7 +43,7 @@ import logging
 import shutil
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -60,6 +64,14 @@ _ALIGN_TOOL = Path(__file__).resolve().parents[2] / "recording" / "tools" / "ali
 _STALE_STAGING_SECONDS = 24 * 3600
 #: How soon the worker looks again when a correction holds the session it is about to align.
 _LOCK_RETRY_SECONDS = 0.2
+#: The longest one alignment may take, whatever the take: generous, since an alignment reads the take's
+#: tracking, writes the aligned rows and links the videos, and encodes nothing. A child still running after
+#: its limit is taken to hang, and is stopped so that the takes queued behind it are aligned.
+ALIGN_TIME_LIMIT_SECONDS = 600.0
+#: Added to that limit for each recorded second of the take, so that a long take is not cut short.
+ALIGN_SECONDS_PER_RECORDED_SECOND = 2.0
+#: How long a child that was told to stop is given to end before it is killed.
+_TERMINATE_GRACE_SECONDS = 5.0
 #: How often the worker looks for a failed take whose next try has come.
 _RETRY_LOOK_SECONDS = 15.0
 #: The tool's exit statuses that are not the take's fault, and the kind of failure each is filed as. Every
@@ -86,6 +98,20 @@ class _Job:
     session_id: str
     episode_index: int
     final: Path
+    #: The take's recorded length, which its time limit grows with; not part of which take this is.
+    duration_seconds: float = field(default=0.0, compare=False)
+
+    @property
+    def time_limit(self) -> float:
+        """How long this take's alignment may run before it is taken to hang, in seconds."""
+        return ALIGN_TIME_LIMIT_SECONDS + ALIGN_SECONDS_PER_RECORDED_SECOND * max(0.0, self.duration_seconds)
+
+    @property
+    def staging(self) -> list[Path]:
+        """The staging directories that lie beside this take's folder of copies now: where the tool builds a
+        copy before it publishes it by one rename."""
+        copies = self.aligned.parent
+        return list(copies.parent.glob(f".{copies.name}.staging-*"))
 
     @property
     def aligned(self) -> Path:
@@ -96,6 +122,15 @@ class _Job:
     def refused_marker(self) -> Path:
         """A hidden file in the aligned session recording that this episode was refused; deleting it retries."""
         return alignment_state.refused_marker(self.final)
+
+
+def _clear_staging(job: _Job, before: set[Path]) -> None:
+    """Remove the staging directories a stopped child left for ``job``: the ones that were not there
+    ``before`` it started, so that another run's work is left alone. The published copies and the recorded
+    take are not touched: a staging directory lies beside the folder of copies, under a hidden name."""
+    for left in job.staging:
+        if left not in before:
+            shutil.rmtree(left, ignore_errors=True)
 
 
 class AutoAligner:
@@ -152,7 +187,9 @@ class AutoAligner:
             state = alignment_state.stated(alignment_state.NOT_NEEDED, alignment_state.NO_TIMING_EVIDENCE)
         else:
             state = alignment_state.stated(WAITING)
-            self._enqueue(_Job(result.session_id, result.episode_index, result.final_path))
+            self._enqueue(
+                _Job(result.session_id, result.episode_index, result.final_path, result.duration_seconds)
+            )
         self._last = (result.episode_id, result.final_path, state)
 
     def _enqueue(self, job: _Job) -> None:
@@ -205,7 +242,7 @@ class AutoAligner:
             try:
                 manifest = read_manifest(path)
                 final = alignment_state.manifest_final(self._output_root, manifest)
-                job = _Job(manifest.session_id, manifest.episode_index, final)
+                job = _Job(manifest.session_id, manifest.episode_index, final, manifest.duration_seconds)
                 groups.add(final.parent)
                 eligible = (
                     alignment_state.kept_for_alignment(manifest)
@@ -359,6 +396,24 @@ class AutoAligner:
         with contextlib.suppress(asyncio.CancelledError):
             _ = await task
 
+    @staticmethod
+    async def _stop(process: asyncio.subprocess.Process) -> None:
+        """End a child that ran past its limit: ask it to stop, give it a moment, then kill it. Returns only
+        once the child is gone, whatever interrupts the wait: no process is ever left behind."""
+        try:
+            # A child that ended in this very moment has nothing to be told.
+            with contextlib.suppress(ProcessLookupError):
+                process.terminate()
+            await asyncio.wait_for(process.wait(), _TERMINATE_GRACE_SECONDS)
+        except asyncio.TimeoutError:
+            pass
+        finally:
+            # Still there: it ignored the request, or a shutdown cut the wait short.
+            if process.returncode is None:
+                with contextlib.suppress(ProcessLookupError):
+                    process.kill()
+                await process.wait()
+
     async def _align(self, job: _Job) -> None:
         """Align one kept episode in a child process; raises with the reason when it is refused or fails."""
         if job.aligned.exists():
@@ -380,12 +435,23 @@ class AutoAligner:
             "--manifest-episode",
             str(job.episode_index),
         ]
+        # What lay there before the child started, so that only what this child leaves is cleared after it.
+        staged_before = set(await asyncio.to_thread(lambda: job.staging))
         process = await asyncio.create_subprocess_exec(
             *command, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
         )
         self._process = process
         try:
-            stdout, stderr = await process.communicate()
+            stdout, stderr = await asyncio.wait_for(process.communicate(), job.time_limit)
+        except asyncio.TimeoutError:
+            # A child that hangs would hold every take queued behind it. It is stopped, what it had built
+            # is cleared, and the take is filed as failed, to be tried again like any other failure.
+            await self._stop(process)
+            await asyncio.to_thread(_clear_staging, job, staged_before)
+            limit = f"{job.time_limit:.0f} s"
+            raise _NotAligned(
+                f"the aligner was stopped after its limit of {limit}", alignment_state.TOOK_TOO_LONG
+            ) from None
         except asyncio.CancelledError:
             # Cancelled at shutdown: stop the child rather than leave it running past the recorder.
             process.kill()

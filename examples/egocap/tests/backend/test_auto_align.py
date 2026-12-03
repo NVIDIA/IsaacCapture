@@ -45,7 +45,15 @@ with open(os.environ["STUB_LOG"], "a") as log:
     log.write(json.dumps(argv) + "\\n")
 group = Path(argv[0])
 slot = argv[argv.index("--episode") + 1]
-if "hang" in group.name:
+if "hang" in group.name or "stubborn" in group.name:
+    if "stubborn" in group.name:
+        import signal
+
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    # What the real tool has on disk while it works: a copy half built, under a hidden name beside the copies.
+    staging = group.with_name(f".{group.name}_aligned.staging-stub")
+    (staging / f"episode_{slot}").mkdir(parents=True, exist_ok=True)
+    (staging / f"episode_{slot}" / "half_written").write_text("x")
     Path(os.environ["STUB_LOG"] + ".pid").write_text(str(os.getpid()))
     time.sleep(60)
 if "bad" in group.name:
