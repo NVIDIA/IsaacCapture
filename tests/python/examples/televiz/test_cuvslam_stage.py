@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from isaaccapture_examples.televiz.pipeline.actions import Action, ActionStream
 from isaaccapture_examples.televiz.pipeline.config import CorrectionsConfig, PoseConfig
 from isaaccapture_examples.televiz.pipeline.mailbox import Mailbox
 from isaaccapture_examples.televiz.pipeline.messages import (
@@ -61,11 +62,13 @@ class Rig:
         monkeypatch.setattr(pose_cuvslam.CuvslamPoseStage, "STEP_WAIT_S", 0.0)
         self.frames = Mailbox("frames")
         self.poses = Mailbox("poses", history_size=64)
+        self.actions = ActionStream()  # its own: no other test's presses
         self.stage = pose_cuvslam.CuvslamPoseStage(
             PoseConfig(mode="vo"),
             self.frames,
             self.poses,
             corrections=CorrectionsConfig(gravity_align_s=0.0),
+            actions=self.actions,
         )
 
     def publish(self, n, **fields):
@@ -102,16 +105,34 @@ def x_of(sample) -> float:
     )
 
 
-def test_frames_without_a_pose_publish_nothing_and_show_in_the_statistics(monkeypatch):
+def tracked(sample) -> bool:
+    """Whether a published pose is the tracker's for its frame."""
+    return bool(sample.flags & PoseFlags.TRACKING_OK)
+
+
+def test_a_frame_without_a_pose_repeats_the_last_one_and_shows_in_the_statistics(
+    monkeypatch,
+):
     rig = Rig(monkeypatch, lost={2, 3})
-    assert rig.track(0) is not None and rig.track(1) is not None
+    assert tracked(rig.track(0)) and tracked(rig.track(1))
     assert rig.stage.stats_extra() is None
-    assert rig.track(2) is None
+    # Published all the same, so that its image is shown: under the pose of
+    # the frame before, and marked as not the tracker's.
+    held = rig.track(2)
+    assert not tracked(held) and x_of(held) == pytest.approx(STEP_M)
     assert "1 frame without a pose since the start" in rig.stage.stats_extra()
-    assert rig.track(3) is None
-    assert x_of(rig.track(4)) == pytest.approx(4 * STEP_M)
+    assert x_of(rig.track(3)) == pytest.approx(STEP_M)
+    back = rig.track(4)
+    assert tracked(back) and x_of(back) == pytest.approx(4 * STEP_M)
     # Tracking is back, and the line still gives the total.
     assert "2 frames without a pose since the start" in rig.stage.stats_extra()
+
+
+def test_a_frame_before_the_first_pose_is_published_at_the_maps_origin(monkeypatch):
+    rig = Rig(monkeypatch, lost={0})
+    first = rig.track(0)
+    assert not tracked(first)
+    np.testing.assert_array_equal(first.T_map_from_cam, pose_cuvslam.WORLD_ALIGN)
 
 
 def new_map(*samples) -> list:
@@ -147,8 +168,53 @@ def test_a_restart_is_seen_by_a_tracker_that_skipped_its_first_frame(monkeypatch
 def test_a_restart_on_a_frame_without_a_pose_marks_the_next_pose(monkeypatch):
     rig = Rig(monkeypatch, lost={2})
     rig.track(0), rig.track(1)
-    assert rig.track(2, restarts=1) is None
+    assert not tracked(rig.track(2, restarts=1))
     assert new_map(rig.track(3, restarts=1), rig.track(4, restarts=1)) == [True, False]
+
+
+def test_a_recenter_starts_the_tracker_over_with_a_new_map(monkeypatch, caplog):
+    rig = Rig(monkeypatch)
+    with caplog.at_level(logging.INFO, logger="isaaccapture.televiz.stages"):
+        before = [rig.track(n) for n in range(3)]
+        rig.actions.post(Action.RECENTER, "controller")
+        over = rig.track(3)
+        after = rig.track(4)
+    assert [tracker.first.timestamp_ns for tracker in rig.trackers] == [0, 3 * FRAME_NS]
+    assert x_of(over) == 0.0 and x_of(after) == pytest.approx(STEP_M)
+    assert new_map(*before, over, after) == [False, False, False, True, False]
+    # The count a consumer that skipped the marked pose still sees.
+    assert [s.restarts for s in (*before, over, after)] == [0, 0, 0, 1, 1]
+    said = [r.getMessage() for r in caplog.records if "recenter" in r.getMessage()]
+    assert len(said) == 1 and "keep the camera still" in said[0]
+
+
+def test_a_new_map_is_counted_with_its_first_pose_not_before(monkeypatch):
+    rig = Rig(monkeypatch, lost={2})
+    rig.track(0), rig.track(1)
+    rig.actions.post(Action.RECENTER, "controller")
+    # Frame 2 has no pose: it repeats the old map's last one, and counts
+    # as of that map.
+    held = rig.track(2)
+    assert not tracked(held) and held.restarts == 0
+    assert x_of(held) == pytest.approx(STEP_M)
+    assert rig.track(3).restarts == 1
+
+
+def test_only_a_recenter_starts_the_tracker_over(monkeypatch):
+    rig = Rig(monkeypatch)
+    rig.track(0)
+    for action in Action:
+        if action is not Action.RECENTER:
+            rig.actions.post(action, "controller")
+    rig.track(1)
+    assert len(rig.trackers) == 1
+
+
+def test_a_recenter_before_tracking_began_builds_one_tracker(monkeypatch):
+    rig = Rig(monkeypatch)
+    rig.actions.post(Action.RECENTER, "controller")
+    samples = [rig.track(n) for n in range(2)]
+    assert len(rig.trackers) == 1 and new_map(*samples) == [False, False]
 
 
 def test_a_stream_that_started_over_before_tracking_began_is_one_map(

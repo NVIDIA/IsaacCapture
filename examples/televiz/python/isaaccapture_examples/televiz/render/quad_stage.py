@@ -27,6 +27,7 @@ import numpy as np
 
 from ..pipeline.config import ControlsConfig, PlacementConfig
 from ..pipeline.mailbox import Mailbox
+from ..pipeline.messages import PoseFlags
 from ..pipeline.stage import Stage
 from .placement import CameraPlacement, placement_config
 from .view_controls import ViewControls
@@ -109,6 +110,10 @@ class QuadRenderStage(Stage):
         self._viz = None  # isaaccapture.viz, imported in _ensure_layer
         self._layer = None
         self._layer_size = (0, 0)  # the camera resolution the layer was built for
+        self._layer_shown = False  # the layer has had an image and is visible
+        # No picture before the first tracked pose: nothing says yet which
+        # way the camera looks, and the picture would jump when it does.
+        self._started = False
         self._frames_version = 0
         self._pose_version = 0
         self._pending_frames: OrderedDict[int, object] = OrderedDict()
@@ -120,7 +125,8 @@ class QuadRenderStage(Stage):
         self._join_stop = threading.Event()
         self._join_thread = None
         self._join_error = None  # what ended the join thread, if it failed
-        # (StereoFrame, T_map_from_cam, baseline_m, PoseFlags)
+        # (StereoFrame, T_map_from_cam, baseline_m, PoseFlags, the pose's
+        # count of maps begun before its own)
         self._pending = None
         self._unsubmitted = False  # _pending holds a texture not yet sent
         self._submitted_mono = False  # what the last submit showed the eyes
@@ -195,8 +201,8 @@ class QuadRenderStage(Stage):
         self._take_join()
         self._note_head(list(info.views))
         views = self._resolve_views(list(info.views))
-        if self._pending is None:
-            return False  # nothing joined yet
+        if self._pending is None or not self._started:
+            return False  # nothing joined yet, or no tracked pose
         frame, T_map_from_cam, *_ = self._pending
         model = _texture_model(frame)
         if self._layer_size != (int(model.width), int(model.height)):
@@ -212,6 +218,9 @@ class QuadRenderStage(Stage):
         if self._unsubmitted or mono != self._submitted_mono:
             self._submit(frame)
             self._submitted_mono = mono
+        if not self._layer_shown:
+            self._layer.set_visible(True)
+            self._layer_shown = True
         if self._unsubmitted:
             self._unsubmitted = False
             self.last_timestamp_ns = frame.timestamp_ns
@@ -260,6 +269,8 @@ class QuadRenderStage(Stage):
             return
         self._pending, self._joined_version = got
         self._unsubmitted = True
+        if not self._started and self._pending[3] & PoseFlags.TRACKING_OK:
+            self._started = True
         # Set here and not on the join thread: Viewpoint is used on the
         # frame loop only.
         self._viewpoint.set_baseline_m(self._pending[2])
@@ -308,6 +319,7 @@ class QuadRenderStage(Stage):
                     np.array(sample.T_map_from_cam, dtype=np.float64, copy=True),
                     float(frame.baseline_m),
                     sample.flags,
+                    int(sample.restarts),
                 )
             )
 
@@ -344,8 +356,8 @@ class QuadRenderStage(Stage):
             # The pose of the image on display: the newest one in the
             # mailbox can be of an image that is not joined yet, and a
             # recenter onto it would leave this image off to the side.
-            _, T_map_from_cam, _, flags = self._pending
-            self._viewpoint.update(eye_mats, T_map_from_cam, flags)
+            _, T_map_from_cam, _, flags, restarts = self._pending
+            self._viewpoint.update(eye_mats, T_map_from_cam, flags, restarts)
         return [
             ResolvedView(
                 tuple(v.pose.position),
@@ -462,6 +474,9 @@ class QuadRenderStage(Stage):
         # No placement yet: _frame sets it before the first submit, from a
         # pose that does not exist at construction.
         self._layer = self._session.add_quad_layer(cfg)
+        # Off display until its first image is in it.
+        self._layer.set_visible(False)
+        self._layer_shown = False
         self._layer_size = size
         self._controls.new_layer()
         if self._xr and self._controls.wants_hud:

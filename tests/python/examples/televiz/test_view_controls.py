@@ -30,6 +30,7 @@ from isaaccapture_examples.televiz.pipeline.config import ViewpointConfig
 from isaaccapture_examples.televiz.pipeline.mailbox import Mailbox
 from isaaccapture_examples.televiz.pipeline.messages import (
     CameraModel,
+    PoseFlags,
     PoseSample,
     StereoFrame,
 )
@@ -484,6 +485,10 @@ class StageLayer(Layer):
         super().__init__()
         self.submitted, self.placements = [], []
         self.gap_at_submit = []  # the gap each image was sent with, in mm
+        self.visible = True  # as the session makes a layer
+
+    def set_visible(self, visible: bool) -> None:
+        self.visible = bool(visible)
 
     def submit(self, left, right=None, stream=0) -> None:
         self.submitted.append((left, right))
@@ -562,6 +567,7 @@ def show(stage, session, frames, poses, model=MODEL, timestamp_ns=7, pose=None):
             timestamp_ns=timestamp_ns,
             seq=0,
             T_map_from_cam=np.eye(4) if pose is None else pose,
+            flags=PoseFlags.TRACKING_OK,
         )
     )
     shown = 0 if session.layer is None else len(session.layer.submitted)

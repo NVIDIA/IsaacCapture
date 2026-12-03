@@ -120,6 +120,10 @@ RECENTER_MIN_TRANS_VEL_MPS = 5.0
 RECENTER_MIN_DT_S = 0.005
 # Consecutive frames over the threshold before a drift recenter fires.
 AUTO_RECENTER_DEBOUNCE_FRAMES = 10
+#: How long after the operator's recenter a new map counts as the one it
+#: asked for. The tracker needs a frame, and with an IMU the window its up
+#: direction is measured over.
+NEW_MAP_WAIT_S = 5.0
 
 
 def is_recenter_jump(dpos_m: float, dyaw_deg: float, dt_s: float) -> bool:
@@ -254,6 +258,13 @@ class Viewpoint:
         # the camera are ready is retried. An anchor eye other than the
         # left also waits for the baseline that seats it.
         self._first_pose_recenter_pending = bool(self._config.recenter_on_first_pose)
+        # The map of the tracked pose last seen, as its count of the maps
+        # before it. A pose of another map is seated like the first one.
+        self._map_seen: Optional[int] = None
+        self._tracked_seen = False
+        # When the operator last recentered, which starts the tracker over
+        # with a new map (stages/pose_cuvslam.py).
+        self._operator_recenter_at: Optional[float] = None
 
     # -- public state --------------------------------------------------------
 
@@ -280,6 +291,7 @@ class Viewpoint:
         eye_poses: Sequence[np.ndarray],  # T_xrworld_from_eye per located eye
         T_map_from_cam: Optional[np.ndarray] = None,  # the newest camera sample
         pose_flags=None,  # that sample's PoseFlags, when passed explicitly
+        pose_restarts: Optional[int] = None,  # that sample's count of maps
     ) -> None:
         """Run once per XR frame, before compose(): captures the frame
         bridge, handles the operator's actions and applies a recenter.
@@ -291,16 +303,23 @@ class Viewpoint:
             got = self._pose_in.latest()
             if got is not None:
                 T_map_from_cam = got[0].T_map_from_cam
-                sample_flags = getattr(got[0], "flags", None)
-                if sample_flags is not None:
-                    self._map_vertical_certified = bool(
-                        sample_flags & PoseFlags.GRAVITY_ALIGNED
-                    )
-        if pose_flags is not None:
-            self._map_vertical_certified = bool(pose_flags & PoseFlags.GRAVITY_ALIGNED)
+                pose_flags = getattr(got[0], "flags", None)
+        # A sample without TRACKING_OK repeats an earlier pose: it places
+        # the image and says nothing of the map.
+        tracked = pose_flags is None or bool(pose_flags & PoseFlags.TRACKING_OK)
+        if tracked and T_map_from_cam is not None:
+            self._tracked_seen = True
+            if pose_flags is not None:
+                self._map_vertical_certified = bool(
+                    pose_flags & PoseFlags.GRAVITY_ALIGNED
+                )
+        if tracked and of_the_image and pose_restarts is not None:
+            if self._map_seen is not None and pose_restarts != self._map_seen:
+                self._seat_in_the_new_map()
+            self._map_seen = pose_restarts
         if (
             self._gravity_latch()
-            and self._T_map_from_cam is not None
+            and self._tracked_seen
             and not self._map_vertical_certified
             and not self._warned_uncertified
         ):
@@ -318,6 +337,7 @@ class Viewpoint:
         # the side by what the camera moved in between.
         first_pose_ready = (
             self._first_pose_recenter_pending
+            and tracked
             and of_the_image
             and (self._baseline_known or self._config.anchor_eye == "left")
         )
@@ -418,6 +438,20 @@ class Viewpoint:
                     source = RecenterSource.EXTERNAL
                 COORDINATOR.note(source)
                 self._recenter_requested = True
+                self._operator_recenter_at = self._clock()
+
+    def _seat_in_the_new_map(self) -> None:
+        """The tracker began a new map, whose origin is where the camera
+        was then: seat its first pose as the first tracked pose is seated.
+        Always after the operator's recenter, which asked for the new map;
+        a recording that started over follows the config."""
+        asked = (
+            self._operator_recenter_at is not None
+            and self._clock() - self._operator_recenter_at <= NEW_MAP_WAIT_S
+        )
+        self._operator_recenter_at = None
+        if asked or self._config.recenter_on_first_pose:
+            self._first_pose_recenter_pending = True
 
     # The head pose a runtime reports before a headset connects. The viz
     # session exposes no tracking flags, so an untracked head is recognized
