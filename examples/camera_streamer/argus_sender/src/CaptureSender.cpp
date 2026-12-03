@@ -240,7 +240,13 @@ bool runCaptureSender(const AppConfig& config,
     try
     {
         if (ok)
+        {
+            // The interval measures capture, not the wait for the receiver or the encoder setup before it.
+            const auto captureStart = std::chrono::steady_clock::now();
+            for (Stream& stream : streams)
+                stream.interval.start = captureStart;
             capture->start();
+        }
         uint64_t frames = 0;
         while (ok && !stopRequested() && !tcpSender.hasError() && !assembler.hasError() &&
                (config.runtime.frames == 0 || frames < config.runtime.frames))
@@ -267,9 +273,10 @@ bool runCaptureSender(const AppConfig& config,
                 CaptureFrame frame;
                 if (!capture->acquireLatest(stream.source.cameraId, &frame))
                     continue;
-                countAcquired(stream.interval, frame);
+                // Report before counting, so a frame at an interval boundary adds all its counters to the new interval.
                 if (config.runtime.kpi)
                     logCaptureInterval(stream, config.runtime.logIntervalSeconds);
+                countAcquired(stream.interval, frame);
                 // The stream carries its configured rate, not the sensor's; a skipped frame's lease returns it to the
                 // backend on leaving this scope.
                 if (stream.rate.shouldSkip(frame.readyMonotonicNs))
