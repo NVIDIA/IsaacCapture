@@ -220,6 +220,89 @@ async def test_a_take_an_operator_asks_for_is_aligned_while_the_switch_is_off_an
     assert _state(aligner, tmp_path, "bad", 0)["state"] == REFUSED
 
 
+async def _in_hand(aligner, stub_tool, final):
+    """Wait until the stand-in's slow child runs for the take at ``final``."""
+    pid_file = Path(str(stub_tool) + ".pid")
+    await _until(lambda: aligner._current == final and pid_file.exists() and pid_file.read_text())
+
+
+async def test_a_take_asked_for_that_waits_behind_another_survives_a_look_while_off(tmp_path, stub_tool):
+    switch = _Switch(False)
+    for name in ("a_slow", "good"):
+        _write_session_manifest(tmp_path, name, 0)
+    aligner = AutoAligner(tmp_path, "head", enabled=switch)
+    task = asyncio.create_task(aligner.run())
+    await asyncio.sleep(0.1)
+    await aligner.align_again("a_slow", 0)
+    await _in_hand(aligner, stub_tool, tmp_path / "a_slow" / "episode_0")
+    await aligner.align_again("good", 0)
+    assert aligner._queue.qsize() == 1
+    # A look while off drops what nobody asked for, and this take somebody did.
+    await aligner.settings_changed()
+    assert aligner._queue.qsize() == 1 and _state(aligner, tmp_path, "good", 0)["state"] == WAITING
+    await _until(lambda: (tmp_path / "good_aligned" / "episode_0").is_dir())
+    assert [call[0] for call in _stub_calls(stub_tool)] == [str(tmp_path / "a_slow"), str(tmp_path / "good")]
+    await aligner.close(task, 30)
+
+
+async def _failed_take_queued_for_its_retry_behind_a_slow_one(aligner, tmp_path, stub_tool):
+    """Bring the take "flaky" to where the timer has queued its retry behind the slow take in hand."""
+    flaky = tmp_path / "flaky" / "episode_0"
+    await _until(lambda: alignment_state.read_failure(flaky) is not None and not aligner._queued)
+    _write_session_manifest(tmp_path, "a_slow", 0)
+    aligner.submit(_result(index=0, session_id="a_slow", final_path=tmp_path / "a_slow" / "episode_0"))
+    await _in_hand(aligner, stub_tool, tmp_path / "a_slow" / "episode_0")
+    await asyncio.sleep(0.1)  # the first wait, made short by the test, is over
+    await aligner._look()
+    assert flaky in aligner._queued and aligner._queue.qsize() == 1
+
+
+async def test_a_retry_of_a_take_once_asked_for_is_the_timers_and_is_dropped_when_switched_off(
+    tmp_path, stub_tool, monkeypatch
+):
+    monkeypatch.setattr(alignment_state, "RETRY_FIRST_WAIT_SECONDS", 0.05)
+    switch = _Switch(True)
+    _write_session_manifest(tmp_path, "flaky", 0)
+    aligner = AutoAligner(tmp_path, "head", enabled=switch)
+    task = asyncio.create_task(aligner.run())
+    await _until(lambda: len(_stub_calls(stub_tool)) == 1 and not aligner._queued)
+    # An operator asks once; that attempt fails too, and what follows is the timer's retry.
+    await aligner.align_again("flaky", 0)
+    await _until(lambda: len(_stub_calls(stub_tool)) == 2 and not aligner._queued)
+    await _failed_take_queued_for_its_retry_behind_a_slow_one(aligner, tmp_path, stub_tool)
+
+    switch.on = False
+    await aligner.settings_changed()
+    assert aligner._queue.empty() and tmp_path / "flaky" / "episode_0" not in aligner._queued
+    await _until(lambda: (tmp_path / "a_slow_aligned" / "episode_0").is_dir())
+    await asyncio.sleep(0.3)
+    # With the switch off nothing runs by a timer: the tool was not started for the take again.
+    assert [Path(call[0]).name for call in _stub_calls(stub_tool)] == ["flaky", "flaky", "a_slow"]
+    assert _state(aligner, tmp_path, "flaky", 0)["state"] == FAILED
+    await aligner.close(task, 30)
+
+
+async def test_align_again_on_a_take_already_queued_for_its_retry_keeps_it_when_switched_off(
+    tmp_path, stub_tool, monkeypatch
+):
+    monkeypatch.setattr(alignment_state, "RETRY_FIRST_WAIT_SECONDS", 0.05)
+    switch = _Switch(True)
+    _write_session_manifest(tmp_path, "flaky", 0)
+    aligner = AutoAligner(tmp_path, "head", enabled=switch)
+    task = asyncio.create_task(aligner.run())
+    await _failed_take_queued_for_its_retry_behind_a_slow_one(aligner, tmp_path, stub_tool)
+
+    assert (await aligner.align_again("flaky", 0))["state"] == WAITING
+    assert aligner._queue.qsize() == 1  # still queued once
+    switch.on = False
+    await aligner.settings_changed()
+    # The operator's request stands: the take keeps its place and is aligned though the switch is off.
+    assert aligner._queue.qsize() == 1
+    Path(str(stub_tool) + ".ok").write_text("")
+    await _until(lambda: (tmp_path / "flaky_aligned" / "episode_0").is_dir())
+    await aligner.close(task, 30)
+
+
 async def test_a_switch_that_cannot_be_read_stays_where_it_was(tmp_path, stub_tool, caplog):
     answers = [False, OSError("unreadable"), OSError("unreadable")]
 

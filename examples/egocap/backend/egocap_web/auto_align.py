@@ -120,8 +120,6 @@ class _Job:
     final: Path
     #: The take's recorded length, which its time limit grows with; not part of which take this is.
     duration_seconds: float = field(default=0.0, compare=False)
-    #: Whether an operator asked for this take: such a take is aligned even while the switch is off.
-    asked: bool = field(default=False, compare=False)
 
     @property
     def time_limit(self) -> float:
@@ -188,6 +186,10 @@ class AutoAligner:
         # The takes whose attempt failed in this run, to look at when their next try comes. Only where to
         # look: when a take is due, and how often it failed, is read from its record each time.
         self._failed: dict[Path, _Job] = {}
+        # The takes an operator asked for that are queued or in hand: aligned even while the switch is off.
+        # Kept by take and not on the queued job: asking for a take that is queued already must count, and a
+        # later retry by the timer must not inherit it.
+        self._asked: set[Path] = set()
         # The last kept take this run was told of, with its state as last read: the page shows it under the
         # take's outcome, and the event loop that sends it reads no file.
         self._last: tuple[str, Path, dict[str, Any]] | None = None
@@ -243,7 +245,7 @@ class AutoAligner:
         while not self._queue.empty():
             job = self._queue.get_nowait()
             self._queue.task_done()
-            if job.asked:
+            if job.final in self._asked:
                 asked.append(job)
             else:
                 self._queued.discard(job.final)
@@ -316,6 +318,8 @@ class AutoAligner:
         Raises ``AlignAgainRefused`` with a sentence for any other take. The recorded take is not touched."""
         job = await asyncio.to_thread(self._asked_again, session_id, episode_index)
         self._failed.pop(job.final, None)
+        # Also when the take is queued already, for a retry: it is now one somebody asked for.
+        self._asked.add(job.final)
         self._enqueue(job)
         await asyncio.to_thread(self._refresh_last, job.final)
         return alignment_state.stated(WAITING)
@@ -341,7 +345,7 @@ class AutoAligner:
         except OSError:
             raise AlignAgainRefused(alignment_state.MARKER_STAYS) from None
         alignment_state.clear_failure(final)
-        return _Job(manifest.session_id, manifest.episode_index, final, manifest.duration_seconds, asked=True)
+        return _Job(manifest.session_id, manifest.episode_index, final, manifest.duration_seconds)
 
     def _busy(self, final: Path) -> str | None:
         """What the worker is doing with the take at ``final``: aligning it, holding it queued, or nothing."""
@@ -457,6 +461,8 @@ class AutoAligner:
                 # Whatever ended the attempt, a shutdown included: the take is in nobody's hand any more.
                 self._current = None
                 self._queued.discard(job.final)
+                # The request is spent with the attempt: a retry of it is the timer's, and stands down when off.
+                self._asked.discard(job.final)
                 self._queue.task_done()
             await self._settled(job)
 
