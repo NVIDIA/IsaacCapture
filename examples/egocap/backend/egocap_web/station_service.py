@@ -319,7 +319,7 @@ class StationService:
         problems = selected.problems(self._session.offered_cameras())
         if problems:
             return f"station {selected.name!r}: {problems[0]}"
-        # The bridge's tracks, its correction and the files a session carries were fixed at the start.
+        # The bridge's correction and the files a session carries were fixed at the start.
         return self._restart_note()
 
     def roles_in_effect(self) -> dict[str, str | None]:

@@ -226,12 +226,18 @@ export function CameraGrid({
   const liveKitHeadIndex = livekit.tiles.findIndex((tile) => isHeadTile(tile.name));
   const liveKitPrimaryIndex = liveKitEgoIndex !== -1 ? liveKitEgoIndex : liveKitHeadIndex === -1 ? 0 : liveKitHeadIndex;
   const sideTiles = livekit.tiles.length - headTiles;
+  const tileCount = cameras.length + livekit.tiles.length;
+  // Beyond four tiles the side column gets a row for each tile beside the main view, so none falls outside
+  // the rows the grid has: a station may bridge more cameras than it has camera roles.
+  const manyTiles = tileCount > 4;
   const gridClass = equalHeads
     ? `camera-grid-items--heads${sideTiles === 0 ? " camera-grid-items--heads-only" : ""}`
-    : `camera-grid-items--n${Math.min(cameras.length + livekit.tiles.length, 4)}`;
+    : `camera-grid-items--n${Math.min(tileCount, 4)}${manyTiles ? " camera-grid-items--many" : ""}`;
   const gridStyle = equalHeads
     ? ({ "--head-count": headTiles, "--side-count": Math.max(sideTiles, 1) } as CSSProperties)
-    : undefined;
+    : manyTiles
+      ? ({ "--side-count": tileCount - 1 } as CSSProperties)
+      : undefined;
   return (
     <section className="camera-grid">
       <h2 className="group-label">Cameras</h2>
