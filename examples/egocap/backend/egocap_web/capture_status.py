@@ -304,9 +304,25 @@ class _Attempt:
 class CaptureStatusMonitor:
     """Owns the backend's one capture attempt at a time and the latest published status.
 
-    Deliberately no statechart/transition table: each callback is a short,
-    synchronous replacement of the immutable current value; this increment
-    deliberately has no reducers and no state machine.
+    The published status has no state machine: each callback replaces the immutable current value. What the
+    monitor does about the attempt itself is this table; a change of attempt (``restart``, ``release``,
+    ``resume``, ``stop``) holds one lock and withdraws the current attempt first.
+
+    ================  ====================================  ==============================================
+    Capture is        Entered by                            Goes on to
+    ================  ====================================  ==============================================
+    first attempt     ``start``                             running; ended, when the start fails
+    asked for         ``restart``, ``resume``               running; asked again, when the start fails
+    running           CaptureServer reports the session     ended (first attempt) or asked again (any
+                                                            other), when the session ends by itself
+    asked again       a start or session that did not hold  asked for, after a wait that doubles up to
+                                                            ``_RETRY_MAX_S`` and starts over once a
+                                                            session has held for ``_STEADY_RUN_S``
+    released          ``release``                           asked for, by ``resume`` or ``restart``
+    ended             the first attempt not holding         asked for, by ``restart``
+    ================  ====================================  ==============================================
+
+    ``wind_down`` ends the asking again and makes ``restart`` and ``resume`` do nothing; ``stop`` is final.
     """
 
     def __init__(
