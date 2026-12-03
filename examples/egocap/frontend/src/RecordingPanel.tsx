@@ -190,7 +190,8 @@ export function RecordingPanel({
   const [controlTyped, setControlTyped] = useState(false);
   const [maskedBox] = useState(() => canMaskText());
   // The box is on the page only while no token is entered, so one that comes back after the token was cleared
-  // (from here or from outside) is a new, empty box: it cannot show a value that was since rejected.
+  // (from here or from outside) is a new, empty box by itself. What does not follow by itself is the button
+  // beside it: "something is typed" is this panel's state and outlives the box, so it is put back here.
   useEffect(() => {
     if (controlToken === null) setControlTyped(false);
   }, [controlToken]);
@@ -800,10 +801,11 @@ export function RecordingPanel({
           // Not a form element and not a password box: a browser would take those for a login and offer to save
           // the token, which with a signed-in profile leaves the station.
           <div className="recording-control-token-entry">
-            <label htmlFor="recording-control-token-input">Control token</label>
+            {/* The box's id says nothing of what it holds: a password manager reads ids as it reads names. */}
+            <label htmlFor="recording-control-entry">Control token</label>
             <div className="recording-control-token-row">
               <input
-                id="recording-control-token-input"
+                id="recording-control-entry"
                 ref={controlBoxRef}
                 {...secretBoxProps(maskedBox)}
                 onChange={(event) => setControlTyped(event.target.value.trim() !== "")}
