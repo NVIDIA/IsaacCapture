@@ -8,12 +8,14 @@
 
 #include <log_bridge/logger.hpp>
 #include <spdlog/common.h>
+#include <sys/wait.h>
 
 #include <chrono>
 #include <cstdlib>
 #include <string>
 #include <thread>
 #include <unistd.h>
+#include <vector>
 
 namespace
 {
@@ -90,6 +92,44 @@ int main(int argc, char** argv)
         return 0;
     }
 
+    // One record in this process (which connects it), then `children` processes forked without exec and this one
+    // each log `count` records as fast as they can, at the same time. Exit status 0 once every child exited 0.
+    if (command == "fork-spin" && argc == 5)
+    {
+        auto logger = isaaccapture::Logger::get(argv[2]);
+        const int children = std::atoi(argv[3]);
+        const int count = std::atoi(argv[4]);
+        logger->info("fork-spin parent ready");
+        std::vector<pid_t> pids;
+        for (int child = 1; child <= children; ++child)
+        {
+            const pid_t pid = ::fork();
+            if (pid == 0)
+            {
+                for (int i = 0; i < count; ++i)
+                {
+                    logger->info("fork-spin {} {}", child, i);
+                }
+                _exit(0);
+            }
+            if (pid > 0)
+            {
+                pids.push_back(pid);
+            }
+        }
+        for (int i = 0; i < count; ++i)
+        {
+            logger->info("fork-spin 0 {}", i);
+        }
+        bool ok = static_cast<int>(pids.size()) == children;
+        for (const pid_t pid : pids)
+        {
+            int status = 0;
+            ok = ::waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0 && ok;
+        }
+        return ok ? 0 : 1;
+    }
+
     if ((command == "emit" || command == "abort") && argc >= 5 && (argc - 3) % 2 == 0)
     {
         auto logger = isaaccapture::Logger::get(argv[2]);
@@ -110,6 +150,7 @@ int main(int argc, char** argv)
     write_raw(STDERR_FILENO,
               "usage: emit|abort <logger> (<level> <message>)...\n"
               "       spin <logger> <count> <interval_ms>\n"
+              "       fork-spin <logger> <children> <count>\n"
               "       raw <text> <hold_ms>\n");
     return 2;
 }

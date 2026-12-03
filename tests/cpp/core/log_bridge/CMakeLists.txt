@@ -14,8 +14,13 @@ target_link_libraries(log_bridge_tests PRIVATE
 
 if(NOT WIN32)
     # The out-of-process half of this module's coverage; the pytest leaf at
-    # tests/python/core/logging_config runs it.
+    # tests/python/core/logging_config runs it, and so does
+    # test_socket_forwarding.cpp (a receiver in C++, for forked children).
     add_subdirectory(emitter)
+    target_sources(log_bridge_tests PRIVATE test_socket_forwarding.cpp)
+    target_compile_definitions(log_bridge_tests PRIVATE
+        LOG_BRIDGE_TEST_EMITTER="$<TARGET_FILE:log_bridge_test_emitter>")
+    add_dependencies(log_bridge_tests log_bridge_test_emitter)
 endif()
 
 message(STATUS "log_bridge_tests target enabled with Catch2")

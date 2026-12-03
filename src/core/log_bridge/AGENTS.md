@@ -80,6 +80,18 @@ and, past the first writer, a `-1`/`-2` suffix (`unique_log_path()`). Keep them
 disjoint, and keep any new suffix out of the shape `rotating_file_sink` gives
 its own backups.
 
+## A forwarding connection belongs to one process
+
+A child forked without `exec` (the remote device bridge's per-client children)
+inherits the parent's `SocketForwardSink` and its connected descriptor. Records
+are a length prefix and a payload in separate writes, guarded only by the
+sink's in-process mutex, so two processes on one stream corrupt each other's
+framing. `ensure_connected()` therefore treats a descriptor opened by another
+pid as absent: the child closes its copy and connects on its own. Keep that
+check if the connect path changes. The fork itself must still happen while no
+other thread of the parent is inside the sink, or the child inherits a locked
+mutex.
+
 ## The env-var contract is shared with Python, not parallel to it
 
 `sink_config.cpp` and `socket_sink.cpp` read `ISAACCAPTURE_LOGGING`, `ISAACCAPTURE_LOG_DIR`,
