@@ -19,7 +19,7 @@ import type { EpisodeResultSummary, RecordingSnapshot } from "./recordingTypes";
 import type { RecordingPhase } from "./recordingUiReducer";
 import { sentence } from "./sentence";
 import { takeElapsedMs, takingData } from "./takeClock";
-import { OUTCOME_VIEW, RESTART_THE_BACKEND, counted, onlyDiscarded, takeNeedingRestart, type OutcomeShape } from "./takeOutcomeText";
+import { OUTCOME_VIEW, RESTART_THE_BACKEND, counted, interruptedTakeHolds, takeNeedingRestart, type OutcomeShape } from "./takeOutcomeText";
 
 /** How the recording indicator is drawn. */
 export type RecVariant = "recording" | "busy" | "ready" | "idle" | "warning" | "stale";
@@ -96,8 +96,7 @@ export function deriveRecIndicator(
       // A take whose encoder outlived a kill is not one to recover: the sentence says what ends it.
       if (takeNeedingRestart(snapshot.pendingTakes) !== null) return { label: "RECOVERY", variant: "warning", hint: RESTART_THE_BACKEND };
       // Nor is one whose encoder the backend still holds: Recover is never offered for it.
-      if (snapshot.pendingTakes.some((take) => take.current && onlyDiscarded(take))) return { label: "RECOVERY", variant: "warning", hint: "An interrupted take is holding Record -- discard it" };
-      return { label: "RECOVERY", variant: "warning", hint: "An interrupted take is holding Record -- recover or discard it" };
+      return { label: "RECOVERY", variant: "warning", hint: interruptedTakeHolds(snapshot.pendingTakes) };
     case "IDLE": {
       if (!snapshot.readyToRecord) {
         // The backend's reason first: station setup and capture come before the task in the operator's order.
