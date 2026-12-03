@@ -20,6 +20,7 @@
 #include <mcap/reader.hpp>
 #include <mcap/recording_traits.hpp>
 #include <mcap/writer.hpp>
+#include <oxr_utils/os_time.hpp>
 #include <replay_trackers/replay_tactile_tracker_impl.hpp>
 #include <schema/metadata_validation.hpp>
 #include <schema/pedals_generated.h>
@@ -34,11 +35,13 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -485,34 +488,47 @@ TEST_CASE("Live tactile forces expire even when the runtime keeps both collectio
     forces.taxel_forces.emplace_back(0.0f, 0.0f, 1.0f);
     const auto bytes = core::pack<core::TactileDataArray>(forces);
     const auto metadata_bytes = core::pack<core::TactileMetadata>(metadata);
+    const int64_t now_ns = core::os_monotonic_now_ns();
     for (const std::string& id : { collection, DATA_COLLECTION })
     {
         const auto companion = core::tracker_metadata_collection_id(id);
         runtime.create(companion, core::TRACKER_METADATA_MAX_SIZE, std::string(core::TRACKER_METADATA_TENSOR_IDENTIFIER));
         runtime.push(companion, metadata_bytes.buffer(), 1);
         runtime.create(id, static_cast<uint32_t>(tracker.max_flatbuffer_size()), "tactile");
-        runtime.push(id, bytes.buffer(), 2);
+        runtime.push(id, bytes.buffer(), now_ns);
     }
-    live.update(age_ns);
-    legacy.update(age_ns);
+    live.update(now_ns);
+    legacy.update(now_ns);
     REQUIRE(live.get_data());
     REQUIRE(legacy.get_data());
-    live.update(age_ns + 2);
-    legacy.update(age_ns + 2);
+    std::this_thread::sleep_for(200ms);
+    live.update(core::os_monotonic_now_ns());
+    legacy.update(core::os_monotonic_now_ns());
     CHECK_FALSE(live.get_data());
     CHECK(live.get_metadata());
     CHECK(legacy.get_data());
 
-    runtime.push(collection, bytes.buffer(), 3);
-    live.update(age_ns + 3);
+    const int64_t latest_ns = core::os_monotonic_now_ns();
+    constexpr int64_t future_offset_ns = std::chrono::nanoseconds(1min).count();
+    const std::array bad_capture_times = { latest_ns - age_ns, latest_ns + future_offset_ns,
+                                           std::numeric_limits<int64_t>::max(), int64_t{ 0 } };
+    for (const int64_t bad_time : bad_capture_times)
+    {
+        runtime.push(collection, bytes.buffer(), bad_time, latest_ns);
+        live.update(latest_ns);
+        CHECK_FALSE(live.get_data());
+    }
+    runtime.push(collection, bytes.buffer(), 0, 0);
+    live.update(latest_ns);
     CHECK_FALSE(live.get_data());
-    runtime.push(collection, bytes.buffer(), age_ns + 4);
-    live.update(age_ns + 4);
+    const int64_t valid_capture_ns = core::os_monotonic_now_ns();
+    runtime.push(collection, bytes.buffer(), valid_capture_ns);
+    live.update(valid_capture_ns - 1);
     CHECK(live.get_data());
 
     runtime.destroy(collection);
     runtime.create(collection, static_cast<uint32_t>(tracker.max_flatbuffer_size()), "tactile");
-    live.update(age_ns + 5);
+    live.update(core::os_monotonic_now_ns());
     CHECK_FALSE(live.get_data());
 }
 

@@ -14,8 +14,10 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -72,8 +74,11 @@ public:
         ++m_generation;
     }
 
-    //! Pushes `payload`, zero-padded to the collection's sample size, as received at `time_ns`.
-    void push(const std::string& collection_id, std::span<const uint8_t> payload, int64_t time_ns)
+    //! Pushes a zero-padded sample with separately controllable capture and arrival times.
+    void push(const std::string& collection_id,
+              std::span<const uint8_t> payload,
+              int64_t time_ns,
+              std::optional<int64_t> arrival_ns = std::nullopt)
     {
         Collection& collection = **find(collection_id);
         if (payload.size() > collection.sample_size)
@@ -82,7 +87,7 @@ public:
         }
         std::vector<uint8_t> bytes(collection.sample_size, 0);
         std::copy(payload.begin(), payload.end(), bytes.begin());
-        collection.samples.push_back({ collection.next_index++, std::move(bytes), time_ns });
+        collection.samples.push_back({ collection.next_index++, std::move(bytes), time_ns, arrival_ns.value_or(time_ns) });
     }
 
 private:
@@ -91,6 +96,7 @@ private:
         int64_t index;
         std::vector<uint8_t> bytes;
         int64_t time_ns;
+        int64_t arrival_ns;
     };
 
     struct Collection
@@ -205,7 +211,7 @@ private:
             std::memcpy(data->buffer, sample.bytes.data(), sample.bytes.size());
             data->metadataArray[0].sampleIndex = sample.index;
             data->metadataArray[0].timestamp = sample.time_ns;
-            data->metadataArray[0].arrivalTimestamp = sample.time_ns;
+            data->metadataArray[0].arrivalTimestamp = sample.arrival_ns;
             data->metadataArray[0].rawDeviceTimestamp = static_cast<uint64_t>(sample.time_ns);
             data->writtenSampleCount = 1;
             break;
@@ -227,6 +233,10 @@ private:
 
     static XrResult XRAPI_CALL time_to_timespec(XrInstance, XrTime time, struct timespec* ts)
     {
+        if (time <= 0 || time == std::numeric_limits<XrTime>::max())
+        {
+            return XR_ERROR_TIME_INVALID;
+        }
         ts->tv_sec = static_cast<time_t>(time / 1000000000);
         ts->tv_nsec = static_cast<long>(time % 1000000000);
         return XR_SUCCESS;

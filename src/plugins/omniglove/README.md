@@ -66,7 +66,7 @@ recreating the collections. A tactile configuration, startup or publication
 error affects only that side's tactile output. The per-hand worker retries
 SDK stream configuration or startup after one second. The device monitor
 reports disabled, disconnected or degraded tactile paths alongside hand
-tracking. `TactileTracker` defaults to a 200 ms live sample-age limit for both
+tracking. `TactileTracker` defaults to a 200 ms capture-age limit for both
 OmniGlove collections, including when OpenXR leaves them registered. Pass
 `max_sample_age_ns` to override the limit. Shutdown checks up to three close
 attempts on the worker and one final attempt at channel destruction. A

@@ -88,8 +88,8 @@ Set ``OMNIGLOVE_TACTILE_RIGHT_CONFIG`` for an independently prepared right glove
 The offline check validates the files and schema. Live publication also checks
 the device identity. An unconfigured side publishes no tactile collection.
 
-``TactileTracker("/glove/omniglove_left")`` reads live forces with a default
-200 ms sample-age limit. Use ``/glove/omniglove_right`` for the right glove.
+``TactileTracker("/glove/omniglove_left")`` reads live forces less than
+200 ms after capture by default. Use ``/glove/omniglove_right`` for the right glove.
 Pass ``max_sample_age_ns`` to override the limit. Companion collections append
 ``/metadata`` and publish the standard
 ``metadata`` tensor. Forces have shape ``(746, 3)`` in N; by default

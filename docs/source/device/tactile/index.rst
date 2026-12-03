@@ -205,9 +205,10 @@ samples. Metadata has its own
 The data array length must match the metadata's taxel count.
 
 Applications can read ``TactileTracker`` directly for live or replay data.
-Pass ``max_sample_age_ns`` to reject old samples and expire the cached live
-sample during session updates. Rejected samples are omitted from new
-recordings made with that tracker. The OmniGlove left and right collections
+Pass ``max_sample_age_ns`` to limit live data by its capture timestamp during
+session updates. The tracker rejects samples with missing, invalid, future
+or expired capture timestamps and expires its cached sample at the same
+limit. Rejected samples are omitted from new recordings. The OmniGlove left and right collections
 have a default limit of 200 ms. Other collections can retain the last sample
 while registered unless a limit is supplied. Replay follows the recorded
 timeline.

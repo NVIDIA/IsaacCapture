@@ -7,9 +7,11 @@
 
 #include <flatbuffers/flatbuffers.h>
 #include <mcap/tracker_channels.hpp>
+#include <oxr_utils/os_time.hpp>
 #include <schema/serialized.hpp>
 
 #include <algorithm>
+#include <cstdint>
 #include <memory>
 #include <optional>
 
@@ -68,13 +70,12 @@ public:
      *            last-known sample is retained); emptied when the collection is absent
      *            or the configured age limit expires.
      * @param record False reads the samples without writing them to MCAP.
-     * @param monotonic_time_ns Current session tick. Required if a maximum sample age is configured.
      * @throws std::runtime_error On critical OpenXR/tensor API failures propagated
      *         from SchemaTrackerBase.
      * @note Missing collection, temporary collection loss, and "no new sample"
      *       are treated as common non-fatal conditions and do not throw.
      */
-    void update(Serialized<DataTableT>& out, bool record = true, int64_t monotonic_time_ns = 0)
+    void update(Serialized<DataTableT>& out, bool record = true)
     {
         samples_.clear();
         const auto previous_collection = collection_instance_id();
@@ -82,14 +83,17 @@ public:
         const auto max_sample_age = config().max_sample_age;
         if (max_sample_age)
         {
-            if (collection_instance_id() != previous_collection ||
-                (last_timestamp_ && !timestamp_is_fresh(*last_timestamp_, monotonic_time_ns, max_sample_age)))
+            // The runtime can deliver frames captured after the session tick started.
+            const int64_t now_ns = os_monotonic_now_ns();
+            const auto is_fresh = [now_ns, max_sample_age](int64_t capture_ns)
+            { return capture_ns > 0 && capture_ns <= now_ns && now_ns - capture_ns < max_sample_age->count(); };
+            if (collection_instance_id() != previous_collection || !is_fresh(last_capture_ns_))
             {
                 out.reset();
-                last_timestamp_.reset();
+                last_capture_ns_ = 0;
             }
-            std::erase_if(samples_, [monotonic_time_ns, max_sample_age](const SampleResult& sample)
-                          { return !sample_is_fresh(sample, monotonic_time_ns, max_sample_age); });
+            std::erase_if(samples_, [&is_fresh](const SampleResult& sample)
+                          { return !is_fresh(sample.timestamp.sample_time_local_common_clock()); });
             if (!present)
             {
                 samples_.clear();
@@ -101,7 +105,7 @@ public:
             if (!present)
             {
                 out.reset();
-                last_timestamp_.reset();
+                last_capture_ns_ = 0;
             }
             return;
         }
@@ -139,7 +143,7 @@ public:
         // tick's handle keeps last tick's values.
         if (max_sample_age)
         {
-            last_timestamp_ = samples_.back().timestamp;
+            last_capture_ns_ = samples_.back().timestamp.sample_time_local_common_clock();
         }
         out = Serialized<DataTableT>::adopt(std::move(samples_.back().buffer));
     }
@@ -149,7 +153,7 @@ private:
     size_t mcap_channel_index_;
     std::optional<size_t> mcap_channel_tracked_index_;
     std::vector<SampleResult> samples_;
-    std::optional<DeviceDataTimestamp> last_timestamp_;
+    int64_t last_capture_ns_ = 0;
 };
 
 } // namespace core
