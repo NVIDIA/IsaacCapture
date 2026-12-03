@@ -237,8 +237,8 @@ camera before putting the headset on, run its config once without a display, as 
 **You should see** an image plane 2 m in front of you, its orientation locked to the camera. Turn
 your head and it stays put in the world; rotate the camera and the plane rotates with it. With an
 IMU, the log first asks you to hold the camera still for two seconds while it measures gravity,
-so that the world is level whatever the camera's tilt at start. No picture is shown meanwhile: it
-appears with the first tracked pose.
+so that the world is level whatever the camera's tilt at start. The headset says ``starting: keep
+the camera still`` meanwhile, and the picture appears with the first tracked pose.
 
 A camera that stops delivering ends the run with an error: three seconds without an image, or
 fifteen at start. When the tracker loses tracking, the picture stays where it is and goes on

@@ -223,6 +223,13 @@ def test_the_stabilization_action_switches_it_off_and_on_again():
     assert r.controls.last_event == "stabilization: on"
 
 
+def test_a_recenter_says_to_keep_the_camera_still():
+    r = rig()
+    r.press(Action.RECENTER)
+    frame(r)
+    assert r.controls.last_event == "recenter: keep the camera still"
+
+
 def test_stabilization_back_on_asks_for_a_recenter():
     """The camera may have turned away while the picture did not follow."""
     r = rig()
@@ -455,6 +462,83 @@ def test_a_panel_that_fails_is_given_up_and_the_view_runs_on(
     assert not r.controls.wants_hud  # and a rebuilt layer gets no new panel
 
 
+def test_a_message_that_stays_up_is_shown_again_until_it_is_taken_down(
+    monkeypatch, caplog
+):
+    """The panel hides what it shows after a while."""
+    hud = Hud()
+    monkeypatch.setattr(camera_viz_controls, "make_hud", lambda session, on: hud)
+    stream, now = ActionStream(), [0.0]
+    controls = ViewControls(
+        PlacementConfig(), actions=stream, axes=AxisValues(), clock=lambda: now[0]
+    )
+    controls.attach_hud(session=object())
+    message = ["starting: keep the camera still"]
+    with caplog.at_level(logging.INFO, logger="isaaccapture.televiz"):
+        for at in (0.0, 0.0, 0.5, 1.0, 1.5, 2.0):
+            now[0] = at
+            controls.keep_saying("starting: keep the camera still")
+            # Before there is a picture: the panel is all there is to show.
+            controls.step(None, None, head_pose="the head")
+        assert hud.shown == [message] * 3  # at 0 s, 1 s and 2 s
+        assert len(hud.steps) == 6  # and held in front of the head meanwhile
+        controls.keep_saying(None)
+        assert hud.hidden == 1
+        now[0] = 4.0
+        controls.step(None, None, head_pose="the head")
+    assert hud.shown == [message] * 3
+    assert caplog.text.count("view: starting: keep the camera still") == 1
+
+
+def test_a_message_that_stays_up_waits_for_the_head_it_is_placed_by(monkeypatch):
+    hud = Hud()
+    monkeypatch.setattr(camera_viz_controls, "make_hud", lambda session, on: hud)
+    controls = ViewControls(
+        PlacementConfig(), actions=ActionStream(), axes=AxisValues()
+    )
+    controls.attach_hud(session=object())
+    controls.keep_saying("starting: keep the camera still")
+    controls.step(None, None)
+    assert hud.shown == []
+    controls.step(None, None, head_pose="the head")
+    assert hud.shown == [["starting: keep the camera still"]]
+
+
+def test_a_new_panel_gets_the_message_that_stays_up(monkeypatch):
+    panels = []
+
+    def make_hud(session, on):
+        panels.append(Hud())
+        panels[-1].remove = lambda session: None
+        return panels[-1]
+
+    monkeypatch.setattr(camera_viz_controls, "make_hud", make_hud)
+    controls = ViewControls(
+        PlacementConfig(), actions=ActionStream(), axes=AxisValues()
+    )
+    controls.attach_hud(session=object())
+    controls.keep_saying("starting: keep the camera still")
+    controls.step(None, None, head_pose="the head")
+    controls.attach_hud(session=object())  # the picture's layer was rebuilt
+    controls.step(None, None, head_pose="the head")
+    assert [len(panel.shown) for panel in panels] == [1, 1]
+
+
+def test_without_a_panel_a_message_that_stays_up_is_only_logged(caplog):
+    controls = ViewControls(
+        PlacementConfig(),
+        ControlsConfig(hud=False),
+        actions=ActionStream(),
+        axes=AxisValues(),
+    )
+    with caplog.at_level(logging.INFO, logger="isaaccapture.televiz"):
+        controls.keep_saying("starting: keep the camera still")
+        controls.step(None, None, head_pose="the head")
+        controls.keep_saying(None)
+    assert caplog.text.count("view: starting: keep the camera still") == 1
+    assert controls.last_event == "starting: keep the camera still"
+
+
 def test_the_panel_can_be_switched_off_in_the_config():
     controls = ViewControls(PlacementConfig(), ControlsConfig(hud=False))
     assert not controls.wants_hud
@@ -547,8 +631,16 @@ class OneObjectHeadset(Headset):
         return self.layer
 
 
-def show(stage, session, frames, poses, model=MODEL, timestamp_ns=7, pose=None):
-    """Publish one stereo frame with its pose and step until it is shown."""
+def publish(
+    frames,
+    poses,
+    model=MODEL,
+    timestamp_ns=7,
+    pose=None,
+    flags=PoseFlags.TRACKING_OK,
+    restarts=0,
+):
+    """Publish one stereo frame with its pose."""
     height, width = model.height, model.width
     frames.publish(
         StereoFrame(
@@ -567,9 +659,15 @@ def show(stage, session, frames, poses, model=MODEL, timestamp_ns=7, pose=None):
             timestamp_ns=timestamp_ns,
             seq=0,
             T_map_from_cam=np.eye(4) if pose is None else pose,
-            flags=PoseFlags.TRACKING_OK,
+            flags=flags,
+            restarts=restarts,
         )
     )
+
+
+def show(stage, session, frames, poses, **what):
+    """Publish one stereo frame with its pose and step until it is shown."""
+    publish(frames, poses, **what)
     shown = 0 if session.layer is None else len(session.layer.submitted)
     layer, began = session.layer, time.monotonic()
     while session.layer is layer and (layer is None or len(layer.submitted) == shown):
@@ -759,3 +857,109 @@ def test_without_stabilization_the_stage_s_picture_stays_as_the_camera_turns(
     np.testing.assert_allclose(centre(), seated, atol=1e-6)
     show(stage, session, frames, poses, timestamp_ns=9, pose=turned(60.0))
     assert np.linalg.norm(centre() - seated) > 0.5  # and it turns with the camera
+
+
+def test_before_the_first_tracked_pose_the_headset_shows_a_message_and_no_picture(
+    headset_view, monkeypatch
+):
+    """Nothing says yet which way the camera looks: a picture shown now
+    would jump when the tracker has measured the up direction."""
+    hud = Hud()
+    hud.remove = lambda session: None
+    monkeypatch.setattr(camera_viz_controls, "make_hud", lambda session, on: hud)
+    stage, session, frames, poses = headset_view(ControlsConfig(hud=True))
+    for timestamp_ns in (7, 8):
+        publish(frames, poses, timestamp_ns=timestamp_ns, flags=PoseFlags.NONE)
+        began = time.monotonic()
+        while stage._pending is None or stage._pending[0].timestamp_ns != timestamp_ns:
+            assert time.monotonic() - began < GIVE_UP_S, "the frame never joined"
+            stage.step()
+        stage.step()
+    layer = session.layer
+    assert not layer.visible and layer.submitted == [] and layer.placements == []
+    assert hud.shown == [["starting: keep the camera still"]] and hud.hidden == 0
+    show(stage, session, frames, poses, timestamp_ns=9)
+    assert layer.visible and len(layer.submitted) == 1
+    assert hud.hidden == 1  # the picture takes its place
+    # Tracking lost later: the picture stays, and the message does not return.
+    show(stage, session, frames, poses, timestamp_ns=10, flags=PoseFlags.NONE)
+    stage.step()
+    assert layer.visible and len(layer.submitted) == 2
+    assert len(hud.shown) == 1
+
+
+def test_a_tracked_first_pose_is_shown_without_the_message(headset_view, monkeypatch):
+    hud = Hud()
+    hud.remove = lambda session: None
+    monkeypatch.setattr(camera_viz_controls, "make_hud", lambda session, on: hud)
+    stage, session, frames, poses = headset_view(ControlsConfig(hud=True))
+    show(stage, session, frames, poses)
+    stage.step()
+    assert session.layer.visible and hud.shown == []
+
+
+def test_a_rebuilt_layer_is_off_display_until_its_first_image(headset_view):
+    stage, session, frames, poses = headset_view(ControlsConfig(hud=False))
+    show(stage, session, frames, poses)
+    first = session.layer
+    seen = []
+    submit = StageLayer.submit
+
+    def submit_and_note(self, left, right=None, stream=0):
+        seen.append((self is first, self.visible))
+        submit(self, left, right, stream)
+
+    StageLayer.submit = submit_and_note
+    try:
+        smaller = CameraModel(640, 480, 300.0, 300.0, 319.5, 239.5)
+        show(stage, session, frames, poses, model=smaller, timestamp_ns=8)
+    finally:
+        StageLayer.submit = submit
+    assert session.layer is not first
+    assert seen == [(False, False)]  # its image went in before it was shown
+    assert session.layer.visible
+
+
+def test_an_image_the_tracker_had_no_pose_for_is_shown_all_the_same(headset_view):
+    """Its sample repeats the pose last published, without TRACKING_OK."""
+    stage, session, frames, poses = headset_view(ControlsConfig(hud=False))
+    show(stage, session, frames, poses)
+    seated = np.array(session.layer.placements[-1].pose.position)
+    show(stage, session, frames, poses, timestamp_ns=8, flags=PoseFlags.NONE)
+    assert len(session.layer.submitted) == 2
+    np.testing.assert_allclose(
+        session.layer.placements[-1].pose.position, seated, atol=1e-6
+    )
+
+
+def test_after_a_recenter_the_new_map_s_first_pose_is_seated_in_front_again(
+    headset_view,
+):
+    """The recenter starts the tracker over. Its new map begins where the
+    camera is, so under the old seat that pose would swing the picture back
+    by what the camera had turned."""
+    stage, session, frames, poses = headset_view(ControlsConfig(hud=False))
+    show(stage, session, frames, poses)
+
+    def centre():
+        stage.step()
+        return np.array(session.layer.placements[-1].pose.position)
+
+    seated = centre()
+    show(stage, session, frames, poses, timestamp_ns=8, pose=turned(40.0))
+    assert np.linalg.norm(centre() - seated) > 0.5
+    ACTIONS.post(Action.RECENTER, SOURCE_CONTROLLER)
+    np.testing.assert_allclose(centre(), seated, atol=1e-6)  # at once
+    # Held under the old map's last pose while the tracker starts over.
+    show(
+        stage,
+        session,
+        frames,
+        poses,
+        timestamp_ns=9,
+        pose=turned(40.0),
+        flags=PoseFlags.NONE,
+    )
+    np.testing.assert_allclose(centre(), seated, atol=1e-6)
+    show(stage, session, frames, poses, timestamp_ns=10, restarts=1)
+    np.testing.assert_allclose(centre(), seated, atol=1e-6)

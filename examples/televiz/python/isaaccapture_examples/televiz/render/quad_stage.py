@@ -63,6 +63,10 @@ JOIN_WAIT_S = 0.004
 IDLE_WAIT_S = 0.005
 
 
+#: Said in the headset from the first image until a tracked pose places
+#: the picture: the tracker measures the up direction with the camera still.
+STARTING = "starting: keep the camera still"
+
 #: The head as camera_viz's panel takes it: a position and an orientation
 #: (w, x, y, z) in the XR world.
 _HeadPose = namedtuple("_HeadPose", "position orientation")
@@ -170,6 +174,8 @@ class QuadRenderStage(Stage):
         peek = self._joined.latest()
         if peek is not None:
             self._ensure_layer(_texture_model(peek[0][0]))
+            if not self._started and not peek[0][3] & PoseFlags.TRACKING_OK:
+                self._controls.keep_saying(STARTING)
         # Before the frame, so that a change shows in it.
         self._controls.step(
             self._camera_placement,
@@ -271,6 +277,7 @@ class QuadRenderStage(Stage):
         self._unsubmitted = True
         if not self._started and self._pending[3] & PoseFlags.TRACKING_OK:
             self._started = True
+            self._controls.keep_saying(None)
         # Set here and not on the join thread: Viewpoint is used on the
         # frame loop only.
         self._viewpoint.set_baseline_m(self._pending[2])

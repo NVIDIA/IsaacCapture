@@ -33,6 +33,9 @@ _LOG_EVERY_S = 0.25
 #: The longest time one step of a held stick counts for: a frame loop that
 #: stood still must not turn into one large change.
 _LONGEST_STEP_S = 0.1
+#: How often a message that stays up is shown again. The panel takes a
+#: message down by itself after its hold, which is longer than this.
+_SHOW_AGAIN_S = 1.0
 #: How far a reading of the eyes' distance must move to be taken, as in
 #: camera_viz: each frame's would flicker a gap that sits at its limit.
 _IPD_STEP_MM = 0.1
@@ -104,6 +107,8 @@ class ViewControls:
         self._gap_held_said = False
         self._hud = None
         self._hud_failed = False
+        self._standing: Optional[str] = None  # the message that stays up
+        self._stood_at: Optional[float] = None  # when it was last shown
         self._logged: dict = {}
         #: The last change, in words.
         self.last_event = ""
@@ -130,6 +135,19 @@ class ViewControls:
             self._hud = self._camera_viz.make_hud(session, True)
         except Exception as exc:  # noqa: BLE001 - the view runs without it
             log.warning("no readout in the headset: %s", exc)
+        self._stood_at = None  # a message that stays up goes on the new panel
+
+    def keep_saying(self, message: Optional[str]) -> None:
+        """Keep ``message`` on the panel until None takes it down. It is
+        logged once."""
+        if message == self._standing:
+            return
+        self._standing, self._stood_at = message, None
+        if message is None:
+            self._on_panel(lambda hud: hud.hide())
+        else:
+            self.last_event = message
+            log.info("view: %s", message)
 
     def new_layer(self) -> None:
         """The picture's layer was built anew, so it has no gap yet. The
@@ -177,8 +195,19 @@ class ViewControls:
             self._ipd_mm = ipd_mm
         events = self._events.poll()
         if placement is None:
+            # Presses made before there is a picture are dropped.
             self._apply_gap(layer)  # the first image is sent with its gap
-            return  # presses made before there is a picture are dropped
+        else:
+            self._act(events, placement)
+            self._resize(placement, held)
+            self._widen(held)
+            self._apply_gap(layer)
+        if head_pose is not None:  # the panel is placed by it
+            self._stand(now)
+        self._on_panel(lambda hud: hud.step(dt, head_pose))
+
+    def _act(self, events, placement: CameraPlacement) -> None:
+        """Apply what was pressed since the last frame."""
         if self._first_tuning is None:
             self._first_tuning = placement.config
         for event in events:
@@ -192,10 +221,9 @@ class ViewControls:
                 self._stabilize(placement, not placement.stabilized)
                 state = "on" if placement.stabilized else "off"
                 self._say(f"stabilization: {state}")
-        self._resize(placement, held)
-        self._widen(held)
-        self._apply_gap(layer)
-        self._on_panel(lambda hud: hud.step(dt, head_pose))
+            elif event.action is Action.RECENTER:
+                # Tracking starts over with it (stages/pose_cuvslam.py).
+                self._say("recenter: keep the camera still")
 
     # -- the actions ---------------------------------------------------------
 
@@ -316,6 +344,16 @@ class ViewControls:
                 self._logged[held] = now
             log.info("view: %s", message)
         self._on_panel(lambda hud: hud.show(self._camera_viz.split_message(message)))
+
+    def _stand(self, now: float) -> None:
+        """Show the message that stays up, again before the panel hides it."""
+        if self._standing is None or self._hud is None:
+            return
+        if self._stood_at is not None and now - self._stood_at < _SHOW_AGAIN_S:
+            return
+        self._stood_at = now
+        lines = self._camera_viz.split_message(self._standing)
+        self._on_panel(lambda hud: hud.show(lines))
 
     def _on_panel(self, use) -> None:
         """Run ``use`` on the panel, if there is one. A panel that fails is
