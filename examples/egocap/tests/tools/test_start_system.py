@@ -2604,7 +2604,17 @@ def test_the_3d_views_address_is_read_from_the_environment_as_the_backend_reads_
     assert ((backend.host, backend.port) if backend.enabled else None) == endpoint
 
 
-@pytest.mark.parametrize("environment", [{"EGOCAP_VISER_ENABLED": "maybe"}, {"EGOCAP_VISER_PORT": "eighty"}])
+@pytest.mark.parametrize(
+    "environment",
+    [
+        {"EGOCAP_VISER_ENABLED": "maybe"},
+        {"EGOCAP_VISER_PORT": "eighty"},
+        # Numbers that are no port: binding one to see whether it is taken raises instead of answering.
+        {"EGOCAP_VISER_PORT": "70000"},
+        {"EGOCAP_VISER_PORT": "0"},
+        {"EGOCAP_VISER_PORT": "-1"},
+    ],
+)
 def test_a_3d_view_setting_the_backend_will_refuse_is_left_for_the_backend_to_refuse(environment):
     assert ss.viser_endpoint(environment) is None
 

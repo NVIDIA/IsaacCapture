@@ -1041,12 +1041,16 @@ def viser_endpoint(environ: Mapping[str, str]) -> tuple[str, int] | None:
     backend reads it (``egocap_web.config.visualization_from_env``); None when it is switched off.
 
     Also None for a setting the backend itself refuses: that refusal is the backend's to make, with its words.
+    None as well for a number that is no port: there is nothing to ask the system about, and the question
+    would end this launcher in a traceback. The 3D view's own server reports it when it cannot listen there.
     """
     if environ.get("EGOCAP_VISER_ENABLED", "1").strip().lower() not in ("1", "true", "yes"):
         return None
     try:
         port = int(environ.get("EGOCAP_VISER_PORT", "8085"))
     except ValueError:
+        return None
+    if not 1 <= port <= 65535:
         return None
     return environ.get("EGOCAP_VISER_HOST", "127.0.0.1"), port
 
