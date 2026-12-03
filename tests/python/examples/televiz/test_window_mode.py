@@ -255,7 +255,7 @@ def _joined(timestamp_ns=7, T_map_from_cam=None):
     )
     # The tracker's first pose: the camera at the map's origin, level.
     pose = WORLD_ALIGN.copy() if T_map_from_cam is None else T_map_from_cam
-    return frame, pose, 0.06, PoseFlags.TRACKING_OK
+    return frame, pose, 0.06, PoseFlags.TRACKING_OK, 0
 
 
 def test_before_the_first_image_the_window_shows_the_scene_without_the_plane():
