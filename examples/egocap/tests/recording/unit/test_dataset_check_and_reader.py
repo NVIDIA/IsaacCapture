@@ -173,6 +173,11 @@ def test_attributes_identity_and_session_lock(tmp_path):
     zarr.open_group(str(path), mode="w", zarr_format=3)
     write_episode_attributes(path, {"recording_episode_id": "e1", "k": 1})
     assert read_identity(path) == "e1" and read_identity(tmp_path / "missing") is None
+    # Metadata that is not text, not JSON or not of the expected shape states no owner; none of them raises.
+    for damaged in (b"\xff\xfe\x00", b"{not json", b"[1, 2]", b'{"attributes": 7}'):
+        (tmp_path / "damaged").mkdir(exist_ok=True)
+        (tmp_path / "damaged" / "zarr.json").write_bytes(damaged)
+        assert read_identity(tmp_path / "damaged") is None
     session = tmp_path / "session"
     session.mkdir()
     lock = SessionLock(session)

@@ -253,6 +253,20 @@ async def test_the_listing_shows_the_folders_of_the_recording_output_and_marks_t
     assert sorted(inside["entries"][0]) == ["mtime", "name", "outcome", "take"]
 
 
+@pytest.mark.parametrize("damaged", [b"\xff\xfe\x00 not text", b"[1, 2]", b'{"attributes": 7}'])
+async def test_one_take_whose_metadata_is_damaged_does_not_cost_its_session_the_listing(tool, output, damaged):
+    session = output / "session_a"
+    (session / "episode_3").mkdir()
+    (session / "episode_3" / "zarr.json").write_bytes(damaged)
+    inside = await tool.takes("session_a")
+    # The listing answers, and the take beside the damaged one is still one to look through. The damaged
+    # folder is listed like any folder named as a take that no record owns.
+    assert [(entry["name"], entry["take"]) for entry in inside["entries"]] == [
+        ("episode_0", True),
+        ("episode_3", True),
+    ]
+
+
 async def test_the_listing_is_the_recordings_browsers_own(tool, output, monkeypatch):
     asked = []
 
