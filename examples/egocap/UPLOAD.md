@@ -106,6 +106,10 @@ One station login has one destination and one key, used for every take recorded 
 and what is finished stays where it went:
 
 - A take that was uploaded whole is not sent again. It lies where the settings pointed when it was uploaded.
+  The page does not say so when the destination changes: the record of what was uploaded says what left this
+  station, not where it lies now. To send a batch again to the new place, stop the backend, remove that batch's
+  record (`.egocap/uploads/<session>.json` under the recording output) and start it again: a batch with no
+  record is one whose takes all wait.
 - A take that was part-way is sent to the new place whole, from its first file. What it had sent is recorded for
   the destination it was sent to and counts for no other, so a take is never recorded as uploaded with only part
   of it at the new place. The files beside the takes (a batch's `config.yaml` and the like) go again in the same
@@ -116,9 +120,12 @@ and what is finished stays where it went:
 
 ### The connection test
 
-Nothing is uploaded until the test has passed with the settings and the key that are in force. It makes
-thirteen checks, in order (twelve on a station with no folder for time-aligned copies), and sends only small
-test files:
+Nothing is uploaded until the test has passed with the settings and the key that are in force. It makes the
+checks below, in order (the folder for time-aligned copies is checked only where one is set), and sends only
+test files: a file of about 6 MB in parts to the folder for kept takes, and one of 1 KB to each folder, in a new
+`.upload-check/<random name>/` area every time. A key that may remove files takes them away at the end of a test
+that ran through. An upload-only key cannot, so with such a key every test leaves about 6 MB behind, and so does
+a test that failed after it had written.
 
 - **Reaching the storage:** the settings are where they belong; the address answers; the connection is secure;
   this computer's clock agrees with the storage's; the storage accepts the key.
@@ -190,7 +197,13 @@ stay where they are.
 
 **Corrected copies stay on the station.** A corrected (rectified) copy of a take, written from the Rectification
 tool or by the `rectify` command into `<session>_rectified`, is made from a recording and can be made again from
-it: it is never uploaded. The time-aligned copies are the only copies that are.
+it: it is never uploaded. The time-aligned copies are the only copies that are. A take and its time-aligned
+copy are uploaded separately, each whole, so the videos of a kept and aligned take leave the station twice: once
+in the folder for kept takes and once in the folder for the copies.
+
+**Two stations may share a folder.** An uploaded take is named `<folder>/<session>/<take>`, with no station in
+the name. A session's name holds the second it was started and a random part, so two stations that upload into
+the same folder do not write to each other's names.
 
 **A corrected label is sent again.** When a take's task or a session's studio is corrected at End of day, the
 takes it changed are uploaded again with their time-aligned copies, whether they had been uploaded or were
@@ -484,7 +497,7 @@ What holds everywhere:
 | The access key | The operating system's keychain, one item | Through `keyring`, and only the operating systems' own keychains, by name: `keyring`'s configuration cannot point it at a file store. With no usable keychain, this process's memory. Beside the key the item holds a digest of the server the key was entered for and the id of the station's record, so the item says whose it is. The item's name is the configuration directory's own (`access-key-` and sixteen digits derived from the directory's random value, which they do not give away), and the key's record names its item: two configuration directories of one login neither share an item nor remove each other's |
 | What was uploaded | `.egocap/uploads/<session>.json` under the recording output | Private. It names no address, bucket or folder: an uploaded take names the random revision of the settings that were in force, and files sent part-way name their destination by its digest, which without the random value above confirms no guess |
 | On the storage, beside the takes | `.upload-records/` in each folder | One small record for each take: its files' names relative to the take, their sizes and SHA-256. It is what says a take arrived whole |
-| On the storage, the test's files | `.upload-check/` in each folder | An upload-only key cannot remove them, so they stay |
+| On the storage, the test's files | `.upload-check/` in each folder | An upload-only key cannot remove them, so they stay: about 6 MB for each test, in a new area each time |
 
 There is no second place for any of these: no environment variable, command-line flag, station-file field or
 default. A station file that holds a storage credential's name (`access_key`, `access_key_id`, `secret_key`,
@@ -508,6 +521,11 @@ out.
 Once a key is held, core files are switched off for the backend process (the soft `RLIMIT_CORE` is set to
 zero): a core file would hold the key. The price is that a crash of the recorder in the same process leaves no
 core file either.
+
+**Every take's record is written as schema version 6**, on every station, whether or not upload is set up: the
+record now says whether the take's capture was synthetic (`synthetic_capture`). A build from before this change
+reads versions up to 5 and refuses a version 6 record, so after a rollback to such a build the takes recorded
+meanwhile cannot be read back by it (listed, recovered, checked) until the newer build runs again.
 
 ### Where a typed value goes
 
