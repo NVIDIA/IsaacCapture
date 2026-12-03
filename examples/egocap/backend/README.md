@@ -722,6 +722,12 @@ verified against a real storage. What matters at this level:
   real take.
 - **A recording is only read.** What was uploaded is kept in `.egocap/uploads/` under the recording output,
   outside every session.
+- **Two things change for the whole process, not for upload alone.** Importing the storage client
+  (`upload_client.py`) switches the `botocore` and `urllib3` loggers off and keeps them from passing anything
+  on, for every user of those libraries in the backend: at their lower levels they quote addresses, request
+  headers and the session token. And once a key is held, core files are switched off (the soft `RLIMIT_CORE`
+  is set to zero, `upload_service._no_core_dumps`), so a crash of the recorder in this process leaves no core
+  file either.
 
 ## Not yet verified on hardware
 
