@@ -66,9 +66,9 @@ recreating the collections. A tactile configuration, startup or publication
 error affects only that side's tactile output. The per-hand worker retries
 SDK stream configuration or startup after one second. The device monitor
 reports disabled, disconnected or degraded tactile paths alongside hand
-tracking. A live tracker can retain its last sample when OpenXR leaves both
-collections registered. Use `TactileTracker(collection_id, max_sample_age_ns=200_000_000)`
-to expire old forces during live updates. Shutdown checks up to three close
+tracking. `TactileTracker` defaults to a 200 ms live sample-age limit for both
+OmniGlove collections, including when OpenXR leaves them registered. Pass
+`max_sample_age_ns` to override the limit. Shutdown checks up to three close
 attempts on the worker and one final attempt at channel destruction. A
 persistent failure is logged and left to the OpenXR session teardown.
 

@@ -88,9 +88,9 @@ Set ``OMNIGLOVE_TACTILE_RIGHT_CONFIG`` for an independently prepared right glove
 The offline check validates the files and schema. Live publication also checks
 the device identity. An unconfigured side publishes no tactile collection.
 
-``TactileTracker("/glove/omniglove_left", max_sample_age_ns=200_000_000)``
-reads live forces with a 200 ms sample-age limit. Use
-``/glove/omniglove_right`` for the right glove. Companion collections append
+``TactileTracker("/glove/omniglove_left")`` reads live forces with a default
+200 ms sample-age limit. Use ``/glove/omniglove_right`` for the right glove.
+Pass ``max_sample_age_ns`` to override the limit. Companion collections append
 ``/metadata`` and publish the standard
 ``metadata`` tensor. Forces have shape ``(746, 3)`` in N; by default
 ``Fz = -raw * newtons_per_lsb``, with unmeasured shear components set to zero.
@@ -102,8 +102,7 @@ writer, and replays without a runtime:
 .. code-block:: bash
 
    python -m isaaccapture_examples.tactile.printer \
-     --collection-id /glove/omniglove_left --max-sample-age-ns 200000000 \
-     --duration 30 --output /path/to/take.mcap
+     --collection-id /glove/omniglove_left --duration 30 --output /path/to/take.mcap
    python -m isaaccapture_examples.tactile.printer --replay /path/to/take.mcap
 
 Timing and troubleshooting

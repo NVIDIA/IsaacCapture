@@ -459,10 +459,13 @@ TEST_CASE("Live tactile forces expire even when the runtime keeps both collectio
 {
     using namespace std::chrono_literals;
     constexpr int64_t age_ns = std::chrono::nanoseconds(200ms).count();
-    constexpr auto limit = std::chrono::nanoseconds(age_ns);
+    const std::string collection = "/glove/omniglove_left";
     FakeTensorRuntime runtime;
-    const core::TactileTracker tracker(DATA_COLLECTION, core::TactileTracker::DEFAULT_MAX_FLATBUFFER_SIZE, limit);
+    const core::TactileTracker tracker(collection);
     const core::TactileTracker unlimited(DATA_COLLECTION);
+    CHECK(core::TactileTracker("/glove/omniglove_right").max_sample_age() == 200ms);
+    CHECK(core::TactileTracker(collection, core::TactileTracker::DEFAULT_MAX_FLATBUFFER_SIZE, 50ms).max_sample_age() ==
+          50ms);
     core::LiveTactileTrackerImpl live(runtime.handles(), &tracker, nullptr);
     core::LiveTactileTrackerImpl legacy(runtime.handles(), &unlimited, nullptr);
 
@@ -478,15 +481,18 @@ TEST_CASE("Live tactile forces expire even when the runtime keeps both collectio
     core::TactileMetadataT metadata;
     metadata.geometry_mapping.Set(std::move(lbs));
     metadata.segment_source.Set(std::move(hand));
-    runtime.create(
-        METADATA_COLLECTION, core::TRACKER_METADATA_MAX_SIZE, std::string(core::TRACKER_METADATA_TENSOR_IDENTIFIER));
-    runtime.push(METADATA_COLLECTION, core::pack<core::TactileMetadata>(metadata).buffer(), 1);
-    runtime.create(DATA_COLLECTION, static_cast<uint32_t>(tracker.max_flatbuffer_size()), "tactile");
-
     core::TactileDataArrayT forces;
     forces.taxel_forces.emplace_back(0.0f, 0.0f, 1.0f);
     const auto bytes = core::pack<core::TactileDataArray>(forces);
-    runtime.push(DATA_COLLECTION, bytes.buffer(), 2);
+    const auto metadata_bytes = core::pack<core::TactileMetadata>(metadata);
+    for (const std::string& id : { collection, DATA_COLLECTION })
+    {
+        const auto companion = core::tracker_metadata_collection_id(id);
+        runtime.create(companion, core::TRACKER_METADATA_MAX_SIZE, std::string(core::TRACKER_METADATA_TENSOR_IDENTIFIER));
+        runtime.push(companion, metadata_bytes.buffer(), 1);
+        runtime.create(id, static_cast<uint32_t>(tracker.max_flatbuffer_size()), "tactile");
+        runtime.push(id, bytes.buffer(), 2);
+    }
     live.update(age_ns);
     legacy.update(age_ns);
     REQUIRE(live.get_data());
@@ -497,15 +503,15 @@ TEST_CASE("Live tactile forces expire even when the runtime keeps both collectio
     CHECK(live.get_metadata());
     CHECK(legacy.get_data());
 
-    runtime.push(DATA_COLLECTION, bytes.buffer(), 3);
+    runtime.push(collection, bytes.buffer(), 3);
     live.update(age_ns + 3);
     CHECK_FALSE(live.get_data());
-    runtime.push(DATA_COLLECTION, bytes.buffer(), age_ns + 4);
+    runtime.push(collection, bytes.buffer(), age_ns + 4);
     live.update(age_ns + 4);
     CHECK(live.get_data());
 
-    runtime.destroy(DATA_COLLECTION);
-    runtime.create(DATA_COLLECTION, static_cast<uint32_t>(tracker.max_flatbuffer_size()), "tactile");
+    runtime.destroy(collection);
+    runtime.create(collection, static_cast<uint32_t>(tracker.max_flatbuffer_size()), "tactile");
     live.update(age_ns + 5);
     CHECK_FALSE(live.get_data());
 }

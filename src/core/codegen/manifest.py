@@ -180,6 +180,28 @@ def resolve_tracker_entry(
             f"tracker '{raw['name']}': sample_age_limit must be a boolean and requires direction=pull when enabled"
         )
 
+    default_sample_age = resolved.get("default_sample_age")
+    if default_sample_age is not None:
+        if not sample_age_limit or not isinstance(default_sample_age, dict):
+            raise ValueError(
+                f"tracker '{raw['name']}': default_sample_age requires sample_age_limit and a table"
+            )
+        age = default_sample_age.get("nanoseconds")
+        ids = default_sample_age.get("collection_ids")
+        if (
+            type(age) is not int
+            or not 0 < age <= (1 << 63) - 1
+            or not isinstance(ids, list)
+            or not ids
+            or any(
+                not isinstance(cid, str) or not re.fullmatch(r"[!-~]+", cid)
+                for cid in ids
+            )
+        ):
+            raise ValueError(
+                f"tracker '{raw['name']}': default_sample_age requires positive nanoseconds and collection IDs"
+            )
+
     metadata = resolved.get("metadata")
     if metadata is not None:
         if not isinstance(metadata, str) or not metadata:

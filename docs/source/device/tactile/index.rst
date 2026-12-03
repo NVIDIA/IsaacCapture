@@ -207,9 +207,10 @@ The data array length must match the metadata's taxel count.
 Applications can read ``TactileTracker`` directly for live or replay data.
 Pass ``max_sample_age_ns`` to reject old samples and expire the cached live
 sample during session updates. Rejected samples are omitted from new
-recordings made with that tracker. Without an age limit, the live tracker can
-retain the last sample while the collection is registered. Replay follows the
-recorded timeline.
+recordings made with that tracker. The OmniGlove left and right collections
+have a default limit of 200 ms. Other collections can retain the last sample
+while registered unless a limit is supplied. Replay follows the recorded
+timeline.
 Retargeting graphs can instead use ``TactileSource(name, collection_id,
 num_segments, num_taxels)`` with the same optional age limit from
 ``isaaccapture.retargeting_engine.deviceio_source_nodes``. It emits

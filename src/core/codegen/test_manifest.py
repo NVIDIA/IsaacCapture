@@ -207,6 +207,33 @@ class ManifestResolverTest(unittest.TestCase):
         self.assertEqual(ctx.traits, "OakRecordingTraits")
 
 
+class DefaultSampleAgeTest(unittest.TestCase):
+    def test_requires_a_supported_positive_limit_and_collection_ids(self) -> None:
+        for age, ids in (
+            (0, ["/glove/left"]),
+            (True, ["/glove/left"]),
+            (1 << 63, ["/glove/left"]),
+            (200_000_000, []),
+            (200_000_000, "not an array"),
+        ):
+            with (
+                self.subTest(age=age, ids=ids),
+                self.assertRaisesRegex(ValueError, "default_sample_age"),
+            ):
+                resolve_tracker_entry(
+                    {
+                        "name": "tactile",
+                        "table": "TactileDataArray",
+                        "sample_age_limit": True,
+                        "default_sample_age": {
+                            "nanoseconds": age,
+                            "collection_ids": ids,
+                        },
+                    },
+                    load_defaults(DEFAULTS_PATH),
+                )
+
+
 class MetadataTest(unittest.TestCase):
     """The optional ``metadata`` key. The C++ it renders is compiled by tests/cpp/core/tracker_metadata."""
 
