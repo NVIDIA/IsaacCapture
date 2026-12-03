@@ -1883,7 +1883,12 @@ takes").
      1. It did not stop at the furthest offset the tool fits (*The fit of this hand stopped at the furthest
         offset this tool fits: strap the controller nearer the wrist and record again.*).
      2. Its clicks have no second answer (*Click this hand on frames where it is turned differently: these
-        clicks fit it turned another way as well.*; see below).
+        clicks fit it turned another way as well.*; see below). While the hand is also clicked on fewer than
+        5 frames the sentence counts the frames still needed as well: *Click this hand on 3 more frames where
+        it is turned differently: so far these clicks fit it turned another way as well.* Over one to three
+        frames a second answer is usual and says nothing against the clicks; the other hand may read *Click
+        this hand on 3 more frames.* on the same frames, because whether a second answer exists depends on
+        how each hand is posed there.
      3. The hand is clicked on at least 5 frames (*Click this hand on 3 more frames.*) with at least 8 clicks
         in all (*Click 2 more fingertips of this hand.*).
      4. Those frames show the hand turned differently: its orientations in the camera lie at least 15° from

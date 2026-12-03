@@ -344,12 +344,24 @@ def more_frames(count: int, hand: str = "this hand") -> str:
     return f"Click {hand} on {count} more {'frame' if count == 1 else 'frames'}."
 
 
+def turned_frames(count: int, hand: str = "this hand") -> str:
+    """The sentence for a hand whose clicks have a second answer and that is clicked on ``count`` frames fewer
+    than a pass needs: the count, and that the frames must show it turned differently."""
+    return (
+        f"Click {hand} on {count} more {'frame' if count == 1 else 'frames'} where it is turned differently: "
+        "so far these clicks fit it turned another way as well."
+    )
+
+
 def held_by_of(review: str | None) -> str | None:
     """The requirement a review sentence is about, as the summary names it, where the sentence alone says which."""
     if review is None:
         return None
     if re.fullmatch(r"Click this hand on \d more frames?\.", review):
         return "frames"
+    # A second answer over too few frames: still held by the second answer, said with the count.
+    if re.fullmatch(r"Click this hand on \d more frames? where it is turned differently: so far .*", review):
+        return "ambiguous"
     if re.fullmatch(r"Click \d more fingertips? of this hand\.", review):
         return "clicks"
     if review.startswith("Check the clicks on this hand, starting with frame "):
@@ -1178,7 +1190,8 @@ def test_three_clicks_matched_exactly_by_a_wrong_orientation_do_not_keep_the_lat
             frames=1,
             rms_px=first["fits"]["left"]["rms_px"],
             ambiguous=True,
-            review=REVIEW_AMBIGUOUS,
+            # One frame of the five a pass needs: the sentence counts the four to come.
+            review=turned_frames(4),
             sigma_mm=first["fits"]["left"]["fingertip_sigma_mm"],
             turn_deg=0.0,
             held_out_px=None,
@@ -1741,6 +1754,48 @@ def test_a_fit_whose_clicks_have_a_second_answer_says_so_is_not_installed_and_is
     assert fits.starts("left") == [True, True, True, False]
 
 
+@pytest.mark.parametrize(("clicks", "frames", "count"), [(5, 1, 4), (15, 3, 2), (20, 4, 1)])
+def test_a_second_answer_over_too_few_frames_is_said_with_the_frames_still_to_click(
+    recorded, station, monkeypatch, clicks, frames, count
+):
+    fits = FakeFits()
+    monkeypatch.setattr(glove_offset_session, "optimize", fits)
+    session = _build(recorded, station)
+    session.fit(some_clicks("right", PINNING))
+    fits.ambiguous = True
+    summary = session.fit(some_clicks("left", clicks))
+    fit = summary["fits"]["left"]
+    # Still held by the second answer, which is looked at before the counts; the sentence carries the count
+    # too, one frame or several, so that it does not hide that more frames are needed anyway.
+    assert (fit["frames"], fit["grade"], fit["held_by"]) == (frames, "review", "ambiguous")
+    assert fit["review"] == turned_frames(count)
+    assert ("1 more frame " in fit["review"]) == (count == 1)
+    # Beside Install the same sentence names the hand.
+    reason = turned_frames(count, "the left hand")
+    assert summary["install"] == {"allowed": False, "reason": reason}
+    assert refusal_of(lambda: session.install("alex", station)) == (409, reason)
+    assert not (station / WRIST_OFFSETS).exists()
+    # The same frames without a second answer: the plain count, held by the frames.
+    fits.ambiguous = False
+    session.reset()
+    plain = session.fit(some_clicks("left", clicks))["fits"]["left"]
+    assert (plain["review"], plain["held_by"]) == (more_frames(count), "frames")
+
+
+def test_a_second_answer_over_few_frames_with_one_fingertip_a_frame_still_asks_for_fingertips(
+    recorded, station, monkeypatch
+):
+    fits = FakeFits()
+    monkeypatch.setattr(glove_offset_session, "optimize", fits)
+    session = _build(recorded, station)
+    session.fit(some_clicks("right", PINNING))
+    # Three frames that differ enough, a fingertip on each: more frames like these would not hold the hand.
+    fits.ambiguous, fits.turn_deg = True, 40.0
+    thin = [click for n in range(3) for click in some_clicks("left", 1, sample=n)]
+    fit = session.fit(thin)["fits"]["left"]
+    assert (fit["frames"], fit["review"], fit["held_by"]) == (3, REVIEW_THIN, "ambiguous")
+
+
 def test_clicks_on_one_frame_are_said_to_fit_the_hand_another_way_and_clicks_over_the_take_are_not(
     recorded, station
 ):
@@ -1753,9 +1808,10 @@ def test_clicks_on_one_frame_are_said_to_fit_the_hand_another_way_and_clicks_ove
         fit = one_frame["fits"][side]
         # Nothing wrong with the error: it is what makes this the fit to distrust.
         assert fit["rms_px"] < 1.0 and fit["ambiguous"] is True
-        assert (fit["grade"], fit["review"]) == ("review", REVIEW_AMBIGUOUS)
+        # One frame: the second answer is said with the four frames still to click.
+        assert (fit["grade"], fit["review"], fit["held_by"]) == ("review", turned_frames(4), "ambiguous")
         assert one_frame["install"]["allowed"] is False
-        assert f"Click the {side} hand on frames where it is turned differently" in one_frame["install"]["reason"]
+        assert turned_frames(4, f"the {side} hand") in one_frame["install"]["reason"]
     # Clicks on another single frame have no second answer within what clicks are off by. They are still one
     # frame's clicks: the count of clicks and frames holds the install, in its own words.
     session.reset()

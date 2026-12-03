@@ -158,6 +158,12 @@ _NEEDS_NEARER = (
 _NEEDS_ONE_ANSWER = (
     "Click {hand} on frames where it is turned differently: these clicks fit it turned another way as well."
 )
+#: Said in its place of a hand that also has fewer frames than a pass needs: over a few frames a second answer
+#: is the usual case, and the frames still to click are what cures it, if they show the hand turned differently.
+_NEEDS_FRAMES_TURNED = (
+    "Click {hand} on {count} more {frames} where it is turned differently: so far these clicks fit it turned "
+    "another way as well."
+)
 _NEEDS_FRAMES = "Click {hand} on {count} more {frames}."
 _NEEDS_CLICKS = "Click {count} more {fingertips} of {hand}."
 _NEEDS_TURN = "Click {hand} on frames where it is turned differently."
@@ -490,12 +496,19 @@ class GloveOffsetSession:
         # turn about it, and more such frames would not hold it. More fingertips on the same frames do.
         thin = result.view_turn_deg >= MIN_VIEW_TURN_DEG and result.n_clicks < 2 * fit.frames
         # Said ahead of the counts: it names what is wrong with the clicks, and more of the same would not help.
+        # The frames a pass still needs, for the two sentences that count them.
+        count = MIN_FRAMES_TO_TRUST - fit.frames
+        frames = "frame" if count == 1 else "frames"
+        if result.ambiguous and thin:
+            return "ambiguous", _NEEDS_FINGERTIPS
+        if result.ambiguous and count > 0:
+            # The same requirement, and the sentence says the count as well: the other hand is told "N more
+            # frames" on the same frames, and this one needs as many, turned differently.
+            return "ambiguous", _NEEDS_FRAMES_TURNED.format(hand="{hand}", count=count, frames=frames)
         if result.ambiguous:
-            return "ambiguous", _NEEDS_FINGERTIPS if thin else _NEEDS_ONE_ANSWER
+            return "ambiguous", _NEEDS_ONE_ANSWER
         # An error near zero over a few frames says nothing: a wrong offset matches those too.
-        if fit.frames < MIN_FRAMES_TO_TRUST:
-            count = MIN_FRAMES_TO_TRUST - fit.frames
-            frames = "frame" if count == 1 else "frames"
+        if count > 0:
             return "frames", _NEEDS_FRAMES.format(hand="{hand}", count=count, frames=frames)
         if result.n_clicks < MIN_CLICKS_TO_TRUST:
             count = MIN_CLICKS_TO_TRUST - result.n_clicks
