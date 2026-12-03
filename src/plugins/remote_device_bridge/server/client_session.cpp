@@ -58,7 +58,6 @@ constexpr const char* kDefaultAppName = "remote_device_bridge";
 constexpr std::chrono::milliseconds kHandshakeTimeout{ 3000 };
 constexpr std::chrono::milliseconds kReceivePoll{ 100 };
 constexpr std::chrono::nanoseconds kHeartbeatPeriod{ 500'000'000 };
-constexpr std::chrono::nanoseconds kPeerTimeout{ 3'000'000'000 };
 //! After a failed send, how long the reader gets to see the hang-up and apply the client's last frames before the
 //! session ends anyway (a stalled link).
 constexpr std::chrono::milliseconds kSendFailureGrace{ 500 };
@@ -199,7 +198,7 @@ public:
             }
 
             const int64_t now_ns = core::os_monotonic_now_ns();
-            if (now_ns - m_last_recv_ns.load() > kPeerTimeout.count())
+            if (now_ns - m_last_recv_ns.load() > std::chrono::nanoseconds(remote_plugin_session::kPeerTimeout).count())
             {
                 logger()->warn("{} no frames from the client within the peer timeout; closing", m_tag);
                 return;
@@ -611,8 +610,11 @@ private:
                     sample.bytes.data(), sample.bytes.size(), t_ns, sample.sample_time_raw_device_clock_ns);
                 ++it->second.pushes;
                 ++m_counts.applied;
-                write_csv_row(received, "schema:" + it->second.collection_id, sample.sample_time_local_common_clock_ns,
-                              t_ns, now_ns, std::nullopt);
+                if (m_csv) // the channel name is built only when there is a file to write it to
+                {
+                    write_csv_row(received, "schema:" + it->second.collection_id,
+                                  sample.sample_time_local_common_clock_ns, t_ns, now_ns, std::nullopt);
+                }
                 break;
             }
             case protocol::FrameType::Pong:

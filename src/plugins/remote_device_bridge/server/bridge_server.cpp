@@ -283,6 +283,9 @@ void BridgeServer::admit_client(std::unique_ptr<ITransport> client, const std::s
             catch (...)
             {
                 // Nothing may unwind out of a child into the parent's code.
+                logger()->error("[bridge] answering refused client {} failed: unknown exception", peer);
+                logger()->flush();
+                _exit(1);
             }
             _exit(0);
         }

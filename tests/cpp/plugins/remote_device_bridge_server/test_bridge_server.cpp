@@ -9,6 +9,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include <oxr_utils/os_time.hpp>
 #include <remote_device_bridge/bridge_server.hpp>
+#include <remote_plugin_session/bridge_limits.hpp>
 #include <remote_plugin_session/protocol_frame.hpp>
 #include <remote_plugin_session/protocol_payloads.hpp>
 #include <remote_plugin_session/remote_plugin_session.hpp>
@@ -716,7 +717,7 @@ TEST_CASE("A session factory slower than the peer timeout does not end the sessi
 {
     // Like RemotePluginSession, the client sends nothing while it waits for HELLO_ACK, so the bridge's peer timeout
     // must start at the ACK. Its first frame after the ACK arrives 200 ms later, as over a link with that much delay.
-    g_fake.session_create_delay_ms = 3500; // > the bridge's 3 s peer timeout
+    g_fake.session_create_delay_ms = static_cast<int>((kPeerTimeout + Ms(500)).count());
     BridgeProcess bridge;
     g_fake = {};
     RawClient client(bridge.port(), false);
@@ -744,8 +745,8 @@ TEST_CASE("A session factory slower than the peer timeout does not end the sessi
 
 TEST_CASE("A push that blocks longer than the peer timeout does not drop the client", "[remote_device_bridge][unit]")
 {
-    // The run thread is inside the push for 4 s; the client's 3 s peer timeout must still see the bridge's heartbeats.
-    g_fake.first_push_delay_ms = 4000;
+    // The run thread is inside one push 1 s longer than the peer timeout; the client must still see heartbeats.
+    g_fake.first_push_delay_ms = static_cast<int>((kPeerTimeout + Ms(1000)).count());
     BridgeProcess bridge;
     g_fake = {};
     std::unique_ptr<RemotePluginSession> client = connect(bridge.port(), "slow_push");
@@ -753,7 +754,7 @@ TEST_CASE("A push that blocks longer than the peer timeout does not drop the cli
     bool stayed = true;
     {
         const Streamer streamer(*hand);
-        const auto end = std::chrono::steady_clock::now() + Ms(5500);
+        const auto end = std::chrono::steady_clock::now() + kPeerTimeout + Ms(2500);
         while (std::chrono::steady_clock::now() < end)
         {
             stayed = stayed && client->connected();

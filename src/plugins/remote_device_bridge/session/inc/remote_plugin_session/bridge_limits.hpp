@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <optional>
 #include <string>
@@ -13,6 +14,9 @@ namespace remote_plugin_session
 //! Largest schema sample the runtime takes: 32 KiB pushed fine up to 720 Hz; >= 40 KiB fails with -2 after a few
 //! pushes and the runtime then drops the client's IPC.
 constexpr size_t kDefaultMaxSchemaBytes = 32 * 1024;
+
+//! Either peer closes the connection after this long without receiving any frame (both send a HEARTBEAT when idle).
+constexpr std::chrono::milliseconds kPeerTimeout{ 3000 };
 
 //! The refusal text for the client when a schema channel with this sample size exceeds the bridge cap.
 inline std::optional<std::string> schema_cap_error(const std::string& collection_id, size_t sample_bytes, size_t cap_bytes)
