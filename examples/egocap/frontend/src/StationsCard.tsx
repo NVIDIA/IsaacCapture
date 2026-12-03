@@ -63,7 +63,7 @@ function listed(names: readonly string[]): string {
 /**
  * Why a station that requires its devices cannot record here whatever is switched on, said on the Station tab before
  * anybody presses Record: a required device the capture session here does not report, and a requirement that names
- * no device this software knows. Null when there is nothing of the kind to say.
+ * no device this software knows. Empty when there is nothing of the kind to say.
  */
 export function requirementWarnings(station: StationRecord, devices: readonly TrackingDevice[]): string[] {
   const unknown = unknownRequirements(station.required_devices ?? [], devices);

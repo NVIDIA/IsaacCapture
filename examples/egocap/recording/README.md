@@ -190,7 +190,8 @@ module does, the limits it applies and how an operator uses the tools are in
 Library functions for session/episode metadata maintenance after the fact. The recording service calls
 none of them; the backend's end-of-day correction (`POST /api/day-report/correct`) calls
 `update_episode_task_description()` with a task only, its studio correction (`POST /api/day-report/studio`)
-calls `update_session_studio()`, and the rest is for offline callers:
+calls `plan_session_studio()` and applies the plan (`update_session_studio()` is the two in one call), and the
+rest is for offline callers:
 
 - `eod_studio_session_move.py`'s `relocate_session_to_canonical_studio()` moves a session folder
   from `_unmatched/` (or a mis-filed studio) to its canonical `<eod>/<Studio>/<timestamp>/`

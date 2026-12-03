@@ -129,7 +129,7 @@ def _echoed(names: list[Any]) -> str:
 
 def _clean_required_devices(raw: Any) -> tuple[str, ...]:
     """The tracking devices a request says a station requires, in the order they are listed to the operator;
-    None for none. Strict: a request that names a device this build does not know is refused."""
+    empty for none. Strict: a request that names a device this build does not know is refused."""
     if raw is None:
         return ()
     if not isinstance(raw, list) or not all(isinstance(name, str) for name in raw):
