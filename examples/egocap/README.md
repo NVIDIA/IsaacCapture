@@ -262,6 +262,12 @@ not counted, so a camera whose frames span fewer than ten intervals passes with 
 as its data, so when every source stopped early the take counts as short however long the operator recorded, and
 the take-length warning and the tracking checks are what speak then.
 
+**The glove files are part of a session's configuration.** At a station that runs the glove plugin, the names of
+the two glove calibration files a session carries count as part of its configuration. Recover or discard every
+take that waits before such a station is upgraded to a version that keeps these copies, and before the glove plugin
+is switched on or off: a take left waiting across that change cannot be finished until the station is set up as it
+was, and can only be discarded meanwhile ([`backend/README.md`](backend/README.md#gloves)).
+
 **One recordings folder per machine.** The recorder is built for a recordings folder that one machine writes to. If
 machines share one, give each its own station name: a backend with no configured name uses the deployment's default
 label, which every unconfigured backend shares, and a station lists the takes left under its own names. What tells

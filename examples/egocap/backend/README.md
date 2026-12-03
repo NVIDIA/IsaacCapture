@@ -18,6 +18,10 @@ configuration and development workflow.
 uv run uvicorn egocap_web.app:app --app-dir backend --port 8000
 ```
 
+At a station that runs the glove plugin with an operator in use, the application looks for that operator's glove
+pair before it serves anything, so a backend started by hand can take a while to answer: up to 12 s for
+CaptureServer's listing and 5 s for each of at most two looks at the folder (see [Gloves](#gloves)).
+
 The backend makes one CaptureServer connection attempt at startup and owns the capture connection
 for the whole process lifetime; it is never per-browser-tab, and a browser reconnect never starts,
 stops or restarts it. The attempt made at startup is reported and not made again when it fails or
