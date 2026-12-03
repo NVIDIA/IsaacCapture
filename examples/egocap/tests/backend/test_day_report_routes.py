@@ -372,6 +372,8 @@ def test_a_correction_rewrites_the_task_of_the_named_takes_and_shows_in_the_repo
         ("Kitchen/2026-03-09-08-15-00/episode_0", "that directory is not a recorded session"),
         # A group is known by the recording service's stamp, not by being a Zarr group two levels down.
         ("Kitchen/unstamped", "that directory is not a recorded session"),
+        # A stamp that names no session would make the recording output itself the owner.
+        ("Kitchen/nameless", "that directory is not a recorded session"),
         # A time-aligned copy, or an episode of one, is only ever corrected with its session.
         (f"{SESSION}_aligned", "that directory is not a recorded session"),
         (f"{SESSION}_aligned/episode_0", "that directory is not a recorded session"),
@@ -393,6 +395,8 @@ def test_a_correction_of_anything_but_a_recorded_session_inside_the_output_is_re
     routed = zarr.open_group(str(root / "Kitchen" / "2026-03-09-08-15-00"), mode="w", attributes=stamp)
     routed.create_group("episode_0")
     zarr.open_group(str(root / "Kitchen" / "unstamped"), mode="w").create_group("episode_0")
+    nameless = {ROUTE_ATTR: route_id("", "Kitchen/nameless")}
+    zarr.open_group(str(root / "Kitchen" / "nameless"), mode="w", attributes=nameless).create_group("episode_0")
     # Derived copies carry their source's attributes, the stamp included.
     for copy in (f"{SESSION}_aligned", "Kitchen/2026-03-09-08-15-00_aligned"):
         zarr.open_group(str(root / copy), mode="w", attributes=stamp).create_group("episode_0", attributes=stamp)

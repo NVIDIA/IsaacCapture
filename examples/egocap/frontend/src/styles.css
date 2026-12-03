@@ -3263,25 +3263,6 @@ below for the narrow/stacked layout). */
   gap: var(--space-2);
 }
 
-.op-panel {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  min-height: 0;
-}
-
-/* The 3D view keeps its own height; Details takes what is left and scrolls inside itself, so opening both never
-   pushes either off the screen. */
-.op-panel--3d {
-  flex: none;
-}
-
-.op-panel--details {
-  flex: 1 1 260px;
-  overflow-y: auto;
-  padding-right: var(--space-1);
-}
-
 /* --- Side panel: hand view (when on) then 3D view above Details, width chosen by the divider, closed from its edge --- */
 
 .op-body {
@@ -3306,14 +3287,18 @@ below for the narrow/stacked layout). */
   display: none;
 }
 
-/* The boundary between the main column and the side panel: the open/close button over the divider. It stands partly
-   in the main column's own right padding, so while the panel is open it takes no width from the cameras. */
+/* The boundary between the main column and the side panel: the open/close button over the divider. It is beside
+   the main column, never over it: the column scrolls, and a rail drawn over its edge would cover the scrollbar. */
 .op-rail {
   flex: none;
   display: flex;
   flex-direction: column;
   width: 24px;
-  margin-left: calc(-1 * var(--space-3));
+}
+
+/* Next to the rail the main column gives up most of its right padding, so the rail costs the cameras little. */
+.op-main:has(+ .op-rail) {
+  padding-right: calc(var(--space-4) - var(--space-3));
 }
 
 /* The words run down the rail, so the button is as slim as the divider it sits on. */
@@ -3365,7 +3350,8 @@ below for the narrow/stacked layout). */
   border-radius: var(--radius-chip) 0 0 var(--radius-chip);
 }
 
-/* The divider: a wide, easy-to-grab strip with a thin line that lights up on hover, focus and while dragging. */
+/* The divider: a wide, easy-to-grab strip below the open/close button, with a thin line that lights up on hover,
+   focus and while dragging. */
 .op-resizer {
   position: relative;
   flex: 1 1 auto;
@@ -3468,6 +3454,11 @@ below for the narrow/stacked layout). */
   .op-rail {
     width: auto;
     margin: 0 var(--space-4) var(--space-3);
+  }
+
+  /* Stacked, the rail is below the main column, not beside it. */
+  .op-main:has(+ .op-rail) {
+    padding-right: var(--space-4);
   }
 
   .op-sidebar-toggle,

@@ -382,8 +382,9 @@ def install(
     # then added to, so one install finishes before the next begins.
     with _exclusive(directory):
         # One moment stamps the archive and the ledger alike. It is local time: a station's "today" is its
-        # own day. Read once the directory is held: an install that waited its turn must not be archived
-        # as earlier than the one that went in ahead of it.
+        # own day. With none given it is read once the directory is held, so an install that waited its turn
+        # is not archived as earlier than the one ahead of it. A caller's moment is used as given: one taken
+        # before the wait (several files stamped alike) can precede an install that went in meanwhile.
         moment = now or datetime.now().astimezone()
         # The record that is already installed stays as it is: sessions hold the file's hash, and a file that
         # superseded its own earlier install would say the calibration changed when it did not. Who installed

@@ -932,6 +932,71 @@ ASKED = {
 }
 
 
+#: Every key of the guide's record that the page reads to draw its figures (``CalibrationRecorder.tsx``), by
+#: path. The page takes the record as it comes and guards each read, so a key renamed or dropped here would not
+#: fail there: the figure would only stop being drawn. Change this list with the page.
+PAGE_READS = [
+    "ready",
+    "hints",
+    "views",
+    "views_needed",
+    "corners",
+    "board_corners",
+    "evidence.corner_coverage",
+    "evidence.tilt_spread",
+    "evidence.enough",
+    "evidence.asked.corner_coverage",
+    "evidence.asked.tilt_spread",
+    "coverage.fraction",
+    "coverage.edge_fraction",
+    "coverage.corners",
+    "coverage.corner_reach",
+    "coverage.density.counts",
+    "coverage.density.fraction_twice",
+    "coverage.asked.fraction",
+    "coverage.asked.edge_fraction",
+    "coverage.asked.corners",
+    "coverage.asked.corner_reach",
+    "head.tracking",
+    "head.position_spread_m",
+    "head.rotation_deg",
+    "head.turn_spread_deg",
+    "head.uncertainty_per_wander",
+    "head.enough",
+    "head.asked.position_spread_m",
+    "head.asked.rotation_deg",
+    "head.asked.turn_spread_deg",
+    "head.asked.uncertainty_per_wander",
+    "head.health.state",
+    "head.health.mm_per_degree",
+    "head.health.lost_below_mm_per_degree",
+    "head.health.window_s",
+    "head.health.dense",
+    "head.health.lost_seconds_ago",
+    "head.health.losses",
+    "head.health.stretches",
+    "head.health.sound_seconds",
+    "head.health.sound_seconds_wanted",
+]
+
+
+def test_the_guide_record_holds_every_key_the_page_reads():
+    """A take that solves the lens and the position sends every figure the page draws, under these names."""
+    record = _guide(needs_head_motion=True).observe(render(FACING), _worn(), 0.0).to_record()
+    missing = []
+    for path in PAGE_READS:
+        held = record
+        for key in path.split("."):
+            if not isinstance(held, dict) or key not in held:
+                missing.append(path)
+                break
+            held = held[key]
+    assert missing == []
+    # The corners are named alike wherever the page looks one up.
+    coverage = record["coverage"]
+    assert list(coverage["corners"]) == list(coverage["corner_reach"]) == list(coverage["asked"]["corners"])
+
+
 def test_head_motion_is_reported_and_needed_when_the_take_solves_extrinsics():
     guide = _guide(needs_head_motion=True, needs_coverage=False, views_needed=1)
     frame = render(FACING)

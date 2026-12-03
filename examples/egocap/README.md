@@ -135,7 +135,9 @@ rule exactly and says what it leaves unjudged.
 
 A take started as exempt from the capture checks is otherwise an ordinary saved take: it is checked for storage
 integrity only, counts as kept and is handed to time alignment, and its metadata says `capture_qc_exempt: true`.
-That is for a calibration recording, which holds still on purpose. The headset calibration under Settings,
+That is for a calibration recording, which holds still on purpose. Where the station expects gloves
+(`gloves_expected`), such a take need not hold glove rows either: its tool films a board, and the integrity check
+still asks for the controller and every camera. The headset calibration under Settings,
 Devices records every take of its own that way, and
 the page says of such a take that the capture checks did not run on it. No recording command can ask for it:
 a take started with Record is always judged. A calibration take that is interrupted, or that the integrity
@@ -263,6 +265,12 @@ rejected for a camera's rate, and gets a warning that says so; in a take of ten 
 not counted, so a camera whose frames span fewer than ten intervals passes with that warning; and a take is as long
 as its data, so when every source stopped early the take counts as short however long the operator recorded, and
 the take-length warning and the tracking checks are what speak then.
+
+**The glove files are part of a session's configuration.** At a station that runs the glove plugin, the names of
+the two glove calibration files a session carries count as part of its configuration. Recover or discard every
+take that waits before such a station is upgraded to a version that keeps these copies, and before the glove plugin
+is switched on or off: a take left waiting across that change cannot be finished until the station is set up as it
+was, and can only be discarded meanwhile ([`backend/README.md`](backend/README.md#gloves)).
 
 **One recordings folder per machine.** The recorder is built for a recordings folder that one machine writes to. If
 machines share one, give each its own station name: a backend with no configured name uses the deployment's default
@@ -401,16 +409,16 @@ setting and lists every key.
 
 **Rectification.** When the station's rectification plan (`rectification/plan.json` in the calibration directory,
 saved by the page's Rectification tool) switches on the camera role of the bridged stream, the launcher plans that
-correction from the role's installed lens calibration before anything is started, writes a remap table into its
-run directory and starts the bridge with `--gpu-step <stream>:rectify=<table>`. The video is then published, shown
-and recorded corrected, at the plan's output size, and every session recorded in the run says so: its
+correction from the role's installed lens calibration before anything is started, writes a remap table into its run
+directory and starts the bridge with `--gpu-step <stream>:rectify=<table>`. The video is then published, shown and
+recorded corrected, at the plan's output size, and every session recorded in the run says so: its
 `rectification.json` records the correction, its intrinsics file for that camera describes the corrected picture,
 and the lens it was corrected from is kept beside it. Where the plan states an oversample, the table makes a
 picture that many times the size and the bridge's downscale shrinks it to the output. A plan that cannot be built
-stops the start with the reason; there is no fallback to uncorrected video. `--no-rectify` publishes the video as received whatever the plan says, which calibrating a
-camera's lens needs. `--stream-role STREAM=ROLE` names the camera role a bridged stream fills (the profile's stream
-is `ego` by default). The launcher tells the backend what it applied through a file named in
-`EGOCAP_STREAMS_STATE`. See
+stops the start with the reason; there is no fallback to uncorrected video. `--no-rectify` publishes the video as
+received whatever the plan says, which calibrating a camera's lens needs. `--stream-role STREAM=ROLE` names the
+camera role a bridged stream fills (the profile's stream is `ego` by default). The launcher tells the backend what
+it applied through a file named in `EGOCAP_STREAMS_STATE`. See
 [`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md#what-the-launcher-does-at-start) for the steps and the refusals, and
 its [Limits](CALIBRATION_TOOLS.md#limits) for what of this has and has not been run.
 
@@ -460,7 +468,7 @@ an environment variable:
 | `EGOCAP_CAPTURE_SERVER_URL` | Where to connect for tracking/camera data. See [`frontend/README.md`](frontend/README.md). |
 | `EGOCAP_DATA_DIR`, `EGOCAP_CALIBRATION_DIR` | Where configuration/calibration defaults live. See [`recording/README.md`](recording/README.md); the calibration files are made and installed with the [calibration tools](CALIBRATION_TOOLS.md). |
 | `EGOCAP_STREAMS_STATE` | The file in which `tools/start_system.py` tells the backend it starts what each bridged camera is published as, rectification included. Not set by hand in normal use. See [`backend/README.md`](backend/README.md). |
-| `EGOCAP_GLOVE_CALIBRATION_DIR` | The folder of the operators' glove calibration files, which must be the folder CaptureServer was started with (`--manus-calibration-dir`). `tools/start_system.py` gives both programs one folder (`--glove-calibration-dir`, by default `gloves/` under the calibration directory). See [`backend/README.md`](backend/README.md#gloves). |
+| `EGOCAP_GLOVE_CALIBRATION_DIR` | The folder of the operators' glove calibration files, which must be the folder CaptureServer was started with (`--manus-calibration-dir`). `tools/start_system.py` gives both programs one folder (`--glove-calibration-dir`, by default `gloves/` under the calibration directory) in a run that asks for the glove plugin or names the folder, and none to a run without gloves. See [`backend/README.md`](backend/README.md#gloves). |
 | `EGOCAP_TASK_FILES_DIR` | Which task-catalog directory the task-file API serves. See [`data/taskfiles/README.md`](data/taskfiles/README.md). |
 | `EGOCAP_RECORDINGS_ENABLED` | Turns on the recordings browser. See [`recordings_frontend/README.md`](recordings_frontend/README.md). |
 | `EGOCAP_ALLOWED_ORIGINS`, `EGOCAP_TRUSTED_HOSTNAMES` | Origin admission for the live `WS /api/session` connection. See [`backend/README.md`](backend/README.md). |
