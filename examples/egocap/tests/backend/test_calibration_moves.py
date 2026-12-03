@@ -1709,6 +1709,63 @@ def test_a_confirmation_that_cannot_be_archived_changes_nothing_and_one_that_can
     assert json.loads((directory / LEFT).read_text())["camera"] == "cam_b"
 
 
+@pytest.mark.parametrize("failing", ["_write_staged", "keep_copy"])
+def test_several_files_are_all_prepared_before_one_is_confirmed_so_a_later_failure_confirms_none(
+    tmp_path, monkeypatch, failing
+):
+    directory = _station(tmp_path, {"wrist_left": UNSTAMPED, "wrist_right": UNSTAMPED})
+    before = _hashes(tmp_path)
+    target = cm if failing == "_write_staged" else station_store
+    real, calls = getattr(target, failing), []
+
+    def fails_on_the_second(*args):
+        calls.append(args)
+        if len(calls) == 2:
+            raise OSError(28, "No space left on device")
+        return real(*args)
+
+    monkeypatch.setattr(target, failing, fails_on_the_second)
+    with pytest.raises(cm.MoveRefused) as refused:
+        cm.confirm_lenses(directory, [(LEFT, "cam_b"), (RIGHT, "cam_c")], now=NOON)
+    assert str(refused.value).startswith("right_wrist_camera_intrinsics.json could not be ")
+    assert str(refused.value).endswith("(No space left on device); nothing was changed")
+    # The first file is not stamped, and neither its prepared copy nor its history copy is left.
+    assert _hashes(tmp_path) == before
+    monkeypatch.undo()
+    with pytest.raises(cm.MoveRefused, match="already names camera 'cam_a'"):
+        cm.confirm_lenses(directory, [(LEFT, "cam_b"), (HEAD, "cam_a")], now=NOON)
+    assert _hashes(tmp_path) == before
+    assert cm.confirm_lenses(directory, [(LEFT, "cam_b"), (RIGHT, "cam_c")], now=NOON) == (
+        "left_wrist_camera_intrinsics.json is confirmed as the lens of camera 'cam_b'",
+        "right_wrist_camera_intrinsics.json is confirmed as the lens of camera 'cam_c'",
+    )
+
+
+def test_a_rename_that_fails_after_another_was_made_says_which_files_were_confirmed(tmp_path, monkeypatch):
+    directory = _station(tmp_path, {"wrist_left": UNSTAMPED, "wrist_right": UNSTAMPED})
+    right = (directory / RIGHT).read_bytes()
+    real, calls = cm._rename, []
+
+    def fails_on_the_second(staged, destination):
+        calls.append(destination)
+        if len(calls) == 2:
+            raise OSError(5, "Input/output error")
+        real(staged, destination)
+
+    monkeypatch.setattr(cm, "_rename", fails_on_the_second)
+    with pytest.raises(cm.MoveRefused) as refused:
+        cm.confirm_lenses(directory, [(LEFT, "cam_b"), (RIGHT, "cam_c")], now=NOON)
+    assert str(refused.value) == (
+        "right_wrist_camera_intrinsics.json could not be written (Input/output error); confirmed before it: "
+        "left_wrist_camera_intrinsics.json"
+    )
+    assert json.loads((directory / LEFT).read_text())["camera"] == "cam_b"
+    # The file that was not confirmed is as it was, with no prepared copy and no history copy saying otherwise.
+    assert (directory / RIGHT).read_bytes() == right
+    assert [path.name for path in directory.iterdir() if path.name.startswith(".")] == []
+    assert [path.name for path in (directory / "history").rglob("*.json")] == [f"120000_replaced_{LEFT}"]
+
+
 def test_a_file_an_install_already_archived_is_not_archived_a_second_time_when_it_moves(tmp_path):
     directory = tmp_path / "calibration"
     station_store.install(

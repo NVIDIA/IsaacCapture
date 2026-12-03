@@ -43,7 +43,7 @@ from .calibration_moves import (
     MoveRefused,
     MoveUnfinished,
     apply_moves,
-    confirm_lens,
+    confirm_lenses,
     move_in_progress,
     refuse_answers,
 )
@@ -587,13 +587,11 @@ class StationService:
 
     def _confirmed(self, lenses: Sequence[Any], labels: Mapping[str, str]) -> tuple[str, ...]:
         """Stamp each waiting file for its role's camera; file work, for a worker thread."""
-        said = []
-        for lens in lenses:
-            try:
-                said.append(confirm_lens(self._calibration_dir(), lens.file, lens.camera, labels))
-            except MoveRefused as refused:
-                raise StationError(str(refused)) from None
-        return tuple(said)
+        try:
+            # One call for the whole request: every file is prepared before the first is changed.
+            return confirm_lenses(self._calibration_dir(), [(lens.file, lens.camera) for lens in lenses], labels)
+        except MoveRefused as refused:
+            raise StationError(str(refused)) from None
 
     async def preview(
         self, station_id: str | None, roles: Any, *, selecting: bool = False, unnamed: Any = None
