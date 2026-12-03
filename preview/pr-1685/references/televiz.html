@@ -489,14 +489,18 @@ example: setup, a first run without a camera, real cameras, configuration, and t
 <li><p><a class="reference internal" href="#recenter" id="id16">Recenter</a></p></li>
 </ul>
 </li>
-<li><p><a class="reference internal" href="#cuvslam" id="id17">cuVSLAM</a></p></li>
-<li><p><a class="reference internal" href="#configuration" id="id18">Configuration</a></p></li>
-<li><p><a class="reference internal" href="#statistics" id="id19">Statistics</a></p></li>
-<li><p><a class="reference internal" href="#troubleshooting" id="id20">Troubleshooting</a></p></li>
-<li><p><a class="reference internal" href="#how-it-works" id="id21">How it works</a></p></li>
-<li><p><a class="reference internal" href="#tests" id="id22">Tests</a></p></li>
-<li><p><a class="reference internal" href="#external-materials" id="id23">External materials</a></p></li>
-<li><p><a class="reference internal" href="#next-steps" id="id24">Next steps</a></p></li>
+<li><p><a class="reference internal" href="#cuvslam" id="id17">cuVSLAM</a></p>
+<ul>
+<li><p><a class="reference internal" href="#tracker-modes" id="id18">Tracker modes</a></p></li>
+</ul>
+</li>
+<li><p><a class="reference internal" href="#configuration" id="id19">Configuration</a></p></li>
+<li><p><a class="reference internal" href="#statistics" id="id20">Statistics</a></p></li>
+<li><p><a class="reference internal" href="#troubleshooting" id="id21">Troubleshooting</a></p></li>
+<li><p><a class="reference internal" href="#how-it-works" id="id22">How it works</a></p></li>
+<li><p><a class="reference internal" href="#tests" id="id23">Tests</a></p></li>
+<li><p><a class="reference internal" href="#external-materials" id="id24">External materials</a></p></li>
+<li><p><a class="reference internal" href="#next-steps" id="id25">Next steps</a></p></li>
 </ul>
 </nav>
 <section id="requirements">
@@ -963,9 +967,22 @@ version of the installed CuPy (<code class="docutils literal notranslate"><span 
 February 25, 2026, which includes a restriction to NVIDIA Platforms; <code class="docutils literal notranslate"><span class="pre">--accept-license</span></code> accepts
 it. This example’s Apache-2.0 license does not apply to cuVSLAM. Read
 <a class="reference internal" href="#televiz-external-materials"><span class="std std-ref">External materials</span></a> before running the script.</p>
+<section id="tracker-modes">
+<span id="televiz-tracker-modes"></span><h3><a class="toc-backref" href="#id18" role="doc-backlink">Tracker modes</a><a class="headerlink" href="#tracker-modes" title="Link to this heading">#</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">pose.mode</span></code> chooses how cuVSLAM tracks the camera:</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">vo</span></code>, the default, is visual odometry. Every frame takes the same short time, and the tracked
+orientation drifts: about two degrees a minute with the drawn room. A recenter puts the picture
+back in front of you.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">slam</span></code> adds loop closure, which keeps the orientation from drifting. With cuVSLAM 17.0.1 its
+tracking calls take longer as the map grows: with the drawn room, single calls take 0.1 s after
+four minutes and more than a second after eight, every few seconds, and the picture freezes
+for as long. It suits a short session.</p></li>
+</ul>
+</section>
 </section>
 <section id="configuration">
-<span id="televiz-configuration"></span><h2><a class="toc-backref" href="#id18" role="doc-backlink">Configuration</a><a class="headerlink" href="#configuration" title="Link to this heading">#</a></h2>
+<span id="televiz-configuration"></span><h2><a class="toc-backref" href="#id19" role="doc-backlink">Configuration</a><a class="headerlink" href="#configuration" title="Link to this heading">#</a></h2>
 <p>A single YAML drives the example. Every key is shown with its default; a section or key left out
 keeps it. An unknown key is an error, so a typo fails at startup instead of being ignored, and a
 relative path is resolved against the config file’s directory. The keys of <code class="docutils literal notranslate"><span class="pre">source.camera</span></code> are
@@ -987,8 +1004,9 @@ the exception: they are <code class="docutils literal notranslate"><span class="
 
 <span class="nt">pose</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">cuvslam</span><span class="w">              </span><span class="c1"># cuvslam | none (none: display.mode none only)</span>
-<span class="w">  </span><span class="nt">mode</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">slam</span><span class="w">                 </span><span class="c1"># vo: odometry only, smooth but it drifts</span>
-<span class="w">                             </span><span class="c1"># slam: odometry with loop closure</span>
+<span class="w">  </span><span class="nt">mode</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">vo</span><span class="w">                   </span><span class="c1"># vo: odometry only, smooth but it drifts</span>
+<span class="w">                             </span><span class="c1"># slam: odometry with loop closure; see</span>
+<span class="w">                             </span><span class="c1"># Tracker modes</span>
 <span class="w">  </span><span class="nt">downsample</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0</span><span class="w">              </span><span class="c1"># of the pair the tracker reads; the picture</span>
 <span class="w">                             </span><span class="c1"># keeps its resolution. 0: automatic, near</span>
 <span class="w">                             </span><span class="c1"># VGA; 1: off; 2; 4</span>
@@ -1066,7 +1084,7 @@ values. See the <a class="reference external" href="https://github.com/NVIDIA/Is
 commented YAML per camera.</p>
 </section>
 <section id="statistics">
-<span id="televiz-statistics"></span><h2><a class="toc-backref" href="#id19" role="doc-backlink">Statistics</a><a class="headerlink" href="#statistics" title="Link to this heading">#</a></h2>
+<span id="televiz-statistics"></span><h2><a class="toc-backref" href="#id20" role="doc-backlink">Statistics</a><a class="headerlink" href="#statistics" title="Link to this heading">#</a></h2>
 <p>With <code class="docutils literal notranslate"><span class="pre">--stats</span> <span class="pre">S</span></code>, or <code class="docutils literal notranslate"><span class="pre">pipeline.</span><wbr><span class="pre">stats_</span><wbr><span class="pre">interval_</span><wbr><span class="pre">s</span></code> in the config, the example prints one line
 per stage every <code class="docutils literal notranslate"><span class="pre">S</span></code> seconds:</p>
 <div class="code-100col highlight-text notranslate"><div class="highlight"><pre><span></span>--- pipeline stats @ monotonic 1205058.7s ---
@@ -1113,7 +1131,7 @@ block is over, and one that climbs is happening now. A live camera’s first fra
 a pose while its exposure settles.</p>
 </section>
 <section id="troubleshooting">
-<span id="televiz-troubleshooting"></span><h2><a class="toc-backref" href="#id20" role="doc-backlink">Troubleshooting</a><a class="headerlink" href="#troubleshooting" title="Link to this heading">#</a></h2>
+<span id="televiz-troubleshooting"></span><h2><a class="toc-backref" href="#id21" role="doc-backlink">Troubleshooting</a><a class="headerlink" href="#troubleshooting" title="Link to this heading">#</a></h2>
 <ul class="simple">
 <li><p><strong>“the camera is opened by the camera_viz example, which is not in this environment”</strong>, or
 <strong>“the picture is placed by the camera_viz example, which cannot be imported here”</strong> —
@@ -1157,12 +1175,16 @@ level at start.</p></li>
 <code class="docutils literal notranslate"><span class="pre">render.composition:</span> <span class="pre">builtin</span></code>.</p></li>
 <li><p><strong>“[MuJoCo] OpenGL error 0x502 in or before mjr_makeContext”</strong> — the drawn room can log this
 once at start. The room is still drawn; judge by the rates that follow.</p></li>
+<li><p><strong>Minutes into a session, the picture freezes for a moment every few seconds</strong> — the config
+sets <code class="docutils literal notranslate"><span class="pre">pose.mode:</span> <span class="pre">slam</span></code>; see <a class="reference internal" href="#televiz-tracker-modes"><span class="std std-ref">Tracker modes</span></a>.</p></li>
+<li><p><strong>The picture is no longer where the camera looks</strong> — odometry drifts; recenter, and see
+<a class="reference internal" href="#televiz-tracker-modes"><span class="std std-ref">Tracker modes</span></a>.</p></li>
 <li><p><strong>Not sure which stage is slow?</strong> — run with <code class="docutils literal notranslate"><span class="pre">--stats</span> <span class="pre">5</span></code> and read
 <a class="reference internal" href="#televiz-statistics"><span class="std std-ref">Statistics</span></a>.</p></li>
 </ul>
 </section>
 <section id="how-it-works">
-<h2><a class="toc-backref" href="#id21" role="doc-backlink">How it works</a><a class="headerlink" href="#how-it-works" title="Link to this heading">#</a></h2>
+<h2><a class="toc-backref" href="#id22" role="doc-backlink">How it works</a><a class="headerlink" href="#how-it-works" title="Link to this heading">#</a></h2>
 <p>A run is a pipeline of stages, each on its own thread, that hand each other the newest result:</p>
 <div class="highlight-text notranslate"><div class="highlight"><pre><span></span>camera  -&gt;  tracker  -&gt;  view
 </pre></div>
@@ -1207,7 +1229,7 @@ changes.</p></li>
 </ul>
 </section>
 <section id="tests">
-<h2><a class="toc-backref" href="#id22" role="doc-backlink">Tests</a><a class="headerlink" href="#tests" title="Link to this heading">#</a></h2>
+<h2><a class="toc-backref" href="#id23" role="doc-backlink">Tests</a><a class="headerlink" href="#tests" title="Link to this heading">#</a></h2>
 <p><a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/tests/python/examples/televiz" rel="noopener noreferrer" target="_blank">tests/python/examples/televiz</a> runs without a GPU, a
 camera, or a headset. After a source build:</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>ctest<span class="w"> </span>--test-dir<span class="w"> </span>build<span class="w"> </span>-L<span class="w"> </span>televiz<span class="w"> </span>--output-on-failure
@@ -1215,7 +1237,7 @@ camera, or a headset. After a source build:</p>
 </div>
 </section>
 <section id="external-materials">
-<span id="televiz-external-materials"></span><h2><a class="toc-backref" href="#id23" role="doc-backlink">External materials</a><a class="headerlink" href="#external-materials" title="Link to this heading">#</a></h2>
+<span id="televiz-external-materials"></span><h2><a class="toc-backref" href="#id24" role="doc-backlink">External materials</a><a class="headerlink" href="#external-materials" title="Link to this heading">#</a></h2>
 <p>The cuVSLAM script and the ZED SDK’s <code class="docutils literal notranslate"><span class="pre">get_python_api.py</span></code> retrieve software from their own
 projects. Each keeps its own license; the Apache-2.0 license of Isaac Capture does not apply to
 it.</p>
@@ -1230,7 +1252,7 @@ liabilities or legal consequences from your use or inability to use this softwar
 materials. Use this software and the retrieved materials at your own risk.</p>
 </section>
 <section id="next-steps">
-<h2><a class="toc-backref" href="#id24" role="doc-backlink">Next steps</a><a class="headerlink" href="#next-steps" title="Link to this heading">#</a></h2>
+<h2><a class="toc-backref" href="#id25" role="doc-backlink">Next steps</a><a class="headerlink" href="#next-steps" title="Link to this heading">#</a></h2>
 <ul class="simple">
 <li><p><a class="reference internal" href="#televiz-cameras"><span class="std std-ref">Connect a camera</span></a> or replay your own stereo recording.</p></li>
 <li><p><a class="reference internal" href="#televiz-controls"><span class="std std-ref">Change what the controllers do</span></a>, or bind nothing beside a teleop
@@ -1311,7 +1333,10 @@ stack.</p></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#recenter">Recenter</a></li>
 </ul>
 </li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#cuvslam">cuVSLAM</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#cuvslam">cuVSLAM</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#tracker-modes">Tracker modes</a></li>
+</ul>
+</li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#configuration">Configuration</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#statistics">Statistics</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#troubleshooting">Troubleshooting</a></li>
