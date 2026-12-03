@@ -222,8 +222,14 @@ def runtime_answers(run_dir: Path) -> bool:
     error is put right more easily than a second runtime on one directory.
     """
     path = run_dir / "ipc_cloudxr"
-    if not path.exists():
+    try:
+        os.stat(path)
+    except FileNotFoundError:
         return False
+    except OSError:
+        # A run directory this user may not look into (a service once run by another user): not known, which
+        # counts as serving for the reason above.
+        return True
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
         probe.settimeout(0.5)
         try:
@@ -240,7 +246,8 @@ def status_file(run_dir: Path) -> dict | None:
     tool can read. A service started without its headset setup writes none."""
     try:
         status = json.loads((run_dir / "oob_status.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
+        # Unreadable, not JSON, or nested past what the parser follows: nothing this tool can read.
         return None
     return status if isinstance(status, dict) and status.get("schemaVersion") == 1 else None
 
@@ -503,7 +510,8 @@ def show_status(session: Session, environ: Mapping[str, str]) -> int:
         print(f"  {line}")
     if session.services:
         print(f"  headset: {headset_line(session)}")
-    if session.service_log.is_file():
+    # Asked without raising where the directory may not be looked into.
+    if os.path.isfile(session.service_log):
         print(f"  log of a detached service: {session.service_log}")
     return 0 if session.serving else EXIT_NOT_RUNNING
 

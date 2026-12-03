@@ -968,3 +968,49 @@ def test_no_signal_is_sent_to_the_system_or_to_the_tool_itself(pid, monkeypatch)
     monkeypatch.setattr(cs, "_still_there", lambda processes: list(processes))
     monkeypatch.setattr(os, "kill", lambda *_: pytest.fail("signalled"))
     assert cs._signal(row, signal.SIGTERM) == "not a process this tool signals"
+
+
+# ---- a look that cannot fail a start --------------------------------------------------------------------
+
+
+@pytest.fixture
+def closed_run_directory(station):
+    # As a service once run by another user leaves it: a run directory this user may not look into.
+    run_dir = station.install / "run"
+    run_dir.mkdir(parents=True)
+    (run_dir / "oob_status.json").write_text("{}")
+    run_dir.chmod(0)
+    yield run_dir
+    run_dir.chmod(0o700)
+
+
+def test_a_run_directory_that_cannot_be_read_fails_neither_status_nor_the_launchers_look(
+    station, closed_run_directory, capsys, monkeypatch, report_cloudxr
+):
+    if os.access(closed_run_directory, os.R_OK | os.X_OK):
+        pytest.skip("this user reads any directory")
+    assert station.tool("status") == 0
+    assert "this tool cannot stop it" in capsys.readouterr().out
+    monkeypatch.setattr(cs, "default_install_dir", lambda: station.install)
+    report_cloudxr()
+    assert "CloudXR service: already running (no process of this user)" in capsys.readouterr().out
+
+
+def test_a_status_file_nested_too_deep_is_read_as_no_status(station):
+    run_dir = station.install / "run"
+    run_dir.mkdir(parents=True)
+    (run_dir / "oob_status.json").write_text("[" * 200000)
+    assert cs.status_file(run_dir) is None
+
+
+def test_whatever_the_launchers_look_raises_is_one_line_and_the_start_goes_on(capsys, monkeypatch, report_cloudxr):
+    def broken(*_):
+        raise RuntimeError("a detail no operator needs")
+
+    monkeypatch.setattr(cs, "find_session", broken)
+    report_cloudxr()
+    out = capsys.readouterr().out
+    assert out == (
+        "CloudXR service: could not be looked for; the start goes on. "
+        "`uv run python tools/cloudxr_session.py status` says more.\n"
+    )

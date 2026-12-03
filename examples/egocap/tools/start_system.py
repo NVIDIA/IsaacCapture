@@ -1393,14 +1393,22 @@ def report_cloudxr() -> None:
 
     CaptureServer attaches to the service and fails its capture session without one, so the operator is told
     which of the two it will meet. Only told: a service found here may be the one the operator wants, so the
-    launcher never stops it.
+    launcher never stops it. And only a courtesy: whatever goes wrong while looking is said in one line and
+    the start goes on, since CaptureServer reports a missing service itself.
     """
     # The session tool imports this module for its port checks; under the name it asks for it finds this very
     # module, also where the launcher runs as a script, instead of loading a second copy.
     sys.modules.setdefault("start_system", sys.modules[__name__])
-    import cloudxr_session  # noqa: PLC0415 -- a sibling tool that imports this one
+    try:
+        import cloudxr_session  # noqa: PLC0415 -- a sibling tool that imports this one
 
-    for line in cloudxr_session.launch_lines(cloudxr_session.find_session(cloudxr_session.default_install_dir())):
+        lines = cloudxr_session.launch_lines(cloudxr_session.find_session(cloudxr_session.default_install_dir()))
+    except Exception:  # noqa: BLE001 -- no failure of this look may fail a start
+        lines = [
+            "CloudXR service: could not be looked for; the start goes on. "
+            "`uv run python tools/cloudxr_session.py status` says more."
+        ]
+    for line in lines:
         print(line)
 
 
