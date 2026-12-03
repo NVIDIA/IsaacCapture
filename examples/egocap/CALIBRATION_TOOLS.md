@@ -1777,7 +1777,7 @@ stated: the plan gets the oversample its reduction needs, as a copy does. Values
 hold the views as they were, with the reason.
 
 **Stepping through.** A slider over the take's frames with *Previous frame* and *Next frame*, the frame's number
-and its time: *Frame 71 of 0 to 149 · 2.37 s of 4.97 s*. Frames are numbered from 0, as the rows of the take's
+and its time: *Frame 71, last frame 149 · 2.37 s of 4.97 s*. Frames are numbered from 0, as the rows of the take's
 files are, and the time is counted from the camera's first frame by the capture times the recorder wrote. With
 the slider in focus the arrow keys step one frame, Shift with an arrow ten frames, Page Up and Page Down one
 second, and Home and End go to the first and last frame. Under the views are their figures with units: the

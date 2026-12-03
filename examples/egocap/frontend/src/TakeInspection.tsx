@@ -602,7 +602,7 @@ export function TakeScreen({ controlToken, take, backend, copy, plans, onBack }:
               step={1}
               value={at}
               aria-label="Frame"
-              aria-valuetext={`Frame ${at} of 0 to ${last}`}
+              aria-valuetext={`Frame ${at}, last frame ${last}`}
               aria-describedby={`${id}-keys`}
               onChange={(event) => goTo(Number(event.target.value))}
               onKeyDown={onSliderKey}
@@ -611,7 +611,7 @@ export function TakeScreen({ controlToken, take, backend, copy, plans, onBack }:
               Next frame
             </button>
             <output className="take-scrub-where" aria-live="off">
-              {shown === null ? `Frame ${at} of 0 to ${last}` : `Frame ${shown.frame} of 0 to ${Math.max(0, shown.frames - 1)} · ${seconds(shown.time_s)} of ${seconds(shown.duration_s)}`}
+              {shown === null ? `Frame ${at}, last frame ${last}` : `Frame ${shown.frame}, last frame ${Math.max(0, shown.frames - 1)} · ${seconds(shown.time_s)} of ${seconds(shown.duration_s)}`}
               {behind ? ` · reading frame ${at}…` : ""}
             </output>
           </div>

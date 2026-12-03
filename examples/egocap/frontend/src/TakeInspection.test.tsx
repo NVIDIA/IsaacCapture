@@ -210,7 +210,7 @@ describe("a take recorded already corrected", () => {
 describe("stepping through the take", () => {
   it("steps a frame at a time with the buttons, which are held at the ends and keep their focus", async () => {
     const { backend } = await renderScreen();
-    expect(where()).toBe("Frame 0 of 0 to 299 · 0.00 s of 9.97 s");
+    expect(where()).toBe("Frame 0, last frame 299 · 0.00 s of 9.97 s");
     const previous = button("Previous frame");
     expect(held(previous)).toBe(true);
     expect(previous.disabled).toBe(false);
@@ -219,13 +219,13 @@ describe("stepping through the take", () => {
     const next = button("Next frame");
     next.focus();
     fireEvent.click(next);
-    await waitFor(() => expect(where()).toBe("Frame 1 of 0 to 299 · 0.03 s of 9.97 s"));
+    await waitFor(() => expect(where()).toBe("Frame 1, last frame 299 · 0.03 s of 9.97 s"));
     expect(lastRequest(backend).frame).toBe(1);
     expect(document.activeElement).toBe(next);
     expect(held(button("Previous frame"))).toBe(false);
     // To the last frame, where Next is held and still there.
     fireEvent.change(slider(), { target: { value: "299" } });
-    await waitFor(() => expect(where()).toBe("Frame 299 of 0 to 299 · 9.97 s of 9.97 s"));
+    await waitFor(() => expect(where()).toBe("Frame 299, last frame 299 · 9.97 s of 9.97 s"));
     expect(held(next)).toBe(true);
     fireEvent.click(next);
     expect(slider().value).toBe("299");
@@ -233,7 +233,7 @@ describe("stepping through the take", () => {
 
   it("is a slider a screen reader can read, with its keys said beside it", async () => {
     await renderScreen();
-    expect(slider().getAttribute("aria-valuetext")).toBe("Frame 0 of 0 to 299");
+    expect(slider().getAttribute("aria-valuetext")).toBe("Frame 0, last frame 299");
     expect([slider().min, slider().max, slider().step]).toEqual(["0", "299", "1"]);
     const keys = document.getElementById(slider().getAttribute("aria-describedby") as string);
     expect(keys?.textContent).toBe(
@@ -282,14 +282,14 @@ describe("stepping through the take", () => {
     expect(lastRequest(backend).frame).toBe(5);
     expect(views().getAttribute("aria-busy")).toBe("true");
     // The pictures of the last answer stay meanwhile, and the line says which frame is being read.
-    expect(where()).toBe("Frame 0 of 0 to 299 · 0.00 s of 9.97 s · reading frame 8…");
+    expect(where()).toBe("Frame 0, last frame 299 · 0.00 s of 9.97 s · reading frame 8…");
     await act(async () => answers[0]());
     // Frame 5 is shown as it arrives, and the newest frame asked for is sent: 6 and 7 never are.
     await waitFor(() => expect(answers).toHaveLength(2));
-    expect(where()).toBe("Frame 5 of 0 to 299 · 0.17 s of 9.97 s · reading frame 8…");
+    expect(where()).toBe("Frame 5, last frame 299 · 0.17 s of 9.97 s · reading frame 8…");
     expect(lastRequest(backend).frame).toBe(8);
     await act(async () => answers[1]());
-    await waitFor(() => expect(where()).toBe("Frame 8 of 0 to 299 · 0.27 s of 9.97 s"));
+    await waitFor(() => expect(where()).toBe("Frame 8, last frame 299 · 0.27 s of 9.97 s"));
     expect(backend.frame.mock.calls.length).toBe(asked + 2);
     expect(views().getAttribute("aria-busy")).toBe("false");
   });
@@ -306,7 +306,7 @@ describe("stepping through the take", () => {
     expect(within(views()).queryByRole("img")).toBeNull();
     expect(within(views()).getByText("Reading the frame…")).toBeTruthy();
     expect(slider().max).toBe("149");
-    expect(where()).toBe("Frame 0 of 0 to 149");
+    expect(where()).toBe("Frame 0, last frame 149");
     await act(async () => answer());
     await waitFor(() => expect(within(views()).getAllByRole("img")).toHaveLength(3));
   });
@@ -318,9 +318,9 @@ describe("stepping through the take", () => {
     fireEvent.click(button("Next frame"));
     expect((await screen.findByRole("alert")).textContent).toBe("The frame could not be shown: head_cam.mp4 ends before frame 1; the take is damaged.");
     expect(within(views()).getAllByRole("img")).toHaveLength(3);
-    expect(where()).toBe("Frame 0 of 0 to 299 · 0.00 s of 9.97 s · reading frame 1…");
+    expect(where()).toBe("Frame 0, last frame 299 · 0.00 s of 9.97 s · reading frame 1…");
     fireEvent.click(button("Next frame"));
-    await waitFor(() => expect(where()).toBe("Frame 2 of 0 to 299 · 0.07 s of 9.97 s"));
+    await waitFor(() => expect(where()).toBe("Frame 2, last frame 299 · 0.07 s of 9.97 s"));
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
