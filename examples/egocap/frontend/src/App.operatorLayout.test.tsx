@@ -1097,6 +1097,24 @@ describe("resizing the side panel", () => {
     expect(body.className).not.toContain("op-body--resizing");
   });
 
+  it("ends a drag the panel is closed under: the 3D view takes the pointer again and the width is remembered", () => {
+    windowWidth(1600);
+    const { container } = mount();
+    const body = container.querySelector(".op-body") as HTMLElement;
+    fireEvent.pointerDown(handle(), { pointerId: 1, clientX: 1140 });
+    fireEvent.pointerMove(handle(), { pointerId: 1, clientX: 1000 });
+    expect(body.className).toContain("op-body--resizing");
+    // The divider goes with the panel, so no pointer-up will ever reach it.
+    fireEvent.click(screen.getByRole("button", { name: "Close side panel" }));
+    expect(screen.queryByRole("separator", { name: "Resize side panel" })).toBeNull();
+    expect(body.className).not.toContain("op-body--resizing");
+    expect(window.localStorage.getItem("egocap.sidebarWidth")).toBe("600");
+    // Reopened, a key press on the divider is saved at once again.
+    fireEvent.click(screen.getByRole("button", { name: "Open side panel" }));
+    fireEvent.keyDown(handle(), { key: "ArrowLeft" });
+    expect(window.localStorage.getItem("egocap.sidebarWidth")).toBe("624");
+  });
+
   it("ignores pointer movement when no drag started", () => {
     windowWidth(1600);
     const { container } = mount();
