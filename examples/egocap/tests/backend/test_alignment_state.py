@@ -280,6 +280,8 @@ class _Coordinator:
     """The least of a recording coordinator that a snapshot reads."""
 
     on_episode_started = on_episode_result = on_batch_rotated = None
+    #: The batch's kind, which a snapshot states since practice batches.
+    practice = False
 
     def snapshot(self):
         context = SimpleNamespace(task_text="Pour water.", task_details="", operator="")
