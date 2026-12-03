@@ -118,14 +118,16 @@ def test_sigterm_ends_the_wait_for_the_headset_as_ctrl_c_does(app, monkeypatch):
     assert app.events[-1] == "runtime stopped"
 
 
-def test_a_session_that_cannot_be_made_stops_the_runtime(app, monkeypatch):
+def test_a_session_that_cannot_be_made_stops_the_runtime(app, monkeypatch, caplog):
     def refused(config, wait_s):
         raise RuntimeError("no headset")
 
     monkeypatch.setattr(televiz, "_make_session", refused)
-    with pytest.raises(RuntimeError, match="no headset"):
-        app.run()
+    with caplog.at_level("ERROR"):
+        assert app.run() == 1
     assert app.events[-1] == "runtime stopped"
+    # Said in one line, as the reason the run ended.
+    assert [r.getMessage() for r in caplog.records] == ["no headset"]
 
 
 @pytest.fixture()
@@ -174,6 +176,31 @@ def test_a_runtime_without_the_controller_extensions_still_gets_a_session(
         assert televiz._make_session(None) == "session"
     assert viz.asked == [["XR_controller_extension"], []]
     assert "controller input disabled" in caplog.text
+
+
+def test_a_headset_that_does_not_connect_in_time_is_not_waited_for_twice(
+    viz, monkeypatch, caplog
+):
+    monkeypatch.setattr(
+        controller_actions,
+        "required_extensions_for_controllers",
+        lambda: ["XR_controller_extension"],
+    )
+    clock = SimpleNamespace(now=100.0)
+    monkeypatch.setattr(televiz.time, "monotonic", lambda: clock.now)
+
+    def no_headset(cfg):
+        viz.configs.append(SimpleNamespace(**vars(cfg)))
+        clock.now += cfg.xr_system_wait_seconds
+        raise RuntimeError(f"no headset after {cfg.xr_system_wait_seconds}s")
+
+    viz.VizSession = SimpleNamespace(create=no_headset)
+    with caplog.at_level("WARNING"):
+        # The first failure is the one reported, not the retry's.
+        with pytest.raises(RuntimeError, match="no headset after 30s"):
+            televiz._make_session(None, 30)
+    assert [c.xr_system_wait_seconds for c in viz.configs] == [30, 0]
+    assert "controller input disabled" not in caplog.text
 
 
 def test_a_session_refused_without_any_extension_is_not_asked_for_twice(
