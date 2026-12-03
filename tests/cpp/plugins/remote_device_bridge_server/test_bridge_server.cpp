@@ -120,6 +120,7 @@ public:
     }
     void push(const XrHandJointLocationEXT*, int64_t sample_time_local_common_clock_ns) override
     {
+        log_event(std::string("push start hand ") + side(m_hand)); // the run thread is inside the push from here
         if (m_pushes++ == 0 && g_fake.first_push_delay_ms > 0)
         {
             std::this_thread::sleep_for(Ms(g_fake.first_push_delay_ms));
@@ -781,10 +782,10 @@ TEST_CASE("A non-std exception in one client's process ends only that client", "
     REQUIRE_THROWS(connect(bridge.port(), "thrower")); // its process ends without an ACK
     REQUIRE(bridge.wait_log("exited (status 1)"));
     const size_t before = bridge.count("push hand left");
-    std::this_thread::sleep_for(Ms(500));
+    const bool kept_pushing = wait_until([&] { return bridge.count("push hand left") >= before + 20; }, kWait);
     INFO("bridge log:\n" << bridge.log());
     CHECK(healthy->connected());
-    CHECK(bridge.count("push hand left") >= before + 20);
+    CHECK(kept_pushing);
     CHECK(bridge.count("exited (signal") == 0);
     CHECK(bridge.count("[bridge c1] session closed") == 0);
 }
@@ -992,7 +993,7 @@ TEST_CASE("A refused client whose HELLO is 400 ms late still gets 'bridge full'"
     std::this_thread::sleep_for(Ms(400));
     auto late = std::make_unique<TcpTransport>(std::move(socket));
     std::vector<uint8_t> bytes;
-    REQUIRE(late->receive(bytes, Ms(0)) == ReceiveResult::Ok);
+    REQUIRE(late->receive(bytes, kWait) == ReceiveResult::Ok);
     REQUIRE(late->send(hello_frame.data(), hello_frame.size()));
     const protocol::Frame frame = protocol::split_frame(std::move(bytes));
     REQUIRE(frame.header.type == protocol::FrameType::HelloAck);
@@ -1076,7 +1077,7 @@ TEST_CASE("Bridge pushes the newest sample per pass, drops stale ones and applie
     REQUIRE(bridge.wait_log("open hand left"));
 
     REQUIRE(client.send_hand_sample(1, core::os_monotonic_now_ns()));
-    std::this_thread::sleep_for(Ms(50));
+    REQUIRE(bridge.wait_log("push start hand left")); // the 200 ms push has begun
     // 10 samples 10 ms apart with two control frames in the middle. The newest is applied ~150 ms after its
     // capture, inside the 250 ms staleness limit.
     const int64_t newest_ns = core::os_monotonic_now_ns();
@@ -1544,7 +1545,7 @@ TEST_CASE("A client flooding control frames during a slow push loses its session
 
     const auto error = flooder.wait_for(protocol::FrameType::Error, Ms(8000));
     const size_t right_pushes_at_error = bridge.count("push hand right");
-    std::this_thread::sleep_for(Ms(500));
+    wait_until([&] { return bridge.count("push hand right") > right_pushes_at_error; }, kWait);
     const size_t right_pushes_later = bridge.count("push hand right");
     stop.store(true);
     flooder.disconnect();
@@ -1621,7 +1622,7 @@ TEST_CASE("The best one-way clock sample of coalesced samples still reaches the 
     REQUIRE(client.send(protocol::FrameType::OpenHand, 1, protocol::encode_open_hand(XR_HAND_LEFT_EXT)));
     REQUIRE(bridge.wait_log("open hand left"));
     REQUIRE(client.send_hand_sample(1, core::os_monotonic_now_ns())); // its push takes 1 s
-    std::this_thread::sleep_for(Ms(200));
+    REQUIRE(bridge.wait_log("push start hand left"));
 
     // While the push runs: a sample stamped 100 ms in the future (one-way offset -100 ms, the best any frame gives),
     // then two ordinary ones on the same channel. Both earlier samples are coalesced; only the last is pushed.
