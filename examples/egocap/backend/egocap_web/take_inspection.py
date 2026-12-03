@@ -117,6 +117,8 @@ AS_RECEIVED, RECORDED_CORRECTED, UNKNOWN = "as_received", "corrected", "unknown"
 
 NOT_A_FOLDER = "that folder is not in the recording output"
 TAKE_UNREADABLE = "the take could not be opened: its recorded data is damaged"
+#: What a take's description says of a lens file its session holds and this software cannot read.
+LENS_UNREADABLE = "the file could not be read, or is in a newer layout than this software reads"
 #: Why two of the three views are not shown of a take whose video was corrected when it was recorded.
 LENS_VIEW_NOT_KEPT = (
     "this take was recorded already corrected: the picture the lens delivered was not kept, and it cannot be made "
@@ -390,7 +392,8 @@ def _record_problem(episode: Path, camera: str, video_size_wh: tuple[int, int]) 
 
 def _session_lenses(episode: Path) -> dict[str, dict[str, Any] | None]:
     """For each camera role, the lens calibration the take's own session holds: its file's facts, or None when
-    the session holds none for the role. A file that cannot be read is named with nothing else known of it.
+    the session holds none for the role. A file that cannot be read is named with nothing else known of it but
+    that (``problem``): a copy leaves its camera out, so it must not read as the calibration in use.
     Reads files."""
     sessions = take_sessions(episode)
     lenses: dict[str, dict[str, Any] | None] = {}
@@ -405,7 +408,8 @@ def _session_lenses(episode: Path) -> dict[str, dict[str, Any] | None]:
             # A layout newer than this build reads: its keys may mean something else there, so none is taken.
             files.refuse_newer_layout(record, held.name)
         except CalibrationFileError:
-            record = {}
+            lenses[role] = {**_calibration_facts(held.name, {}), "problem": LENS_UNREADABLE}
+            continue
         lenses[role] = _calibration_facts(held.name, record)
     return lenses
 

@@ -249,6 +249,8 @@ function CopyPanel({
     if (role === null) return { words: "Not chosen: the take's session keeps each camera's calibration under its role.", warns: true };
     const lens = description.lenses[role] ?? null;
     if (lens === null) return { words: "The take's session holds no calibration for this role: the station's current one is used if there is one, and the copy says so.", warns: true };
+    // A file that is there and cannot be read is no calibration in use: the copy leaves its camera out.
+    if ((lens.problem ?? null) !== null) return { words: `The take's ${lens.file} cannot be used (${lens.problem}), so this video would be left out.`, warns: true };
     if (lens.camera !== null && lens.camera !== camera.camera) return { words: `The take's ${lens.file} was solved for camera ${lens.camera}, so this video would be left out: choose the role this camera filled when the take was recorded.`, warns: true };
     return { words: `Corrected with the take's own ${lens.file}.`, warns: false };
   };

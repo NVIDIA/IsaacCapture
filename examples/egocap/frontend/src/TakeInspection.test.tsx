@@ -438,6 +438,15 @@ describe("the corrected copy", () => {
     expect(held(startButton())).toBe(false);
   });
 
+  it("warns that a lens file of the take that cannot be read leaves its video out, and does not call it the calibration in use", async () => {
+    const problem = "the file could not be read, or is in a newer layout than this software reads";
+    const unread = { file: "head_camera_intrinsics.json", model: null, rms_px: null, calibrated_at: null, camera: null, problem };
+    await renderScreen(fakeTakeBackend({ description: { ...TAKE_DESCRIPTION_FIXTURE, lenses: { ...TAKE_DESCRIPTION_FIXTURE.lenses, ego: unread } } }));
+    const cameras = within(within(copyPanel()).getByRole("list", { name: "Cameras to correct" })).getAllByRole("listitem");
+    expect(within(cameras[0]).getByText(`The take's head_camera_intrinsics.json cannot be used (${problem}), so this video would be left out.`).className).toContain("tone-warning");
+    expect(within(cameras[0]).queryByText("Corrected with the take's own head_camera_intrinsics.json.")).toBeNull();
+  });
+
   it("asks the backend for the cameras chosen, in the stored framing, with the encoder and the quality a station records at", async () => {
     const { backend } = await renderScreen();
     expect(select("Encoder").value).toBe("ffmpeg_h264");

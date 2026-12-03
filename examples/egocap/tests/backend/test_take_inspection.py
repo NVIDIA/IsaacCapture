@@ -39,6 +39,7 @@ from egocap_web.recordings import BROWSING_OFF
 from egocap_web.rectification_service import planned
 from egocap_web.take_inspection import (
     AS_RECEIVED,
+    LENS_UNREADABLE,
     LENS_VIEW_NOT_KEPT,
     NO_ROLE,
     NOT_A_FOLDER,
@@ -361,6 +362,8 @@ async def test_a_camera_nothing_tells_the_role_of_has_none_and_a_copy_that_exist
         "rms_px": None,
         "calibrated_at": None,
         "camera": None,
+        # Said, so that the page does not offer it as the calibration a copy would be made with.
+        "problem": LENS_UNREADABLE,
     }
     assert described["copy"] == {"name": "session_a_rectified/episode_0", "exists": True, "problem": None}
 
@@ -1277,6 +1280,8 @@ async def test_a_session_lens_file_in_a_newer_layout_is_named_and_none_of_its_ke
         "rms_px": None,
         "calibrated_at": None,
         "camera": None,
+        # Said, so that the page does not offer it as the calibration a copy would be made with.
+        "problem": LENS_UNREADABLE,
     }
     # The camera it is stamped for is not read either: the wrist camera is not told to fill the head's role.
     roles = {row["camera"]: (row["role"], row["role_told_by"]) for row in described["cameras"]}
