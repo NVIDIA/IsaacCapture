@@ -27,6 +27,7 @@
 
 #include <memory>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -35,12 +36,15 @@ namespace py = pybind11;
 namespace core
 {
 
-//! Python class for a table view. Chain the table's own fields onto the result.
+//! Python class for a FlatBuffers table or inline struct view.
 template <typename T>
 py::class_<Serialized<T>> serialized_class(py::module& m, const char* name, const char* doc)
 {
-    return py::class_<Serialized<T>>(m, name, doc)
-        .def(
+    auto binding = py::class_<Serialized<T>>(m, name, doc);
+    // Only a table can be the root of a standalone FlatBuffer.
+    if constexpr (requires { typename T::NativeTableType; })
+    {
+        binding.def(
             "to_bytes",
             [](const Serialized<T>& self)
             {
@@ -56,6 +60,16 @@ py::class_<Serialized<T>> serialized_class(py::module& m, const char* name, cons
                 return py::bytes(reinterpret_cast<const char*>(bytes.data()), bytes.size());
             },
             "Copy this table into standalone FlatBuffer bytes, including when read from a record.");
+    }
+    return binding;
+}
+
+//! Owns the inline bytes of a struct constructed without a parent table.
+template <typename T, typename... Args>
+Serialized<T> make_serialized_struct(Args... args)
+{
+    auto owner = std::make_shared<const T>(args...);
+    return Serialized<T>(owner, owner.get());
 }
 
 /*!
@@ -72,6 +86,17 @@ template <typename T, typename R>
 auto field(R (T::*getter)() const)
 {
     return [getter](const Serialized<T>& self) -> R { return ((*self).*getter)(); };
+}
+
+//! `field()` for a nested view sharing the parent's buffer, or None when absent.
+template <typename T, typename U>
+auto nested_field(const U* (T::*getter)() const)
+{
+    return [getter](const Serialized<T>& self) -> py::object
+    {
+        const auto* value = ((*self).*getter)();
+        return value != nullptr ? py::cast(self.narrow(value)) : py::none();
+    };
 }
 
 //! `field()` for a string field, which reads as "" rather than as None when absent.
@@ -102,17 +127,17 @@ auto vector_field(const flatbuffers::Vector<E>* (T::*getter)() const)
 }
 
 /*!
- * @brief One handle per element of a vector-of-tables field, all sharing `self`'s buffer.
+ * @brief One handle per table or struct in the vector, all sharing `self`'s buffer.
  *
  * The read-side counterpart to `to_native_vector()` below: narrowing rather than unpacking,
  * so the elements cost a refcount bump each instead of an allocation. Absent reads as empty,
  * for the reason given on `vector_field()`.
  */
-template <typename T, typename U>
-std::vector<Serialized<U>> narrow_vector(const Serialized<T>& self,
-                                         const flatbuffers::Vector<flatbuffers::Offset<U>>* encoded)
+template <typename T, typename E>
+auto narrow_vector(const Serialized<T>& self, const flatbuffers::Vector<E>* encoded)
 {
-    std::vector<Serialized<U>> handles;
+    using Element = std::remove_cvref_t<decltype(*encoded->Get(0))>;
+    std::vector<Serialized<Element>> handles;
     if (encoded != nullptr)
     {
         handles.reserve(encoded->size());
@@ -136,20 +161,30 @@ std::vector<Serialized<U>> narrow_vector(const Serialized<T>& self,
  * `field_name` names the vector in the message.
  */
 template <typename DataT>
-std::vector<std::shared_ptr<typename DataT::NativeTableType>> to_native_vector(const std::vector<Serialized<DataT>>& handles,
-                                                                               const char* field_name)
+auto to_native_vector(const std::vector<Serialized<DataT>>& handles, const char* field_name)
 {
-    std::vector<std::shared_ptr<typename DataT::NativeTableType>> natives;
-    natives.reserve(handles.size());
-    for (const auto& handle : handles)
+    const auto to_native = [field_name](const Serialized<DataT>& handle)
     {
         if (!handle)
         {
             throw py::value_error(std::string(field_name) + ": entries must be non-empty");
         }
-        auto native = std::make_shared<typename DataT::NativeTableType>();
-        handle->UnPackTo(native.get());
-        natives.push_back(std::move(native));
+        if constexpr (requires { typename DataT::NativeTableType; })
+        {
+            auto native = std::make_shared<typename DataT::NativeTableType>();
+            handle->UnPackTo(native.get());
+            return native;
+        }
+        else
+        {
+            return *handle;
+        }
+    };
+    std::vector<std::invoke_result_t<decltype(to_native), const Serialized<DataT>&>> natives;
+    natives.reserve(handles.size());
+    for (const auto& handle : handles)
+    {
+        natives.push_back(to_native(handle));
     }
     return natives;
 }
@@ -178,14 +213,7 @@ void bind_record(py::module& m, const char* name, const char* data_name)
         // No no-arg form: `timestamp` is a struct with no meaningful default, and a record
         // without one is not a thing MCAP stores. A payload-less record -- the message
         // channel's frame sentinel -- is spelled `Record(None, timestamp)`.
-        .def_property_readonly(
-            "data",
-            [](const Serialized<RecordT>& self) -> py::object
-            {
-                const DataT* data = self->data();
-                return data != nullptr ? py::cast(self.narrow(data)) : py::none();
-            },
-            "The recorded payload, or None when absent.")
+        .def_property_readonly("data", nested_field(&RecordT::data), "The recorded payload, or None when absent.")
         .def_property_readonly(
             "timestamp", [](const Serialized<RecordT>& self) { return self->timestamp(); },
             py::return_value_policy::reference_internal, "Capture timestamp, or None when absent.")

@@ -80,10 +80,14 @@ def test_auxiliary_payloads_and_nested_calibration():
         capture_epoch=2,
         temperature_c=24.5,
     )
-    assert imu.samples[0].z_si == 3
-    assert imu.samples[0].sample_time_raw_device_clock_ns == 200
+    sample = imu.samples[0]
     assert imu.temperature_c == 24.5
-    assert not hasattr(imu.samples[0], "temperature_c")
+    del imu
+    assert sample.z_si == 3
+    assert sample.sample_time_raw_device_clock_ns == 200
+    assert not hasattr(sample, "temperature_c")
+    with pytest.raises(AttributeError):
+        sample.z_si = 4
     intrinsics = OrbbecEgoCameraIntrinsics(width=1600, fx=800, distortion=[1, 2])
     calibration = OrbbecEgoCalibration(
         device_uid="ego",
@@ -208,7 +212,12 @@ def test_snapshot_optional_temperature_and_retained_union_view():
     del record, state, snapshot
     gc.collect()
     assert event.imu_temperature_c is None
-    assert event.properties[0].value == 0
+    property_value = event.properties[0]
+    del event
+    assert property_value.property_id == 279
+    assert property_value.value == 0
+    with pytest.raises(AttributeError):
+        property_value.value = 1
     assert OrbbecEgoDeviceSnapshot(0.0, []).imu_temperature_c == 0.0
     assert OrbbecEgoSdkReport(1, 0, 0, 17, 0).error_flags == 17
     assert OrbbecEgoSdkReport(2, 0, 0, 0, 0).error_flags == 0

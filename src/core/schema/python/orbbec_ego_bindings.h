@@ -28,22 +28,22 @@ inline void bind_orbbec_ego(py::module& m)
         .value("Accel", OrbbecEgoImuSensor_Accel)
         .value("Gyro", OrbbecEgoImuSensor_Gyro);
 
-    py::class_<OrbbecEgoImuSample>(m, "OrbbecEgoImuSample")
-        .def(py::init<double, double, double, int64_t, int64_t>(), py::arg("x_si") = 0.0, py::arg("y_si") = 0.0,
-             py::arg("z_si") = 0.0, py::arg("sample_time_local_common_clock_ns") = 0,
-             py::arg("sample_time_raw_device_clock_ns") = 0)
-        .def_property("x_si", &OrbbecEgoImuSample::x_si, &OrbbecEgoImuSample::mutate_x_si)
-        .def_property("y_si", &OrbbecEgoImuSample::y_si, &OrbbecEgoImuSample::mutate_y_si)
-        .def_property("z_si", &OrbbecEgoImuSample::z_si, &OrbbecEgoImuSample::mutate_z_si)
-        .def_property("sample_time_local_common_clock_ns", &OrbbecEgoImuSample::sample_time_local_common_clock_ns,
-                      &OrbbecEgoImuSample::mutate_sample_time_local_common_clock_ns)
-        .def_property("sample_time_raw_device_clock_ns", &OrbbecEgoImuSample::sample_time_raw_device_clock_ns,
-                      &OrbbecEgoImuSample::mutate_sample_time_raw_device_clock_ns);
+    serialized_class<OrbbecEgoImuSample>(m, "OrbbecEgoImuSample", "Read-only EGO IMU sample.")
+        .def(py::init(&make_serialized_struct<OrbbecEgoImuSample, double, double, double, int64_t, int64_t>),
+             py::arg("x_si") = 0.0, py::arg("y_si") = 0.0, py::arg("z_si") = 0.0,
+             py::arg("sample_time_local_common_clock_ns") = 0, py::arg("sample_time_raw_device_clock_ns") = 0)
+        .def_property_readonly("x_si", field(&OrbbecEgoImuSample::x_si))
+        .def_property_readonly("y_si", field(&OrbbecEgoImuSample::y_si))
+        .def_property_readonly("z_si", field(&OrbbecEgoImuSample::z_si))
+        .def_property_readonly(
+            "sample_time_local_common_clock_ns", field(&OrbbecEgoImuSample::sample_time_local_common_clock_ns))
+        .def_property_readonly(
+            "sample_time_raw_device_clock_ns", field(&OrbbecEgoImuSample::sample_time_raw_device_clock_ns));
 
     serialized_class<OrbbecEgoImuBatch>(m, "OrbbecEgoImuBatch", "Encoded EGO payload.")
         .def(py::init(
                  [](OrbbecEgoImuSensor sensor, uint64_t sequence_number, uint32_t sample_rate_hz, float full_scale,
-                    const std::vector<OrbbecEgoImuSample>& samples, uint32_t capture_epoch,
+                    const std::vector<Serialized<OrbbecEgoImuSample>>& samples, uint32_t capture_epoch,
                     std::optional<float> temperature_c)
                  {
                      if (temperature_c && !std::isfinite(*temperature_c))
@@ -53,34 +53,21 @@ inline void bind_orbbec_ego(py::module& m)
                      native.sequence_number = sequence_number;
                      native.sample_rate_hz = sample_rate_hz;
                      native.full_scale = full_scale;
-                     native.samples = samples;
+                     native.samples = to_native_vector(samples, "samples");
                      native.capture_epoch = capture_epoch;
                      if (temperature_c)
                          native.temperature_c = *temperature_c;
                      return pack<OrbbecEgoImuBatch>(native);
                  }),
              py::arg("sensor") = OrbbecEgoImuSensor_Accel, py::arg("sequence_number") = 0, py::arg("sample_rate_hz") = 0,
-             py::arg("full_scale") = 0.0f, py::arg("samples") = std::vector<OrbbecEgoImuSample>{},
+             py::arg("full_scale") = 0.0f, py::arg("samples") = std::vector<Serialized<OrbbecEgoImuSample>>{},
              py::arg("capture_epoch") = 0, py::arg("temperature_c") = py::none())
         .def_property_readonly("sensor", field(&OrbbecEgoImuBatch::sensor))
         .def_property_readonly("sequence_number", field(&OrbbecEgoImuBatch::sequence_number))
         .def_property_readonly("sample_rate_hz", field(&OrbbecEgoImuBatch::sample_rate_hz))
         .def_property_readonly("full_scale", field(&OrbbecEgoImuBatch::full_scale))
-        .def_property_readonly("samples",
-                               [](const Serialized<OrbbecEgoImuBatch>& self)
-                               {
-                                   std::vector<OrbbecEgoImuSample> values;
-                                   const auto* encoded = self->samples();
-                                   if (encoded != nullptr)
-                                   {
-                                       values.reserve(encoded->size());
-                                       for (const auto* value : *encoded)
-                                       {
-                                           values.push_back(*value);
-                                       }
-                                   }
-                                   return values;
-                               })
+        .def_property_readonly(
+            "samples", [](const Serialized<OrbbecEgoImuBatch>& self) { return narrow_vector(self, self->samples()); })
         .def_property_readonly("capture_epoch", field(&OrbbecEgoImuBatch::capture_epoch))
         .def_property_readonly("temperature_c",
                                [](const Serialized<OrbbecEgoImuBatch>& self) -> py::object
@@ -178,36 +165,11 @@ inline void bind_orbbec_ego(py::module& m)
              py::arg("raw_alignment_yaml") = std::string{}, py::arg("raw_imu_yaml") = std::string{},
              py::arg("capture_epoch") = 0)
         .def_property_readonly("device_uid", string_field(&OrbbecEgoCalibration::device_uid))
-        .def_property_readonly("color_left",
-                               [](const Serialized<OrbbecEgoCalibration>& self) -> py::object
-                               {
-                                   const auto* value = self->color_left();
-                                   return value != nullptr ? py::cast(self.narrow(value)) : py::none();
-                               })
-        .def_property_readonly("color_right",
-                               [](const Serialized<OrbbecEgoCalibration>& self) -> py::object
-                               {
-                                   const auto* value = self->color_right();
-                                   return value != nullptr ? py::cast(self.narrow(value)) : py::none();
-                               })
-        .def_property_readonly("left_to_right",
-                               [](const Serialized<OrbbecEgoCalibration>& self) -> py::object
-                               {
-                                   const auto* value = self->left_to_right();
-                                   return value != nullptr ? py::cast(self.narrow(value)) : py::none();
-                               })
-        .def_property_readonly("accel_to_left",
-                               [](const Serialized<OrbbecEgoCalibration>& self) -> py::object
-                               {
-                                   const auto* value = self->accel_to_left();
-                                   return value != nullptr ? py::cast(self.narrow(value)) : py::none();
-                               })
-        .def_property_readonly("gyro_to_left",
-                               [](const Serialized<OrbbecEgoCalibration>& self) -> py::object
-                               {
-                                   const auto* value = self->gyro_to_left();
-                                   return value != nullptr ? py::cast(self.narrow(value)) : py::none();
-                               })
+        .def_property_readonly("color_left", nested_field(&OrbbecEgoCalibration::color_left))
+        .def_property_readonly("color_right", nested_field(&OrbbecEgoCalibration::color_right))
+        .def_property_readonly("left_to_right", nested_field(&OrbbecEgoCalibration::left_to_right))
+        .def_property_readonly("accel_to_left", nested_field(&OrbbecEgoCalibration::accel_to_left))
+        .def_property_readonly("gyro_to_left", nested_field(&OrbbecEgoCalibration::gyro_to_left))
         .def_property_readonly("raw_alignment_yaml", string_field(&OrbbecEgoCalibration::raw_alignment_yaml))
         .def_property_readonly("raw_imu_yaml", string_field(&OrbbecEgoCalibration::raw_imu_yaml))
         .def_property_readonly("capture_epoch", field(&OrbbecEgoCalibration::capture_epoch));
@@ -231,11 +193,11 @@ inline void bind_orbbec_ego(py::module& m)
         .value("RecoveryEvent", OrbbecEgoDiagnosticEvent_OrbbecEgoRecoveryEvent)
         .value("DeviceSnapshot", OrbbecEgoDiagnosticEvent_OrbbecEgoDeviceSnapshot);
 
-    py::class_<OrbbecEgoDevicePropertyValue>(m, "OrbbecEgoDevicePropertyValue")
-        .def(py::init<int32_t, double>(), py::arg("property_id") = 0, py::arg("value") = 0.0)
-        .def_property("property_id", &OrbbecEgoDevicePropertyValue::property_id,
-                      &OrbbecEgoDevicePropertyValue::mutate_property_id)
-        .def_property("value", &OrbbecEgoDevicePropertyValue::value, &OrbbecEgoDevicePropertyValue::mutate_value);
+    serialized_class<OrbbecEgoDevicePropertyValue>(m, "OrbbecEgoDevicePropertyValue", "Read-only EGO device property.")
+        .def(py::init(&make_serialized_struct<OrbbecEgoDevicePropertyValue, int32_t, double>),
+             py::arg("property_id") = 0, py::arg("value") = 0.0)
+        .def_property_readonly("property_id", field(&OrbbecEgoDevicePropertyValue::property_id))
+        .def_property_readonly("value", field(&OrbbecEgoDevicePropertyValue::value));
 
     serialized_class<OrbbecEgoSdkReport>(m, "OrbbecEgoSdkReport", "Typed EGO diagnostic event.")
         .def(py::init(
@@ -305,14 +267,15 @@ inline void bind_orbbec_ego(py::module& m)
     serialized_class<OrbbecEgoDeviceSnapshot>(
         m, "OrbbecEgoDeviceSnapshot", "Successful startup reads; unavailable temperature is None.")
         .def(py::init(
-                 [](std::optional<float> imu_temperature_c, const std::vector<OrbbecEgoDevicePropertyValue>& properties)
+                 [](std::optional<float> imu_temperature_c,
+                    const std::vector<Serialized<OrbbecEgoDevicePropertyValue>>& properties)
                  {
                      if (imu_temperature_c && !std::isfinite(*imu_temperature_c))
                          throw py::value_error("EGO IMU temperature must be finite or None");
                      OrbbecEgoDeviceSnapshotT native;
                      if (imu_temperature_c)
                          native.imu_temperature_c = *imu_temperature_c;
-                     native.properties = properties;
+                     native.properties = to_native_vector(properties, "properties");
                      return pack<OrbbecEgoDeviceSnapshot>(native);
                  }),
              py::arg("imu_temperature_c"), py::arg("properties"))
@@ -322,15 +285,8 @@ inline void bind_orbbec_ego(py::module& m)
                                    const auto temperature = self->imu_temperature_c();
                                    return temperature ? py::cast(*temperature) : py::none();
                                })
-        .def_property_readonly("properties",
-                               [](const Serialized<OrbbecEgoDeviceSnapshot>& self)
-                               {
-                                   std::vector<OrbbecEgoDevicePropertyValue> values;
-                                   if (self->properties())
-                                       for (const auto* value : *self->properties())
-                                           values.push_back(*value);
-                                   return values;
-                               });
+        .def_property_readonly("properties", [](const Serialized<OrbbecEgoDeviceSnapshot>& self)
+                               { return narrow_vector(self, self->properties()); });
 
     using DiagnosticPayload = std::variant<Serialized<OrbbecEgoSdkReport>, Serialized<OrbbecEgoCaptureSummary>,
                                            Serialized<OrbbecEgoRecoveryEvent>, Serialized<OrbbecEgoDeviceSnapshot>>;
