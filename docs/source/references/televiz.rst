@@ -327,8 +327,12 @@ Inputs are named by role: ``left_`` or ``right_`` followed by ``squeeze``, ``tri
 ``primary``, ``secondary`` or ``thumbstick``, and ``left_menu``. The word ``none`` leaves an action
 without a controller input.
 
-The view also recenters by itself onto the first tracked pose, and when the headset's own origin
-jumps, which is what a recenter on the client looks like to the example.
+The view also recenters by itself onto the first tracked pose.
+
+A recenter on the headset itself moves the headset's own origin, and the picture with it; recenter
+the example afterwards. With ``viewpoint.auto_relatch: true`` the example does so by itself when
+that origin jumps. It is off by default: a pose stream that stalls and catches up while you move
+looks the same.
 
 .. _televiz-cuvslam:
 
@@ -425,7 +429,7 @@ relative path is resolved against the config file's directory.
      lazy_translation_m: 0.10   # <= 0 ignores translation
      lazy_delay_s: 0.3
      lazy_transition_s: 0.1     # <= 0 snaps
-     auto_relatch: true         # recenter when the headset's origin jumps
+     auto_relatch: false        # true: recenter when the headset's origin jumps
      auto_recenter_threshold_m: 0.0
                                 # recenter when the head stays farther than
                                 # this from the anchor; 0: off
