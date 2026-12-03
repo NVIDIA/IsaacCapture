@@ -314,10 +314,8 @@ export interface InstallBatchOutcome {
   note?: string | null;
 }
 
-/** `GET /api/calibration/camera/job`, and the replies of starting a solve and installing its result. */
-export interface CameraJob {
-  /** Where the solve stands. */
-  state: CameraJobState;
+/** What a solve's job carries whatever its state. */
+interface CameraJobFields {
   /** How far a running solve is, from 0 to 1. */
   progress?: number;
   /** What a running solve is doing. */
@@ -332,11 +330,6 @@ export interface CameraJob {
   model?: LensModel | null;
   /** The take that was solved, relative to the recording output. */
   take?: string;
-  /**
-   * What tells this solve from any other, when the backend names its solves. An install and a picked frame are
-   * then asked of this solve by name, and refused as a conflict once the backend holds another.
-   */
-  id?: string;
   /** What the solve found, once the state is `done`. */
   result?: CameraJobResult;
   /** The files installed from this solve so far, by base name. */
@@ -346,6 +339,26 @@ export interface CameraJob {
   /** What the install left wrong on the station, as a sentence for the operator; only on the reply to an install that left something. */
   warning?: string | null;
 }
+
+/** A solve the backend holds: running, done or failed. */
+export interface NamedCameraJob extends CameraJobFields {
+  /** Where the solve stands. */
+  state: Exclude<CameraJobState, "idle">;
+  /**
+   * What tells this solve from any other. An install and a picked frame are asked of this solve by name, and
+   * refused as a conflict once the backend holds another.
+   */
+  id: string;
+}
+
+/** The job while the backend holds no solve; it has no name. */
+export interface IdleCameraJob extends CameraJobFields {
+  state: "idle";
+  id?: undefined;
+}
+
+/** `GET /api/calibration/camera/job`, and the replies of starting a solve and installing its result. */
+export type CameraJob = IdleCameraJob | NamedCameraJob;
 
 /** The body of `POST /api/calibration/camera/solve`. */
 export interface CameraSolveRequest {
