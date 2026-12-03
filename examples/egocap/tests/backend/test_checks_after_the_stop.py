@@ -444,3 +444,44 @@ async def test_time_alignment_hears_of_a_take_at_its_verdict_and_a_take_being_ch
     assert [job.final for job in aligner._queue._queue] == [station.root / session_id / f"episode_{index}"]
     assert aligner.describe(record())["state"] == alignment_state.WAITING
     await station.coordinator.close()
+
+
+async def test_a_practice_take_kept_at_its_verdict_is_not_time_aligned_and_the_next_real_take_is(
+    tmp_path, monkeypatch
+):
+    station = Station(tmp_path, monkeypatch)
+    aligner = AutoAligner(station.root, "head")
+    station.coordinator.on_episode_kept = aligner.submit
+    station.context.alignment = aligner.last_take_state
+    not_needed = alignment_state.stated(alignment_state.NOT_NEEDED, alignment_state.PRACTICE)
+
+    def record(episode_id):
+        session_id, index = episode_id.split("/episode_")
+        return read_manifest(manifest_path(station.root / session_id, int(index)))
+
+    assert (await station.command("new_batch", practice=True))["snapshot"]["practice"] is True
+    station.may_check.clear()
+    practice = await station.take()
+    # Being checked, a practice take has no alignment state, like any take.
+    assert (
+        station.context.snapshot()["last_result"]["alignment"] is None
+        and aligner.describe(record(practice)) is None
+    )
+    await station.verdicts()
+    # Kept by its verdict, which the aligner hears of like any other: it queues nothing, and the page says the
+    # copy is not needed, with the sentence for practice takes and nothing to ask for.
+    said = station.context.snapshot()
+    assert said["last_result"]["outcome"] == "kept" and record(practice).practice is True
+    assert said["last_result"]["alignment"] == not_needed and not_needed["again"] is False
+    assert not aligner._queued and aligner._queue.empty() and aligner.scan() == []
+    assert aligner.describe(record(practice)) == not_needed
+
+    # Practice ended: the next take is data, and its verdict queues it as ever. The practice take stays out.
+    assert (await station.command("new_batch", practice=False))["snapshot"]["practice"] is False
+    real = await station.take()
+    await station.verdicts()
+    session_id, index = real.split("/episode_")
+    assert station.context.snapshot()["last_result"]["alignment"]["state"] == alignment_state.WAITING
+    assert [job.final for job in aligner._queue._queue] == [station.root / session_id / f"episode_{index}"]
+    assert aligner.describe(record(practice)) == not_needed
+    await station.coordinator.close()

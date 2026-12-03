@@ -393,12 +393,21 @@ cameras, and in the **Alignment** column of End of day.
 | Failed | An attempt did not finish, for a cause that is not the take: it took too long and was stopped, the take's record could not be read, the aligner stopped, or a file of the session was written by newer software. The reason is under the word, with how often it was tried. | It is tried again by itself after one minute, then after two, four, eight and fifteen: six attempts, about half an hour. After the sixth it stays failed until **Align again** is pressed or the backend is started again, which tries every unaligned take once. A take whose record could not be read, or whose session needs newer software, is not tried again by itself at all, since waiting mends neither: press **Align again** once the cause is put right, or start the backend again. |
 | Refused | The aligner decided the take cannot be aligned as it was recorded, and says why under the word (for example, a camera recorded without a qualified capture time). | Nothing by itself: the same take is refused every time. Press **Align again** once the cause is gone, such as after a software update. |
 | Switched off | The take could be aligned and was left alone because the station has time alignment switched off (see below). It is not a fault and is not counted as a take not aligned. | Nothing by itself. **Align now** aligns this one take; switching alignment on again aligns all of them. |
-| Not needed | The take is never aligned: the capture checks marked it bad (flagged or quarantined), or it was recorded without the timing evidence alignment goes by. The reason is on hover. | Nothing. |
+| Not needed | The take is never aligned: the capture checks marked it bad (flagged or quarantined), it was recorded in a practice batch, or it was recorded without the timing evidence alignment goes by. The reason is on hover. | Nothing. |
 
 End of day says how many takes are left without a copy ("2 takes not aligned") above the sessions and in each
 session's summary line. The Upload tab and End of day's Upload card say when kept takes are uploaded without a
 time-aligned copy: a take whose alignment failed or was refused is uploaded as it was recorded, and its batch
 still reads "Uploaded".
+
+**Practice takes are not time-aligned.** A take recorded in a
+[practice batch](UPLOAD.md#practice-batches) is not data, so no copy is made of it: not when it is kept, not
+when the backend starts, not when alignment is switched on, and not by a retry. It reads *Not needed* under its
+outcome and in End of day, with "This take was recorded in a practice batch, and practice takes are not
+time-aligned." on hover, and it is in none of the counts of takes without a copy. It has no **Align now** or
+**Align again**, and asking for one through the backend is refused with that sentence. A practice take that an
+earlier version of the software aligned, or tried to, reads the same; what that left on the disk stays there
+and is not uploaded.
 
 **Align again** is on a failed or a refused take in End of day and needs the control token. It forgets the
 take's failed attempts, or its refusal, and puts the take in the queue; the row then reads Waiting. It does not
