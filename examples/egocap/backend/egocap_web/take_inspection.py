@@ -24,7 +24,8 @@ is asked of the record its session keeps of it, by the recorder's own reading
 (``rectified_copy.recorded_outcome``). One request decodes one frame and answers with the views asked
 for, each no larger than a cap. Stepping through a video would otherwise start a decoder and seek for every
 step, so the video being looked at stays open, with the frames decoded last, until another is opened or
-nothing has asked for a while. All of it runs on the planning worker, one piece at a time.
+nothing has asked for a while. Describing a take and showing a frame run on the planning worker, one piece at a
+time; listing folders opens no video and runs on a thread of the default pool, so it does not wait behind them.
 
 What a take's files claim is weighed before it is believed, because memory would otherwise be bounded by the
 take and not by the backend. A take that claims more frames than a day of recording holds (``MAX_TAKE_FRAMES``)

@@ -155,7 +155,9 @@ _TOOL = "rectification"
 _WATCH_SECONDS = 0.25
 #: How long a held copy sleeps between looks at whether it was told to stop, in seconds.
 _HOLD_POLL_SECONDS = 0.1
-#: How long a copy is given to notice that the application is stopping, in seconds.
+#: How long a copy is given to notice that the application is stopping, in seconds. Not a bound on the exit:
+#: shutting the worker down without waiting does not keep the interpreter from waiting for its thread, which
+#: ends at the copy's next frame, once the encoder has flushed.
 _STOP_SECONDS = 5.0
 #: How often a running copy asks how much room the recordings disk has, in seconds: a copy writes a few
 #: megabytes a second, and the floor it is held to is gigabytes.
@@ -169,7 +171,8 @@ class _CopyStopped(Exception):
 
 
 class CopyHost(Protocol):
-    """What the copy asks of the calibration service. All but ``resolve_take`` answer on the event loop."""
+    """What the copy asks of the calibration service. ``calibration_dir`` and ``take_in_progress`` answer on
+    the event loop, ``resolve_take`` on a worker thread, and ``take_name`` on either."""
 
     def calibration_dir(self) -> Path:
         """The calibration directory, resolved now."""
@@ -185,7 +188,8 @@ class CopyHost(Protocol):
         ...
 
     def take_name(self, episode_dir: Path) -> str:
-        """An episode directory as the page names it: its path relative to the recording output."""
+        """An episode directory as the page names it: its path relative to the recording output. Reads no
+        file, so the worker thread asks it too."""
         ...
 
 
