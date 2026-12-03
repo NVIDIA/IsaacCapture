@@ -471,7 +471,8 @@ private:
 
     //! Under m_queue_mutex: the queued sample of `received`'s channel, if any, gives way to it. Latest wins per channel
     //! as frames arrive, so a slow OpenXR push cannot grow the queue; `received` goes to the back, behind every
-    //! control frame that came before it, and control frames are never dropped or reordered.
+    //! control frame that came before it. Control frames are never dropped or reordered here; only a queue past its
+    //! limits ends the session, and then nothing queued is applied.
     void coalesce_into(Received& received)
     {
         const uint16_t channel_id = received.frame.header.channel_id;
