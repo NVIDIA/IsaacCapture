@@ -19,6 +19,9 @@ import pytest
 
 import recording_service.recording_service as recorder
 from egocap.recording.capture_qc_policy import CaptureQcPolicy, resolve_policy
+from egocap.recording.episode_layout import manifest_path, read_manifest
+from egocap_web import alignment_state
+from egocap_web.auto_align import AutoAligner
 from egocap_web.recording_adapter import MANUS_GLOVE_SPEC, PICO_CONTROLLER_SPEC
 from egocap_web.recording_command import RecordingContext, _public_refusal, handle_recording_command
 from egocap_web.recording_session import TAKES_BEING_CHECKED, CoordinatorBusyError, RecordingSessionCoordinator
@@ -371,4 +374,73 @@ async def test_a_waiting_take_is_not_resolved_beside_the_checker_and_the_refusal
         "Takes are still being checked. Try again when their outcomes are shown."
     )
     assert (await station.coordinator.recover_episode(first)).disposition is Disposition.KEPT
+    await station.coordinator.close()
+
+
+# --- where the checks after the stop meet practice batches and time alignment ----------------------------------
+
+
+async def test_a_practice_batch_is_neither_started_nor_ended_while_a_take_is_being_checked(tmp_path, monkeypatch):
+    station = Station(tmp_path, monkeypatch)
+    station.may_check.clear()
+    await station.take()
+    # New practice batch is a new batch: refused like one, with nothing rotated and the batch still a real one.
+    refused = await station.command("new_batch", practice=True)
+    assert (refused["outcome"], refused["reason"]) == ("rejected", STILL_CHECKED)
+    assert station.context.snapshot()["practice"] is False and station.coordinator.practice is False
+    assert "rotated" not in station.events
+    await station.verdicts()
+    assert station.context.snapshot()["saved_count"] == 1
+    started = await station.command("new_batch", practice=True)
+    assert started["outcome"] == "ok" and started["snapshot"]["practice"] is True
+
+    # End practice is a new batch too: a practice take that is being checked holds it, and practice stays on.
+    station.may_check.clear()
+    checked = await station.take()
+    refused = await station.command("new_batch", practice=False)
+    assert (refused["outcome"], refused["reason"]) == ("rejected", STILL_CHECKED)
+    said = station.context.snapshot()
+    assert said["practice"] is True and said["checking_takes"] == [checked]
+    await station.verdicts()
+    # The take was counted in the practice batch that recorded it, and only then does practice end.
+    assert station.context.snapshot()["saved_count"] == 1
+    ended = await station.command("new_batch", practice=False)
+    assert ended["outcome"] == "ok" and ended["snapshot"]["practice"] is False
+    await station.coordinator.close()
+
+
+async def test_time_alignment_hears_of_a_take_at_its_verdict_and_a_take_being_checked_has_no_alignment_state(
+    tmp_path, monkeypatch
+):
+    station = Station(tmp_path, monkeypatch)
+    # Wired as the backend wires them: the aligner is told of a kept take, and the page reads its last take's
+    # alignment from the aligner. No worker runs, so a take the aligner was told of stays waiting.
+    aligner = AutoAligner(station.root, "head")
+    station.coordinator.on_episode_kept = aligner.submit
+    station.context.alignment = aligner.last_take_state
+    station.may_check.clear()
+    episode_id = await station.take()
+    session_id, index = episode_id.split("/episode_")
+
+    def record():
+        return read_manifest(manifest_path(station.root / session_id, int(index)))
+
+    # Being checked: safe on disk and nothing more. The aligner has not heard of it, so the page shows no
+    # alignment for it, a scan (a backend start, or the switch turned on) does not take it up, and the day's
+    # report gives it no state: it is counted neither as left unaligned nor as switched off.
+    said = station.context.snapshot()
+    assert said["last_result"]["outcome"] == "checking" and said["last_result"]["alignment"] is None
+    assert record().storage_phase == "SEALED"
+    assert aligner.last_take_state(episode_id) is None and not aligner._queued
+    assert aligner.scan() == [] and aligner.describe(record()) is None
+    assert alignment_state.kept_for_alignment(record()) is False
+
+    # The verdict is what the aligner hears of: from then the take waits for its copy, on the page and in the
+    # report alike.
+    await station.verdicts()
+    said = station.context.snapshot()
+    assert said["last_result"]["outcome"] == "kept"
+    assert said["last_result"]["alignment"]["state"] == alignment_state.WAITING
+    assert [job.final for job in aligner._queue._queue] == [station.root / session_id / f"episode_{index}"]
+    assert aligner.describe(record())["state"] == alignment_state.WAITING
     await station.coordinator.close()
