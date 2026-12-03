@@ -237,6 +237,8 @@ public:
     ReceiveResult receive(std::vector<uint8_t>& frame, std::chrono::milliseconds timeout) override
     {
         std::unique_lock<std::mutex> lock(m_mutex);
+        ++m_receive_calls;
+        m_cv.notify_all();
         if (!m_cv.wait_for(lock, timeout, [this] { return !m_inbox.empty() || m_closed || m_malformed; }))
         {
             if (m_silent)
@@ -257,6 +259,7 @@ public:
         }
         frame = std::move(m_inbox.front());
         m_inbox.pop_front();
+        m_taken_by_call = m_receive_calls;
         return ReceiveResult::Ok;
     }
 
@@ -272,6 +275,14 @@ public:
         std::lock_guard<std::mutex> lock(m_mutex);
         m_held = held;
         m_cv.notify_all();
+    }
+
+    //! True once the session has taken every delivered frame and come back for the next one, which it does only
+    //! after it has handled the last frame it took.
+    bool wait_handled(std::chrono::milliseconds timeout = kWait)
+    {
+        std::unique_lock<std::mutex> lock(m_mutex);
+        return m_cv.wait_for(lock, timeout, [this] { return m_inbox.empty() && m_receive_calls > m_taken_by_call; });
     }
 
     //! Hands `frame` to the session as if the bridge had sent it.
@@ -333,6 +344,8 @@ private:
     std::condition_variable m_cv;
     bool m_held = false;
     bool m_blocked = false;
+    uint64_t m_receive_calls = 0;
+    uint64_t m_taken_by_call = 0;
     bool m_closed = false;
     bool m_fail_sends = false;
     bool m_malformed = false;
@@ -753,7 +766,7 @@ TEST_CASE("A PONG that waited in the send queue reports when it was sent, not wh
     const int64_t ping_sent_ns = core::os_monotonic_now_ns();
     protocol::stamp_header(ping, 1, ping_sent_ns);
     link.deliver(std::move(ping));
-    std::this_thread::sleep_for(std::chrono::milliseconds(100)); // the PONG is queued behind the stalled send
+    REQUIRE(link.wait_handled()); // the PONG is queued behind the stalled send
 
     const int64_t released_ns = core::os_monotonic_now_ns();
     link.hold(false);
