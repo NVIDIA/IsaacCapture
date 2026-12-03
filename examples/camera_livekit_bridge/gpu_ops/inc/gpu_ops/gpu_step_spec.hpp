@@ -4,6 +4,7 @@
 #pragma once
 
 #include <algorithm>
+#include <exception>
 #include <optional>
 #include <string>
 #include <vector>
@@ -63,6 +64,61 @@ inline const GpuStepOption* gpu_step_for_unknown_stream(const std::vector<GpuSte
             return &option;
     }
     return nullptr;
+}
+
+/// The option as it was given on the command line, `[STREAM:]NAME[=ARGS]`, for an error that quotes it.
+inline std::string gpu_step_option_text(const GpuStepOption& option)
+{
+    return option.stream.empty() ? option.spec : option.stream + ":" + option.spec;
+}
+
+/// True for a step whose argument belongs to one camera, so it must not be shared between streams. `rectify` reads a
+/// table made for one camera; the size check alone cannot tell two cameras of one resolution apart.
+inline bool gpu_step_is_per_camera(const std::string& spec)
+{
+    return spec.substr(0, spec.find('=')) == "rectify";
+}
+
+/// The first per-camera step given without a stream while `stream_count` streams run, or nullptr. With one stream
+/// "every stream" is that stream, so nothing is shared.
+inline const GpuStepOption* gpu_step_shared_between_cameras(const std::vector<GpuStepOption>& options,
+                                                            std::size_t stream_count)
+{
+    if (stream_count < 2)
+        return nullptr;
+    for (const auto& option : options)
+    {
+        if (option.stream.empty() && gpu_step_is_per_camera(option.spec))
+            return &option;
+    }
+    return nullptr;
+}
+
+/// A `--gpu-step` option no step can be made from, and why.
+struct GpuStepRefusal
+{
+    std::string option;
+    std::string reason;
+};
+
+/// The first option `make(spec)` throws for, with what it said, or nullopt when a step can be made from every one.
+/// `make` is make_gpu_step(); it is a parameter so this header stays free of CUDA. Run before anything connects, so a
+/// mistyped step name stops the bridge with the flag instead of failing later inside one stream's worker.
+template <typename Make>
+std::optional<GpuStepRefusal> first_refused_gpu_step(const std::vector<GpuStepOption>& options, Make&& make)
+{
+    for (const auto& option : options)
+    {
+        try
+        {
+            make(option.spec);
+        }
+        catch (const std::exception& error)
+        {
+            return GpuStepRefusal{ gpu_step_option_text(option), error.what() };
+        }
+    }
+    return std::nullopt;
 }
 
 } // namespace camera_bridge
