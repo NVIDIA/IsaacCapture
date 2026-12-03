@@ -1013,6 +1013,30 @@ describe("closing over unfinished work", () => {
     expect(question()?.textContent).toBe("Discard the clicks that are not fitted?DiscardKeep working");
   });
 
+  it("holds Install over a click corrected after the fit until it is fitted, so the offsets installed are the ones the clicks give", async () => {
+    const backend = fakeGloveBackend({ session: GLOVE_SESSION_FROM_INSTALLED });
+    await toLabelling(backend);
+    placeThreeLeft();
+    // The clicks of a hand with no fit hold nothing: its face says it is not fitted yet.
+    expect(button("Install").getAttribute("aria-disabled")).toBe("false");
+    fireEvent.click(button("Fit"));
+    await screen.findByText("RMS 4.3 px over 3 clicks on 1 frame");
+    expect(button("Install").getAttribute("aria-disabled")).toBe("false");
+    expect(screen.queryByText(/clicks its fit did not use/)).toBeNull();
+    // The same fingertip on the same frame, somewhere else: the fit on the backend still rests on the old click.
+    placeTip("Left index", 185, 195);
+    expect(button("Install").getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByText("A fitted hand has clicks its fit did not use. Press Fit to use them, or remove them, before installing.")).toBeTruthy();
+    fireEvent.click(button("Install"));
+    await act(async () => {});
+    expect(backend.install).not.toHaveBeenCalled();
+    fireEvent.click(button("Fit"));
+    await waitFor(() => expect(button("Install").getAttribute("aria-disabled")).toBe("false"));
+    fireEvent.click(button("Install"));
+    await screen.findByText("✓ wrist_calibration_offsets.json was installed.");
+    expect(backend.install).toHaveBeenCalledTimes(1);
+  });
+
   it("still asks over clicks placed after the offsets were installed", async () => {
     const { props } = await toLabelling(fakeGloveBackend({ session: GLOVE_SESSION_FROM_INSTALLED }));
     placeThreeLeft();
@@ -1311,7 +1335,8 @@ describe("a session whose sources changed under it", () => {
     placeThreeLeft();
     fireEvent.click(button("Fit"));
     await screen.findByText("RMS 4.3 px over 3 clicks on 1 frame");
-    placeTip("Left ring", 240, 190);
+    // A click of the hand with no fit: it is not fitted and does not hold Install, which is how the page learns.
+    placeTip("Right thumb", 390, 190);
     backend.goStale();
     fireEvent.click(button("Install"));
     await screen.findByText(`Not installed: ${HEADSET_CHANGED}`);

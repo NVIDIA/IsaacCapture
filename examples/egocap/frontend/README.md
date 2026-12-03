@@ -504,7 +504,8 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
     may still be turned by hand has its Roll and Swing buttons in its block. One line under the card's title
     says where the fit starts: from the installed offsets, from how a controller is usually worn, or that the
     installed ones could not be started from (by the overview's list of files); where the
-    session warns of its offsets, the warning is the only statement. An install
+    session warns of its offsets, the warning is the only statement. Install is held, with a sentence beside
+    it, while a hand that has a fit holds a click the dialog has not seen fitted (`fitOutdated`). An install
     whose file went in while the calibration log could not be written (a 503 that carries `installed: true`) is
     shown as installed, with the backend's sentence beside it.
   - *Glove calibration* (`GloveCalibrationDialog.tsx`, `glovesApi.ts`) runs the glove maker's own calibration

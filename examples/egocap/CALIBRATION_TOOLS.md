@@ -2006,7 +2006,9 @@ takes").
    - Reset returns to the starting offsets and clears every click and fit.
 4. **Install.** Allowed once both hands have a fit, or when the fit started from installed offsets (one hand may
    then be fitted again alone), and once each fitted hand passes; the tool says what is
-   missing, in one line beside the button. It writes `wrist_calibration_offsets.json` for this station, archives
+   missing, in one line beside the button. Install is also held while a fitted hand has a click placed or
+   corrected since its fit (*A fitted hand has clicks its fit did not use. Press Fit to use them, or remove them,
+   before installing.*): what is installed is the fit, and the fit has not seen that click. It writes `wrist_calibration_offsets.json` for this station, archives
    the file it replaces and stamps the ledger under `wrist` (the button's title says so), and ends
    the open recording batch as the headset install does. When the file went in and the ledger could not be
    written, the offsets are installed and the batch is ended all the same. The tool then shows *✓

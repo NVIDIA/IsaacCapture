@@ -90,6 +90,10 @@ export interface GloveLabelerProps {
   onConflict?: () => void;
   /** Whether wrist offsets were installed on the station when the tool last read its calibration, whether or not a fit can start from them. */
   offsetsInstalled: boolean;
+  /** Whether a hand that has a fit holds a click placed or corrected since that fit: the offsets an install would
+   * write for it are then not the ones its clicks give, so Install is held until they are fitted or removed. The
+   * clicks of a hand with no fit hold nothing: its face says it is not fitted, and an install leaves it as it was. */
+  fitOutdated: boolean;
   /** The calls the surface makes. */
   backend: GloveLabelerBackend;
 }
@@ -235,6 +239,9 @@ const FROM_INSTALLED = "Starts from the offsets installed on this station.";
 const FROM_NOMINAL = "Starts from how a controller is usually worn.";
 /** What it says where the station has offsets and the session, giving no reason, did not start from them. */
 const NOT_STARTED_FROM = "The offsets installed on this station could not be started from.";
+/** Why Install is held while a fitted hand holds clicks its fit did not use: said beside the button. */
+export const OUTDATED_FIT_HOLDS_INSTALL = "A fitted hand has clicks its fit did not use. Press Fit to use them, or remove them, before installing.";
+
 /** What Install does, said on its button: the guide says the rest. */
 const INSTALL_WRITES = `Writes ${WRIST_OFFSETS_FILE} for this station and archives the file it replaces.`;
 
@@ -314,7 +321,7 @@ function typingIn(target: EventTarget | null): boolean {
 }
 
 /** Show one frame with its hands, take the clicks for it, and offer the fit, the reset and the install. */
-export function GloveLabeler({ session, controlToken, operator, clicks, onClicksChange, onSessionChange, onEscapeHeld, onConflict, offsetsInstalled, backend }: GloveLabelerProps) {
+export function GloveLabeler({ session, controlToken, operator, clicks, onClicksChange, onSessionChange, onEscapeHeld, onConflict, offsetsInstalled, fitOutdated, backend }: GloveLabelerProps) {
   const [width, height] = session.image_size_wh;
   // Never below the first frame, so a session with no sample cannot send the index negative.
   const lastIndex = Math.max(0, session.samples - 1);
@@ -769,7 +776,8 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
 
   /** Install the offsets as they stand. */
   const installNow = () => {
-    if (working || !session.install.allowed) return;
+    // An install writes the backend's fit, which a click placed or corrected since is no part of.
+    if (working || !session.install.allowed || fitOutdated) return;
     // Whether the offsets as they stand were installed before this attempt.
     const installedBefore = installed;
     setInstallUnsure(false);
@@ -1048,12 +1056,14 @@ export function GloveLabeler({ session, controlToken, operator, clicks, onClicks
         </Card>
         <Card title="Install">
           <div className="settings-actions">
-            <button type="button" className="settings-primary" title={INSTALL_WRITES} aria-disabled={!session.install.allowed || working} aria-busy={install.busy} onClick={installNow}>
+            <button type="button" className="settings-primary" title={INSTALL_WRITES} aria-disabled={!session.install.allowed || fitOutdated || working} aria-busy={install.busy} onClick={installNow}>
               {install.busy ? "Installing…" : "Install"}
             </button>
             {/* Whether a fit rests on enough clicks and frames to be installed is the backend's to say, here and
                 nowhere else on the page: a second count kept here would contradict it. */}
             {!session.install.allowed && <span className="settings-note tone-warning">{sentence(session.install.reason ?? "these offsets cannot be installed yet")}</span>}
+            {/* The backend allows the fit it holds; the page alone knows that clicks were placed or corrected since. */}
+            {session.install.allowed && fitOutdated && <span className="settings-note tone-warning">{OUTDATED_FIT_HOLDS_INSTALL}</span>}
             {install.failure !== null && (
               <span className="settings-note tone-warning">
                 {installUnsure ? "This install failed, and it is not known whether it was carried out" : "Not installed"}: {install.failure}

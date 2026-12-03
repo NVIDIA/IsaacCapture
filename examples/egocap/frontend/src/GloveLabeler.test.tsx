@@ -56,7 +56,7 @@ interface Rendered {
 }
 
 /** The surface with the click list and the session held above it, as the dialog holds them. */
-function renderLabeler(options: { backend?: FakeBackend; session?: GloveSession; clicks?: GloveClick[]; offsetsInstalled?: boolean } = {}): Rendered {
+function renderLabeler(options: { backend?: FakeBackend; session?: GloveSession; clicks?: GloveClick[]; offsetsInstalled?: boolean; fitOutdated?: boolean } = {}): Rendered {
   const backend = options.backend ?? fakeGloveBackend({ session: options.session });
   const lists: GloveClick[][] = [];
   const changes: Rendered["changes"] = [];
@@ -82,6 +82,7 @@ function renderLabeler(options: { backend?: FakeBackend; session?: GloveSession;
         onEscapeHeld={escapeHeld}
         onConflict={conflict}
         offsetsInstalled={options.offsetsInstalled ?? false}
+        fitOutdated={options.fitOutdated ?? false}
         backend={backend}
       />
     );
@@ -2181,6 +2182,17 @@ describe("installing", () => {
     expect(screen.getByText("These offsets cannot be installed yet")).toBeTruthy();
   });
 
+  it("holds Install and says to fit first while a fitted hand holds clicks its fit did not use, though the backend allows the install", async () => {
+    const { backend } = renderLabeler({ session: GLOVE_SESSION_FROM_INSTALLED, clicks: THREE_LEFT, fitOutdated: true });
+    await findTip("Left index");
+    expect(held(button("Install"))).toBe(true);
+    expect(screen.getByText("A fitted hand has clicks its fit did not use. Press Fit to use them, or remove them, before installing.")).toBeTruthy();
+    fireEvent.click(button("Install"));
+    await act(async () => {});
+    expect(backend.install).not.toHaveBeenCalled();
+    expect(screen.queryByText(/was installed/)).toBeNull();
+  });
+
   it("installs under the operator's name and says which file was installed", async () => {
     const { backend, changes } = renderLabeler({ session: GLOVE_SESSION_FROM_INSTALLED });
     await findTip("Left index");
@@ -2510,7 +2522,7 @@ describe("a change the backend refuses as a conflict", () => {
     const backend = fakeGloveBackend();
     const [first, second] = [vi.fn(), vi.fn()];
     const labeler = (onConflict: () => void) => (
-      <GloveLabeler session={GLOVE_SESSION_FIXTURE} controlToken="tok" operator="alex" clicks={THREE_LEFT} onClicksChange={() => undefined} onSessionChange={() => undefined} onEscapeHeld={() => undefined} onConflict={onConflict} offsetsInstalled={false} backend={backend} />
+      <GloveLabeler session={GLOVE_SESSION_FIXTURE} controlToken="tok" operator="alex" clicks={THREE_LEFT} onClicksChange={() => undefined} onSessionChange={() => undefined} onEscapeHeld={() => undefined} onConflict={onConflict} offsetsInstalled={false} fitOutdated={false} backend={backend} />
     );
     const { rerender } = render(labeler(first));
     await findTip("Left index");
@@ -2526,7 +2538,7 @@ describe("a change the backend refuses as a conflict", () => {
   it("is shown all the same when nobody asked to be told", async () => {
     const backend = fakeGloveBackend();
     backend.fit.mockRejectedValueOnce(replaced());
-    render(<GloveLabeler session={GLOVE_SESSION_FIXTURE} controlToken="tok" operator="alex" clicks={THREE_LEFT} onClicksChange={() => undefined} onSessionChange={() => undefined} onEscapeHeld={() => undefined} offsetsInstalled={false} backend={backend} />);
+    render(<GloveLabeler session={GLOVE_SESSION_FIXTURE} controlToken="tok" operator="alex" clicks={THREE_LEFT} onClicksChange={() => undefined} onSessionChange={() => undefined} onEscapeHeld={() => undefined} offsetsInstalled={false} fitOutdated={false} backend={backend} />);
     await findTip("Left index");
     fireEvent.click(button("Fit"));
     expect(await screen.findByText("Not fitted: the labelling session was replaced by another")).toBeTruthy();

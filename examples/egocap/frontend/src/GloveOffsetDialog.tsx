@@ -455,6 +455,8 @@ export function GloveOffsetDialog({ onClose, controlToken, operatorName, backend
             onConflict={lookAfterConflict}
             // As the overview last read it: only offsets that are not there make "none installed" the reason a fit starts from none.
             offsetsInstalled={overview.kind === "loaded" && overview.value.wristOffsets}
+            // A click the fit of its own hand never saw: a hand with no fit is said to be unfitted on its face.
+            fitOutdated={clicks.some((click) => !fitted.has(click) && (step.session.fits[click.side] ?? null) !== null)}
             backend={backend}
           />
         </>
