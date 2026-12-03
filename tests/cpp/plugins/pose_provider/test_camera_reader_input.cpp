@@ -243,6 +243,15 @@ void idle(ICameraInput& input)
     CHECK_FALSE(readable(input.wait_fd()));
 }
 
+// Waits for the descriptor, then expects nothing to take, as after a subscription is handed over before the group's
+// first frame set.
+void idle_after_wake(ICameraInput& input)
+{
+    pollfd entry{ input.wait_fd(), POLLIN, 0 };
+    REQUIRE(::poll(&entry, 1, static_cast<int>(std::chrono::milliseconds(kWait).count())) == 1);
+    idle(input);
+}
+
 // Takes one connection and closes it unanswered, as a plugin that goes away while it is asked.
 void turn_away(camera::MessageListener& listener)
 {
@@ -319,6 +328,8 @@ TEST_CASE("The input keeps trying until its camera plugin is there, then describ
     camera::GroupDescription group = stereo_group("head");
     group.streams[1].frame_rate = 0.0;
     Plugin plugin(path, group);
+    // The group is described with its first frame set, whose frame follows.
+    const uint64_t first = plugin.publish();
 
     const SourceDescription description = expect<SourceDescription>(*input);
     CHECK(description.backend.empty());
@@ -338,6 +349,7 @@ TEST_CASE("The input keeps trying until its camera plugin is there, then describ
     }
     CHECK(description.left.frame_rate == 0.0);
     CHECK(description.right.frame_rate == 60.0);
+    CHECK(expect<StereoFrame>(*input).sequence() == first);
     idle(*input);
 }
 
@@ -357,6 +369,7 @@ TEST_CASE("A stream's lens and pose are described as the camera states them", "[
     group.streams[0].pose = camera::Pose{ { 0.06, 0.001, -0.002 }, { 0.0, 0.6, 0.0, 0.8 } };
     Plugin plugin(path, group);
     const std::unique_ptr<ICameraInput> input = make_camera_reader_input(named_source(path));
+    plugin.publish();
 
     const SourceDescription description = expect<SourceDescription>(*input);
     REQUIRE(description.left.intrinsics.has_value());
@@ -373,6 +386,7 @@ TEST_CASE("A stream's lens and pose are described as the camera states them", "[
     REQUIRE(description.right.pose.has_value());
     CHECK(description.right.pose->position == std::array<double, 3>{ 0.06, 0.001, -0.002 });
     CHECK(description.right.pose->orientation == std::array<double, 4>{ 0.0, 0.6, 0.0, 0.8 });
+    expect<StereoFrame>(*input);
     idle(*input);
 }
 
@@ -391,12 +405,14 @@ TEST_CASE("A stream's shutter and capture moment are described as the camera sta
     group.streams[1].capture_moment = moment;
     Plugin plugin(path, group);
     const std::unique_ptr<ICameraInput> input = make_camera_reader_input(named_source(path));
+    plugin.publish();
 
     const SourceDescription description = expect<SourceDescription>(*input);
     CHECK(description.left.shutter == shutter);
     CHECK(description.left.capture_moment == moment);
     CHECK(description.right.shutter == camera::Shutter::UNKNOWN);
     CHECK(description.right.capture_moment == camera::CaptureMoment::UNKNOWN);
+    expect<StereoFrame>(*input);
     idle(*input);
 }
 
@@ -412,8 +428,10 @@ TEST_CASE("A group that a named camera plugin does not list yet is waited for, a
     // The first answer lists another group only, as a camera plugin does before it opens this group's camera.
     list_unchecked(listener, stereo_group("tail"));
     Plugin plugin(path);
+    plugin.publish();
 
     CHECK(expect<SourceDescription>(*input).left.id == "head/cam1");
+    expect<StereoFrame>(*input);
     idle(*input);
 }
 
@@ -462,10 +480,10 @@ TEST_CASE("A frame has its left image's capture number, the capture time on both
     TemporaryDirectory directory;
     Plugin plugin(directory.socket_path());
     const std::unique_ptr<ICameraInput> input = make_camera_reader_input(named_source(directory.socket_path()));
-    expect<SourceDescription>(*input);
 
     // Device times in stream order; the left eye is the second stream.
     const uint64_t first = plugin.publish(0, { 7, camera::TIME_UNKNOWN });
+    expect<SourceDescription>(*input);
     {
         const StereoFrame frame = expect<StereoFrame>(*input);
         CHECK(frame.sequence() == first);
@@ -547,11 +565,11 @@ TEST_CASE("A camera restart fails the input before any frame after it", "[unit][
     TemporaryDirectory directory;
     Plugin plugin(directory.socket_path());
     const std::unique_ptr<ICameraInput> input = make_camera_reader_input(named_source(directory.socket_path()));
-    expect<SourceDescription>(*input);
 
     // A restart before the first frame is the camera the input starts with.
     plugin.publisher.restart_group(plugin.group);
     plugin.publish();
+    expect<SourceDescription>(*input);
     expect<StereoFrame>(*input);
 
     plugin.publisher.restart_group(plugin.group);
@@ -566,17 +584,19 @@ TEST_CASE("A camera plugin that goes away fails the input, also while a frame is
     TemporaryDirectory directory;
     std::optional<Plugin> plugin(std::in_place, directory.socket_path());
     const std::unique_ptr<ICameraInput> input = make_camera_reader_input(named_source(directory.socket_path()));
-    expect<SourceDescription>(*input);
     const std::string closed = "camera group 'head': the camera plugin closed the connection";
 
-    SECTION("without a frame")
+    SECTION("before the first frame set")
     {
+        // Subscribed, with no description yet.
+        idle_after_wake(*input);
         plugin.reset();
         CHECK(failure(*input) == closed);
     }
     SECTION("with a frame held")
     {
         plugin->publish();
+        expect<SourceDescription>(*input);
         std::optional<StereoFrame> held(expect<StereoFrame>(*input));
         plugin.reset();
         // The hang-up does not wake a consumer that holds the window, and the frame's memory stays.
@@ -614,12 +634,22 @@ TEST_CASE("detach() ends the input with a requested InputEnded, and a frame outl
         idle(*input);
         CHECK(plugin.readers_become(0));
     }
+    SECTION("after the subscription is taken, before the first frame set")
+    {
+        Plugin plugin(path);
+        input = make_camera_reader_input(named_source(path));
+        idle_after_wake(*input);
+        input->detach();
+        CHECK(expect<InputEnded>(*input).requested);
+        idle(*input);
+        CHECK(plugin.readers_become(0));
+    }
     SECTION("with a frame behind its loss report")
     {
         Plugin plugin(path);
         input = make_camera_reader_input(named_source(path));
-        expect<SourceDescription>(*input);
         plugin.publish();
+        expect<SourceDescription>(*input);
         std::optional<StereoFrame> held(expect<StereoFrame>(*input));
         plugin.publish();
         const uint64_t last = plugin.publish();
@@ -636,8 +666,8 @@ TEST_CASE("detach() ends the input with a requested InputEnded, and a frame outl
     {
         Plugin plugin(path);
         input = make_camera_reader_input(named_source(path));
-        expect<SourceDescription>(*input);
         plugin.publish();
+        expect<SourceDescription>(*input);
         const StereoFrame held = expect<StereoFrame>(*input);
         input->detach();
         input->detach();
@@ -659,15 +689,21 @@ TEST_CASE("A source that sends no frame set for its stall limit fails the input,
 
     SECTION("after a frame set")
     {
-        expect<SourceDescription>(*input);
         plugin.publish();
+        expect<SourceDescription>(*input);
         expect<StereoFrame>(*input);
         quiet_from = std::chrono::steady_clock::now();
     }
-    SECTION("from its description, before any frame set")
+    SECTION("not before the first frame set")
     {
-        quiet_from = std::chrono::steady_clock::now();
+        // Subscribed: nothing fails the input for longer than the stall limit, until the group's first frame set.
+        idle_after_wake(*input);
+        pollfd entry{ input->wait_fd(), POLLIN, 0 };
+        CHECK(::poll(&entry, 1, 1'200) == 0);
+        plugin.publish();
         expect<SourceDescription>(*input);
+        expect<StereoFrame>(*input);
+        quiet_from = std::chrono::steady_clock::now();
     }
 
     // Ten periods at 60 Hz are under the floor of one second, which therefore applies.
@@ -692,6 +728,7 @@ TEST_CASE("Looking through this user's camera plugins, the input waits for its g
         turn_away(*listener);
         listener.reset();
         Plugin head(camera::default_endpoint_path("head"));
+        head.publish();
         CHECK(expect<SourceDescription>(*input).left.id == "head/cam1");
     }
     SECTION("a group two camera plugins publish fails the input")

@@ -98,13 +98,14 @@ contains `,`, and the group contains no `:`.
 - **Start order:** either plugin may start first, and a camera plugin may open its camera
   later. Pose Provider keeps trying to subscribe within `--startup-timeout` and logs what it
   waits for: a camera plugin that is not running yet, or a group that no camera plugin
-  publishes yet. If the timeout ends the wait, the last reason is logged as a warning. Any
-  other failure to subscribe fails the run at once, such as a named camera plugin that does not
-  answer, a group that two camera plugins publish, or a published group without the configured
-  streams.
+  publishes yet. Once subscribed, it waits within the same timeout for the group's first frame
+  set, which a camera that is still starting or is away can delay. If the timeout ends the
+  wait, a warning gives the last reason, or says that no frame set came. Any other failure to
+  subscribe fails the run at once, such as a named camera plugin that does not answer, a group
+  that two camera plugins publish, or a published group without the configured streams.
 - **Stop order:** stop Pose Provider first. Before a finish request, a camera plugin that
   stops, a camera restart, or no frame set for ten frame periods of the left stream, within
-  1 s to 60 s, from the subscription on, fails the run with `CameraInput`. A camera plugin
+  1 s to 60 s, from the first frame set on, fails the run with `CameraInput`. A camera plugin
   that stops cleanly looks the same as one that crashed.
 - **Frame numbers:** a frame's number is its left image's capture number, one more for each
   capture: the camera SDK's where it counts that way, otherwise the camera plugin's own count.

@@ -45,8 +45,8 @@ constexpr const char* kLoggerName = "isaaccapture.plugins.pose_provider.CameraRe
 // Between attempts to subscribe while the camera plugin or its group is missing.
 constexpr std::chrono::milliseconds kRetryPeriod{ 200 };
 
-// No frame set for this many frame periods of the left stream, within these limits, fails the input. The upper limit
-// only keeps the arithmetic finite for a near-zero rate.
+// From the group's first frame set on, no frame set for this many frame periods of the left stream, within these
+// limits, fails the input. The upper limit only keeps the arithmetic finite for a near-zero rate.
 constexpr double kStallPeriods = 10.0;
 constexpr std::chrono::milliseconds kMinStall{ 1'000 };
 constexpr std::chrono::milliseconds kMaxStall{ 60'000 };
@@ -271,8 +271,8 @@ bool subscribe(const std::stop_token& stop, const CameraSource& source, Connecti
     isaaccapture::Logger::get(kLoggerName)
         ->info(
             "Subscribed to {}, session {}: left eye '{}', right eye '{}'. Both eyes' common-clock time is the frame "
-            "set's capture time; each eye's device-clock time is its image's camera SDK timestamp. From here on, no "
-            "frame set for {} ms fails the input",
+            "set's capture time; each eye's device-clock time is its image's camera SDK timestamp. The group is "
+            "described with its first frame set; from then on, no frame set for {} ms fails the input",
             name, out.description.session_id, source.left_stream, source.right_stream, out.stall_limit.count());
     return true;
 }
@@ -336,11 +336,16 @@ StreamImage stream_image(const camera::ImageView& view, int64_t capture_ns)
 // Reads one stereo pair of one camera group through CameraReader. The wait descriptor is an epoll set of the wake
 // eventfd (a hand-over, a freed window, an event already decided), the stall timer, and the reader's descriptor while
 // the window has room: the reader's descriptor stays readable on a hang-up, which next() cannot be asked about while
-// the window is full. The stall timer runs only while the window has room.
+// the window is full. The description is handed out with the group's first frame set, and from then on the stall timer
+// runs while the window has room.
 class CameraReaderInput final : public ICameraInput
 {
 public:
     explicit CameraReaderInput(CameraSource source);
+    ~CameraReaderInput() override;
+
+    CameraReaderInput(const CameraReaderInput&) = delete;
+    CameraReaderInput& operator=(const CameraReaderInput&) = delete;
 
     bool poll(CameraEvent& out) override;
     void detach() override;
@@ -352,6 +357,7 @@ public:
 
 private:
     std::optional<CameraEvent> take(); // The next event, if there is one. Throws on a reader failure.
+    // Takes the subscription once it is handed over, or returns why there is none.
     std::optional<CameraEvent> take_connection();
     std::optional<CameraEvent> frame_event(camera::FrameSet frames);
     void watch_reader(bool watch);
@@ -365,6 +371,7 @@ private:
     camera::UniqueFd epoll_;
     std::shared_ptr<ConnectSlot> slot_;
     std::optional<camera::CameraReader> reader_;
+    std::optional<SourceDescription> description_; // Until the group's first frame set, which it comes with.
     std::array<std::size_t, 2> streams_{};
     std::chrono::milliseconds stall_limit_{};
     bool watching_ = false; // The reader's descriptor is in the epoll set.
@@ -399,6 +406,15 @@ CameraReaderInput::CameraReaderInput(CameraSource source)
         }
     }
     connector_ = std::jthread(run_connect_thread, source_, slot_, window_->wake.get());
+}
+
+CameraReaderInput::~CameraReaderInput()
+{
+    // As for a wait in the connect thread: the run's failure at its startup timeout names no cause.
+    if (description_ && !ended_)
+    {
+        isaaccapture::Logger::get(kLoggerName)->warn("Stopped waiting for the first frame set of {}", name());
+    }
 }
 
 bool CameraReaderInput::poll(CameraEvent& out)
@@ -463,7 +479,11 @@ std::optional<CameraEvent> CameraReaderInput::take()
     }
     if (!reader_)
     {
-        return take_connection();
+        std::optional<CameraEvent> failure = take_connection();
+        if (!reader_)
+        {
+            return failure;
+        }
     }
     // Nothing to take while a frame is held.
     if (window_->held)
@@ -477,7 +497,14 @@ std::optional<CameraEvent> CameraReaderInput::take()
     }
     if (std::optional<camera::FrameSet> frames = reader_->next(std::chrono::milliseconds(0)))
     {
-        return frame_event(std::move(*frames));
+        std::optional<CameraEvent> event = frame_event(std::move(*frames));
+        if (!description_)
+        {
+            return event;
+        }
+        // The group's first frame set: its event follows the description.
+        next_ = std::move(event);
+        return std::exchange(description_, std::nullopt);
     }
     if (drain(timer_.get()) > 0)
     {
@@ -502,11 +529,13 @@ std::optional<CameraEvent> CameraReaderInput::take_connection()
         return InputFailed{ std::move(connection->failure) };
     }
     reader_ = std::move(connection->reader);
+    description_ = std::move(connection->description);
     streams_ = connection->streams;
     stall_limit_ = connection->stall_limit;
+    // No stall timer before the first frame set: a camera plugin serves a group before its camera delivers, and keeps
+    // serving it while the camera is away.
     watch_reader(true);
-    start_stall_timer(stall_limit_);
-    return std::move(connection->description);
+    return std::nullopt;
 }
 
 std::optional<CameraEvent> CameraReaderInput::frame_event(camera::FrameSet frames)
