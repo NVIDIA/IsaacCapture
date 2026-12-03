@@ -600,8 +600,9 @@ at its word, and `handJoints.test.ts` holds them to a synthetic hand, not to a g
 these takes under a minute:
 
 - **Joint order.** Hold both hands open with the fingers spread. Each finger must be one line from the wrist to its
-  tip, the joints evenly along it, with no bone crossing to another finger. Then bend one finger at a time, thumb
-  to little finger: only that finger's line may shorten, in that order across the drawing. Crossed bones or the
+  tip, the joints in order along it with the gaps shrinking toward the tip, and no bone crossing to another
+  finger. Then bend one finger at a time, thumb to little finger: only that finger's line may shorten, in that
+  order across the drawing. Crossed bones or the
   wrong finger moving mean the glove's joints arrive in another order than the stream declares. The recorder
   converts hands by that same declared order (`recording_adapter.py`), so every take recorded with that glove is
   mislabelled: stop recording with it and check the recorded order and the source, where the glove's skeleton
