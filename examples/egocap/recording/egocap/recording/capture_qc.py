@@ -780,10 +780,10 @@ def quality_attributes(decision: QcDecision, report: QualityReport | None, polic
 
     ``domain_checks`` says whether capture QC ran; ``bad_episode`` marks kept data it flagged. The native
     ``freeze_check_passed``/``freeze_check_issues`` are the episode's overall tracking verdict, as in the native
-    recorder: every tracking gate (freeze, Avatar hand liveness, Pico body joints) counts, ``False`` with the
-    failed gates' issues if any failed, ``True`` only if every tracking gate that ran passed. Nothing is written
-    when no tracking gate established a verdict (a camera-only policy, or tracking checks that could not run), so
-    it never reads as passed. Per-camera drop figures are the native ``frame_drops`` evidence.
+    recorder: every tracking gate (``TRACKING_GATES``, the tracking gap that marks bad included) counts,
+    ``False`` with the failed gates' issues if any failed, ``True`` only if every one that ran passed. Nothing
+    is written when no tracking gate established a verdict (a camera-only policy, or tracking checks that could
+    not run), so it never reads as passed. Per-camera drop figures are the native ``frame_drops`` evidence.
     """
     attributes = {
         "domain_checks": "SKIPPED" if decision is QcDecision.SKIPPED else "EXECUTED",

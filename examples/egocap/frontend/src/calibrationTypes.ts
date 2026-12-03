@@ -94,8 +94,19 @@ export interface CalibrationGuide {
   headset_tracked?: boolean;
   /** Whether each controller is tracked now, by side. */
   controllers_tracked?: { left?: boolean; right?: boolean };
-  /** The tool's own figures (views, coverage, head motion), drawn when recognised. */
-  [detail: string]: unknown;
+  /** Views counted so far and how many the take needs; corners found in the newest picture and how many the board has. */
+  views?: unknown;
+  views_needed?: unknown;
+  corners?: unknown;
+  board_corners?: unknown;
+  /**
+   * The tool's own figures: what the counted views amount to, where in the picture the board was seen, and how the
+   * head has moved. Each is the library's record as it stands and is read key by key, guarded, where it is drawn;
+   * `tests/recording/unit/test_calibration_guidance.py` lists the keys read and holds the record to them.
+   */
+  evidence?: unknown;
+  coverage?: unknown;
+  head?: unknown;
 }
 
 /** `GET /api/calibration/recording` and the replies of start, stop and cancel. */
@@ -398,10 +409,8 @@ export interface InstallBatchOutcome {
   note?: string | null;
 }
 
-/** `GET /api/calibration/camera/job`, and the replies of starting a solve and installing its result. */
-export interface CameraJob {
-  /** Where the solve stands. */
-  state: CameraJobState;
+/** What a solve's job carries whatever its state. */
+interface CameraJobFields {
   /** How far a running solve is, from 0 to 1. */
   progress?: number;
   /** What a running solve is doing. */
@@ -416,11 +425,6 @@ export interface CameraJob {
   model?: LensModel | null;
   /** The take that was solved, relative to the recording output. */
   take?: string;
-  /**
-   * What tells this solve from any other, when the backend names its solves. An install and a picked frame are
-   * then asked of this solve by name, and refused as a conflict once the backend holds another.
-   */
-  id?: string;
   /** What the solve found, once the state is `done`. */
   result?: CameraJobResult;
   /** The files installed from this solve so far, by base name. */
@@ -431,6 +435,26 @@ export interface CameraJob {
   warning?: string | null;
 }
 
+/** A solve the backend holds: running, done or failed. */
+export interface NamedCameraJob extends CameraJobFields {
+  /** Where the solve stands. */
+  state: Exclude<CameraJobState, "idle">;
+  /**
+   * What tells this solve from any other. An install and a picked frame are asked of this solve by name, and
+   * refused as a conflict once the backend holds another.
+   */
+  id: string;
+}
+
+/** The job while the backend holds no solve; it has no name. */
+export interface IdleCameraJob extends CameraJobFields {
+  state: "idle";
+  id?: undefined;
+}
+
+/** `GET /api/calibration/camera/job`, and the replies of starting a solve and installing its result. */
+export type CameraJob = IdleCameraJob | NamedCameraJob;
+
 /** The body of `POST /api/calibration/camera/solve`. */
 export interface CameraSolveRequest {
   /** The role to solve. */
@@ -440,8 +464,9 @@ export interface CameraSolveRequest {
   /** The take to solve, relative to the recording output; null for the camera take the backend kept last, whatever
    * was recorded after it. */
   take: string | null;
-  /** How far the camera's pictures lag the head tracking, in milliseconds; null has the solve find it from the take. */
-  camera_latency_ms: number | null;
+  /** How far the camera's pictures lag the head tracking. Always null from this page, which has the solve find it
+   * from the take; the backend also takes milliseconds, and the page has no control to state them. */
+  camera_latency_ms: null;
   /** The board the take shows. */
   board: BoardSpec;
   /** The lens model to solve; null or absent leaves it to the default for the station's camera type. */

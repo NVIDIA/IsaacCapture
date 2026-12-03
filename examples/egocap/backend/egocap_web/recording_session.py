@@ -178,6 +178,7 @@ REJECTED_TAKE_NOT_RECOVERABLE = (
 )
 RECORDING_IN_THE_WAY = "finish or discard the take being recorded first"
 SESSION_OPEN_ELSEWHERE = "That take's session is open in another recorder."
+SESSION_GONE = "This take's session is no longer in the recordings folder. Nothing was changed."
 #: Why Record is refused while the recorder's own sign that its session is open has stopped being written (see
 #: ``SessionLock``): a take recorded now could look left behind to another machine that shares the recordings.
 SESSION_BEAT_STOPPED = (
@@ -282,6 +283,8 @@ class RecordingSessionCoordinator:
         self._output_scan = OutputScan() if watch_seconds is None else OutputScan(watch_seconds=watch_seconds)
         # The one read that follows a read which saw a session for the first time, a watch time later.
         self._second_look: asyncio.Task[None] | None = None
+        # The reads an owned operation asked for and did not wait for; held so they are not collected mid-run.
+        self._asked_reads: set[asyncio.Task[None]] = set()
         # The kind of failure of the last read that could not be done, so that a read repeated every few
         # seconds reports a standing problem once.
         self._scan_failure: str | None = None
@@ -348,6 +351,9 @@ class RecordingSessionCoordinator:
         self.on_episode_result: Callable[[EpisodeResult], None] | None = None
         #: Called with each episode finalized as kept, including one recovered after an interruption.
         self.on_episode_kept: Callable[[EpisodeResult], None] | None = None
+        #: File work a new session rests on, done in a worker thread before the session's configuration is read
+        #: on the event loop. It must not raise; what it finds is its owner's to report.
+        self.before_session_opens: Callable[[], Any] | None = None
         self.on_batch_rotated: Callable[[], None] | None = None
         #: Awaited when a take is asked for, with the take's operator and the tracking devices the take
         #: records with (None for all of them), before anything about the take is checked: what belongs to
@@ -454,6 +460,8 @@ class RecordingSessionCoordinator:
                     f"a recording session ({self._status.value}) already exists; close it before opening a new one"
                 )
             return self._service
+        if self.before_session_opens is not None:
+            await asyncio.to_thread(self.before_session_opens)
         self._status = SessionStatus.OPENING
         service = _RecordingService(self._config_factory())
         # Assigned BEFORE the await below: a failure or cancellation here
@@ -951,6 +959,9 @@ class RecordingSessionCoordinator:
             await asyncio.sleep(wait)
             quiet, _wait = await asyncio.to_thread(self._output_scan.judge, session_path)
         if not quiet:
+            # A folder taken away since the take was listed also reads as a changed beat; it is not a recorder.
+            if not await asyncio.to_thread(session_path.is_dir):
+                raise CoordinatorBusyError(SESSION_GONE)
             raise CoordinatorBusyError(SESSION_OPEN_ELSEWHERE)
         service = _RecordingService(self._scan_config_factory())
         # Whether the beat that stops when this service closes was this process's own. It was not when the
@@ -967,8 +978,8 @@ class RecordingSessionCoordinator:
                 service.discard_pending(episode_id) if discard else service.recover_episode(episode_id)
             )
         finally:
-            # The second service exists for this one step: it is closed whatever happened, and the list is read
-            # again so it shows what the take is now. Neither may hide what the step did.
+            # The second service exists for this one step: it is closed whatever happened, and a read is asked
+            # for so the list shows what the take is now. Neither may hide what the step did.
             try:
                 closed = await service.close()
                 if not closed.released:
@@ -979,8 +990,8 @@ class RecordingSessionCoordinator:
                     # this its own beat would hide the session's other takes for a watch time.
                     self._output_scan.note_closed(session_path)
             finally:
-                await self.refresh_pending()
-        # What the step did is reported whatever became of the read.
+                self._refresh_pending_soon()
+        # What the step did is reported without waiting for the read.
         self._forget_earlier(result)
         self._emit_result(result)
         return result
@@ -1087,6 +1098,16 @@ class RecordingSessionCoordinator:
             if self._output_scan.first_looks() and (self._second_look is None or self._second_look.done()):
                 self._second_look = asyncio.create_task(self._look_again(self._output_scan.watch_seconds))
 
+    def _refresh_pending_soon(self) -> None:
+        """Start a read of the takes left behind without waiting for it.
+
+        For an owned operation: awaited there, the read queues behind one in flight and Record stays refused
+        for as long as a slow output takes to walk.
+        """
+        task = asyncio.create_task(self.refresh_pending())
+        self._asked_reads.add(task)
+        task.add_done_callback(self._asked_reads.discard)
+
     async def _look_again(self, delay: float) -> None:
         """Read the output once more after ``delay``: the second look at the sessions just seen for the first
         time, which is the one that can list their takes."""
@@ -1129,6 +1150,7 @@ class RecordingSessionCoordinator:
         service = self._service
         if service is not None:
             session = service.snapshot().session
+            left = service.pending_episodes()
             close_result = await service.close()
             if not close_result.released:
                 # self._service deliberately stays pointing at the
@@ -1143,8 +1165,14 @@ class RecordingSessionCoordinator:
                 # The beat that just stopped was this process's own, so the session needs no second look.
                 self._output_scan.note_closed(session.session_path)
             # A take the closed session left pending is now an earlier session's, reachable only by this list.
-            # The read is best effort: the batch rotates whether or not the output could be read.
-            await self.refresh_pending()
+            # It is put there as it was last known and a read is asked for, not awaited: the batch rotates
+            # whether or not the output can be read, and without waiting behind a read in flight.
+            known = {p.episode_id for p in self._earlier_pending or ()}
+            self._earlier_pending = (
+                *(self._earlier_pending or ()),
+                *(p for p in left if p.episode_id not in known),
+            )
+            self._refresh_pending_soon()
         if self.on_batch_rotated is not None:
             self.on_batch_rotated()
 
@@ -1164,6 +1192,8 @@ class RecordingSessionCoordinator:
             return await asyncio.shield(self._close_task)
         if self._second_look is not None:
             self._second_look.cancel()
+        for read in tuple(self._asked_reads):
+            read.cancel()
         self._closing = True
         self._final_close = final
         self._close_task = asyncio.create_task(self._close_impl())

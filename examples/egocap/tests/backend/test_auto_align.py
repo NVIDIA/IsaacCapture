@@ -8,6 +8,7 @@ import asyncio
 import json
 import logging
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -24,7 +25,7 @@ from egocap.recording.episode_layout import (
     episode_dir_names,
     write_manifest,
 )
-from egocap_web import auto_align
+from egocap_web import auto_align, session_locks
 from egocap_web.auto_align import AutoAligner
 from egocap_web.session_locks import ALIGNER, CORRECTION, SessionLocks
 from recording_service import Disposition, EpisodeResult, QcDecision
@@ -55,6 +56,11 @@ if "crash" in group.name:
     sys.exit(3)
 if "says" in group.name:
     print(f"aligned episode_{slot}: 46 of 48 frames, no camera lag taken off")
+if "chatty" in group.name:
+    for row in range(500):
+        print(f"a library's progress line {row}")
+    print("aligned " + "x" * 5000)
+    print()
 (group.with_name(group.name + "_aligned") / f"episode_{slot}").mkdir(parents=True)
 """
 
@@ -504,6 +510,47 @@ async def test_a_queued_episode_does_not_start_while_its_session_is_being_correc
     assert locks.acquire(group.resolve(), CORRECTION) is None
 
 
+async def test_waiting_for_a_session_being_corrected_asks_the_filesystem_nothing_on_the_event_loop(
+    tmp_path, stub_tool, monkeypatch
+):
+    monkeypatch.setattr(auto_align, "_LOCK_RETRY_SECONDS", 0.01)
+    locks = SessionLocks()
+    aligner = AutoAligner(tmp_path, "head", locks)
+    group = tmp_path / "group"
+    group.mkdir()
+    assert locks.acquire(group.resolve(), CORRECTION) is None
+    loop_thread, asked_on_loop, real_stat = threading.get_ident(), [], session_locks.os.stat
+
+    def stat(path, *args, **kwargs):
+        if threading.get_ident() == loop_thread:
+            asked_on_loop.append(path)
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(session_locks.os, "stat", stat)
+    aligner.submit(_result(index=1, final_path=group / "episode_1"))
+    task = asyncio.create_task(aligner.run())
+    await asyncio.sleep(0.3)  # many tries at the lock
+    held_while_waiting = list(asked_on_loop)
+    locks.release(group.resolve())
+    await _until(lambda: (tmp_path / "group_aligned" / "episode_1").is_dir())
+    await asyncio.wait_for(aligner.close(task, 5), 10)
+    assert held_while_waiting == []
+
+
+def test_a_lock_taken_with_its_identity_is_the_same_lock_and_asks_the_filesystem_nothing(tmp_path, monkeypatch):
+    locks = SessionLocks()
+    session = tmp_path / "session"
+    session.mkdir()
+    key = session_locks.identity(session)
+    monkeypatch.setattr(session_locks.os, "stat", lambda *_a, **_k: pytest.fail("the filesystem was asked"))
+    assert locks.acquire(session, ALIGNER, key=key) is None
+    assert locks.acquire(session, CORRECTION, key=key) == ALIGNER
+    monkeypatch.undo()
+    assert locks.acquire(session, CORRECTION) == ALIGNER
+    locks.release(session)
+    assert locks.acquire(session, CORRECTION) is None
+
+
 def test_a_session_lock_has_one_holder_and_keeps_nothing_once_released(tmp_path):
     locks = SessionLocks()
     one, other = tmp_path / "one", tmp_path / "other"
@@ -578,6 +625,24 @@ async def test_a_summary_the_tool_printed_is_carried_in_the_log_line_and_no_summ
         "session_a episode 1 was time-aligned (aligned episode_1: 46 of 48 frames, no camera lag taken off)",
         "session_a episode 2 was time-aligned",
     ]
+
+
+async def test_only_the_last_line_the_tool_printed_is_logged_and_no_more_than_a_bounded_length_of_it(
+    tmp_path, stub_tool, caplog
+):
+    """A tool that prints before its summary, or a summary of any length, cannot fill the backend's log."""
+    aligner = AutoAligner(tmp_path, "head")
+    aligner.submit(_result(index=1, final_path=tmp_path / "chatty" / "episode_1"))
+    task = asyncio.create_task(aligner.run())
+    with caplog.at_level(logging.INFO, logger=auto_align.logger.name):
+        await aligner.close(task, 30)
+    assert [record.getMessage() for record in caplog.records] == [
+        "session_a episode 1 was time-aligned (aligned "
+        + "x" * (auto_align._MAX_SUMMARY_CHARS - len("aligned "))
+        + ")"
+    ]
+    assert auto_align._summary_line(b"") == auto_align._summary_line(b" \n\n") == ""
+    assert auto_align._summary_line(b"first\r\n  last  \n") == "last"
 
 
 async def test_an_episode_the_tool_refuses_is_marked_with_its_reason_and_left_unaligned(tmp_path):

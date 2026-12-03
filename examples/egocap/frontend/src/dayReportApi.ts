@@ -106,6 +106,9 @@ export interface ReportSession {
    * read, or one found in a session folder it was not written for (a folder copied or renamed by hand). A session
    * whose records cannot be listed at all has one line that names no file. */
   problems: string[];
+  /** What the backend noticed about the session that is no uncounted record, one sentence each: takes of one
+   * folder that carry more than one studio. Empty from a backend that sends none. */
+  notes: string[];
 }
 
 export interface DayReport {
@@ -232,7 +235,7 @@ function parseEpisode(value: unknown): ReportEpisode {
 /** One session with its takes read by `parseEpisode`. */
 function parseSession(value: unknown): ReportSession {
   if (!isRecord(value) || !Array.isArray(value.episodes) || !isRecord(value.by_disposition)) throw new SettingsParseError("day report is malformed");
-  return { ...(value as unknown as ReportSession), episodes: value.episodes.map(parseEpisode), problems: sentences(value.problems) };
+  return { ...(value as unknown as ReportSession), episodes: value.episodes.map(parseEpisode), problems: sentences(value.problems), notes: sentences(value.notes) };
 }
 
 /** Checks the parts the dialog reads without guarding, and fills in what a backend of another version leaves out. */

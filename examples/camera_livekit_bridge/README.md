@@ -63,7 +63,8 @@ Between the receiver's IPC buffer and the encoder the picture can pass through a
 copy. None run by default. `--gpu-step [STREAM:]NAME[=ARGS]` adds one, repeatable; steps run in the order given, each
 on the picture the one before it produces, and a stream's own `:DIV` downscale shrinks the result afterwards. With
 `STREAM:` (the `NAME` of a `--stream`) the step is added to that stream only; without it, to every stream. A step for
-a stream that no `--stream` names is an error at start.
+a stream that no `--stream` names is an error at start, as are a value no step can be made from and, with more than
+one `--stream`, a `rectify` that names no stream.
 
 | Step | Arguments | Purpose |
 | --- | --- | --- |
