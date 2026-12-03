@@ -35,6 +35,10 @@ CHILD = textwrap.dedent(
     stuck = os.environ.get("CHILD_STUCK", "cam_b" if scenario == "stuck" else "")
     stuck = stuck.split(",")
     start_fail = os.environ.get("CHILD_START_FAIL")
+    # What that start() raises: IndexError (a bad sensor_id) or anything else.
+    start_error = {"RuntimeError": RuntimeError, "OSError": OSError}.get(
+        os.environ.get("CHILD_START_ERROR"), IndexError
+    )
     rendered = threading.Event()
 
 
@@ -157,6 +161,8 @@ CHILD = textwrap.dedent(
         def start(self):
             event(f"{self.spec.name}.start")
             if self.spec.name == start_fail:
+                if start_error is not IndexError:
+                    raise start_error(f"{self.spec.name} start failed (synthetic)")
                 raise IndexError(
                     "Argus sensor_id 9 is out of range; Argus reports 8 camera device(s)"
                 )
@@ -405,6 +411,64 @@ def test_stuck_source_in_start_rollback_exits_bounded(tmp_path):
     assert "cam_c.start" not in events
     assert "session.destroy" not in events
     assert events[-1] == "launcher.exit"
+
+
+@pytest.mark.parametrize(
+    ("error", "mode"), [("RuntimeError", "xr"), ("OSError", "window")]
+)
+def test_stuck_rollback_with_propagating_start_error(tmp_path, error, mode):
+    # A start() failure other than the one-line IndexError propagates out of
+    # main(); a rollback stop that never returns must still be reported and
+    # end the run through the stuck exit, with that error printed.
+    proc = _start(
+        tmp_path,
+        "start_fail",
+        mode=mode,
+        env={
+            "CHILD_STOP_TIMEOUT_S": str(STOP_TIMEOUT_S),
+            "CHILD_STUCK": "cam_a",
+            "CHILD_START_FAIL": "cam_b",
+            "CHILD_START_ERROR": error,
+        },
+    )
+    code, output = _finish(proc)
+
+    assert code == 1, output
+    stuck = (
+        f"camera_viz: error: source 'cam_a' did not stop within {STOP_TIMEOUT_S:g}s; "
+        "exiting without waiting for it"
+    )
+    assert output.count("did not stop within") == 1, output
+    lines = output.splitlines()
+    assert lines.index(stuck) < lines.index("Traceback (most recent call last):"), (
+        output
+    )
+    assert lines[-1] == f"{error}: cam_b start failed (synthetic)", output
+    events = _events(output)
+    assert "cam_c.start" not in events
+    assert "session.destroy" not in events
+    assert "main.return 1" not in events
+
+
+def test_two_stuck_sources_are_named_in_one_plural_line(tmp_path):
+    proc = _start(
+        tmp_path,
+        "start_fail",
+        env={
+            "CHILD_STOP_TIMEOUT_S": str(STOP_TIMEOUT_S),
+            "CHILD_STUCK": "cam_a,cam_b",
+            "CHILD_START_FAIL": "cam_c",
+        },
+    )
+    code, output = _finish(proc)
+
+    assert code == 1, output
+    # Rolled back in reverse start order.
+    assert (
+        "camera_viz: error: sources 'cam_b', 'cam_a' did not stop within "
+        f"{STOP_TIMEOUT_S:g}s; exiting without waiting for them"
+    ) in output.splitlines(), output
+    assert output.count("did not stop within") == 1, output
 
 
 def test_error_in_flight_at_stuck_exit_is_printed(tmp_path):
