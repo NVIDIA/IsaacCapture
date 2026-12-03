@@ -353,6 +353,41 @@ says at its top when a station runs with the rule off or weakened.
   runs with. The marker's own tests run in real time with shortened times, so one can fail on a machine that stalls
   at the wrong moment. The page was run against the mock stack only.
 
+## Time-aligned copies
+
+On a station whose file names an index camera, each kept take is time-aligned in the background after it is
+kept, and the aligned copy is written beside the take's session, in `<session>_aligned`. The recorded take is
+only read. The page says what became of each take's alignment in two places: under the take's outcome, above the
+cameras, and in the **Alignment** column of End of day.
+
+| The page says | What it means | What happens next |
+| --- | --- | --- |
+| Waiting | The take is queued behind others, or the backend has not taken it up yet. | It is aligned when its turn comes; a take nothing has queued is taken at the next start of the backend. |
+| Aligning | Its copy is being made now. | Nothing to do. |
+| Aligned | The copy is there. | Nothing to do. |
+| Failed | An attempt did not finish, for a cause that is not the take: it took too long and was stopped, the take's record could not be read, the aligner stopped, or a file of the session was written by newer software. The reason is under the word, with how often it was tried. | It is tried again by itself after one minute, then after two, four, eight and fifteen: six attempts, about half an hour. After the sixth it stays failed until **Align again** is pressed or the backend is started again, which tries every unaligned take once. |
+| Refused | The aligner decided the take cannot be aligned as it was recorded, and says why under the word (for example, a camera recorded without a qualified capture time). | Nothing by itself: the same take is refused every time. Press **Align again** once the cause is gone, such as after a software update. |
+| Not needed | The take is never aligned: the capture checks marked it bad (flagged or quarantined), or it was recorded without the timing evidence alignment goes by. The reason is on hover. | Nothing. |
+
+End of day says how many takes are left without a copy ("2 takes not aligned") above the sessions and in each
+session's summary line. The Upload tab and End of day's Upload card say when kept takes are uploaded without a
+time-aligned copy: a take whose alignment failed or was refused is uploaded as it was recorded, and its batch
+still reads "Uploaded".
+
+**Align again** is on a failed or a refused take in End of day and needs the control token. It forgets the
+take's failed attempts, or its refusal, and puts the take in the queue; the row then reads Waiting. It does not
+change the recorded take. It can be pressed while a take is being recorded: an alignment runs at low priority in
+a process of its own and has never waited for a take.
+
+A station with no index camera in its file aligns nothing, and shows no Alignment column.
+
+### Not yet verified on hardware
+
+The states, the retries, the time limit and Align again were exercised with a stand-in for the aligner's tool,
+with the real tool on synthetic takes, and with the page against fixtures. No real take has failed to align at
+a station. Not measured there: how long the alignment of a long real take takes against the limit of ten minutes
+plus twice the take's length, and whether an alignment running during a take costs that take any frames.
+
 ## One command for the whole stack
 
 `tools/start_system.py` deploys the camera sender to the Orin, then starts LiveKit, CaptureServer, the backend

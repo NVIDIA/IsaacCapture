@@ -177,6 +177,12 @@ What goes where:
 | Recorded with mock capture | Nowhere |
 | A corrected (rectified) copy of a take | Nowhere |
 
+A kept take whose time alignment failed or was refused has no aligned copy, and is uploaded without one: its
+batch still reads "Uploaded". While a listed batch holds such takes the tab says how many under its state
+("2 kept takes have no time-aligned copy, so they are uploaded without one."), and End of day's Alignment
+column says which and why, with **Align again** on each; see
+[Time-aligned copies](README.md#time-aligned-copies). A copy made after its take was uploaded is uploaded then.
+
 A take recorded with mock capture is a practice take: it stays on the station. While the station records from
 mock capture the tab says so, and a batch of nothing but such takes is listed as "Mock capture".
 

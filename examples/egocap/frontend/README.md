@@ -128,6 +128,11 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
   Escape and a click outside keep the take, and nothing is sent until *Discard* is pressed there. The open session's
   unresolved take stays on screen with its buttons even when the last result is about another take. Every other take
   that waits is counted in one line with *Review in End of day*.
+- **Time-aligned copies.** On a station that time-aligns its takes, the banner says under a kept take whether its
+  copy was made (`last_result.alignment`), in the warning colour when it failed or was refused, with the backend's
+  reason. End of day has an *Alignment* column with the same word and reason for every take, *Align again* on a
+  failed or a refused one (`alignAgain` in `dayReportApi.ts`), and the backend's count of takes left without a copy
+  above the sessions and in each session's summary line. The page composes none of these sentences.
 - `READY` is claimed only when the backend would admit a take **and** this browser has an operator name and the control token;
   until then it says `SET UP` and what is missing. A command in flight shows at once (`STOPPING` while a take is written,
   `RECOVERING` while a pending one is finished), because the backend's own phase only changes when the command finishes. A stale feed shows `NO FEED`, never a retained
