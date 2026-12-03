@@ -1179,6 +1179,12 @@ def test_no_core_file_is_written_once_a_key_is_held(monkeypatch):
     service_module._no_core_dumps()
 
 
+def test_a_system_with_no_core_file_limit_still_has_upload(monkeypatch):
+    """Windows has no ``resource`` module: the uploader is imported and run there without the limit."""
+    monkeypatch.setattr(service_module, "resource", None)
+    service_module._no_core_dumps()
+
+
 def test_tries_are_spaced_further_apart_each_time_and_never_the_same():
     waits = [service_module._backoff(attempt) for attempt in (1, 2, 3, 10)]
     assert (
