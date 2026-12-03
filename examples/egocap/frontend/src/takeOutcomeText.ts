@@ -75,10 +75,17 @@ export function counted(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
+/** True for a take Recover is never offered for: the backend holds a video encoder of it, so it cannot be
+ * finished. Wherever the page says how such a take is let go of, it names Discard alone. */
+export function onlyDiscarded(take: PendingTake): boolean {
+  return take.blocksNewBatch;
+}
+
 /** What follows from `take` holding Record: until when it is held, which for a take whose encoder outlived a kill
  * is another discard or, when that fails, the backend's restart. */
 export function holdsRecordWords(take: PendingTake): string {
-  return take.needsRestart ? "Record is held until this take is discarded or the backend is restarted." : "Record is held until this take is recovered or discarded.";
+  if (take.needsRestart) return "Record is held until this take is discarded or the backend is restarted.";
+  return onlyDiscarded(take) ? "Record is held until this take is discarded." : "Record is held until this take is recovered or discarded.";
 }
 
 /** What is said wherever a take, a new batch or a tool's start is held back by a take only a restart lets go of. */

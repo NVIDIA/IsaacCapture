@@ -24,7 +24,7 @@ import type { PendingTakeControls } from "./PendingTakesCard";
 import type { PendingTake } from "./recordingTypes";
 import { errorMessage } from "./settingsParts";
 import { TakeResultBody } from "./TakeOutcomeBanner";
-import { takeNumber } from "./takeOutcomeText";
+import { onlyDiscarded, takeNumber } from "./takeOutcomeText";
 
 /**
  * The page's takes that wait and its two commands for them, for whatever is drawn inside a calibration tool. The
@@ -39,6 +39,12 @@ export type HeldStart = "take" | "calibration";
 export const HOLDS_THE_RECORDER: Record<HeldStart, string> = {
   take: "The recorder starts no take, this tool's included, until this one is recovered or discarded. These are the recording page's own buttons for it.",
   calibration: "No glove calibration starts until this take is recovered or discarded. These are the recording page's own buttons for it.",
+};
+
+/** The same over a take Recover is never offered for, because the backend holds a video encoder of it. */
+export const HELD_UNTIL_DISCARDED: Record<HeldStart, string> = {
+  take: "The recorder starts no take, this tool's included, until this one is discarded. Discard is the recording page's own button for it.",
+  calibration: "No glove calibration starts until this take is discarded. Discard is the recording page's own button for it.",
 };
 
 /** The same over a take whose encoder outlived a kill: the page's Discard tries again, and a restart ends it. */
@@ -140,7 +146,7 @@ export function WaitingTake({ controls, holds = "take", onQuestionChange, onComm
             <span className="settings-note">{[take.sessionId, take.task, take.operator].filter((fact) => fact !== "").join(" · ")}</span>
           </h4>
           {take.reason !== "" && <p className="pending-take-reason">{take.reason}</p>}
-          <p className="settings-note">{(take.needsRestart ? HELD_UNTIL_RESTART : HOLDS_THE_RECORDER)[holds]}</p>
+          <p className="settings-note">{(take.needsRestart ? HELD_UNTIL_RESTART : onlyDiscarded(take) ? HELD_UNTIL_DISCARDED : HOLDS_THE_RECORDER)[holds]}</p>
           <PendingTakeActions
             take={take}
             blockedReason={controls.blockedReason}

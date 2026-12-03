@@ -245,7 +245,8 @@ describe("an interrupted take on the recording screen", () => {
   it("offers Discard for a take whose encoder did not confirm it finished, and says nothing of a restart", () => {
     area(heldSnapshot(takeWithVideoInDoubt()));
     const last = lastTake();
-    expect(last.lines[last.lines.length - 1]).toBe("Record is held until this take is recovered or discarded.");
+    // Recover is not offered for it, so the line names Discard alone.
+    expect(last.lines[last.lines.length - 1]).toBe("Record is held until this take is discarded.");
     const actions = within(last.block).getByRole("group", { name: "Take 1: what can be done" });
     expect(Array.from(actions.querySelectorAll("p")).map((line) => line.textContent)).toEqual([DISCARD_STOPS_ENCODER]);
     expect(within(actions).getAllByRole("button").map((button) => button.textContent)).toEqual(["Discard take 1"]);
