@@ -133,7 +133,9 @@ before any file is written. An existing derived episode is refused, never replac
   that says exactly no is a real take.
 - Whether the batch being recorded is a practice batch is the coordinator's, changed only in `new_batch` once
   the session before is released, and frozen into each take's record at its start. Do not add a way to set or
-  clear the mark on a take, and do not let a rotation that no operator chose, or a restart, leave practice.
+  clear the mark on a take, and do not let a rotation that no operator chose, a restart, a single key or a
+  command that names no kind leave practice: ending it is asked for outright, after a question. A change of
+  kind that cannot be noted on disk is refused, so the page and a restart never disagree.
 - The time aligner links a take's videos into its aligned copy. Upload holds a take for a file with a second
   name, and knows that one (`upload_plan._aligned_twin`). Anything else that gives a recorded file a second
   name gets its takes held: copy, or teach upload the place in that one function, with its tests.

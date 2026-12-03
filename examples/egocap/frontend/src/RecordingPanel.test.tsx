@@ -13,7 +13,7 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { RecordingPanel } from "./RecordingPanel";
+import { END_PRACTICE_QUESTION, RecordingPanel } from "./RecordingPanel";
 import { RecordingCommandUncertainError } from "./useCaptureSession";
 import type { RecordingSnapshot } from "./recordingTypes";
 import { RECORDER_CANNOT_WRITE, takeResult } from "./recordingTestDoubles";
@@ -1160,7 +1160,7 @@ describe("Settings owns recording shortcuts", () => {
   it("says for as long as the batch is a practice batch that its takes are never uploaded", () => {
     const { rerender } = render(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot({ practice: true, savedCount: 2 })} actions={{}} />);
     const chip = screen.getByRole("status");
-    expect(chip.textContent).toBe("Practice batchTakes recorded now stay on this station and are never uploaded. Press New batch to record real data.");
+    expect(chip.textContent).toBe("Practice batchTakes recorded now stay on this station and are never uploaded. New batch starts another practice batch.End practice");
     // The batch's own count says what it counts.
     expect(statusText()).toMatch(/Practice takes saved: 2/);
     // While a take of the batch is recorded the mark stands as it did.
@@ -1180,5 +1180,69 @@ describe("Settings owns recording shortcuts", () => {
     // Before the first snapshot nothing is claimed either way.
     rerender(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={null} actions={{}} />);
     expect(document.querySelector(".practice-chip")).toBeNull();
+  });
+
+  it("keeps practice on New batch and the r key, and offers no second way to start practice while in it", async () => {
+    const onNewBatch = vi.fn().mockResolvedValue({ outcome: "ok", reason: null });
+    render(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot({ practice: true })} actions={{ onNewBatch }} />);
+    expect(screen.queryByRole("button", { name: "New practice batch" })).toBeNull();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /new batch \(r\)/i }));
+    });
+    expect(onNewBatch).toHaveBeenLastCalledWith({ batchId: "b1" }, true);
+    await act(async () => {
+      fireEvent.keyDown(window, { key: "r" });
+    });
+    expect(onNewBatch).toHaveBeenLastCalledWith({ batchId: "b1" }, true);
+    // No press so far said that practice ends.
+    expect(onNewBatch.mock.calls.every(([, practice]) => practice === true)).toBe(true);
+  });
+
+  it("ends practice only after its question is answered, and says what follows before it is", async () => {
+    const onNewBatch = vi.fn().mockResolvedValue({ outcome: "ok", reason: null });
+    const { rerender } = render(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot({ practice: true })} actions={{ onNewBatch }} />);
+    fireEvent.click(screen.getByRole("button", { name: "End practice" }));
+    // The first press only asks.
+    expect(onNewBatch).not.toHaveBeenCalled();
+    expect(screen.getByText(END_PRACTICE_QUESTION)).not.toBeNull();
+    expect(END_PRACTICE_QUESTION).toMatch(/Takes recorded from now on are data: they are uploaded/);
+    // Staying sends nothing and takes the question away.
+    fireEvent.click(screen.getByRole("button", { name: "Stay in practice" }));
+    expect(onNewBatch).not.toHaveBeenCalled();
+    expect(screen.queryByText(END_PRACTICE_QUESTION)).toBeNull();
+    // The r key, pressed while the question stands, still starts a practice batch and nothing else.
+    fireEvent.click(screen.getByRole("button", { name: "End practice" }));
+    await act(async () => {
+      fireEvent.keyDown(window, { key: "r" });
+    });
+    expect(onNewBatch).toHaveBeenLastCalledWith({ batchId: "b1" }, true);
+    // The answer is what ends practice.
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "End practice and record data" }));
+    });
+    expect(onNewBatch).toHaveBeenLastCalledWith({ batchId: "b1" }, false);
+    expect(onNewBatch.mock.calls.filter(([, practice]) => practice === false)).toHaveLength(1);
+    // In the real batch that follows there is no mark and no question, and a later practice batch starts unasked.
+    rerender(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot({ batchId: "b2" })} actions={{ onNewBatch }} />);
+    expect(document.querySelector(".practice-chip")).toBeNull();
+    rerender(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot({ batchId: "b3", practice: true })} actions={{ onNewBatch }} />);
+    expect(screen.queryByText(END_PRACTICE_QUESTION)).toBeNull();
+  });
+
+  it("holds the way out of practice while a take is being recorded", () => {
+    const onNewBatch = vi.fn();
+    const recording = activeSnapshot({ practice: true, episodePhase: "RECORDING", currentEpisodeId: "e1", currentEpisodeElapsedMs: 0 });
+    const { rerender } = render(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={recording} actions={{ onNewBatch }} />);
+    const end = screen.getByRole("button", { name: "End practice" }) as HTMLButtonElement;
+    expect(end.disabled).toBe(true);
+    expect(end.title).toMatch(/stop\/save or discard the current take first/i);
+    // Asked while idle, the answer is held too once a take runs.
+    rerender(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot({ practice: true })} actions={{ onNewBatch }} />);
+    fireEvent.click(screen.getByRole("button", { name: "End practice" }));
+    rerender(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={recording} actions={{ onNewBatch }} />);
+    const answer = screen.getByRole("button", { name: "End practice and record data" }) as HTMLButtonElement;
+    expect(answer.disabled).toBe(true);
+    fireEvent.click(answer);
+    expect(onNewBatch).not.toHaveBeenCalled();
   });
 });

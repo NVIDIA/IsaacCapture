@@ -189,18 +189,24 @@ trial of a new set-up. It is recorded with the real devices and is like any othe
 **nothing of it ever leaves the station.**
 
 - **Start one** on the recording page with **New practice batch**, beside New batch. The batch that was open
-  ends, as with New batch. What a batch is, is chosen as it starts and cannot be changed afterwards.
+  ends, as with New batch. What a batch is, is chosen as it starts and cannot be changed afterwards. If the
+  station cannot note the practice batch on its recordings disk, it refuses to start one and says so: the
+  batch is then still a real batch, and the page does not say practice.
 - **While it lasts** the recording page shows a standing mark, "Practice batch", above the Record button and
-  beside the recording state at the top, so that nobody records real data into it by mistake. The batch's
-  count reads "Practice takes saved".
+  beside the recording state at the top, all the time, so that nobody records real data into it by mistake.
+  The batch's count reads "Practice takes saved". **New batch** and the `r` key start another practice batch.
 - **Every take recorded in it** is marked as practice in its own record when it starts. It is recorded,
   checked, kept, flagged or rejected and time-aligned like a real take, so that practice shows what a real
   take would have shown. The mark cannot be taken off: a practice take never becomes data, and a take
   recorded in a real batch cannot be made a practice take afterwards.
-- **Leave it** with **New batch** (or the `r` key): the next take is real data again. A batch that the station
-  ends by itself (a change of station, new glove calibration files) is followed by another practice batch,
-  and so is a restart of the station's services: the station goes on in practice, with its mark on the page,
-  until you press New batch. Leaving practice is always your own press.
+- **Practice lasts until you end it on purpose.** Press **End practice** in the mark. The page asks "End
+  practice? Takes recorded from now on are data: they are uploaded like every other take.", and only **End
+  practice and record data** ends it; **Stay in practice** changes nothing. Nothing else ends practice: not
+  New batch or the `r` key, not a batch the station ends by itself (a change of station, new glove
+  calibration files), not End of day, not a restart of the station's services, and not a page that was open
+  since before an update. A station left in practice in the evening is in practice the next morning, with
+  its mark on the page. If the station cannot remove its note of practice from the recordings disk, it
+  refuses to end practice and says so.
 - **Upload.** A practice take is never uploaded, by Upload now, by "Upload automatically", by a retry or after
   the destination was changed. The Upload tab says how many practice takes are held back, lists the batch as
   "Practice", and the day's report says "Practice: never uploaded" for each. End of day leaves an open practice
@@ -717,13 +723,17 @@ All are in [`pyproject.toml`](pyproject.toml), the two runtime ones as regular d
   (`RecordingSessionCoordinator.practice`), changes it only in `new_batch` once the session of the batch
   before is released, and hands it to every take's start. So one recording session holds takes of one kind,
   no command of a take can set or clear it, and nothing rewrites it afterwards. `new_batch(practice=None)`,
-  which every rotation that no operator chose uses, keeps what the batch before was; the page's command says
-  true or false, and a page that says nothing starts a real batch. A practice batch is also noted in a small
-  file under the recording output (`recording_session.PRACTICE_MARKER`), written as the batch starts and
-  removed when a real one does, so that a backend that starts again goes on in practice; a note that cannot
-  be looked at is taken for one that is there. A note that could not be written or removed is logged, and
-  the batch is what the operator chose all the same. Only a record that says exactly `false` is
-  a real take: any other word there keeps the take on the station. What counts as practice has one reading,
+  which every rotation that no operator chose uses, keeps what the batch before was, and so does a command
+  of the page that names no kind (a page from before practice batches). The page sends `true` from New batch
+  while in practice and `false` only from End practice, once its question was answered. A practice batch is
+  also noted in a small file under the recording output (`recording_session.PRACTICE_MARKER`), written whole
+  (beside its place, synced, renamed) as the batch starts and removed when practice ends, so that a backend
+  that starts again goes on in practice; a note that cannot be looked at is taken for one that is there. A
+  change of kind whose note cannot be written or removed is refused (`PRACTICE_NOT_NOTED`,
+  `PRACTICE_NOT_CLEARED`, each with a sentence in `recording_command.py`), and the kind in memory stays what
+  it was: what the page shows and what a restart finds never differ. Only a record that says exactly `false`
+  is a real take: any other word there keeps the take on the station, and a record of version 7 that lacks
+  the word is refused by `read_manifest` as unreadable, so it is reported and never sent. What counts as practice has one reading,
   `egocap.analytics.day_report.is_practice`, which the day's report and upload both ask.
 - A practice take is time-aligned like any kept take. Its aligned copy is never uploaded either: copies are
   sent only for takes the plan lists.

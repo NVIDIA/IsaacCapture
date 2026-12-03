@@ -240,7 +240,8 @@ export interface RecordingActions {
   onStopEpisode?: (target: RecordingEpisodeIdentity) => Promise<RecordingCommandResult>;
   onDiscardEpisode?: (target: RecordingEpisodeIdentity) => Promise<RecordingCommandResult>;
   /** Ends the batch and starts the next one, as a practice batch when `practice` is true and as a real one
-   * otherwise. What a batch is cannot be changed once it has started. */
+   * otherwise. What a batch is cannot be changed once it has started. The page sends `false` from a practice
+   * batch only through End practice, after its question was answered. */
   onNewBatch?: (target: RecordingBatchIdentity, practice: boolean) => Promise<RecordingCommandResult>;
   /** Finishes a pending take: runs its checks if they did not run, then keeps, quarantines, rejects or closes it
    * as they decide. "ok" means the step ran; what became of the take is the next snapshot's `lastResult`. */

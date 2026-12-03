@@ -2526,6 +2526,15 @@ below for the narrow/stacked layout). */
   color: var(--text-secondary);
 }
 
+.practice-chip-question {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  flex-basis: 100%;
+  font-weight: 600;
+}
+
 .op-practice {
   padding: 2px 9px;
   border: 2px dashed var(--warning);

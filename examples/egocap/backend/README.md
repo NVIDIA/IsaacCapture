@@ -322,8 +322,9 @@ and the note stays in the backend log.
   was what failed, otherwise how many frames it recorded and about how many a take of that length holds.
 - `practice` says whether the batch is a practice batch: every take recorded in it is marked as practice in
   its own record and never uploaded. `new_batch` takes `practice` (true or false; left out, the batch that
-  starts is a real one), and nothing else changes it. A practice batch is noted in `.egocap/practice-batch`
-  under the recording output, so a backend that starts again goes on in practice: see
+  starts is of the kind the one before it was), and nothing else changes it. A practice batch is noted in
+  `.egocap/practice-batch` under the recording output, so a backend that starts again goes on in practice; a
+  change of kind whose note cannot be written or removed is refused with a sentence: see
   [`../UPLOAD.md`](../UPLOAD.md#practice-batches).
 - `saved_count` counts good takes only; `flagged_count`, `quarantined_count` and `rejected_count` count the rest
   of the batch. A take of an earlier session resolved from the page sets `last_result` and adds to no count.
