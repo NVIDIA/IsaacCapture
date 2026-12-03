@@ -39,14 +39,9 @@ enum class ClockSource
     OneWay, //!< frame-header minimum only, no PINGs (A/B baseline)
 };
 
-//! Highest BridgeOptions::wrist_rate_hz the bridge accepts. Higher rates only spin the run loop, and from 1e9 Hz on the
-//! wrist period is 0 ns.
-constexpr int kMaxWristRateHz = 1000;
-
 struct BridgeOptions
 {
     core::Endpoint listen{ "0.0.0.0", remote_plugin_session::kDefaultBridgePort };
-    int wrist_rate_hz = 90; //!< 1..kMaxWristRateHz
     int max_clients = 8;
     //! Samples whose mapped time is older than this are dropped instead of pushed.
     std::optional<std::chrono::milliseconds> max_sample_age{ 250 };

@@ -58,6 +58,9 @@ std::shared_ptr<spdlog::logger> logger()
     return isaaccapture::Logger::get("isaaccapture.plugins.remote_device_bridge.BridgeServer");
 }
 
+//! WRIST_SAMPLEs per second, each for both hands, while the client's pull channel is open and HELLO declared a wrist
+//! source.
+constexpr int kWristRateHz = 90;
 //! The OpenXR app name of a client whose HELLO carries none.
 constexpr const char* kDefaultAppName = "remote_device_bridge";
 constexpr std::chrono::milliseconds kAcceptPoll{ 200 };
@@ -209,7 +212,7 @@ public:
 
     void run(const std::atomic<bool>& stop)
     {
-        const auto period = std::chrono::nanoseconds(1'000'000'000 / m_options.wrist_rate_hz);
+        constexpr auto period = std::chrono::nanoseconds(1'000'000'000 / kWristRateHz);
         auto next_tick = std::chrono::steady_clock::now() + period;
         auto next_stats = std::chrono::steady_clock::now() + m_options.stats_period;
         std::optional<std::chrono::steady_clock::time_point> send_failed_deadline;
@@ -1023,15 +1026,9 @@ BridgeServer::BridgeServer(BridgeOptions options, SessionFactory session_factory
     {
         throw std::invalid_argument("BridgeServer requires a session factory");
     }
-    if (m_options.wrist_rate_hz <= 0 || m_options.max_clients <= 0 ||
-        (m_options.max_sample_age && m_options.max_sample_age->count() <= 0))
+    if (m_options.max_clients <= 0 || (m_options.max_sample_age && m_options.max_sample_age->count() <= 0))
     {
-        throw std::invalid_argument("BridgeOptions: wrist_rate_hz, max_clients and max_sample_age must be positive");
-    }
-    if (m_options.wrist_rate_hz > kMaxWristRateHz)
-    {
-        throw std::invalid_argument("BridgeOptions: wrist_rate_hz must be at most " + std::to_string(kMaxWristRateHz) +
-                                    ", got " + std::to_string(m_options.wrist_rate_hz));
+        throw std::invalid_argument("BridgeOptions: max_clients and max_sample_age must be positive");
     }
     if (m_options.max_schema_bytes == 0)
     {
@@ -1045,7 +1042,7 @@ BridgeServer::BridgeServer(BridgeOptions options, SessionFactory session_factory
     logger()->info(
         "remote_device_bridge listening on {}:{} (wrist {} Hz, process per client, max {}, max sample age {}, max "
         "schema {} bytes)",
-        m_options.listen.host, m_listener.local_port(), m_options.wrist_rate_hz, m_options.max_clients,
+        m_options.listen.host, m_listener.local_port(), kWristRateHz, m_options.max_clients,
         m_options.max_sample_age ? std::to_string(m_options.max_sample_age->count()) + " ms" : std::string("off"),
         m_options.max_schema_bytes);
     logger()->info("remote_device_bridge clock={}{}",

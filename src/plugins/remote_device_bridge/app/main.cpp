@@ -67,14 +67,11 @@ T parse_integer(std::string_view flag, const std::string& value, T min, T max = 
 void print_usage()
 {
     const remote_device_bridge::BridgeOptions defaults;
-    std::cout << "Usage: remote_device_bridge [--listen=<ip:port>]\n"
-                 "                            [--wrist-rate-hz=<n>] [--max-clients=<n>] [--max-sample-age-ms=<n>]\n"
+    std::cout << "Usage: remote_device_bridge [--listen=<ip:port>] [--max-clients=<n>] [--max-sample-age-ms=<n>]\n"
                  "                            [--max-schema-bytes=<n>] [--clock-source=two-way|one-way]\n"
                  "                            [--stats-csv=<path>]\n"
               << "  --listen             bind address (default " << defaults.listen.host << ":" << defaults.listen.port
               << ")\n"
-              << "  --wrist-rate-hz      wrist sample rate towards the client, 1 to "
-              << remote_device_bridge::kMaxWristRateHz << " (default " << defaults.wrist_rate_hz << ")\n"
               << "  --max-clients        concurrent clients; further ones get HELLO_ACK 'bridge full' (default "
               << defaults.max_clients << ")\n"
               << "  --max-sample-age-ms  drop samples older than this instead of pushing them; 0 = off (default "
@@ -96,11 +93,6 @@ remote_device_bridge::BridgeOptions parse_args(int argc, char** argv)
         if (auto value = flag_value(arg, "--listen"))
         {
             options.listen = remote_plugin_session::parse_endpoint(*value, remote_plugin_session::kDefaultBridgePort);
-        }
-        else if (auto value = flag_value(arg, "--wrist-rate-hz"))
-        {
-            options.wrist_rate_hz =
-                parse_integer<int>("--wrist-rate-hz", *value, 1, remote_device_bridge::kMaxWristRateHz);
         }
         else if (auto value = flag_value(arg, "--max-clients"))
         {
