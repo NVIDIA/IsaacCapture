@@ -246,14 +246,21 @@ def _refusal_reason(final: Path) -> str:
     return REFUSED_UNSAID if unfit else f"{reason[0].upper()}{reason[1:].rstrip('.')}."
 
 
-def _has_timing_evidence(final: Path, index_source: str) -> bool:
+def timing_evidence(final: Path, index_source: str) -> bool | None:
     """Whether the take at ``final`` carries qualified timing for the index camera and every source that took
-    part: the rule the worker's start-up scan goes by. Evidence that cannot be read is no evidence."""
+    part, by its own evidence; None when that cannot be read. Reads the session's file and the take's own
+    attributes, no recorded data."""
     try:
         index = int(final.name.removeprefix("episode_"))
         return all(episode_qualification(final.parent, index, index_source).values())
     except Exception:  # noqa: BLE001 - a session file of any shape, or none
-        return False
+        return None
+
+
+def _has_timing_evidence(final: Path, index_source: str) -> bool:
+    """Whether the take at ``final`` carries that evidence: the rule the worker's start-up scan goes by.
+    Evidence that cannot be read is no evidence."""
+    return timing_evidence(final, index_source) is True
 
 
 def _clock(at: float) -> str:

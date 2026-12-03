@@ -304,7 +304,7 @@ class AutoAligner:
             state = alignment_state.stated(alignment_state.NOT_NEEDED, alignment_state.MARKED_BAD)
         elif never is not None:
             state = alignment_state.stated(alignment_state.NOT_NEEDED, never)
-        elif not self._session_alignable:
+        elif not self._session_alignable or self._evidence_says_no(result.final_path):
             state = alignment_state.stated(alignment_state.NOT_NEEDED, alignment_state.NO_TIMING_EVIDENCE)
         elif not self._on:
             # Left alone by the station's choice; switching alignment on again finds it.
@@ -315,6 +315,15 @@ class AutoAligner:
                 _Job(result.session_id, result.episode_index, result.final_path, result.duration_seconds)
             )
         self._last = (result.episode_id, result.final_path, state)
+
+    def _evidence_says_no(self, final: Path) -> bool:
+        """Whether a kept take's own timing evidence says it cannot be aligned: a source that took part has no
+        qualified event time (a station with no tracking delay set, say). The scan at a start skips such a
+        take by the same reading, so the take reads "not needed" whichever of the two met it; handed to the
+        child it would be refused, and read as a fault. The session's cameras, noted when it opened, cannot
+        say this: they know nothing of the tracking sources. Evidence that cannot be read says nothing here,
+        and that take goes to the child, which files what it finds. Two small files are read."""
+        return alignment_state.timing_evidence(final, self._index_source) is False
 
     def _never_aligned(self, result: EpisodeResult) -> str | None:
         """Why a kept take is never aligned by what it was recorded as (a practice take, a calibration take),
