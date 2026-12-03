@@ -149,6 +149,10 @@ class WatchedLiveKitSource:
         take is feeding. The recorder asks before it stops the feed and writes the counts into the take."""
         return self._source.loss()
 
+    def stop_feeding(self) -> None:
+        """End the take's video at this instant, as the source does; the room is left by ``stop()``."""
+        self._source.stop_feeding()
+
     async def stop(self) -> None:
         """Stop feeding and leave the room; the frames noted are of a take that has ended."""
         try:

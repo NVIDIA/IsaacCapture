@@ -401,6 +401,26 @@ async def test_stop_is_idempotent_and_safe_before_prepare():
     assert FakeReceiver.instances[0].stops == 1
 
 
+async def test_ending_the_feed_stops_the_take_s_video_at_once_and_keeps_the_room_until_stop():
+    source = make_source([livekit_stream(16)])
+    source.stop_feeding()  # nothing is fed before a take: a no-op
+    streams = [livekit_stream(16)]
+    await prepare_with_frames(source, streams)
+    ingress = FakeIngress()
+    source.start(ingress, lambda message: None)
+    await asyncio.sleep(0)
+    # A frame reaches the feed in the step in which the take is stopped.
+    preload(streams)
+    source.stop_feeding()
+    for _ in range(10):
+        await asyncio.sleep(0)
+    assert ingress.offered == []
+    # The room is still joined, and what the take lost can still be read, until the source is stopped.
+    assert FakeReceiver.instances[0].stops == 0 and source.loss() is not None
+    await source.stop()
+    assert FakeReceiver.instances[0].stops == 1
+
+
 async def test_a_stalled_leave_does_not_block_teardown_and_finishes_in_the_background():
     streams = [livekit_stream(16)]
     source = make_source(streams, leave_timeout_s=0.01)

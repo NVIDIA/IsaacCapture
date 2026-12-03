@@ -254,10 +254,18 @@ class LiveKitRecordingFeed:
         loop = asyncio.get_running_loop()
         self._tasks = [loop.create_task(self._run(stream_id)) for stream_id in self._streams]
 
-    async def stop(self) -> None:
-        """Stop feeding. Frames already offered to the ingress stay with it."""
+    def end(self) -> None:
+        """End the feed at this instant: no frame is offered to the ingress once this has returned.
+
+        A cancelled task raises at its next step, before it can offer the frame it was waiting for. ``stop()``
+        waits for the tasks to end.
+        """
         for task in self._tasks:
             task.cancel()
+
+    async def stop(self) -> None:
+        """Stop feeding. Frames already offered to the ingress stay with it."""
+        self.end()
         for task in self._tasks:
             with contextlib.suppress(asyncio.CancelledError):
                 _ = await task
@@ -616,6 +624,15 @@ class LiveKitRecordingSource:
             },
             "tracking_semantics": _TRACKING_SEMANTICS,
         }
+
+    def stop_feeding(self) -> None:
+        """End the take's video at this instant; the room stays joined until ``stop()``.
+
+        The recorder closes the take's ingress in the same step, so the video and the tracking end together
+        and the feed never offers a frame to an ingress that refuses it. Does nothing when no take is fed.
+        """
+        if self._feed is not None:
+            self._feed.end()
 
     async def stop(self) -> None:
         """Stop feeding and leave the room. Safe to call at any point, including after a failed prepare."""

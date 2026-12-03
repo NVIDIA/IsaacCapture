@@ -298,6 +298,8 @@ class RecordingSessionCoordinator:
         self._livekit_source = livekit_source
         # The station's estimated delay per tracking source, applied to every take's tracking times.
         self._tracking_latency = dict(tracking_latency or {})
+        # The leave of the video room begun when the last take was cut, until it has ended.
+        self._room_leave: asyncio.Task[None] | None = None
         #: The clock-mapping evidence of the take in progress, gathered when its video source stops.
         self._timing_evidence: dict[str, Any] | None = None
         #: Per-stage counters of the take in progress (receiver loss, ingress queue), gathered when it stops.
@@ -401,7 +403,7 @@ class RecordingSessionCoordinator:
         if self._operation is not None:
             raise CoordinatorBusyError(f"{self._operation.value} already in progress")
         self._operation = kind
-        task: asyncio.Task[_T] = asyncio.create_task(make_coro())
+        task: asyncio.Task[_T] = asyncio.create_task(self._until_room_left(make_coro()))
         self._operation_task = task
 
         def _on_done(t: asyncio.Task[_T]) -> None:
@@ -419,6 +421,45 @@ class RecordingSessionCoordinator:
 
         task.add_done_callback(_on_done)
         return await asyncio.shield(task)
+
+    async def _until_room_left(self, work: Coroutine[Any, Any, _T]) -> _T:
+        """Run an operation's work, and end only once a leave of the video room it began has finished.
+
+        A take is cut and finished while its room is being left (``_leave_room``); the operation that follows,
+        the next take's join or a live check among them, still finds the room left, as it always did.
+        """
+        try:
+            return await work
+        finally:
+            await self._room_left()
+
+    def _leave_room(self) -> None:
+        """Begin leaving the video room without waiting for it; ``_room_left`` waits.
+
+        Leaving waits on the network, and nothing that finishes a take needs the room: the take is drained,
+        sealed and checked meanwhile.
+        """
+        if self._room_leave is None or self._room_leave.done():
+            self._room_leave = asyncio.create_task(self._leave_quietly())
+
+    async def _leave_quietly(self) -> None:
+        """Stop the video source and leave its room; what that raises is logged and fails neither a take
+        nor a shutdown."""
+        assert self._livekit_source is not None
+        try:
+            await self._livekit_source.stop()
+        except Exception:  # noqa: BLE001 -- the take's data is already cut; a failed leave must not cost it
+            logger.exception("leaving the video room failed")
+
+    async def _room_left(self) -> None:
+        """Wait for a leave of the video room that is under way; returns at once when there is none."""
+        leave = self._room_leave
+        if leave is None:
+            return
+        # Shielded: a cancelled waiter must not cancel the leave. The task stays referenced until it has ended.
+        await asyncio.shield(leave)
+        if self._room_leave is leave:
+            self._room_leave = None
 
     def _require_open(self) -> _RecordingService:
         if self._closing:
@@ -892,6 +933,12 @@ class RecordingSessionCoordinator:
         ingress = self._current_ingress
         if ingress is None:
             return _IngressRetirement(settled=True, failure=None)
+        # The take ends here, in one step with no await in it: the video feed first, so that it never offers a
+        # frame to an ingress that refuses it, then the ingress, which takes nothing more from capture. What
+        # was offered before this instant is the take; what the rest of this method waits for is not.
+        if self._livekit_source is not None:
+            self._livekit_source.stop_feeding()
+        ingress.close()
         # What the tracking times are, whatever media the take has: the same latency its conversion applied.
         evidence: dict[str, Any] = {"event_time": tracking_event_time(self._tracking_latency)}
         if self._livekit_source is not None:
@@ -902,8 +949,8 @@ class RecordingSessionCoordinator:
         self._timing_evidence = evidence
         receiver_loss = None if self._livekit_source is None else self._livekit_source.loss()
         if self._livekit_source is not None:
-            # The producer stops first, so nothing is offered to an ingress that is draining.
-            await self._livekit_source.stop()
+            # Begun now and waited for when the operation ends: the drain below does not wait for the network.
+            self._leave_room()
         settled = await ingress.stop()
         if not settled:
             return _IngressRetirement(
@@ -1265,6 +1312,8 @@ class RecordingSessionCoordinator:
             retirement = _IngressRetirement(settled=False, failure="ingress retirement raised during close")
             with contextlib.suppress(Exception):
                 retirement = await self._retire_current_ingress()
+            # Shutdown leaves no subscriber behind: the leave the retirement began is waited for here.
+            await self._room_left()
             if not retirement.settled:
                 # Genuinely still unresolved (e.g. a stuck conversion) --
                 # retained, not cleared, so a later close() retry can

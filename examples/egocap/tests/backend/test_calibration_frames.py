@@ -54,6 +54,9 @@ class Source:
         self.calls.append("loss")
         return {HEAD: {"received": 3, "missing_frames": 1}}
 
+    def stop_feeding(self) -> None:
+        self.calls.append("stop_feeding")
+
     async def stop(self) -> None:
         self.calls.append("stop")
         if self.stop_error is not None:
@@ -203,6 +206,12 @@ async def test_the_watched_source_passes_on_what_the_receiver_lost_which_the_rec
     assert source.calls == ["start", "loss"]
 
 
+def test_the_watched_source_ends_the_feed_through_the_source():
+    source = Source()
+    WatchedLiveKitSource(source, NewestFrames()).stop_feeding()
+    assert source.calls == ["stop_feeding"]
+
+
 def test_the_watched_source_answers_every_call_the_recorder_makes_of_its_livekit_source():
     # It stands where the source stood: a call the source gains and the watcher lacks fails the take that makes it.
     public = {
@@ -210,5 +219,5 @@ def test_the_watched_source_answers_every_call_the_recorder_makes_of_its_livekit
         for name, member in vars(LiveKitRecordingSource).items()
         if callable(member) and not name.startswith("_")
     }
-    assert public == {"prepare", "start", "loss", "timing_evidence", "stop"}
+    assert public == {"prepare", "start", "loss", "timing_evidence", "stop_feeding", "stop"}
     assert public <= {name for name in vars(WatchedLiveKitSource) if not name.startswith("_")}
