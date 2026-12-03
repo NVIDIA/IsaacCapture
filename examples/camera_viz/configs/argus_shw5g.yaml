@@ -26,11 +26,14 @@ cameras:
     sensor_mode: 0
     width: 2560
     height: 1984
-    fps: 60
+    fps: 60  # Argus capture runs at the sensor mode's rate; camera_streamer's encoder reads this
     gpu_id: 0
     acquire_timeout_ms: 4294967295  # CUDA_EGL_INFINITE_TIMEOUT
     repeat_capture: true
     full_range: false
+    # The layout observed with the Jetson AGX Thor JetPack 7 SENSING driver. On
+    # AGX Orin with the JetPack 6.2 SENSING SHW5G driver, QA observed correct
+    # colors with swap_uv: false (NVBug 7191305).
     swap_uv: true
     rtp:
       port: 5000
@@ -50,4 +53,6 @@ display:
     shw5g:                        # size defaults to 1.0 m wide × aspect-derived height
       lock_mode: lazy
       distance: 0.5
-      stereo_baseline_mm: 50.0
+      # XR on Jetson Orin: select H.264 as the web client's Video Codec, and
+      # uncomment the line below; the default OpenXR compositor leaves the plane black.
+      # compositor: televiz

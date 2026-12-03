@@ -447,6 +447,12 @@ Thor. Its tested settings use independent Argus sessions for sensors ``0`` and `
 stereo submits, and ``swap_uv: true`` for the observed SHW5G color layout. Some SENSING driver
 stacks also require running ``nvargus-daemon`` with ``enableCamInfiniteTimeout=1``.
 
+The ``swap_uv`` value depends on the camera driver. ``swap_uv: true`` is the layout observed with
+the Jetson AGX Thor JetPack 7 SENSING driver. On Jetson AGX Orin with the JetPack 6.2 SENSING SHW5G
+driver, QA observed correct colors with ``swap_uv: false``; if red and blue look swapped, flip the
+value. For XR on Orin, also select H.264 in the web client and set ``compositor: televiz`` on the
+camera's placement, as described in :ref:`camera-streaming-troubleshooting`.
+
 Other ready-to-edit configs include ``realsense.yaml``, ``synthetic.yaml``,
 ``synthetic_stereo.yaml``, ``synthetic_room.yaml``, ``synthetic_xr_3up.yaml``, and
 ``multi_camera.yaml`` in
@@ -621,8 +627,8 @@ panoramic sources look better on a curved surface: set ``shape`` per camera unde
        on the operator and follows them everywhere.
 
 Curved shapes exist only in XR mode — the viewer exits with an error in window mode. Stereo
-sources render per-eye textures on the same surface, and ``stereo_baseline_mm`` adds a per-eye
-pose shift (no effect on the equirect sphere at its default infinite radius).
+sources render per-eye textures on the same surface, and ``stereo_plane_distance_cm`` adds a
+per-eye pose shift (no effect on the equirect sphere at its default infinite radius).
 
 Surfaces are composited by the OpenXR runtime, which keeps them sharp under head motion and lets
 CloudXR stream them efficiently (see
