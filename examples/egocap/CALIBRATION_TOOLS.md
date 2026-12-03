@@ -1566,7 +1566,9 @@ replaces the pair capture runs with, capture restarts between takes to load it (
 hand"). The files are tried as they are: they must have been made by the glove software for this operator's hands
 with the gloves this station uses, and the backend does not read them, so it cannot tell whether they are a
 calibration at all. The gloves decide that when capture loads them. Record a take afterwards: a glove that did not
-take its file is then named in the tool (see "A glove that does not accept its file"). The tool refuses the files
+take its file is then named in the tool (see "A glove that does not accept its file"). At a station whose capture
+loads no glove calibration the tool stores the files and says nothing of a take, as for a calibration made here:
+no take there shows whether the gloves accept them. The tool refuses the files
 in words when one is missing, is not named `.mcal`, is empty or is larger than 1 MiB, and, as it refuses a
 calibration, without an operator name, while a take is being recorded or waits, while a calibration runs, and at a
 backend that was not given the folder; nothing is stored then. While the two files are being written no take

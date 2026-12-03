@@ -159,14 +159,18 @@ export function savedHint(operator: string, current: boolean): string {
 export const GIVEN_FILES_TITLE = "Use calibration files made with the glove software";
 
 /** What the operator is told before choosing files: what they must be, that they are tried as they are, and that
- * only a take shows whether the gloves took them. */
-export function givenFilesNote(operator: string): string {
-  return `If the glove software has already calibrated these gloves to ${operator}'s hands, choose its two .mcal files here, one for each glove, in place of the steps above. They are saved under ${operator}'s name and tried as they are, and they replace a calibration ${operator} has. This page cannot tell whether a file is a calibration: the gloves decide that when capture loads it, so record a take afterwards, and this tool then says if a glove did not accept its file.`;
+ * only a take shows whether the gloves took them. Only a station whose capture loads glove calibration files is
+ * told to record that take, as in `newOperatorHint`. */
+export function givenFilesNote(operator: string, usesGloves: boolean): string {
+  const tried = `If the glove software has already calibrated these gloves to ${operator}'s hands, choose its two .mcal files here, one for each glove, in place of the steps above. They are saved under ${operator}'s name and tried as they are, and they replace a calibration ${operator} has. This page cannot tell whether a file is a calibration: the gloves decide that when capture loads it`;
+  return usesGloves ? `${tried}, so record a take afterwards, and this tool then says if a glove did not accept its file.` : `${tried}, and this station's capture loads none.`;
 }
 
-/** What is said once the two files are stored. */
-export function givenFilesSaved(operator: string): string {
-  return `The two files are saved under ${operator}'s name. Record a take as ${operator}: it shows whether the gloves accept them.`;
+/** What is said once the two files are stored; a take shows whether the gloves accept them only where capture
+ * loads them. */
+export function givenFilesSaved(operator: string, usesGloves: boolean): string {
+  const saved = `The two files are saved under ${operator}'s name.`;
+  return usesGloves ? `${saved} Record a take as ${operator}: it shows whether the gloves accept them.` : `${saved} This station's capture loads no glove calibration, so no take here shows whether the gloves accept them.`;
 }
 
 /** The sentence for a chosen file too large to be a calibration file, said before anything is sent. */
@@ -848,7 +852,7 @@ export function GloveCalibrationDialog({ onClose, controlToken, operatorName, ba
           {gloves.can_save && (
             <section className="glovecal-given" aria-label={GIVEN_FILES_TITLE}>
               <h4 className="check-group">{GIVEN_FILES_TITLE}</h4>
-              <p className="settings-note">{givenFilesNote(forOperator)}</p>
+              <p className="settings-note">{givenFilesNote(forOperator, gloves.uses_gloves)}</p>
               <div className="settings-actions">
                 {GLOVE_SIDES.map((side) => (
                   <label key={side} className="glovecal-given-file">
@@ -880,7 +884,7 @@ export function GloveCalibrationDialog({ onClose, controlToken, operatorName, ba
               )}
               {givenSaved && (
                 <p className="settings-note tone-positive" role="status">
-                  {givenFilesSaved(forOperator)}
+                  {givenFilesSaved(forOperator, gloves.uses_gloves)}
                 </p>
               )}
             </section>
