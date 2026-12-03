@@ -129,3 +129,7 @@ class PoseSample:
     seq: int
     T_map_from_cam: np.ndarray
     flags: PoseFlags = PoseFlags.NONE
+    #: How many maps the tracker began before the one this pose is in. A
+    #: count, like ``StereoFrame.restarts``: the DISCONTINUITY mark on a new
+    #: map's first pose is lost to a consumer that skips that sample.
+    restarts: int = 0

@@ -19,6 +19,7 @@ aligner instead of blocking the pipeline.
 from __future__ import annotations
 
 import logging
+from typing import Optional
 
 import numpy as np
 
@@ -68,17 +69,20 @@ class GravityAligner:
     _GRACE_S = 5.0
 
     def __init__(self, window_s: float, base_align: np.ndarray) -> None:
-        self._window_ns = int(window_s * 1e9)
-        self._grace_ns = self._window_ns + int(self._GRACE_S * 1e9)
+        self._window_s = float(window_s)
         self._base = np.asarray(base_align, dtype=np.float64)
         self._R_cam_from_imu = None
         self._t0 = None  # first frame (grace anchor)
         self._n = 0
         self.restart()
 
-    def restart(self) -> None:
-        """Measure anew, from the next frame. The wait for an IMU that has
-        delivered nothing goes on; it does not begin again."""
+    def restart(self, window_s: Optional[float] = None) -> None:
+        """Measure anew, from the next frame, over ``window_s`` when one is
+        given. The wait for an IMU that has delivered nothing goes on; it
+        does not begin again."""
+        window_s = self._window_s if window_s is None else float(window_s)
+        self._window_ns = int(window_s * 1e9)
+        self._grace_ns = self._window_ns + int(self._GRACE_S * 1e9)
         if self._n:
             self._t0 = None
         self._t_first = None  # first frame with samples (window anchor)

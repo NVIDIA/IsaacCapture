@@ -12,7 +12,10 @@ import pytest
 
 from isaaccapture_examples.televiz.pipeline.config import CorrectionsConfig
 from isaaccapture_examples.televiz.pipeline.messages import PoseFlags, TrackedFrame
-from isaaccapture_examples.televiz.stages.pose_corrections import PoseCorrections
+from isaaccapture_examples.televiz.stages.pose_corrections import (
+    RECENTER_GRAVITY_S,
+    PoseCorrections,
+)
 from isaaccapture_examples.televiz.stages.pose_cuvslam import WORLD_ALIGN
 
 FRAME_NS = 33_333_333
@@ -247,6 +250,45 @@ def test_a_measured_up_direction_is_measured_again_in_a_new_map():
     assert flags & PoseFlags.GRAVITY_ALIGNED and flags & PoseFlags.DISCONTINUITY
     np.testing.assert_allclose(gravity_of(c2w, 20), [0.0, 1.0, 0.0], atol=1e-9)
     assert not outs[32][1] & PoseFlags.DISCONTINUITY
+
+
+def held_frames(corrections, numbers, tilt_deg):
+    """How many of the frames ``numbers`` are held before one is published,
+    and what that one publishes."""
+    held = 0
+    for n in numbers:
+        out = corrections.apply(
+            frame(n, odometry=pose(), accel=pitched_reading(tilt_deg))
+        )
+        if out is not None:
+            return held, out
+        held += 1
+    raise AssertionError("nothing was published")
+
+
+def test_a_restart_may_measure_the_up_direction_over_a_shorter_window():
+    """As the operator's recenter asks for. The camera is level in the first
+    map and pitched by 20 degrees when the second begins."""
+    corrections = PoseCorrections(CorrectionsConfig(gravity_align_s=2.0), WORLD_ALIGN)
+    held, _ = held_frames(corrections, range(100), 0)
+    assert 2.0 <= held * FRAME_NS / 1e9 < 2.1
+    corrections.restart(RECENTER_GRAVITY_S)
+    held, (c2w, flags) = held_frames(corrections, range(100, 200), 20)
+    assert RECENTER_GRAVITY_S <= held * FRAME_NS / 1e9 < RECENTER_GRAVITY_S + 0.1
+    assert flags & PoseFlags.GRAVITY_ALIGNED and flags & PoseFlags.DISCONTINUITY
+    np.testing.assert_allclose(gravity_of(c2w, 20), [0.0, 1.0, 0.0], atol=1e-9)
+    # A restart that names no window measures over the config's again.
+    corrections.restart()
+    held, _ = held_frames(corrections, range(200, 300), 0)
+    assert 2.0 <= held * FRAME_NS / 1e9 < 2.1
+
+
+def test_a_restart_never_measures_for_longer_than_the_config_says():
+    corrections = PoseCorrections(CorrectionsConfig(gravity_align_s=0.2), WORLD_ALIGN)
+    held_frames(corrections, range(50), 0)
+    corrections.restart(RECENTER_GRAVITY_S)
+    held, _ = held_frames(corrections, range(50, 100), 0)
+    assert 0.2 <= held * FRAME_NS / 1e9 < 0.3
 
 
 def test_a_measurement_under_way_when_a_new_map_begins_is_begun_again():
