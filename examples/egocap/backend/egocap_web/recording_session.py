@@ -357,7 +357,14 @@ class RecordingSessionCoordinator:
         self.on_episode_starting: Callable[[], None] | None = None
         # The starts that were asked for and have not been answered yet.
         self._takes_asked = 0
+        #: Called when a take's data begins: where the take was asked for when its cameras all come through
+        #: capture, and once it can write when it has video from a room. A take announced here that then does
+        #: not start is followed by ``on_episode_not_started``.
         self.on_episode_started: Callable[[], None] | None = None
+        #: Called when a take announced by ``on_episode_started`` did not start after all, and holds nothing.
+        self.on_episode_not_started: Callable[[], None] | None = None
+        #: Called at the instant a take stops taking data, before it is drained and finished.
+        self.on_episode_ending: Callable[[], None] | None = None
         self.on_episode_result: Callable[[EpisodeResult], None] | None = None
         #: Called with each episode finalized as kept, including one recovered after an interruption.
         self.on_episode_kept: Callable[[EpisodeResult], None] | None = None
@@ -665,6 +672,49 @@ class RecordingSessionCoordinator:
             raise
 
     async def _start_episode_with_storage(self, frozen_context: TaskContext) -> EpisodeInfo:
+        """Start the take from where it was asked for: hold what capture delivers, then open what writes it.
+
+        A take whose cameras all reach the recorder through capture begins here, at the press. Its ingress
+        holds the tracking and the pictures while storage opens and the encoders start, and hands them over
+        in order once the take can write. Video from a room is fed only then (a decoded frame is too large to
+        hold), so a take with such video begins then, tracking and video together: tracking that began
+        earlier would have the capture checks judge the cameras over a span they were not recorded for.
+        """
+        # A callable is resolved per take: LiveKit frame sizes are known only once the session has started.
+        ingress = RecordingIngress(
+            queue_capacity=self._queue_capacity,
+            queue_bytes=self._queue_bytes() if callable(self._queue_bytes) else self._queue_bytes,
+            convert=partial(convert_raw_item, latency=self._tracking_latency),
+        )
+        try:
+            if self._livekit_source is None or not self._livekit_source.joined():
+                self._begin_take(ingress)
+            return await self._open_take(frozen_context, ingress)
+        except BaseException:
+            # A start that ended before its ingress was given an episode leaves nothing behind: what was held
+            # is dropped with the ingress. One that failed later keeps its ingress, as a take that records.
+            if not ingress.bound:
+                self._abandon_take_start(ingress)
+            raise
+
+    def _begin_take(self, ingress: RecordingIngress) -> None:
+        """The take's data begins: capture's callbacks reach ``ingress`` from now on, and whoever shows the
+        take is told (``on_episode_started``)."""
+        self._current_ingress = ingress
+        if self.on_episode_started is not None:
+            self.on_episode_started()
+
+    def _abandon_take_start(self, ingress: RecordingIngress) -> None:
+        """Let go of the ingress of a take that did not start, and say so if the take had been announced."""
+        ingress.close()
+        if self._current_ingress is ingress:
+            self._current_ingress = None
+            if self.on_episode_not_started is not None:
+                self.on_episode_not_started()
+
+    async def _open_take(self, frozen_context: TaskContext, ingress: RecordingIngress) -> EpisodeInfo:
+        """Open storage, start the episode and give ``ingress`` to it; refuse, with the episode settled,
+        when the start was overtaken meanwhile."""
         service = await self._open_storage_if_needed()
         # Recheck readiness/closing intent right after storage finished
         # opening -- the same "don't trust state from before the last
@@ -701,8 +751,15 @@ class RecordingSessionCoordinator:
         # Also recheck closing intent: a close() could have been requested
         # concurrently while this start was still in flight -- activating
         # a brand new ingress for a session that's already shutting down
-        # would hand it work nothing is going to retire.
-        if not ready or self._closing or service.snapshot().phase is not RecordingPhase.RECORDING:
+        # would hand it work nothing is going to retire. And the ingress
+        # itself: one that held the take from the press may have been
+        # closed by a capture loss, or have overflowed, while storage opened.
+        if (
+            not ready
+            or self._closing
+            or service.snapshot().phase is not RecordingPhase.RECORDING
+            or not ingress.accepting
+        ):
             # A superseded storage-level start must be explicitly settled,
             # not merely raised past -- discard it so the service doesn't
             # retain an orphaned RECORDING take nothing will ever stop.
@@ -712,25 +769,23 @@ class RecordingSessionCoordinator:
             if settled is not None and settled.disposition is Disposition.RECOVERY_REQUIRED:
                 # The discard could not remove the take, so it waits. Said, for the same reason as above.
                 self._emit_result(settled)
+            if ingress.failure is not None:
+                raise CoordinatorBusyError(f"the take could not hold what capture delivered: {ingress.failure}")
             raise CoordinatorBusyError("start was superseded before activation")
         episode_id = episode.episode_id
-        # A callable is resolved per take: LiveKit frame sizes are known only once the session has started.
-        ingress = RecordingIngress(
-            queue_capacity=self._queue_capacity,
-            queue_bytes=self._queue_bytes() if callable(self._queue_bytes) else self._queue_bytes,
-            submit=partial(service.submit_sample, episode_id),
-            on_failure=lambda message: self._schedule_failure_settlement(service, episode_id, message),
-            convert=partial(convert_raw_item, latency=self._tracking_latency),
+        ingress.bind(
+            partial(service.submit_sample, episode_id),
+            lambda message: self._schedule_failure_settlement(service, episode_id, message),
         )
         await ingress.start()
-        self._current_ingress = ingress
+        if self._current_ingress is not ingress:
+            # A take with video from a room begins here, once it can write: see _start_episode_with_storage.
+            self._begin_take(ingress)
         if self._livekit_source is not None:
             # A feed failure settles the take through the same path as an ingress failure.
             self._livekit_source.start(
                 ingress, lambda message: self._schedule_failure_settlement(service, episode_id, message)
             )
-        if self.on_episode_started is not None:
-            self.on_episode_started()
         return episode
 
     def _schedule_failure_settlement(self, service: _RecordingService, episode_id: str, message: str) -> None:
@@ -939,6 +994,8 @@ class RecordingSessionCoordinator:
         if self._livekit_source is not None:
             self._livekit_source.stop_feeding()
         ingress.close()
+        if self.on_episode_ending is not None:
+            self.on_episode_ending()
         # What the tracking times are, whatever media the take has: the same latency its conversion applied.
         evidence: dict[str, Any] = {"event_time": tracking_event_time(self._tracking_latency)}
         if self._livekit_source is not None:
@@ -1431,7 +1488,14 @@ class RecordingSessionCoordinator:
         ``_settle_failed_episode_impl``'s own existing identity/ingress
         check already enforces that boundary, exactly as it does for an
         ingress-reported failure."""
-        if self._current_ingress is None or self._service is None or self._pending_interruption is not None:
+        if self._current_ingress is None:
+            return
+        if not self._current_ingress.bound:
+            # A take that is still starting has no episode to settle. Its ingress takes nothing more, and the
+            # start refuses when it finds it closed.
+            self._current_ingress.close()
+            return
+        if self._service is None or self._pending_interruption is not None:
             return
         episode = self._service.snapshot().episode
         if episode is None:

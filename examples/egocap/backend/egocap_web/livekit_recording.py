@@ -541,6 +541,13 @@ class LiveKitRecordingSource:
                 raise RuntimeError(problem)
             await asyncio.sleep(0.05)
 
+    def joined(self) -> bool:
+        """Whether the take being started gets video from the room: ``prepare()`` joined it for the take.
+
+        False when the session offers no recordable stream, before ``prepare()`` and once the source stopped.
+        """
+        return self._receiver is not None
+
     def start(self, ingress: RecordingIngress, on_failure: Callable[[str], None]) -> None:
         """Begin feeding the take's ingress with frames acquired from now on."""
         if self._receiver is None:

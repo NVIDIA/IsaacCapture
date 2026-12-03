@@ -794,6 +794,9 @@ class _MediaSource:
     def start(self, ingress, on_failure):
         pass
 
+    def joined(self):
+        return True
+
     def stop_feeding(self):
         pass
 

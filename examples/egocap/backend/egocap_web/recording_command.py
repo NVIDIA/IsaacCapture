@@ -25,6 +25,7 @@ closes anything.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import secrets
@@ -152,6 +153,10 @@ _COMMAND_REFUSALS = (
     ("has not yet settled", _STILL_WRITING),
     ("did not settle", _STILL_WRITING),
     ("start was superseded", "Capture stopped being ready while the take was starting; try again."),
+    (
+        "could not hold what capture delivered",
+        "The take took too long to start to keep everything captured meanwhile; try again.",
+    ),
     ("no matching active episode", "That take is not the one being recorded."),
     ("no active episode", "That take is not the one being recorded."),
     (RECORDING_IN_THE_WAY, "Finish or discard the take being recorded first."),
@@ -468,6 +473,11 @@ class RecordingContext:
     #: re-derived from the service, which has no live elapsed-time concept
     #: of its own -- only a finished EpisodeResult's duration_seconds).
     _episode_started_monotonic: float | None = field(default=None, repr=False)
+    #: When the current episode stopped taking data (the coordinator's on_episode_ending), or None while it
+    #: still does: the elapsed time published stands still from then until the take's result is known.
+    _episode_ended_monotonic: float | None = field(default=None, repr=False)
+    #: One event per viewer that asked to be woken (``watch``), set whenever ``revision`` advances.
+    _watchers: set[asyncio.Event] = field(default_factory=set, repr=False)
     #: Bumped exactly once a real projection change has actually happened
     #: -- a plain counter, not a derived/hashed value. Two sources feed it:
     #: (1) the coordinator's own on_episode_started/on_episode_result/
@@ -499,12 +509,45 @@ class RecordingContext:
         callbacks are invoked synchronously from within that same task,
         not a second independently-created one."""
         self.coordinator.on_episode_started = self._on_episode_started
+        self.coordinator.on_episode_not_started = self._on_episode_not_started
+        self.coordinator.on_episode_ending = self._on_episode_ending
         self.coordinator.on_episode_result = self._on_episode_result
         self.coordinator.on_batch_rotated = self._on_batch_rotated
 
-    def _on_episode_started(self) -> None:
-        self._episode_started_monotonic = time.monotonic()
+    def watch(self) -> asyncio.Event:
+        """An event set whenever the recording facts change, for a viewer's sender to wait on beside its own
+        poll: a take that began, or stopped taking data, is then pushed at once. The caller clears the event
+        before it reads ``revision`` and hands it back with ``unwatch``."""
+        event = asyncio.Event()
+        self._watchers.add(event)
+        return event
+
+    def unwatch(self, event: asyncio.Event) -> None:
+        """Stop setting an event ``watch`` gave out; unknown events are ignored."""
+        self._watchers.discard(event)
+
+    def _changed(self) -> None:
+        """Advance ``revision`` and wake every watching viewer: for a fact that changed at a known instant."""
         self.revision += 1
+        for event in self._watchers:
+            event.set()
+
+    def _on_episode_started(self) -> None:
+        """The take's data begins now: its elapsed time counts from here."""
+        self._episode_started_monotonic = time.monotonic()
+        self._episode_ended_monotonic = None
+        self._changed()
+
+    def _on_episode_not_started(self) -> None:
+        """A take that was announced did not start: no take is running, and its refusal is in the reply."""
+        self._episode_started_monotonic = None
+        self._changed()
+
+    def _on_episode_ending(self) -> None:
+        """The take takes no more data: its elapsed time stands still while it is drained and finished."""
+        if self._episode_started_monotonic is not None and self._episode_ended_monotonic is None:
+            self._episode_ended_monotonic = time.monotonic()
+            self._changed()
 
     def _on_episode_result(self, result: EpisodeResult) -> None:
         """Publish what became of a take: one just stopped, discarded or interrupted, or a pending one resolved.
@@ -518,14 +561,14 @@ class RecordingContext:
         # A take of an earlier session, resolved from the page, was not recorded in this batch.
         if counted is not None and result.session_id == self.coordinator.open_session_id():
             setattr(self, counted, getattr(self, counted) + 1)
-        self.revision += 1
+        self._changed()
 
     def _on_batch_rotated(self) -> None:
         self.batch_id = _new_batch_id()
         self.saved_count = self.flagged_count = self.quarantined_count = self.rejected_count = 0
         self.last_result = None
         self._episode_started_monotonic = None
-        self.revision += 1
+        self._changed()
 
     def _decision_state(
         self, coordinator_snapshot: CoordinatorSnapshot, ready: bool, reason: str | None
@@ -577,6 +620,8 @@ class RecordingContext:
         decision_state = self._decision_state(coordinator_snapshot, ready, reason)
         if decision_state != self._last_decision_state:
             self._last_decision_state = decision_state
+            # No viewer is woken for this: it is found by a viewer's own poll, which pushes it in the same
+            # pass, and a reason that reads differently at every look must not keep every sender awake.
             self.revision += 1
         return coordinator_snapshot, decision_state
 
@@ -603,6 +648,9 @@ class RecordingContext:
             "episode_phase": phase_value,
             "current_episode_id": current_episode_id,
             "current_episode_elapsed_ms": elapsed_ms,
+            # True from the instant the take stopped taking data until its result is known: it is being
+            # drained, sealed and checked, and the elapsed time above stands still.
+            "current_episode_ending": elapsed_ms is not None and self._episode_ended_monotonic is not None,
             "task_text": coordinator_snapshot.context.task_text,
             "task_details": coordinator_snapshot.context.task_details,
             # The committed context's operator, exposed only as a PREFILL hint for the entry
@@ -658,11 +706,12 @@ class RecordingContext:
 
     def _elapsed_ms_now(self) -> int:
         """Elapsed ms since the current episode's own monotonic start, as of
-        right now -- 0 if none was ever started (defensive; both call sites
-        only reach this with an active episode)."""
+        right now, or as of when it stopped taking data -- 0 if none was ever
+        started (defensive; both call sites only reach this with an active episode)."""
         if self._episode_started_monotonic is None:
             return 0
-        return int((time.monotonic() - self._episode_started_monotonic) * 1000)
+        until = time.monotonic() if self._episode_ended_monotonic is None else self._episode_ended_monotonic
+        return int((until - self._episode_started_monotonic) * 1000)
 
     async def apply(self, command: RecordingCommand) -> tuple[str, str | None]:
         """Applies one command's real effect through the coordinator.
@@ -722,7 +771,7 @@ class RecordingContext:
                 if len(details) > MAX_TASK_DETAILS_CHARS:
                     return "rejected", f"details are limited to {MAX_TASK_DETAILS_CHARS} characters"
                 self.coordinator.set_task(task, task_details=details)
-                self.revision += 1
+                self._changed()
                 return "ok", None
             if command.action == "start_episode":
                 # A take freezes the task text it starts under, so a tool's own text must be gone by now: no

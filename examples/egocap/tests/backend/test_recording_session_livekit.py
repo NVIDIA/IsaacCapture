@@ -47,6 +47,9 @@ class FakeSource:
         self.events.append("start")
         self.ingress, self.on_failure = ingress, on_failure
 
+    def joined(self) -> bool:
+        return True
+
     def stop_feeding(self) -> None:
         self.events.append("stop_feeding")
 

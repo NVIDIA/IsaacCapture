@@ -38,6 +38,7 @@ class Source:
         self.ingress = None
         self.on_failure = None
         self.stop_error: Exception | None = None
+        self.in_room = True
 
     async def prepare(self) -> None:
         self.calls.append("prepare")
@@ -53,6 +54,9 @@ class Source:
     def loss(self):
         self.calls.append("loss")
         return {HEAD: {"received": 3, "missing_frames": 1}}
+
+    def joined(self) -> bool:
+        return self.in_room
 
     def stop_feeding(self) -> None:
         self.calls.append("stop_feeding")
@@ -206,6 +210,14 @@ async def test_the_watched_source_passes_on_what_the_receiver_lost_which_the_rec
     assert source.calls == ["start", "loss"]
 
 
+def test_the_watched_source_says_whether_the_take_has_video_from_the_room_as_the_source_does():
+    source = Source()
+    watched = WatchedLiveKitSource(source, NewestFrames())
+    assert watched.joined() is True
+    source.in_room = False
+    assert watched.joined() is False
+
+
 def test_the_watched_source_ends_the_feed_through_the_source():
     source = Source()
     WatchedLiveKitSource(source, NewestFrames()).stop_feeding()
@@ -219,5 +231,5 @@ def test_the_watched_source_answers_every_call_the_recorder_makes_of_its_livekit
         for name, member in vars(LiveKitRecordingSource).items()
         if callable(member) and not name.startswith("_")
     }
-    assert public == {"prepare", "start", "loss", "timing_evidence", "stop_feeding", "stop"}
+    assert public == {"prepare", "joined", "start", "loss", "timing_evidence", "stop_feeding", "stop"}
     assert public <= {name for name in vars(WatchedLiveKitSource) if not name.startswith("_")}

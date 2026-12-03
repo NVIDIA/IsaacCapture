@@ -136,6 +136,10 @@ class WatchedLiveKitSource:
             await self._before_join()
         await self._source.prepare()
 
+    def joined(self) -> bool:
+        """Whether the take being started gets video from the room, as the source answers it."""
+        return self._source.joined()
+
     def start(self, ingress: Any, on_failure: Callable[[str], None]) -> None:
         """Begin feeding the take, through an ingress that notes each frame."""
         self._source.start(_WatchedIngress(ingress, self._frames), on_failure)
