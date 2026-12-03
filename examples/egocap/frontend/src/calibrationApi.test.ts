@@ -41,7 +41,7 @@ import {
   RECTIFICATION_PREVIEW_FIXTURE,
   SAVED_TAKE,
 } from "./calibrationTestDoubles";
-import { knownLensModel, lensModelName, type RectificationPlanChange, type RectificationPreviewRequest } from "./calibrationTypes";
+import { knownLensModel, lensModelName, type CameraSolveRequest, type RectificationPlanChange, type RectificationPreviewRequest } from "./calibrationTypes";
 import { NO_ANSWER } from "./requestTimeout";
 import { SettingsHttpError, SettingsParseError } from "./settingsApi";
 
@@ -233,7 +233,11 @@ describe("the calibration recording", () => {
 describe("the camera solve", () => {
   it("is started for a take, a role, a mode and a board, and answers with the job", async () => {
     const fn = stubFetch(200, JOB_RUNNING_FIXTURE);
-    const request = { role: "ego", mode: "both", take: SAVED_TAKE, camera_latency_ms: 0, board: BOARD_FIXTURE } as const;
+    const request = { role: "ego", mode: "both", take: SAVED_TAKE, camera_latency_ms: null, board: BOARD_FIXTURE } as const;
+    // The page has no control to state the lag, so its request type cannot carry one: the solve finds it.
+    // @ts-expect-error -- a stated lag is not a request this page can make
+    const stated: CameraSolveRequest = { ...request, camera_latency_ms: 40 };
+    expect(stated.camera_latency_ms).toBe(40);
     await expect(startCameraSolve("tok", request)).resolves.toEqual(JOB_RUNNING_FIXTURE);
     expect(fn).toHaveBeenLastCalledWith("/api/calibration/camera/solve", change(request));
   });
@@ -306,7 +310,7 @@ describe("the camera solve", () => {
 
   it("surfaces why a solve cannot start or a part cannot be installed, with the status", async () => {
     stubFetch(409, { detail: "a solve is already running" });
-    await expect(startCameraSolve("tok", { role: "ego", mode: "both", take: null, camera_latency_ms: 0, board: BOARD_FIXTURE })).rejects.toMatchObject({ message: "a solve is already running", status: 409 });
+    await expect(startCameraSolve("tok", { role: "ego", mode: "both", take: null, camera_latency_ms: null, board: BOARD_FIXTURE })).rejects.toMatchObject({ message: "a solve is already running", status: 409 });
     stubFetch(409, { detail: "Intrinsics are installed only when excellent, and this solve is acceptable at 0.72 px." });
     await expect(installCameraCalibration("tok", "alex", ["intrinsics"])).rejects.toThrow("Intrinsics are installed only when excellent, and this solve is acceptable at 0.72 px.");
     vi.stubGlobal("fetch", vi.fn(async () => new Response("gateway down", { status: 502 })));
@@ -526,7 +530,7 @@ describe("how long a calibration call may take", () => {
       () => startCalibrationRecording("tok", { tool: "camera", role: "ego", mode: "both", board: BOARD_FIXTURE, operator: "alex" }),
       () => stopCalibrationRecording("tok"),
       () => cancelCalibrationRecording("tok"),
-      () => startCameraSolve("tok", { role: "ego", mode: "both", take: null, camera_latency_ms: 0, board: BOARD_FIXTURE }),
+      () => startCameraSolve("tok", { role: "ego", mode: "both", take: null, camera_latency_ms: null, board: BOARD_FIXTURE }),
       () => installCameraCalibration("tok", "alex", ["intrinsics"]),
       () => previewRectification("tok", PREVIEW_REQUEST),
       () => saveRectificationPlans("tok", PLAN_CHANGE),

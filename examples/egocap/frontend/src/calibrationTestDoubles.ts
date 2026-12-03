@@ -38,6 +38,11 @@ export const BOARD_FIXTURE: BoardSpec = { charuco_squares: [14, 9], square_lengt
 /** Where a kept calibration take is, relative to the recording output. */
 export const SAVED_TAKE = "session_20261124-101500_abc123/episode_3";
 
+/** A guide as the backend sends it: the library's whole record, which holds more keys than the page's type names. */
+function guideRecord<Record extends CalibrationGuide>(record: Record): CalibrationGuide {
+  return record;
+}
+
 /**
  * The camera tool's guide part-way through a take that solves the lens under the radial-tangential model and the
  * position. The left three columns of a five by four grid are covered, the left two by two views or more, which
@@ -46,7 +51,7 @@ export const SAVED_TAKE = "session_20261124-101500_abc123/episode_3";
  * pinned down, and its tracking, read from every head pose, was never lost, but has not been sound for as long
  * as is wanted.
  */
-export const CAMERA_GUIDE_FIXTURE: CalibrationGuide = {
+export const CAMERA_GUIDE_FIXTURE: CalibrationGuide = guideRecord({
   available: true,
   unavailable_reason: null,
   ready: false,
@@ -100,7 +105,7 @@ export const CAMERA_GUIDE_FIXTURE: CalibrationGuide = {
   tracking_recorded: true,
   headset_tracked: true,
   controllers_tracked: { left: true, right: true },
-};
+});
 
 /** A head camera take being recorded for both intrinsics and position. */
 export const CAMERA_RECORDING_FIXTURE: CalibrationRecording = {
