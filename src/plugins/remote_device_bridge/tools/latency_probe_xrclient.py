@@ -15,12 +15,14 @@ from __future__ import annotations
 import argparse
 import csv
 import math
+import sys
 import time
 
 import numpy as np
 
 WRIST_SLOT = 0
 INDEX_TIP_SLOT = 9
+MAX_HZ = 1000.0  # well above the 90 Hz hand stream; a faster loop only samples the same pose back to back
 
 
 def fingertips_curl(joints: np.ndarray | None) -> tuple[float, int]:
@@ -41,19 +43,34 @@ def fingertips_curl(joints: np.ndarray | None) -> tuple[float, int]:
     return curl if math.isfinite(curl) else math.nan, int(is_set.sum())
 
 
-def main() -> None:
+def sides_list(value: str) -> list[str]:
+    """--sides as a list: left and/or right, comma separated."""
+    sides = [side for side in value.split(",") if side]
+    if not sides or any(side not in ("left", "right") for side in sides):
+        raise argparse.ArgumentTypeError(f"must list left and/or right, got '{value}'")
+    return sides
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Exits with status 2 and a usage error for a value the sampling loop cannot run with."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
         "--out", required=True, help="CSV path (mono_ns,side,curl,n_set)"
     )
     parser.add_argument(
-        "--hz", type=float, default=200.0, help="sample rate (default %(default)s)"
+        "--hz",
+        type=float,
+        default=200.0,
+        help=f"sample rate, above 0 and at most {MAX_HZ:g} (default %(default)s)",
     )
     parser.add_argument(
         "--seconds", type=float, default=60.0, help="duration (default %(default)s)"
     )
     parser.add_argument(
-        "--sides", default="left,right", help="comma list (default %(default)s)"
+        "--sides",
+        type=sides_list,
+        default="left,right",
+        help="comma list of left and/or right (default %(default)s)",
     )
     parser.add_argument(
         "--host", default="127.0.0.1", help="xr_server host (default %(default)s)"
@@ -61,11 +78,23 @@ def main() -> None:
     parser.add_argument(
         "--port", type=int, default=None, help="xr_server port (default XRClient's)"
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    if not 0 < args.hz <= MAX_HZ:  # NaN fails this too
+        parser.error(
+            f"--hz must be a finite rate above 0 and at most {MAX_HZ:g}, got {args.hz}"
+        )
+    if not (math.isfinite(args.seconds) and args.seconds > 0):
+        parser.error(f"--seconds must be a finite duration above 0, got {args.seconds}")
+    if args.port is not None and not 1 <= args.port <= 65535:
+        parser.error(f"--port must be from 1 to 65535, got {args.port}")
+    return args
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
 
     from groot.core.robotics.teleop.xr.xr_client import XRClient
 
-    sides = [side for side in args.sides.split(",") if side]
     client = (
         XRClient(host=args.host)
         if args.port is None
@@ -82,9 +111,10 @@ def main() -> None:
             start = time.monotonic_ns()
             next_ns = start
             end = start + int(args.seconds * 1e9)
-            while next_ns < end:
+            # Ends on the clock too: a loop that falls behind its schedule stops at --seconds, not later.
+            while next_ns < end and time.monotonic_ns() < end:
                 time.sleep(max(0.0, (next_ns - time.monotonic_ns()) / 1e9))
-                for side in sides:
+                for side in args.sides:
                     mono_ns = time.monotonic_ns()
                     joints = client.get_hand_fingertips(side)
                     curl, n_set = fingertips_curl(joints)
@@ -103,7 +133,8 @@ def main() -> None:
     finally:
         client.close()
     print(f"latency_probe_xrclient: {rows} rows ({with_curl} with curl) -> {args.out}")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
