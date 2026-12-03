@@ -88,11 +88,8 @@ def take_disposition(output_root: Path, episode_dir: Path) -> str | None:
     finished one. ``ManifestError``, in words fit to show, when a record stands there and cannot be used: what
     became of the take is then not known.
     """
-    try:
-        identity = read_identity(Path(episode_dir))
-    except AttributeError:
-        # Metadata that is no object names no take.
-        identity = None
+    # Damaged metadata, or metadata that is no object, names no take: the reader answers None for both.
+    identity = read_identity(Path(episode_dir))
     named = _EPISODE_ID.match(identity) if isinstance(identity, str) else None
     # A directory that names no take, or a session by a name that is no folder's, is nobody's.
     if named is None or named.group(1) in (".", ".."):
