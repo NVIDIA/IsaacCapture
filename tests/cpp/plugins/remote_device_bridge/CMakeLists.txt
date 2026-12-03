@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 add_executable(remote_plugin_session_tests
+    test_remote_address.cpp
+    test_tcp_transport.cpp
     test_wire_codec.cpp
 )
 
