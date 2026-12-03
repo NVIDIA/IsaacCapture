@@ -196,7 +196,7 @@ describe("RecordingPanel", () => {
       />,
     );
     expect((screen.getByRole("button", { name: /record \(s\)/i }) as HTMLButtonElement).title).toBe(
-      "A take was interrupted -- recover or discard it first",
+      "An interrupted take is holding Record -- recover or discard it",
     );
     expect((screen.getByRole("button", { name: /new batch \(r\)/i }) as HTMLButtonElement).disabled).toBe(false);
     expect(document.querySelector(".recording-status")?.textContent ?? "").toContain("Recovery required");
