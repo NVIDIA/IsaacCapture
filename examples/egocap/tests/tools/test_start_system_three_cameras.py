@@ -1408,6 +1408,10 @@ def test_the_argus_example_names_a_camera_by_its_argus_device_and_never_by_a_por
         assert all(isinstance(output[key], str) for key in ("width", "height", "fps", "bitrate_mbps"))
 
 
+@pytest.mark.skipif(
+    not (CAMERA_STREAMER / "argus_sender" / "README.md").is_file(),
+    reason="the sender's guide is absent from this tree",
+)
 def test_the_argus_example_captures_the_head_as_the_senders_priority_stream_and_the_wrists_in_fifo():
     example = yaml.safe_load(ARGUS_EXAMPLE.read_text())
     # The sender takes the first stream at the highest rate for its priority stream, and refuses one in fifo.
@@ -1460,6 +1464,10 @@ def test_the_argus_example_with_a_stations_values_in_place_starts_three_cameras_
     assert sent["capture_backend"] == "argus"
 
 
+@pytest.mark.skipif(
+    not (CAMERA_STREAMER / "argus_sender" / "src" / "Config.cpp").is_file(),
+    reason="the sender's source is absent from this tree",
+)
 def test_the_argus_example_uses_only_keys_the_senders_parser_knows():
     parser = (CAMERA_STREAMER / "argus_sender" / "src" / "Config.cpp").read_text()
     example = yaml.safe_load(ARGUS_EXAMPLE.read_text())
