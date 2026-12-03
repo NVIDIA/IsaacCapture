@@ -1741,6 +1741,31 @@ def test_a_calibration_directory_that_cannot_be_written_exits_1_after_the_solve_
     assert "Traceback" not in err
 
 
+def test_nothing_is_installed_while_a_move_of_lens_files_is_unfinished_and_the_refusal_says_what_to_do(
+    take, tmp_path
+):
+    calibration = tmp_path / "calibration"
+    calibration.mkdir()
+    (calibration / station_store.ROLE_CHANGE_JOURNAL).write_text("{}")
+    code, out, err = _camera(
+        take,
+        "--mode",
+        "intrinsic",
+        "--out",
+        tmp_path / "review",
+        "--calibration-dir",
+        calibration,
+        "--install",
+        "--operator",
+        "Kim",
+    )
+    assert code == 1
+    assert "Intrinsics: excellent" in out and "Installed" not in out
+    assert err.splitlines()[-1] == f"not installed: {station_store.INSTALL_HELD}"
+    assert "Traceback" not in err
+    assert _files(calibration) == [station_store.ROLE_CHANGE_JOURNAL]
+
+
 def test_a_video_that_declares_no_frame_count_still_reports_progress_every_so_many_frames():
     err = io.StringIO()
     progress = cli._Progress()

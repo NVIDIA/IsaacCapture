@@ -65,6 +65,15 @@ CAMERA_RUN_TOOL = "camera"
 ROLE_KINDS = {"ego": "headset", "wrist_left": "wrist_left_camera", "wrist_right": "wrist_right_camera"}
 #: The longest operator name: the bound the recording controls put on the name a take carries.
 MAX_OPERATOR_LENGTH = 128
+#: The note a move of lens files after a change of the camera roles leaves here until it is whole. The backend
+#: writes and ends it (``egocap_web.calibration_moves``); an install only refuses while it stands.
+ROLE_CHANGE_JOURNAL = "role_change_journal.json"
+#: Why nothing is installed while that note stands: ending the move archives, removes and replaces lens files
+#: by the bytes it found, so a file installed in between would be taken out of its place again.
+INSTALL_HELD = (
+    f"a change of the camera roles is not finished ({ROLE_CHANGE_JOURNAL} stands in the calibration directory), "
+    "so nothing was installed. Start the backend once, which ends the change or says what to do, and install again"
+)
 
 #: The files whose headline quality is a solve's reprojection error.
 _INTRINSICS_FILES = frozenset(ROLE_INTRINSICS.values())
@@ -404,6 +413,7 @@ def install(
     moment it became the station's calibration and the file it replaced. ``record`` itself is not changed;
     ``provenance.without_validity`` of the file's content is the record again. Installing the record that is
     already installed writes no file and only notes the ledger, where the entry names the file as unchanged.
+    ``StationStoreError`` (``INSTALL_HELD``), with nothing written, while a move of lens files is not finished.
     """
     # Reachable from a web route: only the station's own file names are ever joined to the directory, and
     # what was sent is not echoed back.
@@ -420,6 +430,10 @@ def install(
     # The page and the command line both install here. What the archive and the ledger hold is read and
     # then added to, so one install finishes before the next begins.
     with _exclusive(directory):
+        # Asked once the directory is held: a move holds it from before its note is written until it is whole,
+        # so a note seen here is one a stopped backend left, and only a backend start ends that move.
+        if os.path.lexists(directory / ROLE_CHANGE_JOURNAL):
+            raise StationStoreError(INSTALL_HELD)
         # One moment stamps the archive and the ledger alike. It is local time: a station's "today" is its
         # own day. With none given it is read once the directory is held, so an install that waited its turn
         # is not archived as earlier than the one ahead of it. A caller's moment is used as given: one taken

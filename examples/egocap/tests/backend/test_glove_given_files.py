@@ -12,7 +12,9 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import math
 import os
+import re
 import threading
 from pathlib import Path
 from typing import Any
@@ -124,6 +126,13 @@ def test_anything_but_one_nonempty_mcal_file_of_a_sane_size_for_each_hand_is_ref
     assert str(refused.value) == sentence
 
 
+def test_the_page_refuses_a_file_by_the_same_limit_as_the_backend():
+    page = (Path(__file__).parents[2] / "frontend" / "src" / "glovesApi.ts").read_text(encoding="utf-8")
+    stated = re.search(r"^export const GLOVE_FILE_MAX_BYTES = ([0-9 *]+);$", page, re.MULTILINE)
+    assert stated is not None
+    assert math.prod(int(factor) for factor in stated[1].split("*")) == pairs.MAX_GIVEN_BYTES
+
+
 def test_a_file_of_exactly_the_limit_is_taken():
     whole = b"x" * pairs.MAX_GIVEN_BYTES
     assert pairs.given_files(_sent(whole), _sent(whole)) == {"left": whole, "right": whole}
@@ -179,6 +188,34 @@ def test_a_given_pair_that_cannot_be_put_in_place_leaves_the_pair_as_it_was_and_
     assert str(refused.value) == pairs.GIVEN_NOT_SAVED.format(operator="Alex")
     assert "calibration finished" not in str(refused.value)
     assert _files(tmp_path) == before
+
+
+def test_a_given_pair_that_cannot_be_undone_is_said_in_words_about_the_files_and_not_about_a_calibration(
+    tmp_path, monkeypatch
+):
+    write_pair(tmp_path, "Alex", OLD["left"], OLD["right"])
+    real, failing = pairs._rename, {ALEX[1]}
+
+    def rename(source, destination):
+        # The new right file cannot be placed, and the old one cannot be put back either.
+        if Path(destination).name in failing:
+            raise OSError(5, "input/output error")
+        real(source, destination)
+
+    monkeypatch.setattr(pairs, "_rename", rename)
+    with pytest.raises(pairs.SaveError) as refused:
+        pairs.save_given(tmp_path, pairs.pair_for("Alex"), GIVEN)
+    assert str(refused.value) == (
+        "saving the two files for Alex failed part-way and could not be undone; choose the two files and send "
+        "them again"
+    )
+    # A save cut short before it that cannot be put right is said the same way; no working file stays behind.
+    monkeypatch.setattr(pairs, "_rename", lambda source, destination: (_ for _ in ()).throw(OSError(30, "ro")))
+    with pytest.raises(pairs.SaveError) as refused:
+        pairs.save_given(tmp_path, pairs.pair_for("Alex"), GIVEN)
+    assert str(refused.value) == pairs.GIVEN_NOT_UNDONE.format(operator="Alex")
+    assert "calibrate" not in str(refused.value)
+    assert [name for name in _files(tmp_path) if name.endswith(".given")] == []
 
 
 def test_a_given_pair_is_refused_where_the_disk_would_open_another_operators_files(tmp_path, monkeypatch):
@@ -274,6 +311,46 @@ async def test_given_files_are_refused_under_a_take_during_a_calibration_and_for
     assert await refused() == (409, service.ALREADY_CALIBRATING)
     assert await refused("Sam") == (409, service.ALREADY_CALIBRATING)
     assert _files(rig.station.directory) == before
+
+
+async def test_a_take_that_was_past_its_own_checks_is_not_admitted_while_the_given_files_are_written(
+    rig, monkeypatch
+):
+    write_pair(rig.station.directory, "Alex", OLD["left"], OLD["right"])
+    await _capturing(rig)
+    real, writing, release = pairs.save_given, threading.Event(), threading.Event()
+
+    def held(*args):
+        writing.set()
+        release.wait(10.0)
+        real(*args)
+
+    monkeypatch.setattr(service, "save_given", held)
+    # A take of the operator in use with nothing pending: its look at the folder is over and it took no lock.
+    await rig.gloves.before_take("Alex")
+    assert rig.gloves.take_gate("Alex") is None
+    storing = asyncio.ensure_future(rig.gloves.use_files("Alex", _sent(GIVEN["left"]), _sent(GIVEN["right"])))
+    await asyncio.to_thread(writing.wait, 10.0)
+    # The recorder asks the gate next. Admitted now, the take's session would copy the pair during the write.
+    assert rig.gloves.take_gate("Alex") == service.STORING_FILES
+    assert service.STORING_FILES == (
+        "glove calibration files are being stored for an operator; record again in a moment"
+    )
+    # A take that records with no glove opens a session that copies the pair all the same.
+    assert rig.gloves.take_gate("Alex", ()) == service.STORING_FILES
+    release.set()
+    assert await storing == "Alex"
+    assert rig.gloves.take_gate("Alex") != service.STORING_FILES
+    await rig.recording("Alex")
+    assert _files(rig.station.directory) == {ALEX[0]: GIVEN["left"], ALEX[1]: GIVEN["right"]}
+
+
+async def test_the_gate_is_given_back_when_the_folder_refuses_or_does_not_take_the_given_files(rig, monkeypatch):
+    await _capturing(rig)
+    (rig.station.directory / ALEX[1]).mkdir()
+    with pytest.raises(GloveRefusal):
+        await rig.gloves.use_files("Alex", _sent(GIVEN["left"]), _sent(GIVEN["right"]))
+    assert rig.gloves.take_gate("Alex") != service.STORING_FILES
 
 
 async def test_a_given_pair_the_folder_cannot_take_is_refused_with_the_folders_sentence_and_changes_nothing(rig):

@@ -1153,7 +1153,7 @@ describe("files made with the glove software", () => {
     expect(given().querySelector("h4")?.textContent).toBe("Use calibration files made with the glove software");
     expect([picker("Left").type, picker("Left").accept, picker("Right").type, picker("Right").accept]).toEqual(["file", ".mcal", "file", ".mcal"]);
     const note = given().querySelector(".settings-note")?.textContent;
-    expect(note).toBe(givenFilesNote("Alex"));
+    expect(note).toBe(givenFilesNote("Alex", true));
     expect(note).toContain("tried as they are");
     expect(note).toContain("This page cannot tell whether a file is a calibration: the gloves decide that when capture loads it");
     expect(note).toContain("record a take afterwards");
@@ -1170,8 +1170,8 @@ describe("files made with the glove software", () => {
     await settle();
     expect((backend.giveFiles as Mock).mock.calls).toEqual([["tok", "Alex", left, right]]);
     expect(filesOf()["Files for this operator"]).toBe(`${ALEX_FILES} — found`);
-    expect(within(given()).getByRole("status").textContent).toBe(givenFilesSaved("Alex"));
-    expect(givenFilesSaved("Alex")).toBe("The two files are saved under Alex's name. Record a take as Alex: it shows whether the gloves accept them.");
+    expect(within(given()).getByRole("status").textContent).toBe(givenFilesSaved("Alex", true));
+    expect(givenFilesSaved("Alex", true)).toBe("The two files are saved under Alex's name. Record a take as Alex: it shows whether the gloves accept them.");
     // The pickers start over, so a second press sends nothing.
     fireEvent.click(button("Use these files"));
     await settle();
@@ -1224,11 +1224,42 @@ describe("files made with the glove software", () => {
     expect(within(dialog()).getAllByRole("status").map((said) => said.textContent)).toContain(`${RIGHT_REFUSED.charAt(0).toUpperCase()}${RIGHT_REFUSED.slice(1)}.`);
   });
 
+  it("says nothing of a take at a station whose capture loads no glove calibration, before the files are sent and after", async () => {
+    const { backend } = await renderDialog(fakeGloves({ ...GLOVES_MISSING, uses_gloves: false, in_use: null, current: false, found: null, problem: null }));
+    const note = given().querySelector(".settings-note")?.textContent;
+    expect(note).toBe(givenFilesNote("Alex", false));
+    expect(note).toContain("the gloves decide that when capture loads it, and this station's capture loads none.");
+    pick("Left", file("left.mcal"));
+    pick("Right", file("right.mcal"));
+    fireEvent.click(button("Use these files"));
+    await settle();
+    expect(backend.giveFiles).toHaveBeenCalledTimes(1);
+    const saved = within(given()).getByRole("status").textContent;
+    expect(saved).toBe("The two files are saved under Alex's name. This station's capture loads no glove calibration, so no take here shows whether the gloves accept them.");
+    for (const said of [note, saved]) expect(said).not.toMatch(/[Rr]ecord a take/);
+  });
+
   it("is not offered where the backend could not store the files, nor while a calibration runs", async () => {
     const { backend } = await renderDialog(fakeGloves({ ...GLOVES_MISSING, can_save: false }));
     expect(within(dialog()).queryByRole("region", { name: GIVEN_FILES_TITLE })).toBeNull();
     await becomes(backend, withRun({}));
     expect(within(dialog()).queryByRole("region", { name: GIVEN_FILES_TITLE })).toBeNull();
+  });
+
+  it("forgets the files chosen once a calibration took their pickers away, so the pickers that come back empty send nothing", async () => {
+    const { backend } = await renderDialog();
+    pick("Left", file("left.mcal"));
+    pick("Right", file("right.mcal"));
+    // A calibration starts, here or from another page: the section and its pickers go.
+    await becomes(backend, withRun({}));
+    expect(within(dialog()).queryByRole("region", { name: GIVEN_FILES_TITLE })).toBeNull();
+    await becomes(backend, GLOVES_LOADED);
+    expect([picker("Left").files?.length ?? 0, picker("Right").files?.length ?? 0]).toEqual([0, 0]);
+    fireEvent.click(button("Use these files"));
+    await settle();
+    // The pair chosen before would otherwise go over the calibration just saved, with no file shown as chosen.
+    expect(backend.giveFiles).not.toHaveBeenCalled();
+    expect(alerts()).toEqual(["Choose a file for the left glove and a file for the right glove."]);
   });
 
   it("is not pressed by the keys that start a calibration", async () => {

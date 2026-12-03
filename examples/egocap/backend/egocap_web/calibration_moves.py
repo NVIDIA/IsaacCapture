@@ -61,7 +61,8 @@ from egocap.recording.episode_layout import fsync_dir
 
 logger = logging.getLogger("isaaccapture.egocap.calibration_moves")
 
-JOURNAL_NAME = "role_change_journal.json"
+#: Named by the library, whose install refuses while it stands: the command line installs without this module.
+JOURNAL_NAME = station_store.ROLE_CHANGE_JOURNAL
 #: The layout of the journal this software writes and carries out; a journal of a later one is left alone.
 JOURNAL_VERSION = 1
 
@@ -172,7 +173,8 @@ class MoveStep:
     #: The file name it ends under: the role's that camera fills after the change, its own for a file that is
     #: only recorded, or None when its camera fills no role and the file is set aside in the calibration history.
     destination: str | None
-    #: The SHA-256 of the file's bytes as this step finds them; a file that changed since is not touched.
+    #: The SHA-256 of the file's bytes as this step finds them. A file that changed before the journal is
+    #: written refuses the move; none changes after it, since no install is accepted while the journal stands.
     sha256: str = ""
     #: Whether the step records the file as the camera's, in place, and moves nothing.
     stamps: bool = False
@@ -1092,6 +1094,104 @@ def recover(
         raise MoveUnfinished(HALF_DONE) from None
 
 
+def _unconfirmed_record(directory: Path, file: str) -> Mapping[str, Any]:
+    """The record of a file a confirmation may stamp: one that reads and has no ``camera`` entry.
+    ``MoveRefused`` for any other."""
+    try:
+        record = read_json_object(directory / file)
+    except CalibrationFileError as unreadable:
+        # The library's sentence names the file and what is wrong with it, and no directory.
+        raise MoveRefused(str(unreadable)) from None
+    if camera_stamp_note(record, file) is None:
+        raise MoveRefused(f"{file} already names camera {quoted(record['camera'])}")
+    if odd_stamp(record):
+        # What stands there is not known to be nothing, so a confirmation does not write over it.
+        raise MoveRefused(f"{file} {ODD_STAMP}; nothing was recorded in it. Calibrate again to replace the file")
+    return record
+
+
+def _prepare_confirmations(
+    directory: Path, pairs: Sequence[tuple[str, str]], now: datetime | None
+) -> tuple[list[Path], dict[str, Path]]:
+    """Stage the stamped copy of every file and keep each file as it is in the history; answers with the
+    staged copies, in order, and the history copies written, by file. ``MoveRefused``, with everything written
+    here removed again, for a file that may not be confirmed and a copy that cannot be written."""
+    staged: list[Path] = []
+    kept: dict[str, Path] = {}
+    try:
+        for file, camera in pairs:
+            record = _unconfirmed_record(directory, file)
+            staged.append(directory / _staged_name(file))
+            try:
+                _write_staged(staged[-1], _stamped_bytes(record, camera))
+            except OSError as failed:
+                refusal = f"{file} could not be written ({failed.strerror}); nothing was changed"
+                raise MoveRefused(refusal) from None
+        for file, _camera in pairs:
+            try:
+                copy = station_store.keep_copy(directory, file, now)
+            except OSError as failed:
+                refusal = f"{file} could not be archived ({failed.strerror}); nothing was changed"
+                raise MoveRefused(refusal) from None
+            if copy is not None:
+                kept[file] = copy
+    except MoveRefused:
+        _discard(staged)
+        _take_back(list(kept.values()))
+        raise
+    return staged, kept
+
+
+def confirm_lenses(
+    directory: Path,
+    pairs: Sequence[tuple[str, str]],
+    labels: Mapping[str, str] | None = None,
+    *,
+    now: datetime | None = None,
+) -> tuple[str, ...]:
+    """Record each calibration file of ``pairs``, which has no ``camera`` entry, as the camera's named with
+    it, the one now in its role; answers with a sentence of what was done for each. A role's lens file and the
+    head camera's position are confirmed alike.
+
+    Every file is checked, staged and kept in the calibration history before the first takes its new content,
+    so a request that names several confirms all or, for anything found before that point, none.
+    ``MoveRefused`` then says nothing was changed: a name that is no such file, a file that cannot be read,
+    already names a camera or has a ``camera`` entry that is no name, a copy that cannot be written. Where a
+    rename fails after others were made, its sentence names the files confirmed before it.
+    """
+    # Reachable from a web route: only the station's own file names are ever joined to the directory.
+    if any(file not in STAMPED_FILES for file, _camera in pairs):
+        raise MoveRefused("that is not a calibration file that names a camera")
+    directory = Path(directory)
+    try:
+        held = contextlib.ExitStack()
+        held.enter_context(station_store.holding(directory))
+    except OSError:
+        raise MoveRefused(f"{pairs[0][0]} could not be read") from None
+    with held:
+        staged, kept = _prepare_confirmations(directory, pairs, now)
+        done: list[str] = []
+        for (file, _camera), copy in zip(pairs, staged, strict=True):
+            try:
+                _rename(copy, directory / file)
+            except OSError as failed:
+                # A history copy of a file that keeps its content would say the file had been replaced.
+                _discard(staged[len(done) :])
+                _take_back([kept[name] for name, _ in pairs[len(done) :] if name in kept])
+                ending = f"confirmed before it: {', '.join(done)}" if done else "nothing was changed"
+                raise MoveRefused(f"{file} could not be written ({failed.strerror}); {ending}") from None
+            done.append(file)
+        # The files are in place whatever the sync of their directory then says.
+        with contextlib.suppress(OSError):
+            fsync_dir(directory)
+    for file, camera in pairs:
+        logger.info("%s was confirmed as the %s of camera %r", file, file_words(file), camera)
+    return tuple(
+        f"{file} is confirmed as the {file_words(file)} of camera {_labelled(camera, labels)}"
+        for file, camera in pairs
+    )
+
+
 def confirm_lens(
     directory: Path,
     file: str,
@@ -1100,57 +1200,6 @@ def confirm_lens(
     *,
     now: datetime | None = None,
 ) -> str:
-    """Record the calibration file ``file``, which has no ``camera`` entry, as ``camera``'s, the one now in
-    its role, and answer with the sentence of what was done. A role's lens file and the head camera's position are
-    confirmed alike.
-
-    The file as it was goes into the calibration history first; what takes its place is the same record with
-    the one key a solve stamps a camera with, staged and renamed as a file told to follow is recorded.
-    ``MoveRefused`` for a name that is no such file, a file that cannot be read, already names a camera or has
-    a ``camera`` entry that is no name, and a copy that cannot be written: nothing is changed then.
-    """
-    # Reachable from a web route: only the station's own file names are ever joined to the directory.
-    if file not in STAMPED_FILES:
-        raise MoveRefused("that is not a calibration file that names a camera")
-    directory = Path(directory)
-    try:
-        held = contextlib.ExitStack()
-        held.enter_context(station_store.holding(directory))
-    except OSError:
-        raise MoveRefused(f"{file} could not be read") from None
-    with held:
-        try:
-            record = read_json_object(directory / file)
-        except CalibrationFileError as unreadable:
-            # The library's sentence names the file and what is wrong with it, and no directory.
-            raise MoveRefused(str(unreadable)) from None
-        if camera_stamp_note(record, file) is None:
-            raise MoveRefused(f"{file} already names camera {quoted(record['camera'])}")
-        if odd_stamp(record):
-            # What stands there is not known to be nothing, so a confirmation does not write over it.
-            raise MoveRefused(
-                f"{file} {ODD_STAMP}; nothing was recorded in it. Calibrate again to replace the file"
-            )
-        staged = directory / _staged_name(file)
-        try:
-            _write_staged(staged, _stamped_bytes(record, camera))
-        except OSError as failed:
-            _discard([staged])
-            raise MoveRefused(f"{file} could not be written ({failed.strerror}); nothing was changed") from None
-        try:
-            kept = station_store.keep_copy(directory, file, now)
-        except OSError as failed:
-            _discard([staged])
-            raise MoveRefused(f"{file} could not be archived ({failed.strerror}); nothing was changed") from None
-        try:
-            _rename(staged, directory / file)
-        except OSError as failed:
-            # The copy just made would otherwise say the file had been replaced.
-            _discard([staged])
-            _take_back([] if kept is None else [kept])
-            raise MoveRefused(f"{file} could not be written ({failed.strerror}); nothing was changed") from None
-        # The file is in place whatever the sync of its directory then says.
-        with contextlib.suppress(OSError):
-            fsync_dir(directory)
-    logger.info("%s was confirmed as the %s of camera %r", file, file_words(file), camera)
-    return f"{file} is confirmed as the {file_words(file)} of camera {_labelled(camera, labels)}"
+    """Record one calibration file as ``camera``'s and answer with the sentence of what was done:
+    ``confirm_lenses`` for a single file."""
+    return confirm_lenses(directory, [(file, camera)], labels, now=now)[0]

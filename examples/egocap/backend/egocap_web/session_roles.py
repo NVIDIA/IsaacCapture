@@ -66,7 +66,8 @@ def roles_record(roles: Mapping[str, str | None], streams: StreamsState) -> dict
 
 def recorded_roles(episode: Path) -> dict[str, str]:
     """The camera that filled each role when a take's session was opened, by the session's own record: role
-    to camera, for the roles that had one. Empty for a session that carries no record, one that cannot be
+    to camera, for the roles that had one. A role the saved roles left empty is the stream's that the run was
+    started as that role (``_with_started``). Empty for a session that carries no record, one that cannot be
     read or is of a later layout than this software reads, and one that names no camera. The record is looked
     for in the take's session directories in their order, and never read through a link. Reads files."""
     for session in take_sessions(episode):
@@ -82,8 +83,22 @@ def recorded_roles(episode: Path) -> dict[str, str]:
         # A later layout may mean something else by the same keys, so none of it is taken.
         known = isinstance(version, int) and not isinstance(version, bool) and version <= RECORD_VERSION
         if known and isinstance(roles, dict):
-            return {role: roles[role] for role in ROLE_INTRINSICS if isinstance(roles.get(role), str)}
+            saved = {role: roles[role] for role in ROLE_INTRINSICS if isinstance(roles.get(role), str)}
+            return _with_started(saved, record.get("started_as"))
     return {}
+
+
+def _with_started(saved: dict[str, str], started_as: Any) -> dict[str, str]:
+    """A session's saved roles with what its run was started as where they say nothing: a role with no saved
+    camera goes to the stream started as it, unless the saved roles give that stream another role. A profile's
+    only stream is started as the head camera with no role saved (``camera_assignment.launch_roles``), and
+    its track and the session's head lens went by that."""
+    roles = dict(saved)
+    for stream, role in started_as.items() if isinstance(started_as, dict) else ():
+        named = isinstance(stream, str) and role in ROLE_INTRINSICS
+        if named and role not in roles and stream not in roles.values():
+            roles[role] = stream
+    return roles
 
 
 class SessionRoles:
