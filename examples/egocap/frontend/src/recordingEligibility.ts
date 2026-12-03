@@ -43,6 +43,9 @@ const BUSY_KIND: Partial<Record<RecordingPhase, RecordingActionKind>> = {
   discardingPending: "resolvePending",
 };
 
+/** Why a new batch waits while takes of this one are still being checked. */
+export const NEW_BATCH_AFTER_CHECKS = "Takes are still being checked -- a new batch can be started once their outcomes are shown";
+
 /** Why nothing can be sent before an operator name is entered. */
 export const NO_OPERATOR_REASON = "Enter an operator name before using recording controls";
 
@@ -135,6 +138,9 @@ export function computeEligibility(
       if (phase === "recording") return blocked("Stop/save or discard the current take first");
       if (phase !== "idle") return blocked("Another action is still in progress");
       if (newBatchHeld !== null) return blocked(newBatchHeld);
+      // The backend refuses it too: a new batch clears what is shown of the batch's takes, and a take whose
+      // outcome is not in yet would lose it there. Offered again with the snapshot that brings the outcome.
+      if (snapshot.checkingTakes.length > 0) return blocked(NEW_BATCH_AFTER_CHECKS);
       return eligible();
     })(),
   };

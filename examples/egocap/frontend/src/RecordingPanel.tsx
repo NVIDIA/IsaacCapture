@@ -323,18 +323,48 @@ export function RecordingPanel({
     void runCommand("starting", () => actions.onStartEpisode?.(target));
   }, [eligibility, batchId, actions, runCommand]);
 
+  // The take runs from the press, and the page says REC, while the start command is still unanswered: the
+  // backend takes no second command until then. A Stop or a Discard pressed in that window is kept and sent as
+  // soon as the start is answered, so that no press on a take shown as recording is lost.
+  const [afterStart, setAfterStart] = useState<"stop" | "discard" | null>(null);
+  const heldForStart = ui.phase === "starting" && takingData(recordingSnapshot) && operatorToken !== null && controlToken !== null;
+
   const handleStopSave = useCallback(() => {
+    if (heldForStart) {
+      setAfterStart("stop");
+      return;
+    }
     if (!eligibility.stopEpisode.allowed || batchId === null || episodeId === null) return;
     const target: RecordingEpisodeIdentity = { batchId, episodeId };
     void runCommand("stopping", () => actions.onStopEpisode?.(target));
-  }, [eligibility, batchId, episodeId, actions, runCommand]);
+  }, [heldForStart, eligibility, batchId, episodeId, actions, runCommand]);
 
   // The `a` shortcut and Discard button both act directly, with no confirmation dialog.
   const handleDiscard = useCallback(() => {
+    if (heldForStart) {
+      setAfterStart("discard");
+      return;
+    }
     if (!eligibility.discardEpisode.allowed || batchId === null || episodeId === null) return;
     const target: RecordingEpisodeIdentity = { batchId, episodeId };
     void runCommand("discarding", () => actions.onDiscardEpisode?.(target));
-  }, [eligibility, batchId, episodeId, actions, runCommand]);
+  }, [heldForStart, eligibility, batchId, episodeId, actions, runCommand]);
+
+  // Sends the Stop or the Discard that was pressed before the start was answered. A start that was refused
+  // after all left no take, so the press is dropped with it.
+  useEffect(() => {
+    if (afterStart === null || ui.phase === "starting") return;
+    if (ui.phase !== "recording") {
+      setAfterStart(null);
+      return;
+    }
+    const allowed = afterStart === "stop" ? eligibility.stopEpisode.allowed : eligibility.discardEpisode.allowed;
+    // The snapshot that names the take may arrive a moment after the answer: the press waits for it.
+    if (!allowed || episodeId === null) return;
+    setAfterStart(null);
+    if (afterStart === "stop") handleStopSave();
+    else handleDiscard();
+  }, [afterStart, ui.phase, eligibility, episodeId, handleStopSave, handleDiscard]);
 
   // While idle only -- never implicitly discards an active take. Success
   // applies the fresh batch identity/context via the next observed
@@ -902,8 +932,8 @@ export function RecordingPanel({
             type="button"
             className="recording-button recording-button--stop"
             onClick={handleStopSave}
-            disabled={!eligibility.stopEpisode.allowed}
-            title={eligibility.stopEpisode.reason ?? undefined}
+            disabled={!eligibility.stopEpisode.allowed && !heldForStart}
+            title={heldForStart ? undefined : (eligibility.stopEpisode.reason ?? undefined)}
           >
             Stop/Save (<kbd>w</kbd>)
           </button>
@@ -911,15 +941,19 @@ export function RecordingPanel({
             type="button"
             className="recording-button recording-button--discard"
             onClick={handleDiscard}
-            disabled={!eligibility.discardEpisode.allowed}
-            title={eligibility.discardEpisode.reason ?? undefined}
+            disabled={!eligibility.discardEpisode.allowed && !heldForStart}
+            title={heldForStart ? undefined : (eligibility.discardEpisode.reason ?? undefined)}
           >
             Discard (<kbd>a</kbd>)
           </button>
         </div>
         {/* Under the three buttons: the key is shown once in Record, so its two presses are said here, and while
             a first press waits for its second the same line says so, so that nothing moves. */}
-        {startWaits ? (
+        {afterStart !== null ? (
+          <p className="recording-feedback recording-press-again" role="status">
+            {afterStart === "stop" ? "Stop pressed: the take is saved as soon as it has started." : "Discard pressed: the take is discarded as soon as it has started."}
+          </p>
+        ) : startWaits ? (
           <p className="recording-feedback recording-press-again" role="status">
             {pressAgainWords("to start")}
           </p>

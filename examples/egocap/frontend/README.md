@@ -143,8 +143,14 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
   take, or while a take is being recorded, and that is not simply "kept" is shown in a block of its own
   (`Take checked afterwards`) until the operator presses `Seen`; a reload shows it again for as long as the batch
   lasts. A line says how many earlier takes are still being checked. A take that a calibration tool started is
-  answered with its verdict as before. A start or a stop that is refused after all returns to what the backend
-  then says, with the refusal.
+  answered with its verdict as before. New batch is not offered while a take is being checked (the backend
+  refuses it too: a new batch clears what is shown of the batch's takes), and is offered again with the snapshot
+  that brings the outcome. A start or a stop that is refused after all returns to what the backend then says,
+  with the refusal: after a refused stop the backend no longer says the take is ending, the take is `REC` again
+  with its timer running, and Stop can be pressed again. The backend takes no second command while a start is
+  unanswered, so a Stop or a Discard pressed while such a take already shows `REC` is kept, said under the
+  buttons, and sent as soon as the start is answered; it is dropped if the start is refused. A voice command
+  in that window is not kept: it is answered with why it cannot run yet.
 - **Start-of-day rail (under the header).** Station, Devices, Record and Wrap up, each done, needing attention, still
   to do, or not needed for this station, with a short reason (`StepRail.tsx`). The first step that is neither done nor
   skipped is highlighted. Station opens Settings on its Station tab, Devices opens Settings on its Devices tab, and
