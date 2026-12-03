@@ -9,6 +9,7 @@ failure); no store, writer or filesystem operation is replaced.
 """
 
 import os
+import threading
 
 import numpy as np
 import pytest
@@ -255,3 +256,44 @@ def test_starting_encoders_twice_is_refused_without_opening_anything(tmp_path):
     finally:
         handle.release()  # the first encoder is released even if a defect replaced or lost it
         assert store.abort() is True
+
+
+class ReleasedWithTheOthers(FailingRelease):
+    """A real writer whose release goes through only once every camera's release is under way."""
+
+    def __init__(self, real_writer, together):
+        super().__init__(real_writer)
+        self._together = together
+
+    def release(self):
+        # Released one after another, the first would wait here for the others until the barrier gives up.
+        self._together.wait()
+        self._real.release()
+
+
+def test_the_cameras_encoders_are_released_together_not_one_after_another(tmp_path):
+    cameras = tuple(VideoSourceSpec(name, 32, 24, 30.0, intrinsics=False) for name in ("a", "b", "c"))
+    store = EpisodeStore(tmp_path / "p", (), cameras)
+    store.start_encoders()
+    together = threading.Barrier(len(cameras), timeout=5.0)
+    for camera in cameras:
+        store.append_video(camera.name, FRAME, 0.0, 0.0)
+        store._writers[camera.name] = ReleasedWithTheOthers(store._writers[camera.name], together)
+
+    assert store.seal() == {"a": 1, "b": 1, "c": 1}
+    assert not together.broken
+
+
+def test_a_failed_release_is_reported_for_its_camera_beside_the_ones_that_finished(tmp_path):
+    cameras = tuple(VideoSourceSpec(name, 32, 24, 30.0, intrinsics=False) for name in ("a", "b", "c"))
+    store = EpisodeStore(tmp_path / "p", (), cameras)
+    store.start_encoders()
+    for camera in cameras:
+        store.append_video(camera.name, FRAME, 0.0, 0.0)
+    store._writers["b"] = FailingRelease(store._writers["b"])
+
+    with pytest.raises(RuntimeError, match="video encoding failed: b: encoder exited abnormally$"):
+        store.seal()
+    # The other two were finished all the same, and every file is whole.
+    assert all((tmp_path / "p" / f"{name}.mp4").stat().st_size > 0 for name in ("a", "b", "c"))
+    assert store.abort() is False
