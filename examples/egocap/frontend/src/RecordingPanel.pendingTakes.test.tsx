@@ -9,6 +9,7 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { deriveRecIndicator } from "./OperatorBar";
 import { RecordingPanel, type RecordingPanelProps } from "./RecordingPanel";
 import { DISCARD_STOPS_ENCODER, RECOVER_RUNS_CHECKS, SESSION, earlierTake, heldSnapshot, pendingTake, recordingSnapshot, takeHeldByEncoder, takeResult, takeWithVideoInDoubt } from "./recordingTestDoubles";
 import type { RecordingActions, RecordingCommandResult } from "./recordingTypes";
@@ -284,9 +285,24 @@ describe("a take whose video encoder did not stop", () => {
     expect([button(/new batch \(r\)/i).disabled, button(/new batch \(r\)/i).title]).toEqual([true, "Discard the interrupted take first -- its video encoder did not confirm that it stopped, so a new batch cannot close its session"]);
     fireEvent.keyDown(window, { key: "r" });
     expect(given.onNewBatch).not.toHaveBeenCalled();
-    // Record is held as for any interrupted take, and nothing says to restart.
-    expect(button(/record \(s\)/i).title).toBe("A take was interrupted -- recover or discard it first");
+    // Record is held in the header's words for a take that can only be discarded: nothing says to recover it,
+    // and nothing says to restart.
+    expect(button(/record \(s\)/i).title).toBe("An interrupted take is holding Record -- discard it");
     expect(document.body.textContent).not.toContain("restart");
+  });
+
+  it("gives Record the header's sentence for an interrupted take, whether it can be recovered or only discarded", () => {
+    for (const [take, said] of [
+      [SEALED, "An interrupted take is holding Record -- recover or discard it"],
+      [takeWithVideoInDoubt(), "An interrupted take is holding Record -- discard it"],
+    ] as const) {
+      const snapshot = heldSnapshot(take);
+      panel({ recordingSnapshot: snapshot });
+      // One sentence in both places: the header's hint is what the button gives as its reason.
+      expect(deriveRecIndicator(snapshot, true).hint).toBe(said);
+      expect(button(/record \(s\)/i).title).toBe(said);
+      cleanup();
+    }
   });
 
   it("holds Record and New batch for a take whose encoder outlived a kill, sends neither by key, and offers Discard", () => {
