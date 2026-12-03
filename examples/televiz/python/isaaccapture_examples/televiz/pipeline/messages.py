@@ -47,6 +47,8 @@ class PoseFlags(enum.Flag):
     """Quality and provenance flags on a PoseSample."""
 
     NONE = 0
+    #: The pose is the tracker's for this frame. Without it the frame had
+    #: none, and the sample repeats the pose last published.
     TRACKING_OK = enum.auto()
     VO_FALLBACK = enum.auto()  # SLAM degraded; odometry emitted instead
     SLAM_CORRECTED = enum.auto()  # the pose reflects a loop-closure correction
@@ -127,3 +129,7 @@ class PoseSample:
     seq: int
     T_map_from_cam: np.ndarray
     flags: PoseFlags = PoseFlags.NONE
+    #: How many maps the tracker began before the one this pose is in. A
+    #: count, like ``StereoFrame.restarts``: the DISCONTINUITY mark on a new
+    #: map's first pose is lost to a consumer that skips that sample.
+    restarts: int = 0

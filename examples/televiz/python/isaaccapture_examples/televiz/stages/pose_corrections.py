@@ -12,14 +12,15 @@ here, in one order:
    while a candidate is deciding. With no candidate the camera is taken to
    be level on the first frame.
 2. Tracking lost: no pose in, no pose out. The log says when it is lost
-   and when it is back.
+   and when it is back. The pose stage publishes such a frame under the
+   pose last published.
 3. Which pose: the tracker's map-corrected pose when it has one for this
    frame, else its odometry.
 
-A tracker that starts a new map, as on a recording that started over, says
-so with :meth:`PoseCorrections.restart`: the first pose published in the
-new map is marked as a discontinuity, and an up direction that was measured
-is measured again.
+A tracker that starts a new map, as on a recording that started over or on
+the operator's recenter, says so with :meth:`PoseCorrections.restart`: the
+first pose published in the new map is marked as a discontinuity, and an up
+direction that was measured is measured again.
 
 The input is one plain record per frame (``TrackedFrame``), so a test or a
 replay of recorded tracker output can call :meth:`PoseCorrections.apply`
@@ -44,6 +45,10 @@ log = logging.getLogger("isaaccapture.televiz.stages.pose_corrections")
 #: every second frame and repeats the pose it held for the others.
 _BACK_FRAMES = 10
 
+#: The window the up direction is measured over when the operator's recenter
+#: starts the tracker over. Shorter than at start: the picture waits for it.
+RECENTER_GRAVITY_S = 0.5
+
 
 class PoseCorrections:
     """One instance per pose stage, used on that stage's thread only."""
@@ -67,6 +72,7 @@ class PoseCorrections:
         # restart() makes it measure anew.
         self._up_candidates: list = []
         self._up_announced = False
+        self._gravity_align_s = float(corrections.gravity_align_s)
         if corrections.gravity_align_s > 0:
             from .gravity import GravityAligner
 
@@ -112,8 +118,12 @@ class PoseCorrections:
             flags |= PoseFlags.SLAM_CORRECTED
         return self._world_align @ pose, flags
 
-    def restart(self) -> None:
-        """The tracker starts a new map with the next frame."""
+    def restart(self, window_s: Optional[float] = None) -> None:
+        """The tracker starts a new map with the next frame. ``window_s``
+        shortens the window an up direction is measured over, to no more
+        than the config's."""
+        if window_s is not None:
+            window_s = min(float(window_s), self._gravity_align_s)
         self._new_map = True
         if self._up_certified:
             # The old tracker's rotation carried the measurement into the
@@ -123,7 +133,7 @@ class PoseCorrections:
             self._up_candidates = list(self._all_candidates)
         for _name, aligner in self._up_candidates:
             # A measurement under way must not span the two maps.
-            aligner.restart()
+            aligner.restart(window_s)
 
     def _report_tracking(self, frame: TrackedFrame) -> None:
         """Log a loss of tracking when it begins and when it is over."""
