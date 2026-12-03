@@ -61,7 +61,7 @@ class InputError(Exception):
 
 def load_bridge(path: str, side: str) -> dict[str, np.ndarray]:
     with open(path, newline="") as f:
-        rows = [r for r in csv.DictReader(f) if r["side"] == side]
+        rows = [r for r in csv.DictReader(f) if r["channel"] == f"hand_{side}"]
     cols = ("push_mono_ns", "recv_mono_ns", "capture_sender_ns", "capture_mapped_ns")
     out = {c: np.array([int(r[c]) for r in rows], dtype=np.int64) for c in cols}
     out["curl"] = np.array([float(r["curl"]) for r in rows])

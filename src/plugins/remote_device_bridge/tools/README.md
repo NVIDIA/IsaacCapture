@@ -57,8 +57,8 @@ latency_probe_xrclient: <rows> rows (<n> with curl) -> probe.csv
 
 ## latency_breakdown.py
 
-Splits capture-to-consumer latency into stages from a bridge `--stats-csv` file and a `latency_probe_xrclient.py`
-file recorded at the same time on the same machine. The consumer stage needs a step test (fast finger flexes on
+Splits capture-to-consumer latency into stages from the `hand_<side>` rows of a bridge `--stats-csv` file and a
+`latency_probe_xrclient.py` file recorded at the same time on the same machine. The consumer stage needs a step test (fast finger flexes on
 real gloves); without enough correlated windows and paired edges it prints that it was not estimated.
 
 ```bash

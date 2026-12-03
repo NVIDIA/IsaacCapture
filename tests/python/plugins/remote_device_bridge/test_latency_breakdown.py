@@ -9,26 +9,32 @@ from __future__ import annotations
 import contextlib
 import csv
 import io
+import re
 from pathlib import Path
 
 import numpy as np
 import pytest
 
 import latency_breakdown
+from repo_paths import repo_root
 
 MS = 1_000_000
 NETWORK_MS, BRIDGE_MS, CONSUMER_MS = 70, 3, 40
 OFFSET_NS = 5_000_000 * MS  # bridge clock - sender clock
-BRIDGE_HEADER = [
-    "push_mono_ns",
-    "recv_mono_ns",
-    "capture_sender_ns",
-    "capture_mapped_ns",
-    "age_ms",
-    "side",
-    "seq",
-    "curl",
-]
+
+
+def bridge_header() -> list[str]:
+    """The columns the bridge writes, read from SampleCsv::kHeader so this test follows the real format."""
+    source = (
+        repo_root()
+        / "src/plugins/remote_device_bridge/server/inc/remote_device_bridge/latency_stats.hpp"
+    ).read_text()
+    match = re.search(r'kHeader =\s*"([^"]*)\\n";', source)
+    assert match, "SampleCsv::kHeader not found"
+    return match.group(1).split(",")
+
+
+BRIDGE_HEADER = bridge_header()
 
 
 def write_csvs(
@@ -55,7 +61,7 @@ def write_csvs(
                     capture_mapped[i] - OFFSET_NS,
                     capture_mapped[i],
                     f"{age:.3f}",
-                    "right",
+                    "hand_right",
                     i,
                     f"{curl[i]:.5f}",
                 ]
@@ -141,6 +147,13 @@ def write_pair(directory: Path) -> tuple[Path, Path]:
         w = csv.writer(f)
         for t in probe_t:
             w.writerow([t, "left", "", 0])
+    # The bridge file also has the other hand's rows and schema rows (empty curl, a quoted channel); only
+    # hand_right rows may be read.
+    with open(bridge, "a", newline="") as f:
+        w = csv.writer(f)
+        for i, t in enumerate(push):
+            w.writerow([t, t, t, t, "0.000", "hand_left", i, "0.50000"])
+            w.writerow([t, t, t, t, "0.000", 'schema:tactile,"v2"', i, ""])
     return bridge, probe
 
 
