@@ -242,7 +242,7 @@ def _stage(actions=None):
     return stage, images, pose
 
 
-def _joined(timestamp_ns=7, T_map_from_cam=None):
+def _joined(timestamp_ns=7, T_map_from_cam=None, flags=PoseFlags.TRACKING_OK):
     frame = StereoFrame(
         left=None,
         right=None,
@@ -255,7 +255,7 @@ def _joined(timestamp_ns=7, T_map_from_cam=None):
     )
     # The tracker's first pose: the camera at the map's origin, level.
     pose = WORLD_ALIGN.copy() if T_map_from_cam is None else T_map_from_cam
-    return frame, pose, 0.06, PoseFlags.TRACKING_OK, 0
+    return frame, pose, 0.06, flags, 0
 
 
 def test_before_the_first_image_the_window_shows_the_scene_without_the_plane():
@@ -263,6 +263,21 @@ def test_before_the_first_image_the_window_shows_the_scene_without_the_plane():
     assert stage.step() is False
     assert stage._raycaster.calls == [(None, None, (640, 360))]
     assert images.latest()[0].shape == (360, 640, 4)
+
+
+def test_before_the_first_tracked_pose_the_window_leaves_the_plane_out():
+    stage, _, _ = _stage()
+    for timestamp_ns in (7, 8):
+        stage._joined.publish(_joined(timestamp_ns, flags=PoseFlags.NONE))
+        assert stage.step() is False
+    assert stage._raycaster.calls == [(None, None, (640, 360))]  # drawn once
+    stage._joined.publish(_joined(9))
+    assert stage.step() is True
+    assert stage._raycaster.calls[-1][0] == "left image"
+    # Tracking lost later: the image is drawn under the pose last published.
+    stage._joined.publish(_joined(10, flags=PoseFlags.NONE))
+    assert stage.step() is True
+    assert stage._raycaster.calls[-1][1] is not None
 
 
 def test_an_image_is_drawn_on_the_plane_in_front_of_the_headset():
