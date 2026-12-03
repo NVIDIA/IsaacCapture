@@ -215,6 +215,12 @@ def _gather(state: tuple[Any, Any, Any, Path], snapshot: Any, aligner: Any = Non
         ]
         left = sum(state in (alignment_state.FAILED, alignment_state.REFUSED) for state in states)
         report["alignment"] = {"not_aligned": left, "note": alignment_state.not_aligned_note(left)}
+        # Said while the station has alignment switched off, apart from the faults: a choice, not a failure.
+        off = sum(state == alignment_state.SWITCHED_OFF for state in states)
+        on = bool(getattr(aligner, "on", True))
+        report["alignment"].update(
+            on=on, switched_off=off, off_note=None if on else alignment_state.switched_off_note(off)
+        )
     return {
         "report": {**report, "station": station},
         "uptime": uptime.report(station),

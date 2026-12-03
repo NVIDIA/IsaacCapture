@@ -56,6 +56,9 @@ if "hang" in group.name or "stubborn" in group.name:
     (staging / f"episode_{slot}" / "half_written").write_text("x")
     Path(os.environ["STUB_LOG"] + ".pid").write_text(str(os.getpid()))
     time.sleep(60)
+if "slow" in group.name:
+    Path(os.environ["STUB_LOG"] + ".pid").write_text(str(os.getpid()))
+    time.sleep(0.8)
 if "bad" in group.name:
     print("no qualified latency", file=sys.stderr)
     sys.exit(1)

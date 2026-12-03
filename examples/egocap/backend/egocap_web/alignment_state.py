@@ -4,14 +4,16 @@
 
 """Whether a take has its time-aligned copy, and if not why, read from what is on the disk.
 
-A take's state is one of six words. ``aligned``: its copy lies in the folder of copies beside its group.
+A take's state is one of seven words. ``aligned``: its copy lies in the folder of copies beside its group.
 ``refused``: the aligner decided the take cannot be aligned and left a marker there with its reason; that is
 a decision about the take, the same every time, and nothing tries it again by itself. ``failed``: an attempt
 did not finish for a cause that is not the take's (it took too long, its record could not be read, the
 software is older than a file of the session), and a record there counts the attempts; it is tried again
 after a wait that doubles with each failure, up to a cap and a number of attempts. ``aligning`` and
 ``waiting``: the worker has it in hand or queued. ``not_needed``: a take that is never aligned, one the
-capture checks marked bad or one recorded without the timing evidence the aligner goes by.
+capture checks marked bad or one recorded without the timing evidence the aligner goes by. ``switched_off``:
+a take that could be aligned and was left alone because the station's switch for time alignment is off; it is
+a choice and counts as no failure.
 
 Nothing here is kept in memory: the copy, the marker and the failure record are the aligner's own files in
 the folder of copies, so the answer is the same after a restart. Only "the worker has it now" comes from the
@@ -63,18 +65,20 @@ __all__ = [
     "read_failure",
     "refused_marker",
     "stated",
+    "switched_off_note",
     "take_alignment",
     "why_not_again",
 ]
 
 #: The states, in the order a take passes through them.
-WAITING, ALIGNING, ALIGNED, FAILED, REFUSED, NOT_NEEDED = STATES = (
+WAITING, ALIGNING, ALIGNED, FAILED, REFUSED, NOT_NEEDED, SWITCHED_OFF = STATES = (
     "waiting",
     "aligning",
     "aligned",
     "failed",
     "refused",
     "not_needed",
+    "switched_off",
 )
 #: Each state as the page's column words it.
 WORDS = {
@@ -84,6 +88,7 @@ WORDS = {
     FAILED: "Failed",
     REFUSED: "Refused",
     NOT_NEEDED: "Not needed",
+    SWITCHED_OFF: "Switched off",
 }
 
 #: Why an attempt did not finish, as the worker files it in the failure record.
@@ -128,6 +133,12 @@ ALREADY_ALIGNED = "This take already has its time-aligned copy."
 ALREADY_QUEUED = "This take is already waiting to be aligned."
 #: Why it is refused when the refusal's marker cannot be removed: the take would only be refused again unseen.
 MARKER_STAYS = "The record of this take's refusal could not be removed, so the take is left as it is."
+#: Why a kept take that could be aligned has no copy while the station's switch is off: a choice, not a fault.
+ALIGNMENT_OFF = (
+    "Time alignment is switched off in Settings, so no aligned copy is made. Align now makes this take's."
+)
+#: What a failed take is told while the switch is off, in place of when it is tried next.
+_NO_RETRY_WHILE_OFF = "It is not tried again while time alignment is switched off."
 #: What the aligner's tool puts in front of its reason on the error stream.
 _TOOL_PREFIX = "not aligned: "
 #: The longest reason shown; the tool's own are a line of a few dozen words.
@@ -237,8 +248,8 @@ def _stamp(at: float) -> str:
 
 
 def stated(state: str, reason: str | None = None, **more: Any) -> dict[str, Any]:
-    """One take's state as the page is sent it. ``again`` is whether "Align again" applies: to a take that
-    failed or was refused, and to no other."""
+    """One take's state as the page is sent it. ``again`` is whether an operator may ask for the take: one
+    that failed, was refused, or was left alone because alignment is switched off; no other."""
     told = {
         "state": state,
         "word": WORDS[state],
@@ -246,18 +257,20 @@ def stated(state: str, reason: str | None = None, **more: Any) -> dict[str, Any]
         "attempts": 0,
         "next_try_at": None,
         "note": None,
-        "again": state in (FAILED, REFUSED),
+        "again": state in (FAILED, REFUSED, SWITCHED_OFF),
     }
     told.update(more)
     return told
 
 
-def _failed(failure: Failure) -> dict[str, Any]:
+def _failed(failure: Failure, on: bool = True) -> dict[str, Any]:
     """The answer for a take whose last attempt failed: why, how many times it was tried, and when it is
-    tried next, or that it is not until someone asks."""
+    tried next, or that it is not until someone asks, or while alignment is switched off (``on`` False)."""
     times = "once" if failure.attempts == 1 else f"{failure.attempts} times"
-    again = next_try(failure)
-    if again is None:
+    again = next_try(failure) if on else None
+    if not on:
+        then = _NO_RETRY_WHILE_OFF
+    elif again is None:
         then = "It is not tried again until Align again is pressed or the backend is next started."
     else:
         then = f"Next try at {_clock(again)}."
@@ -270,12 +283,16 @@ def _failed(failure: Failure) -> dict[str, Any]:
     )
 
 
-def take_alignment(final: Path, *, kept: bool, index_source: str, busy: str | None = None) -> dict[str, Any]:
+def take_alignment(
+    final: Path, *, kept: bool, index_source: str, busy: str | None = None, on: bool = True
+) -> dict[str, Any]:
     """The state of the take whose finished data lies at ``final``, from the folder of copies beside it.
 
     ``kept`` is whether the take is one the aligner takes at all: finalized, kept and not marked bad.
     ``busy`` is what the running worker says of it: ``ALIGNING`` while it is in hand, ``WAITING`` while it is
-    queued, None otherwise. Reads files.
+    queued, None otherwise. ``on`` is the station's switch: off, a take nothing has tried and nobody asked
+    for reads ``SWITCHED_OFF`` and not as waiting, and what an earlier attempt left (a copy, a refusal, a
+    failure) reads as it is. Reads files.
     """
     # A copy is published by one rename, so one that is there is whole, whatever else lies beside it.
     if aligned_copy(final).is_dir():
@@ -289,11 +306,13 @@ def take_alignment(final: Path, *, kept: bool, index_source: str, busy: str | No
     # Before the queue is asked: a take that waits for another try still says why the last one failed.
     failure = read_failure(final)
     if failure is not None:
-        return _failed(failure)
+        return _failed(failure, on)
     if busy == WAITING:
         return stated(WAITING)
     if not _has_timing_evidence(final, index_source):
         return stated(NOT_NEEDED, NO_TIMING_EVIDENCE)
+    if not on:
+        return stated(SWITCHED_OFF, ALIGNMENT_OFF)
     # Nothing has it in hand and nothing tried it: the worker's scan takes it at the next start.
     return stated(WAITING)
 
@@ -314,12 +333,23 @@ def not_aligned_note(number: int) -> str | None:
     return f"{number} takes not aligned: their time-aligned copies are missing."
 
 
+def switched_off_note(number: int) -> str:
+    """What the day's report says while the station's switch is off: that nothing is aligned by itself, how
+    many of the day's takes that left without a copy, and why the copies matter."""
+    takes = "1 take of today has" if number == 1 else f"{number} takes of today have"
+    return (
+        f"Time alignment is switched off in Settings: {takes} no aligned copy for that reason. "
+        "Aligned copies are what those who use the recordings usually want; switching it on again aligns "
+        "the takes kept meanwhile."
+    )
+
+
 def why_not_again(state: dict[str, Any] | None) -> str | None:
     """Why "Align again" does not apply to a take in ``state``, as a sentence for the operator; None when it
-    does: the take failed or was refused."""
+    does: the take failed, was refused, or was left alone while alignment is switched off."""
     if state is None:
         return NO_SUCH_TAKE
-    if state["state"] in (FAILED, REFUSED):
+    if state["state"] in (FAILED, REFUSED, SWITCHED_OFF):
         return None
     if state["state"] == ALIGNED:
         return ALREADY_ALIGNED
@@ -344,7 +374,7 @@ def kept_for_alignment(manifest: EpisodeManifest) -> bool:
 
 
 def manifest_alignment(
-    output_root: Path, manifest: EpisodeManifest, index_source: str, busy: str | None = None
+    output_root: Path, manifest: EpisodeManifest, index_source: str, busy: str | None = None, on: bool = True
 ) -> dict[str, Any] | None:
     """The state of the take a record describes; None for a take with no finished data to align (one that
     was rejected or discarded, or still waits). A quarantined take is not needed: it was marked bad and set
@@ -354,4 +384,4 @@ def manifest_alignment(
     if manifest.storage_phase != "FINALIZED":
         return None
     final = manifest_final(output_root, manifest)
-    return take_alignment(final, kept=kept_for_alignment(manifest), index_source=index_source, busy=busy)
+    return take_alignment(final, kept=kept_for_alignment(manifest), index_source=index_source, busy=busy, on=on)

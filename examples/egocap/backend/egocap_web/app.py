@@ -832,7 +832,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.session_locks = session_locks
     # Kept episodes are time-aligned in the background when the station configures an index camera.
     aligner = (
-        AutoAligner(recording_output_root, resolved_station.alignment_index, session_locks)
+        AutoAligner(
+            recording_output_root,
+            resolved_station.alignment_index,
+            session_locks,
+            # The station's switch, in the operator settings; the worker reads it at each look.
+            app.state.operator_settings_store.auto_align_on,
+        )
         if resolved_station is not None and resolved_station.alignment_index is not None
         else None
     )
@@ -1084,7 +1090,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         from .upload_settings import SettingsStore  # noqa: PLC0415
 
         return UploadService(
-            recording_output_root, SettingsStore(keep_out=(recording_output_root, calibration_dir()))
+            recording_output_root,
+            SettingsStore(keep_out=(recording_output_root, calibration_dir())),
+            # So that upload can say why kept takes go without an aligned copy; a station that aligns
+            # nothing has no switch to speak of.
+            auto_align=app.state.operator_settings_store.auto_align_on if aligner is not None else None,
         )
 
     # Built, told and started in one guarded step: whatever fails in upload's own start (the client library,

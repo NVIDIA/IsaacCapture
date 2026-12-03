@@ -163,23 +163,28 @@ def _day(root: Path) -> None:
     note_failure(root / SESSION / "episode_2", alignment_state.TOOK_TOO_LONG)
 
 
+def _counted(report: dict) -> dict:
+    """The report's count of takes left without a copy by a fault, and its sentence."""
+    return {key: report["alignment"][key] for key in ("not_aligned", "note")}
+
+
 def test_the_report_counts_the_takes_left_without_a_copy_and_says_so_in_one_sentence(tmp_path):
     _day(tmp_path)
     client = _client(tmp_path, AutoAligner(tmp_path, "head"))
     report = client.get("/api/day-report", headers=AUTH).json()["report"]
     # The refused one and the failed one; a take that waits, or is not needed, is not one.
-    assert report["alignment"] == {
+    assert _counted(report) == {
         "not_aligned": 2,
         "note": "2 takes not aligned: their time-aligned copies are missing.",
     }
     refused_marker(tmp_path / SESSION / "episode_1").unlink()
     report = client.get("/api/day-report", headers=AUTH).json()["report"]
-    assert report["alignment"] == {
+    assert _counted(report) == {
         "not_aligned": 1,
         "note": "1 take not aligned: its time-aligned copy is missing.",
     }
     alignment_state.clear_failure(tmp_path / SESSION / "episode_2")
-    assert client.get("/api/day-report", headers=AUTH).json()["report"]["alignment"] == {
+    assert _counted(client.get("/api/day-report", headers=AUTH).json()["report"]) == {
         "not_aligned": 0,
         "note": None,
     }

@@ -754,8 +754,9 @@ _HEAD_ALIGNED = _HEAD_VIDEO + "alignment:\n  index_source: head\n"
 class _FakeAligner:
     instances = []
 
-    def __init__(self, output_root, index_source, locks):
+    def __init__(self, output_root, index_source, locks, enabled=None):
         self.output_root, self.index_source, self.locks = output_root, index_source, locks
+        self.enabled = enabled
         self.submitted = []
         self.cancelled = False
         self.closed_with = None
@@ -881,6 +882,10 @@ async def test_the_kept_hook_is_the_aligner_and_the_result_hook_is_left_alone(mo
         assert previous_calls == ["result"] and aligner.submitted == []
         # The day's report and the last take's outcome ask this same aligner what became of a take.
         assert app.state.aligner is aligner
+        # Its switch is the operator setting, read where the settings are kept: on until someone switches it off.
+        assert aligner.enabled() is True
+        app.state.operator_settings_store.update({"auto_align": False}, None, None)
+        assert aligner.enabled() is False
         assert app.state.recording_context.alignment("s/episode_0")["asked_of"] == "s/episode_0"
 
 

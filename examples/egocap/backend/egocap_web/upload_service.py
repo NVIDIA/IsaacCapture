@@ -207,6 +207,15 @@ def _left_unaligned(take: PlannedTake) -> bool:
         return False
 
 
+def _without_copy(take: PlannedTake) -> bool:
+    """Whether a kept take has no time-aligned copy and no failure or refusal recorded for it: one that was
+    simply never aligned. Read-only; a folder that cannot be read says nothing."""
+    try:
+        return take.outcome == KEPT and aligned_copy(take) is None and not left_unaligned(take.directory)
+    except OSError:
+        return False
+
+
 class UploadService:
     """The station's uploader. Commands may be called from any thread and return at once; the worker thread
     does everything that reads a recording or talks to the storage."""
@@ -221,10 +230,14 @@ class UploadService:
         look_seconds: float = _LOOK_SECONDS,
         backoff: Callable[[int], float] = _backoff,
         megabyte: int = _MEGABYTE,
+        auto_align: Callable[[], bool] | None = None,
     ) -> None:
         """``output_root`` is the recording output. ``megabyte`` is what the settings' megabytes are counted
-        in, which a test makes small so that a small file is sent in parts."""
+        in, which a test makes small so that a small file is sent in parts. ``auto_align`` reads whether the
+        station time-aligns its takes by itself (None on a station that aligns nothing); it is asked on the
+        worker's thread and only so that the page can say why takes go without an aligned copy."""
         self._root = output_root
+        self._auto_align = auto_align
         self._settings_store = settings
         self._state = StateStore(settings)
         self._keys = keys if keys is not None else KeyStore()
@@ -815,6 +828,17 @@ class UploadService:
                 )
         return takes + copies
 
+    def _alignment_off(self) -> bool:
+        """Whether the station has automatic time alignment switched off. A station that aligns nothing, and
+        a setting that cannot be read, say no: nothing is then said about a switch."""
+        if self._auto_align is None:
+            return False
+        try:
+            return not self._auto_align()
+        except Exception as exc:  # noqa: BLE001 -- whatever the settings' file does
+            logger.error("Whether time alignment is switched on could not be read: %s", type(exc).__name__)
+            return False
+
     def _copy_is_held(self, take: PlannedTake, copy: Path) -> bool:
         """Whether a time-aligned copy holds a file that is not sent as it is: looked at once, then kept, and
         named in the log when it does."""
@@ -832,6 +856,7 @@ class UploadService:
             settings, open_session = self._settings, self._open_session
         root = self._root.resolve()
         with_copies = settings is not None and bool(settings.folder(ALIGNED_FOLDER))
+        alignment_off = with_copies and self._alignment_off()
         today = datetime.date.today()
         numbers: dict[datetime.date, int] = {}
         batches: list[_Batch] = []
@@ -860,6 +885,8 @@ class UploadService:
             row = self._row(plan, planned, never, day, numbers.get(day) if day else None, ended, trees, waiting)
             # Only where aligned copies are uploaded at all: elsewhere no take is sent with one.
             row.unaligned = sum(_left_unaligned(take) for take in planned) if with_copies else 0
+            # While the station has alignment switched off: the kept takes with no copy and no fault recorded.
+            row.unaligned_off = sum(_without_copy(take) for take in planned) if alignment_off else 0
             # A batch of an earlier day that is sent whole is counted and left out of the list, and so is one
             # that never had anything to send; but never one with takes that are held, which must stay said.
             old = day is not None and day < today - datetime.timedelta(days=1)

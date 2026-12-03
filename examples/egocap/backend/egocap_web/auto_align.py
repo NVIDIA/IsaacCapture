@@ -30,6 +30,14 @@ An operator can ask for a take that failed or was refused to be aligned again (`
 day's report). That removes the refusal marker or the count of failed attempts and queues the take behind the
 ones already waiting. It runs whenever it is asked, during a take too, like every other alignment.
 
+The station has a switch for all of this (the operator setting ``auto_align``, on unless someone switched it
+off). Off, the worker aligns nothing by itself: a kept take is not queued, the scan at start is not made, and no
+failed take is tried again. The alignment in hand when it is switched off is left to finish, since its copy is
+published whole or not at all, and the takes still queued are dropped from the queue. A take an operator asks
+for is still aligned. Switched on again, the same scan a start makes finds the takes kept meanwhile and queues
+them, one at a time like any others, without a restart. The setting is read from its file at each look, so the
+worker's copy of it is never older than one look.
+
 What became of each take is read back from the folder of copies (alignment_state.py): the copy, the refusal
 marker, and a record this worker writes there when an attempt fails for a cause that is not the take's. The
 worker keeps no list of outcomes of its own; it only says which take it has in hand and which are queued.
@@ -47,6 +55,7 @@ import logging
 import shutil
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -108,6 +117,8 @@ class _Job:
     final: Path
     #: The take's recorded length, which its time limit grows with; not part of which take this is.
     duration_seconds: float = field(default=0.0, compare=False)
+    #: Whether an operator asked for this take: such a take is aligned even while the switch is off.
+    asked: bool = field(default=False, compare=False)
 
     @property
     def time_limit(self) -> float:
@@ -144,9 +155,17 @@ def _clear_staging(job: _Job, before: set[Path]) -> None:
 class AutoAligner:
     """Aligns kept episodes one at a time on its own worker task."""
 
-    def __init__(self, output_root: Path, index_source: str, locks: SessionLocks | None = None) -> None:
+    def __init__(
+        self,
+        output_root: Path,
+        index_source: str,
+        locks: SessionLocks | None = None,
+        enabled: Callable[[], bool] | None = None,
+    ) -> None:
         """``output_root`` holds the recording sessions; ``index_source`` is the camera that sets the timeline;
-        ``locks`` is shared with whatever else rewrites a session's labels (none does when it is omitted)."""
+        ``locks`` is shared with whatever else rewrites a session's labels (none does when it is omitted);
+        ``enabled`` reads the station's switch for automatic alignment (always on when it is omitted). It may
+        read a file: it is only ever called in a worker thread."""
         self._output_root = output_root
         self._index_source = index_source
         self._locks = locks if locks is not None else SessionLocks()
@@ -165,6 +184,64 @@ class AutoAligner:
         # The last kept take this run was told of, with its state as last read: the page shows it under the
         # take's outcome, and the event loop that sends it reads no file.
         self._last: tuple[str, Path, dict[str, Any]] | None = None
+        # The station's switch, and its position as last read. On until the first read: the default.
+        self._enabled = enabled
+        self._on = True
+
+    @property
+    def on(self) -> bool:
+        """Whether automatic alignment is switched on, as the worker last read the setting."""
+        return self._on
+
+    def _read_switch(self) -> bool:
+        """The switch's position now. A setting that cannot be read leaves it where it was. May read a file."""
+        if self._enabled is None:
+            return True
+        try:
+            return bool(self._enabled())
+        except Exception as exc:  # noqa: BLE001 - whatever the setting's file does
+            logger.warning("the switch for time alignment could not be read: %s", type(exc).__name__)
+            return self._on
+
+    async def settings_changed(self) -> None:
+        """Take up a change of the switch at once, instead of at the worker's next look. Never raises: the
+        setting is saved by then, and the next look reads it again."""
+        try:
+            await self._look()
+        except Exception as exc:  # noqa: BLE001 - the next look is made in a few seconds
+            logger.warning("the change of the switch for time alignment was not taken up yet: %s", exc)
+
+    async def _look(self) -> None:
+        """Read the switch, and queue what is due for it: nothing while it is off; every take the start-up
+        scan finds when it was just switched on; else the failed takes whose wait is over."""
+        was = self._on
+        self._on = await asyncio.to_thread(self._read_switch)
+        if not self._on:
+            # Nothing new starts: what waits is dropped, except a take an operator asked for.
+            self._drop_queued()
+            jobs: list[_Job] = []
+        elif not was:
+            logger.info("time alignment was switched on: looking for the takes kept meanwhile")
+            jobs = await asyncio.to_thread(self.scan)
+        else:
+            jobs = await asyncio.to_thread(self._due)
+        for job in jobs:
+            self._enqueue(job)
+        if was != self._on and self._last is not None:
+            await asyncio.to_thread(self._refresh_last, self._last[1])
+
+    def _drop_queued(self) -> None:
+        """Take out of the queue every take nobody asked for. The take in hand is not in the queue."""
+        asked = []
+        while not self._queue.empty():
+            job = self._queue.get_nowait()
+            self._queue.task_done()
+            if job.asked:
+                asked.append(job)
+            else:
+                self._queued.discard(job.final)
+        for job in asked:
+            self._queue.put_nowait(job)
 
     def note_video_sources(self, recorded: frozenset[str], qualified: frozenset[str]) -> None:
         """Note whether the session being opened can be aligned; if not, its episodes are not queued.
@@ -193,6 +270,9 @@ class AutoAligner:
             state = alignment_state.stated(alignment_state.NOT_NEEDED, alignment_state.MARKED_BAD)
         elif not self._session_alignable:
             state = alignment_state.stated(alignment_state.NOT_NEEDED, alignment_state.NO_TIMING_EVIDENCE)
+        elif not self._on:
+            # Left alone by the station's choice; switching alignment on again finds it.
+            state = alignment_state.stated(alignment_state.SWITCHED_OFF, alignment_state.ALIGNMENT_OFF)
         else:
             state = alignment_state.stated(WAITING)
             self._enqueue(
@@ -218,14 +298,15 @@ class AutoAligner:
         with no finished data. Blocking file work, for a worker thread."""
         final = alignment_state.manifest_final(self._output_root, manifest)
         return alignment_state.manifest_alignment(
-            self._output_root, manifest, self._index_source, self._busy(final)
+            self._output_root, manifest, self._index_source, self._busy(final), self._on
         )
 
     async def align_again(self, session_id: str, episode_index: int) -> dict[str, Any]:
         """Queue the take ``episode_index`` of the recording session ``session_id`` to be aligned again, and
-        answer with its state as it then stands. Only for a take that failed or was refused: its refusal
-        marker, or its count of failed attempts, is removed first, so the take starts over. Raises
-        ``AlignAgainRefused`` with a sentence for any other take. The recorded take is not touched."""
+        answer with its state as it then stands. Only for a take that failed, was refused, or was left alone
+        while alignment is switched off: its refusal marker, or its count of failed attempts, is removed
+        first, so the take starts over. It is aligned whatever the switch says, since someone asked for it.
+        Raises ``AlignAgainRefused`` with a sentence for any other take. The recorded take is not touched."""
         job = await asyncio.to_thread(self._asked_again, session_id, episode_index)
         self._failed.pop(job.final, None)
         self._enqueue(job)
@@ -253,7 +334,7 @@ class AutoAligner:
         except OSError:
             raise AlignAgainRefused(alignment_state.MARKER_STAYS) from None
         alignment_state.clear_failure(final)
-        return _Job(manifest.session_id, manifest.episode_index, final, manifest.duration_seconds)
+        return _Job(manifest.session_id, manifest.episode_index, final, manifest.duration_seconds, asked=True)
 
     def _busy(self, final: Path) -> str | None:
         """What the worker is doing with the take at ``final``: aligning it, holding it queued, or nothing."""
@@ -266,7 +347,7 @@ class AutoAligner:
         last = self._last
         if last is not None and last[1] == final:
             state = alignment_state.take_alignment(
-                final, kept=True, index_source=self._index_source, busy=self._busy(final)
+                final, kept=True, index_source=self._index_source, busy=self._busy(final), on=self._on
             )
             self._last = (last[0], final, state)
 
@@ -310,8 +391,10 @@ class AutoAligner:
     async def run(self) -> None:
         """Re-queue unfinished work, then align queued episodes, and try failed ones again when they are due,
         until cancelled; failures never stop the worker."""
+        self._on = await asyncio.to_thread(self._read_switch)
         try:
-            for job in await asyncio.to_thread(self.scan):
+            # Not while the station has alignment switched off: switching it on makes this scan then.
+            for job in await asyncio.to_thread(self.scan) if self._on else ():
                 self._enqueue(job)
         except Exception as exc:  # noqa: BLE001 - recovery is best effort; live episodes are still aligned
             logger.warning("time-alignment recovery failed: %s", exc)
@@ -326,12 +409,12 @@ class AutoAligner:
                 await retries
 
     async def _retry_when_due(self) -> None:
-        """Queue each failed take again once its wait is over, for as long as the worker runs."""
+        """Look every few seconds, for as long as the worker runs: at the switch, and for each failed take
+        whose wait is over."""
         while True:
             await asyncio.sleep(_RETRY_LOOK_SECONDS)
             try:
-                for job in await asyncio.to_thread(self._due):
-                    self._enqueue(job)
+                await self._look()
             except Exception as exc:  # noqa: BLE001 - a look that failed is made again at the next one
                 logger.warning("the failed alignments could not be looked at: %s", type(exc).__name__)
 
