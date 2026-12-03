@@ -178,6 +178,8 @@ For a single rigid attachment, the taxel transform is unambiguous:
 ``C[j](t) * inverse(B[j]) * T_root_taxel_bind``. Transform force directions using
 rotation only, without adding the pose translation.
 
+.. _tactile-publishing:
+
 Publishing and consuming
 ------------------------
 
@@ -207,11 +209,16 @@ The data array length must match the metadata's taxel count.
 Applications can read ``TactileTracker`` directly for live or replay data.
 Pass ``max_sample_age_ns`` to limit live data by its capture timestamp during
 session updates. The tracker rejects samples with missing, invalid, future
-or expired capture timestamps and expires its cached sample at the same
-limit. Rejected samples are omitted from new recordings. The OmniGlove left and right collections
-have a default limit of 200 ms. Other collections can retain the last sample
-while registered unless a limit is supplied. Replay follows the recorded
-timeline.
+or expired capture timestamps and omits them from new recordings. The
+OmniGlove left and right collections have a default limit of 200 ms. Without
+a limit, a live tracker can retain the last sample while its collection is
+registered. Replay follows the recorded timeline.
+
+An age-limited tracker checks its cached frame on each successful live session
+update. ``get_data()`` returns the cached snapshot, which can age while updates
+are paused or fail. Values already returned remain snapshots of the same frame.
+Read live forces after a successful update.
+
 Retargeting graphs can instead use ``TactileSource(name, collection_id,
 num_segments, num_taxels)`` with the same optional age limit from
 ``isaaccapture.retargeting_engine.deviceio_source_nodes``. It emits

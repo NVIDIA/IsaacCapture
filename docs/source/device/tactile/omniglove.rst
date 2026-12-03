@@ -88,10 +88,11 @@ Set ``OMNIGLOVE_TACTILE_RIGHT_CONFIG`` for an independently prepared right glove
 The offline check validates the files and schema. Live publication also checks
 the device identity. An unconfigured side publishes no tactile collection.
 
-``TactileTracker("/glove/omniglove_left")`` reads live forces less than
-200 ms after capture by default. Use ``/glove/omniglove_right`` for the right glove.
-Pass ``max_sample_age_ns`` to override the limit. Companion collections append
-``/metadata`` and publish the standard
+``TactileTracker("/glove/omniglove_left")`` applies a 200 ms capture-age limit
+during live session updates. Use ``/glove/omniglove_right`` for the right glove
+and pass ``max_sample_age_ns`` to override the limit. Read forces after a
+successful update. See :ref:`tactile-publishing` for how cached frames expire.
+Companion collections append ``/metadata`` and publish the standard
 ``metadata`` tensor. Forces have shape ``(746, 3)`` in N; by default
 ``Fz = -raw * newtons_per_lsb``, with unmeasured shear components set to zero.
 Both hands use the same calibrated local sign convention.
@@ -118,12 +119,13 @@ gap in the same generation it uses the previous verification.
 
 If OpenXR rejects a withdrawal, the plugin reports the tactile path as
 ``DEGRADED`` with ``DEVICE_ERROR`` and retries closing the collection before
-recreating it. The live tracker's sample-age limit also expires cached frames
-when both collections remain registered. Device monitoring reports health
-separately. During shutdown, each worker checks up to three close attempts.
-If its retries are exhausted, channel destruction checks one final attempt.
-When that also fails, the plugin logs the error and leaves cleanup to the
-OpenXR session teardown.
+recreating it. During live session updates, the tracker's capture-age limit
+also expires cached frames while both collections remain registered.
+During shutdown, each worker checks up to three close attempts. If its retries
+are exhausted, channel destruction checks one final attempt. If OpenXR rejects
+them all, the plugin logs the failure. OpenXR session teardown is the final
+cleanup path. Collection removal and ID reuse after that failure depend on
+the runtime.
 
 The common timestamp comes from SDK monotonic sample time. A valid SDK UTC
 clock is preserved in raw nanoseconds; otherwise raw time falls back to common

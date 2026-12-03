@@ -66,11 +66,13 @@ recreating the collections. A tactile configuration, startup or publication
 error affects only that side's tactile output. The per-hand worker retries
 SDK stream configuration or startup after one second. The device monitor
 reports disabled, disconnected or degraded tactile paths alongside hand
-tracking. `TactileTracker` defaults to a 200 ms capture-age limit for both
-OmniGlove collections, including when OpenXR leaves them registered. Pass
-`max_sample_age_ns` to override the limit. Shutdown checks up to three close
-attempts on the worker and one final attempt at channel destruction. A
-persistent failure is logged and left to the OpenXR session teardown.
+tracking. `TactileTracker` applies a 200 ms capture-age limit during live session
+updates for both OmniGlove collections. Pass `max_sample_age_ns` to override
+it. Read forces after a successful update because `get_data()` returns a cached
+snapshot. Shutdown checks up to three close attempts on the worker and one
+final attempt at channel destruction. If they all fail, the plugin logs the
+error and OpenXR handles cleanup at session teardown. Removal and ID reuse
+after that failure depend on the runtime.
 
 Live use retains the hand plugin's runtime/headset and wrist-source requirements.
 The SDK common timestamp is monotonic; a valid device UTC timestamp is preserved
