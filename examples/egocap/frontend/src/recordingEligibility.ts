@@ -12,7 +12,7 @@
 import type { RecordingPhase } from "./recordingUiReducer";
 import { sentence } from "./sentence";
 import type { RecordingActions, RecordingSnapshot } from "./recordingTypes";
-import { RESTART_THE_BACKEND, newBatchHeldBy, takeNeedingRestart } from "./takeOutcomeText";
+import { RESTART_THE_BACKEND, interruptedTakeHolds, newBatchHeldBy, takeNeedingRestart } from "./takeOutcomeText";
 
 export type RecordingActionKind = "startEpisode" | "stopEpisode" | "discardEpisode" | "taskEdit" | "newBatch" | "resolvePending";
 
@@ -82,7 +82,8 @@ export function computeEligibility(
       if (actions.onStartEpisode === undefined) return blocked("Start is not available yet");
       // The more specific reason first: while an episode is active, "already active" is the true one.
       if (needsRestart) return blocked(RESTART_THE_BACKEND);
-      if (episodePhase === "RECOVERY_REQUIRED") return blocked("A take was interrupted -- recover or discard it first");
+      // The header's own sentence, so the button's reason and the header never say two things of one take.
+      if (episodePhase === "RECOVERY_REQUIRED") return blocked(interruptedTakeHolds(snapshot.pendingTakes));
       if (episodePhase !== "IDLE") return blocked("An episode is already active");
       if (snapshot.taskText === null || snapshot.taskText.trim() === "") return blocked("Set a task first");
       // The backend's own reason (station setup, a stale source) when it gave one.
