@@ -719,11 +719,15 @@ def session_lock_value(session_path: Path) -> bytes | None:
 
     The written value alone, without the file's time: only a recorder writes it, and a new holder never writes
     an earlier holder's, so it tells a session at rest from another under its name. An empty file is what a
-    recorder that wrote no beat left, the same in every such session. A link is not followed: what stands
-    elsewhere is no word of a recorder of this session, as :class:`SessionHold` refuses such a lock file.
+    recorder that wrote no beat left, the same in every such session. A link is not followed, and a folder or
+    a pipe under the name is not read: what stands elsewhere, or is no file, is no word of a recorder of this
+    session, as :class:`SessionHold` refuses such a lock file.
     """
     try:
-        descriptor = os.open(session_path / MANIFEST_DIR / SESSION_LOCK_FILE, os.O_RDONLY | os.O_NOFOLLOW)
+        # A name that is no file must not make the open wait, as a pipe with no writer would.
+        descriptor = os.open(
+            session_path / MANIFEST_DIR / SESSION_LOCK_FILE, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        )
     except FileNotFoundError:
         return None
     except OSError as refused:
@@ -731,8 +735,13 @@ def session_lock_value(session_path: Path) -> bytes | None:
         if refused.errno == errno.ELOOP:
             return None
         raise
-    with os.fdopen(descriptor, "rb") as lock_file:
-        return lock_file.read(_BEAT_BYTES) or None
+    try:
+        # Judged on what was opened, so nothing can be put under the name between a look and the open.
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            return None
+        return os.read(descriptor, _BEAT_BYTES) or None
+    finally:
+        os.close(descriptor)
 
 
 def session_lock_is_free(session_path: Path) -> bool:

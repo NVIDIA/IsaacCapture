@@ -622,6 +622,20 @@ def test_what_a_recorder_left_in_the_lock_file_is_read_without_following_a_link_
     lock_file.symlink_to(elsewhere)
     assert episode_layout.session_lock_value(session) is None
     assert episode_layout.session_beat(session)[0] == left
+    # Neither a folder nor a pipe under the name is a recorder's word, and a pipe nobody writes to is not
+    # waited on: the look runs in a thread so that a wait would fail this test and not hang it.
+    for stand_in in (os.mkdir, os.mkfifo):
+        lock_file.unlink()
+        stand_in(lock_file)
+        found: list[bytes | None] = []
+        look = threading.Thread(
+            target=lambda: found.append(episode_layout.session_lock_value(session)), daemon=True
+        )
+        look.start()
+        look.join(5.0)
+        assert found == [None], stand_in.__name__
+        (os.rmdir if stand_in is os.mkdir else os.unlink)(lock_file)
+        lock_file.write_bytes(b"")
     # Anything else that keeps the file from being read is the caller's to hear of.
     lock_file.unlink()
     (session / episode_layout.MANIFEST_DIR).rename(tmp_path / "moved-aside")
