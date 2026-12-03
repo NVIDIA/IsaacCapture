@@ -132,16 +132,16 @@ setting and lists every key.
 
 **Rectification.** When the station's rectification plan (`rectification/plan.json` in the calibration directory,
 saved by the page's Rectification tool) switches on the camera role of the bridged stream, the launcher plans that
-correction from the role's installed lens calibration before anything is started, writes a remap table into its
-run directory and starts the bridge with `--gpu-step <stream>:rectify=<table>`. The video is then published, shown
-and recorded corrected, at the plan's output size, and every session recorded in the run says so: its
+correction from the role's installed lens calibration before anything is started, writes a remap table into its run
+directory and starts the bridge with `--gpu-step <stream>:rectify=<table>`. The video is then published, shown and
+recorded corrected, at the plan's output size, and every session recorded in the run says so: its
 `rectification.json` records the correction, its intrinsics file for that camera describes the corrected picture,
 and the lens it was corrected from is kept beside it. Where the plan states an oversample, the table makes a
 picture that many times the size and the bridge's downscale shrinks it to the output. A plan that cannot be built
-stops the start with the reason; there is no fallback to uncorrected video. `--no-rectify` publishes the video as received whatever the plan says, which calibrating a
-camera's lens needs. `--stream-role STREAM=ROLE` names the camera role a bridged stream fills (the profile's stream
-is `ego` by default). The launcher tells the backend what it applied through a file named in
-`EGOCAP_STREAMS_STATE`. See
+stops the start with the reason; there is no fallback to uncorrected video. `--no-rectify` publishes the video as
+received whatever the plan says, which calibrating a camera's lens needs. `--stream-role STREAM=ROLE` names the
+camera role a bridged stream fills (the profile's stream is `ego` by default). The launcher tells the backend what
+it applied through a file named in `EGOCAP_STREAMS_STATE`. See
 [`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md#what-the-launcher-does-at-start) for the steps and the refusals, and
 its [Limits](CALIBRATION_TOOLS.md#limits) for what of this has and has not been run.
 

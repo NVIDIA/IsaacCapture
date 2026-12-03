@@ -247,11 +247,12 @@ picture of an ideal pinhole camera (rectification), when the operator has chosen
 made and saved from the page's Rectification tool; the launcher that starts the capture stack plans
 it and hands the camera bridge a remap table, and the bridge corrects every frame before publishing
 it. The video is then shown and recorded corrected, and each session records what was done in
-`rectification.json`, beside the corrected camera and the lens it was corrected from. The geometry of the corrected picture is stated by the operator, never
-searched for, and a plan that cannot be built stops the start: there is no fallback to uncorrected
-video, because raw video can always be corrected later and a wrongly corrected video cannot be
-undone. A camera whose video is being corrected cannot have its lens calibrated from that video.
-See [`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md), whose Limits say what of this has been run.
+`rectification.json`, beside the corrected camera and the lens it was corrected from. The geometry
+of the corrected picture is stated by the operator, never searched for, and a plan that cannot be
+built stops the start: there is no fallback to uncorrected video, because raw video can always be
+corrected later and a wrongly corrected video cannot be undone. A camera whose video is being
+corrected cannot have its lens calibrated from that video. See
+[`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md), whose Limits say what of this has been run.
 
 ### WebSocket connection
 
@@ -353,11 +354,11 @@ frame-exact synchronization across sensors.
 A station's calibration — camera latency, head camera intrinsics/extrinsics, each wrist camera's
 intrinsics, the controller-to-glove wrist offsets, and glove calibration — is current and correctly
 applied when a session starts; station setup owns producing and verifying it, with the calibration
-tools for the camera files. Recorded video holds each camera's picture as the
-recorder received it. For a camera the capture stack corrected, that is the corrected picture, at
-the size the operator chose, and the session's intrinsics file for that camera, like its
-`rectification.json`, gives the camera matrix that describes it. For every other camera a downstream consumer applies whatever geometric correction it
-needs using the recorded calibration assets.
+tools for the camera files. Recorded video holds each camera's picture as the recorder received it.
+For a camera the capture stack corrected, that is the corrected picture, at the size the operator
+chose, and the session's intrinsics file for that camera, like its `rectification.json`, gives the
+camera matrix that describes it. For every other camera a downstream consumer applies whatever
+geometric correction it needs using the recorded calibration assets.
 
 Viewing a station's live state requires network access to the backend. Issuing a recording command
 additionally requires an operator name and a control token issued for that backend run, and the

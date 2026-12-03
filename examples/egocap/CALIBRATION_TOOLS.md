@@ -8,10 +8,11 @@ SPDX-License-Identifier: Apache-2.0
 
 A station's recordings can be related to the tracked headset and hands only when the station is calibrated: each
 camera's intrinsics and where the head camera sits on the headset. The tools on the recording page make those
-calibrations from ordinary recorded takes and install them into the station's calibration directory. A further tool chooses how each camera's picture is
-corrected into the picture of an ideal pinhole camera (rectified); the capture stack applies that choice to the
-video when it starts, before the video is shown and recorded. A command-line tool runs the same camera solve
-offline, writes rectified copies of takes and builds the remap table a camera bridge corrects with.
+calibrations from ordinary recorded takes and install them into the station's calibration directory. A further
+tool chooses how each camera's picture is corrected into the picture of an ideal pinhole camera (rectified); the
+capture stack applies that choice to the video when it starts, before the video is shown and recorded. A
+command-line tool runs the same camera solve offline, writes rectified copies of takes and builds the remap
+table a camera bridge corrects with.
 
 This guide is for the operator calibrating a station, and after that for whoever maintains the code. The vendor's
 own glove calibration (the finger tracking itself) is a separate thing: see
@@ -305,15 +306,15 @@ camera, for every tool and mode.
   then stop and keep it.*, with the guide's reason in the middle.
 - **The picture**, with the clock on it and what the guide found drawn in. Over it lies the grid of how many views
   of the board sampled each area: *Each area of the picture shows how many views of the board sampled it.*
-- **The measures**, under *Board*, *Picture* and *Head*: each a name, a figure and a bar. The figure carries what the guide asks of it: *Views of the board*
-  reads *12 of 30*, *Picture covered* reads *60% of at least 80%*, *Head moved* reads *3.4 of at least 4.5 cm*,
-  *Position uncertainty* reads *0.9 of at most 0.67 times the board's wander*, and *Tilt between the counted
-  views* reads *40% of what is needed*. Under the fisheye model *Reach into each corner* reads *at least 82% of
-  the way*, with the four corners under it (*Top left 60%*, and so on). Where the guide asks nothing of a figure,
-  as of the picture's figures in a take that solves only the position, the figure stands alone. A bar is drawn
-  only where the guide states what the figure is held to; the page keeps no limits of its own. A bar can go down,
-  and the bars step back while nothing counts. Once the tracking is split, the head's figures are headed *Over the
-  longest of N stretches of tracking*.
+- **The measures**, under *Board*, *Picture* and *Head*: each a name, a figure and a bar. The figure carries what
+  the guide asks of it: *Views of the board* reads *12 of 30*, *Picture covered* reads *60% of at least 80%*,
+  *Head moved* reads *3.4 of at least 4.5 cm*, *Position uncertainty* reads *0.9 of at most 0.67 times the board's
+  wander*, and *Tilt between the counted views* reads *40% of what is needed*. Under the fisheye model *Reach into
+  each corner* reads *at least 82% of the way*, with the four corners under it (*Top left 60%*, and so on). Where
+  the guide asks nothing of a figure, as of the picture's figures in a take that solves only the position, the
+  figure stands alone. A bar is drawn only where the guide states what the figure is held to; the page keeps no
+  limits of its own. A bar can go down, and the bars step back while nothing counts. Once the tracking is split,
+  the head's figures are headed *Over the longest of N stretches of tracking*.
 - **The head-tracking line**: *Head tracking: tracked, its position moving N mm for each degree turned; under N mm
   it counts as lost.*, *Head tracking: lost, its position moving N mm for each degree turned; under N mm it counts
   as lost.*, or *Head tracking: the head turned too little in the last 2 s to tell whether its position is
@@ -911,8 +912,9 @@ with no distortion. Its camera matrix comes about step by step:
 **The stated view.** A matrix stated in place of balance and scale (the tool's *Stated camera matrix*, `K` in the
 plan entry, `--matrix FX FY CX CY` on the command line) is used exactly as given: it is the camera matrix of the
 published picture, whatever the oversample. It has to be an ideal pinhole camera's: *the output camera matrix must
-be 3x3 with positive focal lengths, no skew and a last row of 0 0 1*. No view is fitted and the centring is not judged; a stated view that
-folds, looks past what the lens model holds to, or leaves pixels without a source is refused like any other.
+be 3x3 with positive focal lengths, no skew and a last row of 0 0 1*. No view is fitted and the centring is not
+judged; a stated view that folds, looks past what the lens model holds to, or leaves pixels without a source is
+refused like any other.
 
 #### Oversample
 
@@ -1464,9 +1466,9 @@ start its children with. What that leaves unknown:
   were recorded under), `rectify` (gates, plan, remap table file), `rectification_files` (the files that carry a
   rectification from one program to the next: the plan, the launcher's streams state, the record of what was done
   to a take's pictures, each with its name, layout and reader), `rectify_take` (the offline copy), `station_store`
-  (install, history, ledger, the operator-name rule), `files` (file names and readers), `frames` (axis conventions). It imports nothing from the
-  backend and is held to full branch coverage by `tests/recording/unit/test_calibration_*.py`, which build their
-  takes in the test.
+  (install, history, ledger, the operator-name rule), `files` (file names and readers), `frames` (axis
+  conventions). It imports nothing from the backend and is held to full branch coverage by
+  `tests/recording/unit/test_calibration_*.py`, which build their takes in the test.
 - **Backend:** the `calibration_*` and `rectification_*` modules and `streams_state` of
   [`backend/egocap_web/`](backend/egocap_web/), with routes under `/api/calibration`; see
   [`backend/README.md`](backend/README.md). `calibration_frames` notes the frames a take is fed over LiveKit for
@@ -1493,9 +1495,9 @@ What holds everywhere:
   backend's tools, the command line and the offline copy all ask that module whether a take was recorded
   corrected.
 - Each limit has one home: grades and the install policy in `grading.py`, the measures they judge the views by and
-  the fewest views and corners in `intrinsics.py` and `extrinsics.py`, "ready" in `guidance.py`, the rectification gates and plan checks in `rectify.py`, frame picking and the tracking gap in
-  `camera_pipeline.py`, what the head must have done and the lag search in `extrinsics.py`. This guide
-  repeats them for the operator; change both.
+  the fewest views and corners in `intrinsics.py` and `extrinsics.py`, "ready" in `guidance.py`, the rectification
+  gates and plan checks in `rectify.py`, frame picking and the tracking gap in `camera_pipeline.py`, what the head
+  must have done and the lag search in `extrinsics.py`. This guide repeats them for the operator; change both.
 - What the page's tools, the launcher and the command line must agree on is defined once, in the library, and each
   imports it: the ledger kinds (`station_store.ROLE_KINDS`), the `runs/` folder and its naming
   (`station_store.run_directory`, `station_store.CAMERA_RUN_TOOL`), how an operator's name is spelled
