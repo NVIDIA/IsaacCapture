@@ -285,6 +285,15 @@ def _records_gloves(devices: Collection[str] | None) -> bool:
 _NO_ANSWER: Any = object()
 
 
+def _refuses_the_files(reason: str) -> bool:
+    """Whether CaptureServer's reason for refusing a start is its refusal of the selected calibration files.
+
+    The protocol gives every refused configuration one code, so the sentence is all that tells them apart:
+    each one ``capture_server.mcal_catalog.selection_refusal`` composes begins with these words.
+    """
+    return reason.startswith("calibration file")
+
+
 class GloveRefusal(Exception):
     """Why a request about the gloves is not carried out: an HTTP status and the operator's sentence."""
 
@@ -733,9 +742,10 @@ class GloveService:
         )
 
     def _begin_was_refused(self, reason: str) -> bool:
-        """CaptureServer refused a start for its configuration. When files were chosen they are taken back, so
-        capture starts without them and says so; True then, for the start to be asked again."""
-        if self._loaded is None:
+        """CaptureServer refused a start for its configuration. When it refused the files that were chosen they
+        are taken back, so capture starts without them and says so; True then, for the start to be asked again.
+        Any other refused configuration (a camera, a source, a session id) is not the files' fault: False."""
+        if self._loaded is None or not _refuses_the_files(reason):
             return False
         logger.warning("CaptureServer refused the glove calibration files at a capture start: %s", reason)
         operator = self._loaded.operator

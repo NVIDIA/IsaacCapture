@@ -29,6 +29,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from capture_server import mcal_catalog
 from capture_server import protocol as p
 from capture_server.calibration import CalibrationConfig
 from capture_server.client import CaptureClient, CaptureStatus, CaptureStatusType
@@ -1495,6 +1496,35 @@ async def test_a_pair_dropped_while_the_folder_was_being_looked_at_is_not_blamed
         await settling
     state = rig.gloves.state()
     assert state["loaded"] is None and state["problem"] == service.BEGIN_REFUSED.format(operator="Alex")
+
+
+async def test_a_start_refused_for_anything_but_the_files_keeps_the_pair_and_blames_no_file(make_rig):
+    rig = await make_rig()
+    write_pair(rig.station.directory, "Alex", b"left", b"right")
+    await rig.gloves.start_capture("Alex")
+    loaded = rig.gloves.state()["loaded"]
+    assert loaded is not None
+    # Reasons the capture server gives with the same code for faults that have nothing to do with the files.
+    for reason in (
+        "session_id was already used by a completed session",
+        "could not construct an acquisition source: no such camera",
+        "unknown camera 'cam_9'",
+    ):
+        assert rig.monitor.on_begin_refused(reason) is False
+    state = rig.gloves.state()
+    assert state["loaded"] == loaded and state["problem"] is None
+
+
+def test_every_refusal_of_selected_files_the_capture_server_composes_is_known_as_one():
+    listed = p.ManusCalibrationCatalogStatus
+    cases = [
+        (mcal_catalog.Catalog(listed.DISABLED, (), None), ["a.mcal"]),
+        (mcal_catalog.Catalog(listed.UNAVAILABLE, (), "the directory cannot be read"), ["a.mcal"]),
+        (mcal_catalog.Catalog(listed.READY, ("b.mcal",), None), ["a.mcal"]),
+    ]
+    for catalog, names in cases:
+        refusal = mcal_catalog.selection_refusal(catalog, names)
+        assert refusal is not None and service._refuses_the_files(refusal), refusal
 
 
 async def test_files_that_cannot_be_examined_are_said_in_words_and_never_handed_to_the_recorder(
