@@ -8,6 +8,7 @@ nothing here)."""
 
 from __future__ import annotations
 
+import faulthandler
 import sys
 from pathlib import Path
 
@@ -22,6 +23,24 @@ from tests.support.s3_stand_in import Key, StandIn
 # package, so it needs its directory on sys.path to import by name.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from build_support import RECORDINGS_FRONTEND_DIR, build_frontends  # noqa: E402
+
+#: The longest a test that starts the aligner's stand-in child may take, its setup and teardown included. Such
+#: a test waits for a process; one that waits for ever would hold the whole run without a word.
+_CHILD_TEST_LIMIT_SECONDS = 300.0
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_protocol(item: pytest.Item):
+    """End the run, with every thread's stack printed, when a test that starts a child process stalls: a
+    failure someone can read, where a hang says nothing. Other tests are left as they are."""
+    if "stub_tool" not in getattr(item, "fixturenames", ()):
+        return (yield)
+    # The interpreter's own stream: pytest's capture replaces sys.stderr with an object that has no descriptor.
+    faulthandler.dump_traceback_later(_CHILD_TEST_LIMIT_SECONDS, exit=True, file=sys.__stderr__)
+    try:
+        return (yield)
+    finally:
+        faulthandler.cancel_dump_traceback_later()
 
 
 @pytest.fixture(autouse=True)
