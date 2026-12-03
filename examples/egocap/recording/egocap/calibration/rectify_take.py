@@ -558,7 +558,14 @@ def _write_rectified(
                         f"{stream.video.name} holds more frames than the {stream.recorded_frames} the take "
                         "recorded: the video is not the take's own, so no copy was made of it"
                     )
-                rectified = stream.plan.remap(frame)
+                try:
+                    rectified = stream.plan.remap(frame)
+                except RectificationError as refused:
+                    # A picture that changes size part-way cannot be corrected by the one plan made for it.
+                    raise RectifyTakeError(
+                        f"{stream.video.name}: frame {frames} is not of the video's size ({refused}), so no copy "
+                        "was made of it"
+                    ) from None
                 with _unwritable(what):
                     writer.write(rectified)
                 frames += 1

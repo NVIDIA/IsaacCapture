@@ -878,6 +878,37 @@ def test_a_video_with_as_many_frames_as_the_take_recorded_is_copied_whole(tmp_pa
     assert record["cameras"]["head"]["frames"] == 5
 
 
+def test_a_frame_of_another_size_than_the_videos_is_refused_by_the_videos_name_and_nothing_is_left(
+    tmp_path, monkeypatch
+):
+    take = recorded_episode(tmp_path, video_frames=5, time_rows=5)
+    real = cv2.VideoCapture
+
+    class Resizing:
+        """A capture whose third frame comes out at half the size, as a stream that changed size would."""
+
+        def __init__(self, path):
+            self._capture, self._read = real(path), 0
+
+        def read(self):
+            ok, frame = self._capture.read()
+            self._read += 1
+            return ok, frame[::2, ::2] if ok and self._read == 3 else frame
+
+        def __getattr__(self, name):
+            return getattr(self._capture, name)
+
+    monkeypatch.setattr(rectify_take.cv2, "VideoCapture", Resizing)
+    before = snapshot(tmp_path)
+    with pytest.raises(RectifyTakeError) as refused:
+        rectify_episode(take, tmp_path / "derived" / "episode_5", HEAD, encoder=ENCODER)
+    assert str(refused.value) == (
+        "head.mp4: frame 2 is not of the video's size (a 320x240 frame cannot be corrected by a plan made for "
+        "640x480), so no copy was made of it"
+    )
+    assert snapshot(tmp_path) == before
+
+
 def test_a_video_that_ends_before_the_frames_the_take_recorded_is_refused_and_nothing_is_left(tmp_path):
     take = recorded_episode(tmp_path, video_frames=5, time_rows=12)
     before = snapshot(tmp_path)
