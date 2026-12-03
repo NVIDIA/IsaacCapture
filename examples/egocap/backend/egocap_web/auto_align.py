@@ -127,14 +127,6 @@ class _Job:
         return ALIGN_TIME_LIMIT_SECONDS + ALIGN_SECONDS_PER_RECORDED_SECOND * max(0.0, self.duration_seconds)
 
     @property
-    def staging(self) -> list[Path]:
-        """The staging directories that lie beside this take's folder of copies now: where the tool builds a
-        copy before it publishes it by one rename."""
-        copies = self.aligned.parent
-        # Escaped: a group's name is a name, and one with a bracket or a star in it is no pattern.
-        return list(copies.parent.glob(f".{glob.escape(copies.name)}.staging-*"))
-
-    @property
     def aligned(self) -> Path:
         """Where this episode's aligned copy goes, beside its group."""
         return alignment_state.aligned_copy(self.final)
@@ -145,13 +137,22 @@ class _Job:
         return alignment_state.refused_marker(self.final)
 
 
-def _clear_staging(job: _Job, before: set[Path]) -> None:
-    """Remove the staging directories a stopped child left for ``job``: the ones that were not there
-    ``before`` it started, so that another run's work is left alone. The published copies and the recorded
-    take are not touched: a staging directory lies beside the folder of copies, under a hidden name."""
-    for left in job.staging:
-        if left not in before:
-            shutil.rmtree(left, ignore_errors=True)
+def _staging_of(job: _Job, pid: int) -> list[Path]:
+    """The staging directories the process ``pid`` made beside ``job``'s folder of copies: where the tool
+    builds a copy before it publishes it by one rename. The tool names its staging after its own process, and
+    the child is that process: ``nice`` replaces itself with the tool."""
+    copies = job.aligned.parent
+    # Escaped: a group's name is a name, and one with a bracket or a star in it is no pattern.
+    return list(copies.parent.glob(f".{glob.escape(copies.name)}.staging-{pid}-*"))
+
+
+def _clear_staging(job: _Job, pid: int) -> None:
+    """Remove the staging a stopped child left for ``job``, and no other run's: a tool run by hand, or by
+    another backend, on another take of the same group builds its copy beside this one. The published copies
+    and the recorded take are not touched: a staging directory lies beside the folder of copies, under a
+    hidden name."""
+    for left in _staging_of(job, pid):
+        shutil.rmtree(left, ignore_errors=True)
 
 
 class AutoAligner:
@@ -563,8 +564,6 @@ class AutoAligner:
             "--manifest-episode",
             str(job.episode_index),
         ]
-        # What lay there before the child started, so that only what this child leaves is cleared after it.
-        staged_before = set(await asyncio.to_thread(lambda: job.staging))
         process = await asyncio.create_subprocess_exec(
             *command, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
         )
@@ -575,7 +574,7 @@ class AutoAligner:
             # A child that hangs would hold every take queued behind it. It is stopped, what it had built
             # is cleared, and the take is filed as failed, to be tried again like any other failure.
             await self._stop(process)
-            await asyncio.to_thread(_clear_staging, job, staged_before)
+            await asyncio.to_thread(_clear_staging, job, process.pid)
             limit = f"{job.time_limit:.0f} s"
             raise _NotAligned(
                 f"the aligner was stopped after its limit of {limit}", alignment_state.TOOK_TOO_LONG

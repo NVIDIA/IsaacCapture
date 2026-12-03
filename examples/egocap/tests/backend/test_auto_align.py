@@ -51,7 +51,7 @@ if "hang" in group.name or "stubborn" in group.name:
 
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
     # What the real tool has on disk while it works: a copy half built, under a hidden name beside the copies.
-    staging = group.with_name(f".{group.name}_aligned.staging-stub")
+    staging = group.with_name(f".{group.name}_aligned.staging-{os.getpid()}-stub")
     (staging / f"episode_{slot}").mkdir(parents=True, exist_ok=True)
     (staging / f"episode_{slot}" / "half_written").write_text("x")
     Path(os.environ["STUB_LOG"] + ".pid").write_text(str(os.getpid()))
@@ -759,12 +759,12 @@ def test_scan_removes_old_staging_directories_beside_a_group_and_keeps_fresh_one
 
 def test_a_group_whose_name_reads_like_a_pattern_finds_its_own_staging_and_no_other_groups(tmp_path):
     _write_session_manifest(tmp_path, "a[b]", 0)
-    own = tmp_path / ".a[b]_aligned.staging-x"
+    own = tmp_path / ".a[b]_aligned.staging-7-x"
     # What the unescaped name would match as a pattern: the staging of a group named "ab".
-    others = tmp_path / ".ab_aligned.staging-y"
+    others = tmp_path / ".ab_aligned.staging-7-y"
     for directory in (own, others):
         (directory / "episode_0").mkdir(parents=True)
-    assert auto_align._Job("a[b]", 0, tmp_path / "a[b]" / "episode_0").staging == [own]
+    assert auto_align._staging_of(auto_align._Job("a[b]", 0, tmp_path / "a[b]" / "episode_0"), 7) == [own]
     _old(own)
     _old(others)
     AutoAligner(tmp_path, "head").scan()

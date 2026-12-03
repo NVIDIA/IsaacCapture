@@ -76,6 +76,9 @@ async def test_a_child_that_hangs_is_stopped_the_take_is_failed_and_the_next_tak
     task = asyncio.create_task(aligner.run())
     with caplog.at_level(logging.WARNING, logger=auto_align.logger.name):
         pid = await _child(stub_tool)
+        # And one that starts while the child runs: a tool run by hand on another take of the same group.
+        by_hand = tmp_path / f".{name}_aligned.staging-{pid + 1}-byhand"
+        (by_hand / "episode_7").mkdir(parents=True)
         # The queue moves on: the take behind the one that hung is aligned.
         await _until(lambda: (tmp_path / "then_good_aligned" / "episode_0").is_dir())
 
@@ -87,8 +90,8 @@ async def test_a_child_that_hangs_is_stopped_the_take_is_failed_and_the_next_tak
     assert f"{name} episode 0 was not time-aligned: the aligner was stopped after its limit of 0 s" in caplog.text
     # Nothing of a copy: neither a published one nor the half the child had built.
     assert not (tmp_path / f"{name}_aligned" / "episode_0").exists()
-    assert not (tmp_path / f".{name}_aligned.staging-stub").exists()
-    assert (others / "episode_9").is_dir()
+    assert not list(tmp_path.glob(f".{name}_aligned.staging-{pid}-*"))
+    assert (others / "episode_9").is_dir() and (by_hand / "episode_7").is_dir()
     # The recorded take is byte for byte what it was.
     assert _files(tmp_path / name) == recorded
     assert _state(aligner, tmp_path, "then_good", 0)["state"] == ALIGNED
