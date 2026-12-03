@@ -66,6 +66,14 @@ class ConfigurationError(RecordingError):
     """The configuration cannot be recorded with; raised before any effect."""
 
 
+class SessionNotFoundError(ConfigurationError):
+    """The session asked for is not under the recording output."""
+
+
+class FrozenSessionError(ConfigurationError):
+    """A session cannot be reopened: what it froze (source declarations, calibration files) no longer matches."""
+
+
 class ValidationError(RecordingError):
     """A submitted sample does not match its declared source schema."""
 

@@ -34,13 +34,21 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from recording_service import ConfigurationError, EpisodeResult, RecordingPhase, StateError
+from recording_service import (
+    ConfigurationError,
+    EpisodeResult,
+    FrozenSessionError,
+    RecordingPhase,
+    SessionNotFoundError,
+    StateError,
+)
 
 from .livekit_recording import own_start_refusal
 from .recording_session import (
     MISPLACED_TAKE,
     RECORDING_IN_THE_WAY,
     REJECTED_TAKE_NOT_RECOVERABLE,
+    SESSION_GONE,
     SESSION_OPEN_ELSEWHERE,
     CoordinatorBusyError,
     CoordinatorSnapshot,
@@ -109,6 +117,10 @@ _PENDING_REFUSALS = (
 _CANNOT_REOPEN = (
     "This take's session cannot be reopened under the current settings: its source declarations or calibration "
     "files have changed. The take was left on disk."
+)
+_SETTINGS_NOT_VALID = (
+    "This take's session cannot be reopened while the station's recording settings are not valid; see the "
+    "backend log. The take was left on disk."
 )
 _CANNOT_RESOLVE = "The take could not be resolved; see the backend log."
 _NOT_PENDING = "That take is no longer pending."
@@ -744,14 +756,20 @@ class RecordingContext:
             await resolve(episode_id)
         except CoordinatorBusyError as exc:
             _logger.warning("%s of %s was refused: %s", command.action, episode_id, exc)
-            # Two of the coordinator's refusals are sentences about this take; the rest are worded like any
+            # Some of the coordinator's refusals are sentences about this take; the rest are worded like any
             # other refused command.
-            own = str(exc) in (MISPLACED_TAKE, REJECTED_TAKE_NOT_RECOVERABLE, SESSION_OPEN_ELSEWHERE)
+            own = str(exc) in (MISPLACED_TAKE, REJECTED_TAKE_NOT_RECOVERABLE, SESSION_OPEN_ELSEWHERE, SESSION_GONE)
             return "rejected", str(exc) if own else _public_refusal(exc)
         except (StateError, ConfigurationError) as exc:
             _logger.warning("%s of %s was refused: %s", command.action, episode_id, exc)
-            if isinstance(exc, ConfigurationError):
+            # Why the session could not be reopened is told apart by the error's type: the session is gone,
+            # what it froze no longer matches, or the current settings themselves were refused.
+            if isinstance(exc, SessionNotFoundError):
+                return "rejected", SESSION_GONE
+            if isinstance(exc, FrozenSessionError):
                 return "rejected", _CANNOT_REOPEN
+            if isinstance(exc, ConfigurationError):
+                return "rejected", _SETTINGS_NOT_VALID
             if "different configuration" in str(exc) and not listed.cameras_known:
                 # With no camera accepted there is nothing to compare the take's setup with.
                 return "rejected", SETUP_NOT_KNOWN_YET

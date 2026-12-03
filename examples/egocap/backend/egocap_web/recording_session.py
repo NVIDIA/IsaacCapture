@@ -170,6 +170,7 @@ REJECTED_TAKE_NOT_RECOVERABLE = (
 )
 RECORDING_IN_THE_WAY = "finish or discard the take being recorded first"
 SESSION_OPEN_ELSEWHERE = "That take's session is open in another recorder."
+SESSION_GONE = "This take's session is no longer in the recordings folder. Nothing was changed."
 #: Why Record is refused while the recorder's own sign that its session is open has stopped being written (see
 #: ``SessionLock``): a take recorded now could look left behind to another machine that shares the recordings.
 SESSION_BEAT_STOPPED = (
@@ -911,6 +912,9 @@ class RecordingSessionCoordinator:
             await asyncio.sleep(wait)
             quiet, _wait = await asyncio.to_thread(self._output_scan.judge, session_path)
         if not quiet:
+            # A folder taken away since the take was listed also reads as a changed beat; it is not a recorder.
+            if not await asyncio.to_thread(session_path.is_dir):
+                raise CoordinatorBusyError(SESSION_GONE)
             raise CoordinatorBusyError(SESSION_OPEN_ELSEWHERE)
         service = _RecordingService(self._scan_config_factory())
         # Whether the beat that stops when this service closes was this process's own. It was not when the

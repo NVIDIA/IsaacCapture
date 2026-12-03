@@ -30,7 +30,7 @@ from egocap_web.recording_command import (
     parse_recording_command,
 )
 from egocap_web.recording_session import RecordingSessionCoordinator
-from recording_service import RecordingPhase
+from recording_service import RecordingPhase, SessionNotFoundError
 from tests.backend.qc_takes import (
     ALWAYS_READY,
     CAMERA,
@@ -588,6 +588,55 @@ async def test_a_session_whose_frozen_declarations_no_longer_match_is_refused_wi
         assert str(root) not in reply["reason"]
     assert tree(root) == before
     assert [take["episode_id"] for take in context.snapshot()["pending_takes"]] == [episode_id]
+    await coordinator.close()
+
+
+async def test_a_session_that_cannot_be_reopened_for_another_cause_is_not_blamed_on_its_declarations(tmp_path):
+    root = tmp_path / "out"
+    first = _context(make_coordinator(root))
+    left = await _interrupt(first)
+    episode_id = left["pending_takes"][0]["episode_id"]
+    await first.coordinator.close()
+
+    recording, broken = config_factory(root), []
+
+    def settings():
+        config = recording()
+        return dataclasses.replace(config, queue_capacity=0) if broken else config
+
+    coordinator = RecordingSessionCoordinator(
+        settings, queue_capacity=8192, readiness_check=ALWAYS_READY, watch_seconds=0.0
+    )
+    context = _context(coordinator)
+    await coordinator.refresh_pending()
+    assert [take["episode_id"] for take in context.snapshot()["pending_takes"]] == [episode_id]
+    # Settings the recorder refuses as a whole: nothing about this session changed.
+    broken.append(True)
+    before = tree(root)
+    reply = await _send(context, "discard_pending", episode_id=episode_id)
+    assert (reply["outcome"], reply["reason"]) == (
+        "rejected",
+        "This take's session cannot be reopened while the station's recording settings are not valid; see the "
+        "backend log. The take was left on disk.",
+    )
+    assert tree(root) == before
+    broken.clear()
+    # The session's folder taken away by hand after it was listed.
+    session = root / episode_id.split("/")[0]
+    session.rename(root.parent / "moved-away")
+    reply = await _send(context, "discard_pending", episode_id=episode_id)
+    assert (reply["outcome"], reply["reason"]) == (
+        "rejected",
+        "This take's session is no longer in the recordings folder. Nothing was changed.",
+    )
+
+    # The same when the folder goes between the coordinator's look and the recorder's own.
+    async def gone(_episode_id):
+        raise SessionNotFoundError("no session 'x' under /somewhere")
+
+    coordinator.discard_pending = gone
+    again = await _send(context, "discard_pending", episode_id=episode_id)
+    assert (again["outcome"], again["reason"]) == (reply["outcome"], reply["reason"])
     await coordinator.close()
 
 

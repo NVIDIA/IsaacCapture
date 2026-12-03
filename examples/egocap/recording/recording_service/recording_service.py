@@ -101,6 +101,7 @@ from .models import (
     Disposition,
     EpisodeInfo,
     EpisodeResult,
+    FrozenSessionError,
     NumericSample,
     PendingEpisode,
     PixelFormat,
@@ -108,6 +109,7 @@ from .models import (
     RecordingSnapshot,
     ServiceConfig,
     SessionInfo,
+    SessionNotFoundError,
     SourceCounts,
     StateError,
     SubmissionResult,
@@ -880,7 +882,7 @@ class RecordingService:
         else:
             path = root / session_id
             if "/" in session_id or session_id.startswith(".") or not path.is_dir():
-                raise ConfigurationError(f"no session {session_id!r} under {root}")
+                raise SessionNotFoundError(f"no session {session_id!r} under {root}")
         try:
             self._lock = SessionLock(path)
         except BlockingIOError as exc:
@@ -955,7 +957,7 @@ class RecordingService:
                 continue
             problem = f"calibration asset {asset.name!r}: session copy is missing, changed or was never preserved"
             if asset.required:
-                raise ConfigurationError(problem)
+                raise FrozenSessionError(problem)
             self._issues.append("optional " + problem)
 
     def _check_frozen_frame_types(self, session_path: Path) -> None:
@@ -977,13 +979,13 @@ class RecordingService:
                 raise ValueError("a source is declared twice")
             declared = {e["name"]: e.get("frame_type", default) for e in entries}
         except (OSError, yaml.YAMLError, AttributeError, KeyError, TypeError, ValueError) as exc:
-            raise ConfigurationError(f"{path} has no readable source declarations: {exc}") from exc
+            raise FrozenSessionError(f"{path} has no readable source declarations: {exc}") from exc
         for spec in self._config.numeric_sources:
             if spec.name not in declared:
-                raise ConfigurationError(f"source {spec.name!r} is not declared in {path}; open a new session")
+                raise FrozenSessionError(f"source {spec.name!r} is not declared in {path}; open a new session")
             requested = _DEFAULT_NUMERIC_FRAME_TYPE if spec.frame_type is None else spec.frame_type
             if declared[spec.name] != requested:
-                raise ConfigurationError(
+                raise FrozenSessionError(
                     f"source {spec.name!r} was frozen with frame type {declared[spec.name]!r} but is now "
                     f"{requested!r}; open a new session to record with the new frame type"
                 )
