@@ -7,6 +7,7 @@
 #include <sys/time.h>
 #include <tcp/tcp_socket.hpp>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -29,6 +30,22 @@
 using core::Endpoint;
 using core::RecvResult;
 using core::TcpSocket;
+
+//! While set on a thread, send() from that thread takes at most 16 bytes per call, 1 ms apart, and never fails with
+//! EAGAIN: a link that keeps making progress too slowly. Every other call goes to the real send().
+thread_local bool g_trickle = false;
+
+extern "C" ssize_t __real_send(int fd, const void* data, size_t size, int flags);
+
+extern "C" ssize_t __wrap_send(int fd, const void* data, size_t size, int flags)
+{
+    if (g_trickle)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds{ 1 });
+        return __real_send(fd, data, std::min<size_t>(size, 16), flags);
+    }
+    return __real_send(fd, data, size, flags);
+}
 
 namespace
 {
@@ -429,6 +446,38 @@ TEST_CASE("TcpSocket::send_all keeps its deadline against a peer that drains a f
     CHECK_FALSE(sent);
     CHECK(elapsed >= core::kMidReadStall - std::chrono::milliseconds{ 100 });
     CHECK(elapsed < core::kMidReadStall + std::chrono::milliseconds{ 1000 });
+}
+
+TEST_CASE("TcpSocket::send_all keeps its deadline when every send() makes a little progress", "[transport_tcp][unit]")
+{
+    TcpSocket listener = TcpSocket::listen(Endpoint{ "127.0.0.1", 0 }, 1);
+    TcpSocket client = TcpSocket::connect(Endpoint{ "127.0.0.1", listener.local_port() }, kWait);
+    TcpSocket server = listener.accept(kWait);
+    REQUIRE(server.valid());
+
+    // 64000 bytes at 16 bytes per millisecond take about 4 s, more than the send timeout. The socket buffer holds them
+    // all, so send() never reports EAGAIN: only a deadline checked after partial progress ends the send in time.
+    struct Trickle
+    {
+        Trickle()
+        {
+            g_trickle = true;
+        }
+        ~Trickle()
+        {
+            g_trickle = false;
+        }
+    } trickle;
+    const std::vector<uint8_t> data(64000, 0x55);
+    const auto start = std::chrono::steady_clock::now();
+    const bool sent = client.send_all(data.data(), data.size());
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+
+    INFO("send_all returned " << sent << " after "
+                              << std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count() << " ms");
+    CHECK_FALSE(sent);
+    CHECK(elapsed >= core::kMidReadStall - std::chrono::milliseconds{ 100 });
+    CHECK(elapsed < core::kMidReadStall + std::chrono::milliseconds{ 500 });
 }
 
 TEST_CASE("TcpSocket::recv_all gives a started message one stall window in total", "[transport_tcp][unit]")
