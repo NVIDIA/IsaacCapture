@@ -248,7 +248,12 @@ by key with S pressed twice in quick succession, so that a stray key starts none
 discarding are one press, and so is a click on any button. A command that
 cannot run — no operator entered, no camera ready, no task set — is rejected with the specific
 reason, and a take's outcome is
-reported once its check actually completes, not assumed from the stop command alone. The outcome
+reported once its check actually completes, not assumed from the stop command alone. A take's
+data ends at the press that stops it; it is then sealed and checked, the page says it is being
+saved, and the next take can start once that is done. A take's data begins at the press that
+starts it when the station's cameras are read by CaptureServer: the recorder holds what is
+captured while it opens the take's files. A take with video from a LiveKit room begins once the
+room is joined and the video can be written, and the page says it is starting until then. The outcome
 stays above the cameras until the next take starts, in the backend's own sentences, and an outcome
 the page does not recognise is shown as unknown rather than as kept.
 

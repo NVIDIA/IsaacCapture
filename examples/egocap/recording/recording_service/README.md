@@ -390,6 +390,7 @@ Behavior worth knowing:
 | `models.py` | Configuration, sample, result and error types (all recording-owned frozen dataclasses; arrays and dicts inside them are not deep-frozen). |
 | `recording_service.py` | The service. |
 | `output_scan.py` | Reading what earlier sessions left behind across the whole output, cheaply when repeated. |
+| `stage_clock.py` | How long an operation on a take and its stages took, for the one log line that says where the time went (a warning when it was slow). |
 
 Storage, quality checking, routing and dataset reading live in `egocap/recording/`
 (`episode_store.py`, `episode_layout.py`, `dataset_check.py`, `dataset_reader.py`, `capture_qc.py`, `capture_measure.py`,

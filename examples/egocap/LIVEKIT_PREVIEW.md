@@ -210,6 +210,12 @@ corrected video is what the launcher is for.
   subscribed track is called silent.
 - Whether a browser tab that is in view but covered by another window keeps presenting frames; a tab the browser
   reports hidden sends no report.
+- How long the recorder takes to get a take's video ready. It joins the room for every take, and the take's data
+  begins only once the room is joined, every camera has sent a first frame and the clock mapping is usable: the
+  page says `STARTING` until then. None of the three was timed against a real room; the backend logs each
+  (`getting the take's video ready took ... (joining the room ..., first frame of every camera ..., clock
+  mapping ...)`), as a warning when they took over 0.3 s together. Staying in the room between takes would
+  remove the wait; its costs are listed under [Checked before a take](#checked-before-a-take).
 - The room join for a calibration check was run against the recorder's test stand-in for the frame receiver only,
   never against a real room or publisher. Whether a second viewer from the backend beside the operator's page
   changes what the page receives, and how a LiveKit picture's mapped time and a tracking sample's time lie

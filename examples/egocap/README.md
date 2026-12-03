@@ -347,6 +347,16 @@ says at its top when a station runs with the rule off or weakened.
   machine was a stand-in on one disk. Not tried either: a file server that shows one machine an old copy of
   another's marker, and a machine that goes to sleep while it holds a session.
 - **The quarantine folder on another disk.** That refusal was exercised with a stand-in; no second disk was mounted.
+- **How long a take takes to start and to be saved on a station.** Timed on a development computer with the mock
+  CaptureServer only (three cameras of 1280x720 at 60 frames per second, the software H.264 writer, takes of five
+  seconds, ten takes): the take's first picture was received 9 ms after the press at the median and 17 ms at
+  worst, the page said so 1 ms after the press, and a stopped take was sealed, checked and published 0.75 s after
+  the press at the median (0.80 s at worst), which is when the next take can start. The integrity check decodes
+  every frame, so that wait grows with the length of the take. Not measured: the GPU writer's start and release,
+  and a station whose video comes through LiveKit, where every take waits for the recorder to join the room,
+  receive a first frame of every camera and get a clock mapping before its data begins. The backend's log says
+  how long each took (`the start of take ... took`, `getting the take's video ready took`,
+  `episode ...: stop took`), as a warning when a start took over 0.3 s or a stop over 1 s.
 - **What the tests do not show.** A recorder was stopped by killing its process, or by imitating that inside one
   process at each step; the power was never cut. Most backend tests of the list of waiting takes run with the wait
   between its two looks switched off, and those that keep it use far shorter times than the 1 s and 2.5 s a station
