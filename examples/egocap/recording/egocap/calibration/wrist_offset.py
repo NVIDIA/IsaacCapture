@@ -130,6 +130,9 @@ _FREE_DIRECTION = 1e-12
 #: How many times at most a fit is repeated with labelled frames left out (``_held_out``). With more frames
 #: than this they are left out several at a time, so the check costs the same however many are labelled.
 _MAX_HOLD_OUTS = 12
+#: The least distance from the camera a wrist is taken to lie at when distances are compared, in meters:
+#: nearer than any hand in view, and it keeps the comparison of the farthest with the nearest finite.
+_NEAREST_M = 1e-3
 #: What a hold-out that cannot be made is reported as, in pixels: clicks on one frame have nothing to leave out.
 NOT_HELD_OUT_PX = math.inf
 
@@ -532,7 +535,9 @@ def _view_spread(clicks: _ClickSet, pose: np.ndarray) -> tuple[float, float]:
     turns = Rotation.from_matrix(in_camera[:, :3, :3])
     from_mean = (turns.mean().inv() * turns).magnitude()
     distance = np.linalg.norm(in_camera[:, :3, 3], axis=1)
-    return float(np.degrees(np.sqrt(np.mean(from_mean**2)))), float(distance.max() / distance.min())
+    # A wrist at the camera itself is no nearer than the floor: the ratio stays a number a reply can carry.
+    nearest, farthest = (max(float(bound), _NEAREST_M) for bound in (distance.min(), distance.max()))
+    return float(np.degrees(np.sqrt(np.mean(from_mean**2)))), farthest / nearest
 
 
 def _held_out(clicks: _ClickSet, pose: np.ndarray) -> tuple[float, int | None]:

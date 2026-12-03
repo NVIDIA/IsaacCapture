@@ -7,6 +7,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import logging
+import math
 import re
 import warnings
 from datetime import datetime, timedelta, timezone
@@ -41,7 +42,7 @@ from egocap.calibration.files import (
     Intrinsics,
     pose_source_problem,
 )
-from egocap.calibration.frames import R_FLU_FROM_OPENXR, euler_pose, homogeneous
+from egocap.calibration.frames import R_FLU_FROM_OPENXR, euler_pose, homogeneous, invert_pose
 from egocap.calibration.wrist_offset import (
     AXIS_ALIGNED_ROTATIONS,
     BONES,
@@ -471,6 +472,28 @@ def test_frames_of_one_pose_show_the_hand_turned_a_few_degrees_and_frames_of_sev
     assert alone.view_turn_deg < 1e-9 and alone.view_distance_ratio == 1.0
     blank = FitResult(ZERO, rms_px=1.0, n_clicks=3)
     assert (blank.view_turn_deg, blank.view_distance_ratio) == (0.0, 1.0)
+
+
+def test_a_wrist_at_the_camera_itself_gives_a_distance_ratio_that_is_a_number(worn_samples):
+    clicks = [click for click in true_clicks(worn_samples) if click[1] == "left" and click[0] % 5 == 0]
+    scored = wrist_offset._click_set(worn_samples, clicks, "left", frozenset())
+    pose = wrist_in_controller(TRUTH["left"])
+    in_view = wrist_offset._view_spread(scored, pose)
+    # The first frame's controller placed so that the wrist lies exactly where the camera is.
+    at_camera = scored.camera_from_controller.copy()
+    at_camera[scored.frame == scored.frame[0]] = invert_pose(pose)
+    turn, ratio = wrist_offset._view_spread(dataclasses.replace(scored, camera_from_controller=at_camera), pose)
+    # Nothing a JSON reply cannot carry: the nearest distance counts as a millimeter, not as none.
+    assert math.isfinite(turn) and math.isfinite(ratio) and ratio > 100.0
+    farthest = np.linalg.norm((at_camera @ pose)[:, :3, 3], axis=1).max()
+    assert np.isclose(ratio, farthest / 1e-3)
+    # Every wrist at the camera: as far as one another.
+    everywhere = np.broadcast_to(invert_pose(pose), at_camera.shape)
+    all_there = dataclasses.replace(scored, camera_from_controller=everywhere)
+    assert wrist_offset._view_spread(all_there, pose)[1] == 1.0
+    # A hand in view is as it was.
+    distance = np.linalg.norm((scored.camera_from_controller @ pose)[:, :3, 3], axis=1)
+    assert np.isclose(in_view[1], distance.max() / distance.min())
 
 
 def test_the_spread_of_the_views_is_the_hands_own_and_not_the_offsets(worn_samples):
