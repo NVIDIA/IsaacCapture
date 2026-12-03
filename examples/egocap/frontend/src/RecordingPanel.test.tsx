@@ -1497,4 +1497,26 @@ describe("Settings owns recording shortcuts", () => {
     fireEvent.click(answer);
     expect(onNewBatch).not.toHaveBeenCalled();
   });
+
+  it("holds New practice batch and the way out of practice while a take is still being checked", () => {
+    const onNewBatch = vi.fn();
+    const held = "Takes are still being checked -- a new batch can be started once their outcomes are shown";
+    const checked = { lastResult: takeResult("checking"), checkingTakes: [takeResult("checking").episodeId] };
+    // A real batch: the practice button starts a new batch, and waits for the outcomes as New batch does.
+    const { rerender } = render(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot(checked)} actions={{ onNewBatch }} />);
+    const practice = screen.getByRole("button", { name: "New practice batch" }) as HTMLButtonElement;
+    expect([practice.disabled, practice.title]).toEqual([true, held]);
+    fireEvent.click(practice);
+    // A practice batch: ending practice is a new batch too. Asked while idle, the answer is held as well.
+    rerender(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot({ practice: true })} actions={{ onNewBatch }} />);
+    fireEvent.click(screen.getByRole("button", { name: "End practice" }));
+    rerender(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot({ practice: true, ...checked })} actions={{ onNewBatch }} />);
+    const answer = screen.getByRole("button", { name: "End practice and record data" }) as HTMLButtonElement;
+    expect([answer.disabled, answer.title]).toEqual([true, held]);
+    fireEvent.click(answer);
+    expect(onNewBatch).not.toHaveBeenCalled();
+    // The outcome is shown: both are offered again.
+    rerender(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot({ practice: true, lastResult: takeResult("kept") })} actions={{ onNewBatch }} />);
+    expect((screen.getByRole("button", { name: "End practice and record data" }) as HTMLButtonElement).disabled).toBe(false);
+  });
 });
