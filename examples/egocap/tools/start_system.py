@@ -29,11 +29,11 @@ CAMERA_SETTINGS.md). CaptureServer runs real acquisition (a built IsaacCapture c
 unless ``--mock`` gives it synthetic tracking and cameras. ``--mock`` also replaces the Orin sender with a local
 mock sender (no ``--orin``), so nothing real is started; the receiver, bridge and page are the same.
 
-A profile holds one mono stream for each station camera, up to one per camera role. They share one sender on
-the Orin, one receiver and one bridge here; each has its own receiver output, LiveKit track and correction.
+A profile holds one mono stream for each station camera. They share one sender on the Orin, one receiver and
+one bridge here; each has its own receiver output and its own LiveKit track, ``sensing-<stream id>``.
 Which stream fills which camera role is the station's saved assignment, the one the page's Station tab shows and
 changes (``egocap_web.camera_assignment``): it is read at each start, and none is guessed. A stream without a
-role is bridged as received under a track of its own, so the page can show it and have it identified; a
+role is bridged and recorded as received, so the page can show it and have it identified; a
 profile's only stream is the head camera unless the assignment says otherwise. ``--stream-role STREAM=ROLE``
 seeds an assignment that has none yet, and a start is refused when it contradicts the saved one. The seed is
 saved once every check of the start has passed, so a refused start leaves the saved roles as they were. A lens
@@ -189,9 +189,9 @@ FRONTEND_INDEX = EGOCAP_ROOT / "frontend" / "dist" / "index.html"
 # The camera role a profile's only stream fills unless the saved assignment says otherwise: the camera on the
 # headset.
 HEAD_ROLE = "ego"
-# How many streams one start bridges at most: each fills a station camera role of its own. The sender, the
-# receiver and the bridge each take more streams than that.
-MAX_STREAMS = len(ROLE_INTRINSICS)
+# How many streams one start bridges at most: what CaptureServer offers of LiveKit camera streams in one session
+# (``_MAX_LIVEKIT_STREAMS`` in capture_server/protocol.py). The sender, the receiver and the bridge take more.
+MAX_STREAMS = 8
 # What the bridge's own flags take, by how the bridge reads them (bridge/main.cpp). Its bitrate maximum becomes
 # bits a second in 32 bits: at least a thousand of them, so that the product is not rounded to none, and whole
 # megabits below the 4294.967295 that 32 bits end at. Its keyframe period is read into a signed 32-bit number.
@@ -401,11 +401,11 @@ def load_sender_config(
     # The sender refuses a profile without streams too, but only once it is deployed and started.
     if not isinstance(streams, list) or not streams:
         raise StartupError(f"{path.name} must hold a list of streams, from 1 to {MAX_STREAMS} mono streams")
-    # Each bridged stream is corrected as one camera role, and a station has no more roles than these.
+    # CaptureServer would refuse the streams file, but only once the sender is deployed and the stack half up.
     if len(streams) > MAX_STREAMS:
         raise StartupError(
-            f"{path.name} has {len(streams)} streams, and the launcher bridges at most {MAX_STREAMS}, one for "
-            f"each station camera role ({', '.join(ROLE_INTRINSICS)}); leave only the station's cameras in it"
+            f"{path.name} has {len(streams)} streams, and the launcher bridges at most {MAX_STREAMS}, which is "
+            "as many camera streams as CaptureServer offers in one session; leave fewer streams in it"
         )
     for index, stream in enumerate(streams):
         if not isinstance(stream, dict):
@@ -915,10 +915,9 @@ def save_seed(settings_file: Path, seed: RoleSeed, calibration: Path) -> None:
 
 
 def report_streams(streams: Sequence[BridgedStream]) -> None:
-    """Print each stream's camera role, picture size and track for a profile that holds several, to be held
-    against the cabling: streams given each other's roles are corrected with each other's lenses."""
-    # A profile's only stream has nothing to be mistaken for, so only one that has no role is spoken of.
-    for stream in streams if len(streams) > 1 else ():
+    """Print each stream's camera role, picture size and track, to be held against the cabling: streams given
+    each other's roles are corrected with each other's lenses."""
+    for stream in streams:
         width, height = stream.source_size_wh
         # A label is the station's own word for the port, said only where it stated one, and quoted: typed text
         # could otherwise read as the rest of the line.
@@ -927,12 +926,17 @@ def report_streams(streams: Sequence[BridgedStream]) -> None:
         print(f"stream {stream.name!r}{labelled}: {role}, {width}x{height}, track {stream.track}")
     without = [stream.name for stream in streams if stream.role is None]
     if without:
-        # Bridged all the same: the page needs the pictures to have the cameras identified.
-        print(
-            f"{_listed(without)} {'has' if len(without) == 1 else 'have'} no camera role and "
-            f"{'is' if len(without) == 1 else 'are'} published as received: identify the cameras on "
-            f"{_ASSIGN_ON_THE_PAGE}, then start the stack again to apply the roles"
-        )
+        have, are = ("has", "is") if len(without) == 1 else ("have", "are")
+        said = f"{_listed(without)} {have} no camera role and {are} published as received"
+        # Bridged all the same: the page needs the pictures to have the cameras identified. Once every role
+        # has its camera, a stream without one is a camera the station has beside them, and nothing is asked.
+        if {stream.role for stream in streams} >= set(ROLE_INTRINSICS):
+            print(f"{said}, and recorded so, with no correction: every camera role has its camera")
+        else:
+            print(
+                f"{said}: identify the cameras on {_ASSIGN_ON_THE_PAGE}, then start the stack again to apply "
+                "the roles"
+            )
 
 
 def report_sender(path: Path, settings: SenderSettings, bitrates: Sequence[int], release: str) -> None:

@@ -734,18 +734,25 @@ def _wrist_the_bridge_cannot_name(config):
     config["streams"][2]["id"] = "wrist=right"
 
 
-def test_more_streams_than_the_station_has_camera_roles_are_refused(recorded_main, tmp_path: Path, capsys):
-    assert _refused(recorded_main, capsys, _argv(_profile(tmp_path, _fourth))) == (
-        "error: three-cameras.yaml has 4 streams, and the launcher bridges at most 3, one for each station camera "
-        "role (ego, wrist_left, wrist_right); leave only the station's cameras in it\n"
-    )
+def test_a_fourth_stream_beside_the_three_roles_starts_and_is_published_as_received(
+    recorded_main, station_calibration, tmp_path: Path, capsys
+):
+    _calibrate_all(station_calibration)
+    _save_plan(station_calibration, PLAN)
+    assert ss.main(_argv(_profile(tmp_path, _fourth))) == 0
+    bridge = _child(recorded_main, "bridge").command
+    assert bridge.count("--stream") == 4 and bridge.count("--gpu-step") == 3
+    assert "chest=sensing-chest:2" in bridge
+    chest = _state(recorded_main)["cameras"]["chest"]
+    assert (chest["role"], chest["rectification"]) == (None, None)
+    assert "stream 'chest': no camera role, 640x496, track sensing-chest\n" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("streams", [[], None, {"head": {}}, "head"])
 def test_a_profile_that_lists_no_stream_is_refused(recorded_main, tmp_path: Path, capsys, streams):
     profile = _profile(tmp_path, lambda config: config.update(streams=streams))
     assert _refused(recorded_main, capsys, _argv(profile)) == (
-        "error: three-cameras.yaml must hold a list of streams, from 1 to 3 mono streams\n"
+        "error: three-cameras.yaml must hold a list of streams, from 1 to 8 mono streams\n"
     )
 
 
@@ -1622,11 +1629,11 @@ def test_a_one_stream_start_writes_the_files_and_says_the_lines_it_did_before_th
     out = capsys.readouterr().out.splitlines()
     # Where the launcher's own log is comes first; what it says of the start follows as it always did.
     assert out[0] == f"launcher log: {workdir / ss.LAUNCHER_LOG} (everything printed here is written there too)"
-    assert out[1] == "stream 'head': published as received; no rectification is switched on for it"
-    assert out[2] == f"sender config {ss.DEFAULT_SENDER_CONFIG}: 30 fps, 4 Mbit/s, release egocap-start"
-    assert out[3].startswith("the Orin sender stops after 3600 s (about ")
-    # Nothing a several-stream start adds: no line for the stream's role and track.
-    assert not any(line.startswith("stream 'head': ego") for line in out)
+    # Then the stream's own line, as every stream of a profile has one: its role, its size and its track.
+    assert out[1] == "stream 'head': ego, 2560x1984, track sensing-head"
+    assert out[2] == "stream 'head': published as received; no rectification is switched on for it"
+    assert out[3] == f"sender config {ss.DEFAULT_SENDER_CONFIG}: 30 fps, 4 Mbit/s, release egocap-start"
+    assert out[4].startswith("the Orin sender stops after 3600 s (about ")
 
 
 def test_a_one_stream_start_is_on_its_own_streams_track_and_keeps_the_head_role_whatever_it_is_called(
