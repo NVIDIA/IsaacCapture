@@ -340,8 +340,7 @@ EVERYTHING = dict(primary_click=True, secondary_click=True, thumbstick_click=Tru
 def test_a_config_without_bindings_makes_every_button_do_nothing(tracker, caplog):
     """On a robot the controllers are worn for tracking and their buttons
     belong to the teleop stack. Whatever is pressed, televiz posts nothing
-    and writes nothing to the log, but it still syncs the session each
-    frame."""
+    and writes nothing to the log."""
     stream = ActionStream()
     unbound = ControllerActions(SESSION, BindingsConfig(), stream)
     rig = unbound, tracker, stream.reader()
@@ -358,7 +357,6 @@ def test_a_config_without_bindings_makes_every_button_do_nothing(tracker, caplog
     assert [r.message for r in caplog.records] == [
         "controller input: first controller data (left=True right=True)"
     ]
-    assert tracker.updates == 6
 
 
 def test_only_an_action_that_fires_is_logged_at_info(rig, caplog):
@@ -394,13 +392,17 @@ def test_the_app_gives_the_controller_the_configs_bindings(tracker, monkeypatch,
     session = stand_in_session()
     session.get_oxr_handles = lambda: (1, 2, 3)
     shipped = AppConfig.load(setup.path)
-    televiz.build_pipeline(shipped, session=session)
-    assert built == [shipped.bindings]
+    pipeline = televiz.build_pipeline(shipped, session=session)
+    # A config that binds nothing opens no controller: nothing is synced.
+    assert built == ([shipped.bindings] if shipped.bindings.any_bound else [])
+    if not built:
+        (display,) = [s for s in pipeline.stages if hasattr(s, "_viewpoint")]
+        assert display._viewpoint._controller is None
 
     rebound = BindingsConfig(hold="right_squeeze", recenter="left_secondary")
     config = dataclasses.replace(shipped, bindings=rebound)
     pipeline = televiz.build_pipeline(config, session=session)
-    assert built[1:] == [rebound]
+    assert built[-1:] == [rebound]
     # ... and the stage that draws the views reads that controller each frame.
     (display,) = [stage for stage in pipeline.stages if hasattr(stage, "_viewpoint")]
     assert isinstance(display._viewpoint._controller, real)

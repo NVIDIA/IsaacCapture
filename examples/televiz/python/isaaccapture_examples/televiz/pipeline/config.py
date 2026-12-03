@@ -240,6 +240,14 @@ class BindingsConfig:
     recenter: str = UNBOUND
     lazy_toggle: str = UNBOUND
 
+    @property
+    def any_bound(self) -> bool:
+        """Whether any action has a controller input. Without one the app
+        opens no controller."""
+        return any(
+            getattr(self, f.name) != UNBOUND for f in fields(self) if f.name != "hold"
+        )
+
     def __post_init__(self) -> None:
         actions = [f.name for f in fields(self) if f.name != "hold"]
         for name in ("hold", *actions):
