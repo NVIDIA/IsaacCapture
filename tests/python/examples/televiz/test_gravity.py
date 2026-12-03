@@ -86,13 +86,43 @@ def test_a_reading_that_is_not_gravity_is_rejected(caplog):
     assert "was the camera moving?" in caplog.text
 
 
-def test_a_camera_without_an_imu_turns_the_alignment_off(caplog):
+def test_what_the_imu_queued_before_the_window_is_left_out(caplog):
+    """The first batch holds every sample since the camera opened."""
+
+    def frames():
+        opening = np.tile(G * _tilted(20.0), (1600, 1))
+        yield SimpleNamespace(
+            timestamp_ns=0, imu_accel=opening, R_cam_from_imu=np.eye(3)
+        )
+        for frame in _frames(lambda k: _tilted(0.0)):
+            frame.timestamp_ns += FRAME_NS
+            yield frame
+
+    aligner = GravityAligner(WINDOW_S, np.eye(4))
+    with caplog.at_level(logging.INFO, logger="isaaccapture.televiz.stages.gravity"):
+        for frame in frames():
+            if aligner.update(frame) == "ready":
+                aligned = aligner.compose(np.eye(3))
+                break
+    assert "start tilt of 0.0 deg corrected" in caplog.text
+    np.testing.assert_allclose(aligned[:3, :3], np.eye(3), atol=1e-9)
+
+
+def test_a_camera_without_an_imu_turns_the_alignment_off_at_once(caplog):
+    aligner = GravityAligner(WINDOW_S, np.eye(4))
+    frame = SimpleNamespace(timestamp_ns=0, imu_accel=None, R_cam_from_imu=None)
+    with caplog.at_level(logging.INFO, logger="isaaccapture.televiz.stages.gravity"):
+        assert aligner.update(frame) == "off"
+    assert "the camera has no IMU" in caplog.text
+
+
+def test_an_imu_that_delivers_nothing_is_waited_for_and_then_given_up(caplog):
     aligner = GravityAligner(WINDOW_S, np.eye(4))
     states = []
     with caplog.at_level(logging.WARNING, logger="isaaccapture.televiz.stages.gravity"):
         for k in range(400):
             frame = SimpleNamespace(
-                timestamp_ns=k * FRAME_NS, imu_accel=None, R_cam_from_imu=None
+                timestamp_ns=k * FRAME_NS, imu_accel=None, R_cam_from_imu=np.eye(3)
             )
             states.append(aligner.update(frame))
     assert states[0] == "wait" and states[-1] == "off"
@@ -127,7 +157,7 @@ def test_a_restart_does_not_begin_the_wait_for_an_imu_again():
         if k in (100, 200, 300):
             aligner.restart()
         frame = SimpleNamespace(
-            timestamp_ns=k * FRAME_NS, imu_accel=None, R_cam_from_imu=None
+            timestamp_ns=k * FRAME_NS, imu_accel=None, R_cam_from_imu=np.eye(3)
         )
         states.append(aligner.update(frame))
     # Seven seconds from the first frame: the window and the grace period.

@@ -101,15 +101,27 @@ class GravityAligner:
                     "gravity alignment: hold the camera still for %.1f s",
                     self._window_ns / 1e9,
                 )
-            a = np.asarray(accel, dtype=np.float64).reshape(-1, 3)
-            self._sum += a.sum(axis=0)
-            self._n += a.shape[0]
-            late = frame.timestamp_ns - self._t_first >= self._window_ns // 2
-            self._halves[int(late)] += a.sum(axis=0)
+                # This batch holds what the IMU queued before the window
+                # opened, from before the camera was held still: left out.
+            else:
+                a = np.asarray(accel, dtype=np.float64).reshape(-1, 3)
+                self._sum += a.sum(axis=0)
+                self._n += a.shape[0]
+                late = frame.timestamp_ns - self._t_first >= self._window_ns // 2
+                self._halves[int(late)] += a.sum(axis=0)
             if frame.R_cam_from_imu is not None:
                 self._R_cam_from_imu = np.asarray(
                     frame.R_cam_from_imu, dtype=np.float64
                 )
+        elif self._t_first is None and frame.R_cam_from_imu is None:
+            # The sources read an IMU only when they know its rotation, so a
+            # frame without one says that no sample will come.
+            self.state = "off"
+            log.info(
+                "gravity alignment: the camera has no IMU, disabled; the world "
+                "stays level with the camera's first pose"
+            )
+            return self.state
         if self._t_first is not None:
             # The window runs from the first sample, so a slow IMU
             # connection delays the alignment instead of starving it.
