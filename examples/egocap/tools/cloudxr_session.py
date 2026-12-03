@@ -466,17 +466,56 @@ def started_at(pid: int) -> str:
     return start_system._said(["ps", "-o", "lstart=", "-p", str(pid)]).strip()
 
 
-def headset_line(session: Session) -> str:
+#: What to do at the headset in a state the service can stay in for as long as nobody acts, by state. The
+#: service never gives up in these states and nothing here restarts it: each ends by itself once the headset
+#: is as the sentence says.
+BROWSER_HINT = (
+    "Put the headset on and bring its browser with the CloudXR page to the front (leave any other "
+    "application); it connects by itself. If it stays like this, run restart."
+)
+HEADSET_HINTS = {
+    "VERIFYING_EXISTING_BROWSER": BROWSER_HINT,
+    "VERIFYING_BROWSER": BROWSER_HINT,
+    "AUTOMATING_BROWSER": BROWSER_HINT,
+    "WAITING_FOR_AWAKE": "Put the headset on, or wake it: it is asleep.",
+    "WAITING_FOR_ADB": "Connect the headset's USB cable, unlock the headset and accept its USB debugging prompt.",
+}
+#: Said while a service started with its headset setup has not written its first status: it deletes the
+#: status of the run before at its start and writes its own once the runtime is up.
+HEADSET_NOT_YET = "not reported yet (the service is still setting up the headset; ask again in a few seconds)"
+HEADSET_NOT_TOLD = "not reported (the service tells it only when started with --setup-oob)"
+
+
+def _lasted(since: object, now: float) -> str:
+    """How long ago ``since`` was, as " for 14 min"; empty when it is no time, or not one in the past."""
+    if isinstance(since, bool) or not isinstance(since, (int, float)) or not math.isfinite(since):
+        return ""
+    seconds = now - since
+    if seconds < 1:
+        return ""
+    if seconds < 60:
+        return f" for {int(seconds)} s"
+    if seconds < 7200:
+        return f" for {int(seconds // 60)} min"
+    return f" for {int(seconds // 3600)} h"
+
+
+def headset_line(session: Session, now: float | None = None) -> str:
     """What the service says of its headset, from its status file; the file of a service that is gone says
-    nothing about this one."""
+    nothing about this one. Where the service waits for something done at the headset, what that is, and for
+    how long nothing about the headset has changed (the service's ``episodeStartedAt``, which it sets anew
+    only when the headset's situation changes, so it stands still through a long wait)."""
     status = status_file(session.run_dir)
     if status is None or status.get("writerPid") not in {process.pid for process in session.services}:
-        return "not reported (the service tells it only when started with --setup-oob)"
+        sets_up = any("--setup-oob" in (service_arguments(process.argv) or ()) for process in session.services)
+        return HEADSET_NOT_YET if sets_up else HEADSET_NOT_TOLD
     state = str(status.get("state", "unknown"))[:40]
     if status.get("streaming") is True:
         return f"connected and streaming ({state})"
     reason = str(status.get("reason", "")).strip()[:120]
-    return f"not streaming ({state}{': ' + reason if reason else ''})"
+    lasted = _lasted(status.get("episodeStartedAt"), time.time() if now is None else now)
+    hint = HEADSET_HINTS.get(state)
+    return f"not streaming{lasted} ({state}{': ' + reason if reason else ''}){'. ' + hint if hint else ''}"
 
 
 def port_lines(environ: Mapping[str, str]) -> list[str]:
@@ -824,6 +863,10 @@ def start_session(
         "over the USB cable and connects by itself; otherwise open the web client address printed above in the "
         f"headset's browser. `uv run python {_THIS_TOOL} status` says when the headset is streaming, "
         f"`uv run python {_THIS_TOOL} stop` ends the service."
+    )
+    print(
+        "If the headset shows another application, it does not connect: bring its browser with the CloudXR "
+        "page to the front. The service waits for that as long as it takes, and status says what it waits for."
     )
     return 0
 
