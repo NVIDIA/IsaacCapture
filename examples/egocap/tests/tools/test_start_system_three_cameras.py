@@ -1597,7 +1597,7 @@ def test_the_three_camera_stack_is_stopped_last_started_first_each_child_gone_be
     monkeypatch.setattr(ss, "FRONTEND_INDEX", frontend)
     monkeypatch.setattr(ss.Stack, "start", start_a_real_child)
     monkeypatch.setattr(ss.Stack, "wait_until", lambda *_, **__: None)
-    monkeypatch.setattr(ss, "ensure_receiver_environment", lambda: None)
+    monkeypatch.setattr(ss, "ensure_receiver_environment", lambda _output=None: None)
     monkeypatch.setattr(ss.subprocess, "run", lambda command, **_: Done())
     monkeypatch.setattr(ss, "run_supervised", lambda _stack, command: 0)
     monkeypatch.setattr(ss, "load_timesync_tool", lambda _path: Timesync)

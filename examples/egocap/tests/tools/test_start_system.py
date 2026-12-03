@@ -562,7 +562,7 @@ def recorded_main(monkeypatch, tmp_path: Path):
     monkeypatch.setattr(ss.Stack, "stop_all", lambda self: [])
     # Whatever this machine happens to run on the stack's ports does not decide these tests.
     monkeypatch.setattr(ss, "port_taken", lambda kind, number, host="": False)
-    monkeypatch.setattr(ss, "ensure_receiver_environment", lambda: None)
+    monkeypatch.setattr(ss, "ensure_receiver_environment", lambda _output=None: None)
     # Every deploy, stop and timesync step is recorded and reports success.
     monkeypatch.setattr(
         ss.subprocess, "run", lambda command, **_: deploys.append(list(command)) or SimpleNamespace(returncode=0)
@@ -983,9 +983,13 @@ def test_ensure_receiver_environment_runs_setup_only_when_something_is_missing(m
     (receiver_dir / "codec").mkdir()
     monkeypatch.setattr(ss, "REPO_ROOT", tmp_path)
     calls = []
-    monkeypatch.setattr(ss.subprocess, "run", lambda cmd, **kw: calls.append(cmd))
+    monkeypatch.setattr(ss.subprocess, "run", lambda cmd, **kw: calls.append((cmd, kw)))
     ss.ensure_receiver_environment()
-    assert calls == [["bash", str(receiver_dir / "setup.sh")]]
+    assert calls == [(["bash", str(receiver_dir / "setup.sh")], {"check": True})]
+    calls.clear()
+    # Given the launcher's output for a helper, the setup prints there and not straight to the terminal.
+    ss.ensure_receiver_environment({"stdout": 7, "stderr": 7})
+    assert calls == [(["bash", str(receiver_dir / "setup.sh")], {"check": True, "stdout": 7, "stderr": 7})]
     calls.clear()
     (receiver_dir / ".venv/bin/python").write_text("")
     (receiver_dir / "codec/_camera_receiver_codec.cpython-313-x86_64-linux-gnu.so").write_text("")
@@ -1053,8 +1057,9 @@ def test_first_run_starts_the_receiver_with_the_venv_python_that_setup_created(m
     venv_python = tmp_path / "repo/examples/camera_streamer/camera_receiver/.venv/bin/python"
     setups = []
 
-    def fake_setup():
-        setups.append(True)
+    def fake_setup(output=None):
+        # The launcher hands the setup its own output for a helper, so the setup's lines are in the launcher log.
+        setups.append(sorted(output or {}) == ["stderr", "stdout"])
         venv_python.parent.mkdir(parents=True)
         venv_python.write_text("")
 
@@ -1068,7 +1073,7 @@ def test_first_run_starts_the_receiver_with_the_venv_python_that_setup_created(m
 
 
 def test_explicit_receiver_is_passed_through_without_setup(monkeypatch, tmp_path: Path):
-    def fail_setup():
+    def fail_setup(_output=None):
         raise AssertionError("setup ran for an explicit receiver")
 
     monkeypatch.setattr(ss, "ensure_receiver_environment", fail_setup)

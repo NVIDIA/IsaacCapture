@@ -1709,15 +1709,17 @@ def control_token(log: Path) -> str | None:
     return None
 
 
-def ensure_receiver_environment() -> None:
-    """Run the receiver's own ``setup.sh`` when its venv or its native decoder is missing; it is idempotent."""
+def ensure_receiver_environment(output: Mapping[str, int] | None = None) -> None:
+    """Run the receiver's own ``setup.sh`` when its venv or its native decoder is missing; it is idempotent.
+    ``output`` are the launcher's output arguments for a helper (``RunLog.for_helper``), so that what the setup
+    prints is in the launcher's log like every other helper's; without them it goes to the terminal."""
     receiver_dir = REPO_ROOT / "examples/camera_streamer/camera_receiver"
     has_venv = receiver_venv_python(receiver_dir).is_file()
     has_codec = any((receiver_dir / "codec").glob("_camera_receiver_codec*.so"))
     if has_venv and has_codec:
         return
     print("setting up the camera receiver environment (first run)", flush=True)
-    subprocess.run(["bash", str(receiver_dir / "setup.sh")], check=True)
+    subprocess.run(["bash", str(receiver_dir / "setup.sh")], check=True, **(output or {}))
 
 
 def receiver_venv_python(receiver_dir: Path) -> Path:
@@ -2017,7 +2019,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
 
         if chain and args.receiver == default_receiver_command():
-            ensure_receiver_environment()
+            ensure_receiver_environment(helper)
             # The default was resolved before this setup created the receiver's environment, so resolve it again.
             # An explicit --receiver or EGOCAP_RECEIVER is not the default and is never replaced.
             args.receiver = default_receiver_command()
