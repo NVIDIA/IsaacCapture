@@ -7,7 +7,7 @@
 # that commit and is still on the old version; otherwise the run fails.
 # No concurrency group: by default one cancels a pending run, dropping its bump;
 # the non-force push already makes racing runs of this workflow safe.
-# After the cut nothing syncs the branch with main; it takes cherry-pick PRs only.
+# No other workflow pushes to a release branch; besides this one it takes cherry-pick PRs only.
 
 name: Cut Release Branch
 
