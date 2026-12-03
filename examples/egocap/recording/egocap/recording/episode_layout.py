@@ -51,6 +51,9 @@ MANIFEST_SCHEMA_VERSION = 7
 #: Older records are decoded onto the current fields when read and rewritten at the current version only when
 #: next saved; nothing is migrated at startup.
 READABLE_SCHEMA_VERSIONS = (1, 2, 3, 4, 5, 6, 7)
+#: The first version whose records say whether the take is a practice take. An earlier record has no such word
+#: and is not one; a record from this version on that lacks the word is not a usable record.
+_PRACTICE_SINCE = 7
 _EPISODE_NAME = re.compile(r"^episode_(\d+)(\.pending)?$")
 
 #: What finalization does with a checked take, recorded durably so recovery never re-derives it from policy:
@@ -288,6 +291,10 @@ def read_manifest(path: Path) -> EpisodeManifest:
     version = data.get("schema_version")
     if version not in READABLE_SCHEMA_VERSIONS:
         raise ManifestError(f"unsupported manifest schema_version {version!r}")
+    if version >= _PRACTICE_SINCE and "practice" not in data:
+        # A record of a version that always says whether the take is a practice take, and does not: nothing
+        # may take it for a real one.
+        raise ManifestError("the record does not say whether the take is a practice take")
     manifest = EpisodeManifest(**{**_decode_older(data), "schema_version": MANIFEST_SCHEMA_VERSION})
     # Paths are not caller data: they must be exactly the canonical names for the episode index.
     if not isinstance(manifest.episode_index, int) or manifest.episode_index < 0:

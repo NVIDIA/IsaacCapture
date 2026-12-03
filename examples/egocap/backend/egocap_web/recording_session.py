@@ -243,36 +243,73 @@ _logger = logging.getLogger(__name__)
 PRACTICE_MARKER = Path(".egocap") / "practice-batch"
 
 
+#: What a batch is refused with when its kind cannot be noted on disk. The command's handler knows both by
+#: their first words and says them to the operator in sentences of its own.
+PRACTICE_NOT_NOTED = "practice batch could not be noted"
+PRACTICE_NOT_CLEARED = "practice batch's note could not be removed"
+
+
 def _practice_was_left(marker: Path | None) -> bool:
     """Whether the run before this one was recording a practice batch, by the marker it left.
 
     A marker that cannot be looked at is taken for one that is there: a station that cannot tell goes on in
-    practice, where nothing leaves it, and the page says so until the operator starts a real batch.
+    practice, where nothing leaves it, and the page says so until the operator ends practice. Where the
+    marker's folder is not a folder there can be no marker, and no practice batch could have been started.
     """
     if marker is None:
         return False
     try:
         os.lstat(marker)
-    except FileNotFoundError:
+    except (FileNotFoundError, NotADirectoryError):
         return False
     except OSError as exc:
         logger.warning("whether the last batch was a practice batch could not be read (%s)", type(exc).__name__)
     return True
 
 
-def _note_practice(marker: Path | None, practice: bool) -> None:
-    """Leave the marker for a practice batch, or take it away for a real one. Never raises: a batch starts as
-    the operator chose whether or not the note could be written, and what failed is logged."""
+def _write_marker(marker: Path) -> None:
+    """Put the marker in place whole and on the disk: written beside it, synced, renamed over it, and the
+    folder synced, so that a power cut leaves either no marker or a complete one."""
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    beside = marker.with_name(f"{marker.name}.writing")
+    try:
+        with open(beside, "w", encoding="utf-8") as handle:
+            handle.write("practice\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(beside, marker)
+    except OSError:
+        # Nothing half-written is left beside a marker that could not be put in place.
+        with contextlib.suppress(OSError):
+            beside.unlink()
+        raise
+    folder = os.open(marker.parent, os.O_RDONLY)
+    try:
+        os.fsync(folder)
+    finally:
+        os.close(folder)
+
+
+def _note_practice(marker: Path | None, practice: bool) -> bool:
+    """Leave the marker for a practice batch, or take it away for a real one; returns whether the disk now
+    says what was asked. Never raises: what failed is logged by its kind, and the caller refuses the batch,
+    so that what the page shows and what a restart would find never differ."""
     if marker is None:
-        return
+        return True
     try:
         if practice:
-            marker.parent.mkdir(parents=True, exist_ok=True)
-            marker.write_text("practice\n", encoding="utf-8")
+            _write_marker(marker)
         else:
             marker.unlink(missing_ok=True)
+    except NotADirectoryError:
+        # The marker's folder is not a folder: no marker can be there, which is what a real batch asks for.
+        return not practice
     except OSError as exc:
-        logger.warning("the note of a %s batch could not be kept (%s)", "practice" if practice else "real", exc)
+        logger.warning(
+            "the note of a %s batch could not be kept (%s)", "practice" if practice else "real", type(exc).__name__
+        )
+        return False
+    return True
 
 
 class RecordingSessionCoordinator:
@@ -1211,8 +1248,11 @@ class RecordingSessionCoordinator:
         ``practice`` says what the new batch is: True for a practice batch,
         False for a real one. None keeps what the batch before it was,
         which is what every rotation that no operator chose does (a change
-        of station, new glove files, End of day): leaving practice is the
-        operator's own step, never a side effect.
+        of station, new glove files, End of day) and what a page that does
+        not say gets: leaving practice is the operator's own, deliberate
+        step, never a side effect. A change of kind that cannot be noted
+        on disk is refused after the old session was closed: the next
+        take then opens a session of the kind the batch had.
         Real storage for the new batch is opened fresh, with the
         then-current valid profile, by the NEXT ``start_episode`` call
         (see ``_open_storage_if_needed``); opening it here would freeze a
@@ -1265,9 +1305,11 @@ class RecordingSessionCoordinator:
             # A take the closed session left pending is now an earlier session's, reachable only by this list.
             # The read is best effort: the batch rotates whether or not the output could be read.
             await self.refresh_pending()
-        if practice is not None:
-            # Noted on disk first, in a thread as every file write here, so that a restart finds it.
-            await asyncio.to_thread(_note_practice, self._practice_marker, practice)
+        if practice is not None and practice != self._practice:
+            # Noted on disk first, in a thread as every file write here, so that a restart finds it. A kind
+            # that cannot be noted is refused: the batch stays of the kind it was, on the page and on disk.
+            if not await asyncio.to_thread(_note_practice, self._practice_marker, practice):
+                raise CoordinatorBusyError(PRACTICE_NOT_NOTED if practice else PRACTICE_NOT_CLEARED)
             # Only here, with the session of the batch before released: no open session ever changes its kind.
             self._practice = practice
         if self.on_batch_rotated is not None:

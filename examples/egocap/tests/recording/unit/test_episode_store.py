@@ -28,6 +28,7 @@ from egocap.recording.episode_layout import (
     MANIFEST_SCHEMA_VERSION,
     READABLE_SCHEMA_VERSIONS,
     EpisodeManifest,
+    ManifestError,
     episode_dir_names,
     finalize_episode_dir,
     locate_episode,
@@ -532,6 +533,12 @@ def test_a_practice_take_says_so_in_its_record_and_an_older_record_reads_as_not_
     manifest_path(tmp_path, 0).write_text(json.dumps(older))
     read = read_manifest(manifest_path(tmp_path, 0))
     assert read.practice is False and read.schema_version == MANIFEST_SCHEMA_VERSION
+    # A record of the current version always says: one that does not is refused, never read as a real take.
+    current = json.loads(manifest_path(tmp_path, 1).read_text())
+    del current["practice"]
+    manifest_path(tmp_path, 1).write_text(json.dumps(current))
+    with pytest.raises(ManifestError, match="does not say whether the take is a practice take"):
+        read_manifest(manifest_path(tmp_path, 1))
     # Saved again it is written at the current version, still not a practice take.
     write_manifest(tmp_path, read)
     again = json.loads(manifest_path(tmp_path, 0).read_text())

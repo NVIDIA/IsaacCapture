@@ -24,6 +24,7 @@ from egocap_web.recording_command import RecordingContext, handle_recording_comm
 from egocap_web.recording_session import PRACTICE_MARKER, _note_practice, _practice_was_left
 from egocap_web.session_locks import SessionLocks
 from egocap_web.station_uptime import UptimeLog
+from recording_service import CloseResult
 from tests.backend import qc_takes
 from tests.backend.upload_fakes import FOLDERS, STATION, Station, add_take, make_session, session_name
 from tests.support.s3_stand_in import StandIn
@@ -107,11 +108,14 @@ async def test_a_batch_started_as_practice_marks_every_take_whatever_the_page_se
     await coordinator.new_batch()
     assert context.snapshot()["practice"] is True
     third = await _take(context)
-    # New batch is how the operator leaves practice: said outright, or by a page that says nothing.
+    # A page that does not say (one from before practice batches) cannot end practice: the kind is kept.
+    unsaid = await _send(context, "new_batch")
+    assert unsaid["outcome"] == "ok" and unsaid["snapshot"]["practice"] is True
+    # Practice ends only by a command that says so outright.
     left = await _send(context, "new_batch", practice=False)
     assert left["snapshot"]["practice"] is False
     real = await _take(context)
-    await _send(context, "new_batch", practice=True)
+    # And in a real batch a page that does not say starts another real batch.
     plain = await _send(context, "new_batch")
     assert plain["snapshot"]["practice"] is False
     real_too = await _take(context)
@@ -171,20 +175,18 @@ async def test_a_restart_in_the_middle_of_a_practice_batch_goes_on_in_practice(t
     assert context.snapshot()["practice"] is True
     taken = await _take(context)
     assert _mark(tmp_path, taken) is True
-    # The operator's New batch ends it, and the next start is a real one.
+    # Ending practice, said outright, ends it, and the next start is a real one.
     await _send(context, "new_batch", practice=False)
     assert not marker.exists()
     await restarted.close(final=True)
     assert qc_takes.make_coordinator(tmp_path, practice_marker=marker).practice is False
     # Leaving practice twice is not an error, and a coordinator given no place for the note keeps none.
-    _note_practice(marker, False)
-    _note_practice(None, True)
+    assert _note_practice(marker, False) is True and _note_practice(None, True) is True
     assert not marker.exists() and _practice_was_left(None) is False
 
 
-async def test_a_note_that_cannot_be_read_or_written_never_turns_practice_into_data(tmp_path, caplog, monkeypatch):
+async def test_a_note_that_cannot_be_read_is_taken_for_practice(tmp_path, caplog, monkeypatch):
     marker = tmp_path / PRACTICE_MARKER
-    # A note that cannot be looked at is taken for one that is there: the station goes on in practice.
     real_lstat = os.lstat
 
     def denied(path, *args, **kwargs):
@@ -196,26 +198,105 @@ async def test_a_note_that_cannot_be_read_or_written_never_turns_practice_into_d
     with caplog.at_level("WARNING"):
         assert qc_takes.make_coordinator(tmp_path, practice_marker=marker).practice is True
     assert "could not be read (PermissionError)" in caplog.text
-    monkeypatch.setattr(os, "lstat", real_lstat)
-    # A note that cannot be written is logged, and the batch is a practice batch all the same.
-    (tmp_path / ".egocap").write_text("in the way")
+
+
+@pytest.mark.parametrize("in_the_way", ["folder_is_a_file", "marker_is_a_folder", "folder_not_writable"])
+async def test_a_change_of_kind_whose_note_cannot_be_kept_is_refused_and_a_restart_agrees_with_the_page(
+    tmp_path: Path, caplog, in_the_way
+):
+    marker = tmp_path / PRACTICE_MARKER
+    if in_the_way == "folder_is_a_file":
+        marker.parent.write_text("in the way")
+    elif in_the_way == "marker_is_a_folder":
+        (marker / "inside").mkdir(parents=True)
+    else:
+        marker.parent.mkdir()
+        marker.parent.chmod(0o500)
+    try:
+        # A folder standing where the marker belongs reads as a marker: that station starts in practice.
+        starts_in_practice = in_the_way == "marker_is_a_folder"
+        coordinator = qc_takes.make_coordinator(tmp_path, practice_marker=marker)
+        coordinator.set_task("pour water")
+        context = RecordingContext(coordinator=coordinator, control_token=TOKEN)
+        assert context.snapshot()["practice"] is starts_in_practice
+        if not starts_in_practice:
+            with caplog.at_level("WARNING"):
+                refused = await _send(context, "new_batch", practice=True)
+            # Refused in a sentence, with no path in it, and the page never says practice.
+            assert refused["outcome"] == "rejected"
+            assert refused["reason"].startswith("A practice batch was not started:")
+            assert str(tmp_path) not in refused["reason"] and str(tmp_path) not in caplog.text
+            assert "the note of a practice batch could not be kept" in caplog.text
+            assert refused["snapshot"]["practice"] is False and coordinator.practice is False
+            before = await _take(context)
+            await coordinator.close(final=True)
+            # After a restart the station is what the page said it was: a real batch, before and after.
+            restarted = qc_takes.make_coordinator(tmp_path, practice_marker=marker)
+            restarted.set_task("pour water")
+            again = RecordingContext(coordinator=restarted, control_token=TOKEN)
+            assert again.snapshot()["practice"] is False
+            after = await _take(again)
+            await restarted.close(final=True)
+            assert [_mark(tmp_path, before), _mark(tmp_path, after)] == [False, False]
+        else:
+            # Ending practice cannot remove such a note: refused, and the station stays in practice in memory
+            # as it would after a restart.
+            with caplog.at_level("WARNING"):
+                refused = await _send(context, "new_batch", practice=False)
+            assert refused["outcome"] == "rejected" and refused["reason"].startswith("Practice was not ended:")
+            assert str(tmp_path) not in refused["reason"] and str(tmp_path) not in caplog.text
+            assert coordinator.practice is True
+            taken = await _take(context)
+            await coordinator.close(final=True)
+            assert _mark(tmp_path, taken) is True
+            assert qc_takes.make_coordinator(tmp_path, practice_marker=marker).practice is True
+    finally:
+        # Given back its rights, so that the test's own folder can be removed.
+        if marker.parent.is_dir():
+            marker.parent.chmod(0o700)
+
+
+async def test_the_note_is_written_whole_and_nothing_is_left_beside_it(tmp_path: Path, monkeypatch):
+    marker = tmp_path / PRACTICE_MARKER
+    coordinator = qc_takes.make_coordinator(tmp_path, practice_marker=marker)
+    await coordinator.new_batch(practice=True)
+    assert marker.read_text() == "practice\n" and os.listdir(marker.parent) == [marker.name]
+    # Asked for again, a practice batch after a practice batch writes nothing anew.
+    stamp = marker.stat().st_mtime_ns
+    await coordinator.new_batch(practice=True)
+    assert marker.stat().st_mtime_ns == stamp
+    await coordinator.new_batch(practice=False)
+    assert not marker.exists()
+    # A write that fails at the rename leaves no half-written file beside the marker's place.
+    monkeypatch.setattr(os, "replace", lambda *a, **k: (_ for _ in ()).throw(OSError("no")))
+    assert _note_practice(marker, True) is False and os.listdir(marker.parent) == []
+    monkeypatch.undo()
+    # A folder that is no folder holds no marker: leaving practice there has nothing to remove.
+    marker.parent.rmdir()
+    marker.parent.write_text("in the way")
+    assert _note_practice(marker, False) is True and _practice_was_left(marker) is False
+    await coordinator.close(final=True)
+
+
+async def test_a_batch_whose_session_does_not_close_does_not_change_its_kind(tmp_path: Path, monkeypatch):
+    marker = tmp_path / PRACTICE_MARKER
     coordinator = qc_takes.make_coordinator(tmp_path, practice_marker=marker)
     coordinator.set_task("pour water")
-    caplog.clear()
-    with caplog.at_level("WARNING"):
-        await coordinator.new_batch(practice=True)
-    assert coordinator.practice is True and "the note of a practice batch could not be kept" in caplog.text
-    # And one that cannot be removed leaves the next start in practice, the safe side.
-    (tmp_path / ".egocap").unlink()
-    await coordinator.new_batch(practice=True)
-    monkeypatch.setattr(Path, "unlink", lambda self, missing_ok=False: (_ for _ in ()).throw(PermissionError("x")))
-    caplog.clear()
-    with caplog.at_level("WARNING"):
-        await coordinator.new_batch(practice=False)
-    assert coordinator.practice is False and "the note of a real batch could not be kept" in caplog.text
-    monkeypatch.undo()
+    context = RecordingContext(coordinator=coordinator, control_token=TOKEN)
+    await _take(context)
+    service = coordinator._service
+    real_close = service.close
+
+    async def stuck():
+        return CloseResult(released=False, issues=("a writer is still running",))
+
+    monkeypatch.setattr(service, "close", stuck)
+    refused = await _send(context, "new_batch", practice=True)
+    assert refused["outcome"] == "rejected"
+    # The session is still the real batch's: neither the mark in memory nor the note on disk changed.
+    assert coordinator.practice is False and not marker.exists()
+    monkeypatch.setattr(service, "close", real_close)
     await coordinator.close(final=True)
-    assert qc_takes.make_coordinator(tmp_path, practice_marker=marker).practice is True
 
 
 # --- no way a take is uploaded sends a practice take --------------------------------------------------------
