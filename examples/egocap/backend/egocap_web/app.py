@@ -595,7 +595,8 @@ _UPLOAD_OBSERVE_SECONDS = 0.25
 #: storage is doing; this bounds the rest.
 _UPLOAD_SHUTDOWN_SECONDS = 2.0
 #: How often the takes earlier sessions left behind are read again: whether one can be recovered depends on the
-#: cameras accepted by now. After the first read only the sessions that still hold one are opened again.
+#: cameras accepted by now. After the first read a settled session is not opened again; which sessions are
+#: read again every time is the reader's rule (``OutputScan``).
 _PENDING_TAKES_SECONDS = 5.0
 #: How often the glove service carries out what was waiting: a change of calibration files a take held back,
 #: and the end of a guided calibration whose page went away.
@@ -1073,7 +1074,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             )
         ),
         # Its first pass finds what a previous run left behind; it reads manifests, so it stays off the startup
-        # path and off the event loop. Later passes open only the sessions that still hold a take.
+        # path and off the event loop. Later passes leave a settled session closed and read the others again,
+        # by the reader's rule (``OutputScan``): not only the sessions that still hold a take.
         asyncio.create_task(
             _every(_PENDING_TAKES_SECONDS, coordinator.refresh_pending, "the list of pending takes")
         ),

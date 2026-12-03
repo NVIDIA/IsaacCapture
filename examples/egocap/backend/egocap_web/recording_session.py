@@ -1094,8 +1094,10 @@ class RecordingSessionCoordinator:
 
         Called at backend start, after New batch (which leaves an interrupted take behind), after each
         resolution, and from time to time, since whether a take can be recovered depends on the cameras accepted
-        by now and another recorder's session may have ended. After the first read only the sessions that still
-        hold a take, and the ones that appeared since, are opened again. The file reading runs in a worker thread.
+        by now and another recorder's session may have ended. After the first read a settled session is not
+        opened again; one that still holds a take, one that appeared since, one whose ``config.yaml`` could not
+        be read and one whose lock file says nothing are (``OutputScan``). A session of another station costs
+        its ``config.yaml`` once. The file reading runs in a worker thread.
 
         A session is listed from the second look at it on, once its beat was found unchanged a watch time
         apart: a take a previous run left behind appears a few seconds after the backend starts, not at once.
