@@ -9,7 +9,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { DayReportReply, ReportEpisode, TakeAlignment } from "./dayReportApi";
-import { ALIGNMENT_FIXTURES, DAY_REPORT_FIXTURE, UPTIME_FIXTURE } from "./dayReportTestDoubles";
+import { ALIGNMENT_FIXTURES, DAY_REPORT_FIXTURE, PRACTICE_ALIGNMENT, UPTIME_FIXTURE } from "./dayReportTestDoubles";
 import { SettingsHttpError } from "./settingsApi";
 import { fakeUploadBackend } from "./uploadTestDoubles";
 import { WrapUpDialog, type WrapUpBackend } from "./WrapUpDialog";
@@ -75,6 +75,19 @@ describe("each take's alignment in End of day", () => {
   it("offers Align again for a take that failed or was refused and for no other", async () => {
     const sessions = await renderDay(fakeBackend(alignedDay([aligned, waiting, ALIGNMENT_FIXTURES.aligning, failed, refused, notNeeded])));
     expect(within(sessions).getAllByRole("button", { name: /^Align take \d+ again$/ }).map((button) => button.getAttribute("aria-label"))).toEqual(["Align take 3 again", "Align take 4 again"]);
+  });
+
+  it("reads Not needed for a practice take, with the backend's sentence on hover, no button and no count", async () => {
+    const day = alignedDay([PRACTICE_ALIGNMENT, PRACTICE_ALIGNMENT, aligned, null, null, notNeeded], null);
+    const [session] = day.report.sessions;
+    const episodes = session.episodes.map((episode, index) => (index < 2 ? { ...episode, practice: true } : episode));
+    const sessions = await renderDay(fakeBackend({ ...day, report: { ...day.report, sessions: [{ ...session, episodes }] } }));
+    expect(alignmentCells(sessions).slice(0, 3)).toEqual(["Not needed", "Not needed", "Aligned"]);
+    expect(within(sessions).getByText("Not needed", { selector: "tr:nth-child(1) span" }).getAttribute("title")).toBe(PRACTICE_ALIGNMENT.reason);
+    // Not a fault and nothing to ask for: neither Align now nor Align again, and no count of takes not aligned.
+    expect(within(sessions).queryByRole("button", { name: /Align take/ })).toBeNull();
+    expect(within(sessions).queryByRole("status")).toBeNull();
+    expect(sessions.textContent).not.toMatch(/not aligned/);
   });
 
   it("says how many takes are not aligned above the sessions and in the summary line of a session, in the backend's sentence", async () => {

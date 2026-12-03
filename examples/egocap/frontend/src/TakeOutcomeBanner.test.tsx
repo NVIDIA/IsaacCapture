@@ -88,6 +88,12 @@ describe("the outcome of the last take", () => {
     expect(lastTake().lines).toEqual(["Time-aligned copy: aligned"]);
     expect(lastTake().block.querySelector(".take-outcome-alignment")?.className).not.toContain("tone-warning");
     cleanup();
+    // A practice take is not aligned by intent: said in the backend's sentence, and not in the warning colour.
+    const practice = { state: "not_needed", word: "Not needed", reason: "This take was recorded in a practice batch, and practice takes are not time-aligned.", note: null };
+    area(recordingSnapshot({ savedCount: 1, lastResult: takeResult("kept", { alignment: practice }) }));
+    expect(lastTake().lines).toEqual(["Time-aligned copy: not needed. This take was recorded in a practice batch, and practice takes are not time-aligned."]);
+    expect(lastTake().block.querySelector(".take-outcome-alignment")?.className).not.toContain("tone-warning");
+    cleanup();
     // A state this page does not know is shown as the backend sent it.
     area(recordingSnapshot({ savedCount: 1, lastResult: takeResult("kept", { alignment: { state: "parked", word: null, reason: null, note: null } }) }));
     expect(lastTake().lines).toEqual(["Time-aligned copy: parked"]);

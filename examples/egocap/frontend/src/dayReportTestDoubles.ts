@@ -97,6 +97,15 @@ export const DAY_REPORT_FIXTURE: DayReportReply = {
 };
 
 /** A take's alignment as the backend sends it for each state, for tests of the Alignment column. */
+/** What the backend says of the alignment of a take recorded in a practice batch: not needed, by intent. */
+export const PRACTICE_ALIGNMENT: TakeAlignment = {
+  state: "not_needed",
+  word: "Not needed",
+  reason: "This take was recorded in a practice batch, and practice takes are not time-aligned.",
+  note: null,
+  again: false,
+};
+
 export const ALIGNMENT_FIXTURES: Record<"waiting" | "aligning" | "aligned" | "failed" | "refused" | "not_needed" | "switched_off", TakeAlignment> = {
   waiting: { state: "waiting", word: "Waiting", reason: null, note: null, again: false },
   aligning: { state: "aligning", word: "Aligning", reason: null, note: null, again: false },
