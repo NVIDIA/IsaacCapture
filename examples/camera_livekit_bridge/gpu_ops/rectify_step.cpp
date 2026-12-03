@@ -57,13 +57,21 @@ std::string RectifyStep::prepare(const ImageSize& input)
                std::to_string(kRectifyMaxOutputHeight) + " this step can produce";
     const size_t luma_bytes = table.luma.size() * sizeof(RemapEntry);
     const size_t chroma_bytes = table.chroma.size() * sizeof(RemapEntry);
-    if (cudaMalloc(reinterpret_cast<void**>(&m_luma), luma_bytes) != cudaSuccess ||
-        cudaMalloc(reinterpret_cast<void**>(&m_chroma), chroma_bytes) != cudaSuccess ||
-        cudaMemcpy(m_luma, table.luma.data(), luma_bytes, cudaMemcpyHostToDevice) != cudaSuccess ||
-        cudaMemcpy(m_chroma, table.chroma.data(), chroma_bytes, cudaMemcpyHostToDevice) != cudaSuccess)
+    cudaError_t status = cudaMalloc(reinterpret_cast<void**>(&m_luma), luma_bytes);
+    if (status == cudaSuccess)
+        status = cudaMalloc(reinterpret_cast<void**>(&m_chroma), chroma_bytes);
+    if (status == cudaSuccess)
+        status = cudaMemcpy(m_luma, table.luma.data(), luma_bytes, cudaMemcpyHostToDevice);
+    if (status == cudaSuccess)
+        status = cudaMemcpy(m_chroma, table.chroma.data(), chroma_bytes, cudaMemcpyHostToDevice);
+    // The copies are on the default stream and frames run on another, which does not wait for it: wait here, so no
+    // frame can be remapped through a table that is still being written.
+    if (status == cudaSuccess)
+        status = cudaStreamSynchronize(nullptr);
+    if (status != cudaSuccess)
     {
         release();
-        return "cannot put " + file + " on the GPU";
+        return "cannot put " + file + " on the GPU: " + cudaGetErrorString(status);
     }
     m_source = table.source;
     m_output = table.output;
