@@ -28,7 +28,9 @@ class RemotePluginSessionImpl;
  * Same contract as the OpenXR plugin session: the session owns its pull channel
  * (opened with the session, with the wrist source HELLO declared) and the owner
  * destroys all push channels before the session. After the transport
- * drops, pushes become silent no-ops and channels stay safe to destroy.
+ * drops, pushes become silent no-ops and channels stay safe to destroy. Control
+ * frames (OPEN_*, CLOSE) are never dropped; once more bytes of them wait on a
+ * stalled link than the session allows, the session ends.
  * Each push channel has a small latest-wins queue; on a stalled link the oldest
  * samples of that channel are dropped, other channels are unaffected; a sample
  * larger than the whole queue is dropped on arrival. A channel
@@ -37,7 +39,7 @@ class RemotePluginSessionImpl;
  * poses are the latest bridge samples on the pull channel (no interpolation).
  * A pose is reported with tracked=false, its `valid` flag and pose kept, once the
  * session is disconnected, the bridge refused the pull channel, or no newer sample
- * came for 250 ms.
+ * came within a fixed time.
  */
 class RemotePluginSession final : public core::IPluginSession
 {

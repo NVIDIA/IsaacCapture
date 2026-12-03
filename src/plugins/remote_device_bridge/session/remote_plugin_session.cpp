@@ -52,6 +52,10 @@ constexpr std::chrono::milliseconds kShutdownDrain{ 500 };
 // newest samples; a fast channel can never evict a slow one.
 constexpr size_t kMaxQueuedSamplesPerChannel = 4;
 constexpr size_t kMaxQueuedBytesPerChannel = 8u * 1024u * 1024u;
+// Control frames (OPEN_*, CLOSE) are never dropped, so on a stalled link they wait for the whole session. A plugin
+// opens a few channels; one that queues more bytes of them than this (room for the largest frame) ends its session
+// instead of growing without bound. Channel ids are never reused, so their count is bounded anyway.
+constexpr size_t kMaxQueuedControlBytes = protocol::kHeaderSize + protocol::kMaxPayloadSize;
 // A wrist pose not refreshed for this long (a bridge held up in a push) is reported
 // with tracked=false.
 constexpr std::chrono::milliseconds kWristMaxAge{ 250 };
@@ -237,7 +241,10 @@ public:
             std::lock_guard<std::mutex> lock(m_queue_mutex);
             m_sample_queues.emplace(channel_id, ChannelQueue{});
         }
-        enqueue_control(type, channel_id, std::move(payload));
+        if (!enqueue_control(type, channel_id, payload))
+        {
+            require_connected(); // the session has just ended on the control queue's limit
+        }
         return channel_id;
     }
 
@@ -378,14 +385,23 @@ private:
         }
     }
 
-    void enqueue_control(protocol::FrameType type, uint16_t channel_id, const std::vector<uint8_t>& payload)
+    //! False, with the session ended, when the frame would pass the control queue's limits.
+    bool enqueue_control(protocol::FrameType type, uint16_t channel_id, const std::vector<uint8_t>& payload)
     {
         FrameBytes frame = protocol::encode_frame(type, channel_id, payload);
         {
             std::lock_guard<std::mutex> lock(m_queue_mutex);
-            m_control_queue.push_back(std::move(frame));
+            if (m_control_bytes + m_control_bytes_sending + frame.size() <= kMaxQueuedControlBytes)
+            {
+                m_control_bytes += frame.size();
+                m_control_queue.push_back(std::move(frame));
+                m_queue_cv.notify_one();
+                return true;
+            }
         }
-        m_queue_cv.notify_one();
+        on_disconnect("more than " + std::to_string(kMaxQueuedControlBytes) +
+                      " bytes of control frames waiting to be sent");
+        return false;
     }
 
     //! At most one PONG waits to be sent: a newer PING replaces the answer to an older one. Each PONG is a complete
@@ -439,6 +455,8 @@ private:
             batch.push_back(std::move(frame));
         }
         m_control_queue.clear();
+        // Until the sender is done with this batch its frames are still held: they keep counting against the limit.
+        m_control_bytes_sending = std::exchange(m_control_bytes, 0);
         if (m_stop)
         {
             return batch;
@@ -562,6 +580,10 @@ private:
                 }
                 last_send = std::chrono::steady_clock::now();
             }
+            {
+                std::lock_guard<std::mutex> lock(m_queue_mutex);
+                m_control_bytes_sending = 0;
+            }
             if (now >= next_stats)
             {
                 log_stats(logged_stats);
@@ -680,6 +702,8 @@ private:
     mutable std::mutex m_queue_mutex;
     std::condition_variable m_queue_cv;
     std::deque<FrameBytes> m_control_queue;
+    size_t m_control_bytes = 0; //!< bytes in m_control_queue
+    size_t m_control_bytes_sending = 0; //!< bytes of control frames in the batch the sender is sending
     std::optional<FrameBytes> m_pending_pong; //!< the answer to the newest PING not yet sent
     std::map<uint16_t, ChannelQueue> m_sample_queues;
     std::map<uint16_t, std::string> m_refused_channels;

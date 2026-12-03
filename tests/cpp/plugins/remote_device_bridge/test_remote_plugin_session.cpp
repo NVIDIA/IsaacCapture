@@ -1294,3 +1294,86 @@ TEST_CASE("RemotePluginSession reports a wrist pose untracked once the bridge st
                   protocol::encode_wrist_sample(tracked_wrist(XR_HAND_LEFT_EXT, 1.3f)));
     REQUIRE(wait_until([&] { return source.query(XR_HAND_LEFT_EXT, 0).tracked; }));
 }
+
+TEST_CASE("RemotePluginSession ends the session rather than queue control frames without bound on a stalled link",
+          "[remote_device_bridge][unit]")
+{
+    auto transport = std::make_unique<BlockingTransport>();
+    BlockingTransport& link = *transport;
+    RemotePluginSession session(std::move(transport), "test_app", { .schema_push = true });
+    link.hold(true); // nothing leaves; the bridge side stays alive (HEARTBEATs)
+    // The sender takes everything queued when it wakes; once it is blocked sending this OPEN, it takes nothing more.
+    core::SchemaPusherConfig first;
+    first.collection_id = "first";
+    first.max_flatbuffer_size = 64;
+    auto held = session.create_schema_push_channel(first);
+    REQUIRE(wait_until([&] { return link.blocked(); }));
+
+    // Each pass queues an OPEN_SCHEMA carrying a 64 KiB collection id and its CLOSE: 10000 passes would be 625 MiB.
+    core::SchemaPusherConfig config;
+    config.collection_id = std::string(64 * 1024, 'c');
+    config.max_flatbuffer_size = 64;
+    int opened = 0;
+    std::string error;
+    for (; opened < 10000; ++opened)
+    {
+        try
+        {
+            session.create_schema_push_channel(config).reset();
+        }
+        catch (const std::runtime_error& e)
+        {
+            error = e.what();
+            break;
+        }
+    }
+    INFO("channels opened and closed before the session ended: " << opened << ", error: " << error);
+    CHECK_FALSE(session.connected());
+    // The byte limit (16 MiB plus one header) ends it: a pass queues 65608 bytes, so the 256th OPEN does not fit.
+    CHECK(opened == 255);
+    link.hold(false);
+}
+
+TEST_CASE("RemotePluginSession counts control frames taken for sending against the control queue's limit",
+          "[remote_device_bridge][unit]")
+{
+    auto transport = std::make_unique<BlockingTransport>();
+    BlockingTransport& link = *transport;
+    RemotePluginSession session(std::move(transport), "test_app", { .schema_push = true });
+    REQUIRE(link.wait_for(protocol::FrameType::OpenPull).has_value());
+
+    // The sender is held on a PONG while 200 passes (about 13 MiB of OPEN_SCHEMA + CLOSE) queue up.
+    link.hold(true);
+    deliver_frame(link, protocol::FrameType::Ping, protocol::kSessionChannelId, {});
+    REQUIRE(wait_until([&] { return link.blocked(); }));
+    core::SchemaPusherConfig config;
+    config.collection_id = std::string(64 * 1024, 'c');
+    config.max_flatbuffer_size = 64;
+    for (int i = 0; i < 200; ++i)
+    {
+        session.create_schema_push_channel(config).reset();
+    }
+    // Released, the sender takes all of them in one batch and is held again on the first OPEN_SCHEMA.
+    link.hold_type(protocol::FrameType::OpenSchema);
+    link.hold(false);
+    REQUIRE(link.wait_for(protocol::FrameType::Pong).has_value());
+    REQUIRE(wait_until([&] { return link.blocked(); }));
+
+    // The batch being sent still holds its frames: only the rest of the limit is left.
+    int more = 0;
+    for (; more < 1000; ++more)
+    {
+        try
+        {
+            session.create_schema_push_channel(config).reset();
+        }
+        catch (const std::runtime_error&)
+        {
+            break;
+        }
+    }
+    INFO("passes queued while the batch was held: " << more);
+    CHECK_FALSE(session.connected());
+    CHECK(more <= 60); // (16777240 - 200 * 65608) / 65608 is about 55
+    link.hold_type(std::nullopt);
+}
