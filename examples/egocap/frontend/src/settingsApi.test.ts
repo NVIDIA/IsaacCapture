@@ -106,6 +106,13 @@ describe("task catalog calls", () => {
     expect(JSON.parse(init.body as string)).toEqual({ camera_type: "oak_d", camera_roles: { wrist_left: "cam_left" }, require_calibration: true });
   });
 
+  it("marks a failed save as a move left half-done only when the answer's body says so", async () => {
+    stubFetch(503, { detail: "could not save operator settings" });
+    await expect(saveOperatorSettings("tok", { camera_roles: { wrist_left: "cam_left" } })).rejects.toMatchObject({ status: 503, halfDone: false });
+    stubFetch(503, { detail: "the move is not finished", half_done: true });
+    await expect(saveOperatorSettings("tok", { camera_roles: { wrist_left: "cam_left" } })).rejects.toMatchObject({ message: "the move is not finished", status: 503, halfDone: true });
+  });
+
   it("rejects operator settings that do not say whether calibration is required", async () => {
     const { require_calibration: _dropped, ...without } = SAVED;
     for (const body of [without, { ...SAVED, require_calibration: "yes" }]) {

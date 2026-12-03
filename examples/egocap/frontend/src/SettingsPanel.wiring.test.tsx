@@ -29,7 +29,7 @@ afterEach(() => {
 
 type Reply = { ok: boolean; status: number; json: () => Promise<unknown> };
 const ok = (body: unknown): Reply => ({ ok: true, status: 200, json: async () => body });
-const refused = (status: number, detail: string): Reply => ({ ok: false, status, json: async () => ({ detail }) });
+const refused = (status: number, detail: string, halfDone = false): Reply => ({ ok: false, status, json: async () => (halfDone ? { detail, half_done: true } : { detail }) });
 
 const CROSSED: StationRecord = { id: "st_2", name: "Cart B", camera_type: null, camera_roles: { ego: "cam_a", wrist_left: "cam_c", wrist_right: "cam_b" }, problems: [] };
 const TWO: StationListing = { ...ASSIGNMENT_LISTING_FIXTURE, stations: [ASSIGNED_STATION_FIXTURE, CROSSED] };
@@ -65,7 +65,7 @@ async function openDialog(initial: StationListing, files: FakeCalibrationFiles, 
         if (url === "/api/tools") return ok({ tools: [] });
         return ok({ files: [], imported: [] });
       } catch (error) {
-        if (error instanceof SettingsHttpError) return refused(error.status ?? 400, error.message);
+        if (error instanceof SettingsHttpError) return refused(error.status ?? 400, error.message, error.halfDone);
         throw error;
       }
     }),

@@ -277,8 +277,8 @@ stays and what is refused. In this directory:
 - `role_change_journal.json` is there only while a move is under way. It is written once every file to be moved
   is staged under a hidden temporary name, and removed when the files lie under their new names and the roles
   are saved. While it is there no take is recorded, no change of the camera roles and no calibration install is
-  accepted, and the launcher does not start (see "What the launcher does at start"). Only a backend start ends
-  it, before it reads a calibration file or a role, in one of these ways:
+  accepted (the page's and `calibrate_station.py --install` alike: the store itself refuses), and the launcher
+  does not start (see "What the launcher does at start"). Only a backend start ends it, before it reads a calibration file or a role, in one of these ways:
   - **Finished.** Every staged copy is there, or already in place: the files are moved, the roles are saved and
     the journal is removed. The Station tab says what the move did.
   - **Dropped.** A staged copy is gone and no calibration file had been changed yet: the journal and the staged
@@ -340,8 +340,9 @@ At a station with gloves a session also keeps a copy of the two glove calibratio
 
 Every session also carries `camera_roles.json`: the camera in each role as the session opened (`camera_roles`)
 and, in a run the launcher bridges, the role each bridged stream was started as (`started_as`, null for a
-stream with none). A role-named file in a session says which lens is "the left wrist's"; this file says which
-camera that was, also where no video is corrected. It is recorded with its hash like the other files, is never
+stream with none). A reader takes a role's camera from `camera_roles`, and for a role left empty there the
+stream started as that role, as a profile's only stream is started as the head camera. A role-named file in a
+session says which lens is "the left wrist's"; this file says which camera that was, also where no video is corrected. It is recorded with its hash like the other files, is never
 required, and no take is held for it. A change of the roles in effect ends the recording batch, as an install
 does, so a session never outlives the roles it states. The time aligner carries the file into the aligned
 session beside the calibration files, and the take tools give a recorded video its role from it before they ask
@@ -1571,10 +1572,14 @@ replaces the pair capture runs with, capture restarts between takes to load it (
 hand"). The files are tried as they are: they must have been made by the glove software for this operator's hands
 with the gloves this station uses, and the backend does not read them, so it cannot tell whether they are a
 calibration at all. The gloves decide that when capture loads them. Record a take afterwards: a glove that did not
-take its file is then named in the tool (see "A glove that does not accept its file"). The tool refuses the files
+take its file is then named in the tool (see "A glove that does not accept its file"). At a station whose capture
+loads no glove calibration the tool stores the files and says nothing of a take, as for a calibration made here:
+no take there shows whether the gloves accept them. The tool refuses the files
 in words when one is missing, is not named `.mcal`, is empty or is larger than 1 MiB, and, as it refuses a
 calibration, without an operator name, while a take is being recorded or waits, while a calibration runs, and at a
-backend that was not given the folder; nothing is stored then. No key presses this action.
+backend that was not given the folder; nothing is stored then. While the two files are being written no take
+starts: Record answers *glove calibration files are being stored for an operator; record again in a moment*. No
+key presses this action.
 
 **Taking the files out.** Where the tool shows an operator's pair as *found*, *Take these calibration files out*
 gives the two files, to move the calibration to another station or to keep a copy. They are used as they are: the
