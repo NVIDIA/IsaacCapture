@@ -132,7 +132,9 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
   copy was made (`last_result.alignment`), in the warning colour when it failed or was refused, with the backend's
   reason. End of day has an *Alignment* column with the same word and reason for every take, *Align again* on a
   failed or a refused one (`alignAgain` in `dayReportApi.ts`), and the backend's count of takes left without a copy
-  above the sessions and in each session's summary line. The page composes none of these sentences.
+  above the sessions and in each session's summary line. The page composes none of these sentences. Settings,
+  Devices has the station's switch for it (*Time alignment*, `auto_align` of the operator settings); while it is off
+  End of day shows the backend's sentence that it is, and a take left alone reads *Switched off* with *Align now*.
 - `READY` is claimed only when the backend would admit a take **and** this browser has an operator name and the control token;
   until then it says `SET UP` and what is missing. A command in flight shows at once (`STOPPING` while a take is written,
   `RECOVERING` while a pending one is finished), because the backend's own phase only changes when the command finishes. A stale feed shows `NO FEED`, never a retained

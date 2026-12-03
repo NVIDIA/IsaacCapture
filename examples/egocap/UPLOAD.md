@@ -182,6 +182,9 @@ batch still reads "Uploaded". While a listed batch holds such takes the tab says
 ("2 kept takes have no time-aligned copy, so they are uploaded without one."), and End of day's Alignment
 column says which and why, with **Align again** on each; see
 [Time-aligned copies](README.md#time-aligned-copies). A copy made after its take was uploaded is uploaded then.
+While the station has time alignment switched off (Settings, Devices), the tab says so instead of pointing at a
+fault: "Time alignment is switched off in Settings: 3 kept takes have no time-aligned copy, and they are uploaded
+without one."
 
 A take recorded with mock capture is a practice take: it stays on the station. While the station records from
 mock capture the tab says so, and a batch of nothing but such takes is listed as "Mock capture".

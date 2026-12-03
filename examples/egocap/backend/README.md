@@ -956,6 +956,18 @@ after a restart.
   recorded second of the take. A child still running then is sent the request to stop, killed 5 s later if it is
   still there, and waited for; the staging directory it left is removed, the take is filed `took_too_long`, and
   the next take is aligned.
+- **The switch.** The operator setting `auto_align` (`GET`/`PUT /api/operator-settings`, the `PUT` with
+  `X-Control-Token`; `auto_align_available` in the reply says whether this station aligns at all) is on by
+  default and is written to the settings file only while it is off. It sits on top of the one switch there was:
+  a station file with no `alignment_index` builds no aligner, and still does not. Off, the worker queues nothing
+  by itself: `submit` at a take's stop, the scan at a start and the retry look all stand down. The take in hand
+  is left to finish (its copy is published by one rename, so stopping it would gain nothing), and what is
+  queued is dropped, except a take an operator asked for. Such a take is aligned whatever the switch says. A
+  take nothing tried reads `switched_off`, a state of its own with `again` true; a failed take stays `failed`
+  and says it is not tried while the switch is off. On again, the scan a start makes runs once and queues every
+  take without a copy, one at a time, like a start. The worker reads the setting at each look (15 s) and is
+  told at once by the route, so a hand edit of the file is taken up too. The day report's `alignment` gains
+  `on`, `switched_off` (a count, apart from `not_aligned`) and `off_note`.
 - **Recording is not waited for.** An alignment runs under `nice -n 10` in its own process and has never stood
   aside for a take; a retry and "Align again" do not either. It is not one of the jobs that ask
   `take_holds_background_work`.
@@ -964,7 +976,9 @@ after a restart.
   and the files the aligner carries over.
 - **Upload says it.** `unaligned_takes` and `unaligned_note` of `GET /api/upload` count the kept takes of the
   listed batches that have no copy and a `.refused` or `.failed` file, on a station with a folder for aligned
-  copies. What is sent does not change.
+  copies. `unaligned_switched_off` counts, only while the switch is off, the kept takes with no copy and
+  neither file, and `unaligned_note` then names the switch for them in a sentence of its own. What is sent
+  does not change.
 
 ### Upload
 

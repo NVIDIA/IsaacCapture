@@ -367,6 +367,7 @@ cameras, and in the **Alignment** column of End of day.
 | Aligned | The copy is there. | Nothing to do. |
 | Failed | An attempt did not finish, for a cause that is not the take: it took too long and was stopped, the take's record could not be read, the aligner stopped, or a file of the session was written by newer software. The reason is under the word, with how often it was tried. | It is tried again by itself after one minute, then after two, four, eight and fifteen: six attempts, about half an hour. After the sixth it stays failed until **Align again** is pressed or the backend is started again, which tries every unaligned take once. |
 | Refused | The aligner decided the take cannot be aligned as it was recorded, and says why under the word (for example, a camera recorded without a qualified capture time). | Nothing by itself: the same take is refused every time. Press **Align again** once the cause is gone, such as after a software update. |
+| Switched off | The take could be aligned and was left alone because the station has time alignment switched off (see below). It is not a fault and is not counted as a take not aligned. | Nothing by itself. **Align now** aligns this one take; switching alignment on again aligns all of them. |
 | Not needed | The take is never aligned: the capture checks marked it bad (flagged or quarantined), or it was recorded without the timing evidence alignment goes by. The reason is on hover. | Nothing. |
 
 End of day says how many takes are left without a copy ("2 takes not aligned") above the sessions and in each
@@ -379,7 +380,23 @@ take's failed attempts, or its refusal, and puts the take in the queue; the row 
 change the recorded take. It can be pressed while a take is being recorded: an alignment runs at low priority in
 a process of its own and has never waited for a take.
 
-A station with no index camera in its file aligns nothing, and shows no Alignment column.
+**Switching time alignment off and on.** Settings, Devices, *Time alignment* has one box, *Time-align kept
+takes automatically*. It is on unless someone switched it off, and changing it needs the control token. Aligned
+copies are what those who use the recordings usually want, so leave it on unless there is a reason not to align
+at this station.
+
+- **Off:** the backend aligns no take by itself: not when a take is kept, not when the backend starts, and no
+  failed take is tried again. A take that was being aligned when it was switched off is finished, so no half-made
+  copy is left; takes that were waiting are no longer waiting. Takes kept from then on read *Switched off*. End
+  of day says in a sentence that alignment is switched off and how many of the day's takes have no copy for that
+  reason, and the Upload tab says that such takes are uploaded without a time-aligned copy because alignment is
+  switched off. **Align now** on a take, and **Align again** on a failed or refused one, still align that take.
+- **On again:** the takes kept meanwhile are found and aligned without a restart, by the same search the backend
+  makes when it starts, one take at a time in the background. After a long time off that can take a while; the
+  rows read *Waiting* until their turn.
+
+A station with no index camera in its file aligns nothing whatever the box says: it shows no Alignment column,
+and the box says so.
 
 ### Not yet verified on hardware
 
