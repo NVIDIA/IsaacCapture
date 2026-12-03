@@ -58,6 +58,22 @@ def test_a_directory_in_a_source_tree_is_refused(tmp_path: Path):
     assert us.location_problem(us._SOURCE_ROOT / "backend" / "upload") == us.IN_SOURCE
 
 
+def test_a_home_directory_kept_in_git_does_not_make_every_directory_a_source_tree(tmp_path: Path, monkeypatch):
+    """A login whose home is itself a checkout still has its default settings directory; a checkout below the
+    home is a source tree as anywhere."""
+    home = tmp_path / "home"
+    (home / ".git").mkdir(parents=True)
+    monkeypatch.setattr(Path, "home", lambda: home)
+    assert us.location_problem(home / ".config" / "egocap" / "upload") is None
+    (home / "work" / "checkout" / ".git").mkdir(parents=True)
+    assert us.location_problem(home / "work" / "checkout" / "station") == us.IN_SOURCE
+    # The home directory itself is the checkout's top: nothing is kept there.
+    assert us.location_problem(home) == us.IN_SOURCE
+    # A checkout above the home directory is not this login's own settings in git either.
+    (tmp_path / ".git").mkdir()
+    assert us.location_problem(home / ".config" / "egocap" / "upload") is None
+
+
 def test_a_directory_among_the_recordings_is_refused(tmp_path: Path):
     recordings, calibration = tmp_path / "recordings", tmp_path / "calibration"
     keep_out = (recordings, calibration)
