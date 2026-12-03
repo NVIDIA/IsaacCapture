@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 ORBBEC INC. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-#include "cancellation.hpp"
 #include "device_controls.hpp"
 #include "diagnostics.hpp"
 #include "ego_camera_impl.hpp"
@@ -15,45 +14,33 @@ namespace plugins::ego
 {
 
 using detail::describe_profiles;
-using detail::FatalReconnectError;
 using detail::make_video_config;
 
 void EgoCamera::Impl::reapply_controls(std::string_view operation)
 {
     check_cancelled();
-    try
+    for (const auto& setting : requested_controls_)
     {
-        for (const auto& setting : requested_controls_)
+        check_cancelled();
+        const auto item = find_property(device_, setting.name);
+        validate_property_value(device_, item, setting.value);
+        if ((item.permission & OB_PERMISSION_READ) != 0)
         {
-            check_cancelled();
-            const auto item = find_property(device_, setting.name);
-            validate_property_value(device_, item, setting.value);
-            if ((item.permission & OB_PERMISSION_READ) != 0)
-            {
-                // Bitrate cannot be rewritten while streaming; retain controls already at the requested value.
-                const double tolerance =
-                    item.type == OB_FLOAT_PROPERTY ? std::max(1.0, std::abs(setting.value)) * 1e-6 : 0.0;
-                if (std::abs(read_property(device_, item) - setting.value) <= tolerance)
-                    continue;
-            }
-            write_property(device_, item, setting.value);
-            if ((item.permission & OB_PERMISSION_READ) != 0)
-                verify_property_readback(device_, item, setting.value, operation);
+            // Bitrate cannot be rewritten while streaming; retain controls already at the requested value.
+            const double tolerance = item.type == OB_FLOAT_PROPERTY ? std::max(1.0, std::abs(setting.value) * 1e-6) : 0.0;
+            if (std::abs(read_property(device_, item) - setting.value) <= tolerance)
+                continue;
         }
-    }
-    catch (const CaptureCancelled&)
-    {
-        throw;
-    }
-    catch (const std::exception& error)
-    {
-        throw FatalReconnectError("failed to restore requested controls: " + std::string(error.what()));
+        write_property(device_, item, setting.value);
+        if ((item.permission & OB_PERMISSION_READ) != 0)
+            verify_property_readback(device_, item, setting.value, operation);
     }
 }
 
 void EgoCamera::Impl::prepare_controls(const std::vector<PropertySetting>& settings)
 {
     requested_controls_.clear();
+    std::vector<PropertySetting> originals;
     for (const auto& setting : settings)
     {
         const auto expected = std::find_if(requested_controls_.begin(), requested_controls_.end(),
@@ -71,83 +58,68 @@ void EgoCamera::Impl::prepare_controls(const std::vector<PropertySetting>& setti
                                         " is write-only; use --persist-controls to acknowledge it cannot be restored");
         }
         if (!config_.persist_controls &&
-            std::none_of(original_properties_.begin(), original_properties_.end(),
+            std::none_of(originals.begin(), originals.end(),
                          [&setting](const PropertySetting& original) { return original.name == setting.name; }))
         {
-            original_properties_.push_back({ setting.name, read_property(device_, item) });
+            originals.push_back({ setting.name, read_property(device_, item) });
         }
     }
+
+    class PreflightPipeline
+    {
+    public:
+        explicit PreflightPipeline(const std::shared_ptr<ob::Device>& device)
+            : pipeline_(std::make_unique<ob::Pipeline>(device))
+        {
+        }
+
+        ~PreflightPipeline()
+        {
+            if (const auto error = stop(); !error.empty())
+                detail::log_warning() << error;
+        }
+
+        void start(const std::shared_ptr<ob::Config>& config,
+                   const std::shared_ptr<detail::VideoStartupReadiness>& readiness)
+        {
+            // EGO encoded streams can time out in SDK pull mode while callback delivery works.
+            pipeline_->start(config,
+                             [readiness](std::shared_ptr<ob::FrameSet> frame_set)
+                             {
+                                 if (frame_set)
+                                     readiness->observe(*frame_set);
+                             });
+            started_ = true;
+        }
+
+        std::string stop() noexcept
+        {
+            return stop_pipeline_noexcept(pipeline_, started_, "control preflight");
+        }
+
+    private:
+        std::unique_ptr<ob::Pipeline> pipeline_;
+        bool started_ = false;
+    };
 
     const auto readiness = std::make_shared<detail::VideoStartupReadiness>(initial_video_profiles_);
-    auto preflight = std::make_unique<ob::Pipeline>(device_);
-    bool preflight_started = false;
-    try
-    {
-        // EGO encoded streams can time out in SDK pull mode while callback delivery works.
-        preflight->start(make_video_config(active_profiles_, streams_),
-                         [readiness](std::shared_ptr<ob::FrameSet> frame_set)
-                         {
-                             if (frame_set)
-                                 readiness->observe(*frame_set);
-                         });
-        preflight_started = true;
-        readiness->wait(config_.stop_requested);
-    }
-    catch (const std::exception& error)
-    {
-        const auto stop_error = stop_pipeline_noexcept(preflight, preflight_started, "control preflight");
-        original_properties_.clear();
-        // Ctrl-C during the preflight wait is a cancellation, not a rejected profile.
-        if (dynamic_cast<const CaptureCancelled*>(&error) != nullptr)
-        {
-            if (!stop_error.empty())
-                detail::log_warning() << stop_error;
-            throw;
-        }
-        std::string message = "Ego uid=" + selected_device_uid_ + " firmware=" + selected_firmware_ +
-                              " control preflight rejected simultaneous profiles [" +
-                              describe_profiles(active_profiles_) + "]: " + error.what();
-        if (!stop_error.empty())
-            message += "; " + stop_error;
-        throw std::runtime_error(message);
-    }
-    if (const auto error = stop_pipeline_noexcept(preflight, preflight_started, "control preflight"); !error.empty())
-    {
-        original_properties_.clear();
+    PreflightPipeline preflight(device_);
+    preflight.start(make_video_config(active_profiles_, streams_), readiness);
+    readiness->wait(config_.stop_requested);
+    if (const auto error = preflight.stop(); !error.empty())
         throw std::runtime_error(error);
-    }
 
-    try
+    for (const auto& setting : settings)
+        validate_property_value(device_, find_property(device_, setting.name), setting.value);
+    // Streaming can reset controls, and an SDK write can change a value before it reports an error.
+    applied_controls_.remember(std::move(originals));
+    for (const auto& setting : settings)
     {
-        for (const auto& setting : settings)
-            validate_property_value(device_, find_property(device_, setting.name), setting.value);
-        for (const auto& setting : settings)
-        {
-            const auto item = find_property(device_, setting.name);
-            controls_applied_ = true;
-            write_property(device_, item, setting.value);
-            if ((item.permission & OB_PERMISSION_READ) != 0)
-                verify_property_readback(device_, item, setting.value, "set");
-            detail::log_info() << "Set " << item.name << "=" << setting.value << std::endl;
-        }
-    }
-    catch (...)
-    {
-        if (controls_applied_)
-        {
-            try
-            {
-                restore_properties();
-            }
-            catch (const std::exception& error)
-            {
-                detail::log_error()
-                    << "Failed to restore Ego controls after configuration error: " << error.what() << std::endl;
-            }
-        }
-        else
-            original_properties_.clear();
-        throw;
+        const auto item = find_property(device_, setting.name);
+        write_property(device_, item, setting.value);
+        if ((item.permission & OB_PERMISSION_READ) != 0)
+            verify_property_readback(device_, item, setting.value, "set");
+        detail::log_info() << "Set " << item.name << "=" << setting.value << std::endl;
     }
 }
 
@@ -171,19 +143,42 @@ void EgoCamera::Impl::verify_active_controls()
     }
 }
 
-void EgoCamera::Impl::restore_properties()
+EgoCamera::Impl::AppliedControls::~AppliedControls() noexcept
 {
-    if (!controls_applied_ || original_properties_.empty())
-        return;
-    reacquire_device();
+    try
+    {
+        if (const auto failure = restore(); !failure.empty())
+            detail::log_error() << failure;
+    }
+    catch (const std::exception& error)
+    {
+        detail::log_error() << "Ego control restoration failed: " << error.what();
+    }
+    catch (...)
+    {
+        detail::log_error() << "Ego control restoration failed: unknown error";
+    }
+}
+
+void EgoCamera::Impl::AppliedControls::remember(std::vector<PropertySetting> originals)
+{
+    originals_ = std::move(originals);
+}
+
+std::string EgoCamera::Impl::AppliedControls::restore()
+{
+    if (originals_.empty())
+        return {};
+    const auto originals = std::exchange(originals_, {});
+    camera_.reacquire_device();
     std::string restore_error;
-    for (auto it = original_properties_.rbegin(); it != original_properties_.rend(); ++it)
+    for (auto it = originals.rbegin(); it != originals.rend(); ++it)
     {
         try
         {
-            const auto item = find_property(device_, it->name);
-            write_property(device_, item, it->value, false);
-            verify_property_readback(device_, item, it->value, "restore");
+            const auto item = find_property(camera_.device_, it->name);
+            write_property(camera_.device_, item, it->value, false);
+            verify_property_readback(camera_.device_, item, it->value, "restore");
             detail::log_info() << "Restored " << item.name << "=" << it->value << std::endl;
         }
         catch (const std::exception& error)
@@ -193,10 +188,7 @@ void EgoCamera::Impl::restore_properties()
             restore_error += "failed to restore " + it->name + ": " + error.what();
         }
     }
-    original_properties_.clear();
-    controls_applied_ = false;
-    if (!restore_error.empty())
-        throw std::runtime_error(restore_error);
+    return restore_error;
 }
 
 } // namespace plugins::ego

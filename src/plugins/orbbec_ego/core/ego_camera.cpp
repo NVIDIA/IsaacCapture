@@ -381,14 +381,7 @@ void EgoCamera::Impl::shutdown(bool completed_capture)
     }
     if (const auto failure = sink_->metadata_error(); !failure.empty())
         remember_error("Ego metadata publication failed: " + failure);
-    try
-    {
-        restore_properties();
-    }
-    catch (const std::exception& error)
-    {
-        remember_error(error.what());
-    }
+    finalize("control restoration", [this, &remember_error] { remember_error(applied_controls_.restore()); });
     finalize("SDK resource release",
              [this]
              {

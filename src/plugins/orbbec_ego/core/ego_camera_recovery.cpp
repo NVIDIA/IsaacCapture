@@ -248,7 +248,18 @@ void EgoCamera::Impl::attempt_reconnect()
         pipeline_ = std::make_unique<ob::Pipeline>(device_);
         start_video(pipeline_config);
         wait_for_recovery_stability();
-        reapply_controls();
+        try
+        {
+            reapply_controls("reconnect");
+        }
+        catch (const CaptureCancelled&)
+        {
+            throw;
+        }
+        catch (const std::exception& error)
+        {
+            throw FatalReconnectError("failed to restore requested controls: " + std::string(error.what()));
+        }
         verify_active_controls();
         publish_calibration(pipeline_config);
 

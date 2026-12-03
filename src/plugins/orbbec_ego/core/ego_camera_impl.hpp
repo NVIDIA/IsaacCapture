@@ -144,9 +144,26 @@ private:
 
     // Device controls.
     void prepare_controls(const std::vector<PropertySetting>& settings);
-    void reapply_controls(std::string_view operation = "reconnect");
+    void reapply_controls(std::string_view operation);
     void verify_active_controls();
-    void restore_properties();
+
+    class AppliedControls
+    {
+    public:
+        explicit AppliedControls(Impl& camera) : camera_(camera)
+        {
+        }
+        ~AppliedControls() noexcept;
+        AppliedControls(const AppliedControls&) = delete;
+        AppliedControls& operator=(const AppliedControls&) = delete;
+
+        void remember(std::vector<PropertySetting> originals);
+        std::string restore();
+
+    private:
+        Impl& camera_;
+        std::vector<PropertySetting> originals_;
+    };
 
     // Auxiliary event publication.
     template <typename Event>
@@ -188,8 +205,6 @@ private:
     CaptureConfig config_;
     std::unique_ptr<ob::Context> context_;
     std::shared_ptr<detail::EgoSdkDevice> device_;
-    std::unique_ptr<ob::Pipeline> pipeline_;
-    std::unique_ptr<ob::Pipeline> imu_pipeline_;
     std::vector<StreamConfig> streams_;
     detail::ActiveProfiles active_profiles_;
     std::unique_ptr<FrameSink> sink_;
@@ -198,7 +213,6 @@ private:
 #endif
     std::map<core::OrbbecEgoCameraStream, StreamStats> stats_;
     VideoLiveness video_liveness_;
-    std::vector<PropertySetting> original_properties_;
     std::vector<PropertySetting> requested_controls_;
     AuxiliaryStats auxiliary_stats_;
     uint64_t reported_dropped_video_frame_sets_ = 0;
@@ -238,12 +252,15 @@ private:
     std::condition_variable auxiliary_readiness_wake_;
     bool video_pipeline_started_ = false;
     bool imu_pipeline_started_ = false;
-    bool controls_applied_ = false;
     bool device_changed_callback_registered_ = false;
     bool recovering_ = false;
     bool recovery_device_present_ = false;
     bool shutdown_complete_ = false;
     std::string cleanup_error_;
+    // Release the pipelines before restoring controls during member unwinding.
+    AppliedControls applied_controls_{ *this };
+    std::unique_ptr<ob::Pipeline> pipeline_;
+    std::unique_ptr<ob::Pipeline> imu_pipeline_;
 };
 
 } // namespace plugins::ego
