@@ -189,14 +189,22 @@ def breakdown(
 
     ref_t, ref_sign = edges(grid, ref)
     sig_t, sig_sign = edges(grid, sig)
-    edge_delays = []
+    # Each bridge edge takes its nearest probe edge of the same sign. A probe edge answers one bridge edge only (the
+    # nearest of those that chose it), so one probe transition cannot count as several paired edges.
+    delay_by_probe_edge: dict[int, float] = {}
     for t, sign in zip(ref_t, ref_sign):
-        candidates = (
+        candidates = np.flatnonzero(
             (sig_sign == sign) & (sig_t >= t + MIN_LAG_NS) & (sig_t <= t + MAX_LAG_NS)
         )
-        if candidates.any():
+        if len(candidates):
             delays = sig_t[candidates] - t
-            edge_delays.append(delays[np.argmin(np.abs(delays))] / 1e6)
+            nearest = int(np.argmin(np.abs(delays)))
+            probe_edge, delay_ms = int(candidates[nearest]), delays[nearest] / 1e6
+            if probe_edge not in delay_by_probe_edge or abs(delay_ms) < abs(
+                delay_by_probe_edge[probe_edge]
+            ):
+                delay_by_probe_edge[probe_edge] = delay_ms
+    edge_delays = [delay_by_probe_edge[i] for i in sorted(delay_by_probe_edge)]
 
     # The MAD floor is the probe period: edge times are quantized to it.
     edge_ms = np.array(edge_delays)

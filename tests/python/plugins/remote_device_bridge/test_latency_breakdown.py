@@ -225,3 +225,32 @@ def test_unusable_input_exits_2_without_traceback(
     assert out == ""
     assert len(err.strip().splitlines()) == 1
     assert "Traceback" not in err
+
+
+def staircase_case() -> tuple[dict[str, np.ndarray], dict[str, np.ndarray]]:
+    """Bridge curl rises in three steps at 3.00, 3.21 and 3.42 s; the probe follows with one step at 3.45 s."""
+    t = np.arange(0, 6000, 11, dtype=np.int64) * MS
+    steps = sum(np.where(t >= at * MS, 1 / 3, 0.0) for at in (3000, 3210, 3420))
+    bridge = {
+        "push_mono_ns": t,
+        "recv_mono_ns": t - BRIDGE_MS * MS,
+        "capture_sender_ns": t - (NETWORK_MS + BRIDGE_MS) * MS - OFFSET_NS,
+        "capture_mapped_ns": t - (NETWORK_MS + BRIDGE_MS) * MS,
+        "curl": steps,
+    }
+    probe = {"mono_ns": t, "curl": np.where(t >= 3450 * MS, 1.0, 0.0)}
+    return bridge, probe
+
+
+def test_one_probe_step_pairs_with_one_bridge_edge() -> None:
+    # The three bridge edges all have the probe step within their window (450, 240 and 30 ms). Only the nearest
+    # keeps it, so one probe transition is one paired edge, short of --min-edges=3.
+    bridge, probe = staircase_case()
+    r = latency_breakdown.breakdown(bridge, probe, min_edges=3)
+    assert (
+        r.consumer_windows == 1
+    )  # the correlation side would report: only the edge rule stops it
+    assert r.edges_paired == 1
+    assert len(r.edge_delays_ms) == 1
+    assert r.edge_delays_ms[0] == pytest.approx(30, abs=12)
+    assert not r.estimated
