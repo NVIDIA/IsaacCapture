@@ -54,7 +54,7 @@ def test_capture_server_offers_and_the_recorder_records_every_stream_of_a_four_s
 
 
 async def test_the_recorders_receiver_finds_each_stream_by_the_track_its_descriptor_states(tmp_path, fake_sdk):
-    offered = _offered(tmp_path, [("head", 8, 8), ("left wrist", 8, 8), ("cam/3", 8, 8), ("fourth", 8, 8)])
+    offered = _offered(tmp_path, [("head", 8, 8), ("left_wrist", 8, 8), ("cam3", 8, 8), ("fourth", 8, 8)])
     receiver = lr.LiveKitFrameReceiver(list(offered), receiving.TOKEN, queue_frames=4)
     await receiver.start()
     try:

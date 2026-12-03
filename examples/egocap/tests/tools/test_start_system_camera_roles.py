@@ -48,7 +48,7 @@ def _state(recorded):
 # --- a start with nothing saved -------------------------------------------------------------------------------
 
 
-def test_three_streams_with_no_saved_roles_start_as_received_under_tracks_of_their_own(
+def test_three_streams_with_no_saved_roles_start_as_received_with_no_role_each_on_its_ids_track(
     recorded_main, station_calibration, saved_roles_file, tmp_path: Path, capsys
 ):
     # Every calibration and every plan entry is there: a role guessed from a name or a place would correct.
@@ -82,7 +82,7 @@ def test_the_backend_is_named_the_file_the_roles_were_read_from(recorded_main, s
 # --- a start with saved roles ---------------------------------------------------------------------------------
 
 
-def test_the_saved_roles_of_the_station_in_use_decide_the_tracks_and_the_corrections_with_no_flag(
+def test_the_saved_roles_of_the_station_in_use_decide_the_corrections_with_no_flag_and_no_track(
     recorded_main, station_calibration, saved_roles_file, tmp_path: Path, capsys
 ):
     three._calibrate_all(station_calibration)
@@ -136,6 +136,13 @@ def test_with_no_station_in_use_the_camera_setup_holds_the_roles(recorded_main, 
     bridge = _bridge(recorded_main)
     assert "--stream head=sensing-head:2 --stream left_wrist=sensing-left_wrist:2" in bridge
     assert "--stream right_wrist=sensing-right_wrist:2" in bridge
+    # The tracks say nothing of the roles: the camera the setup names is the head, and the stream called head
+    # is not.
+    assert {name: camera.role for name, camera in _state(recorded_main).cameras.items()} == {
+        "head": None,
+        "left_wrist": "ego",
+        "right_wrist": None,
+    }
 
 
 def test_wrists_exchanged_where_no_lens_file_followed_are_not_corrected_with_each_others_lenses(
@@ -338,6 +345,9 @@ def test_saved_roles_that_cannot_be_read_give_no_stream_a_role_and_the_stack_sti
         "given a camera role from them\n"
     ) in out
     assert "--stream head=sensing-head:2" in _bridge(recorded_main)
+    assert {name: camera.role for name, camera in _state(recorded_main).cameras.items()} == dict.fromkeys(
+        ["head", "left_wrist", "right_wrist"]
+    )
 
 
 def test_stream_role_is_refused_while_the_saved_roles_cannot_be_read(

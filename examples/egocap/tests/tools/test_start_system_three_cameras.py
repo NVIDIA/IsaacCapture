@@ -247,7 +247,7 @@ def test_the_receiver_config_lists_every_stream_in_the_senders_order_with_its_ow
     }
 
 
-def test_the_descriptor_declares_each_camera_under_its_own_track_at_the_size_it_is_published_at(
+def test_the_descriptor_declares_each_camera_under_its_ids_track_at_the_size_it_is_published_at(
     recorded_main, station_calibration, tmp_path: Path
 ):
     _calibrate_all(station_calibration)
@@ -653,7 +653,7 @@ def test_two_streams_on_one_role_a_role_given_twice_an_unknown_role_and_an_unkno
     assert _refused(recorded_main, capsys, _argv(_profile(tmp_path), roles=given)) == f"error: {said}\n"
 
 
-def test_the_roles_decide_the_tracks_and_the_tables_whatever_the_order_the_profile_lists_the_streams_in(
+def test_the_roles_decide_the_tables_and_the_ids_the_tracks_whatever_order_the_profile_lists_the_streams_in(
     recorded_main, station_calibration, tmp_path: Path
 ):
     def wrists_first(config):
@@ -665,9 +665,17 @@ def test_the_roles_decide_the_tracks_and_the_tables_whatever_the_order_the_profi
     streams, steps = _bridge_reading(_child(recorded_main, "bridge").command)
     assert list(streams) == ["right_wrist", "left_wrist", "head"]
     assert streams == {name: (TRACKS[name], 1) for name, _size, _role in STREAMS}
-    assert steps["head"].endswith("rectify_ego.icrmap") and steps["right_wrist"].endswith(
-        "rectify_wrist_right.icrmap"
-    )
+    # Each stream's table is its role's, and the streams state says the role.
+    assert {name: Path(step).name for name, step in steps.items()} == {
+        "head": "rectify_ego.icrmap",
+        "left_wrist": "rectify_wrist_left.icrmap",
+        "right_wrist": "rectify_wrist_right.icrmap",
+    }
+    assert {name: camera["role"] for name, camera in _state(recorded_main)["cameras"].items()} == {
+        "head": "ego",
+        "left_wrist": "wrist_left",
+        "right_wrist": "wrist_right",
+    }
     received = yaml.safe_load((recorded_main.workdir / "receiver.yaml").read_text())["streams"]
     # The receiver's index is the sender's stream order, which is the profile's.
     assert [(stream["index"], stream["name"]) for stream in received] == [
