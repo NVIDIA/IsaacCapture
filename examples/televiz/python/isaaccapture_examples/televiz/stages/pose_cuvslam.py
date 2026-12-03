@@ -10,6 +10,8 @@
   (rotation xyzw, translation), converted here to 4x4 ``T_map_from_cam``.
 - A stream that started over, as a looping recording does, is tracked by a
   new tracker from that frame on: the map begins there again.
+- Every frame gets a pose sample. A frame the tracker has no pose for
+  repeats the pose last published, without ``TRACKING_OK``.
 
 cuVSLAM is the release that ``fetch_cuvslam`` installs (README, "cuVSLAM").
 """
@@ -25,7 +27,13 @@ import numpy as np
 from ..fetch_cuvslam import CUVSLAM_VERSION
 from ..pipeline.config import CorrectionsConfig, PoseConfig
 from ..pipeline.mailbox import Mailbox
-from ..pipeline.messages import CameraModel, PoseSample, StereoFrame, TrackedFrame
+from ..pipeline.messages import (
+    CameraModel,
+    PoseFlags,
+    PoseSample,
+    StereoFrame,
+    TrackedFrame,
+)
 from ..pipeline.stage import Stage
 from .pose_corrections import PoseCorrections
 
@@ -298,6 +306,9 @@ class CuvslamPoseStage(Stage):
         to its pose before publishing is stages/pose_corrections.py."""
         super().__init__("pose:cuvslam")
         self._config = config
+        # What a frame without a pose is published under: the pose last
+        # published, and before any, a camera at the map's origin.
+        self._held = WORLD_ALIGN.copy()
         self._frames_in = frames_in
         self._pose_out = pose_out
         self._seen = 0
@@ -385,8 +396,12 @@ class CuvslamPoseStage(Stage):
         )
         corrected = self._corrections.apply(tracked)
         if corrected is None:
-            return True  # held while the up direction settles, or lost
-        c2w, flags = corrected
+            # Lost, or the up direction is being measured: the frame is
+            # published under the pose that was last published.
+            c2w, flags = self._held, PoseFlags.NONE
+        else:
+            c2w, flags = corrected
+            self._held = c2w
         self._pose_out.publish(
             PoseSample(
                 timestamp_ns=frame.timestamp_ns,  # the join key, unchanged

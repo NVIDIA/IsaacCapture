@@ -102,15 +102,33 @@ def x_of(sample) -> float:
     )
 
 
-def test_frames_without_a_pose_publish_nothing_and_show_in_the_statistics(monkeypatch):
+def tracked(sample) -> bool:
+    """Whether a published pose is the tracker's for its frame."""
+    return bool(sample.flags & PoseFlags.TRACKING_OK)
+
+
+def test_a_frame_without_a_pose_repeats_the_last_one_and_shows_in_the_statistics(
+    monkeypatch,
+):
     rig = Rig(monkeypatch, lost={2, 3})
-    assert rig.track(0) is not None and rig.track(1) is not None
+    assert tracked(rig.track(0)) and tracked(rig.track(1))
     assert rig.stage.stats_extra() is None
-    assert rig.track(2) is None
+    # Published all the same, so that its image is shown: under the pose of
+    # the frame before, and marked as not the tracker's.
+    held = rig.track(2)
+    assert not tracked(held) and x_of(held) == pytest.approx(STEP_M)
     assert "no pose for 1 frame (tracking lost)" in rig.stage.stats_extra()
-    assert rig.track(3) is None
-    assert x_of(rig.track(4)) == pytest.approx(4 * STEP_M)
+    assert x_of(rig.track(3)) == pytest.approx(STEP_M)
+    back = rig.track(4)
+    assert tracked(back) and x_of(back) == pytest.approx(4 * STEP_M)
     assert "no pose for 2 frames (tracking lost)" in rig.stage.stats_extra()
+
+
+def test_a_frame_before_the_first_pose_is_published_at_the_maps_origin(monkeypatch):
+    rig = Rig(monkeypatch, lost={0})
+    first = rig.track(0)
+    assert not tracked(first)
+    np.testing.assert_array_equal(first.T_map_from_cam, pose_cuvslam.WORLD_ALIGN)
 
 
 def new_map(*samples) -> list:
@@ -146,7 +164,7 @@ def test_a_restart_is_seen_by_a_tracker_that_skipped_its_first_frame(monkeypatch
 def test_a_restart_on_a_frame_without_a_pose_marks_the_next_pose(monkeypatch):
     rig = Rig(monkeypatch, lost={2})
     rig.track(0), rig.track(1)
-    assert rig.track(2, restarts=1) is None
+    assert not tracked(rig.track(2, restarts=1))
     assert new_map(rig.track(3, restarts=1), rig.track(4, restarts=1)) == [True, False]
 
 

@@ -47,6 +47,8 @@ class PoseFlags(enum.Flag):
     """Quality and provenance flags on a PoseSample."""
 
     NONE = 0
+    #: The pose is the tracker's for this frame. Without it the frame had
+    #: none, and the sample repeats the pose last published.
     TRACKING_OK = enum.auto()
     VO_FALLBACK = enum.auto()  # SLAM degraded; odometry emitted instead
     SLAM_CORRECTED = enum.auto()  # the pose reflects a loop-closure correction
