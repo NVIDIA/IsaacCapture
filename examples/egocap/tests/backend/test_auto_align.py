@@ -755,3 +755,17 @@ def test_scan_removes_old_staging_directories_beside_a_group_and_keeps_fresh_one
     _old(unrelated)
     AutoAligner(tmp_path, "head").scan()
     assert not stale.exists() and fresh.is_dir() and unrelated.is_dir()
+
+
+def test_a_group_whose_name_reads_like_a_pattern_finds_its_own_staging_and_no_other_groups(tmp_path):
+    _write_session_manifest(tmp_path, "a[b]", 0)
+    own = tmp_path / ".a[b]_aligned.staging-x"
+    # What the unescaped name would match as a pattern: the staging of a group named "ab".
+    others = tmp_path / ".ab_aligned.staging-y"
+    for directory in (own, others):
+        (directory / "episode_0").mkdir(parents=True)
+    assert auto_align._Job("a[b]", 0, tmp_path / "a[b]" / "episode_0").staging == [own]
+    _old(own)
+    _old(others)
+    AutoAligner(tmp_path, "head").scan()
+    assert not own.exists() and others.is_dir()

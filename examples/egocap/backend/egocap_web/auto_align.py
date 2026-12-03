@@ -51,6 +51,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import glob
 import logging
 import shutil
 import sys
@@ -130,7 +131,8 @@ class _Job:
         """The staging directories that lie beside this take's folder of copies now: where the tool builds a
         copy before it publishes it by one rename."""
         copies = self.aligned.parent
-        return list(copies.parent.glob(f".{copies.name}.staging-*"))
+        # Escaped: a group's name is a name, and one with a bracket or a star in it is no pattern.
+        return list(copies.parent.glob(f".{glob.escape(copies.name)}.staging-*"))
 
     @property
     def aligned(self) -> Path:
@@ -382,7 +384,8 @@ class AutoAligner:
             if eligible:
                 jobs.append(job)
         for group in groups:
-            for stale in group.parent.glob(f".{group.name}_aligned.staging-*"):
+            # Escaped, so that a group's name with a bracket or a star in it finds its own and no other's.
+            for stale in group.parent.glob(f".{glob.escape(group.name)}_aligned.staging-*"):
                 with contextlib.suppress(OSError):
                     if time.time() - stale.stat().st_mtime > _STALE_STAGING_SECONDS:
                         shutil.rmtree(stale, ignore_errors=True)
