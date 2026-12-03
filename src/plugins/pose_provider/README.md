@@ -358,6 +358,8 @@ selects the GPU cases.
   can take longer than a frame period, and a group that arrives while `image_capacity` groups
   are pending is dropped, so the 15 consecutive groups are the ones the adapter accepted and
   can span more than 15 frames.
+  The check was measured at full resolution: with `--downscale` above 1, a start with covered lenses
+  can reach `Tracking` before they are uncovered.
 - **Lost tracking:** after the first `Tracking` pose, the run fails on a group without a pose, with
   a pose that is not finite, with a negative or non-finite variance on its covariance diagonal, or
   with an all-zero diagonal, which cuVSLAM reports when its map is empty; cuVSLAM odometry may then
