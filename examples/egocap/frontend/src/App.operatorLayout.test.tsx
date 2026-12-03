@@ -1158,3 +1158,20 @@ describe("resizing the side panel", () => {
     windowWidth(1024);
   });
 });
+
+/** The Node process the tests run in, as far as reading a file needs it; the page's own types do not describe it. */
+declare const process: { getBuiltinModule: (id: "node:fs") => { readFileSync: (path: URL, encoding: "utf8") => string } };
+
+describe("the side panel's edge under the page's stylesheet", () => {
+  // A test run answers a stylesheet import with nothing, so the rules are read from the file itself.
+  const stylesheet = process.getBuiltinModule("node:fs").readFileSync(new URL(import.meta.url.replace(/[^/]+$/, "styles.css")), "utf8");
+
+  it("stands beside the main column, never over its edge, where the column's scrollbar is", () => {
+    const rules = Array.from(stylesheet.matchAll(/^ *\.op-rail \{\n([^}]*)\}/gm), (rule) => rule[1]);
+    expect(rules.length).toBeGreaterThan(0);
+    // A negative margin is what would pull the rail over the column.
+    for (const rule of rules) expect(rule).not.toMatch(/margin[^;]*[ (]-\d/);
+    // The room comes out of the column's own padding instead.
+    expect(stylesheet).toMatch(/^\.op-main:has\(\+ \.op-rail\) \{\n {2}padding-right: calc\(var\(--space-4\) - var\(--space-3\)\);\n\}/m);
+  });
+});
