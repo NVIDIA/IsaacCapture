@@ -92,7 +92,8 @@ void test_burst_longer_than_ring()
 void test_slot_reuse_keeps_newer_generation()
 {
     Fixture f(6);
-    std::size_t dropped = f.read(0, 1) + f.read(1, 1);
+    std::size_t dropped = f.read(0, 1);
+    dropped += f.read(1, 1);
     check(f.read(0, 2) == 1, "reusing a slot drops the older generation");
     dropped += f.read(2, 1);
     check(dropped == 0, "other notices drop nothing");
