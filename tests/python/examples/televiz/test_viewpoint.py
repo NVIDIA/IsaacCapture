@@ -268,7 +268,7 @@ def test_native_jump_rule_velocity_normalized():
 
 def test_native_jump_auto_relatches():
     t = [0.0]
-    vp = Viewpoint(clock=lambda: t[0])
+    vp = Viewpoint(ViewpointConfig(auto_relatch=True), clock=lambda: t[0])
     cam = np.eye(4)
     cam[:3, 3] = (0.7, 0.0, 0.0)
     vp.update(_eyes(), T_map_from_cam=cam)
@@ -284,9 +284,25 @@ def test_native_jump_auto_relatches():
     assert abs(after[0, 3] - (0.7 - (1.0 - 0.032))) < 1e-9
 
 
-def test_ordinary_head_motion_does_not_relatch():
+def test_a_jump_of_the_headset_s_origin_is_left_alone_unless_asked_for():
+    """A pose stream that catches up after a stall looks the same."""
     t = [0.0]
     vp = Viewpoint(clock=lambda: t[0])
+    cam = np.eye(4)
+    vp.update(_eyes(), T_map_from_cam=cam)
+    t[0] += 0.033
+    vp.update(_eyes(), T_map_from_cam=cam)
+    before = np.linalg.inv(vp.T_view_from_map).copy()
+    jumps = COORDINATOR._counts[RecenterSource.CLIENT_JUMP]
+    t[0] += 0.033
+    vp.update(_eyes(x0=1.0), T_map_from_cam=cam)
+    np.testing.assert_array_equal(np.linalg.inv(vp.T_view_from_map), before)
+    assert COORDINATOR._counts[RecenterSource.CLIENT_JUMP] == jumps
+
+
+def test_ordinary_head_motion_does_not_relatch():
+    t = [0.0]
+    vp = Viewpoint(ViewpointConfig(auto_relatch=True), clock=lambda: t[0])
     cam = np.eye(4)
     vp.update(_eyes(), T_map_from_cam=cam)
     bridge = np.linalg.inv(vp.T_view_from_map).copy()

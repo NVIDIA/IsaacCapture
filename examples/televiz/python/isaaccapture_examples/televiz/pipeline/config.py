@@ -3,7 +3,9 @@
 """YAML to typed config dataclasses.
 
 Strict: an unknown key is an error, so a typo fails at startup instead of
-being ignored. Relative paths resolve against the config file's directory.
+being ignored. The keys inside ``source.camera`` are the exception: that
+entry goes to camera_viz as it is, and camera_viz ignores a key it does not
+know. Relative paths resolve against the config file's directory.
 """
 
 from __future__ import annotations
@@ -210,8 +212,9 @@ class ViewpointConfig:
     lazy_delay_s: float = 0.3
     lazy_transition_s: float = 0.1  # <= 0 snaps
     # Recenter when the headset's own origin jumps, which is what a
-    # recenter on the client looks like from here.
-    auto_relatch: bool = True
+    # recenter on the client looks like from here. Off: a pose stream that
+    # stalls and catches up while the head moves looks the same.
+    auto_relatch: bool = False
     # Recenter when the head stays farther than this from the anchor. 0 off.
     auto_recenter_threshold_m: float = 0.0
     # gravity: a recenter changes heading and position only, so it can
@@ -250,6 +253,14 @@ class BindingsConfig:
     hold: str = "left_squeeze"
     recenter: str = UNBOUND
     lazy_toggle: str = UNBOUND
+
+    @property
+    def any_bound(self) -> bool:
+        """Whether any action has a controller input. Without one the app
+        opens no controller."""
+        return any(
+            getattr(self, f.name) != UNBOUND for f in fields(self) if f.name != "hold"
+        )
 
     def __post_init__(self) -> None:
         actions = [f.name for f in fields(self) if f.name != "hold"]

@@ -19,6 +19,7 @@ import os
 import signal
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -85,26 +86,35 @@ def _make_session(config: AppConfig, wait_s: int = WAIT_FOR_HEADSET):
     session_cfg.mode = viz.DisplayMode.kXr
     session_cfg.xr_system_wait_seconds = wait_s
     # Controller input needs the tracker's extensions on the XrInstance at
-    # creation. The list is empty when deviceio is unavailable, and the app
-    # then runs without controllers.
-    exts = required_extensions_for_controllers()
+    # creation. The list is empty when the config binds nothing or deviceio
+    # is unavailable, and the app then runs without controllers.
+    exts = required_extensions_for_controllers() if config.bindings.any_bound else []
     if exts:
         session_cfg.required_extensions = exts
     session_cfg.app_name = "televiz"
+    began = time.monotonic()
     try:
         session = viz.VizSession.create(session_cfg)
     except RuntimeError as exc:
         if not exts:
             raise
         # A runtime that lacks them refuses the session: without them the
-        # app runs as it does without controllers.
+        # app runs as it does without controllers. Any other failure, such
+        # as a headset that did not connect in time, fails again and is the
+        # one reported; the wait is not started over for it.
+        session_cfg.required_extensions = []
+        if wait_s >= 0:
+            waited = time.monotonic() - began
+            session_cfg.xr_system_wait_seconds = max(0, int(wait_s - waited))
+        try:
+            session = viz.VizSession.create(session_cfg)
+        except RuntimeError:
+            raise exc from None
         log.warning(
-            "controller input disabled: no session with the controller "
-            "extensions (%s); trying without them",
+            "controller input disabled: the runtime gave no session with the "
+            "controller extensions (%s)",
             exc,
         )
-        session_cfg.required_extensions = []
-        session = viz.VizSession.create(session_cfg)
     _require_same_gpu(session)
     return session
 
@@ -166,14 +176,15 @@ def build_pipeline(config: AppConfig, session=None, window=None) -> Pipeline:
 
         # Controller input rides the display's own OpenXR session. Any
         # failure leaves the app without controller input and otherwise
-        # unaffected.
+        # unaffected. A config that binds nothing opens no controller.
         controller = None
-        try:
-            from .render.controller_actions import ControllerActions
+        if config.bindings.any_bound:
+            try:
+                from .render.controller_actions import ControllerActions
 
-            controller = ControllerActions(session, config.bindings)
-        except Exception as exc:  # noqa: BLE001
-            log.warning("controller input disabled: %s", exc)
+                controller = ControllerActions(session, config.bindings)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("controller input disabled: %s", exc)
 
         viewpoint = Viewpoint(config.viewpoint, controller=controller, pose_in=pose)
         stages.append(
@@ -216,25 +227,47 @@ def _on_tty_key(ch: str) -> None:
         ACTIONS.post(Action.RECENTER, SOURCE_TTY_KEY)
 
 
+def _foreground_terminal() -> Optional[int]:
+    """stdin's descriptor when it is a terminal that this process is in
+    the foreground of, else None. A background job that changes its
+    terminal is stopped (SIGTTOU)."""
+    try:
+        if not sys.stdin.isatty():
+            return None
+        fd = sys.stdin.fileno()
+        if os.getpgrp() == os.tcgetpgrp(fd):
+            return fd
+    except (AttributeError, OSError, ValueError):
+        return None  # stdin is closed, or is not a file
+    log.info("recenter: not in the foreground of this terminal, so its key is off")
+    return None
+
+
 def _install_recenter_inputs():
     """The recenter input with a fixed key, alongside the controller
-    binding: space in the run terminal, when stdin is one. It posts a
-    RECENTER action (pipeline/actions.py). Returns what puts the terminal
-    back as it was; that also runs at interpreter exit."""
-    if not sys.stdin.isatty():
+    binding: space in the run terminal, when stdin is one and the run is in
+    its foreground. It posts a RECENTER action (pipeline/actions.py).
+    Returns what puts the terminal back as it was; that also runs at
+    interpreter exit."""
+    fd = _foreground_terminal()
+    if fd is None:
         return lambda: None
     import atexit
     import termios
     import tty
 
-    fd = sys.stdin.fileno()
-    saved = termios.tcgetattr(fd)
-
     def restore() -> None:
-        termios.tcsetattr(fd, termios.TCSADRAIN, saved)
+        if _foreground_terminal() == fd:
+            termios.tcsetattr(fd, termios.TCSADRAIN, saved)
 
-    atexit.register(restore)
-    tty.setcbreak(fd)  # a bare keypress acts without Enter
+    try:
+        saved = termios.tcgetattr(fd)
+        atexit.register(restore)
+        tty.setcbreak(fd)  # a bare keypress acts without Enter
+    except (termios.error, OSError) as exc:
+        # The key is a convenience: the run goes on without it.
+        log.warning("recenter: this terminal's key is off: %s", exc)
+        return lambda: None
 
     def _read_keys() -> None:
         while True:
@@ -341,6 +374,11 @@ def main(argv: Optional[list] = None) -> int:
             log.info("stopped before the headset connected")
             runtime.close()
             return 0
+        except RuntimeError as exc:  # no session: the message says why
+            log.error("%s", exc)
+            log.debug("no session", exc_info=True)
+            runtime.close()
+            return 1
         except BaseException:
             runtime.close()
             raise

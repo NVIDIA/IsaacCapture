@@ -53,6 +53,11 @@ MAX_PENDING_FRAMES = 16
 #: the two can lock in phase and never meet. Hence a thread of its own.
 JOIN_WAIT_S = 0.004
 
+#: The frame loop's pause after a frame the session did not ask to render.
+#: The runtime paces a running session; one that is not running, as while
+#: the headset is away, returns at once.
+IDLE_WAIT_S = 0.005
+
 
 def _texture_model(frame):
     """Intrinsics of the image being shown: the colour camera's own when the
@@ -150,10 +155,13 @@ class QuadRenderStage(Stage):
             productive = self._frame(info)
         finally:
             self._session.end_frame()
-        # Checked every tick: a session that left the running state never
-        # reports should_render again.
+        # Checked every tick, also while the session renders nothing.
         if self._session.should_close():
+            log.info("the headset session ended, stopping")
             self._stop_event.set()
+        elif not info.should_render:
+            # A session that is not running grants its frames at once.
+            self._stop_event.wait(IDLE_WAIT_S)
         return productive
 
     def _frame(self, info) -> bool:
