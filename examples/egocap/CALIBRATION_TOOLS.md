@@ -2360,8 +2360,8 @@ a `rectification.json` that lists it), when neither the session nor the station 
 calibration cannot be read, and when the planner refuses the calibration or the view.
 
 The copy follows the rules the bridge states for its step and its downscale: one bilinear pass through the plan's
-maps, then a box filter by the oversample. It is computed with OpenCV on the CPU, so it is not the bridge's output
-pixel for pixel. Where one pass would skip source pixels and no `--oversample` is given, the copy is made at the
+maps, then a box filter by the oversample. It is computed with OpenCV on the CPU, so it is the bridge's output in
+geometry, not pixel for pixel. Where one pass would skip source pixels and no `--oversample` is given, the copy is made at the
 oversample that avoids it, and the report says so: `corrected at 1920x1440, an oversample of 3, then box-filtered
 down to the output size`. A station records the same picture only when its plan states the same oversample.
 

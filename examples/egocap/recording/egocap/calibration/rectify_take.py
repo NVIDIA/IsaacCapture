@@ -683,7 +683,8 @@ def rectify_episode(
     session has none, the one in ``station_calibration_dir``. A video that is not named, was recorded already
     corrected, has no usable calibration or is refused by the planner is left out, and the record says why.
     Each is made as the camera bridge makes a corrected stream: one pass through the plan's maps at its
-    oversample, then a box filter. Where a camera asks for it, the oversample is raised to what keeps the pass
+    oversample, then a box filter. That is the same geometry, not the same pixels: the bridge works on its own
+    pixel format and arithmetic. Where a camera asks for it, the oversample is raised to what keeps the pass
     from skipping source pixels; the record's ``oversample`` says what was used.
     The record, also written into the copy under ``RECORD_NAME``, is ``{"version": ..., "written_at": ...,
     "encoder": {"name": ..., "quality": ...}, "cameras": {camera: description}}``. The output must be new and
