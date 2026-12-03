@@ -58,6 +58,8 @@ std::shared_ptr<spdlog::logger> logger()
     return isaaccapture::Logger::get("isaaccapture.plugins.remote_device_bridge.BridgeServer");
 }
 
+//! The OpenXR app name of a client whose HELLO carries none.
+constexpr const char* kDefaultAppName = "remote_device_bridge";
 constexpr std::chrono::milliseconds kAcceptPoll{ 200 };
 constexpr std::chrono::milliseconds kHandshakeTimeout{ 3000 };
 constexpr std::chrono::milliseconds kReceivePoll{ 100 };
@@ -357,8 +359,7 @@ private:
         }
         note_received(frame.header, core::os_monotonic_now_ns());
 
-        const std::string app_name =
-            m_options.app_name.value_or(!hello.app_name.empty() ? hello.app_name : std::string("remote_device_bridge"));
+        const std::string app_name = !hello.app_name.empty() ? hello.app_name : std::string(kDefaultAppName);
         logger()->info(
             "{} HELLO from '{}' (schema_push={:d} hand_tracking_push={:d} wrist_tracking_pull={:d}); app name '{}'",
             m_tag, hello.app_name, hello.requirements.schema_push, hello.requirements.hand_tracking_push,

@@ -67,13 +67,12 @@ T parse_integer(std::string_view flag, const std::string& value, T min, T max = 
 void print_usage()
 {
     const remote_device_bridge::BridgeOptions defaults;
-    std::cout << "Usage: remote_device_bridge [--listen=<ip:port>] [--app-name=<str>]\n"
+    std::cout << "Usage: remote_device_bridge [--listen=<ip:port>]\n"
                  "                            [--wrist-rate-hz=<n>] [--max-clients=<n>] [--max-sample-age-ms=<n>]\n"
                  "                            [--max-schema-bytes=<n>] [--clock-source=two-way|one-way]\n"
                  "                            [--stats-csv=<path>]\n"
               << "  --listen             bind address (default " << defaults.listen.host << ":" << defaults.listen.port
               << ")\n"
-              << "  --app-name           OpenXR app name; defaults to the name the client sends in HELLO\n"
               << "  --wrist-rate-hz      wrist sample rate towards the client, 1 to "
               << remote_device_bridge::kMaxWristRateHz << " (default " << defaults.wrist_rate_hz << ")\n"
               << "  --max-clients        concurrent clients; further ones get HELLO_ACK 'bridge full' (default "
@@ -97,14 +96,6 @@ remote_device_bridge::BridgeOptions parse_args(int argc, char** argv)
         if (auto value = flag_value(arg, "--listen"))
         {
             options.listen = remote_plugin_session::parse_endpoint(*value, remote_plugin_session::kDefaultBridgePort);
-        }
-        else if (auto value = flag_value(arg, "--app-name"))
-        {
-            if (value->empty())
-            {
-                throw std::invalid_argument("--app-name must not be empty");
-            }
-            options.app_name = *value;
         }
         else if (auto value = flag_value(arg, "--wrist-rate-hz"))
         {

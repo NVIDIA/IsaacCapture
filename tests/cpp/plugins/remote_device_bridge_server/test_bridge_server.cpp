@@ -1389,6 +1389,16 @@ TEST_CASE("A schema sample the plugin session rejects refuses that channel only"
     CHECK(bridge.count("closing connection") == 0);
 }
 
+TEST_CASE("A HELLO without an app name gets the bridge's default app name", "[remote_device_bridge][unit]")
+{
+    BridgeProcess bridge;
+    RawClient client(bridge.port(), false);
+    protocol::Hello hello; // app_name empty
+    REQUIRE(client.send(protocol::FrameType::Hello, protocol::kSessionChannelId, protocol::encode_hello(hello)));
+    REQUIRE(accepted(client));
+    REQUIRE(bridge.wait_log("session open app=remote_device_bridge\n"));
+}
+
 TEST_CASE("BridgeServer takes a wrist rate up to 1000 Hz and refuses more", "[remote_device_bridge][unit]")
 {
     BridgeOptions options;

@@ -46,8 +46,6 @@ constexpr int kMaxWristRateHz = 1000;
 struct BridgeOptions
 {
     core::Endpoint listen{ "0.0.0.0", remote_plugin_session::kDefaultBridgePort };
-    //! Overrides the HELLO app name.
-    std::optional<std::string> app_name;
     int wrist_rate_hz = 90; //!< 1..kMaxWristRateHz
     int max_clients = 8;
     //! Samples whose mapped time is older than this are dropped instead of pushed.
