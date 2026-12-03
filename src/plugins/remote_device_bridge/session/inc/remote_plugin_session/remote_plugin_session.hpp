@@ -33,7 +33,9 @@ class RemotePluginSessionImpl;
  * samples of that channel are dropped, other channels are unaffected. A channel
  * the bridge refuses (ERROR on its channel id) turns into a no-op; the session
  * and its other channels continue. The pull channel exposes no trackers; wrist
- * poses are the latest bridge samples (no interpolation).
+ * poses are the latest bridge samples (no interpolation). Once the session is
+ * disconnected the last pose is kept with its `valid` flag but reported with
+ * tracked=false.
  */
 class RemotePluginSession final : public core::IPluginSession
 {
@@ -65,9 +67,11 @@ public:
 
     //! False once the transport failed; channel creation then throws and pushes are dropped.
     bool connected() const;
-    //! Estimated bridge-to-local clock offset in ns (local ~= bridge + offset), measured from HELLO_ACK onward.
+    //! Estimated bridge-to-local clock offset in ns (local ~= bridge + offset), measured from HELLO_ACK onward; after a
+    //! disconnect, the last estimate.
     int64_t clock_offset_ns() const;
-    //! Cumulative counters; their deltas are also logged periodically.
+    //! Cumulative counters; their deltas are also logged periodically. They stop at a disconnect: samples pushed
+    //! after it, or still queued when it happened, are counted nowhere.
     Stats stats() const;
 
 private:

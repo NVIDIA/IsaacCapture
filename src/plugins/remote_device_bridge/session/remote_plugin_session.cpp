@@ -275,8 +275,16 @@ public:
 
     core::WristTrackingSample latest_wrist(XrHandEXT hand) const
     {
-        std::lock_guard<std::mutex> lock(m_wrist_mutex);
-        return m_wrist[hand_index(hand)];
+        core::WristTrackingSample sample;
+        {
+            std::lock_guard<std::mutex> lock(m_wrist_mutex);
+            sample = m_wrist[hand_index(hand)];
+        }
+        if (!m_connected.load())
+        {
+            sample.tracked = false;
+        }
+        return sample;
     }
 
     void shutdown()

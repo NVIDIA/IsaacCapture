@@ -25,6 +25,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 using namespace remote_plugin_session;
@@ -205,7 +206,7 @@ private:
 //! In-memory ITransport standing in for a stalled TCP link: while held, send() blocks like a write into a full
 //! socket; released frames are recorded. receive() serves the accepting HELLO_ACK, then delivered frames, and a
 //! HEARTBEAT whenever none arrived within its timeout, like a live bridge (so the session's peer timeout never ends a
-//! slow test).
+//! slow test), until go_silent().
 class BlockingTransport final : public ITransport
 {
 public:
@@ -224,7 +225,7 @@ public:
         m_blocked = m_held;
         m_cv.wait(lock, [this] { return !m_held || m_closed; });
         m_blocked = false;
-        if (m_closed)
+        if (m_closed || m_fail_sends)
         {
             return false;
         }
@@ -236,8 +237,12 @@ public:
     ReceiveResult receive(std::vector<uint8_t>& frame, std::chrono::milliseconds timeout) override
     {
         std::unique_lock<std::mutex> lock(m_mutex);
-        if (!m_cv.wait_for(lock, timeout, [this] { return !m_inbox.empty() || m_closed; }))
+        if (!m_cv.wait_for(lock, timeout, [this] { return !m_inbox.empty() || m_closed || m_malformed; }))
         {
+            if (m_silent)
+            {
+                return ReceiveResult::Timeout;
+            }
             frame = protocol::encode_frame(protocol::FrameType::Heartbeat, protocol::kSessionChannelId, {});
             protocol::stamp_header(frame, 0, core::os_monotonic_now_ns());
             return ReceiveResult::Ok;
@@ -245,6 +250,10 @@ public:
         if (m_closed)
         {
             return ReceiveResult::Closed;
+        }
+        if (std::exchange(m_malformed, false))
+        {
+            return ReceiveResult::Malformed;
         }
         frame = std::move(m_inbox.front());
         m_inbox.pop_front();
@@ -271,6 +280,28 @@ public:
         std::lock_guard<std::mutex> lock(m_mutex);
         m_inbox.push_back(std::move(frame));
         m_cv.notify_all();
+    }
+
+    //! The next receive() reports a message the transport could not frame (TcpTransport: bad length prefix).
+    void deliver_malformed()
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_malformed = true;
+        m_cv.notify_all();
+    }
+
+    //! From now on every send() fails, as on a broken link; receive() goes on as before.
+    void fail_sends()
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_fail_sends = true;
+    }
+
+    //! From now on a receive() that gets nothing times out instead of handing out a HEARTBEAT: a bridge gone silent.
+    void go_silent()
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_silent = true;
     }
 
     //! True while a send() is waiting for hold(false).
@@ -303,6 +334,9 @@ private:
     bool m_held = false;
     bool m_blocked = false;
     bool m_closed = false;
+    bool m_fail_sends = false;
+    bool m_malformed = false;
+    bool m_silent = false;
     std::deque<protocol::Frame> m_sent;
     std::deque<std::vector<uint8_t>> m_inbox;
 };
@@ -318,6 +352,18 @@ std::array<XrHandJointLocationEXT, XR_HAND_JOINT_COUNT_EXT> make_joints(float se
         joints[i].radius = 0.01f + f;
     }
     return joints;
+}
+
+//! A valid, tracked wrist sample of `hand` with its position's y set to `y`.
+protocol::WristSample tracked_wrist(XrHandEXT hand, float y)
+{
+    protocol::WristSample wrist;
+    wrist.sample_time_local_common_clock_ns = 1000;
+    wrist.hand = hand;
+    wrist.sample.valid = true;
+    wrist.sample.tracked = true;
+    wrist.sample.pose.position = { 0.1f, y, -0.4f };
+    return wrist;
 }
 
 class DummyTracker final : public core::ITracker
@@ -584,20 +630,85 @@ TEST_CASE("RemotePluginSession exposes bridge wrist samples through the pull cha
     REQUIRE_FALSE(before.valid);
     REQUIRE_FALSE(before.tracked);
 
-    protocol::WristSample wrist;
-    wrist.sample_time_local_common_clock_ns = 1000;
-    wrist.hand = XR_HAND_LEFT_EXT;
-    wrist.sample.valid = true;
-    wrist.sample.tracked = true;
-    wrist.sample.pose.position = { 0.1f, 1.2f, -0.4f };
-    REQUIRE(bridge.send(
-        protocol::FrameType::WristSample, open_pull->header.channel_id, protocol::encode_wrist_sample(wrist)));
+    REQUIRE(bridge.send(protocol::FrameType::WristSample, open_pull->header.channel_id,
+                        protocol::encode_wrist_sample(tracked_wrist(XR_HAND_LEFT_EXT, 1.2f))));
 
     REQUIRE(wait_until([&] { return source.query(XR_HAND_LEFT_EXT, 0).valid; }));
     const core::WristTrackingSample left = source.query(XR_HAND_LEFT_EXT, 0);
     REQUIRE(left.tracked);
     REQUIRE(left.pose.position.y == 1.2f);
     REQUIRE_FALSE(source.query(XR_HAND_RIGHT_EXT, 0).valid);
+}
+
+TEST_CASE("RemotePluginSession reports the cached wrist pose as untracked once the link is gone",
+          "[remote_device_bridge][unit]")
+{
+    auto transport = std::make_unique<BlockingTransport>();
+    BlockingTransport& link = *transport;
+    RemotePluginSession session(std::move(transport), "test_app", { .wrist_tracking_pull = kWristConfig });
+    const auto open_pull = link.wait_for(protocol::FrameType::OpenPull);
+    REQUIRE(open_pull.has_value());
+    core::IWristTrackingSource& source = session.pull_channel().wrist_tracking_source();
+
+    for (const XrHandEXT hand : { XR_HAND_LEFT_EXT, XR_HAND_RIGHT_EXT })
+    {
+        std::vector<uint8_t> frame = protocol::encode_frame(
+            protocol::FrameType::WristSample, open_pull->header.channel_id,
+            protocol::encode_wrist_sample(tracked_wrist(hand, hand == XR_HAND_LEFT_EXT ? 1.2f : 1.3f)));
+        protocol::stamp_header(frame, 1, core::os_monotonic_now_ns());
+        link.deliver(std::move(frame));
+    }
+    REQUIRE(wait_until([&] { return session.stats().wrist_rx == 2; }));
+    REQUIRE(source.query(XR_HAND_LEFT_EXT, 0).tracked);
+    REQUIRE(source.query(XR_HAND_RIGHT_EXT, 0).tracked);
+
+    // Every way the receive or send side can end the session.
+    const auto deliver = [&link](protocol::FrameType type, const std::vector<uint8_t>& payload)
+    {
+        std::vector<uint8_t> frame = protocol::encode_frame(type, protocol::kSessionChannelId, payload);
+        protocol::stamp_header(frame, 2, core::os_monotonic_now_ns());
+        link.deliver(std::move(frame));
+    };
+    std::chrono::milliseconds disconnect_wait = kWait;
+    SECTION("the bridge closes the connection")
+    {
+        link.shutdown();
+    }
+    SECTION("the bridge sends ERROR on channel 0")
+    {
+        deliver(protocol::FrameType::Error, protocol::encode_error("fatal"));
+    }
+    SECTION("the transport reports a malformed message")
+    {
+        link.deliver_malformed();
+    }
+    SECTION("the bridge sends a frame that does not decode")
+    {
+        link.deliver(std::vector<uint8_t>(protocol::kHeaderSize, 0xEE));
+    }
+    SECTION("the bridge sends an unexpected frame type")
+    {
+        deliver(protocol::FrameType::HelloAck, protocol::encode_hello_ack(protocol::HelloAck{ true, "" }));
+    }
+    SECTION("a send fails")
+    {
+        link.fail_sends(); // the session's next frame, its periodic HEARTBEAT, fails
+    }
+    SECTION("the bridge goes silent past the peer timeout")
+    {
+        link.go_silent();
+        disconnect_wait = std::chrono::milliseconds(6000);
+    }
+    REQUIRE(wait_until([&] { return !session.connected(); }, disconnect_wait));
+
+    for (const XrHandEXT hand : { XR_HAND_LEFT_EXT, XR_HAND_RIGHT_EXT })
+    {
+        const core::WristTrackingSample after = source.query(hand, 0);
+        CHECK_FALSE(after.tracked);
+        // The last pose stays usable (valid) but is no longer tracked.
+        CHECK(after.valid);
+        CHECK(after.pose.position.y == (hand == XR_HAND_LEFT_EXT ? 1.2f : 1.3f));
+    }
 }
 
 TEST_CASE("RemotePluginSession answers every PING with a PONG", "[remote_device_bridge][unit]")
