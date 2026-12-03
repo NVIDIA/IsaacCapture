@@ -123,8 +123,10 @@ class _Job:
 
     @property
     def time_limit(self) -> float:
-        """How long this take's alignment may run before it is taken to hang, in seconds."""
-        return ALIGN_TIME_LIMIT_SECONDS + ALIGN_SECONDS_PER_RECORDED_SECOND * max(0.0, self.duration_seconds)
+        """How long this take's alignment may run before it is taken to hang, in seconds. A record whose
+        length is not a number gets the limit of a take of no length: it never shortens the limit."""
+        length = self.duration_seconds if isinstance(self.duration_seconds, (int, float)) else 0.0
+        return ALIGN_TIME_LIMIT_SECONDS + ALIGN_SECONDS_PER_RECORDED_SECOND * max(0.0, length)
 
     @property
     def aligned(self) -> Path:
@@ -564,20 +566,21 @@ class AutoAligner:
             "--manifest-episode",
             str(job.episode_index),
         ]
+        # Worked out before there is a child: whatever fails from here on has no process to leave behind.
+        limit = job.time_limit
         process = await asyncio.create_subprocess_exec(
             *command, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
         )
         self._process = process
         try:
-            stdout, stderr = await asyncio.wait_for(process.communicate(), job.time_limit)
+            stdout, stderr = await asyncio.wait_for(process.communicate(), limit)
         except asyncio.TimeoutError:
             # A child that hangs would hold every take queued behind it. It is stopped, what it had built
             # is cleared, and the take is filed as failed, to be tried again like any other failure.
             await self._stop(process)
             await asyncio.to_thread(_clear_staging, job, process.pid)
-            limit = f"{job.time_limit:.0f} s"
             raise _NotAligned(
-                f"the aligner was stopped after its limit of {limit}", alignment_state.TOOK_TOO_LONG
+                f"the aligner was stopped after its limit of {limit:.0f} s", alignment_state.TOOK_TOO_LONG
             ) from None
         except asyncio.CancelledError:
             # Cancelled at shutdown: stop the child rather than leave it running past the recorder.

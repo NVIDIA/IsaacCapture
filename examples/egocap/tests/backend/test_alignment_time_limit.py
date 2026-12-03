@@ -45,6 +45,9 @@ def test_the_limit_is_generous_and_grows_with_the_takes_recorded_length(tmp_path
     assert auto_align._Job("s1", 0, final, duration_seconds=1800.0).time_limit == 600.0 + 3600.0
     # A length that is not one never shortens the limit.
     assert auto_align._Job("s1", 0, final, duration_seconds=-5.0).time_limit == 600.0
+    # Nor does a damaged record's, which holds no number there.
+    assert auto_align._Job("s1", 0, final, duration_seconds=None).time_limit == 600.0
+    assert auto_align._Job("s1", 0, final, duration_seconds="long").time_limit == 600.0
 
 
 def test_a_take_carries_its_length_from_the_recorder_and_from_its_record(tmp_path):
@@ -135,3 +138,18 @@ async def test_a_take_that_finishes_within_its_limit_is_aligned_as_before(tmp_pa
     await aligner.close(task, 30)
     assert (tmp_path / "good_aligned" / "episode_2").is_dir()
     assert not alignment_state.failure_record(tmp_path / "good" / "episode_2").exists()
+
+
+async def test_a_limit_that_cannot_be_worked_out_starts_no_child(tmp_path, stub_tool, monkeypatch):
+    def broken(_job):
+        raise TypeError("no limit")
+
+    monkeypatch.setattr(auto_align._Job, "time_limit", property(broken))
+    aligner = AutoAligner(tmp_path, "head")
+    aligner.submit(_result(index=1, final_path=tmp_path / "hang" / "episode_1"))
+    task = asyncio.create_task(aligner.run())
+    await _until(lambda: alignment_state.read_failure(tmp_path / "hang" / "episode_1") is not None)
+    # No child was started, so none is left running with nobody to stop it.
+    assert _stub_calls(stub_tool) == [] and aligner._process is None
+    assert alignment_state.read_failure(tmp_path / "hang" / "episode_1").kind == alignment_state.NOT_STARTED
+    await aligner.close(task, 5)
