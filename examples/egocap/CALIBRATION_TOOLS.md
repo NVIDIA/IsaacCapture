@@ -336,8 +336,9 @@ At a station with gloves a session also keeps a copy of the two glove calibratio
 
 Every session also carries `camera_roles.json`: the camera in each role as the session opened (`camera_roles`)
 and, in a run the launcher bridges, the role each bridged stream was started as (`started_as`, null for a
-stream with none). A role-named file in a session says which lens is "the left wrist's"; this file says which
-camera that was, also where no video is corrected. It is recorded with its hash like the other files, is never
+stream with none). A reader takes a role's camera from `camera_roles`, and for a role left empty there the
+stream started as that role, as a profile's only stream is started as the head camera. A role-named file in a
+session says which lens is "the left wrist's"; this file says which camera that was, also where no video is corrected. It is recorded with its hash like the other files, is never
 required, and no take is held for it. A change of the roles in effect ends the recording batch, as an install
 does, so a session never outlives the roles it states. The time aligner carries the file into the aligned
 session beside the calibration files, and the take tools give a recorded video its role from it before they ask

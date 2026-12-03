@@ -260,6 +260,25 @@ def test_a_takes_roles_are_read_from_the_record_its_own_session_carries(tmp_path
     assert SESSION_ROLES_NAME == "camera_roles.json"
 
 
+def test_a_role_the_saved_roles_leave_empty_is_the_streams_that_the_run_was_started_as_it(tmp_path):
+    nothing_saved = {"ego": None, "wrist_left": None, "wrist_right": None}
+    # A profile's only stream is started as the head camera while no role is saved for it.
+    one_stream = roles_record(nothing_saved, _run({"cam_a": "ego"}))
+    assert one_stream["camera_roles"] == nothing_saved and one_stream["started_as"] == {"cam_a": "ego"}
+    assert recorded_roles(_session_take(tmp_path / "one", one_stream)) == {"ego": "cam_a"}
+    # A saved role stands before what the run was started as, for the role and for the camera.
+    saved = {"version": 1, "camera_roles": {"ego": "cam_a"}, "started_as": {"cam_b": "ego", "cam_a": "wrist_left"}}
+    assert recorded_roles(_session_take(tmp_path / "saved", saved)) == {"ego": "cam_a"}
+    # A stream started with no role, a role that is none, and an entry of another shape tell nothing.
+    odd = {
+        "version": 1,
+        "camera_roles": nothing_saved,
+        "started_as": {"cam_a": None, "cam_b": "other", "cam_c": 5},
+    }
+    assert recorded_roles(_session_take(tmp_path / "odd", odd)) == {}
+    assert recorded_roles(_session_take(tmp_path / "list", {**odd, "started_as": ["cam_a"]})) == {}
+
+
 def test_a_record_that_is_missing_unreadable_newer_or_no_record_tells_nothing(tmp_path):
     cases = {
         "none": None,
