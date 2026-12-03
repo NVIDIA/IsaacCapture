@@ -356,15 +356,13 @@ const char* name(StreamPreparation preparation)
     return "unknown";
 }
 
-// Setup keeps the delivered lens of a stream it copies, and only that stream's. Setup resolution has converted the
-// stream's lens, so lens() does not throw here.
-StreamPreparation preparation(const char* role, const camera::StreamDescription& delivered, const StreamSetup& applied)
+// The provider's own setup of one stream, which the engine API's StreamSetup does not carry: the delivered lens in the
+// engine's form, placed in Body, and how the stream's pixels reach the engine.
+struct ProviderStreamSetup
 {
-    const CameraCalibration delivered_lens =
-        lens(stream_name(role, delivered), *delivered.intrinsics, applied.calibration.T_body_camera);
-    return applied.calibration.distortion == delivered_lens.distortion ? StreamPreparation::Copy :
-                                                                         StreamPreparation::Undistort;
-}
+    CameraCalibration source_lens;
+    StreamPreparation preparation = StreamPreparation::Copy;
+};
 
 // One stream's preparation: the setup its frames must match and, when it is undistorted, the map that does it.
 struct PreparedStream
@@ -609,11 +607,13 @@ const char* name(DistortionModel model)
 }
 
 // The Ready line's account of how a stream is prepared.
-std::string preparation_text(const char* role, const camera::StreamDescription& delivered, const StreamSetup& applied)
+std::string preparation_text(const camera::StreamDescription& delivered,
+                             const StreamSetup& applied,
+                             StreamPreparation preparation)
 {
     std::array<char, 96> text{};
     const std::optional<std::array<double, 2>> view = field_of_view(applied);
-    if (preparation(role, delivered, applied) == StreamPreparation::Undistort)
+    if (preparation == StreamPreparation::Undistort)
     {
         std::snprintf(text.data(), text.size(), "undistorted by factor %.3f, field of view %.1f x %.1f deg",
                       undistortion_factor(delivered, applied), (*view)[0], (*view)[1]);
@@ -629,22 +629,24 @@ std::string preparation_text(const char* role, const camera::StreamDescription& 
     return text.data();
 }
 
-// The calibration setup applies for @p delivered_lens: that lens, checked, when the engine lists its model, and
-// otherwise its widest undistorted calibration. Only membership decides, and the model is never narrowed. Throws
-// std::invalid_argument when the engine takes neither the model nor None, or as either path does.
-CameraCalibration applied_calibration(const CameraCalibration& delivered_lens,
-                                      const camera::StreamDescription& delivered,
-                                      const EngineCapabilities& capabilities)
+// The calibration setup applies for @p delivered_lens and the stream's preparation: that lens, checked, and Copy when
+// the engine lists its model, and otherwise its widest undistorted calibration and Undistort. Only membership decides,
+// and the model is never narrowed. Throws std::invalid_argument when the engine takes neither the model nor None, or
+// as either path does.
+std::pair<CameraCalibration, StreamPreparation> applied_calibration(const CameraCalibration& delivered_lens,
+                                                                    const camera::StreamDescription& delivered,
+                                                                    const EngineCapabilities& capabilities)
 {
     const DistortionModel model = delivered_lens.distortion;
     if (capabilities.distortion_models.contains(model))
     {
         check_lens(delivered_lens);
-        return delivered_lens;
+        return { delivered_lens, StreamPreparation::Copy };
     }
     if (capabilities.distortion_models.contains(DistortionModel::None))
     {
-        return widest_undistorted_calibration(delivered_lens, delivered.width, delivered.height);
+        return { widest_undistorted_calibration(delivered_lens, delivered.width, delivered.height),
+                 StreamPreparation::Undistort };
     }
     throw std::invalid_argument(std::string("the engine does not take ") + name(model) +
                                 (model == DistortionModel::None ? "" : " or None") + " distortion");
@@ -1024,15 +1026,21 @@ private:
 
 } // namespace
 
+// A resolved setup: the setup the engine receives and, for each of its streams in the same order, the provider's own.
+struct ProviderSetup
+{
+    ResolvedPoseSetup engine;
+    std::array<ProviderStreamSetup, 2> streams;
+};
+
 // Prepares camera frames as engine image groups: checks each stream against the setup, copies or undistorts it into
 // provider-owned packed storage and releases the frame, and counts the captures lost on the way. The control thread
-// makes every call. It shares lens() and stream_name() with setup resolution, which is why it is in this file; to move
-// it to its own, pass each stream's name and delivered lens in instead.
+// makes every call. It shares stream_name() and ProviderSetup with setup resolution, which is why it is in this file.
 class PoseInputAdapter
 {
 public:
     // Builds the map of each stream that is undistorted, and the storage.
-    PoseInputAdapter(const SourceDescription& source, const ResolvedPoseSetup& setup);
+    PoseInputAdapter(const SourceDescription& source, const ProviderSetup& setup);
 
     // The frame as the next image group, or nullopt when the engine holds every slot, which counts a dropped frame.
     // Captures missing before it count as lost. The frame is released on every path. Throws std::invalid_argument as
@@ -1057,23 +1065,22 @@ private:
     std::optional<AnchorTimes> last_anchor_;
 };
 
-PoseInputAdapter::PoseInputAdapter(const SourceDescription& source, const ResolvedPoseSetup& setup)
+PoseInputAdapter::PoseInputAdapter(const SourceDescription& source, const ProviderSetup& setup)
 {
     const std::array<const camera::StreamDescription*, 2> delivered{ &source.left, &source.right };
     const std::array<const char*, 2> roles{ "left", "right" };
     std::size_t offset = 0;
     for (std::size_t i = 0; i < streams_.size(); ++i)
     {
-        const StreamSetup& applied = setup.streams.at(i);
+        const StreamSetup& applied = setup.engine.streams.at(i);
         PreparedStream& stream = streams_[i];
         stream.name = stream_name(roles[i], *delivered[i]);
         stream.id = applied.id;
         stream.layout = applied.layout;
-        if (preparation(roles[i], *delivered[i], applied) == StreamPreparation::Undistort)
+        if (setup.streams[i].preparation == StreamPreparation::Undistort)
         {
-            stream.map =
-                make_undistort_map(lens(stream.name, *delivered[i]->intrinsics, applied.calibration.T_body_camera),
-                                   applied.calibration, applied.layout.width, applied.layout.height);
+            stream.map = make_undistort_map(
+                setup.streams[i].source_lens, applied.calibration, applied.layout.width, applied.layout.height);
         }
         stream.size_bytes = std::size_t{ applied.layout.width } * applied.layout.height;
         stream.offset = offset;
@@ -1248,7 +1255,7 @@ public:
 
     void setup(const ProviderConfig& config,
                const SourceDescription& source,
-               const ResolvedPoseSetup& setup,
+               const ProviderSetup& setup,
                const EngineCapabilities& capabilities);
 
     // A frame taken while Running, after preparation released it: its capture number and both streams' times, the
@@ -1309,11 +1316,10 @@ RunLog::RunLog(std::filesystem::path path) : file_(std::move(path))
 
 void RunLog::setup(const ProviderConfig& config,
                    const SourceDescription& source,
-                   const ResolvedPoseSetup& setup,
+                   const ProviderSetup& setup,
                    const EngineCapabilities& capabilities)
 {
     const std::array<const camera::StreamDescription*, 2> delivered{ &source.left, &source.right };
-    const std::array<const char*, 2> roles{ "left", "right" };
     json_ = "{";
     open_value(json_, "source", '{');
     field(json_, "camera_source", config.camera_source);
@@ -1336,14 +1342,14 @@ void RunLog::setup(const ProviderConfig& config,
     json_ += "]}";
 
     open_value(json_, "setup", '{');
-    field(json_, "input_mode", setup.input_mode);
-    field(json_, "memory_kind", setup.memory_kind);
-    field(json_, "body_frame", setup.body_frame);
-    field(json_, "engine_settings", setup.engine_settings);
+    field(json_, "input_mode", setup.engine.input_mode);
+    field(json_, "memory_kind", setup.engine.memory_kind);
+    field(json_, "body_frame", setup.engine.body_frame);
+    field(json_, "engine_settings", setup.engine.engine_settings);
     open_value(json_, "streams", '[');
-    for (std::size_t i = 0; i < setup.streams.size(); ++i)
+    for (std::size_t i = 0; i < setup.engine.streams.size(); ++i)
     {
-        const StreamSetup& stream = setup.streams[i];
+        const StreamSetup& stream = setup.engine.streams[i];
         const CameraCalibration& calibration = stream.calibration;
         open_value(json_, "", '{');
         field(json_, "id", stream.id.value);
@@ -1357,7 +1363,7 @@ void RunLog::setup(const ProviderConfig& config,
                     calibration.coefficients);
         transform_field(json_, "T_body_camera", calibration.T_body_camera);
         json_ += '}';
-        field(json_, "preparation", preparation(roles.at(i), *delivered.at(i), stream));
+        field(json_, "preparation", setup.streams.at(i).preparation);
         field(json_, "undistortion_factor", undistortion_factor(*delivered.at(i), stream));
         if (const std::optional<std::array<double, 2>> view = field_of_view(stream))
         {
@@ -1372,10 +1378,10 @@ void RunLog::setup(const ProviderConfig& config,
     json_ += "]}";
 
     open_value(json_, "engine", '{');
-    field(json_, "adapter", setup.engine_identity.adapter);
-    field(json_, "adapter_version", setup.engine_identity.adapter_version);
-    field(json_, "engine_library", setup.engine_identity.engine_library);
-    field(json_, "engine_library_version", setup.engine_identity.engine_library_version);
+    field(json_, "adapter", setup.engine.engine_identity.adapter);
+    field(json_, "adapter_version", setup.engine.engine_identity.adapter_version);
+    field(json_, "engine_library", setup.engine.engine_identity.engine_library);
+    field(json_, "engine_library_version", setup.engine.engine_identity.engine_library_version);
     field_array(json_, "input_modes", capabilities.input_modes);
     field_array(json_, "memory_kinds", capabilities.memory_kinds);
     field_array(json_, "pixel_formats", capabilities.pixel_formats);
@@ -1655,9 +1661,9 @@ std::chrono::milliseconds PoseProvider::wait_timeout() const
     return std::chrono::milliseconds::zero();
 }
 
-ResolvedPoseSetup PoseProvider::resolve_pose_setup(const SourceDescription& source,
-                                                   const EngineCapabilities& capabilities,
-                                                   const EngineIdentity& identity)
+ProviderSetup PoseProvider::resolve_pose_setup(const SourceDescription& source,
+                                               const EngineCapabilities& capabilities,
+                                               const EngineIdentity& identity)
 {
     // Generic validation, before the engine's own and before the undistortion search.
     if (!capabilities.input_modes.contains(InputMode::Stereo) || !capabilities.memory_kinds.contains(MemoryKind::Host) ||
@@ -1668,11 +1674,11 @@ ResolvedPoseSetup PoseProvider::resolve_pose_setup(const SourceDescription& sour
 
     const std::array<CheckedStream, 2> checked{ check_stream("left", source.left), check_stream("right", source.right) };
 
-    ResolvedPoseSetup setup;
-    setup.input_mode = InputMode::Stereo;
-    setup.memory_kind = MemoryKind::Host;
-    setup.body_frame = kBodyFrame;
-    setup.engine_identity = identity;
+    ProviderSetup setup;
+    setup.engine.input_mode = InputMode::Stereo;
+    setup.engine.memory_kind = MemoryKind::Host;
+    setup.engine.body_frame = kBodyFrame;
+    setup.engine.engine_identity = identity;
     // Body is the left eye's optical frame, wherever the rig's own reference is.
     const Transform T_body_rig = inverse(checked[0].T_rig_camera);
     for (uint32_t i = 0; i < checked.size(); ++i)
@@ -1686,13 +1692,15 @@ ResolvedPoseSetup PoseProvider::resolve_pose_setup(const SourceDescription& sour
             lens(checked[i].name, *delivered.intrinsics, compose(T_body_rig, checked[i].T_rig_camera));
         try
         {
-            stream.calibration = applied_calibration(source_lens, delivered, capabilities);
+            auto [calibration, preparation] = applied_calibration(source_lens, delivered, capabilities);
+            stream.calibration = std::move(calibration);
+            setup.streams[i] = ProviderStreamSetup{ source_lens, preparation };
         }
         catch (const std::invalid_argument& e)
         {
             throw std::invalid_argument(checked[i].name + ": " + e.what());
         }
-        setup.streams.push_back(std::move(stream));
+        setup.engine.streams.push_back(std::move(stream));
     }
     return setup;
 }
@@ -1795,10 +1803,10 @@ void PoseProvider::prepare()
     {
         return;
     }
-    std::optional<ResolvedPoseSetup> setup;
+    std::unique_ptr<ProviderSetup> setup;
     try
     {
-        setup = resolve_pose_setup(*source_, capabilities, identity);
+        setup = std::make_unique<ProviderSetup>(resolve_pose_setup(*source_, capabilities, identity));
     }
     catch (const std::invalid_argument& e)
     {
@@ -1807,7 +1815,7 @@ void PoseProvider::prepare()
     }
 
     std::string rejection;
-    if (!call_engine("validate_configuration", [&] { rejection = engine_->validate_configuration(*setup); }))
+    if (!call_engine("validate_configuration", [&] { rejection = engine_->validate_configuration(setup->engine); }))
     {
         return;
     }
@@ -1816,7 +1824,7 @@ void PoseProvider::prepare()
         fail(ProviderComponent::Setup, "the engine rejected the setup: " + rejection);
         return;
     }
-    if (!call_engine("initialize", [&] { engine_->initialize(*setup); }))
+    if (!call_engine("initialize", [&] { engine_->initialize(setup->engine); }))
     {
         return;
     }
@@ -1957,12 +1965,13 @@ void PoseProvider::enter(ProviderState state)
     {
     case ProviderState::Ready:
     {
-        const StreamSetup& left = setup_->streams[0];
-        const StreamSetup& right = setup_->streams[1];
+        const StreamSetup& left = setup_->engine.streams[0];
+        const StreamSetup& right = setup_->engine.streams[1];
         logger->info("Ready: {}, session '{}', Body {}; left eye '{}' as stream {}: {}; right eye '{}' as stream {}: {}",
-                     source_name(*source_), source_->session_id, setup_->body_frame, source_->left.id, left.id.value,
-                     preparation_text("left", source_->left, left), source_->right.id, right.id.value,
-                     preparation_text("right", source_->right, right));
+                     source_name(*source_), source_->session_id, setup_->engine.body_frame, source_->left.id,
+                     left.id.value, preparation_text(source_->left, left, setup_->streams[0].preparation),
+                     source_->right.id, right.id.value,
+                     preparation_text(source_->right, right, setup_->streams[1].preparation));
         break;
     }
     case ProviderState::Running:
