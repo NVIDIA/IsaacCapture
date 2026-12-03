@@ -25,10 +25,20 @@ vi.mock("./useCaptureSession", async (importOriginal) => {
   return { ...actual, useCaptureSession: vi.fn() };
 });
 
+/** The window's width as the test environment gives it; a test that changes it gets this back afterwards. */
+const DEFAULT_WINDOW_WIDTH = window.innerWidth;
+
+/** Sets the width the page reads from the window. */
+function windowWidth(width: number) {
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
+}
+
 afterEach(() => {
   cleanup();
   window.localStorage.clear();
   vi.unstubAllGlobals();
+  // Here and not at the end of a test, where a failed assertion would skip it and leave the width to the next.
+  windowWidth(DEFAULT_WINDOW_WIDTH);
 });
 
 function snapshot(overrides: Partial<PreviewSnapshot> = {}): PreviewSnapshot {
@@ -252,10 +262,6 @@ describe("opening and closing the side panel", () => {
   const said = (container: HTMLElement) => container.querySelector(".op-rail [role='status']")?.textContent;
   const widthOf = (container: HTMLElement) => (container.querySelector(".op-body") as HTMLElement).style.getPropertyValue("--op-sidebar-width");
 
-  function windowWidth(width: number) {
-    Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
-  }
-
   it("is open by default, with a button on its edge that names the panel it closes", () => {
     const { container } = mount({ snapshot: ready() });
     expect(container.querySelector(".op-body")?.className).not.toContain("op-body--sidebar-closed");
@@ -371,7 +377,6 @@ describe("opening and closing the side panel", () => {
     fireEvent.click(openButton());
     expect(widthOf(container)).toBe("556px");
     expect(screen.getByRole("separator", { name: "Resize side panel" }).getAttribute("aria-valuenow")).toBe("556");
-    windowWidth(1024);
   });
 
   it("opens at the remembered width when it was closed on the last load", () => {
@@ -381,7 +386,6 @@ describe("opening and closing the side panel", () => {
     const { container } = mount();
     fireEvent.click(openButton());
     expect(widthOf(container)).toBe("620px");
-    windowWidth(1024);
   });
 
   it("refits a closed panel's width to a smaller window, so it opens leaving the main column its room", () => {
@@ -395,7 +399,6 @@ describe("opening and closing the side panel", () => {
     expect(widthOf(container)).toBe("640px"); // 1200 - 560
     // The refit is the window's doing, not the operator's choice.
     expect(window.localStorage.getItem("egocap.sidebarWidth")).toBe("1000");
-    windowWidth(1024);
   });
 
   it("leaves the hand view's own setting alone: shown stays shown and hidden stays hidden across a close and open", () => {
@@ -1026,10 +1029,6 @@ describe("resizing the side panel", () => {
     (container.querySelector(".op-body") as HTMLElement).style.getPropertyValue("--op-sidebar-width");
   const handle = () => screen.getByRole("separator", { name: "Resize side panel" });
 
-  function windowWidth(width: number) {
-    Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
-  }
-
   it("starts at the default width and describes itself to assistive tech", () => {
     windowWidth(1600);
     const { container } = mount();
@@ -1155,7 +1154,6 @@ describe("resizing the side panel", () => {
     windowWidth(1200);
     fireEvent(window, new Event("resize"));
     expect(widthOf(container)).toBe("640px"); // 1200 - 560
-    windowWidth(1024);
   });
 });
 
