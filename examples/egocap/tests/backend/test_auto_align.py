@@ -390,7 +390,8 @@ async def test_a_crash_is_logged_without_a_marker_and_the_next_episode_is_still_
     task = asyncio.create_task(aligner.run())
     with caplog.at_level(logging.WARNING, logger=auto_align.logger.name):
         await aligner.close(task, 30)
-    assert not (tmp_path / "crash_aligned").exists()
+    # No copy and no refusal: the folder of copies holds only the count of the attempt that failed.
+    assert [entry.name for entry in (tmp_path / "crash_aligned").iterdir()] == [".episode_1.failed"]
     assert "exited with status 3" in caplog.text
     assert (tmp_path / "good_aligned" / "episode_2").is_dir()
 
@@ -682,7 +683,8 @@ async def test_only_the_good_take_of_a_session_with_a_newer_file_is_tried_again_
         assert [record.getMessage().split(":")[0] for record in caplog.records] == [
             "s1 episode 0 was not time-aligned"
         ]
-        assert not copies.exists()
+        # Neither a copy nor a refusal: only the count of the attempts that failed.
+        assert [entry.name for entry in copies.iterdir()] == [".episode_0.failed"]
 
     # With the software updated the good take is aligned. The takes the checks marked bad are not, and they are
     # not marked as refused either: they were never the tool's to refuse.
@@ -721,7 +723,7 @@ async def test_a_missing_manifest_exits_2_without_a_marker(tmp_path):
     aligner.submit(_result(index=0, session_id="s1", final_path=session / "episode_0"))
     task = asyncio.create_task(aligner.run())
     await aligner.close(task, 120)
-    assert not (tmp_path / "out" / "s1_aligned").exists()
+    assert [entry.name for entry in (tmp_path / "out" / "s1_aligned").iterdir()] == [".episode_0.failed"]
 
 
 def _old(path, days=2):

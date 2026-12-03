@@ -1,0 +1,285 @@
+# SPDX-FileCopyrightText: 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""Whether a take has its time-aligned copy, and if not why, read from what is on the disk.
+
+A take's state is one of six words. ``aligned``: its copy lies in the folder of copies beside its group.
+``refused``: the aligner decided the take cannot be aligned and left a marker there with its reason; that is
+a decision about the take, the same every time, and nothing tries it again by itself. ``failed``: an attempt
+did not finish for a cause that is not the take's (it took too long, its record could not be read, the
+software is older than a file of the session), and a record there counts the attempts. ``aligning`` and
+``waiting``: the worker has it in hand or queued. ``not_needed``: a take that is never aligned, one the
+capture checks marked bad or one recorded without the timing evidence the aligner goes by.
+
+Nothing here is kept in memory: the copy, the marker and the failure record are the aligner's own files in
+the folder of copies, so the answer is the same after a restart. Only "the worker has it now" comes from the
+running worker, and after a restart no take is in hand. The folder of copies holds the marker and the record
+as hidden files beside the copies; the recorded take is never written to.
+
+Every sentence here is fixed text. What a child process printed is shown only when it is the aligner's own
+one-line reason with no path in it; anything else stays in the backend log.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import datetime
+import json
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from egocap.recording.aligned_writer import episode_qualification
+from egocap.recording.capture_qc import QcDecision
+from egocap.recording.episode_layout import (
+    FINALIZATION_KEEP,
+    EpisodeManifest,
+    destination_path,
+    write_json_atomic,
+)
+
+__all__ = [
+    "ALIGNED",
+    "ALIGNING",
+    "FAILED",
+    "NOT_NEEDED",
+    "REFUSED",
+    "STATES",
+    "WAITING",
+    "Failure",
+    "aligned_copy",
+    "clear_failure",
+    "failure_record",
+    "kept_for_alignment",
+    "manifest_alignment",
+    "manifest_final",
+    "note_failure",
+    "read_failure",
+    "refused_marker",
+    "stated",
+    "take_alignment",
+]
+
+#: The states, in the order a take passes through them.
+WAITING, ALIGNING, ALIGNED, FAILED, REFUSED, NOT_NEEDED = STATES = (
+    "waiting",
+    "aligning",
+    "aligned",
+    "failed",
+    "refused",
+    "not_needed",
+)
+#: Each state as the page's column words it.
+WORDS = {
+    WAITING: "Waiting",
+    ALIGNING: "Aligning",
+    ALIGNED: "Aligned",
+    FAILED: "Failed",
+    REFUSED: "Refused",
+    NOT_NEEDED: "Not needed",
+}
+
+#: Why an attempt did not finish, as the worker files it in the failure record.
+TOOK_TOO_LONG, RECORD_UNREADABLE, NEWER_SOFTWARE, STOPPED, NOT_STARTED = (
+    "took_too_long",
+    "record_unreadable",
+    "newer_software",
+    "stopped",
+    "not_started",
+)
+#: The sentence for each kind of failure. A kind this build does not know reads as a stopped aligner.
+FAILURE_SENTENCES = {
+    TOOK_TOO_LONG: "Alignment took too long and was stopped.",
+    RECORD_UNREADABLE: "The take's record could not be read.",
+    NEWER_SOFTWARE: (
+        "A file of this take's session was written by newer software; the take is aligned once this "
+        "software is updated."
+    ),
+    STOPPED: "The aligner stopped before it had finished.",
+    NOT_STARTED: "The aligner could not be started.",
+}
+
+#: Said of a refusal whose marker holds no sentence fit to show: a path, several lines, or nothing.
+REFUSED_UNSAID = "The aligner refused this take; the backend log says why."
+#: Why a take the capture checks marked bad has no aligned copy.
+MARKED_BAD = "The capture checks marked this take bad, so it is not aligned."
+#: Why a kept take without the aligner's timing evidence has none: an older recording, or a camera without
+#: a sensor capture time.
+NO_TIMING_EVIDENCE = "This take was recorded without the timing evidence alignment needs."
+#: What the aligner's tool puts in front of its reason on the error stream.
+_TOOL_PREFIX = "not aligned: "
+#: The longest reason shown; the tool's own are a line of a few dozen words.
+_MAX_REASON_CHARS = 400
+
+
+def aligned_copy(final: Path) -> Path:
+    """Where the aligned copy of the take at ``final`` goes: under the same name, in the folder of copies
+    beside its group."""
+    return final.parent.with_name(f"{final.parent.name}_aligned") / final.name
+
+
+def refused_marker(final: Path) -> Path:
+    """The hidden file in the folder of copies that says the take at ``final`` was refused, with the reason."""
+    return aligned_copy(final).parent / f".{final.name}.refused"
+
+
+def failure_record(final: Path) -> Path:
+    """The hidden file in the folder of copies that counts the failed attempts for the take at ``final``."""
+    return aligned_copy(final).parent / f".{final.name}.failed"
+
+
+@dataclass(frozen=True)
+class Failure:
+    """What the failure record of one take says: the kind of the last failure, how many attempts have failed
+    since the take was last asked for, and when the last one ended (seconds since the epoch)."""
+
+    kind: str
+    attempts: int
+    at: float
+
+
+def read_failure(final: Path) -> Failure | None:
+    """The failure record of the take at ``final``; None when it has none. A record that cannot be read as
+    one still says the take failed, once and at the time the file was written: it must not read as a take
+    nobody has tried."""
+    path = failure_record(final)
+    try:
+        written = path.stat().st_mtime
+    except OSError:
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return Failure(str(data["kind"]), max(1, int(data["attempts"])), float(data["at"]))
+    except (OSError, ValueError, KeyError, TypeError):
+        return Failure(STOPPED, 1, written)
+
+
+def note_failure(final: Path, kind: str, now: float | None = None) -> Failure:
+    """Count one more failed attempt for the take at ``final`` and return the record as written. The file is
+    replaced whole, so a reader never sees half of one."""
+    earlier = read_failure(final)
+    attempts = (earlier.attempts if earlier is not None else 0) + 1
+    failure = Failure(kind, attempts, time.time() if now is None else now)
+    path = failure_record(final)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_json_atomic(path, {"kind": failure.kind, "attempts": failure.attempts, "at": failure.at})
+    return failure
+
+
+def clear_failure(final: Path) -> None:
+    """Forget the failed attempts of the take at ``final``: it was aligned, refused, or asked for again."""
+    with contextlib.suppress(OSError):
+        failure_record(final).unlink()
+
+
+def _refusal_reason(final: Path) -> str:
+    """The aligner's reason for refusing the take at ``final``, as its marker holds it, when that is one
+    line with no path in it; else the sentence that points at the log. The marker holds whatever the child
+    wrote on its error stream, which for a child that broke is the interpreter's own text."""
+    try:
+        said = refused_marker(final).read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return REFUSED_UNSAID
+    reason = said.removeprefix(_TOOL_PREFIX).strip()
+    unfit = not reason or "\n" in reason or "/" in reason or "\\" in reason or len(reason) > _MAX_REASON_CHARS
+    return REFUSED_UNSAID if unfit else f"{reason[0].upper()}{reason[1:].rstrip('.')}."
+
+
+def _has_timing_evidence(final: Path, index_source: str) -> bool:
+    """Whether the take at ``final`` carries qualified timing for the index camera and every source that took
+    part: the rule the worker's start-up scan goes by. Evidence that cannot be read is no evidence."""
+    try:
+        index = int(final.name.removeprefix("episode_"))
+        return all(episode_qualification(final.parent, index, index_source).values())
+    except Exception:  # noqa: BLE001 - a session file of any shape, or none
+        return False
+
+
+def _clock(at: float) -> str:
+    """A time of day as the page writes it, in this computer's time."""
+    return datetime.datetime.fromtimestamp(at).strftime("%H:%M")
+
+
+def stated(state: str, reason: str | None = None, **more: Any) -> dict[str, Any]:
+    """One take's state as the page is sent it. ``again`` is whether "Align again" applies: to a take that
+    failed or was refused, and to no other."""
+    told = {
+        "state": state,
+        "word": WORDS[state],
+        "reason": reason,
+        "attempts": 0,
+        "next_try_at": None,
+        "note": None,
+        "again": state in (FAILED, REFUSED),
+    }
+    told.update(more)
+    return told
+
+
+def _failed(failure: Failure) -> dict[str, Any]:
+    """The answer for a take whose last attempt failed: why, how many times it was tried, and that it is
+    tried again when the backend next starts."""
+    times = "once" if failure.attempts == 1 else f"{failure.attempts} times"
+    note = f"Tried {times}, last at {_clock(failure.at)}. It is tried again when the backend next starts."
+    reason = FAILURE_SENTENCES.get(failure.kind, FAILURE_SENTENCES[STOPPED])
+    return stated(FAILED, reason, attempts=failure.attempts, note=note)
+
+
+def take_alignment(final: Path, *, kept: bool, index_source: str, busy: str | None = None) -> dict[str, Any]:
+    """The state of the take whose finished data lies at ``final``, from the folder of copies beside it.
+
+    ``kept`` is whether the take is one the aligner takes at all: finalized, kept and not marked bad.
+    ``busy`` is what the running worker says of it: ``ALIGNING`` while it is in hand, ``WAITING`` while it is
+    queued, None otherwise. Reads files.
+    """
+    # A copy is published by one rename, so one that is there is whole, whatever else lies beside it.
+    if aligned_copy(final).is_dir():
+        return stated(ALIGNED)
+    if not kept:
+        return stated(NOT_NEEDED, MARKED_BAD)
+    if refused_marker(final).exists():
+        return stated(REFUSED, _refusal_reason(final))
+    if busy == ALIGNING:
+        return stated(ALIGNING)
+    # Before the queue is asked: a take that waits for another try still says why the last one failed.
+    failure = read_failure(final)
+    if failure is not None:
+        return _failed(failure)
+    if busy == WAITING:
+        return stated(WAITING)
+    if not _has_timing_evidence(final, index_source):
+        return stated(NOT_NEEDED, NO_TIMING_EVIDENCE)
+    # Nothing has it in hand and nothing tried it: the worker's scan takes it at the next start.
+    return stated(WAITING)
+
+
+def manifest_final(output_root: Path, manifest: EpisodeManifest) -> Path:
+    """Where a finalized take's data lies: under its routed slot, else in the session that recorded it."""
+    if manifest.assignment:
+        return output_root / destination_path(manifest.assignment)
+    return output_root / manifest.session_id / manifest.final_path
+
+
+def kept_for_alignment(manifest: EpisodeManifest) -> bool:
+    """Whether a take's record says it is one the aligner takes: finalized, kept, and not marked bad."""
+    return (
+        manifest.storage_phase == "FINALIZED"
+        and manifest.finalization == FINALIZATION_KEEP
+        and manifest.qc_decision != QcDecision.FLAGGED_BAD.value
+    )
+
+
+def manifest_alignment(
+    output_root: Path, manifest: EpisodeManifest, index_source: str, busy: str | None = None
+) -> dict[str, Any] | None:
+    """The state of the take a record describes; None for a take with no finished data to align (one that
+    was rejected or discarded, or still waits). A quarantined take is not needed: it was marked bad and set
+    apart. Reads files."""
+    if manifest.storage_phase == "QUARANTINED":
+        return stated(NOT_NEEDED, MARKED_BAD)
+    if manifest.storage_phase != "FINALIZED":
+        return None
+    final = manifest_final(output_root, manifest)
+    return take_alignment(final, kept=kept_for_alignment(manifest), index_source=index_source, busy=busy)

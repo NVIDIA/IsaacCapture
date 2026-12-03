@@ -836,6 +836,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if resolved_station is not None and resolved_station.alignment_index is not None
         else None
     )
+    # The day's report asks it what became of each take's alignment; None on a station that aligns nothing.
+    app.state.aligner = aligner
     # The station's time today, observed rather than entered: see the sampler started below.
     station_uptime = UptimeLog(recording_output_root / UPTIME_DIR)
     app.state.station_uptime = station_uptime
@@ -989,6 +991,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         control_token=control_token,
         auto_fill_operator_name=auto_fill_operator_name,
         setup_gate=setup_service.block_reason,
+        # Under the last take's outcome the page says whether its time-aligned copy was made.
+        alignment=aligner.last_take_state if aligner is not None else None,
     )
     # The calibration tools record their takes through the same coordinator and gate as any other take.
     calibration = CalibrationService(

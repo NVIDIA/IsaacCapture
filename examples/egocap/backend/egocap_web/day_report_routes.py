@@ -54,6 +54,7 @@ from egocap.recording.episode_layout import (
     FINALIZATION_QUARANTINE,
     MANIFEST_DIR,
     ROUTE_ATTR,
+    EpisodeManifest,
     LockFileNotPlain,
     quarantine_group,
     scan_session,
@@ -165,9 +166,28 @@ def _active_episode_id(snapshot: Any) -> str | None:
     return service.episode.episode_id
 
 
-def _gather(state: tuple[Any, Any, Any, Path], snapshot: Any) -> dict[str, Any]:
+def _described(aligner: Any) -> Callable[[EpisodeManifest], dict[str, Any]]:
+    """How each take of the report is worded: its reasons as on the page after the take, and, on a station
+    that time-aligns its takes, the take's alignment state as the aligner's own files say it."""
+    if aligner is None:
+        return describe_manifest
+
+    def with_alignment(manifest: EpisodeManifest) -> dict[str, Any]:
+        """One take's wording with its alignment state; the report does not fail over the aligner's files."""
+        try:
+            alignment = aligner.describe(manifest)
+        except Exception as exc:  # noqa: BLE001 -- whatever the folder of copies holds
+            logger.error("The aligner could not say what became of a take: %s", type(exc).__name__)
+            alignment = None
+        return {**describe_manifest(manifest), "alignment": alignment}
+
+    return with_alignment
+
+
+def _gather(state: tuple[Any, Any, Any, Path], snapshot: Any, aligner: Any = None) -> dict[str, Any]:
     """Today's report for the station in use, with its time; runs in a worker thread, since it walks the disk.
-    ``snapshot`` is the recording coordinator's, taken on the event loop that owns its state."""
+    ``snapshot`` is the recording coordinator's, taken on the event loop that owns its state, and ``aligner``
+    the background aligner of a station that has one."""
     _context, stations, uptime, root = state
     today = datetime.date.fromtimestamp(time.time()).isoformat()
     station = stations.label()
@@ -178,7 +198,7 @@ def _gather(state: tuple[Any, Any, Any, Path], snapshot: Any) -> dict[str, Any]:
         today,
         stations=uptime.names(station),
         active_episode_id=_active_episode_id(snapshot),
-        describe=describe_manifest,
+        describe=_described(aligner),
     )
     return {
         "report": {**report, "station": station},
@@ -220,13 +240,16 @@ async def read_day_report(request: Request) -> JSONResponse:
     if not control_token_valid(request.headers.get("x-control-token"), state[0].control_token):
         return _reply({"detail": "control token rejected"}, 403)
     upload, snapshot = getattr(request.app.state, "upload", None), state[0].coordinator.snapshot()
-    return _reply(await asyncio.to_thread(lambda: _with_upload(_gather(state, snapshot), upload)))
+    aligner = getattr(request.app.state, "aligner", None)
+    return _reply(await asyncio.to_thread(lambda: _with_upload(_gather(state, snapshot, aligner), upload)))
 
 
-def _save(state: tuple[Any, Any, Any, Path], snapshot: Any, upload: Any = None) -> dict[str, Any]:
+def _save(
+    state: tuple[Any, Any, Any, Path], snapshot: Any, upload: Any = None, aligner: Any = None
+) -> dict[str, Any]:
     """Write the report beside the daily log and refresh that log's recorded time; in a worker thread."""
     _context, _stations, uptime, _root = state
-    gathered = _with_upload(_gather(state, snapshot), upload)
+    gathered = _with_upload(_gather(state, snapshot, aligner), upload)
     station = gathered["station_in_use"]
     saved = {**gathered, "generated_at": datetime.datetime.now().isoformat(timespec="seconds")}
     name = uptime.save_report(station, saved)
@@ -247,7 +270,8 @@ async def save_day_report(request: Request) -> JSONResponse:
         return refused  # type: ignore[return-value]
     try:
         upload = getattr(request.app.state, "upload", None)
-        return _reply(await asyncio.to_thread(_save, state, state[0].coordinator.snapshot(), upload))
+        aligner = getattr(request.app.state, "aligner", None)
+        return _reply(await asyncio.to_thread(_save, state, state[0].coordinator.snapshot(), upload, aligner))
     except OSError:
         logger.exception("Could not save the day report")
         return _reply({"detail": "could not save the report"}, 503)

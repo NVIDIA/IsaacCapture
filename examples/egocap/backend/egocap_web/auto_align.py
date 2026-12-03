@@ -16,6 +16,10 @@ unreadable manifest) is tried again at every start. The log line of an aligned e
 summary: the frames kept, and how much camera lag was taken off the cameras' times (the lag the session's
 head-camera extrinsics state).
 
+What became of each take is read back from the folder of copies (alignment_state.py): the copy, the refusal
+marker, and a record this worker writes there when an attempt fails for a cause that is not the take's. The
+worker keeps no list of outcomes of its own; it only says which take it has in hand and which are queued.
+
 The child copies an episode's labels into the aligned copy, so the worker holds the session's lock
 (session_locks.py) for the whole alignment: a task correction of that session is refused meanwhile, and an
 episode waiting its turn does not start while a correction is being written.
@@ -31,17 +35,15 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from egocap.recording.aligned_writer import episode_qualification
 from egocap.recording.capture_qc import QcDecision
-from egocap.recording.episode_layout import (
-    FINALIZATION_KEEP,
-    MANIFEST_DIR,
-    destination_path,
-    read_manifest,
-)
+from egocap.recording.episode_layout import MANIFEST_DIR, EpisodeManifest, read_manifest
 from recording_service import Disposition, EpisodeResult
 
+from . import alignment_state
+from .alignment_state import ALIGNING, WAITING
 from .session_locks import ALIGNER, SessionLocks
 
 logger = logging.getLogger("isaaccapture.egocap_web.auto_align")
@@ -52,6 +54,21 @@ _ALIGN_TOOL = Path(__file__).resolve().parents[2] / "recording" / "tools" / "ali
 _STALE_STAGING_SECONDS = 24 * 3600
 #: How soon the worker looks again when a correction holds the session it is about to align.
 _LOCK_RETRY_SECONDS = 0.2
+#: The tool's exit statuses that are not the take's fault, and the kind of failure each is filed as. Every
+#: other status but 0 and 1 (a child that was killed or broke) is filed as a stopped aligner.
+_FAILURE_KINDS = {2: alignment_state.RECORD_UNREADABLE, 3: alignment_state.NEWER_SOFTWARE}
+#: The tool's exit status for a refusal: the same input is refused every time.
+_REFUSED_STATUS = 1
+
+
+class _NotAligned(RuntimeError):
+    """An attempt that published no copy, with the reason for the log. ``kind`` is how a failure is filed in
+    the take's failure record; None for a refusal, which has its marker instead and is not a failure."""
+
+    def __init__(self, reason: str, kind: str | None) -> None:
+        """``reason`` is what the child said, for the log only."""
+        super().__init__(reason)
+        self.kind = kind
 
 
 @dataclass(frozen=True)
@@ -65,12 +82,12 @@ class _Job:
     @property
     def aligned(self) -> Path:
         """Where this episode's aligned copy goes, beside its group."""
-        return self.final.parent.with_name(f"{self.final.parent.name}_aligned") / self.final.name
+        return alignment_state.aligned_copy(self.final)
 
     @property
     def refused_marker(self) -> Path:
         """A hidden file in the aligned session recording that this episode was refused; deleting it retries."""
-        return self.aligned.parent / f".{self.final.name}.refused"
+        return alignment_state.refused_marker(self.final)
 
 
 class AutoAligner:
@@ -87,6 +104,13 @@ class AutoAligner:
         self._process: asyncio.subprocess.Process | None = None
         # False while the open session cannot be aligned; set once per session open.
         self._session_alignable = True
+        # Where the takes that are queued or in hand lie, and the one in hand: what the worker alone knows of
+        # a take's state. Everything else about a take is read from the folder of copies.
+        self._queued: set[Path] = set()
+        self._current: Path | None = None
+        # The last kept take this run was told of, with its state as last read: the page shows it under the
+        # take's outcome, and the event loop that sends it reads no file.
+        self._last: tuple[str, Path, dict[str, Any]] | None = None
 
     def note_video_sources(self, recorded: frozenset[str], qualified: frozenset[str]) -> None:
         """Note whether the session being opened can be aligned; if not, its episodes are not queued.
@@ -108,10 +132,53 @@ class AutoAligner:
     def submit(self, result: EpisodeResult) -> None:
         """Queue a finished take for alignment; anything other than a kept episode the checks did not mark bad
         is ignored. A quarantined take is not a kept one, so it never reaches the queue either."""
-        kept = result.disposition is Disposition.KEPT and result.final_path is not None
-        marked_bad = result.qc_decision is QcDecision.FLAGGED_BAD
-        if kept and not marked_bad and self._session_alignable:
-            self._queue.put_nowait(_Job(result.session_id, result.episode_index, result.final_path))
+        if result.disposition is not Disposition.KEPT or result.final_path is None:
+            return
+        # Said without a look at the disk: a take kept a moment ago has no copy, marker or record yet.
+        if result.qc_decision is QcDecision.FLAGGED_BAD:
+            state = alignment_state.stated(alignment_state.NOT_NEEDED, alignment_state.MARKED_BAD)
+        elif not self._session_alignable:
+            state = alignment_state.stated(alignment_state.NOT_NEEDED, alignment_state.NO_TIMING_EVIDENCE)
+        else:
+            state = alignment_state.stated(WAITING)
+            self._enqueue(_Job(result.session_id, result.episode_index, result.final_path))
+        self._last = (result.episode_id, result.final_path, state)
+
+    def _enqueue(self, job: _Job) -> None:
+        """Queue a take unless it is queued or in hand already: one take is never aligned twice at a time."""
+        if job.final not in self._queued:
+            self._queued.add(job.final)
+            self._queue.put_nowait(job)
+
+    def last_take_state(self, episode_id: str) -> dict[str, Any] | None:
+        """The state of the last kept take this run was told of, when ``episode_id`` names it; else None.
+        Read from memory: it is refreshed from the disk whenever the worker takes that take up or lets it go."""
+        if self._last is None or self._last[0] != episode_id:
+            return None
+        return self._last[2]
+
+    def describe(self, manifest: EpisodeManifest) -> dict[str, Any] | None:
+        """The alignment state of the take a record describes, as the day's report lists it; None for a take
+        with no finished data. Blocking file work, for a worker thread."""
+        final = alignment_state.manifest_final(self._output_root, manifest)
+        return alignment_state.manifest_alignment(
+            self._output_root, manifest, self._index_source, self._busy(final)
+        )
+
+    def _busy(self, final: Path) -> str | None:
+        """What the worker is doing with the take at ``final``: aligning it, holding it queued, or nothing."""
+        if final == self._current:
+            return ALIGNING
+        return WAITING if final in self._queued else None
+
+    def _refresh_last(self, final: Path) -> None:
+        """Read the last kept take's state again when ``final`` is that take. Blocking file work."""
+        last = self._last
+        if last is not None and last[1] == final:
+            state = alignment_state.take_alignment(
+                final, kept=True, index_source=self._index_source, busy=self._busy(final)
+            )
+            self._last = (last[0], final, state)
 
     def scan(self) -> list[_Job]:
         """Every kept episode, in any session, that has no aligned copy and whose evidence allows one.
@@ -126,18 +193,11 @@ class AutoAligner:
         for path in sorted(self._output_root.glob(f"*/{MANIFEST_DIR}/episode_*.json")):
             try:
                 manifest = read_manifest(path)
-                session = path.parent.parent
-                final = (
-                    self._output_root / destination_path(manifest.assignment)
-                    if manifest.assignment
-                    else session / manifest.final_path
-                )
+                final = alignment_state.manifest_final(self._output_root, manifest)
                 job = _Job(manifest.session_id, manifest.episode_index, final)
                 groups.add(final.parent)
                 eligible = (
-                    manifest.storage_phase == "FINALIZED"
-                    and manifest.finalization == FINALIZATION_KEEP
-                    and manifest.qc_decision != QcDecision.FLAGGED_BAD.value
+                    alignment_state.kept_for_alignment(manifest)
                     and not job.aligned.exists()
                     and not job.refused_marker.exists()
                     and all(
@@ -161,17 +221,57 @@ class AutoAligner:
         """Re-queue unfinished work, then align queued episodes until cancelled; failures never stop the worker."""
         try:
             for job in await asyncio.to_thread(self.scan):
-                self._queue.put_nowait(job)
+                self._enqueue(job)
         except Exception as exc:  # noqa: BLE001 - recovery is best effort; live episodes are still aligned
             logger.warning("time-alignment recovery failed: %s", exc)
         while True:
             job = await self._queue.get()
+            self._current = job.final
             try:
-                await self._align_holding(job)
-            except Exception as exc:  # noqa: BLE001 - one episode's failure must not end the worker
-                logger.warning("%s episode %d was not time-aligned: %s", job.session_id, job.episode_index, exc)
+                await self._attempt(job)
             finally:
+                # Whatever ended the attempt, a shutdown included: the take is in nobody's hand any more.
+                self._current = None
+                self._queued.discard(job.final)
                 self._queue.task_done()
+            await self._settled(job)
+
+    async def _attempt(self, job: _Job) -> None:
+        """Align one queued episode and file what became of the attempt; a failure never ends the worker."""
+        try:
+            await asyncio.to_thread(self._refresh_last, job.final)
+            await self._align_holding(job)
+            # A copy ends the count of failed attempts, as a refusal does.
+            await asyncio.to_thread(alignment_state.clear_failure, job.final)
+        except Exception as exc:  # noqa: BLE001 - one episode's failure must not end the worker
+            logger.warning("%s episode %d was not time-aligned: %s", job.session_id, job.episode_index, exc)
+            await self._file(job, exc)
+
+    async def _file(self, job: _Job, exc: Exception) -> None:
+        """Record a failed attempt beside the take's copies, so that its state outlasts this run. A refusal
+        has its marker and is not a failure; an attempt that never reached the child is one."""
+        refused = isinstance(exc, _NotAligned) and exc.kind is None
+        kind = exc.kind if isinstance(exc, _NotAligned) else alignment_state.NOT_STARTED
+        try:
+            if refused:
+                await asyncio.to_thread(alignment_state.clear_failure, job.final)
+            else:
+                await asyncio.to_thread(alignment_state.note_failure, job.final, kind)
+        except OSError as failure:
+            # The take is left as it is: with no record it reads as waiting, and the next start takes it.
+            logger.warning(
+                "%s episode %d: the failed alignment could not be recorded: %s",
+                job.session_id,
+                job.episode_index,
+                type(failure).__name__,
+            )
+
+    async def _settled(self, job: _Job) -> None:
+        """After an attempt: show the last kept take as the disk now has it. Never ends the worker."""
+        try:
+            await asyncio.to_thread(self._refresh_last, job.final)
+        except Exception as exc:  # noqa: BLE001 - the page's copy of one take's state is not worth the worker
+            logger.warning("the last take's alignment state could not be read: %s", type(exc).__name__)
 
     async def _align_holding(self, job: _Job) -> None:
         """Align one episode while holding its session's lock, so its labels cannot change under the copy."""
@@ -235,7 +335,7 @@ class AutoAligner:
         finally:
             self._process = None
         reason = stderr.decode(errors="replace").strip()
-        if process.returncode == 1:
+        if process.returncode == _REFUSED_STATUS:
             # Exit 1 is a refusal, which is the same every time, so remember it instead of retrying at every start;
             # any other failure stays retryable: an unreadable manifest, a killed child, and a session file
             # written in a layout newer than this software reads (the tool's status 3), which the take is
@@ -243,7 +343,9 @@ class AutoAligner:
             job.refused_marker.parent.mkdir(parents=True, exist_ok=True)
             job.refused_marker.write_text(reason + "\n", encoding="utf-8")
         if process.returncode != 0:
-            raise RuntimeError(reason or f"aligner exited with status {process.returncode}")
+            refused = process.returncode == _REFUSED_STATUS
+            kind = None if refused else _FAILURE_KINDS.get(process.returncode, alignment_state.STOPPED)
+            raise _NotAligned(reason or f"aligner exited with status {process.returncode}", kind)
         # The tool's one line says how many frames were kept and what camera lag was taken off: nothing else
         # in this log would show a take that was aligned without the lag.
         said = stdout.decode(errors="replace").strip()

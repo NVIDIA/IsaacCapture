@@ -767,6 +767,9 @@ class _FakeAligner:
     def note_video_sources(self, recorded, qualified):
         self.noted = (recorded, qualified)
 
+    def last_take_state(self, episode_id):
+        return {"state": "waiting", "note": None, "asked_of": episode_id}
+
     async def run(self):
         import asyncio
 
@@ -876,6 +879,9 @@ async def test_the_kept_hook_is_the_aligner_and_the_result_hook_is_left_alone(mo
         assert coordinator.on_episode_kept == aligner.submit
         coordinator.on_episode_result("result")
         assert previous_calls == ["result"] and aligner.submitted == []
+        # The day's report and the last take's outcome ask this same aligner what became of a take.
+        assert app.state.aligner is aligner
+        assert app.state.recording_context.alignment("s/episode_0")["asked_of"] == "s/episode_0"
 
 
 async def test_a_kept_result_emitted_while_the_recorder_closes_is_aligned_before_the_aligner_closes(
