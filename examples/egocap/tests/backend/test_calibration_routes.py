@@ -26,7 +26,7 @@ from fastapi.testclient import TestClient
 from egocap.calibration import files, rectification_files, station_store
 from egocap.calibration.board import BoardSpec
 from egocap.recording.episode_layout import write_episode_attributes
-from egocap_web import calibration_routes, rectification_routes
+from egocap_web import calibration_routes, rectification_routes, rectification_service
 from egocap_web.app import app as real_app
 from egocap_web.calibration_frames import WatchedLiveKitSource
 from egocap_web.calibration_service import ANOTHER_SOLVE, BATCH_ENDED, NO_TRACKING_RECORDED, CalibrationService
@@ -713,6 +713,10 @@ def test_the_real_application_serves_every_calibration_route_and_each_asks_for_t
         client.put("/api/operator-settings", json={"camera_roles": {"ego": "head_human_camera"}}, headers=auth)
         overview = client.get(ROOT, headers=auth)
         assert overview.status_code == 200 and overview.json()["last_camera_take"] is None
+        # The listing was planned on the planning worker, which the application lets go when it stops.
+        assert client.get(f"{ROOT}/rectification", headers=auth).status_code == 200
+        assert rectification_service._PLANNER is not None
+    assert rectification_service._PLANNER is None
 
 
 def test_the_real_application_records_a_calibration_take_and_gives_the_operators_task_back(

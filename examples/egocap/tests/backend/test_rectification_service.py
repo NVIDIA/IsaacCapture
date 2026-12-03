@@ -62,6 +62,7 @@ from egocap_web.rectification_service import (
     read_plans,
     record_size_problem,
     recorded_rectification,
+    release_planner,
     restarts_waiting,
     role_camera,
     standing,
@@ -1157,6 +1158,35 @@ async def test_file_work_and_planning_run_one_at_a_time_on_a_worker_of_their_own
 
     await asyncio.gather(*(planned(work) for _ in range(4)))
     assert most == [1, 1, 1, 1]
+
+
+async def test_the_planning_worker_let_go_drops_what_waits_and_a_later_plan_gets_a_new_worker():
+    """When the application stops, plans waiting their turn are not made for nobody, the plan under way is not
+    waited for, and an application started later in the process still has a worker."""
+    from egocap_web import rectification_service
+
+    started, finish = threading.Event(), threading.Event()
+
+    def under_way() -> str:
+        started.set()
+        finish.wait(10)
+        return threading.current_thread().name
+
+    first = asyncio.ensure_future(planned(under_way))
+    await asyncio.to_thread(started.wait, 10)
+    waiting = asyncio.ensure_future(planned(lambda: "made for nobody"))
+    await asyncio.sleep(0)
+    before = rectification_service._PLANNER
+    release_planner()
+    assert rectification_service._PLANNER is None
+    with pytest.raises(asyncio.CancelledError):
+        await waiting
+    # Let go a second time, with none held, is nothing.
+    release_planner()
+    assert await planned(lambda: 7) == 7
+    assert rectification_service._PLANNER not in (None, before)
+    finish.set()
+    assert (await first).startswith("egocap-planning")
 
 
 async def test_an_oversample_is_checked_by_the_planner_saved_listed_and_used_by_the_preview(station, output):

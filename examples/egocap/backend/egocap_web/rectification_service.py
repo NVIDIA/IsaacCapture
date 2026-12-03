@@ -28,6 +28,7 @@ import json
 import logging
 import math
 import os
+import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -141,9 +142,11 @@ _MAX_LISTED_DIRECTORIES = 50_000
 #: starts a decoder; a station that changed its picture size has a run of takes of the old one to pass over.
 _MAX_OPENED_TAKES = 32
 
-#: The one worker planning runs on, for the whole process. Not the default executor: a burst of previews would
-#: fill that with threads waiting their turn, and the recorder converts every sample of a take on it.
-_PLANNER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="egocap-planning")
+#: The one worker planning runs on, for the whole process; made at first use and again after
+#: ``release_planner``. Not the default executor: a burst of previews would fill that with threads waiting
+#: their turn, and the recorder converts every sample of a take on it.
+_PLANNER: ThreadPoolExecutor | None = None
+_PLANNER_LOCK = threading.Lock()
 #: What was last said in the log about each plan file, so a file that stays damaged is not said at every read.
 _SAID: dict[Path, str] = {}
 #: The planner's last word on each role's saved choice, by calibration directory and role, with what it was
@@ -153,10 +156,30 @@ _VERDICTS: dict[tuple[Path, str], tuple[str, tuple[str | None, tuple[str, ...]]]
 T = TypeVar("T")
 
 
+def _planner() -> ThreadPoolExecutor:
+    """The planning worker, made when there is none."""
+    global _PLANNER
+    with _PLANNER_LOCK:
+        if _PLANNER is None:
+            _PLANNER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="egocap-planning")
+        return _PLANNER
+
+
+def release_planner() -> None:
+    """Let the planning worker go, when the application stops: plans still waiting their turn are dropped, and
+    the one being made is not waited for. A plan asked for afterwards gets a new worker, so an application
+    started later in the same process plans as the first did."""
+    global _PLANNER
+    with _PLANNER_LOCK:
+        planner, _PLANNER = _PLANNER, None
+    if planner is not None:
+        planner.shutdown(wait=False, cancel_futures=True)
+
+
 async def planned(work: Callable[..., T], *arguments: Any) -> T:
     """Run file work that may make a plan on the planning worker, one piece at a time, and wait for it without
     holding a thread of the default executor."""
-    return await asyncio.get_running_loop().run_in_executor(_PLANNER, work, *arguments)
+    return await asyncio.get_running_loop().run_in_executor(_planner(), work, *arguments)
 
 
 # --- what a recorded take says was done to its video ----------------------------------------------------------

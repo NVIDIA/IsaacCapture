@@ -69,7 +69,7 @@ from .recording_command import RecordingContext, interrupted_take
 from .recording_session import CoordinatorBusyError, RecordingSessionCoordinator, TaskContext
 from .recordings import router as recordings_router
 from .rectification_routes import router as rectification_router
-from .rectification_service import RectificationService
+from .rectification_service import RectificationService, release_planner
 from .session_locks import SessionLocks
 from .settings_routes import EffectiveSettings
 from .settings_routes import router as settings_router
@@ -813,6 +813,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await asyncio.gather(*duties, return_exceptions=True)
         # A camera solve runs in a worker thread: it is told to stop, and waited for no longer than a moment.
         await calibration.aclose()
+        # Previews and listings still waiting for the planning worker are of no use to a page that is gone.
+        release_planner()
         try:
             if visualization is not None:
                 await visualization.stop()
