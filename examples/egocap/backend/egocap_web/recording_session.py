@@ -274,6 +274,8 @@ class RecordingSessionCoordinator:
         self._output_scan = OutputScan() if watch_seconds is None else OutputScan(watch_seconds=watch_seconds)
         # The one read that follows a read which saw a session for the first time, a watch time later.
         self._second_look: asyncio.Task[None] | None = None
+        # The reads an owned operation asked for and did not wait for; held so they are not collected mid-run.
+        self._asked_reads: set[asyncio.Task[None]] = set()
         # The kind of failure of the last read that could not be done, so that a read repeated every few
         # seconds reports a standing problem once.
         self._scan_failure: str | None = None
@@ -925,8 +927,8 @@ class RecordingSessionCoordinator:
                 service.discard_pending(episode_id) if discard else service.recover_episode(episode_id)
             )
         finally:
-            # The second service exists for this one step: it is closed whatever happened, and the list is read
-            # again so it shows what the take is now. Neither may hide what the step did.
+            # The second service exists for this one step: it is closed whatever happened, and a read is asked
+            # for so the list shows what the take is now. Neither may hide what the step did.
             try:
                 closed = await service.close()
                 if not closed.released:
@@ -937,8 +939,8 @@ class RecordingSessionCoordinator:
                     # this its own beat would hide the session's other takes for a watch time.
                     self._output_scan.note_closed(session_path)
             finally:
-                await self.refresh_pending()
-        # What the step did is reported whatever became of the read.
+                self._refresh_pending_soon()
+        # What the step did is reported without waiting for the read.
         self._forget_earlier(result)
         self._emit_result(result)
         return result
@@ -1035,6 +1037,16 @@ class RecordingSessionCoordinator:
             if self._output_scan.first_looks() and (self._second_look is None or self._second_look.done()):
                 self._second_look = asyncio.create_task(self._look_again(self._output_scan.watch_seconds))
 
+    def _refresh_pending_soon(self) -> None:
+        """Start a read of the takes left behind without waiting for it.
+
+        For an owned operation: awaited there, the read queues behind one in flight and Record stays refused
+        for as long as a slow output takes to walk.
+        """
+        task = asyncio.create_task(self.refresh_pending())
+        self._asked_reads.add(task)
+        task.add_done_callback(self._asked_reads.discard)
+
     async def _look_again(self, delay: float) -> None:
         """Read the output once more after ``delay``: the second look at the sessions just seen for the first
         time, which is the one that can list their takes."""
@@ -1077,6 +1089,7 @@ class RecordingSessionCoordinator:
         service = self._service
         if service is not None:
             session = service.snapshot().session
+            left = service.pending_episodes()
             close_result = await service.close()
             if not close_result.released:
                 # self._service deliberately stays pointing at the
@@ -1091,8 +1104,14 @@ class RecordingSessionCoordinator:
                 # The beat that just stopped was this process's own, so the session needs no second look.
                 self._output_scan.note_closed(session.session_path)
             # A take the closed session left pending is now an earlier session's, reachable only by this list.
-            # The read is best effort: the batch rotates whether or not the output could be read.
-            await self.refresh_pending()
+            # It is put there as it was last known and a read is asked for, not awaited: the batch rotates
+            # whether or not the output can be read, and without waiting behind a read in flight.
+            known = {p.episode_id for p in self._earlier_pending or ()}
+            self._earlier_pending = (
+                *(self._earlier_pending or ()),
+                *(p for p in left if p.episode_id not in known),
+            )
+            self._refresh_pending_soon()
         if self.on_batch_rotated is not None:
             self.on_batch_rotated()
 
@@ -1112,6 +1131,8 @@ class RecordingSessionCoordinator:
             return await asyncio.shield(self._close_task)
         if self._second_look is not None:
             self._second_look.cancel()
+        for read in tuple(self._asked_reads):
+            read.cancel()
         self._closing = True
         self._final_close = final
         self._close_task = asyncio.create_task(self._close_impl())
