@@ -837,7 +837,10 @@ def test_the_real_application_keeps_a_tools_take_the_capture_checks_reject_or_se
             assert record["outcome"] == "ok", record["reason"]
             time.sleep(FAULT_TAKE_SECONDS)
             judged = page("stop_episode", episode_id=record["snapshot"]["current_episode_id"])
-            result = judged["snapshot"]["last_result"]
+            # Answered with the take safe on disk; the judgement follows.
+            assert judged["snapshot"]["last_result"]["outcome"] == "checking"
+            client.portal.call(context.coordinator.verdicts_published)
+            result = context.snapshot()["last_result"]
             assert (result["outcome"], result["qc_decision"], result["media_removed"]) == from_the_page
             assert manifest(result["episode_id"])["capture_checks_exempt"] is False
     finally:
@@ -928,9 +931,9 @@ def test_the_real_application_holds_a_tools_take_only_for_the_devices_it_records
             judged = page("start_episode")
             assert judged["outcome"] == "ok", judged["reason"]
             time.sleep(FAULT_TAKE_SECONDS)
-            result = page("stop_episode", episode_id=judged["snapshot"]["current_episode_id"])["snapshot"][
-                "last_result"
-            ]
+            assert page("stop_episode", episode_id=judged["snapshot"]["current_episode_id"])["outcome"] == "ok"
+            client.portal.call(context.coordinator.verdicts_published)
+            result = context.snapshot()["last_result"]
             assert (result["outcome"], result["qc_decision"], result["media_removed"]) == (
                 "rejected",
                 "REJECTED_CAMERA",

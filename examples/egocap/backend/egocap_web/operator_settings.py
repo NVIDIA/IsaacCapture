@@ -157,6 +157,10 @@ class OperatorSettings:
     #: Whether a station in use is held from recording while a calibration file of its cameras is missing.
     #: Off by default: calibration files are optional unless the deployment requires them.
     require_calibration: bool = False
+    #: Whether the backend time-aligns kept takes by itself, on a station whose file names an index camera.
+    #: On by default: aligned copies are what those who use the recordings usually want, and a station that
+    #: never touched the switch behaves as it always did.
+    auto_align: bool = True
 
     def to_json(self) -> dict[str, Any]:
         """The wire form, with the accepted camera types and roles so the page needs no second copy of either."""
@@ -169,6 +173,7 @@ class OperatorSettings:
             "task_file": self.task_file,
             "preselected_task": self.preselected_task,
             "require_calibration": self.require_calibration,
+            "auto_align": self.auto_align,
         }
 
     def stored(self) -> dict[str, Any]:
@@ -183,6 +188,9 @@ class OperatorSettings:
         if self.camera_labels:
             # Written only when a camera is labelled, so settings without labels store what they always did.
             record["camera_labels"] = dict(self.camera_labels)
+        if not self.auto_align:
+            # Written only when switched off, for the same reason.
+            record["auto_align"] = False
         return record
 
     def updated(self, changes: dict[str, Any]) -> OperatorSettings:
@@ -191,6 +199,9 @@ class OperatorSettings:
         merged = self.stored()
         partial = ("camera_roles", "camera_labels")
         merged.update({key: changes[key] for key in merged if key in changes and key not in partial})
+        # Stored only while it is off, so it is taken from the change by name.
+        if "auto_align" in changes:
+            merged["auto_align"] = changes["auto_align"]
         # A catalog change must not preserve a task from its predecessor.
         if merged["task_file"] != self.task_file and "preselected_task" not in changes:
             merged["preselected_task"] = None
@@ -285,8 +296,13 @@ def _parse(raw: Any) -> OperatorSettings:
     require_calibration = raw.get("require_calibration", False)
     if not isinstance(require_calibration, bool):
         raise OperatorSettingsError("require_calibration must be true or false")
+    # Absent in a file that never switched it off, which keeps the default: on.
+    auto_align = raw.get("auto_align", True)
+    if not isinstance(auto_align, bool):
+        raise OperatorSettingsError("auto_align must be true or false")
     return OperatorSettings(
         require_calibration=require_calibration,
+        auto_align=auto_align,
         camera_type=camera_type,
         camera_roles=parse_camera_roles(raw.get("camera_roles")),
         camera_labels=clean_camera_labels(raw.get("camera_labels")),
@@ -327,6 +343,15 @@ class OperatorSettingsStore:
             return self.load().require_calibration
         except (OperatorSettingsError, OSError):
             return False
+
+    def auto_align_on(self) -> bool:
+        """Whether the backend time-aligns kept takes by itself. Settings that cannot be read keep the default,
+        on: an unreadable file must not stop takes from being aligned. Reads the file, so not for the event
+        loop."""
+        try:
+            return self.load().auto_align
+        except (OperatorSettingsError, OSError):
+            return True
 
     def save(self, settings: OperatorSettings) -> None:
         """Write the settings, through a temporary file so a crash never leaves a half-written one."""
@@ -424,6 +449,9 @@ def _effective(request: Request, settings: OperatorSettings) -> dict[str, Any]:
             camera_roles=dict(selected.camera_roles),
             camera_labels=dict(selected.camera_labels),
         )
+    # Whether the switch for time alignment has anything to switch: a station whose file names no index camera
+    # aligns nothing either way, and the page says so beside the switch.
+    payload["auto_align_available"] = getattr(request.app.state, "aligner", None) is not None
     return payload
 
 
@@ -511,6 +539,10 @@ async def write_operator_settings(request: Request) -> JSONResponse:
     except OSError:
         logger.exception("Could not save operator settings")
         return JSONResponse({"detail": "could not save operator settings"}, status_code=503, headers=_NO_STORE)
+    aligner = getattr(request.app.state, "aligner", None)
+    if "auto_align" in body and aligner is not None:
+        # Told at once, so switching it on takes up the takes kept meanwhile without waiting for its next look.
+        await aligner.settings_changed()
     return JSONResponse({**_effective(request, settings), "moved": list(moved)}, headers=_NO_STORE)
 
 

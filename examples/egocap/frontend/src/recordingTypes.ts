@@ -33,7 +33,7 @@ export type RecordingEpisodePhase =
  * `flagged` and `quarantined` were both marked bad by the capture checks, the first left with its session and the
  * second set apart; `rejected` lost its media, `rejected_data_kept` did not; `interrupted` waits to be recovered
  * or discarded. */
-export type TakeOutcome = "kept" | "flagged" | "quarantined" | "rejected" | "rejected_data_kept" | "discarded" | "interrupted";
+export type TakeOutcome = "kept" | "flagged" | "quarantined" | "rejected" | "rejected_data_kept" | "discarded" | "interrupted" | "checking";
 
 /** A take's outcome as the page shows it: one the backend named, or `unknown` when its report is not one this
  * page can vouch for. Nothing but a report that says `kept` and agrees with itself is ever shown as kept. */
@@ -50,6 +50,19 @@ export interface RecordingBatchIdentity {
 export interface RecordingEpisodeIdentity {
   batchId: string;
   episodeId: string;
+}
+
+/** Whether the last take has its time-aligned copy, in the backend's words. It goes on changing after the take's
+ * outcome is final: the copy is made in the background. */
+export interface TakeAlignmentSummary {
+  /** `waiting`, `aligning`, `aligned`, `failed`, `refused` or `not_needed`, or a word this page does not know. */
+  state: string;
+  /** The backend's word for the state; null when it sent none. */
+  word: string | null;
+  /** Why, in one sentence, for a take that failed, was refused or is not needed; null otherwise. */
+  reason: string | null;
+  /** For a failed take: how often it was tried and when it is tried next; null otherwise. */
+  note: string | null;
 }
 
 /** What became of the take that last ended, or of the pending take that was last recovered or discarded. Every
@@ -81,6 +94,9 @@ export interface EpisodeResultSummary {
    * recording stops. Carried on this existing fact rather than a second
    * parallel completion record. */
   durationMs: number;
+  /** Whether the take's time-aligned copy was made; null for a take with none to make (one that was not kept),
+   * and from a station that does not time-align its takes. */
+  alignment: TakeAlignmentSummary | null;
 }
 
 /** How far a waiting take got, in the backend's words: cut off while it was being written; written but not judged;
@@ -161,6 +177,9 @@ export interface RecordingSnapshot {
    * instead of inventing a local basis from whenever that viewer happened
    * to observe "recording". */
   currentEpisodeElapsedMs: number | null;
+  /** True from the instant the current take stopped taking data until its result is known: it is being drained,
+   * sealed and checked (or removed), and `currentEpisodeElapsedMs` stands still. See takeClock.ts. */
+  currentEpisodeEnding: boolean;
   taskText: string | null;
   /** Optional free-text details the operator attached to the task; "" when none. */
   taskDetails: string;
@@ -187,6 +206,12 @@ export interface RecordingSnapshot {
   rejectedCount: number;
   /** What became of the take that last ended or was last resolved; null in a batch with none yet. */
   lastResult: EpisodeResultSummary | null;
+  /** The batch's takes that are safe on disk and whose checks have not ended, in the order recorded. Record is
+   * offered while they are checked; each one's outcome follows. */
+  checkingTakes: readonly string[];
+  /** The outcomes that came in after Record was offered again and were not simply "kept", oldest first, for the
+   * whole batch: a take rejected while the next one was recorded is still said here. */
+  checkedTakes: readonly EpisodeResultSummary[];
   /** Every take that waits for the operator: first the open session's unresolved one, then its takes the
    * integrity check rejected with their data kept, then what earlier sessions of this station left behind, which
    * can be many and of any day. */

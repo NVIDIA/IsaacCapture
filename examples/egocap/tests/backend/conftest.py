@@ -8,11 +8,13 @@ nothing here)."""
 
 from __future__ import annotations
 
+import faulthandler
 import sys
 from pathlib import Path
 
 import pytest
 import trustme
+from _pytest.faulthandler import fault_handler_stderr_fd_key
 
 from egocap_web import upload_keychain
 from tests.backend import upload_fakes  # noqa: F401 - imported here so it keeps the real keychain listing
@@ -22,6 +24,29 @@ from tests.support.s3_stand_in import Key, StandIn
 # package, so it needs its directory on sys.path to import by name.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from build_support import RECORDINGS_FRONTEND_DIR, build_frontends  # noqa: E402
+
+#: The longest a test that starts the aligner's child may take, its setup and teardown included. Such a test
+#: waits for a process; one that waits for ever would hold the whole run without a word.
+_CHILD_TEST_LIMIT_SECONDS = 300.0
+#: The test files whose tests run the aligner's worker: with its stand-in child, or with the real tool.
+_ALIGNER_TEST_FILES = ("test_alignment_", "test_auto_align")
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_protocol(item: pytest.Item):
+    """End the run, with every thread's stack printed, when a test that starts a child process stalls: a
+    failure someone can read, where a hang says nothing. Other tests are left as they are."""
+    # By file, not by fixture: some of them start the real tool through the worker and use no stand-in.
+    if not item.path.name.startswith(_ALIGNER_TEST_FILES):
+        return (yield)
+    # Onto the stream pytest set aside for its own fault handler before it began to capture: anything written
+    # to the captured one is lost when the run ends this way.
+    stream = item.config.stash.get(fault_handler_stderr_fd_key, sys.__stderr__)
+    faulthandler.dump_traceback_later(_CHILD_TEST_LIMIT_SECONDS, exit=True, file=stream)
+    try:
+        return (yield)
+    finally:
+        faulthandler.cancel_dump_traceback_later()
 
 
 @pytest.fixture(autouse=True)

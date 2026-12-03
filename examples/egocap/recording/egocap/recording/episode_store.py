@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -307,13 +308,24 @@ class EpisodeStore:
         call would wrongly look successful, so the failure stays recorded for seal and abort.
         """
         if self._release_failures is None:
-            failures = {}
-            for name, writer in self._writers.items():
+
+            def release(writer: Any) -> str | None:
+                """Finish one encoder; what it raised is returned, so one failure hides no other."""
                 try:
                     writer.release()
                 except Exception as exc:  # noqa: BLE001 - record every encoder failure, report them together
-                    failures[name] = str(exc)
-            self._release_failures = failures
+                    return str(exc)
+                return None
+
+            # A release waits for its encoder process to write out its file. The cameras' encoders are separate
+            # processes, so they are waited for together: the wait is the slowest one's, not their sum.
+            with ThreadPoolExecutor(
+                max_workers=len(self._writers) or 1, thread_name_prefix="encoder-release"
+            ) as pool:
+                outcomes = list(pool.map(release, self._writers.values()))
+            self._release_failures = {
+                name: failure for name, failure in zip(self._writers, outcomes, strict=True) if failure is not None
+            }
         return self._release_failures
 
     def seal(self) -> dict[str, int]:

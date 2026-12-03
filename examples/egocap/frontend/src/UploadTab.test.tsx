@@ -364,6 +364,20 @@ describe("the Upload tab", () => {
     expect(document.body.textContent?.split(said)).toHaveLength(2);
   });
 
+  it("says with the state how many kept takes are uploaded without a time-aligned copy, also once the batch reads uploaded", async () => {
+    const said = "2 kept takes have no time-aligned copy, so they are uploaded without one. End of day says which and why.";
+    await renderTab(uploadAnswer("up_to_date", { unaligned_note: said }));
+    expect(within(stateLine()).getByText(said)).toBeTruthy();
+    // It is the backend's sentence as sent: the page composes no count of its own.
+    expect(document.body.textContent?.split(said)).toHaveLength(2);
+  });
+
+  it("says nothing of takes without a copy when the backend has none to name, or is of a version that does not say", async () => {
+    await renderTab("up_to_date");
+    expect(uploadAnswer("up_to_date").unaligned_note).toBeNull();
+    expect(document.body.textContent).not.toMatch(/time-aligned copy, so/);
+  });
+
   it("says nothing of unmarked takes when the backend has none to name, or is of a version that does not say", async () => {
     await renderTab("waiting");
     expect(uploadAnswer("waiting").unmarked_note).toBeNull();

@@ -297,7 +297,7 @@ class Recorder:
         self.operation = None
         return self.finish(disposition)
 
-    async def stop_episode(self, episode_id: str) -> EpisodeResult:
+    async def stop_episode(self, episode_id: str, *, wait_for_verdict: bool = True) -> EpisodeResult:
         return await self._end("stopping", episode_id, self.disposition)
 
     async def discard_episode(self, episode_id: str) -> EpisodeResult:
@@ -3426,6 +3426,7 @@ async def test_takes_recorded_after_an_install_are_in_a_new_session_that_holds_t
     assert started["outcome"] == "ok", started["reason"]
     episode_id = started["snapshot"]["current_episode_id"]
     await handle_recording_command(page_command(world, "stop_episode", episode_id=episode_id), world.context)
+    await world.context.coordinator.verdicts_published()
     take = kept_take(world)
     assert take.parent != before and not (before / name).exists()
     installed = (world.calibration / name).read_bytes()
@@ -3446,7 +3447,9 @@ async def test_an_install_while_the_real_recorder_writes_a_take_leaves_that_take
     stopped = await handle_recording_command(
         page_command(world, "stop_episode", episode_id=episode_id), world.context
     )
-    assert stopped["snapshot"]["last_result"]["disposition"] == "KEPT"
+    assert stopped["snapshot"]["last_result"]["disposition"] == "CHECKING"
+    await world.context.coordinator.verdicts_published()
+    assert world.context.snapshot()["last_result"]["disposition"] == "KEPT"
 
 
 async def test_a_calibration_take_stopped_on_the_recording_page_gives_the_task_back_in_that_reply(real):
@@ -4251,6 +4254,7 @@ async def test_a_take_recorded_after_a_partly_failed_install_carries_the_part_th
     assert started["outcome"] == "ok", started["reason"]
     episode_id = started["snapshot"]["current_episode_id"]
     await handle_recording_command(page_command(world, "stop_episode", episode_id=episode_id), world.context)
+    await world.context.coordinator.verdicts_published()
     take = kept_take(world)
     assert take.parent != before
     assert (take.parent / name).read_bytes() == (world.calibration / name).read_bytes()

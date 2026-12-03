@@ -21,7 +21,7 @@ from egocap.recording.episode_layout import read_manifest
 from egocap_web import calibration_routes
 from egocap_web.recording_command import RecordingContext, handle_recording_command, parse_recording_command
 from recording_service import Disposition, QcDecision
-from tests.backend.qc_takes import CAMERA_NAME, make_coordinator, offer, take_frames
+from tests.backend.qc_takes import CAMERA_NAME, make_coordinator, offer, take_frames, with_verdict
 from tests.backend.test_calibration_service import CAMERA_TAKE, GLOVE_TAKE, World
 
 TOKEN = "<test-token>"
@@ -61,7 +61,8 @@ async def test_the_pages_start_command_can_never_make_a_take_exempt(tmp_path):
             "exempt_from_capture_checks": True,
             "calibration": True,
         }
-        return await handle_recording_command(parse_recording_command(raw), context)
+        reply = await handle_recording_command(parse_recording_command(raw), context)
+        return await with_verdict(context, reply) if action == "stop_episode" else reply
 
     # Whatever the payload claims, the handler starts the take with no flag at all.
     started = await send(
@@ -119,6 +120,10 @@ def test_no_field_sent_to_the_calibration_routes_or_with_a_command_decides_which
             client.portal.call(offer, coordinator, take_frames(**DEFECTIVE))
             stopped = client.post("/api/calibration/recording/stop", json=claims, headers=auth).json()
             assert (stopped["phase"], stopped["problem"]) == ("saved", None), stopped
+            # A tool's stop, the glove offset tool's as the headset tool's, is answered with the verdict itself:
+            # the take is filed when the reply comes, and nothing of it is left being checked.
+            assert manifest(stopped["take"]).storage_phase == "FINALIZED"
+            assert coordinator.takes_being_checked() == () and context.checking_takes == []
             assert manifest(stopped["take"]).capture_checks_exempt is True
             assert manifest(stopped["take"]).qc_decision == "SKIPPED"
 
@@ -140,7 +145,7 @@ def test_no_field_sent_to_the_calibration_routes_or_with_a_command_decides_which
         assert started["outcome"] == "ok", started["reason"]
         client.portal.call(offer, coordinator, take_frames(**DEFECTIVE))
         stopped = send("stop_episode", episode_id=started["snapshot"]["current_episode_id"])
-        result = stopped["snapshot"]["last_result"]
+        result = client.portal.call(with_verdict, context, stopped)["snapshot"]["last_result"]
         assert (result["outcome"], result["qc_decision"], result["media_removed"]) == (
             "rejected",
             "REJECTED_CAMERA",

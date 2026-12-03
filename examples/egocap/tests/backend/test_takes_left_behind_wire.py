@@ -34,7 +34,16 @@ from egocap.recording.episode_layout import read_manifest
 from egocap.recording.episode_store import EpisodeStore
 from egocap_web import recording_adapter
 from egocap_web.recording_command import RecordingContext, handle_recording_command, parse_recording_command
-from tests.backend.qc_takes import CAMERA, changed, config_factory, make_coordinator, offer, take_frames, tree
+from tests.backend.qc_takes import (
+    CAMERA,
+    changed,
+    config_factory,
+    make_coordinator,
+    offer,
+    take_frames,
+    tree,
+    with_verdict,
+)
 
 TOKEN = "<test-token>"
 OTHER_CAMERA = SimpleNamespace(name="wrist_camera", width=64, height=48, fps=30.0)
@@ -72,7 +81,9 @@ async def _send(context: RecordingContext, action: str, **payload) -> dict:
             "control_token": TOKEN,
         }
     )
-    return await handle_recording_command(command, context)
+    reply = await handle_recording_command(command, context)
+    # What a take's checks made of it is published after its stop is answered: these tests read the verdict.
+    return await with_verdict(context, reply) if action == "stop_episode" else reply
 
 
 async def _take(context: RecordingContext, frames=None) -> dict:

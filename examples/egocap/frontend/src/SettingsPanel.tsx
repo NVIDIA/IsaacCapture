@@ -838,6 +838,9 @@ export function SettingsPanel({
   /** Save whether calibration files are required, and show the saved value. */
   const saveRequireCalibration = (required: boolean): Promise<void> =>
     controlToken === null ? Promise.resolve() : backend.saveOperator(controlToken, { require_calibration: required }).then((saved) => updateStationSetup((value) => ({ ...value, operator: saved })));
+  /** Save whether kept takes are time-aligned automatically, and show the saved value. */
+  const saveAutoAlign = (on: boolean): Promise<void> =>
+    controlToken === null ? Promise.resolve() : backend.saveOperator(controlToken, { auto_align: on }).then((saved) => updateStationSetup((value) => ({ ...value, operator: saved })));
 
   return (
     <>
@@ -870,7 +873,7 @@ export function SettingsPanel({
           <div className="settings-content-body">
             {stationSetup.kind === "loaded" && stationSetup.value.operator.warning && <p className="settings-note tone-warning">{stationSetup.value.operator.warning}</p>}
             {tab === "station" && <StationTab stationSetup={stationSetup} setup={setup} controlToken={controlToken} backend={backend} cameraSources={cameraSources} liveKitStreams={liveKitStreams} renderPicture={renderPicture} setupUnread={setupUnread} onReload={reloadStationSetup} onStations={setStations} onSetup={updateStationSetup} />}
-            {tab === "devices" && <DevicesTab setup={setup} controlToken={controlToken} loadSetup={backend.loadSetup} stationSetup={stationSetup} saveRequireCalibration={saveRequireCalibration} onOpenTool={onOpenTool} focusTool={focusTool} />}
+            {tab === "devices" && <DevicesTab setup={setup} controlToken={controlToken} loadSetup={backend.loadSetup} stationSetup={stationSetup} saveRequireCalibration={saveRequireCalibration} saveAutoAlign={saveAutoAlign} onOpenTool={onOpenTool} focusTool={focusTool} />}
             {tab === "tasks" && <TasksTab stationSetup={stationSetup} controlToken={controlToken} backend={backend} onSetup={updateStationSetup} />}
             {tab === "upload" && <UploadTab controlToken={controlToken} operatorName={operatorName} onQuestionChange={setQuestionOpen} backend={uploadBackend} />}
             {tab === "display" && <DisplayTab sidebarWidth={sidebarWidth} sidebarDefault={sidebarDefault} onResetSidebar={onResetSidebar} sidebarOpen={sidebarOpen} onSidebarOpen={onSidebarOpen} handViewShown={handViewShown} onHandViewShown={onHandViewShown} />}

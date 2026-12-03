@@ -73,6 +73,35 @@ export interface TakeUpload {
   word: string | null;
 }
 
+/** Whether a take has its time-aligned copy. Every sentence in it was composed by the backend. */
+export interface TakeAlignment {
+  /** `waiting`, `aligning`, `aligned`, `failed` (an attempt did not finish; it is tried again), `refused` (the
+   * aligner decided the take cannot be aligned; nothing tries it again by itself), `not_needed` (a take that is
+   * never aligned) or `switched_off` (left alone because the station has time alignment switched off), or a word
+   * this page does not know. */
+  state: string;
+  /** The column's word for the state; null from a backend that sends none, and the state is then shown as it came. */
+  word: string | null;
+  /** Why, in one sentence, for a take that failed, was refused or is not needed; null otherwise. */
+  reason: string | null;
+  /** For a failed take: how often it was tried and when it is tried next; null otherwise. */
+  note: string | null;
+  /** Whether the take can be asked for: the backend offers it for one that failed, was refused, or was left
+   * alone while time alignment is switched off. */
+  again: boolean;
+}
+
+/** What the report says of the day's alignment as a whole. */
+export interface ReportAlignment {
+  /** How many of the day's takes failed to align or were refused. */
+  not_aligned: number;
+  /** The backend's sentence for that count; null when it is zero. */
+  note: string | null;
+  /** The backend's sentence while the station has time alignment switched off: that it is, and how many of the
+   * day's takes that left without a copy. Null while it is on, and from a backend with no such switch. */
+  off_note: string | null;
+}
+
 /** One take as the report lists it. Every sentence in it was composed by the backend. */
 export interface ReportEpisode {
   /** The take's index in its session. */
@@ -110,6 +139,9 @@ export interface ReportEpisode {
   location: string;
   /** Whether the take was uploaded; null from a backend that does not upload. */
   upload: TakeUpload | null;
+  /** Whether the take has its time-aligned copy; null for a take with no data to align, and from a station that
+   * does not time-align its takes. */
+  alignment: TakeAlignment | null;
 }
 
 /** One recording session's takes of the day. */
@@ -140,6 +172,8 @@ export interface DayReport {
    * the takes of practice batches apart: they are in none of the other three. */
   totals: { episodes: number; seconds: number; by_disposition: Tally; practice: TallyEntry };
   sessions: ReportSession[];
+  /** How many of the day's takes are left without a time-aligned copy; null from a station that aligns none. */
+  alignment: ReportAlignment | null;
 }
 
 /** `GET /api/day-report`, and with `saved` the reply to saving it. */
@@ -246,6 +280,20 @@ function parseUpload(value: unknown): TakeUpload | null {
   return { state: value.state, at: typeof value.at === "string" ? value.at : null, word: typeof value.word === "string" ? value.word : null };
 }
 
+/** Whether a take has its time-aligned copy, as sent; null when the backend does not say. */
+function parseAlignment(value: unknown): TakeAlignment | null {
+  if (!isRecord(value) || typeof value.state !== "string") return null;
+  const text = (item: unknown): string | null => (typeof item === "string" && item !== "" ? item : null);
+  return { state: value.state, word: text(value.word), reason: text(value.reason), note: text(value.note), again: value.again === true };
+}
+
+/** The day's count of takes without a time-aligned copy, as sent; null when the backend does not say. */
+function parseReportAlignment(value: unknown): ReportAlignment | null {
+  if (!isRecord(value) || typeof value.not_aligned !== "number") return null;
+  const text = (item: unknown): string | null => (typeof item === "string" && item !== "" ? item : null);
+  return { not_aligned: value.not_aligned, note: text(value.note), off_note: text(value.off_note) };
+}
+
 /** One take with the fields a backend of another version can leave out filled in, so the dialog reads them
  * without guarding. A take whose disposition is not a word is refused: it could not be shown as anything. */
 function parseEpisode(value: unknown): ReportEpisode {
@@ -260,6 +308,7 @@ function parseEpisode(value: unknown): ReportEpisode {
     media_removed: typeof value.media_removed === "boolean" ? value.media_removed : null,
     practice: value.practice === true,
     upload: parseUpload(value.upload),
+    alignment: parseAlignment(value.alignment),
   };
 }
 
@@ -284,7 +333,10 @@ export function parseReply(value: unknown): DayReportReply {
   }
   parseUptime(record.uptime);
   const totals = { ...(report.totals as unknown as DayReport["totals"]), practice: parsePractice(report.totals.practice) };
-  return { ...(value as DayReportReply), report: { ...(report as unknown as DayReport), totals, sessions: report.sessions.map(parseSession) } };
+  return {
+    ...(value as DayReportReply),
+    report: { ...(report as unknown as DayReport), totals, sessions: report.sessions.map(parseSession), alignment: parseReportAlignment(report.alignment) },
+  };
 }
 
 /** The headers of a change: the credential and the JSON type. */
@@ -330,5 +382,18 @@ export function correctStudio(controlToken: string, correction: StudioCorrection
     const body = (await response.json()) as Partial<StudioCorrectionReply>;
     if (typeof body.studio !== "string" || !Array.isArray(body.updated)) throw new SettingsParseError("studio correction reply is malformed");
     return body as StudioCorrectionReply;
+  });
+}
+
+/** Ask for a take that failed to align, or was refused, to be aligned again: its count of failed attempts starts
+ * over and it is queued behind the takes already waiting. Answers with the take's state as it then stands. The
+ * backend refuses, with a sentence, for a take in any other state. */
+export function alignAgain(controlToken: string, episodeId: string): Promise<TakeAlignment> {
+  return withTimeout(undefined, CHANGE_TIMEOUT_MS, async (signal) => {
+    const response = await fetch("/api/day-report/align", { method: "POST", signal, headers: jsonHeaders(controlToken), body: JSON.stringify({ episode_id: episodeId }) });
+    if (!response.ok) throw await failureOf(response);
+    const alignment = parseAlignment(((await response.json()) as { alignment?: unknown }).alignment);
+    if (alignment === null) throw new SettingsParseError("alignment reply is malformed");
+    return alignment;
   });
 }

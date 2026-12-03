@@ -82,6 +82,8 @@ async def _take(context: RecordingContext, **hostile) -> str:
     qc_takes.offer(context.coordinator, qc_takes.take_frames())
     stopped = await _send(context, "stop_episode", episode_id=episode_id, **hostile)
     assert stopped["outcome"] == "ok", stopped["reason"]
+    # The page's stop is answered once the take is safe; its verdict, which counts it and frees New batch, follows.
+    await qc_takes.with_verdict(context, stopped)
     return episode_id
 
 

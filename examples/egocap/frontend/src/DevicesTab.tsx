@@ -152,8 +152,56 @@ function CalibrationRequirement({
   );
 }
 
+/** What each position of the switch for time alignment means, shown under its box for the position the box is in. */
+export const ALIGNMENT_HELP = {
+  on: "On: each kept take is time-aligned in the background, and its aligned copy is written beside it.",
+  off: "Off: no take is aligned by itself, so kept takes have no aligned copy, which is what those who use the recordings usually want. End of day can still align a take on request. Switching this on again aligns the takes kept meanwhile.",
+  unavailable: "This station's file names no index camera, so no take is time-aligned here whatever this says.",
+} as const;
+
+/** The station's switch for automatic time alignment of kept takes: on unless someone switched it off. */
+function AlignmentSwitch({
+  on,
+  available,
+  controlToken,
+  save,
+}: {
+  /** The saved position. */
+  on: boolean;
+  /** Whether this station aligns takes at all; when it does not, the box says so and still saves. */
+  available: boolean;
+  controlToken: string | null;
+  /** Saves the position; resolves once the dialog shows the saved value, rejects with the backend's reason. */
+  save: (on: boolean) => Promise<void>;
+}) {
+  const [{ busy, failure }, run] = useAction();
+  // The position on its way to the backend, shown until that answers; a refusal drops it, so the box reverts.
+  const [pending, setPending] = useState<boolean | null>(null);
+  /** Send the new position and show it meanwhile. */
+  const change = (next: boolean) => {
+    setPending(next);
+    run(() => save(next).finally(() => setPending(null)));
+  };
+  // The help line describes the position the box is drawn in, so the two cannot disagree.
+  const shown = pending ?? on;
+  return (
+    <Card title="Time alignment">
+      <label className="settings-check">
+        <input type="checkbox" checked={shown} disabled={controlToken === null || busy} aria-describedby="auto-align-help" onChange={(e) => change(e.target.checked)} />
+        Time-align kept takes automatically
+      </label>
+      <p className={shown ? "settings-note" : "settings-note tone-warning"} id="auto-align-help">
+        {shown ? ALIGNMENT_HELP.on : ALIGNMENT_HELP.off}
+      </p>
+      {!available && <p className="settings-note">{ALIGNMENT_HELP.unavailable}</p>}
+      {failure !== null && <p className="settings-note tone-warning">Not saved: {failure}</p>}
+      <TokenHint controlToken={controlToken} />
+    </Card>
+  );
+}
+
 /** What the tab reads from the dialog's station setup: the tools, and the settings they and the checklist go by. */
-type ToolSetup = Loaded<{ tools: ToolInfo[]; operator: Pick<OperatorSettings, "camera_type" | "camera_roles" | "require_calibration"> }>;
+type ToolSetup = Loaded<{ tools: ToolInfo[]; operator: Pick<OperatorSettings, "camera_type" | "camera_roles" | "require_calibration" | "auto_align" | "auto_align_available"> }>;
 
 /** Why a tool that calibrates cameras cannot run at this station, as the end of its line in the list; null when
  * the station assigns a camera to one of the tool's roles, and for a tool that is not about one camera. */
@@ -222,6 +270,8 @@ export interface DevicesTabProps {
   stationSetup: ToolSetup;
   /** Saves whether calibration files are required; resolves once `stationSetup` carries the saved value. */
   saveRequireCalibration: (required: boolean) => Promise<void>;
+  /** Saves whether kept takes are time-aligned automatically; left out, the switch saves nothing. */
+  saveAutoAlign?: (on: boolean) => Promise<void>;
   /** Asked for when the operator opens a calibration tool, by the tool's id; the page shows it in place of Settings. */
   onOpenTool: (toolId: string) => void;
   /** The tool the operator has just come back from, by its id: its Open button takes the dialog's focus when the
@@ -231,7 +281,7 @@ export interface DevicesTabProps {
 
 /** Show whether station setup holds recording, each device and check as it stands now, the calibration
  * requirement, and the calibration tools. */
-export function DevicesTab({ setup, controlToken, loadSetup, stationSetup, saveRequireCalibration, onOpenTool, focusTool = null }: DevicesTabProps) {
+export function DevicesTab({ setup, controlToken, loadSetup, stationSetup, saveRequireCalibration, saveAutoAlign = () => Promise.resolve(), onOpenTool, focusTool = null }: DevicesTabProps) {
   // Bumped when the calibration requirement is saved: it changes what the checklist says, so the list is read
   // at once instead of on its timer.
   const [saves, countSave] = useReducer((n: number) => n + 1, 0);
@@ -253,6 +303,10 @@ export function DevicesTab({ setup, controlToken, loadSetup, stationSetup, saveR
       )}
       {stationSetup.kind === "loaded" && (
         <CalibrationRequirement required={stationSetup.value.operator.require_calibration} controlToken={controlToken} save={(required) => saveRequireCalibration(required).then(countSave)} />
+      )}
+      {/* Only from a backend that has the switch: one that sends none always aligns. */}
+      {stationSetup.kind === "loaded" && stationSetup.value.operator.auto_align !== undefined && (
+        <AlignmentSwitch on={stationSetup.value.operator.auto_align} available={stationSetup.value.operator.auto_align_available !== false} controlToken={controlToken} save={saveAutoAlign} />
       )}
       <CalibrationTools stationSetup={stationSetup} onOpenTool={onOpenTool} focusTool={focusTool} />
     </>

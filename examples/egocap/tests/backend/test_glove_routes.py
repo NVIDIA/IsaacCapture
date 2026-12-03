@@ -237,9 +237,13 @@ def _raw_command(client: TestClient, operator: str, action: str, **payload: Any)
 def _command(client: TestClient, operator: str, action: str, **payload: Any) -> tuple[str, str | None]:
     """Send one recording command as the page would, and return its outcome and reason."""
     context = client.app.state.recording_context
-    return client.portal.call(
+    answer = client.portal.call(
         context.apply, parse_recording_command(_raw_command(client, operator, action, **payload))
     )
+    if action == "stop_episode":
+        # What the checks made of the take is published after its stop is answered: these tests go on from it.
+        client.portal.call(context.coordinator.verdicts_published)
+    return answer
 
 
 def _capturing(client: TestClient) -> None:

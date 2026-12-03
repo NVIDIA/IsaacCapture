@@ -80,6 +80,7 @@ function recording(overrides: Partial<RecordingSnapshot> = {}): RecordingSnapsho
     episodePhase: "IDLE",
     currentEpisodeId: null,
     currentEpisodeElapsedMs: null,
+    currentEpisodeEnding: false,
     taskText: "Place the object",
     taskDetails: "",
     defaultOperator: null,
@@ -91,6 +92,8 @@ function recording(overrides: Partial<RecordingSnapshot> = {}): RecordingSnapsho
     rejectedCount: 0,
     lastResult: null,
     pendingTakes: [],
+    checkingTakes: [],
+    checkedTakes: [],
     readyToRecord: true,
     notReadyReason: null,
     revision: 1,
@@ -182,14 +185,14 @@ describe("operator page layout", () => {
     expect(screen.queryByText("READY")).toBeNull();
   });
 
-  it("shows STOPPING at once when Stop is pressed, before the backend finishes", async () => {
+  it("shows SAVING at once when Stop is pressed, before the backend finishes", async () => {
     mount({
       recordingSnapshot: recording({ episodePhase: "RECORDING", currentEpisodeId: "e1", currentEpisodeElapsedMs: 8000 }),
       sendRecordingCommand: vi.fn().mockReturnValue(new Promise(() => {})), // the backend is still writing the take
     });
     expect(screen.getByText("REC")).not.toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /^Stop\/Save/ }));
-    await waitFor(() => expect(screen.getByText("STOPPING")).not.toBeNull());
+    await waitFor(() => expect(screen.getByText("SAVING")).not.toBeNull());
     expect(screen.queryByText("REC")).toBeNull();
   });
 });
