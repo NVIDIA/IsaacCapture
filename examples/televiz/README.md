@@ -138,7 +138,7 @@ The ZED SDK is not part of Isaac Capture either and has its own license; see
 **A recording.** One video with the left and the right eye of each capture
 side by side, as captured. Set `source.camera.path` to it and
 `source.calibration` to its calibration file; a config whose recording is
-missing is refused. `configs/calibrations/shw5g_calib.yaml` shows the
+missing is refused. `configs/calibrations/example_stereo_calib.yaml` shows the
 format: `K1`, `D1`, `K2`, `D2`, `R` and `T` in OpenCV's conventions, `T` in
 metres, and one eye's `image_width` and `image_height`. Two frame-aligned
 recordings, one per eye, become one with
