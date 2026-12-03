@@ -29,8 +29,9 @@ ipc:
 # describe the source as configured and are never detected:
 #   full_range:   false = limited (16-235), true = full (0-255). Default false.
 #   color_matrix: bt601 (default) or bt709.
-# Ordinary NV12 surfaces are limited-range BT.601; SIPL sources are full-range
-# BT.709. Change these together with the source format.
+# NV12 describes storage only, so set these to what the source pipeline
+# produces. The defaults (limited-range BT.601) and full-range BT.709 are the
+# settings of the tested source pipelines, not properties of NV12 or SIPL.
 streams:
   - index: 0
     name: head
