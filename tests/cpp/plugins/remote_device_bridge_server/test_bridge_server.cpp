@@ -42,6 +42,7 @@
 #include <signal.h>
 #include <sstream>
 #include <stdexcept>
+#include <stop_token>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -334,6 +335,8 @@ std::vector<int64_t> pushed_times(const std::string& log, const char* hand_side)
 class BridgeProcess
 {
 public:
+    //! Throws std::runtime_error, with the bridge's log, when the bridge does not report its port; nothing is left
+    //! behind then (the destructor does not run for a constructor that throws).
     explicit BridgeProcess(BridgeOptions options = {})
     {
         options.listen = Endpoint{ "127.0.0.1", 0 };
@@ -342,6 +345,20 @@ public:
         REQUIRE(log_fd >= 0);
         close(log_fd);
         m_log_path = path;
+        // Until the constructor finishes, this stops and reaps the bridge and removes its log if anything leaves early.
+        struct Cleanup
+        {
+            BridgeProcess& bridge;
+            bool armed = true;
+            ~Cleanup()
+            {
+                if (armed)
+                {
+                    // The constructor's exception already carries the log.
+                    bridge.stop_and_remove_log(false);
+                }
+            }
+        } cleanup{ *this };
 
         int ready[2];
         REQUIRE(pipe(ready) == 0);
@@ -363,24 +380,16 @@ public:
             m_port = port;
         }
         close(ready[0]);
-        REQUIRE(m_port != 0);
+        if (m_port == 0)
+        {
+            throw std::runtime_error("the bridge did not start; its log:\n" + log());
+        }
+        cleanup.armed = false;
     }
 
     ~BridgeProcess()
     {
-        kill(m_pid, SIGTERM);
-        int status = 0;
-        const bool exited = wait_until([&] { return waitpid(m_pid, &status, WNOHANG) == m_pid; }, Ms(10000));
-        if (!exited)
-        {
-            kill(m_pid, SIGKILL);
-            waitpid(m_pid, &status, 0);
-        }
-        if (std::uncaught_exceptions() > 0 || !exited)
-        {
-            std::cerr << "---- bridge log ----\n" << log() << "--------------------" << std::endl;
-        }
-        std::filesystem::remove(m_log_path);
+        stop_and_remove_log();
     }
 
     BridgeProcess(const BridgeProcess&) = delete;
@@ -396,6 +405,33 @@ public:
         return m_pid;
     }
 
+private:
+    //! Stops the bridge like Ctrl-C would (SIGKILL after 10 s), reaps it, and removes its log; with `print_log`, prints
+    //! the log first when a test is failing or the bridge did not stop.
+    void stop_and_remove_log(bool print_log = true)
+    {
+        if (m_pid <= 0)
+        {
+            std::filesystem::remove(m_log_path);
+            return;
+        }
+        kill(m_pid, SIGTERM);
+        int status = 0;
+        const bool exited = wait_until([&] { return waitpid(m_pid, &status, WNOHANG) == m_pid; }, Ms(10000));
+        if (!exited)
+        {
+            kill(m_pid, SIGKILL);
+            waitpid(m_pid, &status, 0);
+        }
+        if (print_log && (std::uncaught_exceptions() > 0 || !exited))
+        {
+            std::cerr << "---- bridge log ----\n" << log() << "--------------------" << std::endl;
+        }
+        std::filesystem::remove(m_log_path);
+        m_pid = -1;
+    }
+
+public:
     std::string log() const
     {
         std::ifstream file(m_log_path);
@@ -609,10 +645,17 @@ public:
         : m_thread(
               [this, &channel]
               {
-                  while (!m_stop.load())
+                  // A push on a lost session throws; the streamer stops there instead of ending the test process.
+                  try
                   {
-                      channel.push(kJoints.data(), core::os_monotonic_now_ns());
-                      std::this_thread::sleep_for(Ms(10));
+                      while (!m_stop.load())
+                      {
+                          channel.push(kJoints.data(), core::os_monotonic_now_ns());
+                          std::this_thread::sleep_for(Ms(10));
+                      }
+                  }
+                  catch (const std::exception&)
+                  {
                   }
               })
     {
@@ -1520,25 +1563,26 @@ TEST_CASE("A client flooding control frames during a slow push loses its session
     REQUIRE(accepted(neighbour));
     REQUIRE(neighbour.send(protocol::FrameType::OpenHand, 1, protocol::encode_open_hand(XR_HAND_RIGHT_EXT)));
     REQUIRE(bridge.wait_log("open hand right"));
-    std::atomic<bool> stop{ false };
-    std::thread streaming(
-        [&]
+    RawClient flooder(bridge.port());
+    // std::jthread: a failed REQUIRE below stops and joins the writers (declared after the clients they use) instead of
+    // destroying a joinable std::thread (std::terminate).
+    std::jthread streaming(
+        [&](const std::stop_token& stop)
         {
-            while (!stop.load() && neighbour.send_hand_sample(1, core::os_monotonic_now_ns()))
+            while (!stop.stop_requested() && neighbour.send_hand_sample(1, core::os_monotonic_now_ns()))
             {
                 std::this_thread::sleep_for(Ms(10));
             }
         });
 
-    RawClient flooder(bridge.port());
     REQUIRE(accepted(flooder));
     REQUIRE(flooder.send(protocol::FrameType::OpenHand, 1, protocol::encode_open_hand(XR_HAND_LEFT_EXT)));
     REQUIRE(bridge.wait_log("open hand left"));
     REQUIRE(flooder.send_hand_sample(1, core::os_monotonic_now_ns())); // starts the 2 s push
-    std::thread flood(
-        [&]
+    std::jthread flood(
+        [&](const std::stop_token& stop)
         {
-            while (!stop.load() && flooder.send(protocol::FrameType::Heartbeat, protocol::kSessionChannelId, {}))
+            while (!stop.stop_requested() && flooder.send(protocol::FrameType::Heartbeat, protocol::kSessionChannelId, {}))
             {
             }
         });
@@ -1547,9 +1591,10 @@ TEST_CASE("A client flooding control frames during a slow push loses its session
     const size_t right_pushes_at_error = bridge.count("push hand right");
     wait_until([&] { return bridge.count("push hand right") > right_pushes_at_error; }, kWait);
     const size_t right_pushes_later = bridge.count("push hand right");
-    stop.store(true);
-    flooder.disconnect();
+    flooder.disconnect(); // ends the flood's last send
+    flood.request_stop();
     flood.join();
+    streaming.request_stop();
     streaming.join();
 
     // The flooder is the second connection. Its last status line, logged as its session ends, covers the push.
@@ -1643,4 +1688,45 @@ TEST_CASE("The best one-way clock sample of coalesced samples still reaches the 
     }
     INFO("lowest offset_ms on the status lines: " << min_offset_ms);
     CHECK(min_offset_ms < -90.0);
+}
+
+TEST_CASE("A bridge that fails to start leaves no process and no log behind", "[remote_device_bridge][unit]")
+{
+    // The bridge's log goes to a temp directory of this test's own (TMPDIR, read by temp_directory_path()), so bridges
+    // of tests running in parallel cannot change what is found there.
+    const std::filesystem::path dir =
+        std::filesystem::temp_directory_path() / ("remote_device_bridge_start_" + std::to_string(getpid()));
+    std::filesystem::create_directories(dir);
+    struct TmpDir
+    {
+        std::filesystem::path dir;
+        std::optional<std::string> previous;
+        explicit TmpDir(std::filesystem::path path) : dir(std::move(path))
+        {
+            if (const char* value = std::getenv("TMPDIR"))
+            {
+                previous = value;
+            }
+            setenv("TMPDIR", dir.c_str(), 1);
+        }
+        ~TmpDir()
+        {
+            if (previous)
+            {
+                setenv("TMPDIR", previous->c_str(), 1);
+            }
+            else
+            {
+                unsetenv("TMPDIR");
+            }
+            std::error_code ignored;
+            std::filesystem::remove_all(dir, ignored);
+        }
+    } tmp(dir);
+
+    BridgeOptions invalid;
+    invalid.max_clients = 0; // BridgeServer refuses it, so the bridge never reports a port
+    REQUIRE_THROWS_AS(BridgeProcess(invalid), std::runtime_error);
+    CHECK(children_of(getpid()).empty()); // reaped, not a zombie
+    CHECK(std::filesystem::is_empty(dir));
 }
