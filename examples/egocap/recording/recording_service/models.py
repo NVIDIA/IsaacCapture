@@ -66,6 +66,14 @@ class ConfigurationError(RecordingError):
     """The configuration cannot be recorded with; raised before any effect."""
 
 
+class SessionNotFoundError(ConfigurationError):
+    """The session asked for is not under the recording output."""
+
+
+class FrozenSessionError(ConfigurationError):
+    """A session cannot be reopened: what it froze (source declarations, calibration files) no longer matches."""
+
+
 class ValidationError(RecordingError):
     """A submitted sample does not match its declared source schema."""
 
@@ -116,11 +124,14 @@ class QcConfig:
     """Quality policy. ``required_sources`` must contain data (a failed integrity check rejects the take).
 
     ``capture`` optionally adds capture-quality checks over the sealed recording; ``None`` leaves them not run
-    (recorded as SKIPPED, never as passed).
+    (recorded as SKIPPED, never as passed). ``not_required_when_exempt`` names the required sources a take
+    started as exempt from the capture checks may leave empty: a calibration recording is judged by its own
+    tool, and one that films a board holds no glove rows.
     """
 
     required_sources: tuple[str, ...] = ()
     capture: CaptureQcConfig | None = None
+    not_required_when_exempt: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

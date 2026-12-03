@@ -204,7 +204,8 @@ describe("hand view on the recording screen", () => {
 
   it("does not draw hands from a feed that is no longer live", () => {
     mount({ phase: "reconnecting", trackingSample: hands() });
-    expect(screen.getByRole("img", { name: /The left glove sends nothing; the right glove sends nothing\.$/ })).not.toBeNull();
+    expect(screen.getByRole("img", { name: /No current tracking data for the left hand; none for the right hand\.$/ })).not.toBeNull();
+    expect(screen.queryByText(/No data from the (left|right) glove/)).toBeNull();
   });
 
   it("hides from its own button, remembers that, and hands focus to the side panel it was in", () => {

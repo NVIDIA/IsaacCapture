@@ -72,6 +72,8 @@ export interface TakeLens {
   calibrated_at: string | null;
   /** The camera it was solved for. */
   camera: string | null;
+  /** Why the file cannot be used though the session holds it; absent or null for one that was read. */
+  problem?: string | null;
 }
 
 /** `GET .../take?take=`: what a kept take holds. */

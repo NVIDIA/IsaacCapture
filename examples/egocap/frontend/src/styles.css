@@ -3263,25 +3263,6 @@ below for the narrow/stacked layout). */
   gap: var(--space-2);
 }
 
-.op-panel {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  min-height: 0;
-}
-
-/* The 3D view keeps its own height; Details takes what is left and scrolls inside itself, so opening both never
-   pushes either off the screen. */
-.op-panel--3d {
-  flex: none;
-}
-
-.op-panel--details {
-  flex: 1 1 260px;
-  overflow-y: auto;
-  padding-right: var(--space-1);
-}
-
 /* --- Side panel: hand view (when on) then 3D view above Details, width chosen by the divider, closed from its edge --- */
 
 .op-body {

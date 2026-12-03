@@ -307,7 +307,7 @@ def test_update_episode_task_description_bad_range_with_relocate_raises_without_
     assert not (eod_root / "Kitchen").exists()
 
 
-def test_update_episode_task_description_aggregates_refresh_failure_recorded(tmp_path, monkeypatch):
+def test_update_episode_task_description_aggregates_refresh_failure_recorded(tmp_path, monkeypatch, caplog):
     _make_session(tmp_path, 1)
     import egocap.data_processing.update_episode_task_description as mod
 
@@ -315,8 +315,13 @@ def test_update_episode_task_description_aggregates_refresh_failure_recorded(tmp
         raise RuntimeError("zarr aggregate refresh failed")
 
     monkeypatch.setattr(mod, "refresh_session_egocap_zarr_aggregates", boom)
-    result = update_episode_task_description(tmp_path, "0", task_description="x")
+    with caplog.at_level("WARNING", logger=mod.logger.name):
+        result = update_episode_task_description(tmp_path, "0", task_description="x")
     assert result.aggregates_refreshed is False
+    # The labels were written all the same; the failure is in the log, not only in a flag nobody returns.
+    assert [r.getMessage() for r in caplog.records] == [
+        "The session's totals were not refreshed after a task correction: zarr aggregate refresh failed"
+    ]
 
 
 def test_update_episode_task_description_relocating_a_managed_session_raises_and_changes_nothing(tmp_path):
@@ -1252,3 +1257,13 @@ def test_config_is_rewritten_as_the_recorder_writes_it_so_a_reader_of_any_locale
         "studio": "Pantry",
     }
     assert yaml.safe_load(config.read_text(encoding="latin-1"))["meta"]["egocap_station_name"] == "B\u00e4nk A"
+
+
+def test_a_group_file_rewritten_by_the_relabel_has_the_bytes_zarr_itself_writes(tmp_path):
+    # A float no JSON number holds is among the attributes: Zarr writes it as a bare NaN, and so must this.
+    attributes = {"task_description": "pour", "studio": "Kitchen", "scale": float("nan"), "counts": [1, 2]}
+    zarr.open_group(str(tmp_path / "by_zarr"), mode="w", attributes=attributes)
+    written = (tmp_path / "by_zarr" / "zarr.json").read_bytes()
+    (tmp_path / "by_module").mkdir()
+    relabel._replace_json(tmp_path / "by_module" / "zarr.json", json.loads(written))
+    assert (tmp_path / "by_module" / "zarr.json").read_bytes() == written

@@ -82,6 +82,7 @@ export const DAY_REPORT_FIXTURE: DayReportReply = {
           take(5, "quarantined", 6, { qc_decision: "FLAGGED_BAD", reasons: [GLOVE_FROZEN], location: `_quarantine/${SESSION}/episode_5` }),
         ],
         problems: [],
+        notes: [],
       },
     ],
   },

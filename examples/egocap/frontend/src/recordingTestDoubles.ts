@@ -86,6 +86,7 @@ export function takeResult(outcome: ShownOutcome, overrides: Partial<EpisodeResu
     warnings: [],
     location: `${SESSION}/episode_1`,
     issues: [],
+    earlierSession: false,
     durationMs: 2000,
     ...BY_OUTCOME[outcome],
     ...overrides,

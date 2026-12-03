@@ -34,6 +34,9 @@ the mock sender are not part of this tree's base, so the tools' paths are option
 ``EGOCAP_TIMESYNC_TOOL``, ``EGOCAP_LIVEKIT_SERVER``, ``EGOCAP_BRIDGE``, ``EGOCAP_MOCK_SENDER``). The pure
 helpers sit above the supervisor so they can be tested without
 starting anything.
+
+Run it in the project environment (``uv run``), ``--mock`` included: it imports ``egocap.calibration`` to
+plan rectification, and with it OpenCV, SciPy and zarr.
 """
 
 from __future__ import annotations
@@ -71,6 +74,7 @@ from egocap.calibration.files import (
     other_camera_problem,
     pose_source_problem,
     read_json_object,
+    states_pose_source,
 )
 from egocap.calibration.rectification_files import (
     STREAMS_STATE_ENV,
@@ -567,22 +571,28 @@ def plan_rectifications(
 
 
 def report_pose_sources(directory: Path) -> None:
-    """Print a warning for the station's head-camera position when it does not say its poses are the OpenXR
-    ones this stack records.
+    """Say when the station's head-camera position does not say its poses are the OpenXR ones this stack
+    records.
 
     Said and not refused: recording does not read it, and the tools that do say the same and build nothing
-    on such a file. A file made from another tracking source reads without complaint and is wrong here.
+    on such a file. A file that names another tracking source reads without complaint and is wrong here, so
+    it is a WARNING. A file that names none is what every station calibrated before the stamp has: it is
+    said as a note, so those stations do not start under a warning each time.
     """
     path = directory / HEAD_EXTRINSICS
     # A station not yet calibrated has none, and the page's checklist is what asks for it.
     if absent(path):
         return
+    label = "WARNING"
     try:
-        problem = pose_source_problem(read_json_object(path), HEAD_EXTRINSICS)
+        record = read_json_object(path)
+        problem = pose_source_problem(record, HEAD_EXTRINSICS)
+        if not states_pose_source(record):
+            label = "note"
     except CalibrationFileError as unreadable:
         problem = str(unreadable)
     if problem is not None:
-        print(f"WARNING: {problem}")
+        print(f"{label}: {problem}")
 
 
 def bridge_divisor(rectification: StreamRectification | None) -> int:
@@ -629,6 +639,13 @@ def published_cameras(
             )
         )
     return cameras
+
+
+def glove_plugin_requested(environ: Mapping[str, str]) -> bool:
+    """Whether this run asks capture for the glove plugin: ``EGOCAP_CAPTURE_PLUGINS``, which the backend
+    inherits from this launcher, names ``manus``. A value the backend will refuse is its to report."""
+    names = (name.strip().lower() for name in environ.get("EGOCAP_CAPTURE_PLUGINS", "").split(","))
+    return "manus" in names
 
 
 def check_station_cameras(station_config: Path, capture_cameras: Sequence[str]) -> None:
@@ -1024,7 +1041,9 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--glove-calibration-dir",
         type=Path,
         help="folder of the operators' glove calibration files (.mcal), given to CaptureServer and to the backend "
-        f"alike (default: {GLOVE_CALIBRATION_SUBDIR}/ under the calibration directory)",
+        f"alike (default: {GLOVE_CALIBRATION_SUBDIR}/ under the calibration directory, in a run that asks for "
+        "the glove plugin with EGOCAP_CAPTURE_PLUGINS=manus; with no gloves and no folder named, neither is "
+        "given one)",
     )
     parser.add_argument("--backend-port", type=int, default=8010)
     parser.add_argument(
@@ -1096,6 +1115,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         # backend saves a new calibration there and copies the files into sessions.
         glove_dir = args.glove_calibration_dir or station_calibration / GLOVE_CALIBRATION_SUBDIR
         glove_calibration = glove_dir.resolve()
+        # Given only to a run with gloves, or when the folder was named: the flag also switches on
+        # CaptureServer's calibration feature, which a station without gloves has no use for.
+        with_gloves = args.glove_calibration_dir is not None or glove_plugin_requested(os.environ)
         # Planned before anything is started, so a plan that cannot be built stops a stack that is not yet up.
         rectifications: dict[str, StreamRectification] = {}
         if bridged and args.no_rectify:
@@ -1208,8 +1230,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 *(arg for camera in args.capture_camera for arg in ("--camera", camera)),
                 # The descriptor advertises a LiveKit stream, so it is given only when something publishes one.
                 *(["--livekit-streams", str(workdir / "streams.yaml")] if chain else []),
-                "--manus-calibration-dir",
-                str(glove_calibration),
+                *(["--manus-calibration-dir", str(glove_calibration)] if with_gloves else []),
             ],
             env={"PYTHONPATH": pythonpath},
             cwd=EGOCAP_ROOT,
@@ -1236,7 +1257,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 # What each bridged camera is published as in this run, rectification included.
                 STREAMS_STATE_ENV: str(workdir / STREAMS_STATE_FILE),
                 # The folder CaptureServer was given above, by its whole path.
-                GLOVE_CALIBRATION_DIR_ENV: str(glove_calibration),
+                **({GLOVE_CALIBRATION_DIR_ENV: str(glove_calibration)} if with_gloves else {}),
                 "LIVEKIT_API_KEY": LIVEKIT_DEV_KEY,
                 "LIVEKIT_API_SECRET": LIVEKIT_DEV_SECRET,
             },

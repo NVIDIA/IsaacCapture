@@ -391,9 +391,11 @@ def read_identity(episode_dir: Path) -> str | None:
     """Return the owning episode id stamped in an episode directory's root metadata, or None."""
     try:
         data = json.loads((episode_dir / "zarr.json").read_text())
-    except (OSError, json.JSONDecodeError):
+        return data.get("attributes", {}).get(IDENTITY_ATTR)
+    except (OSError, ValueError, AttributeError):
+        # Unreadable, not text, not JSON, or JSON of another shape: a damaged episode states no owner, and
+        # must not fail whoever asks about the episodes beside it.
         return None
-    return data.get("attributes", {}).get(IDENTITY_ATTR)
 
 
 def _owned_path(session_path: Path, relative: str, expected: str) -> Path:

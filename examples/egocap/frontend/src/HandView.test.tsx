@@ -76,6 +76,25 @@ describe("HandView with both gloves sending", () => {
   });
 });
 
+describe("HandView easing the size of a hand", () => {
+  it("eases once per sample, however often the panel renders with that sample", () => {
+    vi.useFakeTimers();
+    // A smaller hand: it starts out drawn small, at the size eased from the hand before it, and nothing clamps it.
+    const smaller = handDisplay(syntheticHand("left").map(([x, y, z]) => [x * 0.7, y * 0.7, z * 0.7] as [number, number, number]));
+    const view = mount(handSample(LEFT, RIGHT));
+    const before = discs(view.container);
+    view.rerender(<HandView trackingSample={handSample(smaller, RIGHT)} onHide={view.onHide} />);
+    const eased = discs(view.container);
+    // It is drawn part of the way toward its own size.
+    expect(eased).not.toEqual(before);
+    // The staleness tick renders again with the same, still current, sample: the picture must not move.
+    act(() => {
+      vi.advanceTimersByTime(1_000);
+    });
+    expect(discs(view.container)).toEqual(eased);
+  });
+});
+
 describe("HandView with a glove that sends nothing", () => {
   it("leaves a dashed outline in that half and says so, in the caption and in the text alternative", () => {
     const { container } = mount(handSample(ABSENT_HAND, RIGHT));
@@ -105,8 +124,9 @@ describe("HandView with a glove that sends nothing", () => {
 
   it("shows no hand before any tracking sample has arrived", () => {
     const { container } = mount(null);
-    expect(spoken()).toBe("Both hands as the gloves report them. The left glove sends nothing; the right glove sends nothing.");
-    expect(captions(container)).toEqual(["✗No data from the left glove", "✗No data from the right glove"]);
+    // No sample is not a fault of either glove, so neither is named.
+    expect(spoken()).toBe("Both hands as the gloves report them. No current tracking data for the left hand; none for the right hand.");
+    expect(captions(container)).toEqual(["✗No current tracking data", "✗No current tracking data"]);
     expect(container.querySelectorAll(".hand-view-outline")).toHaveLength(2);
   });
 
@@ -117,7 +137,7 @@ describe("HandView with a glove that sends nothing", () => {
     act(() => {
       vi.advanceTimersByTime(3_000);
     });
-    expect(captions(container)).toEqual(["✗No data from the left glove", "✗No data from the right glove"]);
+    expect(captions(container)).toEqual(["✗No current tracking data", "✗No current tracking data"]);
     expect(container.querySelector(".hand-view-hand--left")).toBeNull();
   });
 });
@@ -180,5 +200,18 @@ describe("the freshness rule the hand view shares with the tracking tables", () 
     expect(currentTracking(null, RECEIVED)).toBeNull();
     // An age the backend never reported is not taken for a fresh one.
     expect(currentTracking(sampleAged(null), RECEIVED)).toBeNull();
+  });
+});
+
+/** The Node process the tests run in, as far as reading a file needs it; the page's own types do not describe it. */
+declare const process: { getBuiltinModule: (id: "node:fs") => { readFileSync: (path: URL, encoding: "utf8") => string } };
+
+describe("the side panel's rules in the page's stylesheet", () => {
+  // A test run answers a stylesheet import with nothing, so the rules are read from the file itself.
+  const stylesheet = process.getBuiltinModule("node:fs").readFileSync(new URL(import.meta.url.replace(/[^/]+$/, "styles.css")), "utf8");
+
+  it.each([".op-panel", ".op-panel--details"])("state %s once, so no older copy says something else about the panels", (selector) => {
+    const openings = stylesheet.split("\n").filter((line) => line === `${selector} {`);
+    expect(openings).toHaveLength(1);
   });
 });
