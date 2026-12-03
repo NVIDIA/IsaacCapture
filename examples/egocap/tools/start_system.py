@@ -2062,6 +2062,13 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--skip-deploy", action="store_true", help="reuse the release named by --release")
     parser.add_argument(
+        "--detect",
+        action="store_true",
+        help="before the start's checks, find which camera route is attached by a bounded capture on the Orin, "
+        "deploy the sender with the profile for the route that produced frames, and run that profile "
+        "(--sender-config is the template; needs --orin and the SIPL backend)",
+    )
+    parser.add_argument(
         "--no-cloudxr",
         action="store_true",
         help="this station's tracking does not come through a CloudXR service: do not look for one before the "
@@ -2211,6 +2218,54 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def deploy_orin(
+    args: argparse.Namespace, python: str, helper: dict[str, Any], sipl: bool, detect_into: Path | None = None
+) -> None:
+    """Stop what an earlier run left, optionally reboot, and deploy a release (never activating a service).
+
+    With ``detect_into`` the deploy also probes the camera routes and writes the profile for the one that
+    produced frames there; with ``--skip-deploy`` the release's own detected profile is read back instead.
+    """
+    deploy = [python, str(args.deploy_script), args.orin]
+    # nvargus-daemon returns at boot and holds the cameras, which SIPL capture needs free; a sender left
+    # by an earlier run outlives its ssh session.
+    subprocess.run([*deploy, "stop"], check=False, timeout=ORIN_COMMAND_TIMEOUT_S, **helper)
+    if args.reboot_orin:
+        # The reboot command waits for ssh itself, so it gets no short timeout.
+        subprocess.run([*deploy, "reboot"], check=True, **helper)
+    if sipl:
+        subprocess.run([*deploy, "stop-daemon"], check=True, timeout=ORIN_COMMAND_TIMEOUT_S, **helper)
+    if not args.skip_deploy:
+        print("deploying the sender to", args.orin)
+        detection = (
+            ["--detect-camera-template", str(args.sender_config), "--detected-out", str(detect_into)]
+            if detect_into
+            else []
+        )
+        subprocess.run(
+            [
+                *deploy,
+                "deploy",
+                *(["--with-sipl"] if sipl else []),
+                "--replace",
+                "--name",
+                args.release,
+                *detection,
+            ],
+            check=True,
+            **helper,
+        )
+    elif detect_into:
+        shown = subprocess.run(
+            [*deploy, "show-detected", "--name", args.release],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=ORIN_COMMAND_TIMEOUT_S,
+        )
+        detect_into.write_text(shown.stdout)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Bring the stack up in dependency order, print how to use it, then wait until interrupted."""
     args = parse_args(argv)
@@ -2262,8 +2317,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         if not (args.mock or args.mock_tracking):
             check_station_cameras(args.station_config, args.capture_camera)
         basis = MOCK_TIMESTAMP_BASIS if args.mock else TIMESTAMP_BASIS
+        sender_path = args.sender_config
+        if args.detect:
+            # Detection comes before the checks below because the profile it writes is the one they check.
+            if not args.orin:
+                raise StartupError("--detect needs --orin")
+            template = load_sender_config(args.sender_config, args.fps, args.bitrate_mbps, args.sender_port)
+            if template.get("capture_backend") != "sipl":
+                raise StartupError("--detect needs a sender profile for the SIPL backend")
+            orin_contacted = True
+            sender_path = workdir / "detected-sender.yaml"
+            deploy_orin(args, sys.executable, helper, True, detect_into=sender_path)
         # One loaded profile is the source for the sender, the receiver, the bridge and the descriptor.
-        sender_config = load_sender_config(args.sender_config, args.fps, args.bitrate_mbps, args.sender_port)
+        sender_config = load_sender_config(sender_path, args.fps, args.bitrate_mbps, args.sender_port)
         sender = sender_settings(sender_config)
         sizes = stream_sizes(sender, args.width, args.height, args.bridge_scale_div)
         # The bridge identifies the Orin's chrony by the reference id of its IPv4 address.
@@ -2352,7 +2418,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             listed = ", ".join(repr(name) for name in names)
             print(f"mock sender: {sender.fps} fps {said} {listed}, timestamps are frame-ready time")
         else:
-            report_sender(args.sender_config, sender, stream_bitrates(sender_config), args.release)
+            report_sender(sender_path, sender, stream_bitrates(sender_config), args.release)
             if args.orin:
                 stop_at = time.strftime("%H:%M:%S", time.localtime(time.time() + args.seconds))
                 print(f"the Orin sender stops after {args.seconds} s (about {stop_at}), which stops this stack")
@@ -2405,28 +2471,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.orin:
             orin_contacted = True
             deploy = [python, str(args.deploy_script), args.orin]
-            # nvargus-daemon returns at boot and holds the cameras, which SIPL capture needs free; a sender left
-            # by an earlier run outlives its ssh session.
-            subprocess.run([*deploy, "stop"], check=False, timeout=ORIN_COMMAND_TIMEOUT_S, **helper)
-            if args.reboot_orin:
-                # The reboot command waits for ssh itself, so it gets no short timeout.
-                subprocess.run([*deploy, "reboot"], check=True, **helper)
-            if sender.sipl:
-                subprocess.run([*deploy, "stop-daemon"], check=True, timeout=ORIN_COMMAND_TIMEOUT_S, **helper)
-            if not args.skip_deploy:
-                print("deploying the sender to", args.orin)
-                subprocess.run(
-                    [
-                        *deploy,
-                        "deploy",
-                        *(["--with-sipl"] if sender.sipl else []),
-                        "--replace",
-                        "--name",
-                        args.release,
-                    ],
-                    check=True,
-                    **helper,
-                )
+            if not args.detect:
+                deploy_orin(args, python, helper, sender.sipl)
             stack.start(
                 "sender",
                 [
