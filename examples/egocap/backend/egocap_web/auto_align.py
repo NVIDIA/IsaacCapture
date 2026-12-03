@@ -42,7 +42,7 @@ from egocap.recording.episode_layout import (
 )
 from recording_service import Disposition, EpisodeResult
 
-from .session_locks import ALIGNER, SessionLocks
+from .session_locks import ALIGNER, SessionLocks, identity
 
 logger = logging.getLogger("isaaccapture.egocap_web.auto_align")
 
@@ -175,10 +175,16 @@ class AutoAligner:
 
     async def _align_holding(self, job: _Job) -> None:
         """Align one episode while holding its session's lock, so its labels cannot change under the copy."""
-        # Resolving asks the filesystem, which stays off the event loop.
-        group = await asyncio.to_thread(job.final.parent.resolve)
+
+        def located() -> tuple[Path, tuple[int, int] | Path]:
+            """The episode's group and what its lock is kept under: both ask the filesystem."""
+            group = job.final.parent.resolve()
+            return group, identity(group)
+
+        # Off the event loop, and once: each try at the lock below then only looks at the registry.
+        group, key = await asyncio.to_thread(located)
         # A correction is brief; waiting here, not in a thread, keeps a shutdown able to cancel the wait.
-        while self._locks.acquire(group, ALIGNER) is not None:
+        while self._locks.acquire(group, ALIGNER, key=key) is not None:
             await asyncio.sleep(_LOCK_RETRY_SECONDS)
         try:
             await self._align(job)

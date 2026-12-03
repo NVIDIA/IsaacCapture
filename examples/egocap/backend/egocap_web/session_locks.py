@@ -23,10 +23,10 @@ from pathlib import Path
 ALIGNER, CORRECTION = "aligner", "correction"
 
 
-def _identity(directory: Path) -> tuple[int, int] | Path:
+def identity(directory: Path) -> tuple[int, int] | Path:
     """What a directory is locked under: the directory itself, by device and inode, so that two spellings of
     one directory (another letter case on a disk that folds case, a link) are one lock. A directory that is
-    not there is locked under its path."""
+    not there is locked under its path. It asks the filesystem, so the event loop calls it in a thread."""
     try:
         found = os.stat(directory)
     except OSError:
@@ -46,13 +46,15 @@ class SessionLocks:
         # was renamed or removed meanwhile.
         self._keys: dict[Path, tuple[int, int] | Path] = {}
 
-    def acquire(self, directory: Path, holder: str) -> str | None:
+    def acquire(self, directory: Path, holder: str, *, key: tuple[int, int] | Path | None = None) -> str | None:
         """Take the lock of ``directory`` for ``holder``. Returns None when taken, else who holds it now.
 
         ``directory`` is the session or routed group directory. It is locked as the directory it is on the
-        disk, however the caller spelled its path.
+        disk, however the caller spelled its path. ``key`` is its :func:`identity` when the caller already
+        has it: then nothing here asks the filesystem, and the event loop may call this as often as it likes.
         """
-        key = _identity(directory)
+        if key is None:
+            key = identity(directory)
         with self._guard:
             current = self._held.get(key)
             if current is None:
