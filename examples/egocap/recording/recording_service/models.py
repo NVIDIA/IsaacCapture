@@ -102,6 +102,8 @@ class Disposition(Enum):
     REJECTED = "REJECTED"
     DISCARDED = "DISCARDED"
     RECOVERY_REQUIRED = "RECOVERY_REQUIRED"
+    # Not an end: the take is sealed on disk and its checks have not ended. Its verdict follows.
+    CHECKING = "CHECKING"
 
 
 class PixelFormat(Enum):
