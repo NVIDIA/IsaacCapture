@@ -15,16 +15,14 @@ Viewpoint by one of three routes:
 * One Viewpoint's own: the recenter onto the first tracked pose, which
   it reports through :meth:`note` as well.
 
-The counters answer "why did the view just move?" (``stats_line()``).
+The counters say which source moved the view, for a test or a debugger.
 """
 
 from __future__ import annotations
 
 import logging
-import time
 from collections import Counter
 from enum import Enum
-from typing import Optional, Tuple
 
 log = logging.getLogger("isaaccapture.televiz.render.recenter")
 
@@ -63,9 +61,6 @@ class RecenterCoordinator:
     def __init__(self) -> None:
         self._generation = 0
         self._counts: Counter = Counter()
-        self._last: Optional[Tuple[RecenterSource, str]] = None
-        # Monotonic time of the last trigger of any kind.
-        self._last_t: float = float("-inf")
 
     @property
     def generation(self) -> int:
@@ -75,8 +70,6 @@ class RecenterCoordinator:
         """Ask every Viewpoint to recenter. Safe from any thread."""
         self._generation += 1
         self._counts[source] += 1
-        self._last = (source, reason)
-        self._last_t = time.monotonic()
         log.info(
             "viewpoint: recenter[%s]%s",
             source.value,
@@ -87,26 +80,11 @@ class RecenterCoordinator:
         """Record a recenter that did not come through :meth:`request`:
         the log line and the counters only."""
         self._counts[source] += 1
-        self._last = (source, reason)
-        self._last_t = time.monotonic()
         log.info(
             "viewpoint: recenter[%s]%s",
             source.value,
             f" — {reason}" if reason else "",
         )
-
-    @property
-    def seconds_since_last(self) -> float:
-        """Monotonic seconds since the last trigger (inf before the first)."""
-        return time.monotonic() - self._last_t
-
-    def stats_line(self) -> Optional[str]:
-        """One line counting the triggers so far; None before the first."""
-        if not self._counts:
-            return None
-        census = ", ".join(f"{src.value}={n}" for src, n in self._counts.most_common())
-        last = self._last[0].value if self._last else "-"
-        return f"recenter triggers: {census} (last: {last})"
 
 
 #: The process-wide instance.
