@@ -178,7 +178,11 @@ function modelOf(form: SetupForm, overview: CalibrationOverview): LensModel | nu
   return form.model ?? knownLensModel(cameraOf(form, overview)?.default_model);
 }
 
-/** The board the form describes, in meters, or why no printed board could be that. The backend checks the same. */
+/**
+ * The board the form describes, in meters, or why no printed board could be that. A first check only: the library
+ * also refuses more than 64 squares a side, a square of a meter or more, and a dictionary it does not know or with
+ * too few markers for the board, and its sentence is shown as it comes.
+ */
 function boardOf(form: SetupForm): { board: BoardSpec } | { problem: string } {
   const squares: [number, number] = [Number(form.squaresX), Number(form.squaresY)];
   const square = Number(form.squareMm);

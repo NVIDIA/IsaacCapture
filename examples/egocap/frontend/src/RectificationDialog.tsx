@@ -198,7 +198,8 @@ function formOf(camera: RectificationCamera): PlanForm {
   };
 }
 
-/** The geometry a card's controls describe, or why the planner could not be given it. The backend checks the same. */
+/** The geometry a card's controls describe, or why the planner could not be given it. A first check only: the
+ * planner checks these again and more (the balance's range, the oversample's limit), and its sentence is shown. */
 function geometryOf(form: PlanForm): { geometry: RectificationGeometry } | { problem: string } {
   const size: [number, number] = [Number(form.width), Number(form.height)];
   // The video encoder takes only even sizes, and the planner refuses an odd or empty one.
