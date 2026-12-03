@@ -120,3 +120,4 @@ table = "TactileDataArray"
 schema = "tactile_array"
 metadata = "TactileMetadata"
 max_flatbuffer_size = 16384
+sample_age_limit = true

@@ -52,6 +52,7 @@ class TrackerGenContext:
     traits: str
     python_accessor: str
     max_flatbuffer_size: int
+    sample_age_limit: bool
     record: bool
     facade_tensor_constant: bool
     mcap_channels: tuple[str, ...] | None
@@ -124,6 +125,7 @@ def enrich_context(entry: dict[str, Any]) -> TrackerGenContext:
         traits=str(entry["traits"]),
         python_accessor=str(entry["python_accessor"]),
         max_flatbuffer_size=int(entry["max_flatbuffer_size"]),
+        sample_age_limit=entry.get("sample_age_limit", False),
         record=bool(entry["record"]),
         facade_tensor_constant=bool(entry["facade_tensor_constant"]),
         mcap_channels=mcap_channels,

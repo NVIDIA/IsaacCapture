@@ -9,6 +9,7 @@
 #include <mcap/tracker_channels.hpp>
 #include <schema/serialized.hpp>
 
+#include <algorithm>
 #include <memory>
 #include <optional>
 
@@ -64,23 +65,43 @@ public:
      *
      * @param out Receives the final sample of this tick when any were read; left
      *            untouched when the collection is present but produced nothing (the
-     *            last-known sample is retained); emptied when the collection is absent.
+     *            last-known sample is retained); emptied when the collection is absent
+     *            or the configured age limit expires.
      * @param record False reads the samples without writing them to MCAP.
+     * @param monotonic_time_ns Current session tick. Required if a maximum sample age is configured.
      * @throws std::runtime_error On critical OpenXR/tensor API failures propagated
      *         from SchemaTrackerBase.
      * @note Missing collection, temporary collection loss, and "no new sample"
      *       are treated as common non-fatal conditions and do not throw.
      */
-    void update(Serialized<DataTableT>& out, bool record = true)
+    void update(Serialized<DataTableT>& out, bool record = true, int64_t monotonic_time_ns = 0)
     {
         samples_.clear();
-        bool present = read_all_samples(samples_);
+        const auto previous_collection = collection_instance_id();
+        const bool present = read_all_samples(samples_);
+        const auto max_sample_age = config().max_sample_age;
+        if (max_sample_age)
+        {
+            if (collection_instance_id() != previous_collection ||
+                (last_timestamp_ && !timestamp_is_fresh(*last_timestamp_, monotonic_time_ns, max_sample_age)))
+            {
+                out.reset();
+                last_timestamp_.reset();
+            }
+            std::erase_if(samples_, [monotonic_time_ns, max_sample_age](const SampleResult& sample)
+                          { return !sample_is_fresh(sample, monotonic_time_ns, max_sample_age); });
+            if (!present)
+            {
+                samples_.clear();
+            }
+        }
 
         if (samples_.empty())
         {
             if (!present)
             {
                 out.reset();
+                last_timestamp_.reset();
             }
             return;
         }
@@ -116,6 +137,10 @@ public:
         // Adopt the final sample's bytes rather than copying them: the wire type is the
         // published type. Each tick owns its own buffer, so a consumer still holding last
         // tick's handle keeps last tick's values.
+        if (max_sample_age)
+        {
+            last_timestamp_ = samples_.back().timestamp;
+        }
         out = Serialized<DataTableT>::adopt(std::move(samples_.back().buffer));
     }
 
@@ -124,6 +149,7 @@ private:
     size_t mcap_channel_index_;
     std::optional<size_t> mcap_channel_tracked_index_;
     std::vector<SampleResult> samples_;
+    std::optional<DeviceDataTimestamp> last_timestamp_;
 };
 
 } // namespace core

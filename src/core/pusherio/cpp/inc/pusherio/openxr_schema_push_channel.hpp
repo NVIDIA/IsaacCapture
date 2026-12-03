@@ -31,6 +31,7 @@ public:
      * @throws std::runtime_error if the tensor collection cannot be created.
      */
     OpenXRSchemaPushChannel(const OpenXRSessionHandles& handles, SchemaPusherConfig config);
+    ~OpenXRSchemaPushChannel() override;
 
     OpenXRSchemaPushChannel(OpenXRSchemaPushChannel&&) = delete;
     OpenXRSchemaPushChannel& operator=(OpenXRSchemaPushChannel&&) = delete;

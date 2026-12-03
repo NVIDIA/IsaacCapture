@@ -116,6 +116,7 @@ std::string failing_create_id;
 std::string failing_push_id;
 std::string failing_destroy_id;
 int failed_destroys = 0;
+int destroy_failures_remaining = std::numeric_limits<int>::max();
 std::string device_token = "test-token";
 bool bone_matches = true;
 size_t bone_reads = 0;
@@ -185,8 +186,9 @@ XrResult XRAPI_PTR push(XrPushTensorCollectionNV handle, const XrPushTensorColle
 XrResult XRAPI_PTR destroy_collection(XrPushTensorCollectionNV handle)
 {
     const std::lock_guard lock(publication_mutex);
-    if (failing_destroy_id == collections.at(handle))
+    if (failing_destroy_id == collections.at(handle) && destroy_failures_remaining > 0)
     {
+        --destroy_failures_remaining;
         ++failed_destroys;
         return XR_ERROR_RUNTIME_FAILURE;
     }
@@ -815,6 +817,36 @@ TEST_CASE("tactile worker failures stay local and transient OpenXR errors recove
     worker.request_stop();
     worker.join();
     CHECK(collections.size() == 2);
+    CHECK_FALSE(source.active());
+}
+
+TEST_CASE("tactile shutdown retries a failed collection close", "[unit][omniglove]")
+{
+    using namespace std::chrono_literals;
+    pushed.clear();
+    collections.clear();
+    device_token = "test-token";
+    failed_destroys = 0;
+    TactileSource source(config(), true, "/test/left", collection_creation_mutex);
+    Sample input;
+    const auto xr_handles = handles();
+    source.on_sample(input.sample);
+    source.pump(xr_handles, device(), core::os_monotonic_now_ns());
+    REQUIRE(source.active());
+
+    {
+        const std::lock_guard lock(publication_mutex);
+        failing_destroy_id = "/test/left";
+        destroy_failures_remaining = 2;
+    }
+    // A stop already requested still runs the checked collection cleanup.
+    std::stop_source stop;
+    stop.request_stop();
+    source.run(stop.get_token(), xr_handles, device(), 8ms, 200ms);
+    failing_destroy_id.clear();
+    destroy_failures_remaining = std::numeric_limits<int>::max();
+    CHECK(failed_destroys == 2);
+    CHECK(collections.empty());
     CHECK_FALSE(source.active());
 }
 

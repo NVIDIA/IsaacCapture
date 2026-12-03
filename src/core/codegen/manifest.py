@@ -172,6 +172,14 @@ def resolve_tracker_entry(
             f"tracker '{raw['name']}': record must be a boolean, got {type(record).__name__}"
         )
 
+    sample_age_limit = resolved.get("sample_age_limit", False)
+    if not isinstance(sample_age_limit, bool) or (
+        sample_age_limit and direction != "pull"
+    ):
+        raise ValueError(
+            f"tracker '{raw['name']}': sample_age_limit must be a boolean and requires direction=pull when enabled"
+        )
+
     metadata = resolved.get("metadata")
     if metadata is not None:
         if not isinstance(metadata, str) or not metadata:

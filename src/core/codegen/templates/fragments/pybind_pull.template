@@ -5,8 +5,22 @@
     @NAME@_pull.attr("DEFAULT_MAX_FLATBUFFER_SIZE") =
         static_cast<std::size_t>(core::@CLASS@::DEFAULT_MAX_FLATBUFFER_SIZE);
     @NAME@_pull
+#if @HAS_SAMPLE_AGE_LIMIT@
+        .def(py::init([](const std::string& collection_id, size_t max_flatbuffer_size,
+                         std::optional<int64_t> max_sample_age_ns)
+                      {
+                          const auto age = max_sample_age_ns ?
+                                               std::make_optional(std::chrono::nanoseconds(*max_sample_age_ns)) :
+                                               std::nullopt;
+                          return std::make_shared<core::@CLASS@>(collection_id, max_flatbuffer_size, age);
+                      }),
+             py::arg("collection_id"), py::arg("max_flatbuffer_size") = core::@CLASS@::DEFAULT_MAX_FLATBUFFER_SIZE,
+             py::arg("max_sample_age_ns") = py::none(),
+             "Create a tracker with an optional maximum live sample age in nanoseconds")
+#else
         .def(py::init<const std::string&, size_t>(), py::arg("collection_id"),
              py::arg("max_flatbuffer_size") = core::@CLASS@::DEFAULT_MAX_FLATBUFFER_SIZE)
+#endif
         .def(
             "@PYTHON_ACCESSOR@",
             [](const core::@CLASS@& self, const core::ITrackerSession& session)

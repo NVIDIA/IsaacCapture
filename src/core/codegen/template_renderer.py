@@ -64,6 +64,7 @@ def template_values(ctx: TrackerGenContext) -> dict[str, str]:
         "TENSOR_IDENTIFIER_EXPR": _tensor_identifier_expr(ctx),
         "HAS_TENSOR_IDENTIFIER": "1" if ctx.facade_tensor_constant else "0",
         "HAS_METADATA": "1" if ctx.metadata else "0",
+        "HAS_SAMPLE_AGE_LIMIT": "1" if ctx.sample_age_limit else "0",
         # Only referenced inside `#if @HAS_METADATA@` blocks.
         "METADATA": ctx.metadata.table if ctx.metadata else "",
         "METADATA_SCHEMA": ctx.metadata.schema if ctx.metadata else "",

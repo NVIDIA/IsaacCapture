@@ -88,9 +88,10 @@ Set ``OMNIGLOVE_TACTILE_RIGHT_CONFIG`` for an independently prepared right glove
 The offline check validates the files and schema. Live publication also checks
 the device identity. An unconfigured side publishes no tactile collection.
 
-``TactileTracker("/glove/omniglove_left")`` and
-``TactileTracker("/glove/omniglove_right")`` read the respective ``tactile``
-tensors. Companion collections append ``/metadata`` and publish the standard
+``TactileTracker("/glove/omniglove_left", max_sample_age_ns=200_000_000)``
+reads live forces with a 200 ms sample-age limit. Use
+``/glove/omniglove_right`` for the right glove. Companion collections append
+``/metadata`` and publish the standard
 ``metadata`` tensor. Forces have shape ``(746, 3)`` in N; by default
 ``Fz = -raw * newtons_per_lsb``, with unmeasured shear components set to zero.
 Both hands use the same calibrated local sign convention.
@@ -101,7 +102,8 @@ writer, and replays without a runtime:
 .. code-block:: bash
 
    python -m isaaccapture_examples.tactile.printer \
-     --collection-id /glove/omniglove_left --duration 30 --output /path/to/take.mcap
+     --collection-id /glove/omniglove_left --max-sample-age-ns 200000000 \
+     --duration 30 --output /path/to/take.mcap
    python -m isaaccapture_examples.tactile.printer --replay /path/to/take.mcap
 
 Timing and troubleshooting
@@ -117,12 +119,12 @@ gap in the same generation it uses the previous verification.
 
 If OpenXR rejects a withdrawal, the plugin reports the tactile path as
 ``DEGRADED`` with ``DEVICE_ERROR`` and retries closing the collection before
-recreating it. If both collections remain registered, a live
-``TactileTracker`` can retain its last sample. In an application with device
-monitoring enabled, use
-``TeleopSession.get_device_status("<plugin_root_id>/glove/omniglove_left")``
-or the corresponding right-hand ID and treat the sample as current only while
-that path reports ``CONNECTED``. See :doc:`/references/device_provider_monitoring`.
+recreating it. The live tracker's sample-age limit also expires cached frames
+when both collections remain registered. Device monitoring reports health
+separately. During shutdown, each worker checks up to three close attempts.
+If its retries are exhausted, channel destruction checks one final attempt.
+When that also fails, the plugin logs the error and leaves cleanup to the
+OpenXR session teardown.
 
 The common timestamp comes from SDK monotonic sample time. A valid SDK UTC
 clock is preserved in raw nanoseconds; otherwise raw time falls back to common

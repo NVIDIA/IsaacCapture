@@ -31,6 +31,8 @@ constexpr int64_t kStaleNs = 200'000'000;
 constexpr int64_t kMetadataPeriodNs = 1'000'000'000;
 constexpr auto kRetryPeriod = std::chrono::seconds(1);
 constexpr int64_t kRetryNs = std::chrono::duration_cast<std::chrono::nanoseconds>(kRetryPeriod).count();
+constexpr int kShutdownCloseAttempts = 3;
+constexpr auto kShutdownCloseInterval = std::chrono::milliseconds(20);
 
 std::vector<uint8_t> read_bytes(const std::filesystem::path& path, size_t max_size)
 {
@@ -364,7 +366,18 @@ void TactileSource::run(std::stop_token stop_token,
         }
         std::this_thread::sleep_for(interval);
     }
-    stop();
+    for (int attempt = 1; attempt < kShutdownCloseAttempts; ++attempt)
+    {
+        if (stop())
+        {
+            return;
+        }
+        std::this_thread::sleep_for(kShutdownCloseInterval);
+    }
+    if (!stop())
+    {
+        logger->error("{} withdrawal unconfirmed after worker shutdown retries", m_collection_id);
+    }
 }
 
 bool TactileSource::stop()

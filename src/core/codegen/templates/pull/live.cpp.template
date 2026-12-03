@@ -20,6 +20,9 @@ SchemaTrackerConfig make_@NAME@_tensor_config(const @CLASS@* tracker)
     cfg.max_flatbuffer_size = tracker->max_flatbuffer_size();
     cfg.tensor_identifier = @TENSOR_IDENTIFIER_EXPR@;
     cfg.localized_name = "@LOCALIZED_NAME@";
+#if @HAS_SAMPLE_AGE_LIMIT@
+    cfg.max_sample_age = tracker->max_sample_age();
+#endif
     return cfg;
 }
 } // namespace
@@ -55,18 +58,18 @@ std::unique_ptr<@MCAP_CHANNELS_TYPE@> @LIVE_IMPL@::create_mcap_channels(mcap::Mc
 {
     // No-op: members set in the initializer list.
 }
-void @LIVE_IMPL@::update(int64_t /*monotonic_time_ns*/)
+void @LIVE_IMPL@::update(int64_t monotonic_time_ns)
 {
 #if @HAS_METADATA@
     // Metadata first, so it is recorded ahead of the data it lets through on the same tick.
     const bool publish = m_metadata_reader.update();
-    m_schema_reader.update(m_tracked, publish);
+    m_schema_reader.update(m_tracked, publish, monotonic_time_ns);
     if (!publish)
     {
         m_tracked.reset();
     }
 #else
-    m_schema_reader.update(m_tracked);
+    m_schema_reader.update(m_tracked, true, monotonic_time_ns);
 #endif
 }
 const Serialized<@FB_TABLE@>& @LIVE_IMPL@::get_data() const

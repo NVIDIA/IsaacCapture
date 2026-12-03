@@ -67,8 +67,10 @@ error affects only that side's tactile output. The per-hand worker retries
 SDK stream configuration or startup after one second. The device monitor
 reports disabled, disconnected or degraded tactile paths alongside hand
 tracking. A live tracker can retain its last sample when OpenXR leaves both
-collections registered. Use the device monitor's tactile status to decide
-whether a live sample is current.
+collections registered. Use `TactileTracker(collection_id, max_sample_age_ns=200_000_000)`
+to expire old forces during live updates. Shutdown checks up to three close
+attempts on the worker and one final attempt at channel destruction. A
+persistent failure is logged and left to the OpenXR session teardown.
 
 Live use retains the hand plugin's runtime/headset and wrist-source requirements.
 The SDK common timestamp is monotonic; a valid device UTC timestamp is preserved

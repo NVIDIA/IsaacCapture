@@ -121,6 +121,11 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--collection-id", default=DEFAULT_COLLECTION_ID)
     parser.add_argument(
+        "--max-sample-age-ns",
+        type=int,
+        help="Maximum age in nanoseconds for live tactile samples",
+    )
+    parser.add_argument(
         "--duration",
         type=float,
         default=30.0,
@@ -146,7 +151,11 @@ def main(argv: list[str]) -> int:
         parser.error("--print-interval must be finite and positive")
 
     # Shape sizes belong to producer metadata, not receiver configuration.
-    tracker = TactileTracker(args.collection_id)
+    if args.max_sample_age_ns is not None and args.max_sample_age_ns <= 0:
+        parser.error("--max-sample-age-ns must be positive")
+    tracker = TactileTracker(
+        args.collection_id, max_sample_age_ns=args.max_sample_age_ns
+    )
 
     if args.replay:
         config = McapReplayConfig(

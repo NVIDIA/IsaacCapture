@@ -20,6 +20,7 @@ namespace
 // memory so push_buffer runs without an OpenXR runtime.
 int g_push_count = 0;
 int g_destroy_count = 0;
+XrResult g_destroy_result = XR_SUCCESS;
 
 XrResult XRAPI_CALL create_collection(XrSession,
                                       const XrPushTensorCollectionCreateInfoNV*,
@@ -33,7 +34,7 @@ XrResult XRAPI_CALL create_collection(XrSession,
 XrResult XRAPI_CALL destroy_collection(XrPushTensorCollectionNV)
 {
     ++g_destroy_count;
-    return XR_SUCCESS;
+    return g_destroy_result;
 }
 
 XrResult XRAPI_CALL push_data(XrPushTensorCollectionNV, const XrPushTensorCollectionDataNV*)
@@ -117,4 +118,16 @@ TEST_CASE("OpenXRSchemaPushChannel closes a collection exactly once", "[pusherio
         CHECK(g_push_count == 0);
     }
     CHECK(g_destroy_count == 1);
+}
+
+TEST_CASE("OpenXRSchemaPushChannel retries a failed explicit close at destruction", "[pusherio][unit]")
+{
+    g_destroy_count = 0;
+    {
+        core::OpenXRSchemaPushChannel channel(make_handles(), make_config());
+        g_destroy_result = XR_ERROR_RUNTIME_FAILURE;
+        CHECK(channel.close() == XR_ERROR_RUNTIME_FAILURE);
+    }
+    g_destroy_result = XR_SUCCESS;
+    CHECK(g_destroy_count == 2);
 }

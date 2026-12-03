@@ -48,6 +48,19 @@ OpenXRSchemaPushChannel::OpenXRSchemaPushChannel(const OpenXRSessionHandles& han
         ->info("OpenXRSchemaPushChannel initialized for collection: {}", config_.collection_id);
 }
 
+OpenXRSchemaPushChannel::~OpenXRSchemaPushChannel()
+{
+    const XrResult result = close();
+    if (XR_FAILED(result))
+    {
+        // The caller's session outlives the channel and owns runtime cleanup.
+        push_tensor_.release();
+        isaaccapture::Logger::get("isaaccapture.core.OpenXRSchemaPushChannel")
+            ->warn("{} final collection close failed (result {}); cleanup left to the OpenXR session",
+                   config_.collection_id, static_cast<int>(result));
+    }
+}
+
 std::vector<std::string> OpenXRSchemaPushChannel::get_required_extensions()
 {
     std::vector<std::string> required_extensions = { XR_NVX1_PUSH_TENSOR_EXTENSION_NAME,
