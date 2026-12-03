@@ -65,6 +65,10 @@ constexpr std::chrono::milliseconds kSendFailureGrace{ 500 };
 //! push (a heartbeat after 500 ms idle, a PONG per PING, OPEN/CLOSE once per channel): tens, not thousands. A client
 //! that gets past this is flooding, and its session ends instead of growing the child's memory.
 constexpr size_t kMaxQueuedFrames = 4096;
+//! The payload bytes those frames may hold at once: an honest client queues one sample per open channel, each within
+//! --max-schema-bytes (kDefaultMaxSchemaBytes by default) or a hand sample's size.
+constexpr size_t kMaxQueuedBytes = 64u * 1024u * 1024u;
+static_assert(kMaxQueuedBytes >= protocol::kMaxPayloadSize);
 
 bool is_sample(protocol::FrameType type)
 {
@@ -80,6 +84,56 @@ struct Received
     uint64_t coalesced = 0;
     int64_t coalesced_t_send_ns = 0;
     int64_t coalesced_t_recv_ns = 0;
+};
+
+//! Received frames waiting for the run thread, with the payload bytes they hold; every change goes through here so the
+//! two cannot drift apart.
+class ReceiveQueue
+{
+public:
+    using Frames = std::deque<Received>;
+
+    const Frames& frames() const
+    {
+        return m_frames;
+    }
+    size_t size() const
+    {
+        return m_frames.size();
+    }
+    bool empty() const
+    {
+        return m_frames.empty();
+    }
+    size_t bytes() const
+    {
+        return m_bytes;
+    }
+    void push_back(Received received)
+    {
+        m_bytes += received.frame.payload.size();
+        m_frames.push_back(std::move(received));
+    }
+    void erase(Frames::const_iterator it)
+    {
+        m_bytes -= it->frame.payload.size();
+        m_frames.erase(it);
+    }
+    void clear()
+    {
+        m_bytes = 0;
+        m_frames.clear();
+    }
+    //! Everything queued, leaving the queue empty.
+    Frames take()
+    {
+        m_bytes = 0;
+        return std::exchange(m_frames, {});
+    }
+
+private:
+    Frames m_frames;
+    size_t m_bytes = 0;
 };
 
 //! HandOwners::owner index of a hand.
@@ -384,10 +438,9 @@ private:
                 {
                     coalesce_into(received);
                 }
-                if (m_queue.size() >= kMaxQueuedFrames)
+                if (const std::optional<std::string> over = queue_limit_error(received))
                 {
-                    m_reader_error = "too many frames queued: more than " + std::to_string(kMaxQueuedFrames) +
-                                     " waiting while the bridge is busy";
+                    m_reader_error = *over;
                     m_queue.clear(); // the session ends; nothing queued is applied
                     break;
                 }
@@ -400,6 +453,22 @@ private:
         m_queue_cv.notify_all();
     }
 
+    //! Under m_queue_mutex: why queueing `received` would pass a limit, if it would.
+    std::optional<std::string> queue_limit_error(const Received& received) const
+    {
+        if (m_queue.size() >= kMaxQueuedFrames)
+        {
+            return "too many frames queued: more than " + std::to_string(kMaxQueuedFrames) +
+                   " waiting while the bridge is busy";
+        }
+        if (m_queue.bytes() + received.frame.payload.size() > kMaxQueuedBytes)
+        {
+            return "too many bytes queued: more than " + std::to_string(kMaxQueuedBytes) +
+                   " bytes of frames waiting while the bridge is busy";
+        }
+        return std::nullopt;
+    }
+
     //! Under m_queue_mutex: the queued sample of `received`'s channel, if any, gives way to it. Latest wins per channel
     //! as frames arrive, so a slow OpenXR push cannot grow the queue; `received` goes to the back, behind every
     //! control frame that came before it, and control frames are never dropped or reordered.
@@ -407,10 +476,10 @@ private:
     {
         const uint16_t channel_id = received.frame.header.channel_id;
         const auto older = std::find_if(
-            m_queue.begin(), m_queue.end(),
+            m_queue.frames().begin(), m_queue.frames().end(),
             [channel_id](const Received& queued)
             { return is_sample(queued.frame.header.type) && queued.frame.header.channel_id == channel_id; });
-        if (older == m_queue.end())
+        if (older == m_queue.frames().end())
         {
             return;
         }
@@ -431,10 +500,10 @@ private:
     //! channel. False once the session has failed.
     bool apply_queued()
     {
-        std::deque<Received> batch;
+        ReceiveQueue::Frames batch;
         {
             std::lock_guard<std::mutex> lock(m_queue_mutex);
-            batch.swap(m_queue);
+            batch = m_queue.take();
         }
         for (const Received& received : batch)
         {
@@ -883,7 +952,7 @@ private:
     std::string m_reader_error; //!< why the reader stopped, if not a clean close; written before m_reader_closed
     std::mutex m_queue_mutex;
     std::condition_variable m_queue_cv;
-    std::deque<Received> m_queue;
+    ReceiveQueue m_queue;
     size_t m_queue_max = 0; //!< longest m_queue since the last status line
     std::atomic<bool> m_reader_closed{ false };
     std::atomic<bool> m_done{ false };

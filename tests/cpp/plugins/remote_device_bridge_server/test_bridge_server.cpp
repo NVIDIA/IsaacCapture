@@ -1571,6 +1571,41 @@ TEST_CASE("A client flooding control frames during a slow push loses its session
     CHECK(bridge.count("closing connection") == 1); // only the flooder's session ended
 }
 
+TEST_CASE("A client parking more than 64 MiB of frames during a slow push loses its session",
+          "[remote_device_bridge][unit]")
+{
+    g_fake = {};
+    g_fake.first_push_delay_ms = 1500; // holds the run thread while the frames below queue up
+    BridgeProcess bridge;
+    g_fake.first_push_delay_ms = 0;
+    RawClient client(bridge.port());
+    REQUIRE(accepted(client));
+    REQUIRE(client.send(protocol::FrameType::OpenHand, 1, protocol::encode_open_hand(XR_HAND_LEFT_EXT)));
+    REQUIRE(bridge.wait_log("open hand left"));
+    REQUIRE(client.send_hand_sample(1, core::os_monotonic_now_ns()));
+    REQUIRE(bridge.wait_log("push start hand left")); // the run thread holds the sample, the queue is empty
+
+    // Frames of the largest size, on channels of their own so none coalesces: four fill the 64 MiB exactly, the fifth
+    // passes it, while the frame count stays far below 4096.
+    constexpr size_t kLargest = protocol::kMaxPayloadSize - protocol::kSchemaSampleFixedSize;
+    int sent = 0;
+    for (uint16_t id = 100; id < 108; ++id)
+    {
+        if (!client.send_schema_sample(id, kLargest, 1, 1))
+        {
+            break;
+        }
+        ++sent;
+    }
+    const auto error = client.wait_for(protocol::FrameType::Error, Ms(8000));
+    INFO("frames sent before the bridge stopped reading: " << sent << "\nbridge log:\n" << bridge.log());
+    REQUIRE(error.has_value());
+    CHECK(error->header.channel_id == protocol::kSessionChannelId);
+    CHECK(protocol::decode_error(error->payload) ==
+          "too many bytes queued: more than 67108864 bytes of frames waiting while the bridge is busy");
+    CHECK(bridge.count("closing connection") == 1);
+}
+
 TEST_CASE("The best one-way clock sample of coalesced samples still reaches the offset", "[remote_device_bridge][unit]")
 {
     BridgeOptions options;
