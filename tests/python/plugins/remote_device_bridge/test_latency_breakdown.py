@@ -254,3 +254,23 @@ def test_one_probe_step_pairs_with_one_bridge_edge() -> None:
     assert len(r.edge_delays_ms) == 1
     assert r.edge_delays_ms[0] == pytest.approx(30, abs=12)
     assert not r.estimated
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "--min-edges=0",
+        "--min-edges=-3",
+        "--min-xcorr=nan",
+        "--min-xcorr=0",
+        "--min-xcorr=-1",
+        "--min-xcorr=1.5",
+    ],
+)
+def test_rejects_thresholds_that_cannot_mean_what_they_say(
+    bad: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        latency_breakdown.main(["--bridge=b.csv", "--probe=p.csv", bad])
+    assert exit_info.value.code == 2
+    assert "error: --min-" in capsys.readouterr().err

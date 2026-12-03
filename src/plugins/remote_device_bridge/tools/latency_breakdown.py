@@ -260,6 +260,10 @@ def main(argv: list[str] | None = None) -> int:
         help="step edges that must pair for (c) to be reported (default %(default)s)",
     )
     args = parser.parse_args(argv)
+    if not 0 < args.min_xcorr <= 1:  # NaN fails this too
+        parser.error(f"--min-xcorr must be above 0 and at most 1, got {args.min_xcorr}")
+    if args.min_edges < 1:
+        parser.error(f"--min-edges must be at least 1, got {args.min_edges}")
 
     try:
         r = breakdown(
