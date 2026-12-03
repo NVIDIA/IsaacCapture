@@ -15,7 +15,7 @@
 import { formatElapsed } from "./formatElapsed";
 import { OutcomeIcon } from "./outcomeMarks";
 import { PendingTakeActions, type PendingAction } from "./PendingTakeActions";
-import type { EpisodeResultSummary, PendingTake, RecordingSnapshot } from "./recordingTypes";
+import type { EpisodeResultSummary, PendingTake, RecordingSnapshot, TakeAlignmentSummary } from "./recordingTypes";
 import { OUTCOME_VIEW, counted, holdsRecordWords, outcomeEffect, outcomeHeadline, takeNumber } from "./takeOutcomeText";
 
 /** The two commands as the place showing a pending take is given them. */
@@ -46,7 +46,20 @@ function ActionsFor({ take, commands }: { take: PendingTake; commands: PendingTa
   );
 }
 
-/** The sentence under a pending take that holds Record. */
+/** Whether the take's time-aligned copy was made, under its outcome: the backend's word for the state, and for a
+ * take left without its copy the reason and when it is tried next. In the warning colour only then, with the
+ * word saying which it is, so that a kept take whose copy is missing does not pass for a finished one. */
+function AlignmentLine({ alignment }: { alignment: TakeAlignmentSummary }) {
+  const attention = alignment.state === "failed" || alignment.state === "refused";
+  const said = [alignment.reason, alignment.note].filter((part): part is string => part !== null).join(" ");
+  return (
+    <p className={attention ? "take-outcome-effect take-outcome-alignment tone-warning" : "take-outcome-effect take-outcome-alignment"}>
+      Time-aligned copy: {(alignment.word ?? alignment.state).toLowerCase()}
+      {said !== "" && `. ${said}`}
+    </p>
+  );
+}
+
 
 /** The result's own text: headline, the backend's reasons, what follows from the outcome, the recorder's notes,
  * where the data is when that is somewhere unusual, and the warnings behind a disclosure. `holdsRecord` is what is
@@ -74,6 +87,7 @@ export function TakeResultBody({ result, holdsRecord = null }: { result: Episode
       )}
       {effect !== null && <p className="take-outcome-effect">{effect}</p>}
       {holdsRecord !== null && <p className="take-outcome-effect">{holdsRecord}</p>}
+      {result.alignment !== null && <AlignmentLine alignment={result.alignment} />}
       {notes.length > 0 && (
         <ul className="take-outcome-notes" aria-label="Recorder notes">
           {notes.map((note, index) => (

@@ -558,6 +558,30 @@ def unmarked_takes(number: int) -> str:
     )
 
 
+def unaligned_takes(number: int) -> str:
+    """What the page says of kept takes that have no time-aligned copy because their alignment failed or was
+    refused: they are uploaded all the same, without one, and where to read which they are."""
+    if number == 1:
+        return (
+            "1 kept take has no time-aligned copy, so it is uploaded without one. End of day says which and why."
+        )
+    return (
+        f"{number} kept takes have no time-aligned copy, so they are uploaded without one. "
+        "End of day says which and why."
+    )
+
+
+def unaligned_switched_off(number: int) -> str:
+    """What the page says of kept takes that have no time-aligned copy while the station's switch for time
+    alignment is off: no fault, a setting, and where it is changed."""
+    takes = "1 kept take has" if number == 1 else f"{number} kept takes have"
+    goes = "it is" if number == 1 else "they are"
+    return (
+        f"Time alignment is switched off in Settings: {takes} no time-aligned copy, and {goes} uploaded "
+        "without one."
+    )
+
+
 def takes_held(number: int) -> str:
     """The state line, and the notice, while takes are held for a file that is not sent as it is."""
     plural = number > 1

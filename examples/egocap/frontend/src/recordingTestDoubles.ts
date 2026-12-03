@@ -95,6 +95,7 @@ export function takeResult(outcome: ShownOutcome, overrides: Partial<EpisodeResu
     issues: [],
     earlierSession: false,
     durationMs: 2000,
+    alignment: null,
     ...BY_OUTCOME[outcome],
     ...overrides,
   };

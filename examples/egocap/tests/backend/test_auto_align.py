@@ -46,14 +46,32 @@ with open(os.environ["STUB_LOG"], "a") as log:
     log.write(json.dumps(argv) + "\\n")
 group = Path(argv[0])
 slot = argv[argv.index("--episode") + 1]
-if "hang" in group.name:
+if "hang" in group.name or "stubborn" in group.name:
+    if "stubborn" in group.name:
+        import signal
+
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    # What the real tool has on disk while it works: a copy half built, under a hidden name beside the copies.
+    staging = group.with_name(f".{group.name}_aligned.staging-{os.getpid()}-stub")
+    (staging / f"episode_{slot}").mkdir(parents=True, exist_ok=True)
+    (staging / f"episode_{slot}" / "half_written").write_text("x")
     Path(os.environ["STUB_LOG"] + ".pid").write_text(str(os.getpid()))
     time.sleep(60)
+if "slow" in group.name:
+    Path(os.environ["STUB_LOG"] + ".pid").write_text(str(os.getpid()))
+    time.sleep(0.8)
 if "bad" in group.name:
     print("no qualified latency", file=sys.stderr)
     sys.exit(1)
 if "crash" in group.name:
+    sys.exit(4)
+# The real tool's statuses for a record it cannot read and for a session file of a newer layout.
+if "unread" in group.name:
+    sys.exit(2)
+if "newer" in group.name:
     sys.exit(3)
+if "flaky" in group.name and not Path(os.environ["STUB_LOG"] + ".ok").exists():
+    sys.exit(4)
 if "says" in group.name:
     print(f"aligned episode_{slot}: 46 of 48 frames, no camera lag taken off")
 if "chatty" in group.name:
@@ -363,6 +381,20 @@ async def test_an_episode_that_already_has_an_aligned_copy_is_not_aligned_again(
     assert _stub_calls(stub_tool) == []
 
 
+async def test_a_plain_file_at_the_copys_place_is_no_copy_to_the_scan_or_the_worker(tmp_path, stub_tool):
+    _write_session_manifest(tmp_path, "s1", 0)
+    (tmp_path / "s1_aligned").mkdir()
+    (tmp_path / "s1_aligned" / "episode_0").write_text("not a copy")
+    aligner = AutoAligner(tmp_path, "head")
+    # The state does not take the file for a copy, so the scan must not either: the take would wait for ever.
+    assert [job.final for job in aligner.scan()] == [tmp_path / "s1" / "episode_0"]
+    task = asyncio.create_task(aligner.run())
+    await _until(lambda: _stub_calls(stub_tool))
+    await aligner.close(task, 30)
+    assert [call[0] for call in _stub_calls(stub_tool)] == [str(tmp_path / "s1")]
+    assert (tmp_path / "s1_aligned" / "episode_0").read_text() == "not a copy"
+
+
 async def test_many_submits_are_all_aligned_in_order_and_close_drains_them(tmp_path, stub_tool):
     aligner = AutoAligner(tmp_path, "head")
     for index in range(6):
@@ -396,8 +428,9 @@ async def test_a_crash_is_logged_without_a_marker_and_the_next_episode_is_still_
     task = asyncio.create_task(aligner.run())
     with caplog.at_level(logging.WARNING, logger=auto_align.logger.name):
         await aligner.close(task, 30)
-    assert not (tmp_path / "crash_aligned").exists()
-    assert "exited with status 3" in caplog.text
+    # No copy and no refusal: the folder of copies holds only the count of the attempt that failed.
+    assert [entry.name for entry in (tmp_path / "crash_aligned").iterdir()] == [".episode_1.failed"]
+    assert "exited with status 4" in caplog.text
     assert (tmp_path / "good_aligned" / "episode_2").is_dir()
 
 
@@ -747,7 +780,8 @@ async def test_only_the_good_take_of_a_session_with_a_newer_file_is_tried_again_
         assert [record.getMessage().split(":")[0] for record in caplog.records] == [
             "s1 episode 0 was not time-aligned"
         ]
-        assert not copies.exists()
+        # Neither a copy nor a refusal: only the count of the attempts that failed.
+        assert [entry.name for entry in copies.iterdir()] == [".episode_0.failed"]
 
     # With the software updated the good take is aligned. The takes the checks marked bad are not, and they are
     # not marked as refused either: they were never the tool's to refuse.
@@ -786,12 +820,19 @@ async def test_a_missing_manifest_exits_2_without_a_marker(tmp_path):
     aligner.submit(_result(index=0, session_id="s1", final_path=session / "episode_0"))
     task = asyncio.create_task(aligner.run())
     await aligner.close(task, 120)
-    assert not (tmp_path / "out" / "s1_aligned").exists()
+    assert [entry.name for entry in (tmp_path / "out" / "s1_aligned").iterdir()] == [".episode_0.failed"]
 
 
 def _old(path, days=2):
     stamp = time.time() - days * 86400
     os.utime(path, (stamp, stamp))
+
+
+def test_scan_lists_a_sessions_takes_by_their_number_and_not_by_their_names_spelling(tmp_path):
+    for session, index in (("s2", 0), ("s1", 10), ("s1", 2), ("s1", 1)):
+        _write_session_manifest(tmp_path, session, index)
+    listed = [(job.session_id, job.episode_index) for job in AutoAligner(tmp_path, "head").scan()]
+    assert listed == [("s1", 1), ("s1", 2), ("s1", 10), ("s2", 0)]
 
 
 def test_scan_removes_old_staging_directories_beside_a_group_and_keeps_fresh_ones(tmp_path):
@@ -805,3 +846,17 @@ def test_scan_removes_old_staging_directories_beside_a_group_and_keeps_fresh_one
     _old(unrelated)
     AutoAligner(tmp_path, "head").scan()
     assert not stale.exists() and fresh.is_dir() and unrelated.is_dir()
+
+
+def test_a_group_whose_name_reads_like_a_pattern_finds_its_own_staging_and_no_other_groups(tmp_path):
+    _write_session_manifest(tmp_path, "a[b]", 0)
+    own = tmp_path / ".a[b]_aligned.staging-7-x"
+    # What the unescaped name would match as a pattern: the staging of a group named "ab".
+    others = tmp_path / ".ab_aligned.staging-7-y"
+    for directory in (own, others):
+        (directory / "episode_0").mkdir(parents=True)
+    assert auto_align._staging_of(auto_align._Job("a[b]", 0, tmp_path / "a[b]" / "episode_0"), 7) == [own]
+    _old(own)
+    _old(others)
+    AutoAligner(tmp_path, "head").scan()
+    assert not own.exists() and others.is_dir()

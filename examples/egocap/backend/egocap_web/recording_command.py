@@ -483,6 +483,10 @@ class RecordingContext:
     #: next take. Called on the event loop at any time, so it must answer from memory and never raise.
     #: Keyword-only, so the fields after it keep their places for a caller that passes them by position.
     settle_tools: Callable[[], None] | None = field(default=None, repr=False, kw_only=True)
+    #: Whether the time-aligned copy of the take named by an episode id was made, as the page words it, or
+    #: None when nothing is known of that take (see auto_align.py's ``last_take_state``). Published under the
+    #: last take's outcome. Called on the event loop at any time, so it must answer from memory.
+    alignment: Callable[[str], dict[str, Any] | None] | None = field(default=None, repr=False, kw_only=True)
     batch_id: str = field(default_factory=_new_batch_id)
     #: The batch's takes by outcome. ``saved_count`` is good takes only; a take the checks marked bad adds to
     #: ``flagged_count`` or ``quarantined_count``, a rejected one (media removed or data kept) to
@@ -584,6 +588,8 @@ class RecordingContext:
             )
             for take in self.coordinator.pending_takes()
         )
+        # The last take's alignment changes with no callback either: its copy is made in the background.
+        alignment = self._last_alignment()
         return (
             coordinator_snapshot.status,
             phase_value,
@@ -591,7 +597,15 @@ class RecordingContext:
             ready,
             reason,
             pending,
+            None if alignment is None else (alignment.get("state"), alignment.get("note")),
         )
+
+    def _last_alignment(self) -> dict[str, Any] | None:
+        """Whether the last take's time-aligned copy was made, as the aligner says it now; None with no last
+        take, with no aligner, and for a take the aligner was not told of (one that was not kept)."""
+        if self.alignment is None or self.last_result is None:
+            return None
+        return self.alignment(self.last_result["episode_id"])
 
     def _settle_tools(self) -> None:
         """Lets another tool put back what it holds over the recorder (see ``settle_tools``), when one does."""
@@ -626,7 +640,7 @@ class RecordingContext:
     def snapshot(self) -> dict[str, Any]:
         """The current recording facts, in the wire shape the frontend's RecordingSnapshot parser expects."""
         coordinator_snapshot, decision_state = self._observe()
-        status, phase_value, active_operation, ready, reason, _pending = decision_state
+        status, phase_value, active_operation, ready, reason, _pending, _alignment = decision_state
         service_snapshot = coordinator_snapshot.service
         current_episode_id = None
         if service_snapshot is not None and service_snapshot.episode is not None:
@@ -655,7 +669,8 @@ class RecordingContext:
             "flagged_count": self.flagged_count,
             "quarantined_count": self.quarantined_count,
             "rejected_count": self.rejected_count,
-            "last_result": self.last_result,
+            # With the take's alignment as it stands now: it goes on changing after the take's outcome is final.
+            "last_result": self._published_last_result(),
             # Every take that waits for the operator: the open session's unresolved one (it blocks Record), takes
             # rejected for integrity whose data is still on disk, and what earlier sessions left behind. The same
             # two commands act on all of them; each row says which of the two it takes.
@@ -683,6 +698,14 @@ class RecordingContext:
             # compares it only within one connection.
             "revision": self.revision,
         }
+
+    def _published_last_result(self) -> dict[str, Any] | None:
+        """The last take's result as the page is sent it: what became of the take, with ``alignment`` saying
+        whether its time-aligned copy was made (None when the aligner has no word about that take). A station
+        that aligns nothing sends the result without the field."""
+        if self.last_result is None or self.alignment is None:
+            return self.last_result
+        return {**self.last_result, "alignment": self._last_alignment()}
 
     def snapshot_message(self) -> dict[str, Any]:
         """The proactive-push wire message carrying this context's current

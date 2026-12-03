@@ -77,6 +77,22 @@ describe("the outcome of the last take", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
+  it("says under a kept take whether its time-aligned copy was made, and why not when it was not", () => {
+    const failed = { state: "failed", word: "Failed", reason: "Alignment took too long and was stopped.", note: "Tried once, last at 14:02. Next try at 14:03." };
+    area(recordingSnapshot({ savedCount: 1, lastResult: takeResult("kept", { alignment: failed }) }));
+    expect(lastTake().lines).toEqual(["Time-aligned copy: failed. Alignment took too long and was stopped. Tried once, last at 14:02. Next try at 14:03."]);
+    // Told by the word and marked by the colour: a kept take without its copy must not pass for a finished one.
+    expect(lastTake().block.querySelector(".take-outcome-alignment")?.className).toContain("tone-warning");
+    cleanup();
+    area(recordingSnapshot({ savedCount: 1, lastResult: takeResult("kept", { alignment: { state: "aligned", word: "Aligned", reason: null, note: null } }) }));
+    expect(lastTake().lines).toEqual(["Time-aligned copy: aligned"]);
+    expect(lastTake().block.querySelector(".take-outcome-alignment")?.className).not.toContain("tone-warning");
+    cleanup();
+    // A state this page does not know is shown as the backend sent it.
+    area(recordingSnapshot({ savedCount: 1, lastResult: takeResult("kept", { alignment: { state: "parked", word: null, reason: null, note: null } }) }));
+    expect(lastTake().lines).toEqual(["Time-aligned copy: parked"]);
+  });
+
   it("keeps a kept take's warnings a keypress away, in the backend's words", () => {
     area(recordingSnapshot({ lastResult: takeResult("kept", { warnings: DROP_WARNINGS }) }));
     const warnings = lastTake().block.querySelector("details") as HTMLDetailsElement;

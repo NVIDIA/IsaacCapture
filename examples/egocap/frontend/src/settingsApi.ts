@@ -170,6 +170,12 @@ export interface OperatorSettings {
   preselected_task: string | null;
   /** Whether a missing calibration file holds recording; when false it is only a warning on the checklist. */
   require_calibration: boolean;
+  /** Whether the backend time-aligns kept takes by itself. Absent from a backend that has no such switch, which
+   * always does. */
+  auto_align?: boolean;
+  /** Whether this station aligns takes at all: false when its station file names no index camera, and the switch
+   * then has nothing to switch. Absent from a backend that does not say. */
+  auto_align_available?: boolean;
   /** The port label stated for a camera of the Camera setup, by camera name; absent from a backend that keeps none. */
   camera_labels?: Record<string, string>;
   /** In the reply to a save: what it did to the calibration files, one backend sentence each. Absent from a read
@@ -225,6 +231,7 @@ function parseOperatorSettings(value: unknown): OperatorSettings {
     throw new SettingsParseError("operator settings camera_roles/roles are missing");
   }
   if (typeof record.require_calibration !== "boolean") throw new SettingsParseError("operator settings require_calibration must be a boolean");
+  if (record.auto_align !== undefined && typeof record.auto_align !== "boolean") throw new SettingsParseError("operator settings auto_align must be a boolean");
   // Both are shown as sent, so their shape is checked where the backend sends them at all.
   const labels = record.camera_labels;
   if (labels !== undefined && (typeof labels !== "object" || labels === null || Array.isArray(labels))) throw new SettingsParseError("operator settings camera_labels must be an object");
@@ -249,7 +256,7 @@ export const ROLE_LABELS: Record<string, string> = {
 /** The fields the page may `PUT`; the backend keeps the stored value of every field left out, and of every role
  * a `camera_roles` change does not name. The camera type, roles and port labels are accepted only while no station
  * is in use: a station in use holds its own, changed through the station routes. */
-export type OperatorSettingsChange = Partial<Pick<OperatorSettings, "task_file" | "preselected_task" | "camera_type" | "camera_roles" | "require_calibration">> & {
+export type OperatorSettingsChange = Partial<Pick<OperatorSettings, "task_file" | "preselected_task" | "camera_type" | "camera_roles" | "require_calibration" | "auto_align">> & {
   /** Port labels of the Camera setup by camera name; only the cameras named are changed, and null or an empty text removes a label. */
   camera_labels?: Record<string, string | null>;
   /** With a change of roles: the operator's answers about files that name no camera, by file name, as the dry run

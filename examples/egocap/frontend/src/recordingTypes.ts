@@ -52,6 +52,19 @@ export interface RecordingEpisodeIdentity {
   episodeId: string;
 }
 
+/** Whether the last take has its time-aligned copy, in the backend's words. It goes on changing after the take's
+ * outcome is final: the copy is made in the background. */
+export interface TakeAlignmentSummary {
+  /** `waiting`, `aligning`, `aligned`, `failed`, `refused` or `not_needed`, or a word this page does not know. */
+  state: string;
+  /** The backend's word for the state; null when it sent none. */
+  word: string | null;
+  /** Why, in one sentence, for a take that failed, was refused or is not needed; null otherwise. */
+  reason: string | null;
+  /** For a failed take: how often it was tried and when it is tried next; null otherwise. */
+  note: string | null;
+}
+
 /** What became of the take that last ended, or of the pending take that was last recovered or discarded. Every
  * sentence in it was composed by the backend and is shown as it arrived. */
 export interface EpisodeResultSummary {
@@ -81,6 +94,9 @@ export interface EpisodeResultSummary {
    * recording stops. Carried on this existing fact rather than a second
    * parallel completion record. */
   durationMs: number;
+  /** Whether the take's time-aligned copy was made; null for a take with none to make (one that was not kept),
+   * and from a station that does not time-align its takes. */
+  alignment: TakeAlignmentSummary | null;
 }
 
 /** How far a waiting take got, in the backend's words: cut off while it was being written; written but not judged;

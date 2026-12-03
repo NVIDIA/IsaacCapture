@@ -834,10 +834,18 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.session_locks = session_locks
     # Kept episodes are time-aligned in the background when the station configures an index camera.
     aligner = (
-        AutoAligner(recording_output_root, resolved_station.alignment_index, session_locks)
+        AutoAligner(
+            recording_output_root,
+            resolved_station.alignment_index,
+            session_locks,
+            # The station's switch, in the operator settings; the worker reads it at each look.
+            app.state.operator_settings_store.auto_align_on,
+        )
         if resolved_station is not None and resolved_station.alignment_index is not None
         else None
     )
+    # The day's report asks it what became of each take's alignment; None on a station that aligns nothing.
+    app.state.aligner = aligner
     # The station's time today, observed rather than entered: see the sampler started below.
     station_uptime = UptimeLog(recording_output_root / UPTIME_DIR)
     app.state.station_uptime = station_uptime
@@ -997,6 +1005,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         control_token=control_token,
         auto_fill_operator_name=auto_fill_operator_name,
         setup_gate=setup_service.block_reason,
+        # Under the last take's outcome the page says whether its time-aligned copy was made.
+        alignment=aligner.last_take_state if aligner is not None else None,
     )
     # The calibration tools record their takes through the same coordinator and gate as any other take.
     calibration = CalibrationService(
@@ -1088,7 +1098,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         from .upload_settings import SettingsStore  # noqa: PLC0415
 
         return UploadService(
-            recording_output_root, SettingsStore(keep_out=(recording_output_root, calibration_dir()))
+            recording_output_root,
+            SettingsStore(keep_out=(recording_output_root, calibration_dir())),
+            # So that upload can say why kept takes go without an aligned copy; a station that aligns
+            # nothing has no switch to speak of.
+            auto_align=app.state.operator_settings_store.auto_align_on if aligner is not None else None,
         )
 
     # Built, told and started in one guarded step: whatever fails in upload's own start (the client library,
