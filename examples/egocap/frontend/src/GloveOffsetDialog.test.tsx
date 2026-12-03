@@ -788,15 +788,61 @@ describe("preparing the frames", () => {
   it("prepares the same take again when asked, since a silent backend may only have been slow", async () => {
     const backend = fakeGloveBackend();
     backend.createSession.mockRejectedValueOnce(new SettingsHttpError("the backend did not answer in time"));
+    // The backend holds no session, after the build that never answered and when the operator tries again.
+    backend.session.mockRejectedValueOnce(new SettingsHttpError("no labelling session", 404)).mockRejectedValueOnce(new SettingsHttpError("no labelling session", 404));
     renderDialog({}, backend);
     fireEvent.click(await screen.findByRole("button", { name: "Record a take" }));
     fireEvent.click(button("recorder: saved"));
+    expect((await screen.findByRole("alert")).textContent).toBe("The frames could not be prepared: the backend did not answer in time");
     fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
     await screen.findByRole("button", { name: "Left index fingertip" });
     expect(backend.createSession.mock.calls).toEqual([
       ["tok", SAVED_TAKE],
       ["tok", SAVED_TAKE],
     ]);
+  });
+
+  it("goes on to label the session a build left when the build's own answer never arrived", async () => {
+    const backend = fakeGloveBackend();
+    // The backend built on after the page stopped waiting, and holds the session by the time it is asked.
+    backend.createSession.mockRejectedValueOnce(new SettingsHttpError("the backend did not answer in time"));
+    renderDialog({}, backend);
+    fireEvent.click(await screen.findByRole("button", { name: "Record a take" }));
+    fireEvent.click(button("recorder: saved"));
+    await screen.findByRole("button", { name: "Left index fingertip" });
+    expect(screen.queryByText(/could not be prepared/)).toBeNull();
+    expect(backend.createSession).toHaveBeenCalledTimes(1);
+    expect(backend.session).toHaveBeenCalledTimes(1);
+  });
+
+  it("finds on the next try the session a slow build left meanwhile, and does not build it a second time", async () => {
+    const backend = fakeGloveBackend();
+    backend.createSession.mockRejectedValueOnce(new SettingsHttpError("the backend did not answer in time"));
+    // Still building when the page asks after its failed request: no session yet.
+    backend.session.mockRejectedValueOnce(new SettingsHttpError("no labelling session", 404));
+    renderDialog({}, backend);
+    fireEvent.click(await screen.findByRole("button", { name: "Record a take" }));
+    fireEvent.click(button("recorder: saved"));
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    await screen.findByRole("button", { name: "Left index fingertip" });
+    expect(backend.createSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes a session the backend held before the build for no sign that the build went through", async () => {
+    // The overview found the session the backend holds; a build that never answered leaves it the one held.
+    const backend = fakeGloveBackend({ overview: { ...GLOVE_OVERVIEW_FIXTURE, session: GLOVE_SESSION_FIXTURE } });
+    backend.createSession.mockRejectedValueOnce(new SettingsHttpError("the backend did not answer in time"));
+    renderDialog({}, backend);
+    fireEvent.click(await screen.findByRole("button", { name: "Record a new take" }));
+    fireEvent.click(button("recorder: saved"));
+    expect((await screen.findByRole("alert")).textContent).toBe("The frames could not be prepared: the backend did not answer in time");
+    // A refusal says the build was not made: the session is not asked after.
+    backend.session.mockClear();
+    backend.createSession.mockRejectedValueOnce(new SettingsHttpError("too few frames show a hand", 409));
+    fireEvent.click(button("Record again"));
+    fireEvent.click(button("recorder: saved"));
+    expect((await screen.findByRole("alert")).textContent).toBe("The frames could not be prepared: too few frames show a hand");
+    expect(backend.session).not.toHaveBeenCalled();
   });
 
   it("can be closed after a take was saved even if the recorder never said it stopped recording", async () => {

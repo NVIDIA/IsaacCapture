@@ -192,7 +192,7 @@ function batchNoteAfter(failure: unknown): BatchNote {
 }
 
 /** Whether a failed change may have been carried out all the same: the backend broke after it began, or never answered. */
-function outcomeOpen(failure: unknown): boolean {
+export function outcomeOpen(failure: unknown): boolean {
   return !(failure instanceof SettingsHttpError && failure.status !== undefined && failure.status < 500);
 }
 

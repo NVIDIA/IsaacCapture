@@ -21,7 +21,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { missingCredentials } from "./calibrationApi";
 import { CalibrationRecorder, REAL_CALIBRATION_RECORDER_BACKEND, type CalibrationRecorderBackend } from "./CalibrationRecorder";
 import type { CalibrationDialogProps, CalibrationRecordingRequest } from "./calibrationTypes";
-import { GloveLabeler, clicksFitted, type GloveLabelerBackend, type GloveSessionChange } from "./GloveLabeler";
+import { GloveLabeler, clicksFitted, outcomeOpen, type GloveLabelerBackend, type GloveSessionChange } from "./GloveLabeler";
 import {
   HAND_SIDES,
   HEAD_EXTRINSICS_FILE,
@@ -92,8 +92,12 @@ type Step =
    * word: a recorder shown again, for any reason, looks for itself.
    */
   | { kind: "record"; takeFound: boolean }
-  /** The frames of `take` are being prepared, or could not be and `failure` says why. */
-  | { kind: "build"; take: string | null; failure: string | null }
+  /**
+   * The frames of `take` are being prepared, or could not be and `failure` says why. `before`: after a build that
+   * may still go through (it never answered), the id of the session the backend held before it, null for none. A
+   * session held under another id by the time of the next try is the one that build left.
+   */
+  | { kind: "build"; take: string | null; failure: string | null; before?: string | null }
   /**
    * `carriedFit`: the session was fitted before the dialog was opened, from clicks the dialog no longer has.
    * `replacedBy`: the session the backend holds instead of this one, once a call for this one was refused for it.
@@ -172,6 +176,10 @@ export function GloveOffsetDialog({ onClose, controlToken, operatorName, backend
   // Whether closing now would leave a take recording, or about to, that the tool could still end.
   const takeHeld = recorderShown && (taking || starting);
   const unfitted = clicks.some((click) => !fitted.has(click));
+  // The id of the session the backend holds as far as the page knows: the one being labelled, else the one the
+  // overview found. Read when a build starts, so that a session the build leaves is told from it.
+  const sessionKnown = useRef<string | null>(null);
+  sessionKnown.current = step.kind === "label" ? (step.session.id ?? null) : overview.kind === "loaded" ? (overview.value.session?.id ?? null) : (sessionKnown.current ?? null);
   // Why the session being labelled can no longer be fitted or installed, in the backend's words; null while it can.
   const stale = step.kind === "label" ? staleReason(step.session) : null;
   // A fit of a session that was replaced, or whose sources changed under it, can no longer be installed:
@@ -276,9 +284,13 @@ export function GloveOffsetDialog({ onClose, controlToken, operatorName, backend
 
   /** Build the labelling session from a take and go on to label it, or say why it could not be built. */
   const build = useCallback(
-    (take: string | null) => {
+    (take: string | null, retriedFrom?: string | null) => {
       // Unreachable without a token, since no step is shown then; the check is for the type.
       if (controlToken === null) return;
+      // The session the backend held before this build, by its id: as far as the page knows it, or, on a try
+      // after a build that never answered, as it was before that build.
+      const retried = retriedFrom !== undefined;
+      const before = retried ? retriedFrom : sessionKnown.current;
       // A session being left for another is over: its clicks can no longer be reached or fitted, and its fit is
       // replaced with it. Left in place, they would have the close ask about work that is not there.
       setClicks([]);
@@ -286,12 +298,34 @@ export function GloveOffsetDialog({ onClose, controlToken, operatorName, backend
       setFitPending(false);
       // Leaving the record step takes the recorder away, and with it whatever it last said of the take.
       setStep({ kind: "build", take, failure: null });
-      createSession(controlToken, take).then(
-        (session) => beginLabelling(session, false),
-        (error: unknown) => setStep({ kind: "build", take, failure: errorMessage(error) }),
-      );
+      /** The session the backend holds now when it is another than the one it held before the build; else null. */
+      const builtSince = async (): Promise<GloveSession | null> => {
+        try {
+          const held = await readSession(controlToken);
+          return held.id !== undefined && held.id !== before ? held : null;
+        } catch {
+          // No session, or no word of one: nothing says the build went through.
+          return null;
+        }
+      };
+      void (async () => {
+        // A try after a build that never answered: that build may have finished since, and building again
+        // would start the decoding over, or be refused while the first is still at it.
+        const left = retried ? await builtSince() : null;
+        if (left !== null) return beginLabelling(left, false);
+        try {
+          beginLabelling(await createSession(controlToken, take), false);
+        } catch (error) {
+          // The backend builds on whether or not the page waits, and makes the session current when it is done:
+          // a long take on a slow computer outlasts the request. So the session is read before a failure is said.
+          const open = outcomeOpen(error);
+          const built = open ? await builtSince() : null;
+          if (built !== null) beginLabelling(built, false);
+          else setStep({ kind: "build", take, failure: errorMessage(error), ...(open ? { before } : {}) });
+        }
+      })();
     },
-    [createSession, controlToken, beginLabelling],
+    [createSession, readSession, controlToken, beginLabelling],
   );
 
   /** Keep the session a fit, turn, reset or install answered with, and what closing would now leave unfinished. */
@@ -405,7 +439,7 @@ export function GloveOffsetDialog({ onClose, controlToken, operatorName, backend
                 <button type="button" className="settings-primary" onClick={() => setStep({ kind: "record", takeFound: false })}>
                   Record again
                 </button>
-                <button type="button" className="settings-quiet" onClick={() => build(step.take)}>
+                <button type="button" className="settings-quiet" onClick={() => build(step.take, step.before)}>
                   Try again
                 </button>
               </div>

@@ -2025,6 +2025,11 @@ over, its first step says so and offers *Prepare the frames again* in place of *
 browser has prepared a newer session, the older page is told its session was replaced and offers to open the newer
 one; nothing placed in the older one is fitted or installed.
 
+Preparing the frames of a long take can outlast the page's wait for the answer. The backend prepares on all the
+same, so the page then asks which session the backend holds: one prepared since is opened for labelling, and only
+when there is none does the page say the frames could not be prepared. **Try again** asks the same first, and
+prepares the take again only when there is still no new session.
+
 ## Rectification
 
 Rectifying a picture resamples it into the picture an ideal pinhole camera would have taken from the same place:
