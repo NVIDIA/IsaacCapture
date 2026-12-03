@@ -41,7 +41,8 @@ runtime:
   log_interval_s: 1
 
 # The receiver knows a stream by its place in this list and the bridge by its id, which is also the camera's name on
-# the page, in the recordings and in the calibration solved for it. Keep the ids when the cabling changes.
+# the page, in the recordings and in the calibration solved for it, and names its LiveKit track (sensing-<id>).
+# Keep the ids when the cabling changes.
 streams:
   - id: head
     type: mono

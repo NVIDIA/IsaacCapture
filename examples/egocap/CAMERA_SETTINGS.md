@@ -32,8 +32,10 @@ The file is specific to that rig. A different SIPL platform or camera changes th
 name, link masks, tuning directory) and possibly the stream id and size. The Argus backend has no `sipl` block: it
 selects a sensor mode with `cameras[].mode`, can set `capture.mode` and `alignment`, enforces `output.fps` with a rate
 limiter and can set output dimensions. Keep one file per rig and pass the right one with `--sender-config`. The
-launcher takes a profile of one to three mono streams, one for each station camera (see
-"A profile for three cameras"), and requires an explicit `output.fps`, the same for every stream.
+launcher takes a profile of mono streams, one for each station camera and at most eight (see
+"A profile for three cameras"), and requires an explicit `output.fps`, the same for every stream. Each stream
+becomes one receiver stream and one LiveKit track named `sensing-<id>`, so the default profile's `head` stream
+is on `sensing-head` and a stream with another id is on another track.
 
 `tools/start_system.py` loads this file by default. Command-line overrides (`--fps`, `--bitrate-mbps`,
 `--sender-port`) are applied to the loaded mapping, the first two to every stream of it, and the result is what is
@@ -196,17 +198,21 @@ queue and is not applied to an HEVC stream; left out, it is 3, the least the sen
 | One TCP connection to the PC (`network.port`), so one link carries all of them | Its picture size, which on the SIPL backend is the sensor's own |
 | One receiver process and one bridge process on the PC | Its HEVC bitrate (`output.bitrate_mbps`) |
 | One frame rate: the bridge's `--fps` is one value for every stream, so the launcher refuses streams at different rates | Its receiver output and CUDA IPC name, which is the stream's id |
-| One LiveKit room and publisher | Its LiveKit track, its camera role, its calibration, its saved correction and its remap table |
+| One LiveKit room and publisher | Its LiveKit track, `sensing-<id>`; and, where the station gives it a camera role, that role's calibration, saved correction and remap table |
 
 - **The streams' order is the sender's numbering.** The sender's wire format carries no stream ids: the receiver
   knows a stream by its place in the profile's list, and the launcher writes the receiver config in that order.
 - **The stream's id is the camera's name** in the receiver, the bridge, the page, the recordings and the
-  calibration solved for it. Changing an id after a lens was solved makes that lens another camera's, and the
+  calibration solved for it, and it names the stream's LiveKit track, `sensing-<id>`: `head`, `left_wrist` and
+  `right_wrist` are published as `sensing-head`, `sensing-left_wrist` and `sensing-right_wrist`. No role names
+  a track. Changing an id after a lens was solved makes that lens another camera's, and the
   launcher then refuses to correct with it: a lens file follows a camera from role to role, never from one id
   to another.
 - **Roles are the station's saved assignment**, the one the page's Settings, Station tab shows and changes. The
   launcher reads it at every start and takes no role from a stream's id or from its place in the list; a stream
-  without a role is published as received. See [Which camera is which](#which-camera-is-which), and
+  without a role is published and recorded as received, with no correction, and no lens file is asked for it.
+  A profile may hold more streams than the three roles, up to the eight camera streams CaptureServer offers in
+  one session: a fourth camera is shown, recorded and listed in the Devices checklist under its id. See [Which camera is which](#which-camera-is-which), and
   [`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md#what-the-launcher-does-at-start) for every refusal.
 - **Each stream states its size.** The sensor size the launcher assumes for a one-stream profile is the head
   camera's; among several streams none is assumed, so set `output.width` and `output.height` on each (the SIPL
@@ -220,7 +226,8 @@ queue and is not applied to an HEVC stream; left out, it is 3, the least the sen
   `data_check.guardrails.camera_expected_fps` entry is keyed by a stream's id. The template named above is laid
   out so.
 - **A profile cut down to one stream is the head camera again.** A profile's only stream is taken for `ego`
-  whatever its id, so the example with only `left_wrist` left in it would be corrected as the head camera. To run
+  whatever its id, so the example with only `left_wrist` left in it would be corrected as the head camera; its
+  track is still its id's, `sensing-left_wrist`. To run
   one wrist camera alone, give that stream the wrist's role on the Station tab, or at a station with no saved
   roles yet say so once: `--stream-role left_wrist=wrist_left`.
 - **Lens files name their camera.** The launcher refuses a lens file that names another camera than the stream

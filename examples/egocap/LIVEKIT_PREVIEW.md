@@ -172,10 +172,12 @@ A LiveKit stream is recorded as it is published. When the publisher is the camer
 `tools/start_system.py`, the published picture is corrected (rectified) whenever the station's rectification plan
 is switched on for that camera: the launcher gives the bridge a remap table, declares the corrected size in the
 streams file, and tells the backend what it applied through `EGOCAP_STREAMS_STATE`. The launcher bridges every
-stream of its sender profile, up to the head camera and the two wrist cameras: the streams file it writes then
-lists each camera under its own track (`sensing-head`, `sensing-wrist-left`, `sensing-wrist-right`) at the size
-that camera is published at, all in one room under one publisher and at one frame rate, and each camera is
-corrected, or not, by itself. The backend then adds
+stream of its sender profile, up to the eight camera streams CaptureServer offers: the streams file it writes
+lists each camera under its own track, `sensing-<the stream's id in the sender profile>` (`sensing-head`,
+`sensing-left_wrist` and `sensing-right_wrist` for the three-camera example profile), at the size that camera is
+published at, all in one room under one publisher and at one frame rate, and each camera is corrected, or not,
+by itself. A camera's role names no track, and a camera without a role is listed and recorded as received.
+Nothing here names a track by itself: CaptureServer, the recorder and the page take it from the streams file. The backend then adds
 `rectification.json`, the corrected camera and the lens it was corrected from to every session, and its
 calibration tools refuse to calibrate a lens from that video. See
 [`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md#rectification).
@@ -194,7 +196,8 @@ corrected video is what the launcher is for.
 - **Three cameras through the launcher have been run on an Orin once, in one way.** What was and was
   not run, and what a station must still check, is in
   [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md#not-yet-verified-on-hardware), the one place it is kept.
-  With three cameras the checklist has an item for each camera the station's roles name, the page reports what
+  With three cameras the checklist has an item for each camera the station's roles name, and one for each
+  bridged camera that fills no role, the page reports what
   its preview receives of each, and a take is given up when any one of the three sends no frame within ten
   seconds; none of that was seen with three real streams.
 - The page's reports have been exercised against a scripted room and a scripted video element, and the checklist
