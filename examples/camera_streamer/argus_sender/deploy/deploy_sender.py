@@ -820,7 +820,13 @@ def main(argv: list[str] | None = None) -> int:
             cmd_discover(args.target, args.dry_run)
         else:
             cmd_deploy(
-                args.target, args.with_sipl, args.name, args.dry_run, args.replace
+                args.target,
+                args.with_sipl,
+                args.name,
+                args.dry_run,
+                args.replace,
+                args.detect_camera_template,
+                args.detected_out,
             )
     except DeployError as error:
         print(f"error: {error}", file=sys.stderr)
