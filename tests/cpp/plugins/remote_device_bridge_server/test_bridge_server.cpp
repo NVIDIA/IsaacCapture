@@ -1730,3 +1730,62 @@ TEST_CASE("A bridge that fails to start leaves no process and no log behind", "[
     CHECK(children_of(getpid()).empty()); // reaped, not a zombie
     CHECK(std::filesystem::is_empty(dir));
 }
+
+TEST_CASE("Killing the bridge process ends each child within 1 s, even one blocked in the session factory or a push",
+          "[remote_device_bridge][unit]")
+{
+    // The children inherit the bridge's SIGTERM handler, which only sets the stop flag; a child blocked in the session
+    // factory (an OpenXR session waiting for a headset) or inside a push never looks at it.
+    SECTION("blocked in the session factory")
+    {
+        g_fake.session_create_delay_ms = 20000;
+    }
+    SECTION("blocked in a push")
+    {
+        g_fake.first_push_delay_ms = 20000;
+    }
+    SECTION("streaming")
+    {
+    }
+    const bool blocked_in_factory = g_fake.session_create_delay_ms > 0;
+    BridgeProcess bridge;
+    g_fake = {};
+    std::optional<RawClient> client(std::in_place, bridge.port());
+    pid_t child = 0;
+    if (blocked_in_factory)
+    {
+        REQUIRE(bridge.wait_log("creating plugin session"));
+        REQUIRE(wait_until([&] { return children_of(bridge.pid()).size() == 1; }));
+        child = children_of(bridge.pid()).front();
+    }
+    else
+    {
+        REQUIRE(accepted(*client));
+        REQUIRE(client->send(protocol::FrameType::OpenHand, 1, protocol::encode_open_hand(XR_HAND_LEFT_EXT)));
+        REQUIRE(bridge.wait_log("open hand left"));
+        REQUIRE(client->send_hand_sample(1, core::os_monotonic_now_ns()));
+        REQUIRE(bridge.wait_log("push start hand left"));
+        child = bridge.client_pid("raw");
+    }
+    REQUIRE(child > 0);
+
+    REQUIRE(kill(bridge.pid(), SIGKILL) == 0);
+    const auto killed = std::chrono::steady_clock::now();
+    const bool gone = wait_until([&] { return !running(child); }, Ms(1000));
+    const auto took = std::chrono::duration_cast<Ms>(std::chrono::steady_clock::now() - killed);
+    if (!gone)
+    {
+        kill(child, SIGKILL); // leave no orphan behind
+    }
+    INFO("child " << child << (gone ? " ended after " : " still running after ") << took.count() << " ms");
+    CHECK(gone);
+    client.reset();
+
+    // A new bridge and a new client own the same hand.
+    BridgeProcess next;
+    RawClient again(next.port());
+    REQUIRE(accepted(again));
+    REQUIRE(again.send(protocol::FrameType::OpenHand, 1, protocol::encode_open_hand(XR_HAND_LEFT_EXT)));
+    CHECK(next.wait_log("open hand left"));
+    CHECK(next.count("refused") == 0);
+}

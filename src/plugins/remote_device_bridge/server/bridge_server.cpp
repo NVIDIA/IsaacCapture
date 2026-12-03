@@ -101,13 +101,15 @@ void send_bridge_full(ITransport& client)
     }
 }
 
-//! Called first in a forked child: the child gets SIGTERM (its normal stop) when the thread that forked it exits, which
-//! is the bridge process dying while run() is on its main thread, so no child keeps serving a client, and holding its
-//! hand, after a SIGKILLed parent. False when `parent` is already gone
-//! (it died between fork() and here); the child must then exit.
+//! Called first in a forked child: the child gets SIGKILL when the thread that forked it exits, which is the bridge
+//! process dying while run() is on its main thread, so no child keeps serving a client, and holding its hand, after a
+//! SIGKILLed parent. Not SIGTERM: the child inherits the bridge's handler, which only sets the stop flag, and a child
+//! blocked in the session factory or inside a push would not look at it. A graceful stop still sends SIGTERM first
+//! (stop_and_reap_all). False when `parent` is already gone (it died between fork() and here); the child must then
+//! exit.
 bool follow_parent(pid_t parent)
 {
-    return prctl(PR_SET_PDEATHSIG, SIGTERM) == 0 && getppid() == parent;
+    return prctl(PR_SET_PDEATHSIG, SIGKILL) == 0 && getppid() == parent;
 }
 
 double uptime_s(std::chrono::steady_clock::time_point started)
