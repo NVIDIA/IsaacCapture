@@ -158,6 +158,9 @@ export interface RecordingSnapshot {
    * instead of inventing a local basis from whenever that viewer happened
    * to observe "recording". */
   currentEpisodeElapsedMs: number | null;
+  /** True from the instant the current take stopped taking data until its result is known: it is being drained,
+   * sealed and checked (or removed), and `currentEpisodeElapsedMs` stands still. See takeClock.ts. */
+  currentEpisodeEnding: boolean;
   taskText: string | null;
   /** Optional free-text details the operator attached to the task; "" when none. */
   taskDetails: string;

@@ -41,6 +41,7 @@ function activeSnapshot(overrides: Partial<RecordingSnapshot> = {}): RecordingSn
     episodePhase: "IDLE",
     currentEpisodeId: null,
     currentEpisodeElapsedMs: null,
+    currentEpisodeEnding: false,
     taskText: "Pour water into the cup.",
     taskDetails: "",
     defaultOperator: null,
@@ -392,6 +393,78 @@ describe("RecordingPanel", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("shows the take as recording from the press, while the start is still being answered, and falls back when it is refused", async () => {
+    let refuse: (result: { outcome: "rejected"; reason: string }) => void = () => {};
+    const onStartEpisode = vi.fn().mockReturnValue(new Promise((resolve) => (refuse = resolve)));
+    const { rerender } = render(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot()} actions={{ onStartEpisode }} />);
+    const badge = () => document.querySelector(".recording-phase-badge") as HTMLElement;
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /record \(s\)/i }));
+    });
+    // Nothing is held yet (a take that waits for video from a room, say): the start is only under way.
+    expect(badge().textContent).toBe("Starting…");
+    expect(statusText()).not.toMatch(/Elapsed/);
+    // The backend says it holds the take's data, before the recorder has an episode: the take is being recorded.
+    const held = activeSnapshot({ currentEpisodeElapsedMs: 20, readyToRecord: false });
+    rerender(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={held} recordingSnapshotReceivedAtMonotonic={performance.now()} actions={{ onStartEpisode }} />);
+    expect(badge().textContent).toBe("Recording");
+    expect(badge().className).toContain("recording-phase-badge--recording");
+    expect(statusText()).toMatch(/Recording.*Elapsed: 0:00/);
+    // The start is refused after all: the panel says what the backend says, with the refusal.
+    await act(async () => {
+      rerender(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot()} recordingSnapshotReceivedAtMonotonic={performance.now()} actions={{ onStartEpisode }} />);
+      refuse({ outcome: "rejected", reason: "Capture stopped being ready while the take was starting; try again." });
+    });
+    expect(badge().textContent).toBe("Idle");
+    expect(screen.getByText("Capture stopped being ready while the take was starting; try again.")).not.toBeNull();
+    expect(statusText()).not.toMatch(/Elapsed/);
+  });
+
+  it("says Saving from the press that stops the take, holds its clock still, and returns to recording when the stop is refused", async () => {
+    vi.useFakeTimers();
+    try {
+      let answer: (result: { outcome: "rejected"; reason: string }) => void = () => {};
+      const onStopEpisode = vi.fn().mockReturnValue(new Promise((resolve) => (answer = resolve)));
+      const recording = activeSnapshot({ episodePhase: "RECORDING", currentEpisodeId: "e1", currentEpisodeElapsedMs: 7000, readyToRecord: false });
+      const { rerender } = render(
+        <RecordingPanel {...defaultOperatorProps} recordingSnapshot={recording} recordingSnapshotReceivedAtMonotonic={performance.now()} actions={{ onStopEpisode }} />,
+      );
+      const badge = () => document.querySelector(".recording-phase-badge") as HTMLElement;
+      await act(async () => {
+        fireEvent.keyDown(window, { key: "w" });
+      });
+      expect(badge().textContent).toBe("Saving…");
+      // The backend says the take took its last data at the press: the clock stands where it stood.
+      rerender(
+        <RecordingPanel
+          {...defaultOperatorProps}
+          recordingSnapshot={{ ...recording, currentEpisodeEnding: true }}
+          recordingSnapshotReceivedAtMonotonic={performance.now()}
+          actions={{ onStopEpisode }}
+        />,
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4000);
+      });
+      expect(statusText()).toMatch(/Saving….*Elapsed: 0:07/);
+      // Refused: the take goes on, and the panel says so with the reason.
+      await act(async () => {
+        rerender(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={recording} recordingSnapshotReceivedAtMonotonic={performance.now()} actions={{ onStopEpisode }} />);
+        answer({ outcome: "rejected", reason: "The take is still being written; try again in a moment." });
+      });
+      expect(badge().textContent).toBe("Recording");
+      expect(screen.getByText("The take is still being written; try again in a moment.")).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows another browser's take as stopping while it is finished, not as idle", () => {
+    const ended = activeSnapshot({ episodePhase: "FINALIZING", currentEpisodeId: "e1", currentEpisodeElapsedMs: 7000, currentEpisodeEnding: true, readyToRecord: false });
+    render(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={ended} recordingSnapshotReceivedAtMonotonic={performance.now()} />);
+    expect(statusText()).toMatch(/Stopping….*Elapsed: 0:07/);
   });
 
   it("a fresh viewer (reconnect mid-episode) shows real elapsed time from the backend's monotonic figure, immune to wall-clock mismatch", () => {

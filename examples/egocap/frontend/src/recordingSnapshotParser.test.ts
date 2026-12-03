@@ -147,6 +147,14 @@ describe("the recording snapshot's counts and pending takes", () => {
     expect(parseRecordingSnapshot(older)).toMatchObject({ savedCount: 2, flaggedCount: 0, quarantinedCount: 0, rejectedCount: 0, pendingTakes: [] });
   });
 
+  it("reads whether the take stopped taking data, and takes it to go on when the backend does not say", () => {
+    expect(parseRecordingSnapshot(wireSnapshot({ current_episode_elapsed_ms: 900, current_episode_ending: true }))).toMatchObject({ currentEpisodeEnding: true });
+    const { current_episode_ending: _e, ...older } = wireSnapshot({ current_episode_elapsed_ms: 900 });
+    expect(parseRecordingSnapshot(older)).toMatchObject({ currentEpisodeElapsedMs: 900, currentEpisodeEnding: false });
+    // A value of the wrong shape breaks the snapshot's structure, like any other field.
+    expect(parseRecordingSnapshot(wireSnapshot({ current_episode_ending: "yes" }))).toBeNull();
+  });
+
   it("reads each pending take with why it waits and what Recover would do", () => {
     const snapshot = parseRecordingSnapshot(wireSnapshot({ episode_phase: "RECOVERY_REQUIRED", ready_to_record: false, pending_takes: [wirePendingTake()] }));
     expect(snapshot?.pendingTakes).toEqual([

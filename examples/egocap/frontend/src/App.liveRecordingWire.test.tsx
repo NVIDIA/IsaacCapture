@@ -94,6 +94,7 @@ const activeSnapshot: RecordingSnapshot = {
   episodePhase: "IDLE",
   currentEpisodeId: null,
   currentEpisodeElapsedMs: null,
+  currentEpisodeEnding: false,
   taskText: "Pour water into the cup.",
   taskDetails: "",
   defaultOperator: null,

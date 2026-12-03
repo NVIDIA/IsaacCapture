@@ -35,6 +35,7 @@ import { canMaskText, secretBoxProps } from "./secretBox";
 import { MAX_TASK_DETAILS_CHARS } from "./recordingTypes";
 import { INITIAL_RECORDING_UI_STATE, recordingUiReducer, type CommandPhase, type RecordingPhase } from "./recordingUiReducer";
 import { pressAgainWords, pressTwiceWords, useSecondPress } from "./secondPress";
+import { takeElapsedMs, takingData } from "./takeClock";
 import { RecordingCommandUncertainError } from "./useCaptureSession";
 import { useVoiceRecognition, type VoiceRecognitionStatus } from "./useVoiceRecognition";
 import { parseVoicePhrase } from "./voiceCommands";
@@ -101,7 +102,8 @@ const PHASE_LABEL: Record<RecordingPhase, string> = {
   idle: "Idle",
   starting: "Starting…",
   recording: "Recording",
-  stopping: "Stopping…",
+  // The take ended at the press: what the command still waits for is its sealing and its checks.
+  stopping: "Saving…",
   discarding: "Discarding…",
   editingTask: "Editing task",
   savingTask: "Saving task…",
@@ -263,11 +265,12 @@ export function RecordingPanel({
   // (a real backend fact, not local phase) so the elapsed-time display
   // below keeps advancing; releases its interval the moment it isn't.
   const [, forceTick] = useReducer((n: number) => n + 1, 0);
+  const takeRuns = takingData(recordingSnapshot);
   useEffect(() => {
-    if (recordingSnapshot?.currentEpisodeElapsedMs == null) return;
+    if (!takeRuns) return;
     const id = setInterval(forceTick, 1000);
     return () => clearInterval(id);
-  }, [recordingSnapshot?.currentEpisodeElapsedMs]);
+  }, [takeRuns]);
 
   /** The one execution path for every command this component sends: marks
    * the matching transient phase, awaits the real reply, and applies its
@@ -702,10 +705,7 @@ export function RecordingPanel({
   // never a shared wall-clock basis, so it stays correct under clock
   // drift. Once idle again, the most recently finished episode's frozen
   // duration stays visible rather than the display just vanishing.
-  const elapsedMs =
-    recordingSnapshot?.currentEpisodeElapsedMs != null && recordingSnapshotReceivedAtMonotonic != null
-      ? recordingSnapshot.currentEpisodeElapsedMs + (performance.now() - recordingSnapshotReceivedAtMonotonic)
-      : (recordingSnapshot?.lastResult?.durationMs ?? null);
+  const elapsedMs = takeElapsedMs(recordingSnapshot, recordingSnapshotReceivedAtMonotonic) ?? recordingSnapshot?.lastResult?.durationMs ?? null;
   const taskEditBatchChanged = ui.taskEditBatchId !== null && batchId !== null && ui.taskEditBatchId !== batchId;
   const editingTask = ui.phase === "editingTask" || ui.phase === "savingTask";
   // The operator's catalog, fetched when the editor opens. A preselected task fills an empty draft once, so a
@@ -722,10 +722,16 @@ export function RecordingPanel({
   // flight it reads "idle" even while the backend has a genuinely
   // interrupted take retained and blocking Record. Without this, the
   // panel showed "Idle" with no persistent indication that a take waits.
+  // The recorder holds the take's data from the press that started it, while the start is still being answered:
+  // the take is shown as recording from then. A start that is refused after all comes back as a rejection, and
+  // the panel returns to what the backend then says.
+  const shownPhase: RecordingPhase = ui.phase === "starting" && takeRuns ? "recording" : ui.phase;
   const statusLabel =
     ui.phase === "idle" && recordingSnapshot?.episodePhase === "RECOVERY_REQUIRED"
       ? "Recovery required"
-      : PHASE_LABEL[ui.phase];
+      : ui.phase === "idle" && recordingSnapshot?.currentEpisodeEnding === true
+        ? "Stopping…" // another browser's take, stopped and being finished
+        : PHASE_LABEL[shownPhase];
 
   // The backend's answer to a refused Recover or Discard belongs beside the take it was for, where the operator
   // pressed the button; when that take is no longer shown, it falls back to the panel's own feedback line.
@@ -755,9 +761,9 @@ export function RecordingPanel({
         createPortal(<DiscardTakeDialog take={discardQuestion} onDiscard={confirmDiscardPending} onKeep={() => setDiscardQuestion(null)} />, document.body)}
       <div className="recording-panel-header">
         <h2 className="recording-panel-title">Recording</h2>
-        <span className={`recording-phase-badge recording-phase-badge--${PHASE_BADGE_VARIANT[ui.phase]}`}>
-          {PHASE_BADGE_VARIANT[ui.phase] === "recording" && <span className="recording-phase-dot" aria-hidden="true" />}
-          {PHASE_LABEL[ui.phase]}
+        <span className={`recording-phase-badge recording-phase-badge--${PHASE_BADGE_VARIANT[shownPhase]}`}>
+          {PHASE_BADGE_VARIANT[shownPhase] === "recording" && <span className="recording-phase-dot" aria-hidden="true" />}
+          {PHASE_LABEL[shownPhase]}
         </span>
       </div>
       <div className="recording-controls">

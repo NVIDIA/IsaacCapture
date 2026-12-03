@@ -29,6 +29,7 @@ function snapshot(overrides: Partial<RecordingSnapshot> = {}): RecordingSnapshot
     episodePhase: "IDLE",
     currentEpisodeId: null,
     currentEpisodeElapsedMs: null,
+    currentEpisodeEnding: false,
     taskText: "",
     taskDetails: "",
     defaultOperator: null,

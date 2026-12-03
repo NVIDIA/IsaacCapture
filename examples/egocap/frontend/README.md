@@ -129,9 +129,16 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
   unresolved take stays on screen with its buttons even when the last result is about another take. Every other take
   that waits is counted in one line with *Review in End of day*.
 - `READY` is claimed only when the backend would admit a take **and** this browser has an operator name and the control token;
-  until then it says `SET UP` and what is missing. A command in flight shows at once (`STOPPING` while a take is written,
+  until then it says `SET UP` and what is missing. A command in flight shows at once (`SAVING` while a take is written,
   `RECOVERING` while a pending one is finished), because the backend's own phase only changes when the command finishes. A stale feed shows `NO FEED`, never a retained
   `REC`.
+- A take is shown by what the recorder holds of it (`takeClock.ts`), not by whether its command was answered. It is
+  `REC`, with its timer running, from the moment the backend says it holds the take's data: for cameras read by
+  CaptureServer that is the press that started it, while the take's files are still being opened. A take whose
+  video comes through a room says `STARTING` until that video can be written. From the press that stops it the
+  take is `SAVING` and its timer stands still: it takes no more data, and Record is offered again once it is
+  sealed and checked. A start or a stop that is refused after all returns to what the backend then says, with the
+  refusal.
 - **Start-of-day rail (under the header).** Station, Devices, Record and Wrap up, each done, needing attention, still
   to do, or not needed for this station, with a short reason (`StepRail.tsx`). The first step that is neither done nor
   skipped is highlighted. Station opens Settings on its Station tab, Devices opens Settings on its Devices tab, and

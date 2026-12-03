@@ -230,6 +230,8 @@ export function parseRecordingSnapshot(raw: unknown): RecordingSnapshot | null {
       episodePhase: requireEnum(r.episode_phase, EPISODE_PHASES),
       currentEpisodeId: requireNullableString(r.current_episode_id),
       currentEpisodeElapsedMs: requireNullableNonNegativeSafeInt(r.current_episode_elapsed_ms),
+      // Absent from a backend that predates it: the take is then taken to go on until its result arrives.
+      currentEpisodeEnding: r.current_episode_ending === undefined ? false : requireBoolean(r.current_episode_ending),
       taskText: requireNullableString(r.task_text),
       // Absent from a backend that predates task details: treat as none rather than dropping the snapshot.
       taskDetails: r.task_details === undefined ? "" : requireString(r.task_details),

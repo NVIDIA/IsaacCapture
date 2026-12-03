@@ -669,6 +669,7 @@ describe("useCaptureSession (effect integration)", () => {
       episodePhase: "RECORDING",
       currentEpisodeId: "ep-1",
       currentEpisodeElapsedMs: 1234,
+      currentEpisodeEnding: false,
       taskText: "Pour water.",
       taskDetails: "", // this wire body predates task details, so none
       defaultOperator: null,
