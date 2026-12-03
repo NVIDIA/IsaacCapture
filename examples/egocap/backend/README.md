@@ -218,7 +218,8 @@ A site usually has several stations, and an operator picks the one they are at. 
     failure before any calibration file is touched (a destination or a history copy that cannot be written,
     a directory that cannot be synced once the copies are prepared) takes everything back and is a 400 naming
     the file and the cause; the roles are not saved. A failure after that leaves the journal: the reply is a
-    503 with the half-done sentence, no take is recorded, and every further change of roles, confirmation and
+    503 with the half-done sentence and `"half_done": true` (the mark the page words it by: a registry or
+    settings file that could not be written is a 503 without it, and changed nothing), no take is recorded, and every further change of roles, confirmation and
     calibration install is refused, until the backend is started again.
   - **The journal** is one JSON object: `version` (1; a journal of a later version is left whole), `started_at`,
     `steps` (each a `source` file, the `camera` it is stamped for or recorded as, its `sha256` as the step finds

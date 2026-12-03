@@ -132,14 +132,26 @@ describe("putting another station in use, or deleting the one in use, that the b
 
   it("says the backend's sentence as it is under the card where the listing does not say it", async () => {
     const selectStation = vi.fn(async (): Promise<StationListing> => {
+      throw new SettingsHttpError("the move of the lens files stopped and a backend start ends it", 503, true);
+    });
+    renderCard(TWO, STAMPED_FILES_FIXTURE, { selectStation });
+    fireEvent.click(radio("Use Cart B"));
+    fireEvent.click(await screen.findByRole("button", { name: "Confirm" }));
+    const said = await screen.findByText("The move of the lens files stopped and a backend start ends it.");
+    expect(said.className).toContain("tone-warning");
+    expect(document.body.textContent).not.toContain("Not saved");
+  });
+
+  it("says Not saved for a 503 that began no move: a registry that could not be written changed nothing", async () => {
+    const selectStation = vi.fn(async (): Promise<StationListing> => {
       throw new SettingsHttpError("could not save the station registry", 503);
     });
     renderCard(TWO, STAMPED_FILES_FIXTURE, { selectStation });
     fireEvent.click(radio("Use Cart B"));
     fireEvent.click(await screen.findByRole("button", { name: "Confirm" }));
-    const said = await screen.findByText("Could not save the station registry.");
+    const said = await screen.findByText("Not saved: could not save the station registry");
     expect(said.className).toContain("tone-warning");
-    expect(document.body.textContent).not.toContain("Not saved");
+    expect(radio("Use Bench A").checked).toBe(true);
   });
 
   it("says Not saved for a refusal, and reads the listing again for a delete too", async () => {
@@ -158,7 +170,7 @@ describe("putting another station in use, or deleting the one in use, that the b
 describe("a confirmation while a move is half-done", () => {
   it("is answered with the backend's sentence as it is when the answer is a 503", async () => {
     const confirmLens = vi.fn(async () => {
-      throw new SettingsHttpError(HALF_DONE_FIXTURE, 503);
+      throw new SettingsHttpError(HALF_DONE_FIXTURE, 503, true);
     });
     const { onReload } = renderCard(ASSIGNMENT_LISTING_FIXTURE, UNSTAMPED_WRIST_FILES_FIXTURE, { confirmLens });
     fireEvent.click(button("This is J2 · cam_b's lens"));
