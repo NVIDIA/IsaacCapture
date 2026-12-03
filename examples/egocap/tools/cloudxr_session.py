@@ -577,9 +577,10 @@ def launch_lines(session: Session) -> list[str]:
 def _still_there(processes: Sequence[Process]) -> list[Process]:
     """The ones of ``processes`` that still run. A number alone does not tell: the system gives the number of
     a process that ended to a new one, and one that ended but is not collected yet keeps its number without a
-    command line. The command line has to be the same."""
-    now = {process.pid: process.argv for process in process_table()}
-    return [process for process in processes if now.get(process.pid) == process.argv]
+    command line. The command line, the user and the process group have to be the same (the group, unlike the
+    parent, stays when the parent ends)."""
+    now = {process.pid: (process.argv, process.uid, process.pgid) for process in process_table()}
+    return [one for one in processes if now.get(one.pid) == (one.argv, one.uid, one.pgid)]
 
 
 def _signal(process: Process, sig: int) -> str | None:

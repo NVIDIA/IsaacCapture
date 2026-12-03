@@ -551,8 +551,9 @@ uv run python tools/cloudxr_session.py restart   # stop, then start
   CloudXR license; `start -- --setup-oob` for a headset on Wi-Fi. It refuses when a service is already there, and
   on a failure prints the end of the service's log.
 - **`stop`** lists the processes it would stop and asks; `--yes` skips the question, and where there is nobody to
-  ask (a script, a pipe) nothing is stopped without it. Run it without `--yes` first and read the list: every line
-  marked `service`, `runtime` or `helper` is a process that will be ended, and nothing else is. It signals the
+  ask (a script, a pipe) nothing is stopped without it. Run it without `--yes` first and read the list: the lines
+  marked `service`, `runtime` or `helper` are the processes that will be ended, together with what one that
+  outlasts the wait has started in the meantime (named under `killing:` when that happens). It signals the
   service to end, kills what is still there after `--wait` seconds (20 by default), then checks that the processes
   are gone, the runtime no longer answers and the headset's port is free. It exits 0 when nothing is left, 1 when
   something could not be stopped (named), 4 when nothing was attempted.
