@@ -318,6 +318,11 @@ class CuvslamPoseStage(Stage):
         frames = "frame" if self._no_pose == 1 else "frames"
         return f"  └ tracker: no pose for {self._no_pose} {frames} (tracking lost)"
 
+    def setup(self) -> None:
+        # Before any stage steps, so that a missing or wrong package is
+        # reported at start and not with the first frame.
+        _import_cuvslam()
+
     def teardown(self) -> None:
         # Release the tracker on the thread that owns it, while CUDA is up.
         self._tracker = None

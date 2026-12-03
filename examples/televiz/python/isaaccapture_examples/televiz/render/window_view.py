@@ -256,22 +256,6 @@ class SceneRaycaster:
         self._out = None
         self._out_key = None
 
-    def own(self, color, stream: int):
-        """A copy of the camera image for this stage to keep: the window
-        redraws between images. The copy runs on the producer's stream,
-        after its writes."""
-        cp = self._cp
-        with color.device:
-            producer = (
-                cp.cuda.ExternalStream(stream, color.device.id)
-                if stream
-                else cp.cuda.Stream.null
-            )
-            with producer:
-                owned = color.copy()
-            producer.synchronize()
-        return owned
-
     def draw(self, texture, plane, camera, tan_half_fov, size, head=None) -> np.ndarray:
         """``texture`` is an (H, W, 4) uint8 device array and ``plane`` is
         ``(centre, rotation, size_meters)``; both None leaves the plane out.
@@ -366,7 +350,6 @@ class WindowQuadStage(QuadRenderStage):
         self._head = _head_pose()
         self._images_out = images_out
         self._raycaster = None
-        self._texture = None  # this stage's copy of the newest camera image
         self._drawn = None  # what the last published image was drawn from
 
     def setup(self) -> None:
@@ -380,11 +363,13 @@ class WindowQuadStage(QuadRenderStage):
         camera, tan_half_fov, size = self._camera.snapshot()
         views = self._resolve_views(_eye_views(self._head))
         fresh = self._unsubmitted
-        plane = None
+        texture = plane = None
         if self._pending is not None:
             frame, T_map_from_cam, *_ = self._pending
-            if fresh:
-                self._texture = self._raycaster.own(frame.color, frame.stream)
+            # The joined frame is held for as long as it is drawn from, and
+            # its image is the camera stage's copy, written before it was
+            # published: the window redraws from it between images.
+            texture = frame.color
             plane = self._plane(views, _texture_model(frame), T_map_from_cam)
         drawn = (
             self._joined_version,
@@ -398,7 +383,7 @@ class WindowQuadStage(QuadRenderStage):
             self._drawn = drawn
             self._images_out.publish(
                 self._raycaster.draw(
-                    self._texture, plane, camera, tan_half_fov, size, self._head
+                    texture, plane, camera, tan_half_fov, size, self._head
                 )
             )
         if not fresh:
