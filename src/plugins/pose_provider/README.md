@@ -139,6 +139,11 @@ contains `,`, and the group contains no `:`.
   device-clock time is its image's camera SDK timestamp, in a clock that each camera
   plugin's README names. A frame set without a capture time is skipped, and its capture is
   reported as lost before the next frame; skipped frame sets do not hold off the stall limit.
+- **Suspect images:** a frame set with an image that its camera SDK flags as suspect
+  (`IMAGE_FLAG_SDK_WARNING`) is skipped too, and its capture is reported as lost before the
+  next frame; a warning marks where a run of them starts. Like other skipped frame sets, it
+  does not hold off the stall limit, so a camera whose SDK flags every frame set fails the run
+  with `CameraInput`.
 - **Shutter, timed event, lens and pose:** each stream's shutter, timed event, lens and pose
   are taken as its camera plugin states them: the timed event is its capture moment, and the
   pose is in the camera's reference frame, which is the rig. At setup, OpenCV's lens model
@@ -148,9 +153,7 @@ contains `,`, and the group contains no `:`.
   A camera that states its shutter, lens and pose, as the profile below takes them, reaches
   Ready; a stream without a lens or pose fails the run with `Setup`.
 - **Not supported:** formats other than `GRAY8`, `RGBA8` and `BGRA8`, such as `NV12`, more
-  than one camera, and IMU input; streams in GPU memory are not supported yet. An image that
-  its camera SDK flags as suspect (`IMAGE_FLAG_SDK_WARNING`) is used like any other: the flag
-  is not read.
+  than one camera, and IMU input; streams in GPU memory are not supported yet.
 
 The built-in camera profile takes `GRAY8`, `RGBA8` or `BGRA8` stereo with a global or a
 rolling shutter. A stream that states no shutter fails the run with `Setup`. Any timed event

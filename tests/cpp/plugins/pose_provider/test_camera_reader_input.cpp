@@ -160,8 +160,11 @@ struct Plugin
 
     // One frame set: 0xee before each plane, then 0x10 in the first stream's pixels and 0x60 in the second's. The
     // second stream's capture number is `capture`, which moves on by one, and the first's 1000 more. Returns the
-    // second's; skipping `capture` ahead drops captures before publication.
-    uint64_t publish(int64_t capture_ns = 0, std::array<int64_t, 2> device_ns = { 0, 0 })
+    // second's; skipping `capture` ahead drops captures before publication. Device times and image flags are in
+    // stream order.
+    uint64_t publish(int64_t capture_ns = 0,
+                     std::array<int64_t, 2> device_ns = { 0, 0 },
+                     std::array<uint32_t, 2> flags = { 0, 0 })
     {
         std::array<camera::ImageInfo, 2> images{};
         const std::array<camera::HostPool*, 2> pools{ &first, &second };
@@ -175,6 +178,7 @@ struct Plugin
             images[i].slot = *slot;
             images[i].device_frame_id = capture + (i == 0 ? 1000 : 0);
             images[i].device_time_ns = device_ns[i];
+            images[i].flags = flags[i];
         }
         publisher.publish(group, images, camera::FrameTimeline{ capture_ns });
         return capture++;
@@ -546,6 +550,33 @@ TEST_CASE("A frame has its left image's capture number and its times, and a fram
     CHECK(frame.right().raw_device_clock_ns == 5);
 }
 
+TEST_CASE("A frame set with an image that its camera SDK flags as suspect is lost, whichever eye's image it is",
+          "[unit][pose_provider]")
+{
+    // In stream order: the right eye's image, then the left eye's.
+    const std::size_t flagged = GENERATE(std::size_t{ 0 }, std::size_t{ 1 });
+    CAPTURE(flagged);
+    std::array<uint32_t, 2> flags{};
+    flags[flagged] = camera::IMAGE_FLAG_SDK_WARNING;
+    TemporaryDirectory directory;
+    Plugin plugin(directory.socket_path());
+    const std::unique_ptr<ICameraInput> input = make_camera_reader_input(named_source(directory.socket_path()));
+
+    const uint64_t first = plugin.publish(1);
+    expect<SourceDescription>(*input);
+    CHECK(expect<StereoFrame>(*input).sequence() == first);
+    idle(*input);
+
+    // Skipped, and counted as lost before the next frame.
+    plugin.publish(2, { 0, 0 }, flags);
+    idle_after_wake(*input);
+    const uint64_t last = plugin.publish(3);
+    const FrameLoss loss = expect<FrameLoss>(*input);
+    CHECK(loss.first_sequence == first + 1);
+    CHECK(loss.count == 1);
+    CHECK(expect<StereoFrame>(*input).sequence() == last);
+}
+
 TEST_CASE("While a frame is held no more arrive, and a gap in capture numbers is a FrameLoss before the next frame",
           "[unit][pose_provider]")
 {
@@ -756,6 +787,9 @@ TEST_CASE("A source that sends no frame set for its stall limit fails the input,
 
 TEST_CASE("Frame sets that the input skips do not hold off its stall limit", "[unit][pose_provider]")
 {
+    // Without a capture time, or with both images flagged as suspect by the camera SDK.
+    const auto [capture_ns, flag] = GENERATE(table<int64_t, uint32_t>(
+        { { camera::TIME_UNKNOWN, 0 }, { 0, static_cast<uint32_t>(camera::IMAGE_FLAG_SDK_WARNING) } }));
     TemporaryDirectory directory;
     Plugin plugin(directory.socket_path());
     const std::unique_ptr<ICameraInput> input = make_camera_reader_input(named_source(directory.socket_path()));
@@ -768,7 +802,7 @@ TEST_CASE("Frame sets that the input skips do not hold off its stall limit", "[u
     std::optional<CameraEvent> event;
     while (!event && std::chrono::steady_clock::now() - quiet_from < kWait)
     {
-        plugin.publish(camera::TIME_UNKNOWN);
+        plugin.publish(capture_ns, { 0, 0 }, { flag, flag });
         event = event_within(*input, 100ms);
     }
     REQUIRE(event.has_value());

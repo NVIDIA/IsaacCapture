@@ -366,6 +366,7 @@ private:
     bool ended_ = false; // The last event was taken.
     std::optional<uint64_t> last_capture_; // Of the last frame.
     bool skipping_ = false; // Frame sets without a capture time were skipped since the last frame.
+    bool skipping_flagged_ = false; // Frame sets that the camera SDK flags were skipped since the last frame.
     std::optional<uint32_t> generation_; // Of the first frame set.
     std::jthread connector_; // Last, so that it is stopped and joined first.
 };
@@ -504,7 +505,8 @@ std::optional<CameraEvent> CameraReaderInput::take()
     }
     if (drain(timer_.get()) > 0)
     {
-        const char* const sent = skipping_ ? " sent no usable frame set for " : " sent no frame set for ";
+        const char* const sent =
+            skipping_ || skipping_flagged_ ? " sent no usable frame set for " : " sent no frame set for ";
         return InputFailed{ name() + sent + std::to_string(stall_limit_.count()) + " ms" };
     }
     return std::nullopt;
@@ -551,8 +553,8 @@ std::optional<CameraEvent> CameraReaderInput::frame_event(camera::FrameSet frame
     // The left image's capture number, not the frame set's sequence: its gaps also count captures dropped before
     // publication.
     const uint64_t capture = left_view.info.device_frame_id;
-    // Given back on return, and counted in the next frame's loss report. The stall timer is left as it is, so a camera
-    // whose frame sets keep lacking a capture time still fails the input.
+    // A skipped frame set is given back on return and counted in the next frame's loss report. The stall timer is left
+    // as it is, so a camera whose frame sets keep lacking a capture time, or keep being flagged, still fails the input.
     if (capture_ns == camera::TIME_UNKNOWN)
     {
         if (!skipping_)
@@ -563,9 +565,22 @@ std::optional<CameraEvent> CameraReaderInput::frame_event(camera::FrameSet frame
         }
         return std::nullopt;
     }
+    const camera::ImageView right_view = frames.image(streams_[1]);
+    if (((left_view.info.flags | right_view.info.flags) & camera::IMAGE_FLAG_SDK_WARNING) != 0)
+    {
+        if (!skipping_flagged_)
+        {
+            isaaccapture::Logger::get(kLoggerName)
+                ->warn("{}: skipping frame sets that the camera SDK flags as suspect, from capture number {}", name(),
+                       capture);
+            skipping_flagged_ = true;
+        }
+        return std::nullopt;
+    }
     skipping_ = false;
+    skipping_flagged_ = false;
     const StreamImage left = stream_image(left_view, capture_ns);
-    const StreamImage right = stream_image(frames.image(streams_[1]), capture_ns);
+    const StreamImage right = stream_image(right_view, capture_ns);
     StereoFrame frame(capture, left, right, std::make_shared<Lease>(std::move(frames), window_));
     watch_reader(false);
     start_stall_timer(std::chrono::milliseconds(0));
