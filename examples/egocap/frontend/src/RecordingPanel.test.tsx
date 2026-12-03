@@ -15,7 +15,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { RecordingPanel } from "./RecordingPanel";
 import { RecordingCommandUncertainError } from "./useCaptureSession";
-import type { RecordingSnapshot } from "./recordingTypes";
+import type { RecordingActions, RecordingSnapshot } from "./recordingTypes";
 import { RECORDER_CANNOT_WRITE, takeResult } from "./recordingTestDoubles";
 import { SECOND_PRESS_MS, pressTwiceWords } from "./secondPress";
 
@@ -428,9 +428,9 @@ describe("RecordingPanel", () => {
     type Answer = { outcome: "ok"; reason: null } | { outcome: "rejected"; reason: string };
 
     /** Presses Record and shows the take as held from the press, its start command still unanswered. */
-    async function pressedAndHeld(actions: { onStopEpisode?: ReturnType<typeof vi.fn>; onDiscardEpisode?: ReturnType<typeof vi.fn> }) {
+    async function pressedAndHeld(actions: Pick<RecordingActions, "onStopEpisode" | "onDiscardEpisode">) {
       let answer: (result: Answer) => void = () => {};
-      const all = { onStartEpisode: vi.fn().mockReturnValue(new Promise<Answer>((resolve) => (answer = resolve))), ...actions };
+      const all: RecordingActions = { onStartEpisode: vi.fn().mockReturnValue(new Promise<Answer>((resolve) => (answer = resolve))), ...actions };
       const view = render(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot()} actions={all} />);
       const show = (snapshot: RecordingSnapshot) =>
         view.rerender(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={snapshot} recordingSnapshotReceivedAtMonotonic={performance.now()} actions={all} />);
