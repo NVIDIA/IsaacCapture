@@ -1164,3 +1164,27 @@ def test_the_real_application_holds_every_take_while_the_launchers_report_cannot
             assert sorted(path.name for path in run.iterdir()) == ([] if damage == "missing" else [report.name])
     finally:
         server.stop()
+
+
+async def test_both_tools_routes_answer_through_one_helper():
+    """What a service returned, or the refusal it raised with what it carries: written once, for both route
+    modules."""
+    from egocap_web import calibration_common
+
+    async def returns() -> dict:
+        return {"phase": "idle"}
+
+    async def refuses() -> dict:
+        raise calibration_common.CalibrationRefusal(409, "a take is being recorded", {"role": "ego"})
+
+    answered = await calibration_common.answer(returns())
+    assert (answered.status_code, json.loads(answered.body)) == (200, {"phase": "idle"})
+    assert answered.headers["cache-control"] == "no-store"
+    refused = await calibration_common.answer(refuses())
+    assert (refused.status_code, json.loads(refused.body)) == (
+        409,
+        {"role": "ego", "detail": "a take is being recorded"},
+    )
+    for module in (calibration_routes, rectification_routes):
+        assert module.answer is calibration_common.answer
+        assert not hasattr(module, "_answer")
