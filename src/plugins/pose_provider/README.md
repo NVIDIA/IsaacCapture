@@ -157,7 +157,8 @@ rolling shutter. A stream that states no shutter fails the run with `Setup`. Any
 is taken, an unknown one included, and the run log records it as stated. Each stream is
 prepared in this order:
 
-1. `RGBA8` and `BGRA8` become `Gray8`: Y = (77 R + 150 G + 29 B + 128) >> 8.
+1. `RGBA8` and `BGRA8` become `Gray8` as integer BT.601 luma:
+   Y = (77 R + 150 G + 29 B + 128) >> 8.
 2. With `--downscale=K`, each K x K pixel block becomes one pixel, its mean rounded half up,
    and the image floor(W/K) x floor(H/K); columns and rows past the last whole block are
    dropped. The lens becomes fx/K, fy/K, cx' = (cx + 0.5)/K - 0.5 and likewise cy; the
@@ -232,7 +233,7 @@ output collection and its device-clock time.
 
 | Topic | Written | Contents |
 | --- | --- | --- |
-| `setup` | Once, when the run becomes Ready | The camera source as `--camera-source` gave it, and the camera's description as the camera interface gives it, with its field names and enum spellings: session, and each stream's id, size, pixel format, frame rate, shutter, capture moment, intrinsics and pose. The setup the engine receives: its engine settings, and each stream's prepared size, applied calibration and preparation (`Copy` or `Undistort`), its undistortion factor and its field of view (null for a lens with distortion). The engine's identity and capabilities, the prepared storage size, the downscale factor, the output collection and the timeouts |
+| `setup` | Once, when the run becomes Ready | The camera source as `--camera-source` gave it, and the camera's description as the camera interface gives it, with its field names and enum spellings: session, and each stream's id, size, pixel format, frame rate, shutter, capture moment, intrinsics and pose. The setup the engine receives: its engine settings, and each stream's prepared size, applied calibration, gray conversion (`None`, or `Bt601Luma` for `RGBA8` and `BGRA8`) and preparation (`Copy` or `Undistort`), its undistortion factor and its field of view (null for a lens with distortion). The engine's identity and capabilities, the prepared storage size, the downscale factor, the output collection and the timeouts |
 | `frame` | For each frame taken while running, before the engine sees it | Capture number; both streams' common-clock and device-clock times, `null` when absent; the captures lost just before it; its image group and fusion time, `null` when prepared storage was full |
 | `admission` | After each image group is offered | The group and the engine's answer |
 | `loss` | For each loss report taken while running | The missing capture numbers, and how many of them count as lost: none before the first frame |

@@ -350,6 +350,31 @@ std::optional<std::array<double, 2>> field_of_view(const StreamSetup& applied)
                                   field_of_view_deg(c.cy, c.fy, applied.layout.height) };
 }
 
+// How a stream's delivered pixels become Gray8, before any downscaling.
+enum class StreamConversion
+{
+    None, // Delivered as GRAY8.
+    Bt601Luma, // RGBA8 or BGRA8, by luma_gray8().
+};
+
+const char* name(StreamConversion conversion)
+{
+    switch (conversion)
+    {
+    case StreamConversion::None:
+        return "None";
+    case StreamConversion::Bt601Luma:
+        return "Bt601Luma";
+    }
+    return "unknown";
+}
+
+// Setup takes only GRAY8, RGBA8 and BGRA8.
+StreamConversion conversion(const camera::StreamDescription& delivered)
+{
+    return delivered.pixel_format == camera::PixelFormat::GRAY8 ? StreamConversion::None : StreamConversion::Bt601Luma;
+}
+
 // How a stream's pixels reach the engine.
 enum class StreamPreparation
 {
@@ -450,7 +475,7 @@ void prepare_pixels(PreparedStream& stream, const StreamImage& image, std::byte*
 {
     const std::byte* pixels = image.data;
     uint32_t stride_bytes = image.layout.stride_bytes;
-    if (image.layout.format != PixelFormat::Gray8)
+    if (!stream.gray.empty())
     {
         luma_gray8(image.layout, pixels, stream.gray.data());
         pixels = stream.gray.data();
@@ -697,6 +722,23 @@ const char* name(DistortionModel model)
     return "unknown";
 }
 
+// The camera interface's own spelling, for the run log's source record and the Ready line.
+const char* name(camera::PixelFormat format)
+{
+    switch (format)
+    {
+    case camera::PixelFormat::BGRA8:
+        return "BGRA8";
+    case camera::PixelFormat::RGBA8:
+        return "RGBA8";
+    case camera::PixelFormat::NV12:
+        return "NV12";
+    case camera::PixelFormat::GRAY8:
+        return "GRAY8";
+    }
+    return "unknown";
+}
+
 // The Ready line's account of how a stream is prepared.
 std::string preparation_text(const camera::StreamDescription& delivered,
                              const StreamSetup& applied,
@@ -718,12 +760,17 @@ std::string preparation_text(const camera::StreamDescription& delivered,
     {
         std::snprintf(text.data(), text.size(), "copied with its %s lens", name(applied.calibration.distortion));
     }
-    if (downscale == 1)
+    std::string account;
+    if (conversion(delivered) == StreamConversion::Bt601Luma)
     {
-        return text.data();
+        account = std::string("BT.601 luma from ") + name(delivered.pixel_format) + ", ";
     }
-    return "downscaled by " + std::to_string(downscale) + " to " + std::to_string(applied.layout.width) + "x" +
-           std::to_string(applied.layout.height) + ", " + text.data();
+    if (downscale > 1)
+    {
+        account += "downscaled by " + std::to_string(downscale) + " to " + std::to_string(applied.layout.width) + "x" +
+                   std::to_string(applied.layout.height) + ", ";
+    }
+    return account + text.data();
 }
 
 // The calibration setup applies for @p source_lens, the delivered lens scaled to the prepared size @p width x
@@ -750,22 +797,6 @@ std::pair<CameraCalibration, StreamPreparation> applied_calibration(const Camera
 }
 
 // The camera interface's own spellings, for the run log's source record.
-const char* name(camera::PixelFormat format)
-{
-    switch (format)
-    {
-    case camera::PixelFormat::BGRA8:
-        return "BGRA8";
-    case camera::PixelFormat::RGBA8:
-        return "RGBA8";
-    case camera::PixelFormat::NV12:
-        return "NV12";
-    case camera::PixelFormat::GRAY8:
-        return "GRAY8";
-    }
-    return "unknown";
-}
-
 const char* name(camera::Shutter shutter)
 {
     switch (shutter)
@@ -1181,7 +1212,7 @@ PoseInputAdapter::PoseInputAdapter(const SourceDescription& source, const Provid
                                         description.width * (format == PixelFormat::Gray8 ? 1 : 4) };
         stream.layout = applied.layout;
         stream.downscale = downscale;
-        if (format != PixelFormat::Gray8)
+        if (conversion(description) == StreamConversion::Bt601Luma)
         {
             stream.gray.resize(std::size_t{ description.width } * description.height);
         }
@@ -1466,6 +1497,7 @@ void RunLog::setup(const ProviderConfig& config,
                     calibration.coefficients);
         transform_field(json_, "T_body_camera", calibration.T_body_camera);
         json_ += '}';
+        field(json_, "conversion", conversion(*delivered.at(i)));
         field(json_, "preparation", setup.streams.at(i).preparation);
         field(json_, "undistortion_factor", undistortion_factor(*delivered.at(i), stream, config.downscale));
         if (const std::optional<std::array<double, 2>> view = field_of_view(stream))

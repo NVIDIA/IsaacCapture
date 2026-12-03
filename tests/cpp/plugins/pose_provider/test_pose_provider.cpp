@@ -2035,8 +2035,8 @@ TEST_CASE(
                                                       "\"capture_moment\":\"UNKNOWN\""));
     }
     // A copied stream's factor is 1 at any downscale: its applied lens is the delivered one scaled.
-    CHECK_THAT(
-        records[0].json, Catch::Matchers::ContainsSubstring("\"preparation\":\"Copy\",\"undistortion_factor\":1,"));
+    CHECK_THAT(records[0].json, Catch::Matchers::ContainsSubstring(
+                                    "\"conversion\":\"Bt601Luma\",\"preparation\":\"Copy\",\"undistortion_factor\":1,"));
     CHECK_THAT(records[0].json, Catch::Matchers::ContainsSubstring("\"prepared_image_groups\":8,\"downscale\":2"));
 }
 
@@ -2753,8 +2753,8 @@ TEST_CASE("The run log records the setup, every input decision, each published e
         setup, Catch::Matchers::ContainsSubstring("\"distortion_model\":\"OPENCV\",\"distortion\":[-0.01,0,0,0]},"
                                                   "\"pose\":{\"position\":[0.075,0,0],\"orientation\":[0,0,0,1]}}]}"));
     CHECK_THAT(setup, Catch::Matchers::ContainsSubstring("\"T_body_camera\":{\"translation_m\":[0.075,0,0]"));
-    CHECK_THAT(setup, Catch::Matchers::ContainsSubstring(
-                          "\"preparation\":\"Copy\",\"undistortion_factor\":1,\"field_of_view_deg\":[4.581"));
+    CHECK_THAT(setup, Catch::Matchers::ContainsSubstring("\"conversion\":\"None\",\"preparation\":\"Copy\","
+                                                         "\"undistortion_factor\":1,\"field_of_view_deg\":[4.581"));
     CHECK_THAT(setup, Catch::Matchers::ContainsSubstring(
                           "\"engine\":{\"adapter\":\"fake\",\"adapter_version\":\"1\",\"engine_library\":\"none\","
                           "\"engine_library_version\":\"none\",\"input_modes\":[\"Stereo\"],\"memory_kinds\":[\"Host\"],"
