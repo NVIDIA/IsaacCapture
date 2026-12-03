@@ -109,7 +109,8 @@ while (auto frames = reader.next(std::chrono::seconds(1)))
   is not running or does not publish it. An application that waits for its camera opens again
   on that error only.
 - **`list` reports every group**, also one this build cannot read, with the reason in
-  `unsupported`, and with the `endpoint` of the plugin that publishes it.
+  `unsupported`, and with the `endpoint` of the plugin that publishes it. A camera that its
+  plugin is adding is listed once a reader can subscribe to it.
 - **Which plugin.** The reader finds it; see "How a reader finds its camera". A
   `PluginLocation` names one plugin instead, by its instance or by its socket path.
 - **The reader does not start a plugin.** Like every Isaac Capture plugin, a camera plugin is
@@ -997,7 +998,7 @@ reader                                  plugin
 - **One connection, one purpose.** A connection carries one subscription, so the reader says
   what it came for in its first message and the plugin's answer settles it. A reader that
   wants two groups opens two connections. A request that names no group asks only what the
-  plugin publishes, and the response lists every group.
+  plugin publishes, and the response lists every group a reader can subscribe to.
 - **The answer comes first.** The handshake response is the first message a plugin sends. The
   subscription is reserved, the response is sent, and only then does delivery start.
 - **A refusal ends the connection.** The response then carries the reason: a protocol version

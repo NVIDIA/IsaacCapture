@@ -675,7 +675,8 @@ TEST_CASE("a plugin that is still starting is passed over at once", "[unit][came
     // A plugin that has taken its endpoint and does not serve it yet, as while it opens its
     // cameras: a connection to it is refused.
     Publisher publisher;
-    publisher.add_group(stereo_group("wrist"));
+    const GroupId wrist = publisher.add_group(stereo_group("wrist"));
+    HostPool pool(SLOTS, SLOT_BYTES, "test_wrist");
     Endpoint starting(publisher, default_endpoint_path("starting"));
     REQUIRE(default_endpoint_paths().size() == 2);
 
@@ -696,7 +697,8 @@ TEST_CASE("a plugin that is still starting is passed over at once", "[unit][came
                         ContainsSubstring("no camera plugin answers on '" + default_endpoint_path("starting") + "'"));
     REQUIRE_THROWS_AS(CameraReader::open("wrist", {}, { .instance = "starting" }), CameraGroupNotPublished);
 
-    // Once it serves, readers find what it publishes.
+    // Once its camera is open and it serves, readers find what it publishes.
+    starting.set_group_memory(wrist, { pool.descriptor(), pool.descriptor() });
     starting.start();
     const std::vector<GroupListing> groups = CameraReader::list();
     REQUIRE(groups.size() == 2);
