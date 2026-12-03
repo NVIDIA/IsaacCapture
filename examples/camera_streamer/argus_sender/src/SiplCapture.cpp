@@ -24,6 +24,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <nvbufsurface.h>
 #include <nvbufsurface_nvscibuf.h>
@@ -278,6 +279,12 @@ struct SiplCapture::Impl
         bool hasPending = false;
         Pending pending;
         uint64_t received = 0;
+
+        // Capture health, to tell a stream that never produced a frame from one that stopped: the frame thread counts
+        // frames and empty waits, the event thread counts notifications by code and reports every few seconds.
+        std::atomic<uint64_t> framesCaptured{ 0 };
+        std::atomic<uint64_t> emptyWaits{ 0 };
+        std::map<int, uint64_t> notificationCounts;
 
         std::thread frameThread;
         std::thread eventThread;
@@ -540,7 +547,10 @@ void SiplCapture::Impl::frameLoop(Sensor& sensor)
             INvSIPLClient::INvSIPLBuffer* buffer = nullptr;
             const SIPLStatus status = sensor.queues.isp0CompletionQueue->Get(buffer, config.frameTimeoutMs * 1000U);
             if (status == nvsipl::NVSIPL_STATUS_TIMED_OUT)
+            {
+                sensor.emptyWaits.fetch_add(1);
                 continue;
+            }
             if (status == nvsipl::NVSIPL_STATUS_EOF)
                 break;
             checkSipl(status, "isp0CompletionQueue->Get");
@@ -610,6 +620,7 @@ void SiplCapture::Impl::frameLoop(Sensor& sensor)
                 if (sensor.hasPending)
                     sensor.pending.buffer->Release();
                 next.sequence = ++sensor.received;
+                sensor.framesCaptured.store(sensor.received);
                 sensor.pending = next;
                 sensor.hasPending = true;
                 // `pending` owns the buffer now, and its release path (a replacement or stop) takes over.
@@ -632,12 +643,32 @@ void SiplCapture::Impl::frameLoop(Sensor& sensor)
 void SiplCapture::Impl::eventLoop(Sensor& sensor)
 {
     // A GMSL link drop arrives here and nowhere else; without this drain the symptom is a silent stall.
+    const auto reportEvery = std::chrono::seconds(5);
+    auto nextReport = std::chrono::steady_clock::now() + reportEvery;
     while (running.load())
     {
+        // Counts, not events: a capture that never delivers a frame shows frames=0 with the waits and notification
+        // codes that explain it (102 = no data reached the VI before the timeout, 200 = partial frame).
+        if (std::chrono::steady_clock::now() >= nextReport)
+        {
+            nextReport += reportEvery;
+            std::ostringstream report;
+            report << "[sipl] sensor " << sensor.info.id << ": frames=" << sensor.framesCaptured.load()
+                   << " empty_waits=" << sensor.emptyWaits.load() << " notifications={";
+            const char* separator = "";
+            for (const auto& entry : sensor.notificationCounts)
+            {
+                report << separator << entry.first << ":" << entry.second;
+                separator = ",";
+            }
+            report << "}";
+            std::fprintf(stderr, "%s\n", report.str().c_str());
+        }
         nvsipl::NvSIPLPipelineNotifier::NotificationData data{};
         if (sensor.queues.notificationQueue->Get(data, config.frameTimeoutMs * 1000U) != NVSIPL_STATUS_OK)
             continue;
         using Notification = nvsipl::NvSIPLPipelineNotifier;
+        ++sensor.notificationCounts[static_cast<int>(data.eNotifType)];
         switch (data.eNotifType)
         {
         case Notification::NOTIF_ERROR_DESERIALIZER_FAILURE:
