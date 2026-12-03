@@ -82,10 +82,11 @@ def _by_id(items: list[CheckItem]) -> dict[str, tuple[str, str | None]]:
     return {item.id: (item.status, item.detail) for item in items}
 
 
-#: What a head-camera position says of the tracking it was made with, as this project's tools write it, and
-#: the sentence for one that does not.
+#: What a head-camera position says of the tracking it was made with, as this project's tools write it, the
+#: sentence for one that names another, and the sentence for one that names none.
 OPENXR = '{"pose_source": "openxr"}'
 ANOTHER_TRACKING = "{name} was made with another tracking source or another tool: calibrate again"
+NO_POSE_SOURCE = "{name} does not state its pose source: calibrate again to stamp it"
 
 
 #: The camera each file of a camera names, as a solve stamps it: the one in the file's role at this station.
@@ -526,7 +527,7 @@ def test_a_position_that_states_no_tracking_source_warns_and_never_holds_a_take(
         return _items(tmp_path, **kwargs)
 
     position = "head_camera_extrinsics.json"
-    said = ANOTHER_TRACKING.format(name=position)
+    said = NO_POSE_SOURCE.format(name=position)
     _calibrate(tmp_path, *CALIBRATED)
     # Made before the stamp existed or by another tool, and with a stamp that is null: neither names a tracking.
     for content in ('{"T_headset_camera": []}', '{"T_headset_camera": [], "pose_source": null}'):
@@ -543,7 +544,7 @@ def test_a_position_that_states_no_tracking_source_warns_and_never_holds_a_take(
     # A stamp that names another tracking is known to be wrong, and holds a take where files are required.
     _calibrate(tmp_path, "left_wrist_camera_intrinsics.json")
     _calibrate(tmp_path, position, content='{"T_headset_camera": [], "pose_source": "another"}')
-    assert _by_id(items(require_calibration=True))["calibration"] == (FAIL, said)
+    assert _by_id(items(require_calibration=True))["calibration"] == (FAIL, ANOTHER_TRACKING.format(name=position))
 
 
 def test_missing_calibration_only_warns_unless_the_deployment_requires_it(tmp_path):

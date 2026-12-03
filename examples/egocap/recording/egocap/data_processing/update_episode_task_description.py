@@ -361,7 +361,9 @@ def update_episode_task_description(
     rewritable: a ``config.yaml`` that cannot be read or is not a mapping is refused
     (:class:`SessionConfigError`), and so is a take whose metadata cannot be read or whose folder is
     read-only (:class:`RelabelError`, naming the take), with nothing changed. When a write still fails, the
-    files already written are put back and :class:`RelabelError` says what the session holds now.
+    files already written are put back and :class:`RelabelError` says what the session holds now. The
+    refresh of the session's totals afterwards is best effort and outside that guarantee: when it fails, a
+    warning is logged and ``aggregates_refreshed`` is False.
 
     ``on_session_task_change`` is called once, after those checks and before the first write, when the
     correction covers every finalized episode and so changes the session's own task as well.
@@ -430,7 +432,8 @@ def update_episode_task_description(
             with _metadata_kept(zarr_root):
                 refresh_session_egocap_zarr_aggregates(zarr_root)
             result.aggregates_refreshed = True
-        except Exception:  # noqa: BLE001
+        except Exception as failure:  # noqa: BLE001 -- the labels are written; the totals are best effort
+            logger.warning("The session's totals were not refreshed after a task correction: %s", failure)
             result.aggregates_refreshed = False
 
     return result

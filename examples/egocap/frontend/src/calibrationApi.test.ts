@@ -40,6 +40,7 @@ import {
   HEAD_APPLIED_FIXTURE,
   HEAD_PLAN_FIXTURE,
   JOB_DONE_FIXTURE,
+  SOLVE_ID_FIXTURE,
   JOB_FAILED_FIXTURE,
   JOB_RUNNING_FIXTURE,
   OVERVIEW_FIXTURE,
@@ -47,7 +48,7 @@ import {
   RECTIFICATION_PREVIEW_FIXTURE,
   SAVED_TAKE,
 } from "./calibrationTestDoubles";
-import { knownLensModel, lensModelName, type RectificationPlanChange, type RectificationPreviewRequest } from "./calibrationTypes";
+import { knownLensModel, lensModelName, type CameraSolveRequest, type RectificationPlanChange, type RectificationPreviewRequest } from "./calibrationTypes";
 import { NO_ANSWER } from "./requestTimeout";
 import { SettingsHttpError, SettingsParseError } from "./settingsApi";
 
@@ -247,7 +248,11 @@ describe("the calibration recording", () => {
 describe("the camera solve", () => {
   it("is started for a take, a role, a mode and a board, and answers with the job", async () => {
     const fn = stubFetch(200, JOB_RUNNING_FIXTURE);
-    const request = { role: "ego", mode: "both", take: SAVED_TAKE, camera_latency_ms: 0, board: BOARD_FIXTURE } as const;
+    const request = { role: "ego", mode: "both", take: SAVED_TAKE, camera_latency_ms: null, board: BOARD_FIXTURE } as const;
+    // The page has no control to state the lag, so its request type cannot carry one: the solve finds it.
+    // @ts-expect-error -- a stated lag is not a request this page can make
+    const stated: CameraSolveRequest = { ...request, camera_latency_ms: 40 };
+    expect(stated.camera_latency_ms).toBe(40);
     await expect(startCameraSolve("tok", request)).resolves.toEqual(JOB_RUNNING_FIXTURE);
     expect(fn).toHaveBeenLastCalledWith("/api/calibration/camera/solve", change(request));
   });
@@ -284,6 +289,19 @@ describe("the camera solve", () => {
     }
   });
 
+  it("takes no solve without a name: an install and a picked frame are asked of a solve by it", async () => {
+    for (const job of [JOB_RUNNING_FIXTURE, JOB_DONE_FIXTURE, JOB_FAILED_FIXTURE]) {
+      const { id: _name, ...unnamed } = job;
+      stubFetch(200, unnamed);
+      await expect(fetchCameraJob("tok")).rejects.toThrow("calibration job is malformed");
+      stubFetch(200, { ...job, id: 7 });
+      await expect(fetchCameraJob("tok")).rejects.toThrow("calibration job is malformed");
+    }
+    // Only the job of a backend that holds no solve has none.
+    stubFetch(200, { state: "idle" });
+    await expect(fetchCameraJob("tok")).resolves.toEqual({ state: "idle" });
+  });
+
   it("takes a result whose mode solved one part only", async () => {
     const intrinsicsOnly = { ...JOB_DONE_FIXTURE, mode: "intrinsic", result: { ...JOB_DONE_FIXTURE.result, extrinsics: null, grade: { ...JOB_DONE_FIXTURE.result?.grade, extrinsics: null } } };
     stubFetch(200, intrinsicsOnly);
@@ -293,8 +311,8 @@ describe("the camera solve", () => {
   it("installs the named parts for an operator and answers with the files installed", async () => {
     const installed = { ...JOB_DONE_FIXTURE, installed: ["head_camera_intrinsics.json", "head_camera_extrinsics.json"] };
     const fn = stubFetch(200, installed);
-    await expect(installCameraCalibration("tok", "alex", ["intrinsics", "extrinsics"])).resolves.toEqual(installed);
-    expect(fn).toHaveBeenLastCalledWith("/api/calibration/camera/install", change({ operator: "alex", what: ["intrinsics", "extrinsics"] }));
+    await expect(installCameraCalibration("tok", "alex", ["intrinsics", "extrinsics"], SOLVE_ID_FIXTURE)).resolves.toEqual(installed);
+    expect(fn).toHaveBeenLastCalledWith("/api/calibration/camera/install", change({ operator: "alex", what: ["intrinsics", "extrinsics"], solve: SOLVE_ID_FIXTURE }));
   });
 
   it("names the solve an install and a picked frame are meant for, when given its id", async () => {
@@ -314,33 +332,35 @@ describe("the camera solve", () => {
   it("carries what an install did about the recording batch that was open", async () => {
     const note = "A new batch was started, so the takes recorded from now on carry this calibration.";
     stubFetch(200, { ...JOB_DONE_FIXTURE, installed: ["head_camera_intrinsics.json"], recording_batch: { ended: true, new_batch_needed: false, note } });
-    const reply = await installCameraCalibration("tok", "alex", ["intrinsics"]);
+    const reply = await installCameraCalibration("tok", "alex", ["intrinsics"], SOLVE_ID_FIXTURE);
     expect([reply.recording_batch?.ended, reply.recording_batch?.new_batch_needed, reply.recording_batch?.note]).toEqual([true, false, note]);
   });
 
   it("surfaces why a solve cannot start or a part cannot be installed, with the status", async () => {
     stubFetch(409, { detail: "a solve is already running" });
-    await expect(startCameraSolve("tok", { role: "ego", mode: "both", take: null, camera_latency_ms: 0, board: BOARD_FIXTURE })).rejects.toMatchObject({ message: "a solve is already running", status: 409 });
+    await expect(startCameraSolve("tok", { role: "ego", mode: "both", take: null, camera_latency_ms: null, board: BOARD_FIXTURE })).rejects.toMatchObject({ message: "a solve is already running", status: 409 });
     stubFetch(409, { detail: "Intrinsics are installed only when excellent, and this solve is acceptable at 0.72 px." });
-    await expect(installCameraCalibration("tok", "alex", ["intrinsics"])).rejects.toThrow("Intrinsics are installed only when excellent, and this solve is acceptable at 0.72 px.");
+    await expect(installCameraCalibration("tok", "alex", ["intrinsics"], SOLVE_ID_FIXTURE)).rejects.toThrow("Intrinsics are installed only when excellent, and this solve is acceptable at 0.72 px.");
     vi.stubGlobal("fetch", vi.fn(async () => new Response("gateway down", { status: 502 })));
     await expect(fetchCameraJob("tok")).rejects.toThrow(new SettingsHttpError("HTTP 502", 502));
   });
 
-  it("carries what a refused install wrote before it failed, and what became of the recording batch", async () => {
+  it("carries what a refused install wrote before it failed; what became of the recording batch is in its sentence", async () => {
     const batch = { ended: true, new_batch_needed: false, note: "A new batch was started, so the takes recorded from now on carry this calibration." };
     const detail = `the calibration could not be written; head_camera_intrinsics.json was installed before that. ${batch.note}`;
     stubFetch(503, { detail, installed: ["head_camera_intrinsics.json"], recording_batch: batch });
-    const partly = await installCameraCalibration("tok", "alex", ["extrinsics"]).catch((error: unknown) => error);
+    const partly = await installCameraCalibration("tok", "alex", ["extrinsics"], SOLVE_ID_FIXTURE).catch((error: unknown) => error);
     expect(partly).toBeInstanceOf(InstallRefusal);
-    expect(partly).toMatchObject({ message: detail, status: 503, installed: ["head_camera_intrinsics.json"], recordingBatch: batch });
-    // A refusal that wrote nothing says nothing of either, and neither does one whose body is not what is expected.
+    expect(partly).toMatchObject({ message: detail, status: 503, installed: ["head_camera_intrinsics.json"] });
+    // The page shows the sentence, which says what became of the batch: the refusal carries no second copy of it.
+    expect(partly).not.toHaveProperty("recordingBatch");
+    // A refusal that wrote nothing names no file, and neither does one whose body is not what is expected.
     stubFetch(409, { detail: "this solve is already being installed" });
-    await expect(installCameraCalibration("tok", "alex", ["intrinsics"])).rejects.toMatchObject({ status: 409, installed: null, recordingBatch: null });
+    await expect(installCameraCalibration("tok", "alex", ["intrinsics"], SOLVE_ID_FIXTURE)).rejects.toMatchObject({ status: 409, installed: null });
     stubFetch(503, { detail: "the calibration could not be written", installed: "head_camera_intrinsics.json", recording_batch: "ended" });
-    await expect(installCameraCalibration("tok", "alex", ["intrinsics"])).rejects.toMatchObject({ status: 503, installed: null, recordingBatch: null });
+    await expect(installCameraCalibration("tok", "alex", ["intrinsics"], SOLVE_ID_FIXTURE)).rejects.toMatchObject({ status: 503, installed: null });
     vi.stubGlobal("fetch", vi.fn(async () => new Response("gateway down", { status: 502 })));
-    await expect(installCameraCalibration("tok", "alex", ["intrinsics"])).rejects.toMatchObject({ message: "HTTP 502", status: 502, installed: null, recordingBatch: null });
+    await expect(installCameraCalibration("tok", "alex", ["intrinsics"], SOLVE_ID_FIXTURE)).rejects.toMatchObject({ message: "HTTP 502", status: 502, installed: null });
   });
 
   it("rejects a job of the wrong shape, and a finished one without the grade the result is built around", async () => {
@@ -363,15 +383,15 @@ describe("the camera solve", () => {
   it("fetches a picked frame with the control token and returns the picture as a blob", async () => {
     const fn = vi.fn(async (_url: string, _init?: RequestInit) => new Response(new TextEncoder().encode("jpeg bytes"), { status: 200, headers: { "content-type": "image/jpeg" } }));
     vi.stubGlobal("fetch", fn);
-    const picture = await fetchPickedFrame("tok", 7);
+    const picture = await fetchPickedFrame("tok", 7, undefined, SOLVE_ID_FIXTURE);
     expect(picture.type).toBe("image/jpeg");
     expect(await picture.text()).toBe("jpeg bytes");
-    expect(fn).toHaveBeenLastCalledWith("/api/calibration/camera/job/picks/7", READ);
+    expect(fn).toHaveBeenLastCalledWith(`/api/calibration/camera/job/picks/7?solve=${SOLVE_ID_FIXTURE}`, READ);
   });
 
   it("says a picked frame is not there with the backend's reason", async () => {
     stubFetch(404, { detail: "no such picked frame" });
-    await expect(fetchPickedFrame("tok", 99)).rejects.toMatchObject({ message: "no such picked frame", status: 404 });
+    await expect(fetchPickedFrame("tok", 99, undefined, SOLVE_ID_FIXTURE)).rejects.toMatchObject({ message: "no such picked frame", status: 404 });
   });
 });
 
@@ -520,7 +540,7 @@ describe("the rectification tool's calls", () => {
 describe("how long a calibration call may take", () => {
   it("gives a read eight seconds", async () => {
     vi.useFakeTimers();
-    for (const read of [() => fetchCalibrationOverview("tok"), () => fetchCalibrationFiles("tok"), () => fetchCalibrationRecording("tok"), () => fetchCameraJob("tok"), () => fetchPickedFrame("tok", 0), () => fetchRectification("tok")]) {
+    for (const read of [() => fetchCalibrationOverview("tok"), () => fetchCalibrationFiles("tok"), () => fetchCalibrationRecording("tok"), () => fetchCameraJob("tok"), () => fetchPickedFrame("tok", 0, undefined, SOLVE_ID_FIXTURE), () => fetchRectification("tok")]) {
       stubSilentFetch();
       const settled = vi.fn();
       const outcome = read().then(settled, settled);
@@ -538,8 +558,8 @@ describe("how long a calibration call may take", () => {
       () => startCalibrationRecording("tok", { tool: "camera", role: "ego", mode: "both", board: BOARD_FIXTURE, operator: "alex" }),
       () => stopCalibrationRecording("tok"),
       () => cancelCalibrationRecording("tok"),
-      () => startCameraSolve("tok", { role: "ego", mode: "both", take: null, camera_latency_ms: 0, board: BOARD_FIXTURE }),
-      () => installCameraCalibration("tok", "alex", ["intrinsics"]),
+      () => startCameraSolve("tok", { role: "ego", mode: "both", take: null, camera_latency_ms: null, board: BOARD_FIXTURE }),
+      () => installCameraCalibration("tok", "alex", ["intrinsics"], SOLVE_ID_FIXTURE),
       () => previewRectification("tok", PREVIEW_REQUEST),
       () => saveRectificationPlans("tok", PLAN_CHANGE),
     ];
@@ -561,7 +581,7 @@ describe("how long a calibration call may take", () => {
       ["the overview", (signal) => fetchCalibrationOverview("tok", signal)],
       ["the recording", (signal) => fetchCalibrationRecording("tok", signal)],
       ["the solve", (signal) => fetchCameraJob("tok", signal)],
-      ["a picked frame", (signal) => fetchPickedFrame("tok", 0, signal)],
+      ["a picked frame", (signal) => fetchPickedFrame("tok", 0, signal, SOLVE_ID_FIXTURE)],
       ["the calibration files", (signal) => fetchCalibrationFiles("tok", signal)],
       ["the rectification listing", (signal) => fetchRectification("tok", signal)],
       ["a rectification preview", (signal) => previewRectification("tok", PREVIEW_REQUEST, signal)],

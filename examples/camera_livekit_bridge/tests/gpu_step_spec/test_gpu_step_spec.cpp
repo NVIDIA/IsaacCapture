@@ -6,6 +6,7 @@
 #include <gpu_ops/gpu_step_spec.hpp>
 
 #include <iostream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -106,6 +107,44 @@ int main()
           "a stream name differing in case is unknown");
     check(camera_bridge::gpu_step_for_unknown_stream({ option("hea:sine-warp") }, published) != nullptr,
           "a prefix of a stream name is unknown");
+
+    // A table belongs to one camera: `rectify` without a stream is refused once two streams would share it.
+    const std::vector<GpuStepOption> shared = { option("sine-warp=2"), option("head:rectify=/t/head.icrmap"),
+                                                option("rectify=/t/any.icrmap"), option("rectify=/t/other.icrmap") };
+    const GpuStepOption* both = camera_bridge::gpu_step_shared_between_cameras(shared, 2);
+    check(both != nullptr && both->stream.empty() && both->spec == "rectify=/t/any.icrmap",
+          "the first stream-less rectify is found when two streams run");
+    check(camera_bridge::gpu_step_shared_between_cameras(shared, 1) == nullptr,
+          "with one stream a stream-less rectify is that stream's");
+    check(camera_bridge::gpu_step_shared_between_cameras(options, 3) == nullptr,
+          "a rectify that names its stream and a stream-less sine-warp are not shared tables");
+    check(camera_bridge::gpu_step_shared_between_cameras({ option("rectify") }, 2) != nullptr,
+          "a rectify without a path is still a rectify");
+    check(camera_bridge::gpu_step_shared_between_cameras({ option("rectifyx=/t.icrmap") }, 2) == nullptr,
+          "the step name is compared whole");
+
+    // An option is quoted as it was given.
+    check(camera_bridge::gpu_step_option_text(option("head:rectify=/t/a:b.icrmap")) == "head:rectify=/t/a:b.icrmap",
+          "an option with a stream is quoted with it");
+    check(camera_bridge::gpu_step_option_text(option("sine-warp=2")) == "sine-warp=2",
+          "an option without a stream is quoted bare");
+
+    // Every option is tried against the step factory before anything starts; the first refusal is reported.
+    std::vector<std::string> tried;
+    const auto make = [&tried](const std::string& spec) {
+        tried.push_back(spec);
+        if (spec.rfind("sine-warp", 0) != 0)
+            throw std::invalid_argument("unknown GPU step '" + spec + "'");
+    };
+    check(!camera_bridge::first_refused_gpu_step({ option("sine-warp"), option("head:sine-warp=4") }, make).has_value(),
+          "options a step can be made from are not refused");
+    check(tried == Specs{ "sine-warp", "sine-warp=4" }, "every option is tried, with its spec and not its stream");
+    const auto refused = camera_bridge::first_refused_gpu_step(
+        { option("sine-warp"), option("head:sine-wrap=4"), option("no-such-step") }, make);
+    check(refused.has_value() && refused->option == "head:sine-wrap=4" &&
+              refused->reason == "unknown GPU step 'sine-wrap=4'",
+          "the first refused option is reported as given, with the factory's reason");
+    check(!camera_bridge::first_refused_gpu_step({}, make).has_value(), "no options, nothing refused");
 
     if (g_failures != 0)
     {

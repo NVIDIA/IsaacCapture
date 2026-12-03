@@ -138,6 +138,13 @@ describe("the outcome of the last take", () => {
     });
   });
 
+  it("names the session of a take that an earlier session left behind", () => {
+    area(recordingSnapshot({ lastResult: takeResult("discarded", { earlierSession: true }) }));
+    expect(lastTake().headline).toBe(`Take 1 · ${SESSION} discarded0:00`);
+    expect(outcomeHeadline(takeResult("kept", { earlierSession: true }))).toBe(`Take 1 · ${SESSION} kept`);
+    expect(outcomeHeadline(takeResult("kept"))).toBe("Take 1 kept");
+  });
+
   it.each(["flagged", "quarantined", "rejected", "rejected_data_kept", "discarded", "interrupted", "unknown"] as const)("never draws a %s take with the kept take's mark or headline", (outcome: ShownOutcome) => {
     const kept = outcomeHeadline(takeResult("kept"));
     area(recordingSnapshot({ lastResult: takeResult(outcome) }));
@@ -245,7 +252,8 @@ describe("an interrupted take on the recording screen", () => {
   it("offers Discard for a take whose encoder did not confirm it finished, and says nothing of a restart", () => {
     area(heldSnapshot(takeWithVideoInDoubt()));
     const last = lastTake();
-    expect(last.lines[last.lines.length - 1]).toBe("Record is held until this take is recovered or discarded.");
+    // Recover is not offered for it, so the line names Discard alone.
+    expect(last.lines[last.lines.length - 1]).toBe("Record is held until this take is discarded.");
     const actions = within(last.block).getByRole("group", { name: "Take 1: what can be done" });
     expect(Array.from(actions.querySelectorAll("p")).map((line) => line.textContent)).toEqual([DISCARD_STOPS_ENCODER]);
     expect(within(actions).getAllByRole("button").map((button) => button.textContent)).toEqual(["Discard take 1"]);

@@ -295,8 +295,11 @@ def _recorded_session(base: Path, raw: str) -> Path:
     if any(part.lower().endswith(_ALIGNED_SUFFIX) for part in parts) or _EPISODE_DIR.fullmatch(target.name):
         raise DayReportError(_NOT_A_SESSION)
     session = len(parts) == 1 and (target / MANIFEST_DIR).is_dir()
-    # A routed group is known by the recording service's stamp, not by what the directory happens to lack.
-    group = len(parts) == 2 and _route_stamp(target) is not None
+    # A routed group is known by the recording service's stamp, not by what the directory happens to lack. A
+    # stamp that names no session is no stamp: its owner would resolve to the output itself, where the checks
+    # made of the owning session find nothing to refuse.
+    stamp = _route_stamp(target) if len(parts) == 2 else None
+    group = stamp is not None and Path(stamp.split("|", 1)[0]).name not in ("", "..")
     if not (session or group):
         raise DayReportError(_NOT_A_SESSION)
     # The time-aligned copy beside a session is rewritten with it, so it must be inside the output too.

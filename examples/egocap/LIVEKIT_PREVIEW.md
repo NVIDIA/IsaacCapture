@@ -191,15 +191,9 @@ corrected video is what the launcher is for.
 
 ## Not yet verified on hardware
 
-- **Three cameras through the launcher have been run on an Orin once, in one way.** On one station, through the
-  Argus backend, at one frame rate, published as received (not corrected), from the launcher to the page.
-  Everything else of the three-stream start was run against stand-ins for the programs it starts, and both example
-  profiles hold a placeholder for every station value. Not yet run on hardware: three cameras corrected live, each
-  with its own camera's calibration; the SIPL backend with three cameras; a recording of three cameras, and with
-  it that their takes are time-aligned; and what happens when one camera drops. A station still checks for itself
-  which stream is which camera, what its GPU carries with three decode, remap and encode pipelines, and what its
-  link between the Orin and the PC carries. [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md#not-yet-verified-on-hardware) says how
-  to check each.
+- **Three cameras through the launcher have been run on an Orin once, in one way.** What was and was
+  not run, and what a station must still check, is in
+  [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md#not-yet-verified-on-hardware), the one place it is kept.
   With three cameras the checklist has an item for each camera the station's roles name, the page reports what
   its preview receives of each, and a take is given up when any one of the three sends no frame within ten
   seconds; none of that was seen with three real streams.

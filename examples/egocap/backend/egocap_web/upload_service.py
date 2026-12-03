@@ -28,7 +28,6 @@ import json
 import logging
 import os
 import random
-import resource
 import secrets
 import sys
 import threading
@@ -71,6 +70,11 @@ from .upload_settings import ALIGNED as ALIGNED_FOLDER
 from .upload_settings import SettingsRefused, SettingsStore, UploadSettings, parse_settings
 from .upload_state import StateStore
 from .upload_unavailable import KEY_NOT_ACCEPTED, KEYCHAIN_FAILED, NO_KEY, NO_SETTINGS, NOT_READY, UploadRefused
+
+try:
+    import resource
+except ImportError:  # Windows has no such module; an import that failed here would leave the station no upload
+    resource = None  # type: ignore[assignment]
 
 logger = logging.getLogger("isaaccapture.egocap.upload_service")
 
@@ -183,7 +187,11 @@ def _lower_priority() -> None:
 
 
 def _no_core_dumps() -> None:
-    """Keep this process from writing a core file from now on: a core file would hold the key in memory."""
+    """Keep this process from writing a core file from now on: a core file would hold the key in memory.
+    Where the system has no such limit to set (Windows), nothing is done."""
+    if resource is None:
+        logger.debug("this system has no core file limit to switch off")
+        return
     try:
         resource.setrlimit(resource.RLIMIT_CORE, (0, resource.getrlimit(resource.RLIMIT_CORE)[1]))
     except (OSError, ValueError):
@@ -538,8 +546,9 @@ class UploadService:
         if not is_plain_name(session_id):
             # Not the name of a session directly under the output: nothing is read for it.
             return states
-        root = self._root.resolve()
-        plan = plan_batch(root, root / session_id)
+        # The worker's plan of the batch, read again only when one of its records was written: the report
+        # asks on every read and save, and a plan walks the batch's uploadable takes.
+        plan = self._plan(self._root.resolve() / session_id)
         for take in plan.takes:
             entry = self._ledger.entry(session_id, TAKES, take.location)
             sent = entry is not None and entry.get("state") == UPLOADED

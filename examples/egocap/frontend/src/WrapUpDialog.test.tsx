@@ -66,6 +66,8 @@ function renderDialog(overrides: Partial<WrapUpDialogProps> = {}, backend = fake
 const region = (name: string) => screen.findByRole("region", { name });
 const notesField = (card: HTMLElement) => within(card).getByLabelText("Notes") as HTMLTextAreaElement;
 
+const TWO_STUDIOS = "The takes in session_nothing_kept carry more than one studio (Larder, Pantry). If a studio correction was interrupted, correct the studio again.";
+
 describe("WrapUpDialog", () => {
   it("renders nothing while closed and does not fetch", () => {
     const { backend } = renderDialog({ open: false });
@@ -654,7 +656,7 @@ describe("correcting a task", () => {
               { ...session.episodes[1], location: "Bathroom/2026-03-09-08-40-00/episode_0" },
             ],
           },
-          { ...session, session_id: "session_nothing_kept", started_at: null, episodes: [session.episodes[3]], problems: ["episode_9.json: unsupported manifest"] },
+          { ...session, session_id: "session_nothing_kept", started_at: null, episodes: [session.episodes[3]], problems: ["episode_9.json: unsupported manifest"], notes: [TWO_STUDIOS] },
         ],
       },
     };
@@ -682,6 +684,8 @@ describe("correcting a task", () => {
     expect(Array.from(sessions.querySelectorAll(".wrap-up-correction legend")).map((legend) => legend.textContent)).toEqual(["Correct a task", "Correct the studio"]);
     expect(within(sessions).getByText("session_nothing_kept")).toBeTruthy();
     expect(within(sessions).getByText("Take record not counted: episode_9.json: unsupported manifest")).toBeTruthy();
+    // A note of the backend's is shown as it came, not as an uncounted record.
+    expect(within(sessions).getByText(TWO_STUDIOS)).toBeTruthy();
   });
 
   it("says where each take is recorded as soon as one is held outside its session, even in a single group", async () => {

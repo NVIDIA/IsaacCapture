@@ -27,6 +27,30 @@ from egocap_web.recording_command import normalize_operator
 READY = p.ManusCalibrationCatalogStatus.READY
 
 
+def decode_operator(encoded: str) -> str | None:
+    """The operator a file name's first part stands for, or None when ``encode_operator`` writes no such text:
+    the encoder's exact inverse, kept here to show that no two names share a file name."""
+    body = encoded.removeprefix(g._LEAD)
+    chars: list[str] = []
+    at = 0
+    while at < len(body):
+        char = body[at]
+        if char in g._PLAIN:
+            chars.append(char)
+            at += 1
+            continue
+        end = body.find("-", at)
+        digits = body[at + 1 : end] if char == "." and end != -1 else ""
+        try:
+            chars.append(chr(int(digits, 16)))
+        except (ValueError, OverflowError):
+            return None
+        at = end + 1
+    operator = "".join(chars)
+    # Only the one spelling the encoder itself writes counts, so reading back is exact.
+    return operator if operator and g.encode_operator(operator) == encoded else None
+
+
 def _entry(*files: str) -> p.DeviceEntry:
     return p.DeviceEntry(p.PluginType.MANUS, READY, tuple(sorted(files)))
 
@@ -88,7 +112,7 @@ def test_any_other_character_is_written_by_its_number_and_the_names_stay_ones_th
     pair = g.pair_for(operator)
     assert (pair.operator, pair.left, pair.right) == (operator, f"{stem}_left.mcal", f"{stem}_right.mcal")
     assert p.is_mcal_name(pair.left) and p.is_mcal_name(pair.right)
-    assert g.decode_operator(stem) == operator
+    assert decode_operator(stem) == operator
 
 
 def _composed(name: str) -> str:
@@ -114,10 +138,10 @@ def test_no_two_names_that_differ_once_composed_share_files_and_every_name_reads
             stem = _stem_of(name)
             # The files stand for the name in its composed form, and for no other name.
             assert owner.setdefault(stem, _composed(name)) == _composed(name)
-            assert g.decode_operator(stem) == _composed(name)
+            assert decode_operator(stem) == _composed(name)
             assert re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", stem)
             # Text is written as it is given and read back as it was written, composed or not.
-            assert g.decode_operator(g.encode_operator(name)) == name
+            assert decode_operator(g.encode_operator(name)) == name
 
 
 def test_names_that_differ_only_in_case_are_different_operators():
@@ -134,7 +158,7 @@ def test_a_name_typed_in_either_unicode_form_has_the_same_files_and_keeps_its_ow
     # The files are the composed form's; each pair keeps the name as its takes carry it, for the sentences.
     assert _stem_of(decomposed) == g.encode_operator(composed) != g.encode_operator(decomposed)
     assert (one.operator, other.operator) == (composed, decomposed)
-    assert g.decode_operator(_stem_of(decomposed)) == composed
+    assert decode_operator(_stem_of(decomposed)) == composed
     # One pair, however the name was typed: whoever compares what is loaded with what is wanted sees no change.
     assert one == other and hash(one) == hash(other)
     assert one != g.pair_for(composed + "x")
@@ -187,7 +211,7 @@ def test_how_long_a_name_of_each_script_can_be_is_what_the_refusal_and_the_modul
     ],
 )
 def test_a_text_the_encoding_never_writes_reads_back_as_no_operator(text):
-    assert g.decode_operator(text) is None
+    assert decode_operator(text) is None
 
 
 def test_a_name_whose_encoding_is_too_long_has_no_files_and_is_refused_in_words():
@@ -206,7 +230,7 @@ def test_no_operators_files_can_be_taken_for_the_files_of_a_calibration_attempt(
     # The capture server names an attempt's files "cal-" and twelve hexadecimal digits; a "-" in a name is
     # written by its number, so no operator's files are spelled that way, on a disk that folds case either.
     assert g.pair_for("cal-0123456789ab").left == "cal.2d-0123456789ab_left.mcal"
-    assert g.decode_operator("cal-0123456789ab") is None
+    assert decode_operator("cal-0123456789ab") is None
     for name in ("cal-0123456789ab", "CAL-0123456789AB", "cal_0123456789ab", "cal0123456789ab", "cal-"):
         assert not re.fullmatch(r"cal-[0-9a-f]{12}", _stem_of(name), re.IGNORECASE)
 

@@ -195,8 +195,8 @@ export function CameraGrid({
 
   // Direct LiveKit tiles sit beside the CaptureServer ones; they have their own connection and readiness.
   const livekit = useLiveKitPreview(liveKitStreams(snapshot?.started));
-  // The backend is in the room only during a take, so the station checklist learns from this page whether each
-  // LiveKit camera's frames are arriving.
+  // The backend is in the room only during a take or a live calibration check, so the station checklist learns
+  // from this page whether each LiveKit camera's frames are arriving.
   const noteSight = useLiveKitSightReports(controlToken);
   // Only a camera the bridge carries can be corrected, so nothing is asked on a page that shows none.
   const corrections = useStreamCorrections(controlToken, livekit.tiles.length > 0 ? (snapshot?.backend_instance_id ?? null) : null);

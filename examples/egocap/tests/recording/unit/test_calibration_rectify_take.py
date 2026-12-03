@@ -170,6 +170,14 @@ def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def uncounted(frames):
+    """The note of a copy whose take has no frame-time rows, as the ``episode`` fixture has none."""
+    return (
+        f"the take does not say how many frames it recorded, so the copy's {frames} could not be checked against "
+        "it: a video cut short gives a shorter copy"
+    )
+
+
 # --- what is written -------------------------------------------------------------------------------------------
 
 
@@ -217,6 +225,8 @@ def test_the_record_holds_each_cameras_plan_and_what_the_copy_adds_and_is_what_t
         "calibration_source": "session",
         "source_video": "head.mp4",
         "frames": 4,
+        # The fixture is a directory of videos with no frame-time rows.
+        "frame_count_checked": False,
     }
     # What the plan's own record says of the correction is all there is to say of how it was applied.
     assert record["cameras"]["head"]["oversample"] == 1 and "samples_per_side" not in record["cameras"]["head"]
@@ -876,6 +886,50 @@ def test_a_video_with_as_many_frames_as_the_take_recorded_is_copied_whole(tmp_pa
     take = recorded_episode(tmp_path, video_frames=5, time_rows=5)
     record = rectify_episode(take, tmp_path / "derived" / "episode_5", HEAD, encoder=ENCODER)
     assert record["cameras"]["head"]["frames"] == 5
+    # Counted against the take's rows, so the record carries no mark and the operator is told nothing.
+    head = record["cameras"]["head"]
+    assert "frame_count_checked" not in head and rectified_notes(head, take.parent / HEAD_INTRINSICS) == []
+
+
+def test_a_copy_of_a_take_with_no_frame_time_rows_says_its_frames_were_not_counted_against_the_take(
+    episode, tmp_path
+):
+    record = rectify_episode(episode, tmp_path / "derived" / "episode_3", CAMERAS, encoder=ENCODER)
+    head, wrist = record["cameras"]["head"], record["cameras"]["wrist"]
+    assert (head["frame_count_checked"], wrist["frame_count_checked"]) == (False, False)
+    assert rectified_notes(head, episode.parent / HEAD_INTRINSICS) == [uncounted(4)]
+    assert rectified_notes(wrist, episode.parent / LEFT_WRIST_INTRINSICS) == [uncounted(3)]
+
+
+def test_a_frame_of_another_size_than_the_videos_is_refused_by_the_videos_name_and_nothing_is_left(
+    tmp_path, monkeypatch
+):
+    take = recorded_episode(tmp_path, video_frames=5, time_rows=5)
+    real = cv2.VideoCapture
+
+    class Resizing:
+        """A capture whose third frame comes out at half the size, as a stream that changed size would."""
+
+        def __init__(self, path):
+            self._capture, self._read = real(path), 0
+
+        def read(self):
+            ok, frame = self._capture.read()
+            self._read += 1
+            return ok, frame[::2, ::2] if ok and self._read == 3 else frame
+
+        def __getattr__(self, name):
+            return getattr(self._capture, name)
+
+    monkeypatch.setattr(rectify_take.cv2, "VideoCapture", Resizing)
+    before = snapshot(tmp_path)
+    with pytest.raises(RectifyTakeError) as refused:
+        rectify_episode(take, tmp_path / "derived" / "episode_5", HEAD, encoder=ENCODER)
+    assert str(refused.value) == (
+        "head.mp4: frame 2 is not of the video's size (a 320x240 frame cannot be corrected by a plan made for "
+        "640x480), so no copy was made of it"
+    )
+    assert snapshot(tmp_path) == before
 
 
 def test_a_video_that_ends_before_the_frames_the_take_recorded_is_refused_and_nothing_is_left(tmp_path):
@@ -1173,14 +1227,15 @@ def test_the_notes_of_a_camera_rectified_with_the_takes_own_calibration_say_when
     )
     entry = record["cameras"]["head"]
     assert rectified_notes(entry, station / HEAD_INTRINSICS) == [
-        f"the station's {HEAD_INTRINSICS} is another calibration by now; the take's own was used"
+        f"the station's {HEAD_INTRINSICS} is another calibration by now; the take's own was used",
+        uncounted(4),
     ]
     # The same lens written out again is the same calibration, and a station without a readable file has none.
     again = install(tmp_path, "again.json", dict(reversed(list(good_record().items()))) | {"note": "copied"})
     unreadable = tmp_path / "unreadable.json"
     unreadable.write_text("{")
     for same in (again, unreadable, tmp_path / "missing.json"):
-        assert rectified_notes(entry, same) == []
+        assert rectified_notes(entry, same) == [uncounted(4)]
 
 
 def test_the_notes_of_a_camera_rectified_with_the_stations_calibration_say_it_may_not_be_the_takes(
@@ -1192,7 +1247,8 @@ def test_the_notes_of_a_camera_rectified_with_the_stations_calibration_say_it_ma
     )
     assert rectified_notes(record["cameras"]["head"], station / HEAD_INTRINSICS) == [
         f"the take's session holds no {HEAD_INTRINSICS}, so the station's was used as it is now, which may not be "
-        "the calibration the take was recorded under"
+        "the calibration the take was recorded under",
+        uncounted(4),
     ]
 
 
@@ -1206,6 +1262,7 @@ def test_the_notes_say_how_much_of_a_wide_view_is_black_and_at_what_size_a_small
     width, height = entry["table_size_wh"]
     assert entry["oversample"] > 1 and entry["outside_share"] > 0
     assert rectified_notes(entry, episode.parent / HEAD_INTRINSICS) == [
+        uncounted(4),
         f"{share_text(entry['outside_share'])} of the picture has no source pixel and is black",
         f"corrected at {width}x{height}, an oversample of {entry['oversample']}, then box-filtered down to the "
         "output size",
@@ -1587,6 +1644,34 @@ def test_a_failed_attempt_leaves_a_directory_that_was_there_before_it(episode, t
     assert list((tmp_path / "derived").iterdir()) == []
 
 
+def test_the_caller_is_asked_before_each_requested_cameras_plan_and_can_end_the_copy_there(
+    episode, tmp_path, monkeypatch
+):
+    order, real_plan = [], rectify_take.plan_for_video
+
+    def planning(*args, **kwargs):
+        order.append("plan")
+        return real_plan(*args, **kwargs)
+
+    monkeypatch.setattr(rectify_take, "plan_for_video", planning)
+    out = tmp_path / "derived" / "episode_3"
+    rectify_episode(episode, out, CAMERAS, encoder=ENCODER, before_camera=order.append)
+    # A word before each plan, for the cameras that were asked for, and no plan is made before it.
+    assert order == ["head", "plan", "wrist", "plan"]
+
+    class Stopped(Exception):
+        pass
+
+    def stop(camera):
+        raise Stopped
+
+    order.clear()
+    with pytest.raises(Stopped):
+        rectify_episode(episode, tmp_path / "other" / "episode_3", HEAD, encoder=ENCODER, before_camera=stop)
+    # Ended before any plan was made or anything was created.
+    assert order == [] and not (tmp_path / "other").exists()
+
+
 def test_a_callers_own_failure_in_progress_is_not_mistaken_for_a_writer_failure_and_leaves_nothing(
     episode, tmp_path
 ):
@@ -1892,7 +1977,8 @@ def test_a_session_lens_file_a_recorder_did_not_write_is_not_read_and_the_copy_s
     assert head["session_calibration_unread"] == unread
     assert rectified_notes(head, station / HEAD_INTRINSICS) == [
         f"in the take's session {unread}, so the station's was used as it is now, which may not be the "
-        "calibration the take was recorded under"
+        "calibration the take was recorded under",
+        uncounted(4),
     ]
     # Where the station holds none either, the camera is left out, and told why.
     with pytest.raises(RectifyTakeError) as refused:

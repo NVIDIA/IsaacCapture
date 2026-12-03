@@ -43,7 +43,6 @@ export const DROP_WARNINGS = [
   "Camera head_human_camera averaged 15.5 fps, 48% below its declared 30 fps.",
 ];
 
-/** What Recover would do to a take cut off while it was being written. */
 /** The backend's two sentences for a take whose video encoder outlived a kill: why it waits, and the way out. */
 export const ENCODER_NOT_STOPPED = "A video encoder of this take was still running when the take was stopped. Discard the take again; if that fails, restart the backend.";
 export const RESTART_NOTE =
@@ -51,6 +50,7 @@ export const RESTART_NOTE =
 /** The backend's two sentences for a take whose encoder did not confirm it finished the video: a discard ends it. */
 export const NOT_FINISHED = "Finishing the take failed part-way; see the backend log.";
 export const DISCARD_STOPS_ENCODER = "A video encoder of this take did not confirm that it stopped, so the take cannot be finished. Discard removes the take and stops the encoder.";
+/** What Recover would do to a take cut off while it was being written. */
 export const ONLY_DISCARD = "This take was cut off while it was being written, so it is incomplete. It can only be discarded.";
 
 /** What Recover would do to a sealed take. */
@@ -93,6 +93,7 @@ export function takeResult(outcome: ShownOutcome, overrides: Partial<EpisodeResu
     warnings: [],
     location: `${SESSION}/episode_1`,
     issues: [],
+    earlierSession: false,
     durationMs: 2000,
     ...BY_OUTCOME[outcome],
     ...overrides,

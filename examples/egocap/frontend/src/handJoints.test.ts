@@ -19,6 +19,29 @@ describe("hand joint names", () => {
   });
 });
 
+/** The Node process the tests run in, as far as reading a file needs it; the page's own types do not describe it. */
+declare const process: { getBuiltinModule: (id: "node:fs") => { readFileSync: (path: URL, encoding: "utf8") => string } };
+
+describe("hand joint names against the capture protocol", () => {
+  it("are the protocol's 26 names in the protocol's order, written as words", () => {
+    // The protocol sends no names, only the order's identifier, so its table is read from its source file.
+    const source = process
+      .getBuiltinModule("node:fs")
+      .readFileSync(new URL(import.meta.url.replace(/frontend\/src\/[^/]+$/, "capture_server/capture_server/protocol.py")), "utf8");
+    const table = /^HAND_JOINT_NAMES: tuple\[str, \.\.\.\] = \(\n([^)]*)\)/m.exec(source);
+    expect(table).not.toBeNull();
+    const protocolNames = Array.from((table as RegExpExecArray)[1].matchAll(/"([A-Z_]+)"/g), (match) => match[1]);
+    expect(protocolNames).toHaveLength(26);
+    // "THUMB_METACARPAL" on the capture side is "Thumb Metacarpal" on the page.
+    const asWords = (name: string) =>
+      name
+        .split("_")
+        .map((word) => word[0] + word.slice(1).toLowerCase())
+        .join(" ");
+    expect(protocolNames.map(asWords)).toEqual([...OPENXR_26_JOINT_NAMES]);
+  });
+});
+
 describe("finger chains", () => {
   it("put every joint but the palm and the wrist on exactly one finger", () => {
     const chained = HAND_FINGER_CHAINS.flatMap((chain) => chain.joints);

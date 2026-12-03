@@ -133,6 +133,19 @@ def test_an_unquoted_secret_is_found_where_values_are_written_without_quotes():
     assert _rules(f"token: {secret}.and.more", bare=True) == []
 
 
+def test_a_secret_in_lower_case_or_in_hexadecimal_is_found_like_a_mixed_one():
+    """Many stores issue such secrets: the rule asks for a digit and a letter, not for both cases."""
+    lower = "a1" + "".join(secrets.choice(string.ascii_lowercase + string.digits) for _ in range(36))
+    hexadecimal = "0f" + secrets.token_hex(15)
+    token = "ghp_" + "b2" + "".join(secrets.choice(string.ascii_lowercase + string.digits) for _ in range(34))
+    assert _rules(f"secret_key: {lower}", bare=True) == ["secret-value"]
+    assert _rules(f'api_key = "{hexadecimal}"') == ["secret-value"]
+    assert _rules(f'token = "{token}"') == ["secret-value"]
+    # A long value with no digit is a name or a sentence, in either case.
+    assert _rules("secret_key: not-set-on-this-station-yet", bare=True) == []
+    assert _rules('secret = "THE_NAME_OF_A_CONSTANT_OF_THIS_MODULE"') == []
+
+
 @pytest.mark.parametrize(
     "path",
     [
@@ -144,7 +157,7 @@ def test_an_unquoted_secret_is_found_where_values_are_written_without_quotes():
     ],
 )
 def test_an_unquoted_value_that_is_a_path_is_not_taken_for_a_secret(path):
-    assert len(path) >= 24 and scan._mixed(path)
+    assert len(path) >= 24 and scan._generated(path)
     for name in ("secret_key_file", "credential_helper", "UPLOAD_TOKEN_PATH"):
         assert _rules(f"{name}: {path}", bare=True) == []
         assert _rules(f"{name}={path}  # where the key is kept", bare=True) == []
@@ -174,7 +187,7 @@ def test_a_stand_in_passes_in_a_file_named_as_an_example_and_nowhere_else(tmp_pa
         "REPLACE_ME_with_the_key_your_team_gave_you_1",
     )
     for value in stand_ins:
-        assert scan._mixed(value) and len(value) >= 24
+        assert scan._generated(value) and len(value) >= 24
         assert _rules(f"SECRET_KEY={value}", bare=True, example=True) == []
         # The same line in a file that is not named as an example is a finding.
         assert _rules(f"SECRET_KEY={value}", bare=True) == ["secret-value"]
