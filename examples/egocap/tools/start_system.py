@@ -631,6 +631,13 @@ def published_cameras(
     return cameras
 
 
+def glove_plugin_requested(environ: Mapping[str, str]) -> bool:
+    """Whether this run asks capture for the glove plugin: ``EGOCAP_CAPTURE_PLUGINS``, which the backend
+    inherits from this launcher, names ``manus``. A value the backend will refuse is its to report."""
+    names = (name.strip().lower() for name in environ.get("EGOCAP_CAPTURE_PLUGINS", "").split(","))
+    return "manus" in names
+
+
 def check_station_cameras(station_config: Path, capture_cameras: Sequence[str]) -> None:
     """Refuse a station file that requests CaptureServer cameras which were not given with ``--capture-camera``."""
     try:
@@ -1024,7 +1031,9 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--glove-calibration-dir",
         type=Path,
         help="folder of the operators' glove calibration files (.mcal), given to CaptureServer and to the backend "
-        f"alike (default: {GLOVE_CALIBRATION_SUBDIR}/ under the calibration directory)",
+        f"alike (default: {GLOVE_CALIBRATION_SUBDIR}/ under the calibration directory, in a run that asks for "
+        "the glove plugin with EGOCAP_CAPTURE_PLUGINS=manus; with no gloves and no folder named, neither is "
+        "given one)",
     )
     parser.add_argument("--backend-port", type=int, default=8010)
     parser.add_argument(
@@ -1096,6 +1105,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         # backend saves a new calibration there and copies the files into sessions.
         glove_dir = args.glove_calibration_dir or station_calibration / GLOVE_CALIBRATION_SUBDIR
         glove_calibration = glove_dir.resolve()
+        # Given only to a run with gloves, or when the folder was named: the flag also switches on
+        # CaptureServer's calibration feature, which a station without gloves has no use for.
+        with_gloves = args.glove_calibration_dir is not None or glove_plugin_requested(os.environ)
         # Planned before anything is started, so a plan that cannot be built stops a stack that is not yet up.
         rectifications: dict[str, StreamRectification] = {}
         if bridged and args.no_rectify:
@@ -1208,8 +1220,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 *(arg for camera in args.capture_camera for arg in ("--camera", camera)),
                 # The descriptor advertises a LiveKit stream, so it is given only when something publishes one.
                 *(["--livekit-streams", str(workdir / "streams.yaml")] if chain else []),
-                "--manus-calibration-dir",
-                str(glove_calibration),
+                *(["--manus-calibration-dir", str(glove_calibration)] if with_gloves else []),
             ],
             env={"PYTHONPATH": pythonpath},
             cwd=EGOCAP_ROOT,
@@ -1236,7 +1247,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 # What each bridged camera is published as in this run, rectification included.
                 STREAMS_STATE_ENV: str(workdir / STREAMS_STATE_FILE),
                 # The folder CaptureServer was given above, by its whole path.
-                GLOVE_CALIBRATION_DIR_ENV: str(glove_calibration),
+                **({GLOVE_CALIBRATION_DIR_ENV: str(glove_calibration)} if with_gloves else {}),
                 "LIVEKIT_API_KEY": LIVEKIT_DEV_KEY,
                 "LIVEKIT_API_SECRET": LIVEKIT_DEV_SECRET,
             },

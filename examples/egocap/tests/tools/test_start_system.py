@@ -1352,16 +1352,33 @@ def test_without_the_camera_chain_nothing_is_bridged_and_the_backend_still_gets_
     assert state["cameras"] == {} and state["version"] == 1 and state["no_rectify"] is False
 
 
-def test_the_capture_server_and_the_backend_are_given_one_folder_of_glove_calibration_files(
-    recorded_main, station_calibration, tmp_path: Path
+def test_a_run_without_gloves_gives_neither_program_a_folder_of_glove_calibration_files(
+    recorded_main, station_calibration, monkeypatch
 ):
+    for plugins in (None, "", "other"):
+        recorded_main.children.clear()
+        if plugins is None:
+            monkeypatch.delenv("EGOCAP_CAPTURE_PLUGINS", raising=False)
+        else:
+            monkeypatch.setenv("EGOCAP_CAPTURE_PLUGINS", plugins)
+        assert ss.main(["--mock"]) == 0
+        assert "--manus-calibration-dir" not in _child(recorded_main, "capture-server").command
+        assert ss.GLOVE_CALIBRATION_DIR_ENV not in _child(recorded_main, "backend").env
+
+
+def test_the_capture_server_and_the_backend_are_given_one_folder_of_glove_calibration_files(
+    recorded_main, station_calibration, tmp_path: Path, monkeypatch
+):
+    monkeypatch.setenv("EGOCAP_CAPTURE_PLUGINS", " Manus ")
     assert ss.main(["--mock"]) == 0
     capture = _child(recorded_main, "capture-server").command
     default = str(station_calibration.resolve() / "gloves")
     assert capture[capture.index("--manus-calibration-dir") + 1] == default
     assert _child(recorded_main, "backend").env[ss.GLOVE_CALIBRATION_DIR_ENV] == default
     recorded_main.children.clear()
-    # A folder named on the command line goes to both by its whole path: the two are started elsewhere.
+    # A folder named on the command line goes to both by its whole path: the two are started elsewhere. It is
+    # given as named, with or without the plugin.
+    monkeypatch.delenv("EGOCAP_CAPTURE_PLUGINS")
     named = tmp_path / "pairs"
     assert ss.main(["--mock", "--glove-calibration-dir", str(named)]) == 0
     capture = _child(recorded_main, "capture-server").command

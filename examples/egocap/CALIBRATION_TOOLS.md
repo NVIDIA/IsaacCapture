@@ -1029,7 +1029,8 @@ Three things about a name matter here:
   apart; one of the two operators has to use another name*. The backend tells this from the folder it was given.
 
 The backend must be told the same folder, in `EGOCAP_GLOVE_CALIBRATION_DIR`; the launcher gives both programs one
-folder (`--glove-calibration-dir`, by default `gloves/` under the calibration directory). Without it the backend
+folder (`--glove-calibration-dir`, by default `gloves/` under the calibration directory) when the run asks for the
+glove plugin or names the folder; a run without gloves is given none. Without it the backend
 still chooses a pair by name from CaptureServer's list, but it can neither save a calibration made from the page
 nor copy the files into sessions, and says so.
 
