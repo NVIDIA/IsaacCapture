@@ -12,7 +12,8 @@ here, in one order:
    while a candidate is deciding. With no candidate the camera is taken to
    be level on the first frame.
 2. Tracking lost: no pose in, no pose out. The log says when it is lost
-   and when it is back.
+   and when it is back. The pose stage publishes such a frame under the
+   pose last published.
 3. Which pose: the tracker's map-corrected pose when it has one for this
    frame, else its odometry.
 
