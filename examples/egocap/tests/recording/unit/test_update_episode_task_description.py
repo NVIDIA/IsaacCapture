@@ -1257,3 +1257,13 @@ def test_config_is_rewritten_as_the_recorder_writes_it_so_a_reader_of_any_locale
         "studio": "Pantry",
     }
     assert yaml.safe_load(config.read_text(encoding="latin-1"))["meta"]["egocap_station_name"] == "B\u00e4nk A"
+
+
+def test_a_group_file_rewritten_by_the_relabel_has_the_bytes_zarr_itself_writes(tmp_path):
+    # A float no JSON number holds is among the attributes: Zarr writes it as a bare NaN, and so must this.
+    attributes = {"task_description": "pour", "studio": "Kitchen", "scale": float("nan"), "counts": [1, 2]}
+    zarr.open_group(str(tmp_path / "by_zarr"), mode="w", attributes=attributes)
+    written = (tmp_path / "by_zarr" / "zarr.json").read_bytes()
+    (tmp_path / "by_module").mkdir()
+    relabel._replace_json(tmp_path / "by_module" / "zarr.json", json.loads(written))
+    assert (tmp_path / "by_module" / "zarr.json").read_bytes() == written
