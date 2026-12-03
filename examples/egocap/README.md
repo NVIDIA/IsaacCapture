@@ -355,6 +355,22 @@ says at its top when a station runs with the rule off or weakened.
   machine was a stand-in on one disk. Not tried either: a file server that shows one machine an old copy of
   another's marker, and a machine that goes to sleep while it holds a session.
 - **The quarantine folder on another disk.** That refusal was exercised with a stand-in; no second disk was mounted.
+- **How long a take takes to start and to be saved on a station.** Timed on a development computer with the mock
+  CaptureServer only (three cameras of 1280x720 at 60 frames per second, the software H.264 writer, takes of five
+  seconds, ten takes): the take's first picture was received 9 ms after the press at the median and 17 ms at
+  worst, the page said so 1 ms after the press, and Record was offered again 0.35 s after the press that stopped
+  the take at the median (0.43 s at worst), once the take was safe on disk; with takes of sixteen seconds, 0.51 s.
+  What the checks made of the take followed 0.75 s after that press (1.5 s for sixteen seconds): the integrity
+  check decodes every frame, so it grows with the length of the take, and it now runs after Record is offered.
+  It stands aside while a take is started, recorded or stopped, so takes recorded with no pause between them are
+  checked when the operator next pauses; in ten such takes the last verdict came 50 s after its stop. Not
+  measured: the GPU writer's start and release, whether a check that resumes between takes costs a station's next
+  take anything, and a station whose video comes through LiveKit. There the recorder stands in the video room between takes, so
+  a take's start joins nothing; that was run against a stand-in for the room only (see
+  [`LIVEKIT_PREVIEW.md`](LIVEKIT_PREVIEW.md#the-recorder-stands-in-the-room)). The backend's log says how long
+  each took (`the start of take ... took`, `getting the take's video ready took` once per join of the room,
+  `episode ...: stop took`, `episode ...: the checks after its stop was answered took`, with how long they stood
+  aside for a take), as a warning when a start took over 0.3 s, or a stop or a take's checks over 1 s.
 - **What the tests do not show.** A recorder was stopped by killing its process, or by imitating that inside one
   process at each step; the power was never cut. Most backend tests of the list of waiting takes run with the wait
   between its two looks switched off, and those that keep it use far shorter times than the 1 s and 2.5 s a station

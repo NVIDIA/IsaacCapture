@@ -129,6 +129,9 @@ class LiveKitFrameReceiver:
         self._active: dict[int, str] = {}
         # Set once the room connection is lost for good; the SDK's own reconnects do not set it.
         self.failed = asyncio.Event()
+        # Whether frames are queued for a consumer. A receiver that stands in the room between takes has none:
+        # its frames are still decoded, which keeps each stream on its keyframes, and are counted and let go.
+        self._holding = True
 
     async def start(self) -> None:
         """Connect and begin receiving; frames of tracks published before or after joining are both picked up."""
@@ -209,6 +212,15 @@ class LiveKitFrameReceiver:
             for task in (get, lost):
                 if not task.done():
                     task.cancel()
+
+    def hold(self, holding: bool) -> None:
+        """Queue frames for a consumer from now on, or count them and let them go.
+
+        Between takes nothing consumes the frames: held, they would fill the short queues and read as a
+        consumer that fell behind. The SDK decodes them either way; a stream that was not decoded would have to
+        wait for its next keyframe when a take begins.
+        """
+        self._holding = holding
 
     def clear_queued(self) -> None:
         """Drop every queued frame, so a take starts with frames acquired after it began."""
@@ -310,11 +322,14 @@ class LiveKitFrameReceiver:
             async for event in video:
                 received_at = time.monotonic_ns()
                 frame = event.frame
-                image = np.frombuffer(frame.data, dtype=np.uint8).reshape(frame.height, frame.width, 3)
                 metadata = event.metadata
                 has_meta = metadata is not None
                 frame_id = metadata.frame_id if has_meta and metadata.HasField("frame_id") else None
                 self._account(counters, frame_id)
+                if not self._holding:
+                    # Nobody takes frames now: counted as received, so the stream is known to be alive.
+                    continue
+                image = np.frombuffer(frame.data, dtype=np.uint8).reshape(frame.height, frame.width, 3)
                 item = ReceivedFrame(
                     stream_id=stream_id,
                     image=image,

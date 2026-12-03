@@ -92,6 +92,7 @@ const OUTCOME_FACTS: Record<TakeOutcome, { disposition: string; mediaRemoved: bo
   rejected_data_kept: { disposition: "REJECTED", mediaRemoved: false },
   discarded: { disposition: "DISCARDED", mediaRemoved: true },
   interrupted: { disposition: "RECOVERY_REQUIRED", mediaRemoved: false },
+  checking: { disposition: "CHECKING", mediaRemoved: false },
 };
 
 /** What the capture checks can have decided about a kept take: it passed, or nothing was measured. */
@@ -232,6 +233,16 @@ function parsePendingTakes(value: unknown): PendingTake[] {
   return value.map(parsePendingTake);
 }
 
+/** A list of takes' results, or the snapshot is broken: an outcome that cannot be read is never dropped quietly. */
+function requireResults(value: unknown): EpisodeResultSummary[] {
+  if (!Array.isArray(value)) throw new InvalidRecordingSnapshot();
+  return value.map((item) => {
+    const result = parseEpisodeResult(item);
+    if (result === null) throw new InvalidRecordingSnapshot();
+    return result;
+  });
+}
+
 /** Converts the backend's snake_case recording snapshot into a `RecordingSnapshot`, or null when its structure
  * is broken. */
 export function parseRecordingSnapshot(raw: unknown): RecordingSnapshot | null {
@@ -243,6 +254,8 @@ export function parseRecordingSnapshot(raw: unknown): RecordingSnapshot | null {
       episodePhase: requireEnum(r.episode_phase, EPISODE_PHASES),
       currentEpisodeId: requireNullableString(r.current_episode_id),
       currentEpisodeElapsedMs: requireNullableNonNegativeSafeInt(r.current_episode_elapsed_ms),
+      // Absent from a backend that predates it: the take is then taken to go on until its result arrives.
+      currentEpisodeEnding: r.current_episode_ending === undefined ? false : requireBoolean(r.current_episode_ending),
       taskText: requireNullableString(r.task_text),
       // Absent from a backend that predates task details: treat as none rather than dropping the snapshot.
       taskDetails: r.task_details === undefined ? "" : requireString(r.task_details),
@@ -255,6 +268,9 @@ export function parseRecordingSnapshot(raw: unknown): RecordingSnapshot | null {
       quarantinedCount: countOrZero(r.quarantined_count),
       rejectedCount: countOrZero(r.rejected_count),
       lastResult: parseEpisodeResult(r.last_result),
+      // Both absent from a backend that waits for the checks before it answers a stop.
+      checkingTakes: r.checking_takes === undefined ? [] : requireStrings(r.checking_takes),
+      checkedTakes: r.checked_takes === undefined ? [] : requireResults(r.checked_takes),
       pendingTakes: parsePendingTakes(r.pending_takes),
       readyToRecord: requireBoolean(r.ready_to_record),
       // Absent from a backend that predates the reason: treat as none rather than dropping the snapshot.

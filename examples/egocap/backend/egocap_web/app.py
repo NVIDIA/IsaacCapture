@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import os
 import secrets
 import sys
@@ -164,6 +165,10 @@ _ALIGNER_SHUTDOWN_SECONDS = 30.0
 # frames to the ingress queue, and the receiver's queues (see
 # livekit_receiver.RECEIVER_FRAMES_PER_STREAM) are added to the total budget.
 _LIVEKIT_INGRESS_FRAMES_PER_STREAM = 6
+# A take begins at the press, and its ingress holds each stream's decoded frames while the take's files are
+# opened and its encoders start. The ingress is given room for this long of every stream at its own rate; a start
+# that outlasts it is refused, in words, with nothing left recording.
+_LIVEKIT_START_HOLD_SECONDS = 0.5
 
 
 def _livekit_frame_bytes(started: Any) -> list[int]:
@@ -172,8 +177,15 @@ def _livekit_frame_bytes(started: Any) -> list[int]:
 
 
 def _livekit_ingress_bytes(started: Any) -> int:
-    """Extra raw-ingress bytes the recordable LiveKit streams need."""
-    return sum(_livekit_frame_bytes(started)) * _LIVEKIT_INGRESS_FRAMES_PER_STREAM
+    """Extra raw-ingress bytes the recordable LiveKit streams need: a few frames of each for a consumer that
+    stalls a moment, or what each sends while a take's files are opened, whichever is more."""
+    return sum(
+        s.width
+        * s.height
+        * 3
+        * max(_LIVEKIT_INGRESS_FRAMES_PER_STREAM, math.ceil(s.fps * _LIVEKIT_START_HOLD_SECONDS))
+        for s in recordable_livekit_streams(started)
+    )
 
 
 def _livekit_receiver_bytes(started: Any) -> int:
@@ -302,6 +314,24 @@ def _load_qc_policy(station: ResolvedStation | None) -> tuple[CaptureQcPolicy | 
     except CaptureQcPolicyError as exc:
         logger.error("capture-QC configuration failed; new recording is blocked: %s", exc)
         return None, QC_CONFIG_INVALID
+
+
+def _held_while_video_not_ready(
+    video_problem: Callable[[], str | None], check: Callable[[], tuple[bool, str | None]]
+) -> Callable[[], tuple[bool, str | None]]:
+    """The recording readiness check with the recorder's place in the video room: a take is not ready while
+    the recorder is joining the room, reconnecting to it, or a camera's video has stopped arriving. Capture's
+    own reason comes first: the room is joined only for a session that runs."""
+
+    def held() -> tuple[bool, str | None]:
+        """Not ready while the video is not; from memory."""
+        ready, reason = check()
+        if not ready:
+            return ready, reason
+        problem = video_problem()
+        return (True, None) if problem is None else (False, problem)
+
+    return held
 
 
 def _held_while_capture_changes(
@@ -826,9 +856,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             _recorder_livekit_token,
         ),
         decoded_frames,
-        # A take and the live check never run together: the check leaves the room before the recorder joins.
+        # A take and the live check never run together: the check ends before a take's video begins. The
+        # recorder stands in the room between takes, under an identity of its own, and a check may be in the
+        # room beside it then.
         before_join=lambda: app.state.calibration_check.yield_to_take(),
     )
+    # In the video room from the moment a session offers streams to record, so that no take waits for a join.
+    livekit_source.stand()
     # Shared by the aligner and the end-of-day correction: whichever holds a session's lock has its labels.
     session_locks = SessionLocks()
     app.state.session_locks = session_locks
@@ -912,8 +946,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 session_files,
                 _held_while_capture_changes(
                     lambda: gloves.capture_note(),
-                    _recording_readiness_check(
-                        monitor, station_config_error, config.capture_server_url, qc_config_error
+                    _held_while_video_not_ready(
+                        livekit_source.problem,
+                        _recording_readiness_check(
+                            monitor, station_config_error, config.capture_server_url, qc_config_error
+                        ),
                     ),
                 ),
             ),
@@ -975,7 +1012,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     app.state.station_service = station_service
     monitor.set_station_label(station_service.label())
-    # What operator pages see of the LiveKit cameras: between takes the backend is not in their room.
+    # What operator pages see of the LiveKit cameras, each from its own reception; the recorder's own place in
+    # the room is in the recording readiness.
     livekit_sightings = LiveKitSightings()
     app.state.livekit_sightings = livekit_sightings
     # The start-of-day flow: the live station checklist, which gates a take for a station in use.
@@ -1188,6 +1226,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             # retire any in-flight take cleanly. An unreleased close is
             # surfaced, not silently discarded.
             close_result = await coordinator.close(final=True)
+            # The recorder stood in the video room between takes; it leaves now that no take can start.
+            try:
+                await livekit_source.close()
+            except Exception:  # noqa: BLE001 -- a leave that fails must not keep the capture owner running
+                logger.exception("the recorder could not leave the video room")
             # After the recorder closed: nothing new is recorded, and what the uploader has in flight is
             # abandoned cleanly. Joining its thread stays off the event loop.
             try:

@@ -420,17 +420,23 @@ class RecordingIngress:
     best-effort failure channel.
 
     Scoped to one take deliberately: binding ``submit`` to one specific
-    episode id at construction time (e.g.
-    ``functools.partial(service.submit_sample, episode_id)``) is what
+    episode id (e.g.
+    ``functools.partial(service.submit_sample, episode_id)``), once, is what
     pins every sample this ingress ever handles to the correct episode --
     a NEW take gets a NEW ``RecordingIngress`` instance, never a reused
     one, so delayed conversion work from an old take can never reach a
-    replacement episode's gate."""
+    replacement episode's gate.
+
+    An ingress may be built before its take has an episode, to hold what
+    capture delivers from the moment the take was asked for: it is then
+    given its ``submit`` with ``bind()``, once, before ``start()``. Until
+    it is started nothing consumes the queue, so what it holds is bounded
+    by the queue's own limits and an overflow fails it like any other."""
 
     def __init__(
         self,
         *,
-        submit: Callable[[NumericSample | VideoSample], object],
+        submit: Callable[[NumericSample | VideoSample], object] | None = None,
         queue_capacity: int,
         queue_bytes: int | None = None,
         convert: Callable[[RawItem], list[NumericSample | VideoSample]] = convert_raw_item,
@@ -477,6 +483,31 @@ class RecordingIngress:
         """The first real failure this ingress ever hit, or ``None``."""
         return self._failure
 
+    @property
+    def bound(self) -> bool:
+        """Whether this ingress has the take it feeds: its ``submit`` was given at construction or by ``bind``."""
+        return self._submit is not None
+
+    @property
+    def accepting(self) -> bool:
+        """Whether ``offer`` still queues what it is given: False once the ingress was closed or has failed."""
+        return self._active
+
+    def bind(
+        self,
+        submit: Callable[[NumericSample | VideoSample], object],
+        on_failure: Callable[[str], None] | None = None,
+    ) -> None:
+        """Give an ingress built ahead of its take the episode it feeds, once and before ``start()``.
+
+        ``on_failure`` is told of a failure from now on; one that happened while the ingress only held items
+        is in ``failure``, for the caller to read before it binds.
+        """
+        if self._submit is not None:
+            raise RuntimeError("this ingress already feeds a take")
+        self._submit = submit
+        self._on_failure = on_failure
+
     def _fail(self, message: str) -> None:
         # First diagnostic wins -- a cascade of follow-on errors after the
         # real cause must never overwrite it.
@@ -512,6 +543,9 @@ class RecordingIngress:
         return True
 
     async def start(self) -> None:
+        """Begin consuming the queue, what was held before this included, in the order it was offered."""
+        if self._submit is None:
+            raise RuntimeError("an ingress is started once it has the take it feeds: call bind() first")
         if self._consumer_task is None:
             self._consumer_task = asyncio.create_task(self._run())
 

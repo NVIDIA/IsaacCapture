@@ -56,7 +56,7 @@ __all__ = [
 _logger = logging.getLogger("isaaccapture.egocap.take_outcome")
 
 #: The outcomes the page shows, in the order of their headlines.
-KEPT, FLAGGED, QUARANTINED, REJECTED, REJECTED_DATA_KEPT, DISCARDED, INTERRUPTED = OUTCOMES = (
+KEPT, FLAGGED, QUARANTINED, REJECTED, REJECTED_DATA_KEPT, DISCARDED, INTERRUPTED, CHECKING = OUTCOMES = (
     "kept",
     "flagged",
     "quarantined",
@@ -64,6 +64,8 @@ KEPT, FLAGGED, QUARANTINED, REJECTED, REJECTED_DATA_KEPT, DISCARDED, INTERRUPTED
     "rejected_data_kept",
     "discarded",
     "interrupted",
+    # Not an end: the take is safe on disk and its checks have not ended. Its outcome follows.
+    "checking",
 )
 
 #: How the page names each pose stream, in the vocabulary of its tracking view.
@@ -428,6 +430,7 @@ def _outcome(disposition: str, decision: str | None, media_removed: bool) -> str
         Disposition.QUARANTINED.value: QUARANTINED,
         Disposition.DISCARDED.value: DISCARDED,
         Disposition.RECOVERY_REQUIRED.value: INTERRUPTED,
+        Disposition.CHECKING.value: CHECKING,
     }[disposition]
 
 

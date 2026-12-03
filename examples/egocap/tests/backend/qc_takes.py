@@ -171,6 +171,16 @@ async def record(coordinator: RecordingSessionCoordinator, frames=None, operator
     return await coordinator.stop_episode(episode.episode_id)
 
 
+async def with_verdict(context, reply: dict) -> dict:
+    """The reply to a page's stop, with the snapshot as it stands once the take's checks have ended.
+
+    The page's stop is answered when the take is safe on disk and its verdict is published afterwards. A test
+    about what the checks made of a take waits for that; ``test_checks_after_the_stop.py`` is about the wait.
+    """
+    await context.coordinator.verdicts_published()
+    return {**reply, "snapshot": context.snapshot()} if reply.get("outcome") == "ok" else reply
+
+
 def tree(root: Path) -> dict[str, str]:
     """Every file under ``root`` by relative path with a digest of its bytes; lock files are left out."""
     return {

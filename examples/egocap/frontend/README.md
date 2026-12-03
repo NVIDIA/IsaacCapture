@@ -137,9 +137,28 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
   Devices has the station's switch for it (*Time alignment*, `auto_align` of the operator settings); while it is off
   End of day shows the backend's sentence that it is, and a take left alone reads *Switched off* with *Align now*.
 - `READY` is claimed only when the backend would admit a take **and** this browser has an operator name and the control token;
-  until then it says `SET UP` and what is missing. A command in flight shows at once (`STOPPING` while a take is written,
+  until then it says `SET UP` and what is missing. A command in flight shows at once (`SAVING` while a take is written,
   `RECOVERING` while a pending one is finished), because the backend's own phase only changes when the command finishes. A stale feed shows `NO FEED`, never a retained
   `REC`.
+- A take is shown by what the recorder holds of it (`takeClock.ts`), not by whether its command was answered. It is
+  `REC`, with its timer running, from the moment the backend says it holds the take's data: the press that
+  started it, while the take's files are still being opened. `STARTING` shows only for a start that is still
+  doing what comes before a take (a new operator's glove calibration being loaded). From the press that stops it the
+  take is `SAVING` and its timer stands still: it takes no more data, and Record is offered again once it is
+  safe on disk (written out, its encoders released, its files synced). Its checks follow while the next take can
+  already be recorded: the take's block says `Take N is being checked` until the backend sends what the checks
+  made of it, and the batch's counts change then. An outcome that arrives after the block has moved on to a later
+  take, or while a take is being recorded, and that is not simply "kept" is shown in a block of its own
+  (`Take checked afterwards`) until the operator presses `Seen`; a reload shows it again for as long as the batch
+  lasts. A line says how many earlier takes are still being checked. A take that a calibration tool started is
+  answered with its verdict as before. New batch is not offered while a take is being checked (the backend
+  refuses it too: a new batch clears what is shown of the batch's takes), and is offered again with the snapshot
+  that brings the outcome. A start or a stop that is refused after all returns to what the backend then says,
+  with the refusal: after a refused stop the backend no longer says the take is ending, the take is `REC` again
+  with its timer running, and Stop can be pressed again. The backend takes no second command while a start is
+  unanswered, so a Stop or a Discard pressed while such a take already shows `REC` is kept, said under the
+  buttons, and sent as soon as the start is answered; of two presses the first is the one kept, as on a take whose start is answered, and it is dropped if the start is refused, whatever is being recorded by then. A voice command
+  in that window is not kept: it is answered with why it cannot run yet.
 - **Start-of-day rail (under the header).** Station, Devices, Record and Wrap up, each done, needing attention, still
   to do, or not needed for this station, with a short reason (`StepRail.tsx`). The first step that is neither done nor
   skipped is highlighted. Station opens Settings on its Station tab, Devices opens Settings on its Devices tab, and
