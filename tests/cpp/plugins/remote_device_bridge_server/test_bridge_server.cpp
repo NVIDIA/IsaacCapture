@@ -1226,6 +1226,65 @@ TEST_CASE("A sample time near INT64_MIN gives a clamped age, not an overflowed o
     CHECK(std::stod(match[1].str()) > 0);
 }
 
+TEST_CASE("The stats CSV has one row per pushed sample of every channel", "[remote_device_bridge][unit]")
+{
+    const std::filesystem::path csv =
+        std::filesystem::temp_directory_path() / ("bridge_channels_" + std::to_string(getpid()) + ".csv");
+    BridgeOptions options;
+    options.stats_csv = csv.string();
+    size_t pushed_hand = 0;
+    size_t pushed_schema = 0;
+    {
+        BridgeProcess bridge(options);
+        RawClient client(bridge.port());
+        REQUIRE(accepted(client));
+        REQUIRE(client.send(protocol::FrameType::OpenHand, 1, protocol::encode_open_hand(XR_HAND_RIGHT_EXT)));
+        REQUIRE(client.send(
+            protocol::FrameType::OpenSchema, 2, protocol::encode_open_schema(schema_config("tactile", 64))));
+        REQUIRE(bridge.wait_log("open schema tactile"));
+        for (int i = 0; i < 20; ++i)
+        {
+            REQUIRE(client.send_hand_sample(1, core::os_monotonic_now_ns()));
+            REQUIRE(client.send_schema_sample(2, 16, core::os_monotonic_now_ns(), 0));
+            std::this_thread::sleep_for(Ms(5));
+        }
+        REQUIRE(bridge.wait_log("push schema tactile", 1));
+        client.disconnect();
+        REQUIRE(bridge.wait_log("session closed"));
+        pushed_hand = bridge.count("push hand right");
+        pushed_schema = bridge.count("push schema tactile");
+    }
+    std::ifstream in(csv);
+    std::string header;
+    std::getline(in, header);
+    std::map<std::string, size_t> rows; // channel -> rows
+    size_t hand_rows_with_curl = 0;
+    for (std::string line; std::getline(in, line);)
+    {
+        std::vector<std::string> fields;
+        std::stringstream split(line);
+        for (std::string field; std::getline(split, field, ',');)
+        {
+            fields.push_back(field);
+        }
+        if (line.back() == ',')
+        {
+            fields.emplace_back();
+        }
+        REQUIRE(fields.size() == 8);
+        ++rows[fields[5]];
+        hand_rows_with_curl += fields[5] == "hand_right" && !fields[7].empty() ? 1 : 0;
+    }
+    std::filesystem::remove(csv);
+    CHECK(header == "push_mono_ns,recv_mono_ns,capture_sender_ns,capture_mapped_ns,age_ms,channel,seq,curl");
+    CHECK(pushed_hand > 0);
+    CHECK(pushed_schema > 0);
+    CHECK(rows["hand_right"] == pushed_hand);
+    CHECK(rows["schema:tactile"] == pushed_schema);
+    CHECK(rows.size() == 2);
+    CHECK(hand_rows_with_curl == pushed_hand);
+}
+
 TEST_CASE("A pushed sample stamped near INT64_MIN gets a clamped age in the stats CSV", "[remote_device_bridge][unit]")
 {
     const std::filesystem::path csv =
@@ -1242,7 +1301,7 @@ TEST_CASE("A pushed sample stamped near INT64_MIN gets a clamped age in the stat
         REQUIRE(client.send_hand_sample(1, std::numeric_limits<int64_t>::min() + 1));
         REQUIRE(bridge.wait_log("push hand left"));
     }
-    // push_mono_ns,recv_mono_ns,capture_sender_ns,capture_mapped_ns,age_ms,side,seq,curl_m
+    // push_mono_ns,recv_mono_ns,capture_sender_ns,capture_mapped_ns,age_ms,channel,seq,curl
     std::ifstream in(csv);
     std::string line;
     std::string row;

@@ -35,6 +35,7 @@
 #include <optional>
 #include <set>
 #include <stdexcept>
+#include <string_view>
 #include <system_error>
 #include <thread>
 #include <unistd.h>
@@ -616,17 +617,8 @@ private:
                 it->second.channel->push(sample.joints.data(), t_ns);
                 ++it->second.pushes;
                 ++m_counts.applied;
-                if (m_csv &&
-                    !m_csv->write({ core::os_monotonic_now_ns(), received.t_recv_ns,
-                                    sample.sample_time_local_common_clock_ns, t_ns,
-                                    remote_plugin_session::saturating_sub(now_ns, t_ns), hand_side(it->second.hand),
-                                    header.seq, index_curl_m(sample.joints.data()) }) &&
-                    !m_csv_failed)
-                {
-                    m_csv_failed = true;
-                    logger()->warn(
-                        "{} stats CSV row not written ({}); later rows may be missing", m_tag, std::strerror(errno));
-                }
+                write_csv_row(received, it->second.hand == 0 ? "hand_left" : "hand_right",
+                              sample.sample_time_local_common_clock_ns, t_ns, now_ns, index_curl_m(sample.joints.data()));
                 break;
             }
             case protocol::FrameType::SchemaSample:
@@ -662,7 +654,8 @@ private:
                     throw ChannelRefused(*rejected + "; channel refused");
                 }
                 const int64_t t_ns = m_clock.remote_to_local(sample.sample_time_local_common_clock_ns);
-                if (stale(t_ns, core::os_monotonic_now_ns()))
+                const int64_t now_ns = core::os_monotonic_now_ns();
+                if (stale(t_ns, now_ns))
                 {
                     break;
                 }
@@ -670,6 +663,8 @@ private:
                     sample.bytes.data(), sample.bytes.size(), t_ns, sample.sample_time_raw_device_clock_ns);
                 ++it->second.pushes;
                 ++m_counts.applied;
+                write_csv_row(received, "schema:" + it->second.collection_id, sample.sample_time_local_common_clock_ns,
+                              t_ns, now_ns, std::nullopt);
                 break;
             }
             case protocol::FrameType::Pong:
@@ -706,6 +701,25 @@ private:
         catch (const std::exception& e)
         {
             fail(e.what());
+        }
+    }
+
+    //! One --stats-csv row for a sample just pushed; `checked_ns` is when its staleness was checked. Warns once.
+    void write_csv_row(const Received& received,
+                       std::string_view channel,
+                       int64_t capture_sender_ns,
+                       int64_t capture_mapped_ns,
+                       int64_t checked_ns,
+                       std::optional<float> curl_m)
+    {
+        if (m_csv &&
+            !m_csv->write({ core::os_monotonic_now_ns(), received.t_recv_ns, capture_sender_ns, capture_mapped_ns,
+                            remote_plugin_session::saturating_sub(checked_ns, capture_mapped_ns), channel,
+                            received.frame.header.seq, curl_m }) &&
+            !m_csv_failed)
+        {
+            m_csv_failed = true;
+            logger()->warn("{} stats CSV row not written ({}); later rows may be missing", m_tag, std::strerror(errno));
         }
     }
 

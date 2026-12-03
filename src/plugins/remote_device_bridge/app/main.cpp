@@ -81,7 +81,8 @@ void print_usage()
               << "                       largest the runtime accepts)\n"
               << "  --clock-source       two-way: PING/PONG min-RTT clock offset, one-way if the client never answers\n"
               << "                       in time; one-way: frame-header minimum, no PINGs (default two-way)\n"
-              << "  --stats-csv          write one row per pushed hand sample to this file (truncated at start)\n";
+              << "  --stats-csv          write one row per pushed sample, hand and schema channels, to this file\n"
+              << "                       (truncated at start)\n";
 }
 
 remote_device_bridge::BridgeOptions parse_args(int argc, char** argv)

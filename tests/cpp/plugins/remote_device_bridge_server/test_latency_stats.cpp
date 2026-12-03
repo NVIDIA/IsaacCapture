@@ -65,15 +65,19 @@ TEST_CASE("format_clock_stats renders the status line suffix", "[remote_device_b
 
 TEST_CASE("SampleCsv writes the header once and forked clients append rows", "[remote_device_bridge][unit]")
 {
-    const SampleCsvRow row{ 1'000'000'123, 1'000'000'100, 42'000, 999'930'000, 70'123'456, "right", 17, 0.08765f };
-    const std::string line = "1000000123,1000000100,42000,999930000,70.123,right,17,0.08765\n";
+    const SampleCsvRow row{ 1'000'000'123, 1'000'000'100, 42'000, 999'930'000, 70'123'456, "hand_right", 17, 0.08765f };
+    const std::string line = "1000000123,1000000100,42000,999930000,70.123,hand_right,17,0.08765\n";
+    // A schema row: no curl, and a collection id that needs RFC 4180 quoting.
+    const SampleCsvRow schema_row{ 5, 4, 3, 2, 1'500'000, "schema:a,\"b\"", 9, std::nullopt };
+    const std::string schema_line = "5,4,3,2,1.500,\"schema:a,\"\"b\"\"\",9,\n";
 
     const std::string path =
         (std::filesystem::temp_directory_path() / ("remote_device_bridge_csv_" + std::to_string(::getpid()) + ".csv"))
             .string();
     {
         const SampleCsv csv(path);
-        csv.write(row);
+        REQUIRE(csv.write(row));
+        REQUIRE(csv.write(schema_row));
         const pid_t pid = fork();
         if (pid == 0)
         {
@@ -84,9 +88,9 @@ TEST_CASE("SampleCsv writes the header once and forked clients append rows", "[r
         int status = 0;
         REQUIRE(waitpid(pid, &status, 0) == pid);
     }
-    REQUIRE(read_file(path) == std::string(SampleCsv::kHeader) + line + line);
+    REQUIRE(read_file(path) == std::string(SampleCsv::kHeader) + line + schema_line + line);
     REQUIRE(std::string(SampleCsv::kHeader) ==
-            "push_mono_ns,recv_mono_ns,capture_sender_ns,capture_mapped_ns,age_ms,side,seq,curl\n");
+            "push_mono_ns,recv_mono_ns,capture_sender_ns,capture_mapped_ns,age_ms,channel,seq,curl\n");
     std::remove(path.c_str());
 
     REQUIRE_THROWS_AS(SampleCsv("/nonexistent_dir/x.csv"), std::runtime_error);

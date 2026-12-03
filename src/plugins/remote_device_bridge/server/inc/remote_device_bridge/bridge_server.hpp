@@ -48,7 +48,7 @@ struct BridgeOptions
     //! OPEN_SCHEMA with a larger max_flatbuffer_size is refused before it reaches the runtime.
     size_t max_schema_bytes = remote_plugin_session::kDefaultMaxSchemaBytes;
     ClockSource clock_source = ClockSource::TwoWay;
-    //! One CSV row per pushed hand sample (SampleCsv).
+    //! One CSV row per pushed sample of any channel (SampleCsv).
     std::optional<std::string> stats_csv;
     //! Period of each client's status line; not a flag (tests shorten it).
     std::chrono::milliseconds stats_period{ 5000 };

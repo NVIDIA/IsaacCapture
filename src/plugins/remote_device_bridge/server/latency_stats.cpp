@@ -23,13 +23,34 @@ std::runtime_error file_error(const char* what, const std::string& path)
     return std::runtime_error(std::string(what) + " stats CSV '" + path + "': " + std::strerror(errno));
 }
 
-//! Formats one row (newline included) without allocating; returns the snprintf result.
-int format_row(char* out, size_t size, const SampleCsvRow& row)
+//! RFC 4180: quoted, with quotes doubled, when the text holds a separator, a quote or a line break.
+std::string csv_field(std::string_view text)
 {
-    return std::snprintf(out, size, "%lld,%lld,%lld,%lld,%.3f,%s,%u,%.5f\n", static_cast<long long>(row.push_mono_ns),
-                         static_cast<long long>(row.recv_mono_ns), static_cast<long long>(row.capture_sender_ns),
-                         static_cast<long long>(row.capture_mapped_ns), static_cast<double>(row.age_ns) / 1e6, row.side,
-                         static_cast<unsigned>(row.seq), static_cast<double>(row.curl_m));
+    if (text.find_first_of(",\"\r\n") == std::string_view::npos)
+    {
+        return std::string(text);
+    }
+    std::string quoted = "\"";
+    for (const char c : text)
+    {
+        quoted += c == '"' ? "\"\"" : std::string(1, c);
+    }
+    return quoted + "\"";
+}
+
+//! One row, newline included.
+std::string format_row(const SampleCsvRow& row)
+{
+    char times[160];
+    std::snprintf(times, sizeof(times), "%lld,%lld,%lld,%lld,%.3f,", static_cast<long long>(row.push_mono_ns),
+                  static_cast<long long>(row.recv_mono_ns), static_cast<long long>(row.capture_sender_ns),
+                  static_cast<long long>(row.capture_mapped_ns), static_cast<double>(row.age_ns) / 1e6);
+    char curl[32] = "";
+    if (row.curl_m)
+    {
+        std::snprintf(curl, sizeof(curl), "%.5f", static_cast<double>(*row.curl_m));
+    }
+    return times + csv_field(row.channel) + "," + std::to_string(row.seq) + "," + curl + "\n";
 }
 
 std::string ms(int64_t ns)
@@ -103,13 +124,8 @@ SampleCsv::~SampleCsv()
 
 bool SampleCsv::write(const SampleCsvRow& row) const
 {
-    char line[256];
-    const int size = format_row(line, sizeof(line), row);
-    if (size <= 0 || static_cast<size_t>(size) >= sizeof(line))
-    {
-        return false;
-    }
-    return ::write(m_fd, line, static_cast<size_t>(size)) == size;
+    const std::string line = format_row(row);
+    return ::write(m_fd, line.data(), line.size()) == static_cast<ssize_t>(line.size());
 }
 
 } // namespace remote_device_bridge
