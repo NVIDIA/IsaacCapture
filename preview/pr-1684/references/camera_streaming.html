@@ -567,7 +567,8 @@ checkout (see <a class="reference external" href="https://github.com/NVIDIA/Isaa
 the choice). It also installs the sample itself there as an editable package, which is what
 <code class="docutils literal notranslate"><span class="pre">python</span> <span class="pre">-m</span> <span class="pre">isaaccapture_examples.camera_viz</span></code> imports. When required system packages are
 missing, it prints the exact <code class="docutils literal notranslate"><span class="pre">apt-get</span></code> line to approve — declining, or a non-interactive run,
-aborts.</p>
+aborts. When a source build is selected, this includes the Televiz development headers
+and build tools; setup offers to install them before starting the build.</p>
 <p>Setup selects CuPy for the toolkit at <code class="docutils literal notranslate"><span class="pre">CUDA_PATH</span></code>, if set. Otherwise it takes the first CUDA
 12 or 13 toolkit among those of each <code class="docutils literal notranslate"><span class="pre">nvcc</span></code> on <code class="docutils literal notranslate"><span class="pre">PATH</span></code> and <code class="docutils literal notranslate"><span class="pre">/usr/local/cuda</span></code>: first one
 with a version file (<code class="docutils literal notranslate"><span class="pre">version.json</span></code>, <code class="docutils literal notranslate"><span class="pre">version.txt</span></code>, or a <code class="docutils literal notranslate"><span class="pre">cuda-X.Y</span></code> directory), then one
@@ -631,8 +632,8 @@ Python.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--build-from-source</span></code></p></td>
 <td><p>Skip the package index and build <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code> from the surrounding checkout without
-prompting — a full C++ / CUDA / Vulkan build (see
-<a class="reference internal" href="../development/build_from_source/index.html"><span class="doc">Build from Source</span></a>).</p></td>
+confirming the build choice — a full C++ / CUDA / Vulkan build (see
+<a class="reference internal" href="../development/build_from_source/index.html"><span class="doc">Build from Source</span></a>). Missing system packages still require approval.</p></td>
 </tr>
 </tbody>
 </table>
@@ -758,15 +759,16 @@ already points at it. Fetch the clip with Git LFS if your checkout contains only
 pass <code class="docutils literal notranslate"><span class="pre">--accept-eula</span></code>). Open the printed client URL in your headset browser, accept the host’s
 certificate, and click <strong>Connect</strong>, following <a class="reference internal" href="../teleop/quick_start.html#connect-xr-headset"><span class="std std-ref">5. Connect an XR headset</span></a>. On Jetson Orin, select
 <strong>H.264</strong> in the client’s <strong>Video Codec</strong> setting before connecting.</p>
-<p><strong>You should see</strong> the terminal report the session and the source coming up:</p>
-<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">camera_viz</span><span class="p">:</span> <span class="n">source</span><span class="o">=</span><span class="n">local</span><span class="p">,</span> <span class="n">mode</span><span class="o">=</span><span class="n">xr</span><span class="p">,</span> <span class="n">xr</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">shapes</span><span class="o">=</span><span class="n">quad</span><span class="p">,</span> <span class="mi">1</span> <span class="n">layer</span><span class="p">(</span><span class="n">s</span><span class="p">)</span>
-<span class="p">[</span><span class="n">video</span><span class="p">]</span> <span class="n">opening</span><span class="o">...</span>
-<span class="p">[</span><span class="n">video</span><span class="p">]</span> <span class="n">connected</span>
-<span class="p">[</span><span class="n">video</span><span class="p">]</span> <span class="n">streaming</span>
+<p><strong>You should see</strong> the terminal report the source coming up, followed by a live status panel
+headed with the display mode, source, and camera count:</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span>[video] opening...
+[video] connected
+[video] streaming
+camera_viz  xr · local · 1 camera
 </pre></div>
 </div>
 <p>and the clip looping on a plane in the headset once it connects — or in a desktop window
-(<code class="docutils literal notranslate"><span class="pre">mode=window,</span> <span class="pre">xr=False</span></code>) with the <code class="docutils literal notranslate"><span class="pre">--mode</span> <span class="pre">window</span></code> override, which starts no runtime.</p>
+(<code class="docutils literal notranslate"><span class="pre">window</span> <span class="pre">·</span> <span class="pre">local</span> <span class="pre">·</span> <span class="pre">1</span> <span class="pre">camera</span></code>) with the <code class="docutils literal notranslate"><span class="pre">--mode</span> <span class="pre">window</span></code> override, which starts no runtime.</p>
 <section id="first-session-checklist">
 <span id="camera-streaming-first-session"></span><h3><a class="toc-backref" href="#id11" role="doc-backlink">First-session checklist</a><a class="headerlink" href="#first-session-checklist" title="Link to this heading">#</a></h3>
 <p>With the default <code class="docutils literal notranslate"><span class="pre">replay.yaml</span></code>:</p>
@@ -868,7 +870,18 @@ does not send it.</p></td>
 <p>Attach the camera to the machine that runs the viewer, keep <code class="docutils literal notranslate"><span class="pre">source:</span> <span class="pre">local</span></code> in the config, and
 run with the matching config. First edit its device, resolution, and frame rate to match your
 camera. In particular, <code class="docutils literal notranslate"><span class="pre">v4l2.yaml</span></code> defaults to a ZED Mini’s 2560×720 UVC mode; a regular webcam
-needs values it supports (inspect them with <code class="docutils literal notranslate"><span class="pre">v4l2-ctl</span> <span class="pre">--list-formats-ext</span></code>):</p>
+needs values it supports (inspect them with <code class="docutils literal notranslate"><span class="pre">v4l2-ctl</span> <span class="pre">--list-formats-ext</span></code>).</p>
+<p><code class="docutils literal notranslate"><span class="pre">/dev/videoN</span></code> numbering depends on what else is attached, and one camera can expose several
+nodes (a RealSense has separate depth, infrared, and color nodes), so check the <code class="docutils literal notranslate"><span class="pre">device:</span></code> in
+<code class="docutils literal notranslate"><span class="pre">v4l2.yaml</span></code> or <code class="docutils literal notranslate"><span class="pre">realsense.yaml</span></code> before running. List the nodes each camera owns, then
+pick the one that offers the configured resolution and frame rate:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>v4l2-ctl<span class="w"> </span>--list-devices
+v4l2-ctl<span class="w"> </span>--device<span class="o">=</span>/dev/videoN<span class="w"> </span>--list-formats-ext<span class="w">   </span><span class="c1"># repeat for each node of the camera</span>
+</pre></div>
+</div>
+<p>A node without that resolution fails to open, and the viewer logs
+<code class="docutils literal notranslate"><span class="pre">requested</span> <span class="pre">1920x1080,</span> <span class="pre">got</span> <span class="pre">1280x720</span></code> (or similar) every few seconds with <code class="docutils literal notranslate"><span class="pre">0.0</span> <span class="pre">submit/s</span></code>.
+The viewer does not check the frame rate, so confirm it in the <code class="docutils literal notranslate"><span class="pre">--list-formats-ext</span></code> output.</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>./camera_viz.sh<span class="w"> </span>run<span class="w"> </span>configs/v4l2.yaml<span class="w">     </span><span class="c1"># or oakd.yaml / zed.yaml / argus_shw5g.yaml</span>
 </pre></div>
 </div>
@@ -1232,7 +1245,8 @@ entry: <code class="docutils literal notranslate"><span class="pre">./camera_viz
 <ul class="simple">
 <li><p>Use the config that matches the attached camera. <code class="docutils literal notranslate"><span class="pre">configs/v4l2.yaml</span></code> is a ZED Mini template
 (<code class="docutils literal notranslate"><span class="pre">/dev/video0</span></code>, 2560x720); on any other camera it fails to open and the viewer reports
-<code class="docutils literal notranslate"><span class="pre">submit/s</span> <span class="pre">0.0</span></code>. For a RealSense, run <code class="docutils literal notranslate"><span class="pre">configs/realsense.yaml</span></code>.</p></li>
+<code class="docutils literal notranslate"><span class="pre">submit/s</span> <span class="pre">0.0</span></code>. For a RealSense, run <code class="docutils literal notranslate"><span class="pre">configs/realsense.yaml</span></code> with its <code class="docutils literal notranslate"><span class="pre">device:</span></code> set
+to the color node (see <a class="reference internal" href="#camera-streaming-live-camera"><span class="std std-ref">Running with a real camera</span></a>).</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">loopback</span></code> does not forward <code class="docutils literal notranslate"><span class="pre">--mode</span></code>, so it opens in the YAML’s <code class="docutils literal notranslate"><span class="pre">display.mode</span></code> (<code class="docutils literal notranslate"><span class="pre">xr</span></code> by
 default). Set <code class="docutils literal notranslate"><span class="pre">display.mode:</span> <span class="pre">window</span></code> in the YAML for a desktop window.</p></li>
 </ul>
@@ -1655,7 +1669,7 @@ the <a class="reference internal" href="retargeting/index.html"><span class="doc
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 02, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 03, 2026.
       <br/>
     
   </p>
