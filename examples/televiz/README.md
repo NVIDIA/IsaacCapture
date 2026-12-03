@@ -153,6 +153,10 @@ work here. An entry that does not give both eyes of one capture is refused:
 a single camera, a camera received over RTP, a single-view recording. View
 those with [camera_viz](../camera_viz). One camera is shown at a time.
 
+Every other section of a config refuses a key it does not know. The keys
+inside `source.camera` are not checked: camera_viz ignores one it does not
+know, so a misspelt key there is not reported.
+
 ## cuVSLAM
 
 The command in [Setup](#setup) installs cuVSLAM

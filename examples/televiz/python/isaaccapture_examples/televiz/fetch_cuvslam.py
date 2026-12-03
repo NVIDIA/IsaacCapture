@@ -473,8 +473,14 @@ def wheel_install_commands(wheel: Path) -> list[list[str]]:
     if uv:
         command = [uv, "pip", "install", "--python", sys.executable]
         return [command + ["--reinstall-package", "cuvslam", str(wheel)]]
-    # Without the option pip keeps an installed cuvslam of the same version.
-    return [[sys.executable, "-m", "pip", "install", "--force-reinstall", str(wheel)]]
+    pip = [sys.executable, "-m", "pip", "install"]
+    # The first brings what the wheel requires and keeps an installed cuvslam
+    # of the same version; the second replaces cuvslam alone. One command
+    # with --force-reinstall would reinstall every requirement as well.
+    return [
+        pip + [str(wheel)],
+        pip + ["--force-reinstall", "--no-deps", str(wheel)],
+    ]
 
 
 def install_wheel(wheel: Path) -> int:

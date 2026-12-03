@@ -1009,6 +1009,30 @@ def test_a_recording_is_played_from_its_start_once_the_stage_is_prepared(
 
 
 @needs_gpu
+def test_a_recording_that_does_not_loop_ends_the_run_when_it_has_played_out(
+    monkeypatch, caplog
+):
+    small = dataclasses.replace(RECTIFIED, width=SMALL_SIZE[0], height=SMALL_SIZE[1])
+    camera = Camera(_recording(range(20), 20), SMALL_SIZE, small)
+    now = [100.0]
+    stage, _, _ = _stage(
+        monkeypatch, camera, clock=lambda: now[0], entry={**RECORDING, "loop": False}
+    )
+    published = 0
+    while camera.frames:
+        published += stage.step()
+    assert published > 0 and not stage.stop_requested
+    now[0] += sc.RECORDING_END_S
+    assert stage.step() is False and not stage.stop_requested  # still within it
+    now[0] += 0.1
+    with caplog.at_level("INFO", logger="isaaccapture.televiz"):
+        assert stage.step() is False  # and no error
+    assert stage.stop_requested
+    assert "the recording has played out" in caplog.text
+    stage.teardown()
+
+
+@needs_gpu
 @pytest.mark.parametrize("entry", [ZED_ENTRY, {**RECORDING, "loop": False}])
 def test_a_camera_whose_stream_cannot_start_over_is_not_read_for_it(monkeypatch, entry):
     def refuse(image):
