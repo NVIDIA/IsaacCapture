@@ -244,12 +244,32 @@ void idle(ICameraInput& input)
 }
 
 // Waits for the descriptor, then expects nothing to take, as after a subscription is handed over before the group's
-// first frame set.
+// first frame set, or after a frame set that is skipped.
 void idle_after_wake(ICameraInput& input)
 {
     pollfd entry{ input.wait_fd(), POLLIN, 0 };
     REQUIRE(::poll(&entry, 1, static_cast<int>(std::chrono::milliseconds(kWait).count())) == 1);
     idle(input);
+}
+
+// The input's first event within @p period, polling it each time its descriptor wakes, or nullopt.
+std::optional<CameraEvent> event_within(ICameraInput& input, std::chrono::milliseconds period)
+{
+    const auto deadline = std::chrono::steady_clock::now() + period;
+    for (;;)
+    {
+        const auto left = std::chrono::ceil<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
+        pollfd entry{ input.wait_fd(), POLLIN, 0 };
+        if (left.count() <= 0 || ::poll(&entry, 1, static_cast<int>(left.count())) != 1)
+        {
+            return std::nullopt;
+        }
+        CameraEvent event;
+        if (input.poll(event))
+        {
+            return event;
+        }
+    }
 }
 
 // Takes one connection and closes it unanswered, as a plugin that goes away while it is asked.
@@ -474,7 +494,7 @@ TEST_CASE("A group that a named camera plugin publishes but the input cannot rea
     idle(*input);
 }
 
-TEST_CASE("A frame has its left image's capture number, the capture time on both eyes and each image's device time",
+TEST_CASE("A frame has its left image's capture number and its times, and a frame set without a capture time is lost",
           "[unit][pose_provider]")
 {
     TemporaryDirectory directory;
@@ -502,12 +522,19 @@ TEST_CASE("A frame has its left image's capture number, the capture time on both
         CHECK_FALSE(frame.left().raw_device_clock_ns.has_value());
         CHECK(frame.right().raw_device_clock_ns == 7);
     }
+    idle(*input);
 
-    plugin.publish(camera::TIME_UNKNOWN, { 5, 6 });
+    // Skipped, and counted as lost before the next frame.
+    plugin.publish(camera::TIME_UNKNOWN, { 3, 4 });
+    idle_after_wake(*input);
+    plugin.publish(9, { 5, 6 });
+    const FrameLoss loss = expect<FrameLoss>(*input);
+    CHECK(loss.first_sequence == first + 1);
+    CHECK(loss.count == 1);
     const StereoFrame frame = expect<StereoFrame>(*input);
-    CHECK(frame.sequence() == first + 1);
-    CHECK_FALSE(frame.left().local_common_clock_ns.has_value());
-    CHECK_FALSE(frame.right().local_common_clock_ns.has_value());
+    CHECK(frame.sequence() == first + 2);
+    CHECK(frame.left().local_common_clock_ns == 9);
+    CHECK(frame.right().local_common_clock_ns == 9);
     CHECK(frame.left().raw_device_clock_ns == 6);
     CHECK(frame.right().raw_device_clock_ns == 5);
 }
@@ -686,6 +713,8 @@ TEST_CASE("A source that sends no frame set for its stall limit fails the input,
     Plugin plugin(directory.socket_path());
     const std::unique_ptr<ICameraInput> input = make_camera_reader_input(named_source(directory.socket_path()));
     std::chrono::steady_clock::time_point quiet_from;
+    // Ten periods at 60 Hz are under the floor of one second, which therefore applies.
+    std::string reason = "camera group 'head' sent no frame set for 1000 ms";
 
     SECTION("after a frame set")
     {
@@ -705,11 +734,40 @@ TEST_CASE("A source that sends no frame set for its stall limit fails the input,
         expect<StereoFrame>(*input);
         quiet_from = std::chrono::steady_clock::now();
     }
+    SECTION("from a first frame set without a capture time")
+    {
+        quiet_from = std::chrono::steady_clock::now();
+        plugin.publish(camera::TIME_UNKNOWN);
+        expect<SourceDescription>(*input);
+        reason = "camera group 'head' sent no usable frame set for 1000 ms";
+    }
 
-    // Ten periods at 60 Hz are under the floor of one second, which therefore applies.
-    CHECK(failure(*input) == "camera group 'head' sent no frame set for 1000 ms");
+    CHECK(failure(*input) == reason);
     CHECK(std::chrono::steady_clock::now() - quiet_from >= 1s);
     idle(*input);
+}
+
+TEST_CASE("Frame sets that the input skips do not hold off its stall limit", "[unit][pose_provider]")
+{
+    TemporaryDirectory directory;
+    Plugin plugin(directory.socket_path());
+    const std::unique_ptr<ICameraInput> input = make_camera_reader_input(named_source(directory.socket_path()));
+    plugin.publish();
+    expect<SourceDescription>(*input);
+    expect<StereoFrame>(*input);
+    const auto quiet_from = std::chrono::steady_clock::now();
+
+    // One every 100 ms until the input has an event, which would not come if each restarted the stall limit.
+    std::optional<CameraEvent> event;
+    while (!event && std::chrono::steady_clock::now() - quiet_from < kWait)
+    {
+        plugin.publish(camera::TIME_UNKNOWN);
+        event = event_within(*input, 100ms);
+    }
+    REQUIRE(event.has_value());
+    REQUIRE(std::holds_alternative<InputFailed>(*event));
+    CHECK(std::get<InputFailed>(*event).reason == "camera group 'head' sent no usable frame set for 1000 ms");
+    CHECK(std::chrono::steady_clock::now() - quiet_from >= 1s);
 }
 
 TEST_CASE("Looking through this user's camera plugins, the input waits for its group and fails if two publish it",

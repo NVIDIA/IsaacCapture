@@ -113,7 +113,8 @@ contains `,`, and the group contains no `:`.
   camera plugin dropped them before publishing or Pose Provider skipped them.
 - **Times:** both eyes' common-clock time is the frame set's capture time; each eye's
   device-clock time is its image's camera SDK timestamp, in a clock that each camera
-  plugin's README names.
+  plugin's README names. A frame set without a capture time is skipped, and its capture is
+  reported as lost before the next frame; skipped frame sets do not hold off the stall limit.
 - **Shutter, timed event, lens and pose:** each stream's shutter, timed event, lens and pose
   are taken as its camera plugin states them: the timed event is its capture moment, and the
   pose is in the camera's reference frame, which is the rig. At setup, OpenCV's lens model

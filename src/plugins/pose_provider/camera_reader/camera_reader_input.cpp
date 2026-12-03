@@ -318,7 +318,7 @@ void run_connect_thread(std::stop_token stop, CameraSource source, std::shared_p
     notify(wake);
 }
 
-// One stream's image of a frame set.
+// One stream's image of a frame set with a capture time.
 StreamImage stream_image(const camera::ImageView& view, int64_t capture_ns)
 {
     const camera::StreamDescription& stream = *view.stream;
@@ -328,7 +328,7 @@ StreamImage stream_image(const camera::ImageView& view, int64_t capture_ns)
         ImageLayout{ stream.width, stream.height, exact_format(stream.pixel_format).value(), plane.stride_bytes };
     image.data = view.data.data() + plane.offset_bytes;
     image.size_bytes = view.data.size() - plane.offset_bytes;
-    image.local_common_clock_ns = known_time(capture_ns);
+    image.local_common_clock_ns = capture_ns;
     image.raw_device_clock_ns = known_time(view.info.device_time_ns);
     return image;
 }
@@ -359,6 +359,7 @@ private:
     std::optional<CameraEvent> take(); // The next event, if there is one. Throws on a reader failure.
     // Takes the subscription once it is handed over, or returns why there is none.
     std::optional<CameraEvent> take_connection();
+    // The event for a frame set, or none for one that is skipped.
     std::optional<CameraEvent> frame_event(camera::FrameSet frames);
     void watch_reader(bool watch);
     void start_stall_timer(std::chrono::milliseconds after);
@@ -379,6 +380,7 @@ private:
     bool detached_ = false;
     bool ended_ = false; // The last event was taken.
     std::optional<uint64_t> last_capture_; // Of the last frame.
+    bool skipping_ = false; // Frame sets without a capture time were skipped since the last frame.
     std::optional<uint32_t> generation_; // Of the first frame set.
     std::jthread connector_; // Last, so that it is stopped and joined first.
 };
@@ -495,20 +497,30 @@ std::optional<CameraEvent> CameraReaderInput::take()
         watch_reader(true);
         start_stall_timer(stall_limit_);
     }
-    if (std::optional<camera::FrameSet> frames = reader_->next(std::chrono::milliseconds(0)))
+    // A skipped frame set gives no event, so the one behind it is read in the same call.
+    while (std::optional<camera::FrameSet> frames = reader_->next(std::chrono::milliseconds(0)))
     {
         std::optional<CameraEvent> event = frame_event(std::move(*frames));
-        if (!description_)
+        if (description_)
+        {
+            // The group's first frame set: its event follows the description, and if it was skipped, the stall limit
+            // counts from it.
+            if (!event)
+            {
+                start_stall_timer(stall_limit_);
+            }
+            next_ = std::move(event);
+            return std::exchange(description_, std::nullopt);
+        }
+        if (event)
         {
             return event;
         }
-        // The group's first frame set: its event follows the description.
-        next_ = std::move(event);
-        return std::exchange(description_, std::nullopt);
     }
     if (drain(timer_.get()) > 0)
     {
-        return InputFailed{ name() + " sent no frame set for " + std::to_string(stall_limit_.count()) + " ms" };
+        const char* const sent = skipping_ ? " sent no usable frame set for " : " sent no frame set for ";
+        return InputFailed{ name() + sent + std::to_string(stall_limit_.count()) + " ms" };
     }
     return std::nullopt;
 }
@@ -551,11 +563,24 @@ std::optional<CameraEvent> CameraReaderInput::frame_event(camera::FrameSet frame
     }
     const int64_t capture_ns = frames.timeline().capture_ns;
     const camera::ImageView left_view = frames.image(streams_[0]);
-    const StreamImage left = stream_image(left_view, capture_ns);
-    const StreamImage right = stream_image(frames.image(streams_[1]), capture_ns);
     // The left image's capture number, not the frame set's sequence: its gaps also count captures dropped before
     // publication.
     const uint64_t capture = left_view.info.device_frame_id;
+    // Given back on return, and counted in the next frame's loss report. The stall timer is left as it is, so a camera
+    // whose frame sets keep lacking a capture time still fails the input.
+    if (capture_ns == camera::TIME_UNKNOWN)
+    {
+        if (!skipping_)
+        {
+            isaaccapture::Logger::get(kLoggerName)
+                ->warn("{}: skipping frame sets without a capture time, from capture number {}", name(), capture);
+            skipping_ = true;
+        }
+        return std::nullopt;
+    }
+    skipping_ = false;
+    const StreamImage left = stream_image(left_view, capture_ns);
+    const StreamImage right = stream_image(frames.image(streams_[1]), capture_ns);
     StereoFrame frame(capture, left, right, std::make_shared<Lease>(std::move(frames), window_));
     watch_reader(false);
     start_stall_timer(std::chrono::milliseconds(0));
