@@ -162,14 +162,14 @@ def test_a_failure_record_counts_attempts_and_one_that_cannot_be_read_still_says
 
 
 async def test_a_failed_take_says_so_after_a_restart_with_the_attempts_counted_across_runs(tmp_path, stub_tool):
-    _write_session_manifest(tmp_path, "crash", 0)
+    _write_session_manifest(tmp_path, "newer", 0)
     for attempts in (1, 2):
         aligner = AutoAligner(tmp_path, "head")
         task = asyncio.create_task(aligner.run())
         await _until(lambda: len(_stub_calls(stub_tool)) == attempts)  # noqa: B023
         await aligner.close(task, 30)
         # A worker that never ran reads the same from the disk: nothing was kept in the one that did.
-        state = _state(AutoAligner(tmp_path, "head"), tmp_path, "crash", 0)
+        state = _state(AutoAligner(tmp_path, "head"), tmp_path, "newer", 0)
         assert (state["state"], state["attempts"]) == (FAILED, attempts)
         # The stub's status 3 is the real tool's for a session file of a newer layout.
         assert state["reason"] == alignment_state.FAILURE_SENTENCES[alignment_state.NEWER_SOFTWARE]

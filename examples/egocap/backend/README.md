@@ -950,7 +950,9 @@ after a restart.
   child that broke included, is replaced by a sentence that points at the log.
 - **Retries.** The worker looks every 15 s at the takes that failed in this run and queues each whose wait is
   over; when and how often is read from the take's record each time. A start of the backend tries every
-  unaligned take once, as it always did, whatever its count. A failure whose record could not be written is
+  unaligned take once, as it always did, whatever its count. A failure of a kind in
+  `alignment_state.NOT_RETRIED` (`record_unreadable`, `newer_software`) is never due: waiting mends neither,
+  so it waits for a start or for "Align again". A failure whose record could not be written is
   not retried in that run. A calibration take is kept like any other and is aligned like any other.
 - **The time limit.** `ALIGN_TIME_LIMIT_SECONDS` (600 s) plus `ALIGN_SECONDS_PER_RECORDED_SECOND` (2) for each
   recorded second of the take. A child still running then is sent the request to stop, killed 5 s later if it is

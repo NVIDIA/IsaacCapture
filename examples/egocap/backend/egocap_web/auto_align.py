@@ -22,7 +22,9 @@ sentence that it took too long; the worker goes on with the next take.
 
 A take whose attempt failed is tried again by itself: after a wait that doubles with each failure, up to a cap,
 and for a bounded number of attempts (the constants are alignment_state.py's), after which it stays failed until
-someone asks for it again or the backend is next started. A refused take is never tried again by itself. A retry
+someone asks for it again or the backend is next started. One that failed for a cause waiting does not mend (its
+record cannot be read, or a session file needs newer software) is not tried again by itself at all. A refused
+take is never tried again by itself. A retry
 is an alignment like any other: it runs in the same low-priority child, one at a time, and does not wait for a
 take being recorded any more than the alignment of the take before it does.
 

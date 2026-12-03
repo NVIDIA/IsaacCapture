@@ -63,9 +63,14 @@ if "bad" in group.name:
     print("no qualified latency", file=sys.stderr)
     sys.exit(1)
 if "crash" in group.name:
+    sys.exit(4)
+# The real tool's statuses for a record it cannot read and for a session file of a newer layout.
+if "unread" in group.name:
+    sys.exit(2)
+if "newer" in group.name:
     sys.exit(3)
 if "flaky" in group.name and not Path(os.environ["STUB_LOG"] + ".ok").exists():
-    sys.exit(2)
+    sys.exit(4)
 if "says" in group.name:
     print(f"aligned episode_{slot}: 46 of 48 frames, no camera lag taken off")
 (group.with_name(group.name + "_aligned") / f"episode_{slot}").mkdir(parents=True)
@@ -419,7 +424,7 @@ async def test_a_crash_is_logged_without_a_marker_and_the_next_episode_is_still_
         await aligner.close(task, 30)
     # No copy and no refusal: the folder of copies holds only the count of the attempt that failed.
     assert [entry.name for entry in (tmp_path / "crash_aligned").iterdir()] == [".episode_1.failed"]
-    assert "exited with status 3" in caplog.text
+    assert "exited with status 4" in caplog.text
     assert (tmp_path / "good_aligned" / "episode_2").is_dir()
 
 

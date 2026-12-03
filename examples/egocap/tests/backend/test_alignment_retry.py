@@ -187,3 +187,40 @@ async def test_a_look_that_fails_is_logged_and_the_next_look_is_still_made(tmp_p
         await _until(lambda: len(looks) >= 3)
     assert "the failed alignments could not be looked at: OSError" in caplog.text
     await aligner.close(task, 30)
+
+
+@pytest.mark.parametrize(
+    ("name", "kind"),
+    [("unread", alignment_state.RECORD_UNREADABLE), ("newer", alignment_state.NEWER_SOFTWARE)],
+)
+async def test_a_failure_that_waiting_does_not_mend_is_not_tried_again_by_itself(
+    tmp_path, stub_tool, quick, name, kind
+):
+    _write_session_manifest(tmp_path, name, 0)
+    final = tmp_path / name / "episode_0"
+    aligner = AutoAligner(tmp_path, "head")
+    task = asyncio.create_task(aligner.run())
+    await _until(lambda: read_failure(final) is not None)
+    await asyncio.sleep(0.6)
+    # Many looks and several waits later it was tried the once.
+    assert len(_stub_calls(stub_tool)) == 1
+    state = _state(aligner, tmp_path, name, 0)
+    assert (state["state"], state["reason"]) == (FAILED, alignment_state.FAILURE_SENTENCES[kind])
+    assert (state["attempts"], state["next_try_at"], state["again"]) == (1, None, True)
+    assert state["note"].endswith(
+        "It is not tried again until Align again is pressed or the backend is next started."
+    )
+    # An operator who asks gets another attempt.
+    await aligner.align_again(name, 0)
+    await _until(lambda: len(_stub_calls(stub_tool)) == 2)
+    await aligner.close(task, 30)
+
+
+def test_only_the_two_failures_waiting_does_not_mend_are_left_untried():
+    assert alignment_state.NOT_RETRIED == {alignment_state.RECORD_UNREADABLE, alignment_state.NEWER_SOFTWARE}
+    for kind in (alignment_state.TOOK_TOO_LONG, alignment_state.STOPPED, alignment_state.NOT_STARTED):
+        assert (
+            alignment_state.next_try(Failure(kind, 1, 100.0)) == 100.0 + alignment_state.RETRY_FIRST_WAIT_SECONDS
+        )
+    for kind in alignment_state.NOT_RETRIED:
+        assert alignment_state.next_try(Failure(kind, 1, 100.0)) is None

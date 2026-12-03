@@ -9,7 +9,8 @@ A take's state is one of seven words. ``aligned``: its copy lies in the folder o
 a decision about the take, the same every time, and nothing tries it again by itself. ``failed``: an attempt
 did not finish for a cause that is not the take's (it took too long, its record could not be read, the
 software is older than a file of the session), and a record there counts the attempts; it is tried again
-after a wait that doubles with each failure, up to a cap and a number of attempts. ``aligning`` and
+after a wait that doubles with each failure, up to a cap and a number of attempts, unless the cause is one
+that waiting does not mend (an unreadable record, newer software). ``aligning`` and
 ``waiting``: the worker has it in hand or queued. ``not_needed``: a take that is never aligned, one the
 capture checks marked bad or one recorded without the timing evidence the aligner goes by. ``switched_off``:
 a take that could be aligned and was left alone because the station's switch for time alignment is off; it is
@@ -111,6 +112,11 @@ FAILURE_SENTENCES = {
     NOT_STARTED: "The aligner could not be started.",
 }
 
+#: The failures a later attempt in the same run cannot mend: the record does not become readable by waiting,
+#: and newer software arrives with a restart. Such a take is not tried again by itself; a start tries it once,
+#: as it tries every take without a copy, and an operator can ask for it.
+NOT_RETRIED = frozenset({RECORD_UNREADABLE, NEWER_SOFTWARE})
+
 #: How long after its first failed attempt a take is tried again; each later wait is twice the one before.
 RETRY_FIRST_WAIT_SECONDS = 60.0
 #: The longest wait between two attempts, however many have failed.
@@ -190,8 +196,9 @@ def read_failure(final: Path) -> Failure | None:
 def next_try(failure: Failure) -> float | None:
     """When the take is tried again by itself, in seconds since the epoch: the first wait after the first
     failure, doubled for each failure since, never longer than the cap. None once ``MAX_ATTEMPTS`` have
-    failed: the take then stays failed until someone asks for it again or the backend is next started."""
-    if failure.attempts >= MAX_ATTEMPTS:
+    failed, and for a failure of a kind that waiting does not mend (``NOT_RETRIED``): the take then stays
+    failed until someone asks for it again or the backend is next started."""
+    if failure.attempts >= MAX_ATTEMPTS or failure.kind in NOT_RETRIED:
         return None
     return failure.at + min(RETRY_FIRST_WAIT_SECONDS * 2 ** (failure.attempts - 1), RETRY_WAIT_CAP_SECONDS)
 
