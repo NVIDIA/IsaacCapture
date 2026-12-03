@@ -269,7 +269,9 @@ void BridgeServer::admit_client(std::unique_ptr<ITransport> client, const std::s
             send_bridge_full_ack(*client);
             return;
         }
-        // A child answers so the accept loop never waits on a slow client (the linger).
+        // A child answers so the accept loop never waits on a slow client (the linger). Its record exists before the
+        // fork, so nothing that throws after it can leave a child the stop path does not know about.
+        m_clients.push_back(ClientRecord{ id, std::chrono::steady_clock::now(), 0, true });
         const pid_t pid = fork();
         if (pid == 0)
         {
@@ -293,17 +295,21 @@ void BridgeServer::admit_client(std::unique_ptr<ITransport> client, const std::s
         }
         if (pid < 0)
         {
+            m_clients.pop_back();
             logger()->error("[bridge] fork failed ({}); closing refused client {}", std::strerror(errno), peer);
             send_bridge_full_ack(*client);
             return;
         }
-        m_clients.push_back(ClientRecord{ id, std::chrono::steady_clock::now(), pid, true });
+        m_clients.back().pid = pid;
         return;
     }
 
+    // Recorded before the fork, as above: the pid is set before anything that can throw runs in the parent.
+    m_clients.push_back(ClientRecord{ id, std::chrono::steady_clock::now(), 0 });
     const pid_t pid = fork();
     if (pid < 0)
     {
+        m_clients.pop_back();
         logger()->error("[bridge] fork failed ({}); dropping client {}", std::strerror(errno), peer);
         return;
     }
@@ -321,8 +327,8 @@ void BridgeServer::admit_client(std::unique_ptr<ITransport> client, const std::s
         std::fflush(nullptr);
         _exit(ok ? 0 : 1);
     }
+    m_clients.back().pid = pid;
     logger()->info("[bridge] client {} started (pid {}, c{})", peer, pid, id);
-    m_clients.push_back(ClientRecord{ id, std::chrono::steady_clock::now(), pid });
 }
 
 void BridgeServer::run(const std::atomic<bool>& stop)

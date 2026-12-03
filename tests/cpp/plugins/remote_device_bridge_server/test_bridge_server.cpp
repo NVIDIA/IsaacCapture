@@ -36,8 +36,10 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <optional>
 #include <poll.h>
+#include <pthread.h>
 #include <regex>
 #include <signal.h>
 #include <sstream>
@@ -82,13 +84,42 @@ struct FakeBehavior
     //! (it read HELLO); the run thread sends HEARTBEATs only while idle, so a test that holds it in a push holds only
     //! the reader's.
     int reader_heartbeat_hold_ms = 0;
+    //! In the bridge process, the first allocation after each fork() (in the parent) throws std::bad_alloc.
+    bool fail_alloc_after_fork = false;
 };
 FakeBehavior g_fake;
+
+//! Set by a pthread_atfork parent handler (see FakeBehavior::fail_alloc_after_fork); the next operator new throws.
+std::atomic<bool> g_fail_next_alloc{ false };
 
 std::atomic<bool> g_bridge_stop{ false };
 thread_local bool t_received_bytes = false; //!< this thread has received bytes (see reader_heartbeat_hold_ms)
 
 } // namespace
+
+// Replaced so a test can make one allocation fail (g_fail_next_alloc); otherwise plain malloc/free.
+void* operator new(std::size_t size)
+{
+    if (g_fail_next_alloc.exchange(false))
+    {
+        throw std::bad_alloc();
+    }
+    if (void* const memory = std::malloc(size == 0 ? 1 : size))
+    {
+        return memory;
+    }
+    throw std::bad_alloc();
+}
+
+void operator delete(void* memory) noexcept
+{
+    std::free(memory);
+}
+
+void operator delete(void* memory, std::size_t) noexcept
+{
+    std::free(memory);
+}
 
 // The test links with --wrap=send and --wrap=recv (see CMakeLists.txt): every send() and recv() of the bridge code
 // linked in here passes through these, and goes to the real call unless g_fake asks otherwise.
@@ -519,6 +550,11 @@ private:
         dup2(log_fd, STDERR_FILENO);
         close(log_fd);
         std::signal(SIGTERM, on_sigterm);
+        if (g_fake.fail_alloc_after_fork)
+        {
+            pthread_atfork(
+                nullptr, [] { g_fail_next_alloc.store(true); }, nullptr);
+        }
         uint16_t port = 0;
         try
         {
@@ -1970,4 +2006,18 @@ TEST_CASE("A client process exits 1 when its session ends on an error, 0 when th
     INFO("bridge log:\n" << bridge->log());
     REQUIRE(exited);
     CHECK(bridge->count(expected) == 1);
+}
+
+TEST_CASE("A child is stopped and reaped even when the bridge fails right after forking it",
+          "[remote_device_bridge][unit]")
+{
+    // The bridge's first allocation after fork() throws, so run() ends on std::bad_alloc while the child already serves
+    // the client. The child must be one the stop path knows about: SIGTERMed, reaped and logged.
+    g_fake.fail_alloc_after_fork = true;
+    BridgeProcess bridge;
+    g_fake = {};
+    RawClient client(bridge.port());
+    REQUIRE(bridge.wait_log("bridge failed: std::bad_alloc"));
+    INFO("bridge log:\n" << bridge.log());
+    CHECK(bridge.count("[bridge] client pid ") == 1); // "client pid <pid> exited (...)"
 }
