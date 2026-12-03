@@ -556,13 +556,22 @@ class RecordingSessionCoordinator:
         nothing else here says a take is coming."""
         return self._takes_asked > 0
 
+    def _announce_take(self) -> None:
+        """Tell whoever stands aside for a take that one is coming. A listener that fails is logged and the take
+        starts all the same: standing aside is a courtesy to the take, never a condition of it."""
+        try:
+            assert self.on_episode_starting is not None
+            self.on_episode_starting()
+        except Exception:  # noqa: BLE001 -- a listener's fault must not refuse the take
+            logger.exception("on_episode_starting raised; the take starts all the same")
+
     async def _admitted_start(
         self, operator: str, exempt_from_capture_checks: bool, devices: Collection[str] | None
     ) -> EpisodeInfo:
         """The whole of ``start_episode``: what is done before the take, its checks in their order, and the
         start itself as one retained operation. The take is announced (``on_episode_starting``) before the
         first thing here that can take time."""
-        announce = self.on_episode_starting
+        announce = self._announce_take if self.on_episode_starting is not None else None
         # First, so that every check below is made of the station as it stands for this operator.
         if self.before_take is not None:
             # Announced before it: what is done before a take can last seconds, and nothing else says a take

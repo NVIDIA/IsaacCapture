@@ -1012,6 +1012,31 @@ async def test_a_take_about_to_start_is_announced_once_before_the_recorder_opens
     await coordinator.close()
 
 
+@pytest.mark.parametrize("with_work_before", [False, True])
+async def test_a_listener_that_fails_when_a_take_is_announced_does_not_fail_the_take(
+    tmp_path: Path, caplog, with_work_before
+):
+    coordinator = make_coordinator(tmp_path)
+    coordinator.set_task("t")
+
+    def broken() -> None:
+        raise RuntimeError("the copy could not be held")
+
+    async def before(_operator, _devices) -> None:
+        return None
+
+    coordinator.on_episode_starting = broken
+    if with_work_before:
+        coordinator.before_take = before
+    with caplog.at_level("ERROR"):
+        await coordinator.start_episode()
+    assert coordinator.snapshot().service.phase is RecordingPhase.RECORDING
+    assert [r.getMessage() for r in caplog.records if "on_episode_starting" in r.getMessage()] == [
+        "on_episode_starting raised; the take starts all the same"
+    ]
+    await coordinator.close()
+
+
 async def test_a_start_that_is_refused_at_once_announces_no_take(tmp_path: Path):
     coordinator = make_coordinator(tmp_path, readiness_check=lambda: (False, "camera not selected"))
     seen = []
