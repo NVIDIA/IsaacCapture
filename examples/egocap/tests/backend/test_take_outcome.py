@@ -404,7 +404,7 @@ def test_a_report_stored_without_the_measurements_a_sentence_reads_falls_back_to
             "A capture source stopped while the take was recording: capture is not running.",
         ),
         (
-            "recording pipeline failed during recording: capture lost: connection to ws://10.0.0.5:8082/ closed",
+            "recording pipeline failed during recording: capture lost: connection to ws://192.0.2.5:8082/ closed",
             "A capture source stopped while the take was recording.",
         ),
         (
