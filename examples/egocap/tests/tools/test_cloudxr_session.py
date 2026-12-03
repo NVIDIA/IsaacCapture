@@ -10,6 +10,12 @@ tool's ``start`` runs the real entry point's command unchanged. It keeps what th
 file, the runtime's socket, the log, the headset's port, the status file and a runtime worker started with the
 real one's code. Every stand-in serves an install directory of the test's own, which is also what keeps the
 tool, here, from ever touching a real service of the machine. What is asserted is the process table.
+
+No test here can signal a process it did not start, whatever the tool decides. Every stand-in is written into a
+registry when it is started. The process table the tool reads holds the registered processes and nothing else,
+and ``os.kill`` refuses, failing the test, any process that is not registered. A mistake in what the tool takes
+for the service's then fails a test instead of ending processes of the machine. Do not take either guard away to
+make a test pass, and never run a loosened rule of the tool against the machine's real process table.
 """
 
 from __future__ import annotations
@@ -36,6 +42,11 @@ import start_system as ss  # noqa: E402
 
 MODULE = "isaaccapture.cloudxr.service"
 
+#: The machine's real process table, for the tests' own looking; the tool is given ``Registry.table``.
+REAL_TABLE = cs.process_table
+REAL_KILL = os.kill
+OUTSIDE = "outside the test: only processes the test started may be signalled"
+
 SERVICE = '''
 import json, os, signal, socket, subprocess, sys, time
 from pathlib import Path
@@ -46,6 +57,11 @@ sys.path = [p for p in sys.path if p]
 from isaaccapture.cloudxr.runtime import run
 run()
 """
+
+
+def register(pid):
+    # Written before anything else: only a registered process is shown to the tool or may be signalled.
+    open(os.path.join(os.environ["STANDIN_REGISTRY"], str(pid)), "w").close()
 
 
 def answers(path):
@@ -78,6 +94,7 @@ def run(argv):
     signal.signal(signal.SIGTERM, signal.SIG_IGN if mode == "ignore_term" else leave)
     if os.environ.get("STANDIN_WORKER"):
         worker = subprocess.Popen([sys.executable, "-c", WORKER], start_new_session=True)
+        register(worker.pid)
         (run_dir / "worker.pid").write_text(str(worker.pid))
         status = {"schemaVersion": 1, "writerPid": os.getpid(), "runtimePid": worker.pid, "state": "ACTIVE",
                   "streaming": True, "health": "ok", "reason": ""}
@@ -104,6 +121,7 @@ def start(argv):
             [sys.executable, "-m", "isaaccapture.cloudxr.service", "run", *argv],
             start_new_session=True, stdin=subprocess.DEVNULL, stdout=handle, stderr=subprocess.STDOUT,
         )
+    register(child.pid)
     (install / "run" / "service.pid").write_text(f"{child.pid}\\n")
     deadline = time.monotonic() + float(os.environ.get("STANDIN_START_WAIT", "10"))
     while time.monotonic() < deadline:
@@ -117,6 +135,7 @@ def start(argv):
     return 1
 
 
+register(os.getpid())
 sys.exit({"run": run, "start": start}[sys.argv[1]](sys.argv[2:]))
 '''
 
@@ -152,7 +171,7 @@ def until(what, timeout_s: float = 10.0) -> bool:
 def runs(pid: int) -> bool:
     """Whether the process table still has ``pid`` as a running process (one that ended and is not collected by
     its parent yet is not running)."""
-    return any(process.pid == pid and process.argv for process in cs.process_table()) and not _defunct(pid)
+    return any(process.pid == pid and process.argv for process in REAL_TABLE()) and not _defunct(pid)
 
 
 def _defunct(pid: int) -> bool:
@@ -160,11 +179,79 @@ def _defunct(pid: int) -> bool:
     return state.startswith("Z")
 
 
+class Registry:
+    """The processes a test started, one file each, and the two guards that keep the tool to them.
+
+    A file is named for the process's number and holds when the process was started, so that a number the system
+    has since given to another process is no longer taken for the one that was registered.
+    """
+
+    def __init__(self, directory: Path) -> None:
+        self.directory = directory
+        #: Signals the guard refused; a test that ends with one has failed.
+        self.refused: list[tuple[int, int]] = []
+
+    def add(self, pid: int) -> None:
+        (self.directory / str(pid)).write_text("")
+
+    def pids(self) -> set[int]:
+        return {int(entry.name) for entry in self.directory.iterdir() if entry.name.isdigit()}
+
+    def running(self) -> set[int]:
+        """The registered processes that are still the ones registered."""
+        pids = self.pids()
+        if not pids:
+            return set()
+        listing = ss._said(["ps", "-o", "pid=,lstart=", "-p", ",".join(str(pid) for pid in sorted(pids))])
+        same = set()
+        for line in listing.splitlines():
+            number, _, started = line.strip().partition(" ")
+            record = self.directory / number
+            # A stand-in registers by its number alone; when it started is noted the first time it is seen.
+            if not record.read_text():
+                record.write_text(started.strip())
+            if record.read_text() == started.strip():
+                same.add(int(number))
+        return same
+
+    def table(self, _proc_root: Path | None = None) -> list:
+        known = self.running()
+        return [process for process in REAL_TABLE() if process.pid in known]
+
+    def kill(self, pid: int, sig: int) -> None:
+        if pid <= 1 or pid in (os.getpid(), os.getppid()) or pid not in self.pids():
+            self.refused.append((pid, sig))
+            pytest.fail(f"pid {pid} was sent signal {sig}, {OUTSIDE}")
+        if pid not in self.running():
+            # The registered process ended; whatever has its number now is not the test's.
+            raise ProcessLookupError(pid)
+        REAL_KILL(pid, sig)
+
+    def killpg(self, pgid: int, sig: int) -> None:
+        self.refused.append((pgid, sig))
+        pytest.fail(f"process group {pgid} was sent signal {sig}, {OUTSIDE}")
+
+
+@pytest.fixture(autouse=True)
+def registry(monkeypatch):
+    # For every test of this file, with or without stand-ins: the tool sees and signals registered processes only.
+    directory = Path(tempfile.mkdtemp(prefix="cxr-registry"))
+    one = Registry(directory)
+    monkeypatch.setenv("STANDIN_REGISTRY", str(directory))
+    monkeypatch.setattr(cs, "process_table", one.table)
+    monkeypatch.setattr(os, "kill", one.kill)
+    monkeypatch.setattr(os, "killpg", one.killpg)
+    yield one
+    shutil.rmtree(directory, ignore_errors=True)
+    assert one.refused == [], f"signals {OUTSIDE}: {one.refused}"
+
+
 class Station:
     """A machine's worth of stand-ins: the package, an install directory and the processes started."""
 
-    def __init__(self, root: Path, monkeypatch) -> None:
+    def __init__(self, root: Path, monkeypatch, registry: Registry) -> None:
         self.root = root
+        self.registry = registry
         self.install = root / "i"
         self.monkeypatch = monkeypatch
         self.started: list[subprocess.Popen] = []
@@ -192,6 +279,7 @@ class Station:
 
     def spawn(self, argv: list[str]) -> subprocess.Popen:
         process = subprocess.Popen(argv, start_new_session=True)
+        self.registry.add(process.pid)
         self.started.append(process)
         return process
 
@@ -217,11 +305,8 @@ class Station:
         return int((self.install / "run" / "worker.pid").read_text())
 
     def clear(self) -> None:
-        pids = [process.pid for process in self.started]
-        for name in ("service.pid", "worker.pid"):
-            for found in self.root.glob(f"*/run/{name}"):
-                pids.append(int(found.read_text()))
-        for pid in pids:
+        # Through the guard, like every other signal of a test: only what is registered.
+        for pid in self.registry.running():
             try:
                 os.kill(pid, signal.SIGKILL)
             except ProcessLookupError:
@@ -232,11 +317,80 @@ class Station:
 
 
 @pytest.fixture
-def station(monkeypatch):
-    # A short path: the name of a Unix socket is limited to about a hundred characters.
-    one = Station(Path(tempfile.mkdtemp(prefix="cxr", dir="/tmp")).resolve(), monkeypatch)
+def station(monkeypatch, registry):
+    # The system's own temporary directory keeps the path short: the name of a Unix socket is limited to about
+    # a hundred characters, which pytest's tmp_path can exceed.
+    one = Station(Path(tempfile.mkdtemp(prefix="cxr")).resolve(), monkeypatch, registry)
     yield one
     one.clear()
+
+
+def end(bystander: subprocess.Popen) -> None:
+    """End a process a test started without registering it, which the guarded ``os.kill`` would refuse."""
+    REAL_KILL(bystander.pid, signal.SIGKILL)
+    bystander.wait()
+
+
+def wide_helpers(parents, table, uid):
+    """A helper rule gone wrong, as a test gives it to the tool: everything in the table it is handed."""
+    return [process for process in table if process not in parents]
+
+
+# ---- the guards themselves ------------------------------------------------------------------------------
+
+
+def test_the_tool_is_shown_only_processes_the_test_started(station, registry):
+    station.service()
+    bystander = subprocess.Popen([sys.executable, "-c", SLEEPER])
+    try:
+        shown = {process.pid for process in cs.process_table()}
+        assert shown and shown <= registry.pids()
+        assert bystander.pid not in shown and os.getpid() not in shown
+    finally:
+        end(bystander)
+
+
+def test_a_helper_rule_gone_wide_reaches_only_processes_the_test_started(station, registry, monkeypatch, capsys):
+    service = station.service()
+    bystander = subprocess.Popen([sys.executable, "-c", SLEEPER])
+    try:
+        monkeypatch.setattr(cs, "_started_by", wide_helpers)
+        assert station.tool("stop", "--yes", "--wait", "1") == 0
+        assert until(lambda: service.poll() is not None)
+        assert bystander.poll() is None
+        assert registry.refused == []
+    finally:
+        end(bystander)
+
+
+def test_a_signal_to_a_process_outside_the_test_fails_the_test_and_is_not_sent(station, registry, monkeypatch):
+    station.service()
+    bystander = subprocess.Popen([sys.executable, "-c", SLEEPER])
+    try:
+        assert until(lambda: any(process.pid == bystander.pid for process in REAL_TABLE()))
+        row = next(process for process in REAL_TABLE() if process.pid == bystander.pid)
+        # Both things at once that the first guard rules out: a table that holds one process of the machine,
+        # and a helper rule that takes whatever the table holds.
+        monkeypatch.setattr(cs, "process_table", lambda *_: [*registry.table(), row])
+        monkeypatch.setattr(cs, "_started_by", wide_helpers)
+        with pytest.raises(pytest.fail.Exception, match=f"pid {bystander.pid} was sent signal .*{OUTSIDE}"):
+            station.tool("stop", "--yes", "--wait", "0.5")
+        assert registry.refused and {pid for pid, _ in registry.refused} == {bystander.pid}
+        assert bystander.poll() is None
+        registry.refused.clear()
+    finally:
+        end(bystander)
+
+
+def test_the_guard_refuses_this_process_its_parent_and_a_group(registry):
+    for pid in (0, 1, os.getpid(), os.getppid()):
+        # Registered or not: never these.
+        registry.add(pid)
+        with pytest.raises(pytest.fail.Exception, match=OUTSIDE):
+            os.kill(pid, 0)
+    with pytest.raises(pytest.fail.Exception, match=OUTSIDE):
+        os.killpg(os.getpgid(0), 0)
+    registry.refused.clear()
 
 
 # ---- what counts as the service -------------------------------------------------------------------------
@@ -308,7 +462,7 @@ def test_the_process_table_of_a_linux_proc_keeps_arguments_whole(tmp_path):
     entry(43, b"", "43 (gone) Z 41 43 43 0")
     (tmp_path / "self").mkdir()
     (tmp_path / "44").mkdir()
-    table = {process.pid: process for process in cs.process_table(tmp_path)}
+    table = {process.pid: process for process in cs._proc_table(tmp_path)}
     assert set(table) == {41, 42, 43}
     assert table[41].argv == ("python", "-m", MODULE, "run", "--flag", "")
     assert (table[41].ppid, table[41].uid) == (1, os.getuid())
