@@ -4,7 +4,7 @@
 find_package(Threads REQUIRED)
 
 # The camera input over the camera interface's CameraReader. Its header shows only the camera input interface, so the
-# camera library stays private to it.
+# camera library's reader stays private to it.
 add_library(pose_camera_reader STATIC
     camera_reader_input.cpp
     inc/pose_camera_reader/camera_reader_input.hpp

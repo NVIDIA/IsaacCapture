@@ -114,11 +114,11 @@ contains `,`, and the group contains no `:`.
   plugin's README names.
 - **Shutter, timed event, lens and pose:** each stream's shutter, timed event, lens and pose
   are taken as its camera plugin states them: the timed event is its capture moment, and the
-  pose is in the camera's reference frame, which is the rig. OpenCV's lens model with 4 or 5
-  coefficients is `RadTan5`, with k3 = 0 for 4; with 8, 12 or 14 it is `Rational8`,
-  `ThinPrism12` or `Tilted14`. Coefficients are kept as stated. Another count, the fisheye
-  model and a model the camera interface does not name fail the run with `CameraInput`. A
-  camera that states all four, as the profile below takes them, reaches Ready; a stream
+  pose is in the camera's reference frame, which is the rig. At setup, OpenCV's lens model
+  with 4 or 5 coefficients is `RadTan5`, with k3 = 0 for 4; with 8, 12 or 14 it is
+  `Rational8`, `ThinPrism12` or `Tilted14`. Coefficients are kept as stated. The fisheye
+  model and a model the camera interface does not name fail the run with `Setup`.
+  A camera that states all four, as the profile below takes them, reaches Ready; a stream
   without a lens or pose fails the run with `Setup`.
 - **Not supported:** formats other than `GRAY8` and `RGBA8`, more than one camera, and IMU
   input; streams in GPU memory are not supported yet.
@@ -193,7 +193,7 @@ output collection and its device-clock time.
 
 | Topic | Written | Contents |
 | --- | --- | --- |
-| `setup` | Once, when the run becomes Ready | The camera's description as delivered: device, session, and each stream's size, rate, shutter, timed event, lens and pose in the rig. The setup the engine receives: each stream's undistorted calibration, undistortion factor and field of view. The engine's identity and capabilities, the prepared storage size, the output collection and the timeouts |
+| `setup` | Once, when the run becomes Ready | The camera's description as the camera interface gives it, with its field names and enum spellings: backend, device, session, and each stream's id, size, pixel format, frame rate, shutter, capture moment, intrinsics and pose. The setup the engine receives: each stream's undistorted calibration, undistortion factor and field of view. The engine's identity and capabilities, the prepared storage size, the output collection and the timeouts |
 | `frame` | For each frame taken while running, before the engine sees it | Capture number; both streams' common-clock and device-clock times, `null` when absent; the captures lost just before it; its image group and fusion time, `null` when prepared storage was full |
 | `admission` | After each image group is offered | The group and the engine's answer |
 | `loss` | For each loss report taken while running | The missing capture numbers, and how many of them count as lost: none before the first frame |

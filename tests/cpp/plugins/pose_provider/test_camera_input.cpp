@@ -5,6 +5,7 @@
 
 #include "fake_camera_input.hpp"
 
+#include <camera/types.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <pose_camera_input/camera_input.hpp>
 
@@ -125,14 +126,14 @@ TEST_CASE("A new input has no event, and the description arrives first with its 
 
     const auto description = take<SourceDescription>(*f.input);
     CHECK(description.session_id == "fake-session");
-    CHECK(description.left.stream_id == "fake/left");
-    CHECK(description.right.stream_id == "fake/right");
-    CHECK(description.left.format == PixelFormat::Gray8);
-    CHECK(description.left.shutter == Shutter::Global);
+    CHECK(description.left.id == "fake/left");
+    CHECK(description.right.id == "fake/right");
+    CHECK(description.left.pixel_format == core::camera::PixelFormat::GRAY8);
+    CHECK(description.left.shutter == core::camera::Shutter::GLOBAL);
     REQUIRE(description.right.intrinsics.has_value());
     CHECK(description.right.intrinsics->cx == 3.5);
-    REQUIRE(description.right.T_rig_camera.has_value());
-    CHECK(description.right.T_rig_camera->translation_m[0] == 0.075);
+    REQUIRE(description.right.pose.has_value());
+    CHECK(description.right.pose->position[0] == 0.075);
     CHECK(take<StereoFrame>(*f.input).sequence() == 1);
 }
 

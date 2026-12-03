@@ -3,6 +3,7 @@
 
 #include "inc/pose_provider/pose_provider.hpp"
 
+#include <camera/types.hpp>
 #include <deviceio_trackers/se3_tracker.hpp>
 #include <flatbuffers/flatbuffers.h>
 #include <log_bridge/logger.hpp>
@@ -44,6 +45,8 @@ namespace pose_provider
 
 namespace
 {
+
+namespace camera = core::camera;
 
 constexpr const char* kLoggerName = "isaaccapture.plugins.pose_provider.PoseProvider";
 
@@ -190,42 +193,38 @@ std::optional<Transform> rigid(const Transform& pose)
     return unit;
 }
 
-// "<role> eye '<stream_id>'", which starts every reason about the stream.
-std::string stream_name(const char* role, const StreamDescription& stream)
+// "<role> eye '<id>'", which starts every reason about the stream.
+std::string stream_name(const char* role, const camera::StreamDescription& stream)
 {
-    return std::string(role) + " eye '" + stream.stream_id + "'";
+    return std::string(role) + " eye '" + stream.id + "'";
 }
 
 // A stream that meets the profile's per-stream rules, with its pose in the rig renormalized.
 struct CheckedStream
 {
     std::string name; // As stream_name() gives it.
-    const StreamDescription& description;
+    const camera::StreamDescription& description;
     Transform T_rig_camera;
 };
 
 // Throws std::invalid_argument naming the stream when it breaks one of the profile's per-stream rules.
-CheckedStream check_stream(const char* role, const StreamDescription& stream)
+CheckedStream check_stream(const char* role, const camera::StreamDescription& stream)
 {
     const std::string name = stream_name(role, stream);
     const auto reject = [&](const char* what) { return std::invalid_argument(name + " " + what); };
-    if (stream.format != PixelFormat::Gray8)
+    if (stream.pixel_format != camera::PixelFormat::GRAY8)
     {
         throw reject("is not Gray8");
     }
-    if (stream.shutter == Shutter::Unknown)
+    if (stream.shutter != camera::Shutter::GLOBAL)
     {
-        throw reject("states no shutter");
+        throw reject(stream.shutter == camera::Shutter::ROLLING ? "has a rolling shutter" : "states no shutter");
     }
-    if (stream.shutter == Shutter::Rolling)
-    {
-        throw reject("has a rolling shutter");
-    }
-    if (stream.timed_event == TimedEvent::Unknown)
+    if (stream.capture_moment == camera::CaptureMoment::UNKNOWN)
     {
         throw reject("states no timed event");
     }
-    if (!stream.rate_hz || !std::isfinite(*stream.rate_hz) || *stream.rate_hz <= 0.0)
+    if (!std::isfinite(stream.frame_rate) || stream.frame_rate <= 0.0)
     {
         throw reject("has no positive nominal rate");
     }
@@ -233,11 +232,12 @@ CheckedStream check_stream(const char* role, const StreamDescription& stream)
     {
         throw reject("has no intrinsics");
     }
-    if (!stream.T_rig_camera)
+    if (!stream.pose)
     {
         throw reject("has no pose in the rig");
     }
-    const std::optional<Transform> pose = rigid(*stream.T_rig_camera);
+    // The camera interface's pose maps the stream's optical frame into the camera's reference frame, the rig.
+    const std::optional<Transform> pose = rigid(Transform{ stream.pose->position, stream.pose->orientation });
     if (!pose)
     {
         throw reject("has a pose in the rig that is not a rigid transform");
@@ -245,11 +245,54 @@ CheckedStream check_stream(const char* role, const StreamDescription& stream)
     return CheckedStream{ name, stream, *pose };
 }
 
-// The delivered lens, as given, placed at @p T_body_camera.
-CameraCalibration lens(const Intrinsics& intrinsics, const Transform& T_body_camera)
+// The engine's model for OpenCV's first @p count coefficients, or nullopt for a count that is none of its forms.
+std::optional<DistortionModel> opencv_model(std::size_t count)
 {
-    return CameraCalibration{ intrinsics.fx,         intrinsics.fy,           intrinsics.cx, intrinsics.cy,
-                              intrinsics.distortion, intrinsics.coefficients, T_body_camera };
+    switch (count)
+    {
+    case 4: // k1, k2, p1, p2: RadTan5 with k3 = 0.
+    case 5:
+        return DistortionModel::RadTan5;
+    case 8:
+        return DistortionModel::Rational8;
+    case 12:
+        return DistortionModel::ThinPrism12;
+    case 14:
+        return DistortionModel::Tilted14;
+    default:
+        return std::nullopt;
+    }
+}
+
+// The delivered lens in the engine's form, coefficients as given, placed at @p T_body_camera. Throws
+// std::invalid_argument starting with @p name when the lens has no exact form there.
+CameraCalibration lens(const std::string& name, const camera::Intrinsics& intrinsics, const Transform& T_body_camera)
+{
+    CameraCalibration calibration{ intrinsics.fx, intrinsics.fy, intrinsics.cx, intrinsics.cy };
+    calibration.T_body_camera = T_body_camera;
+    switch (intrinsics.distortion_model)
+    {
+    case camera::DistortionModel::NONE:
+        return calibration;
+    case camera::DistortionModel::OPENCV:
+    {
+        const std::optional<DistortionModel> model = opencv_model(intrinsics.distortion.size());
+        if (!model)
+        {
+            throw std::invalid_argument(name + " has " + std::to_string(intrinsics.distortion.size()) +
+                                        " OpenCV distortion coefficients, which have no exact form here");
+        }
+        calibration.distortion = *model;
+        calibration.coefficients = intrinsics.distortion;
+        calibration.coefficients.resize(coefficient_count(*model), 0.0);
+        return calibration;
+    }
+    case camera::DistortionModel::FISHEYE:
+        throw std::invalid_argument(name + " has OpenCV's fisheye lens model, which has no form here");
+    case camera::DistortionModel::UNKNOWN:
+        break;
+    }
+    throw std::invalid_argument(name + " has a lens model that the camera interface does not name");
 }
 
 // The source by its backend and device, or by its streams when it names no device.
@@ -257,7 +300,7 @@ std::string source_name(const SourceDescription& source)
 {
     if (source.device_id.empty())
     {
-        return "streams '" + source.left.stream_id + "' and '" + source.right.stream_id + "'";
+        return "streams '" + source.left.id + "' and '" + source.right.id + "'";
     }
     const std::string device = "device '" + source.device_id + "'";
     return source.backend.empty() ? device : source.backend + " " + device;
@@ -272,7 +315,7 @@ double field_of_view_deg(double principal_point, double focal_length, uint32_t s
 }
 
 // The applied focal length over the delivered one.
-double undistortion_factor(const StreamDescription& delivered, const StreamSetup& applied)
+double undistortion_factor(const camera::StreamDescription& delivered, const StreamSetup& applied)
 {
     return applied.calibration.fx / delivered.intrinsics->fx;
 }
@@ -514,34 +557,67 @@ const char* name(DistortionModel model)
     return "unknown";
 }
 
-const char* name(Shutter shutter)
+// The camera interface's own spellings, for the run log's source record.
+const char* name(camera::PixelFormat format)
 {
-    switch (shutter)
+    switch (format)
     {
-    case Shutter::Unknown:
-        return "Unknown";
-    case Shutter::Global:
-        return "Global";
-    case Shutter::Rolling:
-        return "Rolling";
+    case camera::PixelFormat::BGRA8:
+        return "BGRA8";
+    case camera::PixelFormat::RGBA8:
+        return "RGBA8";
+    case camera::PixelFormat::NV12:
+        return "NV12";
+    case camera::PixelFormat::GRAY8:
+        return "GRAY8";
     }
     return "unknown";
 }
 
-const char* name(TimedEvent event)
+const char* name(camera::Shutter shutter)
 {
-    switch (event)
+    switch (shutter)
     {
-    case TimedEvent::Unknown:
-        return "Unknown";
-    case TimedEvent::ExposureStart:
-        return "ExposureStart";
-    case TimedEvent::ExposureMidpoint:
-        return "ExposureMidpoint";
-    case TimedEvent::ExposureEnd:
-        return "ExposureEnd";
-    case TimedEvent::FrameEnd:
-        return "FrameEnd";
+    case camera::Shutter::UNKNOWN:
+        return "UNKNOWN";
+    case camera::Shutter::GLOBAL:
+        return "GLOBAL";
+    case camera::Shutter::ROLLING:
+        return "ROLLING";
+    }
+    return "unknown";
+}
+
+const char* name(camera::CaptureMoment moment)
+{
+    switch (moment)
+    {
+    case camera::CaptureMoment::UNKNOWN:
+        return "UNKNOWN";
+    case camera::CaptureMoment::EXPOSURE_START:
+        return "EXPOSURE_START";
+    case camera::CaptureMoment::EXPOSURE_MIDDLE:
+        return "EXPOSURE_MIDDLE";
+    case camera::CaptureMoment::EXPOSURE_END:
+        return "EXPOSURE_END";
+    case camera::CaptureMoment::READOUT_END:
+        return "READOUT_END";
+    }
+    return "unknown";
+}
+
+const char* name(camera::DistortionModel model)
+{
+    switch (model)
+    {
+    case camera::DistortionModel::UNKNOWN:
+        return "UNKNOWN";
+    case camera::DistortionModel::NONE:
+        return "NONE";
+    case camera::DistortionModel::OPENCV:
+        return "OPENCV";
+    case camera::DistortionModel::FISHEYE:
+        return "FISHEYE";
     }
     return "unknown";
 }
@@ -722,6 +798,28 @@ void lens_fields(std::string& out,
     field_array(out, "coefficients", coefficients);
 }
 
+// The camera interface's intrinsics, with its field names.
+void intrinsics_field(std::string& out, std::string_view key, const camera::Intrinsics& intrinsics)
+{
+    open_value(out, key, '{');
+    field(out, "fx", intrinsics.fx);
+    field(out, "fy", intrinsics.fy);
+    field(out, "cx", intrinsics.cx);
+    field(out, "cy", intrinsics.cy);
+    field(out, "distortion_model", intrinsics.distortion_model);
+    field_array(out, "distortion", intrinsics.distortion);
+    out += '}';
+}
+
+// The camera interface's pose, with its field names.
+void pose_field(std::string& out, std::string_view key, const camera::Pose& pose)
+{
+    open_value(out, key, '{');
+    field_array(out, "position", pose.position);
+    field_array(out, "orientation", pose.orientation);
+    out += '}';
+}
+
 // A stream image's two sample times, each null when absent.
 void times_field(std::string& out, std::string_view key, const StreamImage& image)
 {
@@ -868,7 +966,7 @@ private:
 
 PoseInputAdapter::PoseInputAdapter(const SourceDescription& source, const ResolvedPoseSetup& setup)
 {
-    const std::array<const StreamDescription*, 2> delivered{ &source.left, &source.right };
+    const std::array<const camera::StreamDescription*, 2> delivered{ &source.left, &source.right };
     const std::array<const char*, 2> roles{ "left", "right" };
     std::size_t offset = 0;
     for (std::size_t i = 0; i < streams_.size(); ++i)
@@ -878,7 +976,7 @@ PoseInputAdapter::PoseInputAdapter(const SourceDescription& source, const Resolv
         stream.name = stream_name(roles[i], *delivered[i]);
         stream.id = applied.id;
         stream.layout = applied.layout;
-        stream.map = make_undistort_map(lens(*delivered[i]->intrinsics, applied.calibration.T_body_camera),
+        stream.map = make_undistort_map(lens(stream.name, *delivered[i]->intrinsics, applied.calibration.T_body_camera),
                                         applied.calibration, applied.layout.width, applied.layout.height);
         stream.offset = offset;
         offset += stream.map.x.size();
@@ -1108,28 +1206,25 @@ void RunLog::setup(const ProviderConfig& config,
                    const ResolvedPoseSetup& setup,
                    const EngineCapabilities& capabilities)
 {
-    const std::array<const StreamDescription*, 2> delivered{ &source.left, &source.right };
+    const std::array<const camera::StreamDescription*, 2> delivered{ &source.left, &source.right };
     json_ = "{";
     open_value(json_, "source", '{');
     field(json_, "backend", source.backend);
     field(json_, "device_id", source.device_id);
     field(json_, "session_id", source.session_id);
     open_value(json_, "streams", '[');
-    for (const StreamDescription* stream : delivered)
+    for (const camera::StreamDescription* stream : delivered)
     {
         open_value(json_, "", '{');
-        field(json_, "stream_id", stream->stream_id);
+        field(json_, "id", stream->id);
         field(json_, "width", stream->width);
         field(json_, "height", stream->height);
-        field(json_, "format", stream->format);
-        field(json_, "rate_hz", stream->rate_hz);
+        field(json_, "pixel_format", stream->pixel_format);
+        field(json_, "frame_rate", stream->frame_rate);
         field(json_, "shutter", stream->shutter);
-        field(json_, "timed_event", stream->timed_event);
-        const Intrinsics& lens = *stream->intrinsics;
-        open_value(json_, "intrinsics", '{');
-        lens_fields(json_, lens.fx, lens.fy, lens.cx, lens.cy, lens.distortion, lens.coefficients);
-        json_ += '}';
-        transform_field(json_, "T_rig_camera", *stream->T_rig_camera);
+        field(json_, "capture_moment", stream->capture_moment);
+        intrinsics_field(json_, "intrinsics", *stream->intrinsics);
+        pose_field(json_, "pose", *stream->pose);
         json_ += '}';
     }
     json_ += "]}";
@@ -1469,16 +1564,16 @@ ResolvedPoseSetup PoseProvider::resolve_pose_setup(const SourceDescription& sour
     const Transform T_body_rig = inverse(checked[0].T_rig_camera);
     for (uint32_t i = 0; i < checked.size(); ++i)
     {
-        const StreamDescription& delivered = checked[i].description;
+        const camera::StreamDescription& delivered = checked[i].description;
         StreamSetup stream;
         stream.id = StreamId{ i };
         stream.layout = ImageLayout{ delivered.width, delivered.height, PixelFormat::Gray8, delivered.width };
-        stream.rate_hz = *delivered.rate_hz;
+        stream.rate_hz = delivered.frame_rate;
+        const CameraCalibration source_lens =
+            lens(checked[i].name, *delivered.intrinsics, compose(T_body_rig, checked[i].T_rig_camera));
         try
         {
-            stream.calibration =
-                widest_undistorted_calibration(lens(*delivered.intrinsics, compose(T_body_rig, checked[i].T_rig_camera)),
-                                               delivered.width, delivered.height);
+            stream.calibration = widest_undistorted_calibration(source_lens, delivered.width, delivered.height);
         }
         catch (const std::invalid_argument& e)
         {
@@ -1757,9 +1852,9 @@ void PoseProvider::enter(ProviderState state)
             "Ready: {}, session '{}', Body {}; left eye '{}' as stream {}: undistortion factor {:.3f}, "
             "field of view {:.1f} x {:.1f} deg; right eye '{}' as stream {}: undistortion factor {:.3f}, field of "
             "view {:.1f} x {:.1f} deg",
-            source_name(*source_), source_->session_id, setup_->body_frame, source_->left.stream_id, left.id.value,
-            undistortion_factor(source_->left, left), left_view[0], left_view[1], source_->right.stream_id,
-            right.id.value, undistortion_factor(source_->right, right), right_view[0], right_view[1]);
+            source_name(*source_), source_->session_id, setup_->body_frame, source_->left.id, left.id.value,
+            undistortion_factor(source_->left, left), left_view[0], left_view[1], source_->right.id, right.id.value,
+            undistortion_factor(source_->right, right), right_view[0], right_view[1]);
         break;
     }
     case ProviderState::Running:
