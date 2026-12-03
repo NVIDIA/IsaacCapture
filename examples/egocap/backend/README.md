@@ -154,7 +154,8 @@ and the note stays in the backend log.
   a take whose encoder was still running after it was killed at its last discard
   (`take_outcome.needs_restart`). Discard is still offered: `discard_pending` goes to the recorder, which tries
   again, and is answered `rejected` with a sentence that says to restart the backend when the encoder outlived
-  the kill once more. `recover_pending`, `start_episode` and `new_batch` are refused for it without being
+  the kill once more. A discard that is the first to find the encoder outliving its kill is answered
+  `rejected` with the row's own sentence, which says to discard again. `recover_pending`, `start_episode` and `new_batch` are refused for it without being
   tried. After a restart the take is an earlier session's, and can be discarded. A take that fails to start is published as `last_result`
   (`interrupted`, "The take failed to start; see the backend log.") and listed with Discard.
 - `recover_pending` and `discard_pending` take `{batch_id, episode_id}`, the current batch and the take's id from
