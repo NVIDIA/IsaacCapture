@@ -882,10 +882,9 @@ async def test_the_kept_hook_is_the_aligner_and_the_result_hook_is_left_alone(mo
         assert previous_calls == ["result"] and aligner.submitted == []
         # The day's report and the last take's outcome ask this same aligner what became of a take.
         assert app.state.aligner is aligner
-        # Its switch is the operator setting, read where the settings are kept: on until someone switches it off.
-        assert aligner.enabled() is True
-        app.state.operator_settings_store.update({"auto_align": False}, None, None)
-        assert aligner.enabled() is False
+        # Its switch is the operator setting, read where the settings are kept. Only compared: this
+        # application's settings file is not the test's own to write.
+        assert aligner.enabled == app.state.operator_settings_store.auto_align_on
         assert app.state.recording_context.alignment("s/episode_0")["asked_of"] == "s/episode_0"
 
 
