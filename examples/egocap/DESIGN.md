@@ -254,7 +254,9 @@ data ends at the press that stops it; the page says it is being saved until it i
 checks follow, one take at a time in the order recorded and never beside a take that is being
 started, recorded or stopped; until they end the page says the take is being checked, and the
 batch's counts change when they do. An outcome that arrives during a later take and is not simply
-"kept" stays on the page until the operator marks it seen. A backend that stops with takes still
+"kept" stays on the page until the operator marks it seen. A new batch clears what the page shows
+of the batch's takes, so it is refused while a take is being checked and offered again with the
+outcome. A backend that stops with takes still
 to be checked finds them sealed at its next start and lists them to be recovered, under the rule
 that a take recorded with another configuration is not finished silently. A take's data begins at the press that
 starts it: the recorder holds what is captured while it opens the take's files. For video from a

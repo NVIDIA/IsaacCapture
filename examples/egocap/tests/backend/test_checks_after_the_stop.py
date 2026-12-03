@@ -11,15 +11,19 @@ Against the real recording service. The real integrity check is held where a tes
 from __future__ import annotations
 
 import asyncio
+import json
+import shutil
 import threading
 
 import pytest
 
 import recording_service.recording_service as recorder
+from egocap.recording.capture_qc_policy import CaptureQcPolicy, resolve_policy
 from egocap_web.recording_adapter import MANUS_GLOVE_SPEC, PICO_CONTROLLER_SPEC
 from egocap_web.recording_command import RecordingContext, _public_refusal, handle_recording_command
 from egocap_web.recording_session import TAKES_BEING_CHECKED, CoordinatorBusyError, RecordingSessionCoordinator
-from recording_service import Disposition, ServiceConfig
+from recording_service import Disposition, RecordingService, ServiceConfig
+from tests.backend.qc_takes import make_coordinator, offer, take_frames
 from tests.backend.test_recording_command import TEST_CONTROL_TOKEN, _command
 from tests.backend.test_recording_session import _fake_tracking_frame
 
@@ -29,12 +33,15 @@ TRACKING = (PICO_CONTROLLER_SPEC, MANUS_GLOVE_SPEC)
 class Station:
     """A coordinator over real storage whose integrity check waits until the test lets it go."""
 
-    def __init__(self, tmp_path, monkeypatch) -> None:
+    def __init__(self, tmp_path, monkeypatch, *, judged: CaptureQcPolicy | None = None, **config) -> None:
+        self.root = tmp_path / "out"
         self.may_check = threading.Event()
         self.may_check.set()
         self.fail_check = False
         self.events: list[str] = []
         self.kept: list[str] = []
+        # For each result published: whose it was, and whose result the page showed as the last one right after.
+        self.shown: list[tuple[str, str]] = []
         check = recorder.check_episode
         station = self
 
@@ -45,11 +52,16 @@ class Station:
             return check(*args)
 
         monkeypatch.setattr(recorder, "check_episode", held_check)
-        self.coordinator = RecordingSessionCoordinator(
-            lambda: ServiceConfig(output_root=tmp_path / "out", numeric_sources=TRACKING, video_sources=()),
-            queue_capacity=8,
-            readiness_check=lambda: (True, None),
-        )
+        if judged is not None:
+            # A camera and the capture checks, as the backend configures them: takes that can be marked bad.
+            self.coordinator = make_coordinator(self.root, judged)
+        else:
+            self.coordinator = RecordingSessionCoordinator(
+                lambda: ServiceConfig(output_root=self.root, numeric_sources=TRACKING, video_sources=(), **config),
+                queue_capacity=8,
+                readiness_check=lambda: (True, None),
+                watch_seconds=0.0,
+            )
         self.coordinator.set_task("pour water")
         self.coordinator.on_episode_kept = lambda result: self.kept.append(result.episode_id)
         self.context = RecordingContext(coordinator=self.coordinator, control_token=TEST_CONTROL_TOKEN)
@@ -59,6 +71,7 @@ class Station:
         def on_result(result):
             self.events.append(result.disposition.value)
             published(result)
+            self.shown.append((result.episode_id, self.context.last_result["episode_id"]))
 
         def on_rotated():
             self.events.append("rotated")
@@ -72,12 +85,16 @@ class Station:
 
     async def command(self, action: str, **payload) -> dict:
         payload = {"batch_id": self.context.batch_id, **payload}
-        return await handle_recording_command(_command(action, payload), self.context)
+        # Bounded: a command that waits for something the test holds back fails the test, and does not hang it.
+        return await asyncio.wait_for(handle_recording_command(_command(action, payload), self.context), 15)
 
-    async def take(self) -> str:
+    async def take(self, frames=None) -> str:
         """Record a take from the page and stop it; the id of the take."""
         assert (await self.command("start_episode"))["outcome"] == "ok"
-        self.deliver()
+        if frames is None:
+            self.deliver()
+        else:
+            offer(self.coordinator, frames)
         episode_id = self.context.snapshot()["current_episode_id"]
         assert (await self.command("stop_episode", episode_id=episode_id))["outcome"] == "ok"
         return episode_id
@@ -147,27 +164,160 @@ async def test_a_verdict_that_arrives_during_the_next_take_leaves_that_take_alon
     await station.coordinator.close()
 
 
-async def test_a_new_batch_waits_for_the_verdicts_and_counts_them_in_the_batch_that_recorded_them(
+STILL_CHECKED = "Takes are still being checked. Try again when their outcomes are shown."
+#: Takes the capture checks reject (a camera that stalls) and mark bad (a headset that never moves), and a
+#: station that keeps a take marked bad with its session where the default sets it apart.
+STALLED, FROZEN = dict(camera_hole=1.0), dict(frozen_head=True)
+FLAGS = resolve_policy({}, {"guardrails": {"quarantine": False}})
+
+
+@pytest.mark.parametrize(
+    ("frames", "policy", "outcome", "counted"),
+    [
+        (STALLED, CaptureQcPolicy(), "rejected", "rejected_count"),
+        (FROZEN, CaptureQcPolicy(), "quarantined", "quarantined_count"),
+        (FROZEN, FLAGS, "flagged", "flagged_count"),
+        ({}, CaptureQcPolicy(), "kept", "saved_count"),
+    ],
+)
+async def test_a_new_batch_is_refused_while_a_take_is_checked_so_its_verdict_is_shown_before_the_batch_ends(
+    tmp_path, monkeypatch, frames, policy, outcome, counted
+):
+    station = Station(tmp_path, monkeypatch, judged=policy)
+    station.may_check.clear()
+    episode_id = await station.take(take_frames(**frames))
+    batch = station.context.batch_id
+
+    refused = await station.command("new_batch")
+    assert (refused["outcome"], refused["reason"]) == ("rejected", STILL_CHECKED)
+    said = refused["snapshot"]
+    assert said["batch_id"] == batch and said["checking_takes"] == [episode_id]
+    assert said["last_result"]["outcome"] == "checking"
+    assert "rotated" not in station.events
+
+    # The verdict is published into the batch that recorded the take, and stays there to be read.
+    await station.verdicts()
+    said = station.context.snapshot()
+    assert said["batch_id"] == batch
+    assert (said["last_result"]["episode_id"], said["last_result"]["outcome"]) == (episode_id, outcome)
+    assert said[counted] == 1 and said["checking_takes"] == []
+    # And then the batch can be ended.
+    assert (await station.command("new_batch"))["outcome"] == "ok"
+    assert station.events[-1] == "rotated" and station.context.batch_id != batch
+    await station.coordinator.close()
+
+
+async def test_a_new_batch_is_refused_until_the_verdict_is_published_not_only_until_the_check_ends(
     tmp_path, monkeypatch
 ):
     station = Station(tmp_path, monkeypatch)
+    verdict = RecordingService.episode_verdict
+    may_publish = asyncio.Event()
+
+    async def slow_verdict(service, episode_id):
+        result = await verdict(service, episode_id)
+        await may_publish.wait()
+        return result
+
+    monkeypatch.setattr(RecordingService, "episode_verdict", slow_verdict)
+    await station.take()
+    while station.coordinator.takes_being_checked():
+        await asyncio.sleep(0.01)
+    # Checked, and its verdict not out yet: the batch still holds a take the page says is being checked.
+    assert station.context.checking_takes and station.events == ["CHECKING"]
+    assert (await station.command("new_batch"))["reason"] == STILL_CHECKED
+    may_publish.set()
+    await station.coordinator.verdicts_published()
+    assert (await station.command("new_batch"))["outcome"] == "ok"
+    assert station.events == ["CHECKING", "KEPT", "rotated"]
+    await station.coordinator.close()
+
+
+async def test_checks_that_outlast_the_close_deadline_cannot_fail_a_new_batch(tmp_path, monkeypatch):
+    station = Station(tmp_path, monkeypatch, close_deadline_seconds=0.2)
     station.may_check.clear()
     await station.take()
-    rotating = asyncio.ensure_future(station.command("new_batch"))
-    await asyncio.sleep(0.2)
-    assert not rotating.done() and station.context.saved_count == 0
 
-    station.may_check.set()
-    assert (await rotating)["outcome"] == "ok"
-    assert station.events == ["CHECKING", "KEPT", "rotated"]
+    refused = await station.command("new_batch")
+    await asyncio.sleep(0.4)  # longer than the session may take to close
+
+    # Nothing was closed: the session did not fail, and Record is still offered.
+    assert (refused["outcome"], refused["reason"]) == ("rejected", STILL_CHECKED)
     said = station.context.snapshot()
-    assert said["saved_count"] == 0 and said["checking_takes"] == [] and said["last_result"] is None
-    assert len(station.kept) == 1
+    assert station.coordinator.snapshot().status.value != "failed" and said["ready_to_record"] is True
+    await station.verdicts()
+    assert (await station.command("new_batch"))["outcome"] == "ok"
+    assert station.context.snapshot()["ready_to_record"] is True
+    await station.coordinator.close()
+
+
+def _stored_phase(root, episode_id: str) -> str:
+    session, episode = episode_id.split("/")
+    return json.loads((root / session / ".recording" / f"{episode}.json").read_text())["storage_phase"]
+
+
+async def test_a_shutdown_the_checks_outlast_leaves_the_take_sealed_and_a_restart_lists_it_to_be_recovered(
+    tmp_path, monkeypatch
+):
+    station = Station(tmp_path, monkeypatch, close_deadline_seconds=0.2)
+    station.may_check.clear()
+    episode_id = await station.take()
+
+    closed = await station.coordinator.close(final=True)
+
+    # Not released, and said so: the take's check is still running. Its data is complete under a SEALED record.
+    assert not closed.released and closed.unfinished_episode_ids == (episode_id,)
+    assert _stored_phase(station.root, episode_id) == "SEALED" and station.kept == []
+    # What the next backend finds: the disk as it is now.
+    after = tmp_path / "after"
+    shutil.copytree(station.root, after)
+    station.may_check.set()
+
+    restarted = RecordingSessionCoordinator(
+        lambda: ServiceConfig(output_root=after, numeric_sources=TRACKING, video_sources=()),
+        queue_capacity=8,
+        readiness_check=lambda: (True, None),
+        watch_seconds=0.0,
+    )
+    recovered: list[str] = []
+    restarted.on_episode_kept = lambda result: recovered.append(result.episode_id)
+    await restarted.refresh_pending()
+    (waiting,) = restarted.pending_takes()
+    assert waiting.episode.episode_id == episode_id and waiting.episode.storage_phase == "SEALED"
+    assert (await restarted.recover_episode(episode_id)).disposition is Disposition.KEPT
+    assert recovered == [episode_id] and _stored_phase(after, episode_id) == "FINALIZED"
+    await restarted.close()
+    # The first backend's check ends by itself; closing it again releases it.
+    await station.coordinator.verdicts_published()
+    assert (await station.coordinator.close(final=True)).released
+
+
+async def test_a_late_verdict_does_not_take_the_place_of_a_later_takes_result(tmp_path, monkeypatch):
+    station = Station(tmp_path, monkeypatch)
+    station.may_check.clear()
+    first = await station.take()
+    second = await station.take()
+    assert station.context.last_result["episode_id"] == second
+
+    await station.verdicts()
+
+    # The first take's verdict came while the page showed the second take: it was counted, not shown in its place.
+    assert (first, second) in station.shown and (first, first) not in station.shown[1:]
+    assert station.context.last_result["episode_id"] == second and station.context.saved_count == 2
     await station.coordinator.close()
 
 
 async def test_shutdown_publishes_the_last_verdicts(tmp_path, monkeypatch):
     station = Station(tmp_path, monkeypatch)
+    verdict = RecordingService.episode_verdict
+
+    async def slow_verdict(service, episode_id):
+        # Whoever follows the verdict is slower than the close itself: only waiting for it publishes it.
+        result = await verdict(service, episode_id)
+        await asyncio.sleep(0.2)
+        return result
+
+    monkeypatch.setattr(RecordingService, "episode_verdict", slow_verdict)
     station.may_check.clear()
     episode_id = await station.take()
     closing = asyncio.ensure_future(station.coordinator.close(final=True))

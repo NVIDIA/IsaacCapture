@@ -1361,6 +1361,12 @@ class RecordingSessionCoordinator:
         session."""
         if self._closing:
             raise CoordinatorBusyError("recording session is closing")
+        if self.takes_being_checked() or self._verdict_tasks:
+            # Rotating the batch clears what the page shows of its takes. A take whose verdict is not
+            # published yet would lose it there, and a rejected one would pass unseen: the batch stays
+            # until every verdict is out. Asked before anything is closed, so a backlog of checks can
+            # never run a close into its deadline.
+            raise CoordinatorBusyError(TAKES_BEING_CHECKED)
         if self._current_ingress is not None:
             # A previous take's ingress is still the live one -- never
             # release/rotate storage out from under a consumer that's
@@ -1381,10 +1387,6 @@ class RecordingSessionCoordinator:
         if service is not None:
             session = service.snapshot().session
             close_result = await service.close()
-            if close_result.released:
-                # Closing gave the takes still being checked their verdicts: they are counted in the batch
-                # that recorded them, before it is rotated. A service that did not release may never give one.
-                await self.verdicts_published()
             if not close_result.released:
                 # self._service deliberately stays pointing at the
                 # not-yet-released instance -- a later close()/new_batch
