@@ -336,6 +336,8 @@ selects the GPU cases.
 - **Lost tracking:** after the first `Tracking` pose, the run fails on a group without a pose, with
   a pose that is not finite, with a negative or non-finite variance on its covariance diagonal, or
   with an all-zero diagonal, which cuVSLAM reports when its map is empty; cuVSLAM odometry may then
-  continue in a new world frame.
+  continue in a new world frame. It also fails on a pose that moved faster than 7 m/s or turned
+  faster than 1000 degrees per second since the previous one, a step under 5 ms counting as 5 ms:
+  measured hand-held and head-mounted motion stays well under that, and every jump seen was above.
 - **`engine_settings`:** `image_capacity=<n>` (default 4) and `pose_capacity=<n>` (default 16),
   separated by `;` or newlines. The plugin sets no `engine_settings` yet, so the defaults apply.

@@ -7,9 +7,12 @@
 
 #include <pose_engine_api/engine_types.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <numbers>
 
 namespace pose_provider
 {
@@ -52,6 +55,7 @@ enum class CuvslamTrustStep
     Fail, //!< Take the lost path, which fails the run.
     FailZeroCovariance, //!< Fail: the covariance diagonal is all zero, as cuVSLAM reports for an empty map.
     FailNonFinitePose, //!< Fail: a component of the pose is NaN or infinite.
+    FailJump, //!< Fail: the pose moved faster than a camera can since the previous Tracking pose.
 };
 
 /** @brief Counts consecutive trusted groups at start-up, then checks every later group; one per run. */
@@ -59,10 +63,10 @@ class CuvslamTrust
 {
 public:
     /**
-     * @brief The step for one group: @p covariance is its pose's, or null when cuVSLAM returned no pose, and @p pose is
-     * that pose.
+     * @brief The step for one group: @p covariance is its pose's, or null when cuVSLAM returned no pose, @p pose is
+     * that pose, and @p time_ns is the group's time.
      */
-    CuvslamTrustStep next(const CuvslamCovariance* covariance, const Transform& pose = {})
+    CuvslamTrustStep next(const CuvslamCovariance* covariance, const Transform& pose = {}, int64_t time_ns = 0)
     {
         if (trusted_groups_ == kStartupGroups)
         {
@@ -74,7 +78,17 @@ public:
             {
                 return CuvslamTrustStep::FailNonFinitePose;
             }
-            return zero_diagonal(*covariance) ? CuvslamTrustStep::FailZeroCovariance : CuvslamTrustStep::Track;
+            if (zero_diagonal(*covariance))
+            {
+                return CuvslamTrustStep::FailZeroCovariance;
+            }
+            if (!possible_step(last_pose_, last_time_ns_, pose, time_ns))
+            {
+                return CuvslamTrustStep::FailJump;
+            }
+            last_pose_ = pose;
+            last_time_ns_ = time_ns;
+            return CuvslamTrustStep::Track;
         }
         // An all-zero diagonal counts only as a fresh odometry's first group, at the run's start or after a Restart.
         if (covariance == nullptr || !valid_diagonal(*covariance) || !finite(pose) ||
@@ -84,7 +98,13 @@ public:
             trusted_groups_ = 0;
             return CuvslamTrustStep::Restart;
         }
-        return ++trusted_groups_ == kStartupGroups ? CuvslamTrustStep::Anchor : CuvslamTrustStep::Hold;
+        if (++trusted_groups_ < kStartupGroups)
+        {
+            return CuvslamTrustStep::Hold;
+        }
+        last_pose_ = pose;
+        last_time_ns_ = time_ns;
+        return CuvslamTrustStep::Anchor;
     }
 
 private:
@@ -96,6 +116,27 @@ private:
     // At 30 Hz, starts with covered lenses passed runs of up to 11 groups, with the odometry restarted after each
     // failing group.
     static constexpr std::size_t kStartupGroups = 15;
+    // Hand-held and head-mounted runs at 30-60 Hz: the fastest smooth step was 2.9 m/s and the fastest turn 405 deg/s,
+    // while every pose jump seen was at least 9.3 m/s. The floor keeps a short time step from inflating a small one.
+    static constexpr double kMaxSpeedMps = 7.0;
+    static constexpr double kMaxTurnRateDegPerS = 1000.0;
+    static constexpr double kMinStepS = 0.005;
+
+    // Whether a camera can move from @p from at @p from_ns to @p to at @p to_ns.
+    static bool possible_step(const Transform& from, int64_t from_ns, const Transform& to, int64_t to_ns)
+    {
+        const double seconds = std::max(double(to_ns - from_ns) * 1e-9, kMinStepS);
+        const double distance =
+            std::hypot(to.translation_m[0] - from.translation_m[0], to.translation_m[1] - from.translation_m[1],
+                       to.translation_m[2] - from.translation_m[2]);
+        double dot = 0.0;
+        for (std::size_t i = 0; i < 4; ++i)
+        {
+            dot += from.rotation_xyzw[i] * to.rotation_xyzw[i];
+        }
+        const double turn_deg = 2.0 * std::acos(std::min(1.0, std::abs(dot))) * 180.0 / std::numbers::pi;
+        return distance / seconds <= kMaxSpeedMps && turn_deg / seconds <= kMaxTurnRateDegPerS;
+    }
 
     // Covered lenses gave negative terms, never NaN or infinity, so the sign test is the one that catches them.
     static bool valid_diagonal(const CuvslamCovariance& covariance)
@@ -143,6 +184,8 @@ private:
     }
 
     std::size_t trusted_groups_ = 0; // Consecutive trusted groups; stays at kStartupGroups once Tracking.
+    Transform last_pose_; // The previous Tracking pose, in cuVSLAM's world, and its group's time.
+    int64_t last_time_ns_ = 0;
 };
 
 } // namespace pose_provider

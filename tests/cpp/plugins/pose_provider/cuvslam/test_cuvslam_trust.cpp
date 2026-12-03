@@ -10,7 +10,9 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
+#include <numbers>
 #include <vector>
 
 using namespace pose_provider;
@@ -19,6 +21,7 @@ namespace
 {
 
 constexpr int kStartupGroups = 15;
+constexpr int64_t kMs = 1'000'000;
 
 // x, y and z variances in m^2, and one variance in rad^2 for each rotation.
 CuvslamCovariance covariance(float x, float y, float z, float rotation)
@@ -82,6 +85,26 @@ void check_restart(const CuvslamCovariance* untrusted, const Transform& pose = {
     CHECK(trust.next(&prior) == CuvslamTrustStep::Anchor);
 }
 
+// A trust whose first Tracking pose was the identity, at time 0.
+CuvslamTrust anchored()
+{
+    const CuvslamCovariance prior = covariance(1, 1, 1, 1);
+    CuvslamTrust trust;
+    for (int i = 1; i < kStartupGroups; ++i)
+    {
+        REQUIRE(trust.next(&prior) == CuvslamTrustStep::Hold);
+    }
+    REQUIRE(trust.next(&prior) == CuvslamTrustStep::Anchor);
+    return trust;
+}
+
+// The identity moved @p metres along X and turned @p degrees about Z.
+Transform moved(double metres, double degrees)
+{
+    const double half = degrees * std::numbers::pi / 360.0;
+    return Transform{ { metres, 0.0, 0.0 }, { 0.0, 0.0, std::sin(half), std::cos(half) } };
+}
+
 } // namespace
 
 TEST_CASE("The cuVSLAM adapter starts Tracking at the 15th consecutive trusted group", "[unit][pose_provider]")
@@ -126,10 +149,8 @@ TEST_CASE("A group that fails the cuVSLAM adapter's start-up check restarts the 
     }
 }
 
-TEST_CASE(
-    "Once Tracking the cuVSLAM adapter fails the run only on a missing or non-finite pose or an invalid or "
-    "all-zero diagonal",
-    "[unit][pose_provider]")
+TEST_CASE("Once Tracking the cuVSLAM adapter fails the run on a missing or non-finite pose or an invalid or all-zero diagonal",
+          "[unit][pose_provider]")
 {
     const CuvslamCovariance prior = covariance(1, 1, 1, 1);
     CuvslamTrust trust;
@@ -189,6 +210,55 @@ TEST_CASE("An all-zero diagonal counts toward the cuVSLAM adapter's start-up onl
         CHECK(restarted.next(&prior) == CuvslamTrustStep::Hold);
     }
     CHECK(restarted.next(&prior) == CuvslamTrustStep::Anchor);
+}
+
+TEST_CASE("Once Tracking the cuVSLAM adapter fails the run on a step faster than a camera can move",
+          "[unit][pose_provider]")
+{
+    const CuvslamCovariance prior = covariance(1, 1, 1, 1);
+
+    SECTION("measured motion passes")
+    {
+        CuvslamTrust trust = anchored();
+        CHECK(trust.next(&prior, moved(0.0484, 0), 17 * kMs) == CuvslamTrustStep::Track); // 2.9 m/s at 60 Hz
+        CHECK(trust.next(&prior, moved(0.0484 + 0.193, 0), 50 * kMs) == CuvslamTrustStep::Track); // 5.8 m/s glitch
+        CHECK(trust.next(&prior, moved(0.2414, 6.76), 67 * kMs) == CuvslamTrustStep::Track); // a 405 deg/s turn
+    }
+    SECTION("the limits are 7 m/s and 1000 deg/s")
+    {
+        CHECK(anchored().next(&prior, moved(0.2277, 0), 33 * kMs) == CuvslamTrustStep::Track); // 6.9 m/s
+        CHECK(anchored().next(&prior, moved(0.2343, 0), 33 * kMs) == CuvslamTrustStep::FailJump); // 7.1 m/s
+        CHECK(anchored().next(&prior, moved(0, 32.67), 33 * kMs) == CuvslamTrustStep::Track); // 990 deg/s
+        CHECK(anchored().next(&prior, moved(0, 33.33), 33 * kMs) == CuvslamTrustStep::FailJump); // 1010 deg/s
+    }
+    SECTION("jumps fail the run")
+    {
+        CHECK(anchored().next(&prior, moved(0.972, 0), 33 * kMs) == CuvslamTrustStep::FailJump); // 29 m/s
+        CHECK(anchored().next(&prior, moved(0, 70.4), 33 * kMs) == CuvslamTrustStep::FailJump);
+    }
+    SECTION("a step under 5 ms counts as 5 ms")
+    {
+        CuvslamTrust trust = anchored();
+        CHECK(trust.next(&prior, moved(0.01, 0), 1 * kMs) == CuvslamTrustStep::Track); // 2 m/s, not 10
+        CHECK(trust.next(&prior, moved(0.01, 0), 1 * kMs) == CuvslamTrustStep::Track); // the same time again
+    }
+    SECTION("each step is measured from the previous Tracking pose")
+    {
+        CuvslamTrust trust = anchored();
+        REQUIRE(trust.next(&prior, moved(0.2, 0), 33 * kMs) == CuvslamTrustStep::Track);
+        // Back at the anchor 1 ms later: slow from the anchor, 40 m/s from the previous pose.
+        CHECK(trust.next(&prior, moved(0, 0), 34 * kMs) == CuvslamTrustStep::FailJump);
+    }
+    SECTION("start-up poses are not checked")
+    {
+        CuvslamTrust trust;
+        for (int i = 1; i < kStartupGroups; ++i)
+        {
+            REQUIRE(trust.next(&prior, moved(100.0 * i, 90), i * kMs) == CuvslamTrustStep::Hold);
+        }
+        CHECK(trust.next(&prior, moved(5000, 180), kStartupGroups * kMs) == CuvslamTrustStep::Anchor);
+        CHECK(trust.next(&prior, moved(5000.1, 180), (kStartupGroups + 33) * kMs) == CuvslamTrustStep::Track);
+    }
 }
 
 TEST_CASE("The cuVSLAM adapter's poses are relative to Body at the first Tracking pose", "[unit][pose_provider]")

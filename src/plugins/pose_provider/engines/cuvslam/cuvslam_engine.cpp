@@ -385,7 +385,8 @@ std::optional<EnginePose> CuvslamPoseEngine::track(const EngineImageGroup& group
     // Track() is synchronous: it has finished reading the host pixels when it returns.
     const cuvslam::PoseEstimate estimate = odometry_->Track(images);
     const Transform pose = estimate.world_from_rig ? from_cuvslam(estimate.world_from_rig->pose) : Transform{};
-    switch (trust_.next(estimate.world_from_rig ? &estimate.world_from_rig->covariance_xyz_rpy : nullptr, pose))
+    switch (trust_.next(
+        estimate.world_from_rig ? &estimate.world_from_rig->covariance_xyz_rpy : nullptr, pose, group.fusion_time_ns))
     {
     case CuvslamTrustStep::Restart:
         // cuVSLAM 17.0.1 has no reset call: a new Odometry tracks the next group in a new world.
@@ -404,6 +405,10 @@ std::optional<EnginePose> CuvslamPoseEngine::track(const EngineImageGroup& group
         return std::nullopt;
     case CuvslamTrustStep::FailNonFinitePose:
         failure = "cuVSLAM returned a pose that is not finite at image group " + std::to_string(group.group_id);
+        return std::nullopt;
+    case CuvslamTrustStep::FailJump:
+        failure = "cuVSLAM's pose at image group " + std::to_string(group.group_id) +
+                  " moved faster than a camera can since the previous one";
         return std::nullopt;
     case CuvslamTrustStep::Anchor:
         T_cuvslamworld_slamworld_ = pose;
