@@ -15,7 +15,9 @@ namespace remote_plugin_session
 //! pushes and the runtime then drops the client's IPC.
 constexpr size_t kDefaultMaxSchemaBytes = 32 * 1024;
 
-//! Either peer closes the connection after this long without receiving any frame (both send a HEARTBEAT when idle).
+//! Either peer sends a HEARTBEAT after this long without sending anything else.
+constexpr std::chrono::milliseconds kHeartbeatPeriod{ 500 };
+//! Either peer closes the connection after this long without receiving any frame.
 constexpr std::chrono::milliseconds kPeerTimeout{ 3000 };
 
 //! The refusal text for the client when a schema channel with this sample size exceeds the bridge cap.

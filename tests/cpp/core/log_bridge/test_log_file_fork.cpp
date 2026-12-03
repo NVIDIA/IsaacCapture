@@ -47,12 +47,12 @@ TEST_CASE("Processes forked without exec write whole, unrepeated records to the 
     }
     if (!exited)
     {
-        ::kill(emitter, SIGKILL);
-        ::waitpid(emitter, &status, 0);
+        log_bridge_test::kill_and_reap(emitter, status);
     }
 
-    static const std::regex record(R"(^\[[0-9-]+ [0-9:.]+\] \[INFO \] \[isaaccapture\.tests\.fork_spin\] )"
-                                   R"(\[pid:[0-9]+\] fork-spin (parent ready|[0-9]+ [0-9]+)( x{6000})?$)");
+    const std::regex record(R"(^\[[0-9-]+ [0-9:.]+\] \[INFO \] \[isaaccapture\.tests\.fork_spin\] )"
+                            R"(\[pid:[0-9]+\] fork-spin (parent ready|[0-9]+ [0-9]+)( x{)" +
+                            std::to_string(kPadBytes) + "})?$");
     size_t files = 0;
     size_t lines = 0;
     size_t malformed = 0;

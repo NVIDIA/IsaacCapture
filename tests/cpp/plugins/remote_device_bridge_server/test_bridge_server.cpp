@@ -9,6 +9,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include <oxr_utils/os_time.hpp>
 #include <remote_device_bridge/bridge_server.hpp>
+#include <remote_device_bridge/latency_stats.hpp>
 #include <remote_plugin_session/bridge_limits.hpp>
 #include <remote_plugin_session/protocol_frame.hpp>
 #include <remote_plugin_session/protocol_payloads.hpp>
@@ -1277,7 +1278,7 @@ TEST_CASE("The stats CSV has one row per pushed sample of every channel", "[remo
         hand_rows_with_curl += fields[5] == "hand_right" && !fields[7].empty() ? 1 : 0;
     }
     std::filesystem::remove(csv);
-    CHECK(header == "push_mono_ns,recv_mono_ns,capture_sender_ns,capture_mapped_ns,age_ms,channel,seq,curl");
+    CHECK(header + "\n" == remote_device_bridge::SampleCsv::kHeader);
     CHECK(pushed_hand > 0);
     CHECK(pushed_schema > 0);
     CHECK(rows["hand_right"] == pushed_hand);
@@ -1302,7 +1303,7 @@ TEST_CASE("A pushed sample stamped near INT64_MIN gets a clamped age in the stat
         REQUIRE(client.send_hand_sample(1, std::numeric_limits<int64_t>::min() + 1));
         REQUIRE(bridge.wait_log("push hand left"));
     }
-    // push_mono_ns,recv_mono_ns,capture_sender_ns,capture_mapped_ns,age_ms,channel,seq,curl
+    // Columns: SampleCsv::kHeader.
     std::ifstream in(csv);
     std::string line;
     std::string row;

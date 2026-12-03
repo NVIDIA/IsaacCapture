@@ -43,7 +43,6 @@ std::shared_ptr<spdlog::logger> logger()
 // The bridge answers HELLO only after its OpenXR session is up, which waits for a headset; on CloudXR that
 // routinely takes longer than a few seconds.
 constexpr std::chrono::milliseconds kHandshakeTimeout{ 30000 };
-constexpr std::chrono::milliseconds kHeartbeatPeriod{ 500 };
 constexpr std::chrono::milliseconds kReceivePoll{ 100 };
 constexpr std::chrono::seconds kStatsPeriod{ 5 };
 // Destruction lets the sender flush its CLOSE frames this long before the transport is cut under it.

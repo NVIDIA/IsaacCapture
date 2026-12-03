@@ -152,8 +152,7 @@ TEST_CASE("Processes forked without exec forward on their own connections, every
     }
     if (!exited)
     {
-        ::kill(emitter, SIGKILL);
-        ::waitpid(emitter, &status, 0);
+        log_bridge_test::kill_and_reap(emitter, status);
     }
     ::close(listener);
     std::filesystem::remove(path);

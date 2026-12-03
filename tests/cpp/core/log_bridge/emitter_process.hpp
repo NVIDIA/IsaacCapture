@@ -7,10 +7,12 @@
 // logging setup a test needs is a fresh emitter.
 
 #include <sys/types.h>
+#include <sys/wait.h>
 
-#include <cstring>
+#include <csignal>
 #include <spawn.h>
 #include <string>
+#include <string_view>
 #include <unistd.h> // environ (glibc declares it under _GNU_SOURCE, which g++ defines)
 #include <vector>
 
@@ -24,7 +26,8 @@ inline pid_t spawn_emitter(const std::vector<std::string>& env, const std::vecto
     std::vector<std::string> env_text;
     for (char** e = environ; *e != nullptr; ++e)
     {
-        if (std::strncmp(*e, "ISAACCAPTURE_LOG", 16) != 0)
+        constexpr std::string_view kLogVariables = "ISAACCAPTURE_LOG";
+        if (std::string_view(*e).substr(0, kLogVariables.size()) != kLogVariables)
         {
             env_text.emplace_back(*e);
         }
@@ -48,6 +51,13 @@ inline pid_t spawn_emitter(const std::vector<std::string>& env, const std::vecto
 
     pid_t pid = -1;
     return ::posix_spawn(&pid, arg_text[0].c_str(), nullptr, nullptr, argv.data(), envp.data()) == 0 ? pid : -1;
+}
+
+//! Ends an emitter that did not exit in time and reaps it into `status`.
+inline void kill_and_reap(pid_t pid, int& status)
+{
+    ::kill(pid, SIGKILL);
+    ::waitpid(pid, &status, 0);
 }
 
 } // namespace log_bridge_test

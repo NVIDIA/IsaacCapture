@@ -57,7 +57,6 @@ std::shared_ptr<spdlog::logger> logger()
 constexpr const char* kDefaultAppName = "remote_device_bridge";
 constexpr std::chrono::milliseconds kHandshakeTimeout{ 3000 };
 constexpr std::chrono::milliseconds kReceivePoll{ 100 };
-constexpr std::chrono::nanoseconds kHeartbeatPeriod{ 500'000'000 };
 //! After a failed send, how long the reader gets to see the hang-up and apply the client's last frames before the
 //! session ends anyway (a stalled link).
 constexpr std::chrono::milliseconds kSendFailureGrace{ 500 };
@@ -227,7 +226,7 @@ public:
                 }
             }
             poll_pings(now_ns);
-            if (now_ns - m_last_send_ns.load() > kHeartbeatPeriod.count())
+            if (now_ns - m_last_send_ns.load() > std::chrono::nanoseconds(remote_plugin_session::kHeartbeatPeriod).count())
             {
                 send(protocol::FrameType::Heartbeat, protocol::kSessionChannelId, {});
             }
@@ -259,6 +258,7 @@ private:
         std::string collection_id;
         size_t max_flatbuffer_size = 0;
         uint64_t pushes = 0;
+        std::string csv_channel; //!< "schema:<collection_id>", the --stats-csv channel field
     };
 
     struct Counters
@@ -523,7 +523,8 @@ private:
                 }
                 auto channel = m_session->create_schema_push_channel(config);
                 m_schema_channels.emplace(header.channel_id, SchemaChannel{ std::move(channel), config.collection_id,
-                                                                            config.max_flatbuffer_size });
+                                                                            config.max_flatbuffer_size, 0,
+                                                                            "schema:" + config.collection_id });
                 logger()->info("{} channel {}: schema '{}' opened", m_tag, header.channel_id, config.collection_id);
                 break;
             }
@@ -610,11 +611,8 @@ private:
                     sample.bytes.data(), sample.bytes.size(), t_ns, sample.sample_time_raw_device_clock_ns);
                 ++it->second.pushes;
                 ++m_counts.applied;
-                if (m_csv) // the channel name is built only when there is a file to write it to
-                {
-                    write_csv_row(received, "schema:" + it->second.collection_id,
-                                  sample.sample_time_local_common_clock_ns, t_ns, now_ns, std::nullopt);
-                }
+                write_csv_row(received, it->second.csv_channel, sample.sample_time_local_common_clock_ns, t_ns, now_ns,
+                              std::nullopt);
                 break;
             }
             case protocol::FrameType::Pong:
@@ -795,7 +793,8 @@ private:
     //! the run thread is sending.
     void heartbeat_if_idle()
     {
-        if (core::os_monotonic_now_ns() - m_last_send_ns.load() <= kHeartbeatPeriod.count())
+        if (core::os_monotonic_now_ns() - m_last_send_ns.load() <=
+            std::chrono::nanoseconds(remote_plugin_session::kHeartbeatPeriod).count())
         {
             return;
         }
