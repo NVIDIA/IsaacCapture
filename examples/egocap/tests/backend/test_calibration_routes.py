@@ -920,6 +920,14 @@ def test_the_real_application_refuses_the_lens_of_a_corrected_camera_and_records
             client.put("/api/operator-settings", json={"camera_roles": {"ego": "head_human_camera"}}, headers=auth)
             overview = client.get(ROOT, headers=auth).json()
             assert overview["cameras"][0]["rectified"] is True
+            # A copy of the run's that went away is written again before a session opens: the coordinator is
+            # given that file work to do in a thread, and its configuration does none.
+            copies = sorted(run.glob("session_*.json"))
+            assert copies
+            copies[0].unlink()
+            app_module._session_calibration_assets(context.coordinator.before_session_opens.__self__)
+            assert not copies[0].exists()
+            assert context.coordinator.before_session_opens() is None and copies[0].is_file()
             # The lens of a camera whose video is being corrected is not calibrated, by take or by solve.
             lens = client.post(f"{ROOT}/recording", json={**CAMERA_TAKE, "mode": "intrinsic"}, headers=auth)
             assert (lens.status_code, lens.json()) == (409, {"detail": RECTIFIED_NOW})

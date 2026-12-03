@@ -206,10 +206,9 @@ def _session_calibration_assets(session_files: SessionFiles | None = None) -> tu
     station = _station_calibration_assets()
     if session_files is None:
         return station
-    # Written again here when a copy went away since the backend started. What cannot be had is the recorder's
-    # to refuse this session over, and holds every take after it in the tools' own words
-    # (``_held_without_session_files``).
-    session_files.ensure()
+    # From memory: the coordinator has the copies written again, in a thread, before it asks for this
+    # (``before_session_opens``). What cannot be had is the recorder's to refuse this session over, and holds
+    # every take after it in the tools' own words (``_held_without_session_files``).
     run = {
         file.name: CalibrationAsset(name=file.name, path=file.source, required=True)
         for file in session_files.files
@@ -693,6 +692,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         tracking_latency=resolved_station.latency if resolved_station is not None else None,
         capture_facts=lambda: capture_session_facts(monitor.native),
     )
+    # A copy that went away since the backend started is written again before each session opens. That is file
+    # work, so the coordinator does it in a thread, not in the configuration it reads on the event loop.
+    coordinator.before_session_opens = session_files.ensure
     monitor.set_recording(coordinator)
     # The station registry sits beside the operator settings. Its selected station names what is recorded and
     # shown; with no station selected the deployment's own label stays in effect.
