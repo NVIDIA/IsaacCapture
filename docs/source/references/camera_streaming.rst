@@ -82,8 +82,8 @@ checkout (see :code-file:`scripts/_install_deps.sh
 the choice). It also installs the sample itself there as an editable package, which is what
 ``python -m isaaccapture_examples.camera_viz`` imports. When required system packages are
 missing, it prints the exact ``apt-get`` line to approve — declining, or a non-interactive run,
-aborts. When a source build is selected, this includes the Televiz development headers
-and build tools; setup offers to install them before starting the build.
+aborts. When a source build is selected, this includes the visualization module's development
+headers and build tools; setup offers to install them before starting the build.
 
 Setup selects CuPy for the toolkit at ``CUDA_PATH``, if set. Otherwise it takes the first CUDA
 12 or 13 toolkit among those of each ``nvcc`` on ``PATH`` and ``/usr/local/cuda``: first one
