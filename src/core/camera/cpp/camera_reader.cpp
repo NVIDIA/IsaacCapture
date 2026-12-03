@@ -608,8 +608,16 @@ std::vector<GroupListing> CameraReader::list(const PluginLocation& plugin)
         return look_through_endpoints().groups;
     }
     const std::string endpoint = endpoint_of(plugin);
-    MessageSocket socket = connect_to(endpoint);
-    return ask_what_is_published(socket, endpoint, ANSWER_TIMEOUT);
+    try
+    {
+        MessageSocket socket = connect_to(endpoint);
+        return ask_what_is_published(socket, endpoint, ANSWER_TIMEOUT);
+    }
+    catch (const CameraGroupNotPublished& error)
+    {
+        // open()'s caller opens again on that type; a listing names no group to wait for.
+        throw CameraReaderError(error.what());
+    }
 }
 
 CameraReader CameraReader::open(const std::string& group, const ReaderOptions& options, const PluginLocation& plugin)

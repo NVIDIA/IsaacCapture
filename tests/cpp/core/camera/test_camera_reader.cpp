@@ -558,7 +558,9 @@ TEST_CASE("a reader says why it could not be opened", "[unit][camera]")
                         ContainsSubstring("no camera plugin answers on '" + directory.socket_path() + "'") &&
                             ContainsSubstring("Start the camera plugin for your camera through the plugin manager"));
     REQUIRE_THROWS_AS(CameraReader::open("head", {}, { .endpoint = directory.socket_path() }), CameraGroupNotPublished);
-    REQUIRE_THROWS_AS(CameraReader::list({ .endpoint = directory.socket_path() }), CameraReaderError);
+    // A listing names no group, so a plugin that is not there is a plain error for it.
+    REQUIRE_THROWS_MATCHES(
+        CameraReader::list({ .endpoint = directory.socket_path() }), CameraReaderError, is_not_unpublished());
 
     Served served;
     REQUIRE_THROWS_WITH(

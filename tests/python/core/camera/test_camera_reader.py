@@ -758,8 +758,9 @@ def test_two_plugins_side_by_side_are_both_found_by_group(
     assert [(group.id, group.endpoint) for group in bench] == [
         ("wrist", str(endpoint_directory / "camera-bench.sock"))
     ]
-    with pytest.raises(CameraReaderError, match="no camera plugin answers on"):
+    with pytest.raises(CameraReaderError, match="no camera plugin answers on") as error:
         CameraReader.list(instance="absent")
+    assert not isinstance(error.value, CameraGroupNotPublished)
 
 
 def test_a_group_on_two_plugins_is_an_error_that_names_both(
