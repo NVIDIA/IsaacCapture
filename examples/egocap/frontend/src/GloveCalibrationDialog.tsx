@@ -414,6 +414,14 @@ export function GloveCalibrationDialog({ onClose, controlToken, operatorName, ba
 
   const run = state.kind === "loaded" ? state.value.calibration : null;
   const active = run !== null && run.active;
+  // The files chosen belong to the pickers on screen. Those go when a calibration starts, here or from another
+  // page, and come back empty: a pair kept from before would then be sent with no file shown as chosen.
+  const pickersOffered = state.kind === "loaded" && !active && state.value.can_save;
+  if (!pickersOffered && (given.left !== null || given.right !== null || givenProblem !== null || givenSaved)) {
+    setGiven({ left: null, right: null });
+    setGivenProblem(null);
+    setGivenSaved(false);
+  }
   watching.current = active ? run.id : null;
   if (active) followed.current = run.id;
 

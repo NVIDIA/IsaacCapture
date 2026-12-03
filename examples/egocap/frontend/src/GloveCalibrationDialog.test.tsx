@@ -1231,6 +1231,22 @@ describe("files made with the glove software", () => {
     expect(within(dialog()).queryByRole("region", { name: GIVEN_FILES_TITLE })).toBeNull();
   });
 
+  it("forgets the files chosen once a calibration took their pickers away, so the pickers that come back empty send nothing", async () => {
+    const { backend } = await renderDialog();
+    pick("Left", file("left.mcal"));
+    pick("Right", file("right.mcal"));
+    // A calibration starts, here or from another page: the section and its pickers go.
+    await becomes(backend, withRun({}));
+    expect(within(dialog()).queryByRole("region", { name: GIVEN_FILES_TITLE })).toBeNull();
+    await becomes(backend, GLOVES_LOADED);
+    expect([picker("Left").files?.length ?? 0, picker("Right").files?.length ?? 0]).toEqual([0, 0]);
+    fireEvent.click(button("Use these files"));
+    await settle();
+    // The pair chosen before would otherwise go over the calibration just saved, with no file shown as chosen.
+    expect(backend.giveFiles).not.toHaveBeenCalled();
+    expect(alerts()).toEqual(["Choose a file for the left glove and a file for the right glove."]);
+  });
+
   it("is not pressed by the keys that start a calibration", async () => {
     const { backend } = await renderDialog();
     pick("Left", file("left.mcal"));
