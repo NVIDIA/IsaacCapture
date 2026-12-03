@@ -398,9 +398,10 @@ def test_argus_setup_without_headers_fails_before_install(argus_host, tmp_path, 
     assert re.search(
         r"^error: --with-argus: .*jetson_multimedia_api/argus", plain, re.M
     )
-    # Stopped before the banner, the venv and any package work.
+    # Stopped before CUDA detection (check_cuda.py), the banner, the venv
+    # and any package work: no stand-in was called at all.
+    assert calls == []
     assert "extras" not in output
-    assert not [call for call in calls if call[0] in ("uv", "sudo", "cmake")]
     assert "setup complete" not in output
 
 
