@@ -373,3 +373,20 @@ def test_a_dry_run_prints_the_probe_and_opens_no_hardware(monkeypatch, tmp_path)
     detect(monkeypatch, tmp_path, target, dry_run=True)
     assert target.probes == [] and target.uploads == {}
     assert any("nvsipl_camera" in script for script in target.commands)
+
+
+def test_the_deploy_command_line_reaches_detection(monkeypatch, tmp_path, capsys):
+    pytest.importorskip("yaml")
+    template = tmp_path / "template.yaml"
+    template.write_text("sipl: {}\n")
+    monkeypatch.setattr(deploy_sender, "repo_root", lambda: Path("/repo"))
+    monkeypatch.setattr(
+        deploy_sender,
+        "git_output",
+        lambda root, *args: "" if args[0] == "status" else "abc123def",
+    )
+    argv = ["user@host", "--dry-run", "deploy", "--with-sipl", "--name", "rel"]
+    assert deploy_sender.main([*argv, "--detect-camera-template", str(template)]) == 0
+    assert "detecting the camera route" in capsys.readouterr().out
+    assert deploy_sender.main(argv) == 0
+    assert "detecting the camera route" not in capsys.readouterr().out
