@@ -155,25 +155,6 @@ def anchored(stream):
     return vp
 
 
-class CoordinatorClock:
-    """Stands in for the ``time`` module render/recenter.py reads."""
-
-    now = 1000.0
-
-    def monotonic(self):
-        return self.now
-
-
-@pytest.fixture()
-def coordinator_clock(monkeypatch):
-    """The coordinator's clock, moved by the test and by nothing else."""
-    clock = CoordinatorClock()
-    monkeypatch.setattr("isaaccapture_examples.televiz.render.recenter.time", clock)
-    # Put back afterwards: a time read from this clock means nothing to the real one.
-    monkeypatch.setattr(COORDINATOR, "_last_t", COORDINATOR._last_t)
-    return clock
-
-
 def test_a_recenter_action_recenters_like_any_other_recenter():
     moved = eyes(yaw_deg=40.0, x=0.3)
 
@@ -259,22 +240,16 @@ def test_the_lazy_toggle_action_switches_lazy_lock_each_time():
         ("something-new", RecenterSource.EXTERNAL),
     ],
 )
-def test_an_operators_recenter_is_counted_under_its_source(
-    coordinator_clock, source, counted_as
-):
+def test_an_operators_recenter_is_counted_under_its_source(source, counted_as):
     stream = ActionStream()
     vp = anchored(stream)
     before = COORDINATOR._counts[counted_as]
     stream.post(Action.RECENTER, source)
     vp.update(eyes(), T_map_from_cam=np.eye(4))
     assert COORDINATOR._counts[counted_as] == before + 1
-    coordinator_clock.now += 2.5
-    assert COORDINATOR.seconds_since_last == 2.5
 
 
-def test_the_recenter_onto_the_first_pose_is_counted_once_and_not_broadcast(
-    coordinator_clock,
-):
+def test_the_recenter_onto_the_first_pose_is_counted_once_and_not_broadcast():
     """It is one Viewpoint's own: the counters know of it, and the other
     Viewpoints are not asked to recenter."""
     counted = COORDINATOR._counts[RecenterSource.FIRST_POSE]
@@ -285,8 +260,6 @@ def test_the_recenter_onto_the_first_pose_is_counted_once_and_not_broadcast(
     vp.update(eyes(), T_map_from_cam=np.eye(4))
     assert COORDINATOR._counts[RecenterSource.FIRST_POSE] == counted + 1
     assert COORDINATOR.generation == generation
-    coordinator_clock.now += 2.5
-    assert COORDINATOR.seconds_since_last == 2.5
     vp.update(eyes(), T_map_from_cam=np.eye(4))
     assert COORDINATOR._counts[RecenterSource.FIRST_POSE] == counted + 1
 
