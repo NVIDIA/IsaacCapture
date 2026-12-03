@@ -146,22 +146,6 @@ std::string* option_field(CameraSource& source, std::string_view key)
     return nullptr;
 }
 
-// The exact form of a camera pixel format here, or nullopt.
-std::optional<PixelFormat> exact_format(camera::PixelFormat format)
-{
-    switch (format)
-    {
-    case camera::PixelFormat::GRAY8:
-        return PixelFormat::Gray8;
-    case camera::PixelFormat::RGBA8:
-        return PixelFormat::RGBA8;
-    case camera::PixelFormat::BGRA8:
-    case camera::PixelFormat::NV12:
-        break;
-    }
-    return std::nullopt;
-}
-
 const char* format_name(camera::PixelFormat format)
 {
     switch (format)

@@ -63,10 +63,12 @@ latter against a `Publisher` and an `Endpoint` in the test process, the undistor
 synthetic lenses and the cuVSLAM adapter's trust rules on hand-written poses and
 covariances, and runs `PoseProvider` on a scripted camera input with the stub and with
 a scripted engine, with an output that records what it would publish and a run log it reads
-back; the `pose_engine_*` tests check adapter registration. The build places
-`pose_provider_plugin` beside a copy of `plugin.yaml` in `build/src/plugins/pose_provider/`,
-so `build/src/plugins` works as a `PluginManager` search path. No target here has install
-rules, and a pip build with `BUILD_PLUGIN_POSE_PROVIDER` on stops at configuration.
+back; the `pose_engine_*` tests check adapter registration. `pose_provider_tests` also runs
+`pose_provider_plugin` to check its command-line options, so building it builds the plugin
+too. The build places `pose_provider_plugin` beside a copy of `plugin.yaml` in
+`build/src/plugins/pose_provider/`, so `build/src/plugins` works as a `PluginManager` search
+path. No target here has install rules, and a pip build with `BUILD_PLUGIN_POSE_PROVIDER` on
+stops at configuration.
 
 ## Run
 
@@ -79,6 +81,8 @@ as soon as the engine is ready; an application cannot start it separately.
 | `--camera-source=<source>` | Required. The camera group to read and its left and right streams. See [Camera input](#camera-input) |
 | `--output-collection=<id>` | Required. The `se3_tracker` collection that receives the poses, 1 to 255 bytes; use a new one for each run. See [Output](#output) |
 | `--episode-dir=<dir>` | An existing directory, as an absolute path, in which the run creates its run log; use a new one for each run. See [Run log](#run-log) |
+| `--downscale=<factor>` | 1 (default), 2, 3 or 4: each stream reaches the engine with every factor x factor pixel block averaged into one, and its lens scaled to match. See [Camera input](#camera-input) |
+| `--engine-settings=<text>` | Passed to the engine adapter unchanged; empty by default. See the adapter's settings, such as the [cuVSLAM adapter's](#cuvslam-adapter) |
 | `--startup-timeout=<seconds>` | Time allowed from launch for the camera input to become ready and the run to start; engine initialization is not interrupted, but a camera source description or initialization that completes after it fails the run |
 | `--drain-timeout=<seconds>` | Time allowed from a finish request until the camera input has ended and the engine has processed its accepted input |
 | `--plugin-root-id=<id>` | Set by the plugin launcher; the plugin's device status is published under it |
@@ -141,17 +145,26 @@ contains `,`, and the group contains no `:`.
   with 4 or 5 coefficients is `RadTan5`, with k3 = 0 for 4; with 8, 12 or 14 it is
   `Rational8`, `ThinPrism12` or `Tilted14`. Coefficients are kept as stated. The fisheye
   model and a model the camera interface does not name fail the run with `Setup`.
-  A camera that states all four, as the profile below takes them, reaches Ready; a stream
-  without a lens or pose fails the run with `Setup`.
-- **Not supported:** formats other than `GRAY8` and `RGBA8`, more than one camera, and IMU
-  input; streams in GPU memory are not supported yet. An image that its camera SDK flags as
-  suspect (`IMAGE_FLAG_SDK_WARNING`) is used like any other: the flag is not read.
+  A camera that states its shutter, lens and pose, as the profile below takes them, reaches
+  Ready; a stream without a lens or pose fails the run with `Setup`.
+- **Not supported:** formats other than `GRAY8`, `RGBA8` and `BGRA8`, such as `NV12`, more
+  than one camera, and IMU input; streams in GPU memory are not supported yet. An image that
+  its camera SDK flags as suspect (`IMAGE_FLAG_SDK_WARNING`) is used like any other: the flag
+  is not read.
 
-The built-in camera profile takes `Gray8` global-shutter stereo. A stream that states a
-rolling shutter, or states no shutter or no timed event, fails the run with `Setup`; a
-stated timed event is kept. A stream with no distortion is copied as delivered, and so is a
-stream whose distortion model the engine lists, with its lens; any other stream is
-undistorted to a distortion-free pinhole of the same size.
+The built-in camera profile takes `GRAY8`, `RGBA8` or `BGRA8` stereo with a global or a
+rolling shutter. A stream that states no shutter fails the run with `Setup`. Any timed event
+is taken, an unknown one included, and the run log records it as stated. Each stream is
+prepared in this order:
+
+1. `RGBA8` and `BGRA8` become `Gray8`: Y = (77 R + 150 G + 29 B + 128) >> 8.
+2. With `--downscale=K`, each K x K pixel block becomes one pixel, its mean rounded half up,
+   and the image floor(W/K) x floor(H/K); columns and rows past the last whole block are
+   dropped. The lens becomes fx/K, fy/K, cx' = (cx + 0.5)/K - 0.5 and likewise cy; the
+   distortion model and coefficients are kept.
+3. A stream with no distortion is copied, and so is a stream whose distortion model the
+   engine lists, with its lens; any other stream is undistorted to a distortion-free pinhole
+   of the same size.
 
 ### Camera events
 
@@ -219,7 +232,7 @@ output collection and its device-clock time.
 
 | Topic | Written | Contents |
 | --- | --- | --- |
-| `setup` | Once, when the run becomes Ready | The camera source as `--camera-source` gave it, and the camera's description as the camera interface gives it, with its field names and enum spellings: session, and each stream's id, size, pixel format, frame rate, shutter, capture moment, intrinsics and pose. The setup the engine receives: each stream's applied calibration and preparation (`Copy` or `Undistort`), its undistortion factor and its field of view (null for a lens with distortion). The engine's identity and capabilities, the prepared storage size, the output collection and the timeouts |
+| `setup` | Once, when the run becomes Ready | The camera source as `--camera-source` gave it, and the camera's description as the camera interface gives it, with its field names and enum spellings: session, and each stream's id, size, pixel format, frame rate, shutter, capture moment, intrinsics and pose. The setup the engine receives: its engine settings, and each stream's prepared size, applied calibration and preparation (`Copy` or `Undistort`), its undistortion factor and its field of view (null for a lens with distortion). The engine's identity and capabilities, the prepared storage size, the downscale factor, the output collection and the timeouts |
 | `frame` | For each frame taken while running, before the engine sees it | Capture number; both streams' common-clock and device-clock times, `null` when absent; the captures lost just before it; its image group and fusion time, `null` when prepared storage was full |
 | `admission` | After each image group is offered | The group and the engine's answer |
 | `loss` | For each loss report taken while running | The missing capture numbers, and how many of them count as lost: none before the first frame |
@@ -348,5 +361,6 @@ selects the GPU cases.
   faster than 1000 degrees per second since the previous one, a step under 5 ms counting as 5 ms:
   measured hand-held and head-mounted motion stays well under that, and every jump seen was above.
 - **`engine_settings`:** `image_capacity=<n>` (default 2: one group in flight, one waiting) and
-  `pose_capacity=<n>` (default 16), separated by `;` or newlines. The plugin sets no
-  `engine_settings` yet, so the defaults apply.
+  `pose_capacity=<n>` (default 16), separated by `;` or newlines, set with `--engine-settings`,
+  for example `--engine-settings='image_capacity=8;pose_capacity=32'`; without it the defaults
+  apply.

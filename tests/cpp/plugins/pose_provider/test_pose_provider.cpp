@@ -542,6 +542,76 @@ std::vector<int> levels(const std::byte* data, std::size_t size)
     return out;
 }
 
+std::vector<std::byte> bytes_of(const std::vector<int>& values)
+{
+    std::vector<std::byte> out;
+    for (const int level : values)
+    {
+        out.push_back(static_cast<std::byte>(level));
+    }
+    return out;
+}
+
+// @p row repeated @p count times.
+std::vector<int> repeated(const std::vector<int>& row, int count)
+{
+    std::vector<int> out;
+    for (int i = 0; i < count; ++i)
+    {
+        out.insert(out.end(), row.begin(), row.end());
+    }
+    return out;
+}
+
+constexpr uint32_t kColorStride = 36;
+
+// 8x4 RGBA8 or BGRA8 rows kColorStride bytes apart, each the same eight pixels, with every padding byte at 255. The
+// plane ends with the last row's pixels.
+std::vector<std::byte> color_bytes()
+{
+    constexpr std::array<std::array<int, 4>, 8> kPixels{ { { 255, 0, 0, 255 },
+                                                           { 0, 255, 0, 0 },
+                                                           { 0, 0, 255, 255 },
+                                                           { 255, 255, 255, 0 },
+                                                           { 0, 0, 0, 255 },
+                                                           { 128, 128, 128, 7 },
+                                                           { 0, 1, 0, 0 },
+                                                           { 10, 20, 30, 255 } } };
+    std::vector<std::byte> bytes(kColorStride * 3 + 4 * 8, std::byte{ 255 });
+    for (uint32_t y = 0; y < 4; ++y)
+    {
+        for (uint32_t x = 0; x < 8; ++x)
+        {
+            for (uint32_t c = 0; c < 4; ++c)
+            {
+                bytes[y * kColorStride + 4 * x + c] = static_cast<std::byte>(kPixels[x][c]);
+            }
+        }
+    }
+    return bytes;
+}
+
+// fake_frame(sequence) with color_bytes() on both eyes, in @p left and @p right.
+FakeFrame color_frame(uint64_t sequence, PixelFormat left, PixelFormat right)
+{
+    FakeFrame frame = fake_frame(sequence);
+    frame.left.layout = ImageLayout{ 8, 4, left, kColorStride };
+    frame.right.layout = ImageLayout{ 8, 4, right, kColorStride };
+    frame.left_bytes = color_bytes();
+    frame.right_bytes = color_bytes();
+    return frame;
+}
+
+// Both eyes' Gray8 frame, downscaled by factor to 2x1, and what the engine receives.
+struct BoxAverageCase
+{
+    uint32_t factor = 1;
+    ImageLayout layout; // Of the delivered frame.
+    std::vector<std::vector<int>> rows; // Padding included.
+    std::vector<int> averaged;
+    std::array<double, 4> lens{}; // fx, fy, cx, cy of fake_stereo_description()'s lens, scaled.
+};
+
 // The prepared image of @p stream in @p group.
 const HostImage& image_of(const EngineImageGroup& group, StreamId stream)
 {
@@ -1083,7 +1153,9 @@ TEST_CASE("The setup is resolved from the camera's description", "[unit][pose_pr
     description.right.capture_moment = core::camera::CaptureMoment::READOUT_END;
     // The profile applies to any backend.
     description.backend = "other";
-    PoseProvider provider(ProviderConfig{}, fake_engine(script), ready_input(camera, description));
+    ProviderConfig config;
+    config.engine_settings = "image_capacity=8;pose_capacity=32";
+    PoseProvider provider(config, fake_engine(script), ready_input(camera, description));
     provider.update();
     REQUIRE(provider.status().state == ProviderState::Ready);
     REQUIRE(script->initialized.has_value());
@@ -1094,6 +1166,7 @@ TEST_CASE("The setup is resolved from the camera's description", "[unit][pose_pr
     CHECK_FALSE(setup.imu.has_value());
     CHECK(setup.body_frame == "left_optical");
     CHECK(setup.engine_identity == EngineIdentity{ "fake", "1", "none", "none" });
+    CHECK(setup.engine_settings == config.engine_settings);
     REQUIRE(setup.streams.size() == 2);
     const StreamSetup& left = setup.streams[0];
     const StreamSetup& right = setup.streams[1];
@@ -1137,16 +1210,12 @@ TEST_CASE("A description the camera profile cannot use fails the setup, naming t
           {
               d.backend.clear();
               d.device_id.clear();
-              d.right.shutter = core::camera::Shutter::ROLLING;
+              d.left.shutter = core::camera::Shutter::UNKNOWN;
           },
-          "streams 'fake/left' and 'fake/right': right eye 'fake/right' has a rolling shutter" },
-        { [](SourceDescription& d, Script&) { d.left.shutter = core::camera::Shutter::UNKNOWN; },
-          "oak device 'fake-device': left eye 'fake/left' states no shutter" },
-        { [](SourceDescription& d, Script&) { d.right.capture_moment = core::camera::CaptureMoment::UNKNOWN; },
-          "oak device 'fake-device': right eye 'fake/right' states no timed event" },
+          "streams 'fake/left' and 'fake/right': left eye 'fake/left' states no shutter" },
         { [](SourceDescription& d, Script& s)
           {
-              d.left.pixel_format = core::camera::PixelFormat::RGBA8;
+              d.left.pixel_format = core::camera::PixelFormat::NV12;
               s.capabilities.pixel_formats.clear();
           },
           "oak device 'fake-device': the engine does not take Stereo host Gray8 images" },
@@ -1163,8 +1232,8 @@ TEST_CASE("A description the camera profile cannot use fails the setup, naming t
           "oak device 'fake-device': left eye 'fake/left' has a zero width or height" },
         { [](SourceDescription& d, Script&) { d.right.height = 0; },
           "oak device 'fake-device': right eye 'fake/right' has a zero width or height" },
-        { [](SourceDescription& d, Script&) { d.left.pixel_format = core::camera::PixelFormat::RGBA8; },
-          "oak device 'fake-device': left eye 'fake/left' is not Gray8" },
+        { [](SourceDescription& d, Script&) { d.left.pixel_format = core::camera::PixelFormat::NV12; },
+          "oak device 'fake-device': left eye 'fake/left' is not GRAY8, RGBA8 or BGRA8" },
         { [](SourceDescription& d, Script&) { d.left.frame_rate = 0.0; },
           "oak device 'fake-device': left eye 'fake/left' has no positive nominal rate" },
         { [](SourceDescription& d, Script&) { d.right.frame_rate = -30.0; },
@@ -1616,7 +1685,8 @@ TEST_CASE("Draining takes an estimate queued as the engine reports drained", "[u
     CHECK_FALSE(provider.status().failed);
 }
 
-TEST_CASE("The constructor rejects a null engine and timeouts out of range", "[unit][pose_provider]")
+TEST_CASE("The constructor rejects a null engine, and timeouts and a downscale factor out of range",
+          "[unit][pose_provider]")
 {
     auto script = std::make_shared<Script>();
     CHECK_THROWS_AS(PoseProvider(ProviderConfig{}, nullptr), std::invalid_argument);
@@ -1638,6 +1708,14 @@ TEST_CASE("The constructor rejects a null engine and timeouts out of range", "[u
     config = ProviderConfig{};
     config.startup_timeout = kMaxProviderTimeout + 1ms;
     CHECK_THROWS_AS(PoseProvider(config, fake_engine(script)), std::invalid_argument);
+
+    config = ProviderConfig{};
+    config.downscale = 0;
+    CHECK_THROWS_AS(PoseProvider(config, fake_engine(script)), std::invalid_argument);
+    config.downscale = kMaxDownscale + 1;
+    CHECK_THROWS_AS(PoseProvider(config, fake_engine(script)), std::invalid_argument);
+    config.downscale = kMaxDownscale;
+    CHECK_NOTHROW(PoseProvider(config, fake_engine(script)));
 }
 
 TEST_CASE("Running prepares each frame into packed storage and offers it with the anchor's times", "[unit][pose_provider]")
@@ -1758,6 +1836,208 @@ TEST_CASE("A stream whose distortion model the engine takes keeps its lens and i
     CHECK_THAT(records[0].json, Catch::Matchers::ContainsSubstring("\"preparation\":\"Undistort\""));
     CHECK_THAT(records[0].json, Catch::Matchers::ContainsSubstring(
                                     "\"preparation\":\"Copy\",\"undistortion_factor\":1,\"field_of_view_deg\":null"));
+}
+
+TEST_CASE("RGBA8 and BGRA8 streams reach the engine as integer BT.601 luma", "[unit][pose_provider]")
+{
+    auto script = std::make_shared<Script>();
+    auto camera = std::make_shared<FakeCameraSource>();
+    SourceDescription description = fake_stereo_description();
+    description.left.pixel_format = core::camera::PixelFormat::RGBA8;
+    description.right.pixel_format = core::camera::PixelFormat::BGRA8;
+    PoseProvider provider(ProviderConfig{}, fake_engine(script), ready_input(camera, description));
+    provider.request_start();
+    provider.update();
+    REQUIRE(provider.status().state == ProviderState::Running);
+    camera->push(color_frame(1, PixelFormat::RGBA8, PixelFormat::BGRA8));
+    provider.update();
+    REQUIRE(script->offered.size() == 1);
+
+    // (77 R + 150 G + 29 B + 128) >> 8 of each pixel of color_bytes(), in each eye's channel order.
+    const std::array<std::vector<int>, 2> rows{ std::vector<int>{ 77, 149, 29, 255, 0, 128, 1, 18 },
+                                                std::vector<int>{ 29, 149, 77, 255, 0, 128, 1, 22 } };
+    for (uint32_t i = 0; i < 2; ++i)
+    {
+        CAPTURE(i);
+        const HostImage& image = image_of(script->offered[0], StreamId{ i });
+        CHECK(image.layout == ImageLayout{ 8, 4, PixelFormat::Gray8, 8 });
+        CHECK(levels(image.data, 32) == repeated(rows[i], 4));
+    }
+
+    FakeFrame short_plane = color_frame(2, PixelFormat::RGBA8, PixelFormat::BGRA8);
+    short_plane.left_bytes.pop_back();
+    camera->push(std::move(short_plane));
+    provider.update();
+    CHECK(provider.status().failed_component == ProviderComponent::InputPreparation);
+    CHECK(provider.status().failure_reason == "left eye 'fake/left': frame has 139 readable bytes; its layout needs 140");
+}
+
+TEST_CASE(
+    "Downscaling averages each K x K block, rounded half up, and drops the columns and rows "
+    "past the last whole block",
+    "[unit][pose_provider]")
+{
+    const BoxAverageCase cases[] = {
+        { 2,
+          { 5, 3, PixelFormat::Gray8, 6 },
+          {
+              { 0, 1, 2, 3, 255, 255 },
+              { 4, 5, 9, 9, 255, 255 },
+              { 255, 255, 255, 255, 255, 255 },
+          },
+          { 3, 6 },
+          { 50.0, 50.0, 1.5, 0.5 } },
+        { 3,
+          { 7, 4, PixelFormat::Gray8, 8 },
+          {
+              { 0, 0, 0, 9, 9, 9, 255, 255 },
+              { 0, 0, 0, 9, 9, 9, 255, 255 },
+              { 0, 0, 5, 9, 9, 13, 255, 255 },
+              { 255, 255, 255, 255, 255, 255, 255, 255 },
+          },
+          { 1, 9 },
+          { 100.0 / 3, 100.0 / 3, 5.0 / 6, 1.0 / 6 } },
+    };
+    for (const BoxAverageCase& c : cases)
+    {
+        CAPTURE(c.factor);
+        auto script = std::make_shared<Script>();
+        auto camera = std::make_shared<FakeCameraSource>();
+        SourceDescription description = fake_stereo_description();
+        for (core::camera::StreamDescription* eye : { &description.left, &description.right })
+        {
+            eye->width = c.layout.width;
+            eye->height = c.layout.height;
+        }
+        ProviderConfig config;
+        config.downscale = c.factor;
+        PoseProvider provider(config, fake_engine(script), ready_input(camera, description));
+        provider.request_start();
+        provider.update();
+        REQUIRE(provider.status().state == ProviderState::Running);
+        std::vector<int> delivered;
+        for (const std::vector<int>& row : c.rows)
+        {
+            delivered.insert(delivered.end(), row.begin(), row.end());
+        }
+        FakeFrame frame = fake_frame(1);
+        frame.left.layout = c.layout;
+        frame.right.layout = c.layout;
+        frame.left_bytes = bytes_of(delivered);
+        frame.right_bytes = frame.left_bytes;
+        camera->push(frame);
+        provider.update();
+        REQUIRE(script->offered.size() == 1);
+
+        for (uint32_t i = 0; i < 2; ++i)
+        {
+            CAPTURE(i);
+            const HostImage& image = image_of(script->offered[0], StreamId{ i });
+            CHECK(image.layout == ImageLayout{ 2, 1, PixelFormat::Gray8, 2 });
+            CHECK(levels(image.data, image.size_bytes) == c.averaged);
+        }
+        const CameraCalibration& left = script->initialized->streams[0].calibration;
+        CHECK_THAT(left.fx, WithinAbs(c.lens[0], 1e-12));
+        CHECK_THAT(left.fy, WithinAbs(c.lens[1], 1e-12));
+        CHECK_THAT(left.cx, WithinAbs(c.lens[2], 1e-12));
+        CHECK_THAT(left.cy, WithinAbs(c.lens[3], 1e-12));
+    }
+}
+
+TEST_CASE("Downscaling scales each lens to the prepared size, and an undistorted stream is remapped there",
+          "[unit][pose_provider]")
+{
+    auto script = std::make_shared<Script>();
+    auto camera = std::make_shared<FakeCameraSource>();
+    SourceDescription description = fake_stereo_description();
+    const std::vector<double> coefficients{ -0.3, 0.05, 1e-3, -1e-3, 0.01 };
+    description.right.intrinsics =
+        core::camera::Intrinsics{ 6.0, 6.06, 3.25, 1.75, core::camera::DistortionModel::OPENCV, coefficients };
+    ProviderConfig config;
+    config.downscale = 2;
+    PoseProvider provider(config, fake_engine(script), ready_input(camera, description));
+    provider.request_start();
+    provider.update();
+    REQUIRE(provider.status().state == ProviderState::Running);
+    camera->push(padded_frame(1));
+    provider.update();
+    REQUIRE(script->offered.size() == 1);
+
+    // The right lens at 4x2, its distortion kept. The engine does not take RadTan5, so it is undistorted at that size.
+    const CameraCalibration scaled{ 3.0, 3.03, 1.375, 0.625, DistortionModel::RadTan5, coefficients, {} };
+    const CameraCalibration expected = widest_undistorted_calibration(scaled, 4, 2);
+    const CameraCalibration& right = script->initialized->streams[1].calibration;
+    CHECK(right.fx == expected.fx);
+    CHECK(right.fy == expected.fy);
+    CHECK(right.cx == 1.375);
+    CHECK(right.cy == 0.625);
+
+    // The 2x2 means of padded_frame(1)'s ramps; the right one's then remapped.
+    const HostImage& left_image = image_of(script->offered[0], StreamId{ 0 });
+    CHECK(left_image.layout == ImageLayout{ 4, 2, PixelFormat::Gray8, 4 });
+    CHECK(levels(left_image.data, 8) == std::vector<int>{ 26, 44, 62, 80, 66, 84, 102, 120 });
+    const std::vector<std::byte> averaged = bytes_of({ 116, 134, 152, 170, 156, 174, 192, 210 });
+    std::vector<std::byte> remapped(8);
+    remap_gray8(make_undistort_map(scaled, expected, 4, 2), averaged.data(), 4, remapped.data());
+    const HostImage& right_image = image_of(script->offered[0], StreamId{ 1 });
+    CHECK(right_image.layout == ImageLayout{ 4, 2, PixelFormat::Gray8, 4 });
+    CHECK(levels(right_image.data, 8) == levels(remapped.data(), 8));
+    CHECK(levels(right_image.data, 8) != levels(averaged.data(), 8));
+}
+
+TEST_CASE(
+    "A rolling-shutter stream with no stated capture moment is accepted, converted to gray, then downscaled, "
+    "and the run log records it as stated",
+    "[unit][pose_provider]")
+{
+    TempDirectory directory;
+    auto script = std::make_shared<Script>();
+    auto camera = std::make_shared<FakeCameraSource>();
+    // As a ZED Mini states its streams.
+    SourceDescription description = fake_stereo_description();
+    for (core::camera::StreamDescription* eye : { &description.left, &description.right })
+    {
+        eye->pixel_format = core::camera::PixelFormat::BGRA8;
+        eye->shutter = core::camera::Shutter::ROLLING;
+        eye->capture_moment = core::camera::CaptureMoment::UNKNOWN;
+    }
+    ProviderConfig config;
+    config.downscale = 2;
+    config.episode_dir = directory.path();
+    PoseProvider provider(config, fake_engine(script), ready_input(camera, description));
+    provider.request_start();
+    provider.update();
+    REQUIRE(provider.status().state == ProviderState::Running);
+    camera->push(color_frame(1, PixelFormat::BGRA8, PixelFormat::BGRA8));
+    provider.update();
+    REQUIRE(script->offered.size() == 1);
+
+    // The 2x2 means of the gray row { 29, 149, 77, 255, 0, 128, 1, 22 }.
+    for (uint32_t i = 0; i < 2; ++i)
+    {
+        CAPTURE(i);
+        const HostImage& image = image_of(script->offered[0], StreamId{ i });
+        CHECK(image.layout == ImageLayout{ 4, 2, PixelFormat::Gray8, 4 });
+        CHECK(levels(image.data, 8) == std::vector<int>{ 89, 166, 64, 12, 89, 166, 64, 12 });
+    }
+
+    provider.request_finish();
+    REQUIRE(update_until_finished(provider));
+    CHECK_FALSE(provider.status().failed);
+    const std::vector<RunLogRecord> records = read_run_log(directory.path());
+    REQUIRE_FALSE(records.empty());
+    for (const std::string id : { "fake/left", "fake/right" })
+    {
+        CHECK_THAT(records[0].json,
+                   Catch::Matchers::ContainsSubstring("{\"id\":\"" + id +
+                                                      "\",\"width\":8,\"height\":4,\"pixel_format\":\"BGRA8\","
+                                                      "\"frame_rate\":30,\"shutter\":\"ROLLING\","
+                                                      "\"capture_moment\":\"UNKNOWN\""));
+    }
+    // A copied stream's factor is 1 at any downscale: its applied lens is the delivered one scaled.
+    CHECK_THAT(
+        records[0].json, Catch::Matchers::ContainsSubstring("\"preparation\":\"Copy\",\"undistortion_factor\":1,"));
+    CHECK_THAT(records[0].json, Catch::Matchers::ContainsSubstring("\"prepared_image_groups\":8,\"downscale\":2"));
 }
 
 TEST_CASE("Only the left stream's times are checked", "[unit][pose_provider]")
@@ -2479,7 +2759,8 @@ TEST_CASE("The run log records the setup, every input decision, each published e
                           "\"engine\":{\"adapter\":\"fake\",\"adapter_version\":\"1\",\"engine_library\":\"none\","
                           "\"engine_library_version\":\"none\",\"input_modes\":[\"Stereo\"],\"memory_kinds\":[\"Host\"],"
                           "\"pixel_formats\":[\"Gray8\"],\"distortion_models\":[\"None\"]},\"prepared_image_groups\":8,"
-                          "\"output_collection\":\"pose/run\",\"startup_timeout_ms\":30000,\"drain_timeout_ms\":5000}"));
+                          "\"downscale\":1,\"output_collection\":\"pose/run\",\"startup_timeout_ms\":30000,"
+                          "\"drain_timeout_ms\":5000}"));
 
     std::vector<std::string> read_frames;
     std::vector<std::string> admissions;

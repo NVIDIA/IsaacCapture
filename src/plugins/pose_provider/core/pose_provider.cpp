@@ -212,21 +212,18 @@ CheckedStream check_stream(const char* role, const camera::StreamDescription& st
 {
     const std::string name = stream_name(role, stream);
     const auto reject = [&](const char* what) { return std::invalid_argument(name + " " + what); };
-    if (stream.pixel_format != camera::PixelFormat::GRAY8)
+    if (stream.pixel_format != camera::PixelFormat::GRAY8 && stream.pixel_format != camera::PixelFormat::RGBA8 &&
+        stream.pixel_format != camera::PixelFormat::BGRA8)
     {
-        throw reject("is not Gray8");
+        throw reject("is not GRAY8, RGBA8 or BGRA8");
     }
     if (stream.width == 0 || stream.height == 0)
     {
         throw reject("has a zero width or height");
     }
-    if (stream.shutter != camera::Shutter::GLOBAL)
+    if (stream.shutter == camera::Shutter::UNKNOWN)
     {
-        throw reject(stream.shutter == camera::Shutter::ROLLING ? "has a rolling shutter" : "states no shutter");
-    }
-    if (stream.capture_moment == camera::CaptureMoment::UNKNOWN)
-    {
-        throw reject("states no timed event");
+        throw reject("states no shutter");
     }
     if (!std::isfinite(stream.frame_rate) || stream.frame_rate <= 0.0)
     {
@@ -299,6 +296,22 @@ CameraCalibration lens(const std::string& name, const camera::Intrinsics& intrin
     throw std::invalid_argument(name + " has a lens model that the camera interface does not name");
 }
 
+// @p lens for its image downscaled by @p factor: f / factor and, by the pixel-center rule, (c + 0.5) / factor - 0.5.
+// Distortion acts on normalized coordinates, so it is kept.
+CameraCalibration scaled_lens(CameraCalibration lens, uint32_t factor)
+{
+    if (factor == 1)
+    {
+        return lens; // Bit for bit: (c + 0.5) - 0.5 need not round back to c.
+    }
+    const double k = factor;
+    lens.fx /= k;
+    lens.fy /= k;
+    lens.cx = (lens.cx + 0.5) / k - 0.5;
+    lens.cy = (lens.cy + 0.5) / k - 0.5;
+    return lens;
+}
+
 // The source by its backend and device, or by its streams when it names no device.
 std::string source_name(const SourceDescription& source)
 {
@@ -318,10 +331,10 @@ double field_of_view_deg(double principal_point, double focal_length, uint32_t s
            180.0 / std::numbers::pi;
 }
 
-// The applied focal length over the delivered one.
-double undistortion_factor(const camera::StreamDescription& delivered, const StreamSetup& applied)
+// The applied focal length over the delivered one scaled to the prepared size.
+double undistortion_factor(const camera::StreamDescription& delivered, const StreamSetup& applied, uint32_t downscale)
 {
-    return applied.calibration.fx / delivered.intrinsics->fx;
+    return applied.calibration.fx / (delivered.intrinsics->fx / downscale);
 }
 
 // The applied field of view in degrees, horizontal then vertical, or nullopt for a lens with distortion, whose edge
@@ -340,7 +353,7 @@ std::optional<std::array<double, 2>> field_of_view(const StreamSetup& applied)
 // How a stream's pixels reach the engine.
 enum class StreamPreparation
 {
-    Copy, // The delivered rows, packed, with the delivered lens.
+    Copy, // The prepared rows, packed, with the delivered lens scaled to the prepared size.
     Undistort, // Remapped to the applied distortion-free calibration.
 };
 
@@ -357,20 +370,24 @@ const char* name(StreamPreparation preparation)
 }
 
 // The provider's own setup of one stream, which the engine API's StreamSetup does not carry: the delivered lens in the
-// engine's form, placed in Body, and how the stream's pixels reach the engine.
+// engine's form, placed in Body and scaled to the prepared size, and how the stream's pixels reach the engine.
 struct ProviderStreamSetup
 {
     CameraCalibration source_lens;
     StreamPreparation preparation = StreamPreparation::Copy;
 };
 
-// One stream's preparation: the setup its frames must match and, when it is undistorted, the map that does it.
+// One stream's preparation: what its frames must match and, when it is undistorted, the map that does it.
 struct PreparedStream
 {
     std::string name; // As stream_name() gives it.
     StreamId id;
-    ImageLayout layout; // Prepared and packed, at the delivered size.
+    ImageLayout delivered; // What each frame must be: size and format, with the packed stride as the least allowed.
+    ImageLayout layout; // Prepared and packed: Gray8 at the downscaled size.
+    uint32_t downscale = 1;
     std::optional<UndistortMap> map; // Absent when the stream is copied.
+    std::vector<std::byte> gray; // Packed at the delivered size, only for a stream that is not Gray8.
+    std::vector<std::byte> averaged; // Packed at the prepared size, only when downscale > 1.
     std::size_t size_bytes = 0; // width * height, packed.
     std::size_t offset = 0; // Of the stream's pixels within a slot.
 };
@@ -382,6 +399,76 @@ void copy_gray8(const ImageLayout& layout, const std::byte* source, uint32_t sou
     {
         std::copy_n(source + std::size_t{ row } * source_stride_bytes, layout.width,
                     output + std::size_t{ row } * layout.width);
+    }
+}
+
+// RGBA8 or BGRA8 rows, layout.stride_bytes apart, as packed Gray8: (77 R + 150 G + 29 B + 128) >> 8; alpha is not read.
+void luma_gray8(const ImageLayout& layout, const std::byte* source, std::byte* output)
+{
+    const std::size_t red = layout.format == PixelFormat::BGRA8 ? 2 : 0;
+    const std::size_t blue = 2 - red;
+    for (uint32_t row = 0; row < layout.height; ++row)
+    {
+        const std::byte* pixel = source + std::size_t{ row } * layout.stride_bytes;
+        std::byte* gray = output + std::size_t{ row } * layout.width;
+        for (uint32_t column = 0; column < layout.width; ++column, pixel += 4)
+        {
+            const uint32_t luma = 77 * std::to_integer<uint32_t>(pixel[red]) + 150 * std::to_integer<uint32_t>(pixel[1]) +
+                                  29 * std::to_integer<uint32_t>(pixel[blue]) + 128;
+            gray[column] = static_cast<std::byte>(luma >> 8);
+        }
+    }
+}
+
+// Each pixel of @p layout as the mean of the factor x factor block of @p source it covers, (sum + factor^2 / 2) /
+// factor^2; source columns and rows past the last whole block are not read.
+void box_average_gray8(
+    const ImageLayout& layout, uint32_t factor, const std::byte* source, uint32_t source_stride_bytes, std::byte* output)
+{
+    const uint32_t area = factor * factor;
+    for (uint32_t row = 0; row < layout.height; ++row)
+    {
+        for (uint32_t column = 0; column < layout.width; ++column)
+        {
+            const std::byte* block =
+                source + std::size_t{ row } * factor * source_stride_bytes + std::size_t{ column } * factor;
+            uint32_t sum = area / 2;
+            for (uint32_t y = 0; y < factor; ++y)
+            {
+                for (uint32_t x = 0; x < factor; ++x)
+                {
+                    sum += std::to_integer<uint32_t>(block[std::size_t{ y } * source_stride_bytes + x]);
+                }
+            }
+            output[std::size_t{ row } * layout.width + column] = static_cast<std::byte>(sum / area);
+        }
+    }
+}
+
+// @p image as @p stream's prepared pixels in @p output: gray, then averaged, then copied or remapped.
+void prepare_pixels(PreparedStream& stream, const StreamImage& image, std::byte* output)
+{
+    const std::byte* pixels = image.data;
+    uint32_t stride_bytes = image.layout.stride_bytes;
+    if (image.layout.format != PixelFormat::Gray8)
+    {
+        luma_gray8(image.layout, pixels, stream.gray.data());
+        pixels = stream.gray.data();
+        stride_bytes = stream.delivered.width;
+    }
+    if (stream.downscale > 1)
+    {
+        box_average_gray8(stream.layout, stream.downscale, pixels, stride_bytes, stream.averaged.data());
+        pixels = stream.averaged.data();
+        stride_bytes = stream.layout.width;
+    }
+    if (stream.map)
+    {
+        remap_gray8(*stream.map, pixels, stride_bytes, output);
+    }
+    else
+    {
+        copy_gray8(stream.layout, pixels, stride_bytes, output);
     }
 }
 
@@ -425,23 +512,43 @@ uint64_t missing_before(const std::optional<uint64_t>& next, uint64_t first, con
     return first - *next;
 }
 
+const char* name(PixelFormat format)
+{
+    switch (format)
+    {
+    case PixelFormat::Gray8:
+        return "Gray8";
+    case PixelFormat::BGR888:
+        return "BGR888";
+    case PixelFormat::RGBA8:
+        return "RGBA8";
+    case PixelFormat::BGRA8:
+        return "BGRA8";
+    case PixelFormat::NV12:
+        return "NV12";
+    }
+    return "unknown";
+}
+
 // Throws std::invalid_argument naming the stream when @p image cannot be read as one of @p stream's frames.
 void check_image(const PreparedStream& stream, const StreamImage& image)
 {
     const ImageLayout& layout = image.layout;
-    if (layout.format != PixelFormat::Gray8)
+    const ImageLayout& expected = stream.delivered;
+    if (layout.format != expected.format)
     {
-        throw std::invalid_argument(stream.name + ": frame is not Gray8");
+        throw std::invalid_argument(stream.name + ": frame is not " + name(expected.format));
     }
-    if (!canonical_size_bytes(layout) || layout.width != stream.layout.width || layout.height != stream.layout.height)
+    if (!canonical_size_bytes(layout) || layout.width != expected.width || layout.height != expected.height)
     {
         throw std::invalid_argument(
             stream.name + ": frame is " + std::to_string(layout.width) + "x" + std::to_string(layout.height) +
-            " with stride " + std::to_string(layout.stride_bytes) + ", not " + std::to_string(stream.layout.width) +
-            "x" + std::to_string(stream.layout.height) + " with stride at least " + std::to_string(stream.layout.width));
+            " with stride " + std::to_string(layout.stride_bytes) + ", not " + std::to_string(expected.width) + "x" +
+            std::to_string(expected.height) + " with stride at least " + std::to_string(expected.stride_bytes));
     }
-    // Preparation reads up to the last row's last pixel, so the last row's padding need not be there.
-    const std::size_t needed = std::size_t{ layout.stride_bytes } * (layout.height - 1) + layout.width;
+    // Preparation reads up to the last row's last pixel, so the last row's padding need not be there. The least stride
+    // allowed is a row's pixel bytes.
+    const std::size_t needed = std::size_t{ layout.stride_bytes } * (layout.height - 1) + expected.stride_bytes;
     const std::size_t readable = image.data != nullptr ? image.size_bytes : 0;
     if (readable < needed)
     {
@@ -572,22 +679,6 @@ const char* name(MemoryKind kind)
     return "unknown";
 }
 
-const char* name(PixelFormat format)
-{
-    switch (format)
-    {
-    case PixelFormat::Gray8:
-        return "Gray8";
-    case PixelFormat::BGR888:
-        return "BGR888";
-    case PixelFormat::RGBA8:
-        return "RGBA8";
-    case PixelFormat::NV12:
-        return "NV12";
-    }
-    return "unknown";
-}
-
 const char* name(DistortionModel model)
 {
     switch (model)
@@ -609,14 +700,15 @@ const char* name(DistortionModel model)
 // The Ready line's account of how a stream is prepared.
 std::string preparation_text(const camera::StreamDescription& delivered,
                              const StreamSetup& applied,
-                             StreamPreparation preparation)
+                             StreamPreparation preparation,
+                             uint32_t downscale)
 {
     std::array<char, 96> text{};
     const std::optional<std::array<double, 2>> view = field_of_view(applied);
     if (preparation == StreamPreparation::Undistort)
     {
         std::snprintf(text.data(), text.size(), "undistorted by factor %.3f, field of view %.1f x %.1f deg",
-                      undistortion_factor(delivered, applied), (*view)[0], (*view)[1]);
+                      undistortion_factor(delivered, applied, downscale), (*view)[0], (*view)[1]);
     }
     else if (view)
     {
@@ -626,27 +718,32 @@ std::string preparation_text(const camera::StreamDescription& delivered,
     {
         std::snprintf(text.data(), text.size(), "copied with its %s lens", name(applied.calibration.distortion));
     }
-    return text.data();
+    if (downscale == 1)
+    {
+        return text.data();
+    }
+    return "downscaled by " + std::to_string(downscale) + " to " + std::to_string(applied.layout.width) + "x" +
+           std::to_string(applied.layout.height) + ", " + text.data();
 }
 
-// The calibration setup applies for @p delivered_lens and the stream's preparation: that lens, checked, and Copy when
-// the engine lists its model, and otherwise its widest undistorted calibration and Undistort. Only membership decides,
-// and the model is never narrowed. Throws std::invalid_argument when the engine takes neither the model nor None, or
-// as either path does.
-std::pair<CameraCalibration, StreamPreparation> applied_calibration(const CameraCalibration& delivered_lens,
-                                                                    const camera::StreamDescription& delivered,
+// The calibration setup applies for @p source_lens, the delivered lens scaled to the prepared size @p width x
+// @p height, and the stream's preparation: that lens, checked, and Copy when the engine lists its model, and otherwise
+// its widest undistorted calibration and Undistort. Only membership decides, and the model is never narrowed. Throws
+// std::invalid_argument when the engine takes neither the model nor None, or as either path does.
+std::pair<CameraCalibration, StreamPreparation> applied_calibration(const CameraCalibration& source_lens,
+                                                                    uint32_t width,
+                                                                    uint32_t height,
                                                                     const EngineCapabilities& capabilities)
 {
-    const DistortionModel model = delivered_lens.distortion;
+    const DistortionModel model = source_lens.distortion;
     if (capabilities.distortion_models.contains(model))
     {
-        check_lens(delivered_lens);
-        return { delivered_lens, StreamPreparation::Copy };
+        check_lens(source_lens);
+        return { source_lens, StreamPreparation::Copy };
     }
     if (capabilities.distortion_models.contains(DistortionModel::None))
     {
-        return { widest_undistorted_calibration(delivered_lens, delivered.width, delivered.height),
-                 StreamPreparation::Undistort };
+        return { widest_undistorted_calibration(source_lens, width, height), StreamPreparation::Undistort };
     }
     throw std::invalid_argument(std::string("the engine does not take ") + name(model) +
                                 (model == DistortionModel::None ? "" : " or None") + " distortion");
@@ -1033,14 +1130,15 @@ struct ProviderSetup
     std::array<ProviderStreamSetup, 2> streams;
 };
 
-// Prepares camera frames as engine image groups: checks each stream against the setup, copies or undistorts it into
-// provider-owned packed storage and releases the frame, and counts the captures lost on the way. The control thread
-// makes every call. It shares stream_name() and ProviderSetup with setup resolution, which is why it is in this file.
+// Prepares camera frames as engine image groups: checks each stream's image against the stream's description, converts
+// it to gray and downscales it, then copies or undistorts it into provider-owned packed storage and releases the frame,
+// and counts the captures lost on the way. The control thread makes every call. It shares stream_name() and
+// ProviderSetup with setup resolution, which is why it is in this file.
 class PoseInputAdapter
 {
 public:
     // Builds the map of each stream that is undistorted, and the storage.
-    PoseInputAdapter(const SourceDescription& source, const ProviderSetup& setup);
+    PoseInputAdapter(const SourceDescription& source, const ProviderSetup& setup, uint32_t downscale);
 
     // The frame as the next image group, or nullopt when the engine holds every slot, which counts a dropped frame.
     // Captures missing before it count as lost. The frame is released on every path. Throws std::invalid_argument as
@@ -1065,7 +1163,7 @@ private:
     std::optional<AnchorTimes> last_anchor_;
 };
 
-PoseInputAdapter::PoseInputAdapter(const SourceDescription& source, const ProviderSetup& setup)
+PoseInputAdapter::PoseInputAdapter(const SourceDescription& source, const ProviderSetup& setup, uint32_t downscale)
 {
     const std::array<const camera::StreamDescription*, 2> delivered{ &source.left, &source.right };
     const std::array<const char*, 2> roles{ "left", "right" };
@@ -1073,10 +1171,24 @@ PoseInputAdapter::PoseInputAdapter(const SourceDescription& source, const Provid
     for (std::size_t i = 0; i < streams_.size(); ++i)
     {
         const StreamSetup& applied = setup.engine.streams.at(i);
+        const camera::StreamDescription& description = *delivered[i];
         PreparedStream& stream = streams_[i];
-        stream.name = stream_name(roles[i], *delivered[i]);
+        stream.name = stream_name(roles[i], description);
         stream.id = applied.id;
+        // Setup takes only formats with an exact form.
+        const PixelFormat format = exact_format(description.pixel_format).value();
+        stream.delivered = ImageLayout{ description.width, description.height, format,
+                                        description.width * (format == PixelFormat::Gray8 ? 1 : 4) };
         stream.layout = applied.layout;
+        stream.downscale = downscale;
+        if (format != PixelFormat::Gray8)
+        {
+            stream.gray.resize(std::size_t{ description.width } * description.height);
+        }
+        if (downscale > 1)
+        {
+            stream.averaged.resize(std::size_t{ applied.layout.width } * applied.layout.height);
+        }
         if (setup.streams[i].preparation == StreamPreparation::Undistort)
         {
             stream.map = make_undistort_map(
@@ -1114,16 +1226,7 @@ std::optional<EngineImageGroup> PoseInputAdapter::prepare(StereoFrame frame, Pro
     }
     for (std::size_t i = 0; i < streams_.size(); ++i)
     {
-        const PreparedStream& stream = streams_[i];
-        std::byte* const output = slot->pixels.data() + stream.offset;
-        if (stream.map)
-        {
-            remap_gray8(*stream.map, images[i]->data, images[i]->layout.stride_bytes, output);
-        }
-        else
-        {
-            copy_gray8(stream.layout, images[i]->data, images[i]->layout.stride_bytes, output);
-        }
+        prepare_pixels(streams_[i], *images[i], slot->pixels.data() + streams_[i].offset);
     }
     frame.release();
     slot->held.store(true, std::memory_order_relaxed);
@@ -1364,7 +1467,7 @@ void RunLog::setup(const ProviderConfig& config,
         transform_field(json_, "T_body_camera", calibration.T_body_camera);
         json_ += '}';
         field(json_, "preparation", setup.streams.at(i).preparation);
-        field(json_, "undistortion_factor", undistortion_factor(*delivered.at(i), stream));
+        field(json_, "undistortion_factor", undistortion_factor(*delivered.at(i), stream, config.downscale));
         if (const std::optional<std::array<double, 2>> view = field_of_view(stream))
         {
             field_array(json_, "field_of_view_deg", *view);
@@ -1389,6 +1492,7 @@ void RunLog::setup(const ProviderConfig& config,
     json_ += '}';
 
     field(json_, "prepared_image_groups", kPreparedGroups);
+    field(json_, "downscale", config.downscale);
     field(json_, "output_collection", config.output_collection);
     field(json_, "startup_timeout_ms", config.startup_timeout.count());
     field(json_, "drain_timeout_ms", config.drain_timeout.count());
@@ -1553,6 +1657,11 @@ PoseProvider::PoseProvider(ProviderConfig config,
         throw std::invalid_argument("output_collection must be at most " + std::to_string(kMaxOutputCollectionBytes) +
                                     " bytes, not " + std::to_string(config_.output_collection.size()));
     }
+    if (config_.downscale == 0 || config_.downscale > kMaxDownscale)
+    {
+        throw std::invalid_argument("downscale must be in [1, " + std::to_string(kMaxDownscale) + "], not " +
+                                    std::to_string(config_.downscale));
+    }
     startup_deadline_ = Clock::now() + config_.startup_timeout;
     status_.startup_timeout = config_.startup_timeout;
     status_.drain_timeout = config_.drain_timeout;
@@ -1663,7 +1772,9 @@ std::chrono::milliseconds PoseProvider::wait_timeout() const
 
 ProviderSetup PoseProvider::resolve_pose_setup(const SourceDescription& source,
                                                const EngineCapabilities& capabilities,
-                                               const EngineIdentity& identity)
+                                               const EngineIdentity& identity,
+                                               uint32_t downscale,
+                                               const std::string& engine_settings)
 {
     // Generic validation, before the engine's own and before the undistortion search.
     if (!capabilities.input_modes.contains(InputMode::Stereo) || !capabilities.memory_kinds.contains(MemoryKind::Host) ||
@@ -1679,20 +1790,23 @@ ProviderSetup PoseProvider::resolve_pose_setup(const SourceDescription& source,
     setup.engine.memory_kind = MemoryKind::Host;
     setup.engine.body_frame = kBodyFrame;
     setup.engine.engine_identity = identity;
+    setup.engine.engine_settings = engine_settings;
     // Body is the left eye's optical frame, wherever the rig's own reference is.
     const Transform T_body_rig = inverse(checked[0].T_rig_camera);
     for (uint32_t i = 0; i < checked.size(); ++i)
     {
         const camera::StreamDescription& delivered = checked[i].description;
+        const uint32_t width = delivered.width / downscale;
+        const uint32_t height = delivered.height / downscale;
         StreamSetup stream;
         stream.id = StreamId{ i };
-        stream.layout = ImageLayout{ delivered.width, delivered.height, PixelFormat::Gray8, delivered.width };
+        stream.layout = ImageLayout{ width, height, PixelFormat::Gray8, width };
         stream.rate_hz = delivered.frame_rate;
-        const CameraCalibration source_lens =
-            lens(checked[i].name, *delivered.intrinsics, compose(T_body_rig, checked[i].T_rig_camera));
+        const CameraCalibration source_lens = scaled_lens(
+            lens(checked[i].name, *delivered.intrinsics, compose(T_body_rig, checked[i].T_rig_camera)), downscale);
         try
         {
-            auto [calibration, preparation] = applied_calibration(source_lens, delivered, capabilities);
+            auto [calibration, preparation] = applied_calibration(source_lens, width, height, capabilities);
             stream.calibration = std::move(calibration);
             setup.streams[i] = ProviderStreamSetup{ source_lens, preparation };
         }
@@ -1806,7 +1920,8 @@ void PoseProvider::prepare()
     std::unique_ptr<ProviderSetup> setup;
     try
     {
-        setup = std::make_unique<ProviderSetup>(resolve_pose_setup(*source_, capabilities, identity));
+        setup = std::make_unique<ProviderSetup>(
+            resolve_pose_setup(*source_, capabilities, identity, config_.downscale, config_.engine_settings));
     }
     catch (const std::invalid_argument& e)
     {
@@ -1829,7 +1944,7 @@ void PoseProvider::prepare()
         return;
     }
     setup_ = std::move(setup);
-    input_ = std::make_unique<PoseInputAdapter>(*source_, *setup_);
+    input_ = std::make_unique<PoseInputAdapter>(*source_, *setup_, config_.downscale);
     if (session_)
     {
         try
@@ -1967,11 +2082,11 @@ void PoseProvider::enter(ProviderState state)
     {
         const StreamSetup& left = setup_->engine.streams[0];
         const StreamSetup& right = setup_->engine.streams[1];
-        logger->info("Ready: {}, session '{}', Body {}; left eye '{}' as stream {}: {}; right eye '{}' as stream {}: {}",
-                     source_name(*source_), source_->session_id, setup_->engine.body_frame, source_->left.id,
-                     left.id.value, preparation_text(source_->left, left, setup_->streams[0].preparation),
-                     source_->right.id, right.id.value,
-                     preparation_text(source_->right, right, setup_->streams[1].preparation));
+        logger->info(
+            "Ready: {}, session '{}', Body {}; left eye '{}' as stream {}: {}; right eye '{}' as stream {}: {}",
+            source_name(*source_), source_->session_id, setup_->engine.body_frame, source_->left.id, left.id.value,
+            preparation_text(source_->left, left, setup_->streams[0].preparation, config_.downscale), source_->right.id,
+            right.id.value, preparation_text(source_->right, right, setup_->streams[1].preparation, config_.downscale));
         break;
     }
     case ProviderState::Running:

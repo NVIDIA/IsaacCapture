@@ -48,9 +48,10 @@ namespace camera = core::camera;
 
 constexpr uint32_t kWidth = 8;
 constexpr uint32_t kHeight = 4;
-constexpr uint32_t kOffset = 16; // Bytes before the plane in each slot.
+constexpr uint32_t kOffset = 16; // Bytes before the first plane in each slot.
 constexpr uint32_t kStride = 32; // Padded rows, wide enough for BGRA8.
-constexpr uint64_t kSlotBytes = kOffset + kStride * kHeight;
+// With room for NV12's chroma rows after its luma.
+constexpr uint64_t kSlotBytes = kOffset + kStride * (kHeight + kHeight / 2);
 constexpr uint32_t kSlots = 4;
 constexpr auto kWait = 5s;
 
@@ -122,7 +123,8 @@ private:
     std::optional<std::string> previous_;
 };
 
-// Streams GROUP/cam0 and GROUP/cam1 at 60 Hz, each plane kOffset bytes into its slot with padded rows.
+// Streams GROUP/cam0 and GROUP/cam1 at 60 Hz, the first plane kOffset bytes into its slot and NV12's chroma after its
+// luma, rows padded.
 camera::GroupDescription stereo_group(const std::string& id, camera::PixelFormat format = camera::PixelFormat::GRAY8)
 {
     camera::GroupDescription group;
@@ -135,8 +137,9 @@ camera::GroupDescription stereo_group(const std::string& id, camera::PixelFormat
         stream.pixel_format = format;
         stream.width = kWidth;
         stream.height = kHeight;
-        stream.plane_count = 1;
+        stream.plane_count = camera::plane_count_of(format);
         stream.planes[0] = { kOffset, kStride };
+        stream.planes[1] = { kOffset + kStride * kHeight, kStride };
         stream.slot_bytes = kSlotBytes;
         stream.slot_count = kSlots;
         stream.frame_rate = 60.0;
@@ -484,9 +487,9 @@ TEST_CASE("A group that a named camera plugin publishes but the input cannot rea
     }
     SECTION("a stream's format has no exact form")
     {
-        plugin.emplace(path, stereo_group("head", camera::PixelFormat::BGRA8));
+        plugin.emplace(path, stereo_group("head", camera::PixelFormat::NV12));
         input = make_camera_reader_input(named_source(path));
-        reason = "camera group 'head' has stream 'head/cam1' in BGRA8, which has no exact form here";
+        reason = "camera group 'head' has stream 'head/cam1' in NV12, which has no exact form here";
     }
 
     CHECK(failure(*input) == reason);
@@ -496,8 +499,13 @@ TEST_CASE("A group that a named camera plugin publishes but the input cannot rea
 TEST_CASE("A frame has its left image's capture number and its times, and a frame set without a capture time is lost",
           "[unit][pose_provider]")
 {
+    // With the bytes of a row's pixels.
+    const auto [format, frame_format, row_bytes] = GENERATE(table<camera::PixelFormat, PixelFormat, uint32_t>(
+        { { camera::PixelFormat::GRAY8, PixelFormat::Gray8, kWidth },
+          { camera::PixelFormat::RGBA8, PixelFormat::RGBA8, 4 * kWidth },
+          { camera::PixelFormat::BGRA8, PixelFormat::BGRA8, 4 * kWidth } }));
     TemporaryDirectory directory;
-    Plugin plugin(directory.socket_path());
+    Plugin plugin(directory.socket_path(), stereo_group("head", format));
     const std::unique_ptr<ICameraInput> input = make_camera_reader_input(named_source(directory.socket_path()));
 
     // Device times in stream order; the left eye is the second stream.
@@ -510,9 +518,9 @@ TEST_CASE("A frame has its left image's capture number and its times, and a fram
         {
             CHECK(image->layout.width == kWidth);
             CHECK(image->layout.height == kHeight);
-            CHECK(image->layout.format == PixelFormat::Gray8);
+            CHECK(image->layout.format == frame_format);
             CHECK(image->layout.stride_bytes == kStride);
-            CHECK(image->size_bytes == kStride * (kHeight - 1) + kWidth);
+            CHECK(image->size_bytes == kStride * (kHeight - 1) + row_bytes);
             CHECK(image->data[-1] == std::byte{ 0xee });
             CHECK(image->local_common_clock_ns == 0);
         }

@@ -28,7 +28,7 @@ struct UndistortMap
 };
 
 /**
- * @brief The map from the delivered lens @p source to the distortion-free @p output: cv::initUndistortRectifyMap's
+ * @brief The map from the source lens @p source to the distortion-free @p output: cv::initUndistortRectifyMap's
  * map with R = I. Reads only the pinhole and distortion fields.
  *
  * @throws std::invalid_argument for a zero dimension, an @p output with distortion, a focal length that is not
@@ -48,7 +48,7 @@ UndistortMap make_undistort_map(const CameraCalibration& source,
 void check_lens(const CameraCalibration& lens);
 
 /**
- * @brief The applied calibration for the delivered lens @p source: distortion None, the source principal point and
+ * @brief The applied calibration for the source lens @p source: distortion None, the source principal point and
  * T_body_camera, and the source focal lengths times a factor whose map is valid: the smallest that a search from
  * factor 1 finds, to a relative 1e-6, by halving or doubling and then bisecting. A map is valid when it lies within
  * [0, width - 1] x [0, height - 1] and does not fold: in each 2x2 cell of output pixels, the two triangles on either
