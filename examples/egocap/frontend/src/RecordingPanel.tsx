@@ -317,21 +317,31 @@ export function RecordingPanel({
   const batchId = recordingSnapshot?.batchId ?? null;
   const episodeId = recordingSnapshot?.currentEpisodeId ?? null;
 
+  // Whether the last start this page sent was accepted: a press kept for that take is sent to no other.
+  const ownStartAccepted = useRef(false);
   const handleStart = useCallback(() => {
     if (!eligibility.startEpisode.allowed || batchId === null) return;
     const target: RecordingBatchIdentity = { batchId };
-    void runCommand("starting", () => actions.onStartEpisode?.(target));
+    ownStartAccepted.current = false;
+    void runCommand("starting", () =>
+      actions.onStartEpisode?.(target).then((result) => {
+        ownStartAccepted.current = result.outcome === "ok";
+        return result;
+      }),
+    );
   }, [eligibility, batchId, actions, runCommand]);
 
   // The take runs from the press, and the page says REC, while the start command is still unanswered: the
   // backend takes no second command until then. A Stop or a Discard pressed in that window is kept and sent as
-  // soon as the start is answered, so that no press on a take shown as recording is lost.
+  // soon as the start is answered, so that no press on a take shown as recording is lost. The first press is
+  // the one kept, as on a take whose start is answered: there the first command is under way when the second
+  // key is pressed, and the second does nothing.
   const [afterStart, setAfterStart] = useState<"stop" | "discard" | null>(null);
   const heldForStart = ui.phase === "starting" && takingData(recordingSnapshot) && operatorToken !== null && controlToken !== null;
 
   const handleStopSave = useCallback(() => {
     if (heldForStart) {
-      setAfterStart("stop");
+      setAfterStart((kept) => kept ?? "stop");
       return;
     }
     if (!eligibility.stopEpisode.allowed || batchId === null || episodeId === null) return;
@@ -342,7 +352,7 @@ export function RecordingPanel({
   // The `a` shortcut and Discard button both act directly, with no confirmation dialog.
   const handleDiscard = useCallback(() => {
     if (heldForStart) {
-      setAfterStart("discard");
+      setAfterStart((kept) => kept ?? "discard");
       return;
     }
     if (!eligibility.discardEpisode.allowed || batchId === null || episodeId === null) return;
@@ -351,10 +361,11 @@ export function RecordingPanel({
   }, [heldForStart, eligibility, batchId, episodeId, actions, runCommand]);
 
   // Sends the Stop or the Discard that was pressed before the start was answered. A start that was refused
-  // after all left no take, so the press is dropped with it.
+  // after all left no take, so the press is dropped with it, also when another take is being recorded by then
+  // (one a calibration tool or another page started): the press was not made on that one.
   useEffect(() => {
     if (afterStart === null || ui.phase === "starting") return;
-    if (ui.phase !== "recording") {
+    if (ui.phase !== "recording" || !ownStartAccepted.current) {
       setAfterStart(null);
       return;
     }

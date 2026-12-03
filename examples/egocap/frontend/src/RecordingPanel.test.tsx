@@ -495,6 +495,50 @@ describe("RecordingPanel", () => {
       expect(onStopEpisode).not.toHaveBeenCalled();
     });
 
+    it.each([
+      ["Stop then Discard saves the take", "w", "a", "stop"],
+      ["Discard then Stop discards the take", "a", "w", "discard"],
+    ])("keeps the first of two presses, as on a take whose start is answered: %s", async (_name, first, second, sent) => {
+      const onStopEpisode = vi.fn().mockReturnValue(new Promise(() => {}));
+      const onDiscardEpisode = vi.fn().mockReturnValue(new Promise(() => {}));
+      const { show, answer } = await pressedAndHeld({ onStopEpisode, onDiscardEpisode });
+      show(held());
+      await act(async () => {
+        fireEvent.keyDown(window, { key: first });
+      });
+      await act(async () => {
+        fireEvent.keyDown(window, { key: second });
+      });
+      expect(screen.getByRole("status").textContent).toMatch(sent === "stop" ? /^Stop pressed/ : /^Discard pressed/);
+      await act(async () => {
+        show(started());
+        answer({ outcome: "ok", reason: null });
+      });
+      expect(onStopEpisode).toHaveBeenCalledTimes(sent === "stop" ? 1 : 0);
+      expect(onDiscardEpisode).toHaveBeenCalledTimes(sent === "discard" ? 1 : 0);
+    });
+
+    it("does not send the press to another take that is being recorded when the start is refused", async () => {
+      const onStopEpisode = vi.fn();
+      const onDiscardEpisode = vi.fn();
+      const { show, answer } = await pressedAndHeld({ onStopEpisode, onDiscardEpisode });
+      show(held());
+      await act(async () => {
+        fireEvent.keyDown(window, { key: "a" });
+      });
+      // The start is refused, and the snapshot at that instant shows a take this page did not start.
+      await act(async () => {
+        show(activeSnapshot({ episodePhase: "RECORDING", currentEpisodeId: "another", currentEpisodeElapsedMs: 300, readyToRecord: false }));
+      });
+      await act(async () => {
+        answer({ outcome: "rejected", reason: "Another recording command is still running; try again in a moment." });
+      });
+      expect(document.querySelector(".recording-phase-badge")?.textContent).toBe("Recording");
+      expect(onDiscardEpisode).not.toHaveBeenCalled();
+      expect(onStopEpisode).not.toHaveBeenCalled();
+      expect(screen.queryByText(/Discard pressed/)).toBeNull();
+    });
+
     it("drops the press with a start that is refused after all", async () => {
       const onStopEpisode = vi.fn();
       const { show, answer } = await pressedAndHeld({ onStopEpisode });

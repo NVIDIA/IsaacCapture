@@ -149,7 +149,7 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
   with the refusal: after a refused stop the backend no longer says the take is ending, the take is `REC` again
   with its timer running, and Stop can be pressed again. The backend takes no second command while a start is
   unanswered, so a Stop or a Discard pressed while such a take already shows `REC` is kept, said under the
-  buttons, and sent as soon as the start is answered; it is dropped if the start is refused. A voice command
+  buttons, and sent as soon as the start is answered; of two presses the first is the one kept, as on a take whose start is answered, and it is dropped if the start is refused, whatever is being recorded by then. A voice command
   in that window is not kept: it is answered with why it cannot run yet.
 - **Start-of-day rail (under the header).** Station, Devices, Record and Wrap up, each done, needing attention, still
   to do, or not needed for this station, with a short reason (`StepRail.tsx`). The first step that is neither done nor
