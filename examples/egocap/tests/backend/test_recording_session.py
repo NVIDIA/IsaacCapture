@@ -332,6 +332,32 @@ async def test_real_capture_callback_to_zarr_round_trip(tmp_path: Path):
     await coordinator.close()
 
 
+async def test_a_new_capture_sessions_descriptor_is_checked_in_a_recording_session_that_stayed_open(tmp_path):
+    coordinator = make_coordinator(tmp_path, numeric_sources=(PICO_CONTROLLER_SPEC, MANUS_GLOVE_SPEC))
+    await coordinator.open()
+    coordinator.set_task("t")
+    first = await coordinator.start_episode()
+    coordinator.on_capture_frame(_fake_tracking_frame(head_x=1.0, capture_time_ns=1_000_000_000))
+    assert (await coordinator.stop_episode(first.episode_id)).disposition is Disposition.KEPT
+    # Capture was restarted between the takes; the batch, and so the recording session, stayed as it was. The new
+    # capture session describes its tracking in a way the conversion does not support.
+    second = await coordinator.start_episode()
+    other = dataclasses.replace(_tracking_descriptor(), fields=_tracking_descriptor().fields[:-1])
+    unsupported = dataclasses.replace(
+        _fake_tracking_frame(head_x=2.0, capture_time_ns=2_000_000_000), description=other
+    )
+    coordinator.on_capture_frame(unsupported)
+    assert coordinator._tracking_supported is False
+    assert "tracking descriptor unsupported for recording" in coordinator._last_issue
+    # The descriptor it supports is accepted again when it comes back.
+    coordinator.on_capture_frame(_fake_tracking_frame(head_x=3.0, capture_time_ns=3_000_000_000))
+    assert coordinator._tracking_supported is True
+    result = await coordinator.stop_episode(second.episode_id)
+    group = zarr.open_group(str(result.final_path), mode="r")
+    assert list(group["pico_controller"]["head_pose"][:, 0, 3]) == [3.0]
+    await coordinator.close()
+
+
 async def test_ingress_failure_during_recording_cannot_result_in_a_false_kept(tmp_path: Path):
     """The single most important regression in this round: a real
     pipeline-level failure (here, a tracking payload the real decoder

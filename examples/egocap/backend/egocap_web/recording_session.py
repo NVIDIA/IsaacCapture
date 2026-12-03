@@ -315,6 +315,10 @@ class RecordingSessionCoordinator:
         # reset whenever a fresh RecordingService instance is opened.
         self._tracking_descriptor_checked = False
         self._tracking_supported = False
+        # The descriptor that was checked last. A recording session can outlive the capture session it began
+        # with (capture is restarted for another glove pair check, or after it stopped), and each capture
+        # session brings a descriptor of its own.
+        self._checked_descriptor: Any = None
         # Registered synchronously at the top of close(), before any await
         # -- blocks further admission (open/set_task/start/.../new_batch)
         # immediately, and lets a second concurrent close() call join the
@@ -1253,9 +1257,11 @@ class RecordingSessionCoordinator:
     def on_capture_frame(self, frame: CaptureFrame) -> None:
         """Offers one raw tracking frame to the currently-active take's
         ingress, if any -- never blocks, never converts/decodes here (see
-        ``RecordingIngress``). Validates the descriptor once per attempt;
-        a descriptor mismatch permanently disables recording tracking data
-        for this attempt (the primary gate is the injected
+        ``RecordingIngress``). Validates the descriptor once per recording
+        session and again whenever a frame brings another one, which is
+        what a new capture session does while the recording session stays
+        open; a descriptor mismatch disables recording tracking data
+        until then (the primary gate is the injected
         ``readiness_check`` at ``start_episode`` time, see
         ``_open_storage_if_needed``/``start_episode`` -- this is a
         defensive backstop for a descriptor that changes mid-attempt,
@@ -1270,8 +1276,12 @@ class RecordingSessionCoordinator:
         if self._current_ingress is None:
             return
         self._check_still_ready_while_recording()
-        if not self._tracking_descriptor_checked:
+        description = frame.description
+        # One capture session hands every frame the same object, so the comparison is made only when it changed.
+        changed = description is not self._checked_descriptor and description != self._checked_descriptor
+        if not self._tracking_descriptor_checked or changed:
             self._tracking_descriptor_checked = True
+            self._checked_descriptor = description
             try:
                 validate_tracking_descriptor(frame.description)
                 self._tracking_supported = True
