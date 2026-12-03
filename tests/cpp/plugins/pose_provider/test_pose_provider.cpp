@@ -505,10 +505,11 @@ void check_clean_finish(PoseProvider& provider, Script& script)
 
 constexpr uint32_t kPaddedStride = 11;
 
-// 8x4 Gray8 rows kPaddedStride bytes apart at level base + 9 x + 20 y, with every padding byte at 255.
+// 8x4 Gray8 rows kPaddedStride bytes apart at level base + 9 x + 20 y, with every padding byte at 255. The bytes end
+// with the last row's pixels, where a camera's plane may end.
 std::vector<std::byte> padded_ramp(int base)
 {
-    std::vector<std::byte> bytes(kPaddedStride * 4, std::byte{ 255 });
+    std::vector<std::byte> bytes(kPaddedStride * 3 + 8, std::byte{ 255 });
     for (uint32_t y = 0; y < 4; ++y)
     {
         for (uint32_t x = 0; x < 8; ++x)
@@ -1741,6 +1742,12 @@ TEST_CASE("A frame that cannot be prepared fails the run with InputPreparation, 
           "left eye 'fake/left': frame is 8x4 with stride 7, not 8x4 with stride at least 8" },
         { [](FakeCameraSource&, FakeFrame& f) { f.right_bytes.resize(31); },
           "right eye 'fake/right': frame has 31 readable bytes; its layout needs 32" },
+        { [](FakeCameraSource&, FakeFrame& f)
+          {
+              f = padded_frame(2);
+              f.left_bytes.pop_back();
+          },
+          "left eye 'fake/left': frame has 40 readable bytes; its layout needs 41" },
         { [](FakeCameraSource&, FakeFrame& f) { f.left.local_common_clock_ns.reset(); },
           "left eye 'fake/left': frame lacks a common-clock or device-clock time" },
         { [](FakeCameraSource&, FakeFrame& f) { f.left.raw_device_clock_ns.reset(); },

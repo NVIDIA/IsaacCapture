@@ -23,6 +23,7 @@
 #include <mutex>
 #include <optional>
 #include <poll.h>
+#include <span>
 #include <stdexcept>
 #include <stop_token>
 #include <string>
@@ -318,16 +319,16 @@ void run_connect_thread(std::stop_token stop, CameraSource source, std::shared_p
     notify(wake);
 }
 
-// One stream's image of a frame set with a capture time.
+// One stream's image of a frame set with a capture time. Its bytes run from the first row to the last row's pixels.
 StreamImage stream_image(const camera::ImageView& view, int64_t capture_ns)
 {
     const camera::StreamDescription& stream = *view.stream;
-    const camera::PlaneLayout& plane = stream.planes[0];
+    const std::span<const std::byte> plane = view.plane(0);
     StreamImage image;
-    image.layout =
-        ImageLayout{ stream.width, stream.height, exact_format(stream.pixel_format).value(), plane.stride_bytes };
-    image.data = view.data.data() + plane.offset_bytes;
-    image.size_bytes = view.data.size() - plane.offset_bytes;
+    image.layout = ImageLayout{ stream.width, stream.height, exact_format(stream.pixel_format).value(),
+                                stream.planes[0].stride_bytes };
+    image.data = plane.data();
+    image.size_bytes = plane.size();
     image.local_common_clock_ns = capture_ns;
     image.raw_device_clock_ns = known_time(view.info.device_time_ns);
     return image;

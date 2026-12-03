@@ -513,7 +513,7 @@ TEST_CASE("A frame has its left image's capture number and its times, and a fram
             CHECK(image->layout.height == kHeight);
             CHECK(image->layout.format == PixelFormat::Gray8);
             CHECK(image->layout.stride_bytes == kStride);
-            CHECK(image->size_bytes == kSlotBytes - kOffset);
+            CHECK(image->size_bytes == kStride * (kHeight - 1) + kWidth);
             CHECK(image->data[-1] == std::byte{ 0xee });
             CHECK(image->local_common_clock_ns == 0);
         }

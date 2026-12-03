@@ -385,19 +385,20 @@ void check_image(const PreparedStream& stream, const StreamImage& image)
     {
         throw std::invalid_argument(stream.name + ": frame is not Gray8");
     }
-    const std::optional<std::size_t> needed = canonical_size_bytes(layout);
-    if (!needed || layout.width != stream.layout.width || layout.height != stream.layout.height)
+    if (!canonical_size_bytes(layout) || layout.width != stream.layout.width || layout.height != stream.layout.height)
     {
         throw std::invalid_argument(
             stream.name + ": frame is " + std::to_string(layout.width) + "x" + std::to_string(layout.height) +
             " with stride " + std::to_string(layout.stride_bytes) + ", not " + std::to_string(stream.layout.width) +
             "x" + std::to_string(stream.layout.height) + " with stride at least " + std::to_string(stream.layout.width));
     }
+    // Preparation reads up to the last row's last pixel, so the last row's padding need not be there.
+    const std::size_t needed = std::size_t{ layout.stride_bytes } * (layout.height - 1) + layout.width;
     const std::size_t readable = image.data != nullptr ? image.size_bytes : 0;
-    if (readable < *needed)
+    if (readable < needed)
     {
         throw std::invalid_argument(stream.name + ": frame has " + std::to_string(readable) +
-                                    " readable bytes; its layout needs " + std::to_string(*needed));
+                                    " readable bytes; its layout needs " + std::to_string(needed));
     }
 }
 
