@@ -19,7 +19,6 @@ import type {
   CalibrationRecordingRequest,
   CameraJob,
   CameraSolveRequest,
-  InstallBatchOutcome,
   RectificationCamera,
   RectificationListing,
   RectificationPlanChange,
@@ -50,19 +49,16 @@ export class RectificationRefusal extends SettingsHttpError {
 
 /**
  * A refused install of a camera calibration. An install of two parts can write the first and fail on the second:
- * the refusal then names what did go in, and what that meant for the recording batch.
+ * the refusal then names what did go in. What that meant for the recording batch is in its sentence.
  */
 export class InstallRefusal extends SettingsHttpError {
   /** The files installed from the solve so far, by base name, when the refusal says; null when it does not. */
   readonly installed: string[] | null;
-  /** What became of the recording batch for the part that went in; null when the refusal does not say. */
-  readonly recordingBatch: InstallBatchOutcome | null;
 
   /** Keep the public reason, the status it came with, and what the refusal says was installed all the same. */
-  constructor(message: string, status: number, installed: string[] | null, recordingBatch: InstallBatchOutcome | null) {
+  constructor(message: string, status: number, installed: string[] | null) {
     super(message, status);
     this.installed = installed;
-    this.recordingBatch = recordingBatch;
   }
 }
 
@@ -292,11 +288,10 @@ export function fetchPickedFrame(controlToken: string, index: number, signal?: A
  * the solve the operator reviewed, as for a picked frame; a field left undefined is not sent. Rejects with an
  * `InstallRefusal`, which names what a refused install wrote before it failed. */
 export function installCameraCalibration(controlToken: string, operator: string, what: CalibrationPart[], solve?: string): Promise<CameraJob> {
-  /** The refusal with what its body says was installed and what became of the recording batch. */
+  /** The refusal with what its body says was installed. */
   const refusal = async (response: Response) => {
     const { detail, body } = await refusalOf(response);
-    const batch = body.recording_batch;
-    return new InstallRefusal(detail, response.status, isTextList(body.installed) ? body.installed : null, typeof batch === "object" && batch !== null ? (batch as InstallBatchOutcome) : null);
+    return new InstallRefusal(detail, response.status, isTextList(body.installed) ? body.installed : null);
   };
   return change("/camera/install", controlToken, { operator, what, solve }, parseJob, { refusal });
 }

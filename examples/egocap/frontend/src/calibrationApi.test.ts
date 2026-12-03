@@ -313,20 +313,22 @@ describe("the camera solve", () => {
     await expect(fetchCameraJob("tok")).rejects.toThrow(new SettingsHttpError("HTTP 502", 502));
   });
 
-  it("carries what a refused install wrote before it failed, and what became of the recording batch", async () => {
+  it("carries what a refused install wrote before it failed; what became of the recording batch is in its sentence", async () => {
     const batch = { ended: true, new_batch_needed: false, note: "A new batch was started, so the takes recorded from now on carry this calibration." };
     const detail = `the calibration could not be written; head_camera_intrinsics.json was installed before that. ${batch.note}`;
     stubFetch(503, { detail, installed: ["head_camera_intrinsics.json"], recording_batch: batch });
     const partly = await installCameraCalibration("tok", "alex", ["extrinsics"]).catch((error: unknown) => error);
     expect(partly).toBeInstanceOf(InstallRefusal);
-    expect(partly).toMatchObject({ message: detail, status: 503, installed: ["head_camera_intrinsics.json"], recordingBatch: batch });
-    // A refusal that wrote nothing says nothing of either, and neither does one whose body is not what is expected.
+    expect(partly).toMatchObject({ message: detail, status: 503, installed: ["head_camera_intrinsics.json"] });
+    // The page shows the sentence, which says what became of the batch: the refusal carries no second copy of it.
+    expect(partly).not.toHaveProperty("recordingBatch");
+    // A refusal that wrote nothing names no file, and neither does one whose body is not what is expected.
     stubFetch(409, { detail: "this solve is already being installed" });
-    await expect(installCameraCalibration("tok", "alex", ["intrinsics"])).rejects.toMatchObject({ status: 409, installed: null, recordingBatch: null });
+    await expect(installCameraCalibration("tok", "alex", ["intrinsics"])).rejects.toMatchObject({ status: 409, installed: null });
     stubFetch(503, { detail: "the calibration could not be written", installed: "head_camera_intrinsics.json", recording_batch: "ended" });
-    await expect(installCameraCalibration("tok", "alex", ["intrinsics"])).rejects.toMatchObject({ status: 503, installed: null, recordingBatch: null });
+    await expect(installCameraCalibration("tok", "alex", ["intrinsics"])).rejects.toMatchObject({ status: 503, installed: null });
     vi.stubGlobal("fetch", vi.fn(async () => new Response("gateway down", { status: 502 })));
-    await expect(installCameraCalibration("tok", "alex", ["intrinsics"])).rejects.toMatchObject({ message: "HTTP 502", status: 502, installed: null, recordingBatch: null });
+    await expect(installCameraCalibration("tok", "alex", ["intrinsics"])).rejects.toMatchObject({ message: "HTTP 502", status: 502, installed: null });
   });
 
   it("rejects a job of the wrong shape, and a finished one without the grade the result is built around", async () => {

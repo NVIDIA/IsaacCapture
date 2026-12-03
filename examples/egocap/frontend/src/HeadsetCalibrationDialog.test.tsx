@@ -1326,7 +1326,7 @@ describe("Result", () => {
     const detail = `the calibration could not be written; head_camera_intrinsics.json was installed before that. ${ended}`;
     backend.install.mockImplementationOnce(async () => {
       backend.job = { ...backend.job, installed: ["head_camera_intrinsics.json"] };
-      throw new InstallRefusal(detail, 503, ["head_camera_intrinsics.json"], { ended: true, new_batch_needed: false, note: ended });
+      throw new InstallRefusal(detail, 503, ["head_camera_intrinsics.json"]);
     });
     fireEvent.click(button("Install position"));
     await settle();
