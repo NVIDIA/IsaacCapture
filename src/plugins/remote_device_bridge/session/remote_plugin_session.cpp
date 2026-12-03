@@ -55,6 +55,11 @@ constexpr size_t kMaxQueuedBytesPerChannel = 8u * 1024u * 1024u;
 
 using FrameBytes = std::vector<uint8_t>; // one encoded wire message, header included
 
+bool is_sample(protocol::FrameType type)
+{
+    return type == protocol::FrameType::HandSample || type == protocol::FrameType::SchemaSample;
+}
+
 size_t hand_index(XrHandEXT hand)
 {
     return hand == XR_HAND_LEFT_EXT ? 0 : 1;
@@ -89,7 +94,7 @@ public:
         hello.requirements = requirements;
         FrameBytes hello_frame = protocol::encode_frame(
             protocol::FrameType::Hello, protocol::kSessionChannelId, protocol::encode_hello(hello));
-        if (!send_now(hello_frame))
+        if (!send_now(hello_frame, protocol::FrameType::Hello))
         {
             throw std::runtime_error("RemotePluginSession: failed to send HELLO");
         }
@@ -360,10 +365,9 @@ private:
 
     //! Stamps seq/t_send and sends one frame; t_send is taken here, as the frame is written, so a PONG that waited
     //! in the queue still reports when it left. Constructor thread during the handshake, sender thread after.
-    bool send_now(FrameBytes& frame)
+    bool send_now(FrameBytes& frame, protocol::FrameType type)
     {
         protocol::stamp_header(frame, m_next_seq++, core::os_monotonic_now_ns());
-        const protocol::FrameType type = protocol::decode_header(frame).type;
         if (!m_transport->send(frame.data(), frame.size()))
         {
             return false;
@@ -380,8 +384,8 @@ private:
         return true;
     }
 
-    //! Waits until `deadline` for work. Control frames first and in order, then one sample per channel
-    //! (round-robin) so a 180 Hz channel cannot starve a 60 Hz one. Empty when the deadline passed.
+    //! Waits until `deadline` for work. Control frames first and in order, then one sample per channel (round-robin)
+    //! so a 180 Hz channel cannot starve a 60 Hz one. Empty when the deadline passed.
     std::vector<FrameBytes> next_batch(std::chrono::steady_clock::time_point deadline)
     {
         std::vector<FrameBytes> batch;
@@ -410,6 +414,13 @@ private:
             --m_queued_samples;
         }
         return batch;
+    }
+
+    //! False once the bridge refused `channel_id` or the plugin closed it (both drop its queue).
+    bool has_sample_queue(uint16_t channel_id) const
+    {
+        std::lock_guard<std::mutex> lock(m_queue_mutex);
+        return m_sample_queues.count(channel_id) != 0;
     }
 
     void log_stats(RemotePluginSession::Stats& last)
@@ -476,7 +487,14 @@ private:
             }
             for (FrameBytes& frame : batch)
             {
-                if (!send_now(frame))
+                // A sample whose channel was refused or closed after next_batch took it is skipped. Checked just
+                // before the write: the refusal may have arrived while earlier frames of this batch were being sent.
+                const protocol::FrameHeader header = protocol::decode_header(frame);
+                if (is_sample(header.type) && !has_sample_queue(header.channel_id))
+                {
+                    continue;
+                }
+                if (!send_now(frame, header.type))
                 {
                     on_disconnect("send failed");
                     return;

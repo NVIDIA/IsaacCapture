@@ -221,15 +221,18 @@ public:
 
     bool send(const uint8_t* frame, size_t size) override
     {
+        protocol::Frame sent = protocol::split_frame(std::vector<uint8_t>(frame, frame + size));
+        const protocol::FrameType type = sent.header.type;
         std::unique_lock<std::mutex> lock(m_mutex);
-        m_blocked = m_held;
-        m_cv.wait(lock, [this] { return !m_held || m_closed; });
+        const auto held = [this, type] { return m_held || m_held_type == type; };
+        m_blocked = held();
+        m_cv.wait(lock, [&] { return !held() || m_closed; });
         m_blocked = false;
         if (m_closed || m_fail_sends)
         {
             return false;
         }
-        m_sent.push_back(protocol::split_frame(std::vector<uint8_t>(frame, frame + size)));
+        m_sent.push_back(std::move(sent));
         m_cv.notify_all();
         return true;
     }
@@ -277,6 +280,14 @@ public:
         m_cv.notify_all();
     }
 
+    //! While set, a send() of a frame of this type blocks as hold(true) does; other frames go through.
+    void hold_type(std::optional<protocol::FrameType> type)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_held_type = type;
+        m_cv.notify_all();
+    }
+
     //! True once the session has taken every delivered frame and come back for the next one, which it does only
     //! after it has handled the last frame it took.
     bool wait_handled(std::chrono::milliseconds timeout = kWait)
@@ -315,7 +326,7 @@ public:
         m_silent = true;
     }
 
-    //! True while a send() is waiting for hold(false).
+    //! True while a send() is waiting for hold(false), or for hold_type() to release its frame type.
     bool blocked() const
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -343,6 +354,7 @@ private:
     mutable std::mutex m_mutex;
     std::condition_variable m_cv;
     bool m_held = false;
+    std::optional<protocol::FrameType> m_held_type;
     bool m_blocked = false;
     uint64_t m_receive_calls = 0;
     uint64_t m_taken_by_call = 0;
@@ -1049,5 +1061,51 @@ TEST_CASE("RemotePluginSession drops a sample larger than its channel's send que
         }
     }
     REQUIRE(sent_sizes == std::vector<size_t>{ small.size() });
+    REQUIRE(session.connected());
+}
+
+TEST_CASE("RemotePluginSession does not send a sample its sender took before the bridge refused the channel",
+          "[remote_device_bridge][unit]")
+{
+    auto transport = std::make_unique<BlockingTransport>();
+    BlockingTransport& link = *transport;
+    RemotePluginSession session(std::move(transport), "test_app", { .schema_push = true, .hand_tracking_push = true });
+    core::SchemaPusherConfig filler_config;
+    filler_config.collection_id = "filler";
+    filler_config.max_flatbuffer_size = 64;
+    auto filler = session.create_schema_push_channel(filler_config);
+    const auto open_filler = link.wait_for(protocol::FrameType::OpenSchema);
+    REQUIRE(open_filler.has_value());
+
+    // The sender stalls on a filler sample while OPEN_HAND and the hand's first sample queue up behind it, so it
+    // takes both in one batch once the filler goes out.
+    link.hold(true);
+    const std::vector<uint8_t> filler_bytes = { 0xAB };
+    filler->push_buffer(filler_bytes.data(), filler_bytes.size(), 0, 0);
+    REQUIRE(wait_until([&] { return link.blocked(); }));
+    auto hand = session.create_hand_tracking_push_channel(XR_HAND_LEFT_EXT);
+    const uint16_t hand_id = open_filler->header.channel_id + 1; // ids are handed out in order
+    const auto joints = make_joints(0.6f);
+    hand->push(joints.data(), 7);
+
+    // Release the filler, then hold the sender on OPEN_HAND, with the hand sample already taken.
+    link.hold_type(protocol::FrameType::OpenHand);
+    link.hold(false);
+    REQUIRE(link.wait_for(protocol::FrameType::SchemaSample).has_value());
+    REQUIRE(wait_until([&] { return link.blocked(); }));
+
+    // The bridge refuses the hand; the session records it while the sender is still inside the OPEN_HAND send.
+    std::vector<uint8_t> error =
+        protocol::encode_frame(protocol::FrameType::Error, hand_id, protocol::encode_error("hand left is owned"));
+    protocol::stamp_header(error, 1, core::os_monotonic_now_ns());
+    link.deliver(std::move(error));
+    REQUIRE(wait_until([&] { return session.stats().refused_channels.count(hand_id) == 1; }));
+
+    link.hold_type(std::nullopt);
+    const auto open = link.wait_for(protocol::FrameType::OpenHand);
+    REQUIRE(open.has_value());
+    REQUIRE(open->header.channel_id == hand_id);
+    REQUIRE_FALSE(link.wait_for(protocol::FrameType::HandSample, std::chrono::milliseconds(300)).has_value());
+    REQUIRE(session.stats().sent_hand == 0);
     REQUIRE(session.connected());
 }
