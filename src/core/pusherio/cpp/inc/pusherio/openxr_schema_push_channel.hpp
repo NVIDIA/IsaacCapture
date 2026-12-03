@@ -40,6 +40,9 @@ public:
 
     const SchemaPusherConfig& config() const;
 
+    //! Close the collection. On failure the channel retains the handle for another close attempt.
+    XrResult close() noexcept;
+
     /*!
      * Pads the sample to max_flatbuffer_size to satisfy the fixed-size tensor, and
      * converts the local common clock to XrTime; the reader side (SchemaTracker)

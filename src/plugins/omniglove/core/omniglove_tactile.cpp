@@ -28,7 +28,7 @@ namespace
 {
 constexpr int64_t kStaleNs = 200'000'000;
 constexpr int64_t kMetadataPeriodNs = 1'000'000'000;
-constexpr int64_t kDeviceCheckRetryNs = 1'000'000'000;
+constexpr int64_t kRetryNs = 1'000'000'000;
 
 std::vector<uint8_t> read_bytes(const std::filesystem::path& path, size_t max_size)
 {
@@ -263,6 +263,24 @@ bool TactileSource::check_device(omniglove_device_t* device) const
     return true;
 }
 
+void TactileSource::stream_callback(const omniglove_stream_sample_t* sample, void* user_data) noexcept
+{
+    if (!sample || !user_data)
+    {
+        return;
+    }
+    auto* source = static_cast<TactileSource*>(user_data);
+    try
+    {
+        source->on_sample(*sample);
+    }
+    catch (const std::exception& error)
+    {
+        isaaccapture::Logger::get("isaaccapture.plugins.omniglove.TactileSource")
+            ->error("{} could not queue tactile sample: {}", source->m_collection_id, error.what());
+    }
+}
+
 void TactileSource::on_sample(const omniglove_stream_sample_t& sample)
 {
     TactileFrame frame;
@@ -284,24 +302,66 @@ void TactileSource::on_sample(const omniglove_stream_sample_t& sample)
     ++m_size;
 }
 
-void TactileSource::run(std::stop_token stop,
+void TactileSource::run(std::stop_token stop_token,
                         const core::OpenXRSessionHandles& handles,
                         omniglove_device_t* device,
                         std::chrono::milliseconds interval)
 {
-    while (!stop.stop_requested())
+    const auto logger = isaaccapture::Logger::get("isaaccapture.plugins.omniglove.TactileSource");
+    while (!stop_token.stop_requested())
     {
-        pump(handles, device, core::os_monotonic_now_ns());
+        try
+        {
+            pump(handles, device, core::os_monotonic_now_ns());
+        }
+        catch (const std::exception& error)
+        {
+            m_state.store(State::Error, std::memory_order_release);
+            logger->error("{} tactile publication suspended: {}", m_collection_id, error.what());
+            stop();
+            m_device_verified = false;
+            m_next_retry_ns = core::os_monotonic_now_ns() + kRetryNs;
+        }
         std::this_thread::sleep_for(interval);
     }
+    stop();
 }
 
-void TactileSource::stop()
+bool TactileSource::stop()
 {
-    m_active.store(false, std::memory_order_release);
-    m_data_pusher.reset();
-    m_metadata_pusher.reset();
+    if (active())
+    {
+        m_state.store(State::NoCurrentData, std::memory_order_release);
+    }
+    m_withdraw_pending = false;
+    for (auto* pusher : { &m_data_pusher, &m_metadata_pusher })
+    {
+        if (!*pusher)
+        {
+            continue;
+        }
+        const XrResult result = (*pusher)->close();
+        if (XR_SUCCEEDED(result))
+        {
+            pusher->reset();
+        }
+        else
+        {
+            // Retain the handle and finish withdrawal before recreating these IDs.
+            isaaccapture::Logger::get("isaaccapture.plugins.omniglove.TactileSource")
+                ->warn("{} collection withdrawal failed (result {})", (*pusher)->config().collection_id,
+                       static_cast<int>(result));
+            m_withdraw_pending = true;
+        }
+    }
+    m_next_retry_ns = 0;
+    if (m_withdraw_pending)
+    {
+        m_state.store(State::Error, std::memory_order_release);
+        m_next_retry_ns = core::os_monotonic_now_ns() + kRetryNs;
+    }
     m_last_metadata_ns = 0;
+    return !m_withdraw_pending;
 }
 
 void TactileSource::pump(const core::OpenXRSessionHandles& handles, omniglove_device_t* device, int64_t now_ns)
@@ -336,13 +396,20 @@ void TactileSource::pump(const core::OpenXRSessionHandles& handles, omniglove_de
         logger->warn("{} tactile queue dropped {} samples", m_collection_id, dropped - m_reported_dropped);
         m_reported_dropped = dropped;
     }
-    if (invalidated || (m_last_sample_ns && now_ns - m_last_sample_ns >= kStaleNs))
+    if (now_ns < m_next_retry_ns)
     {
-        if (m_data_pusher)
+        return;
+    }
+    if (m_withdraw_pending || invalidated || (m_last_sample_ns && now_ns - m_last_sample_ns >= kStaleNs))
+    {
+        if (m_data_pusher && !m_withdraw_pending)
         {
             logger->info("{} inactive: tactile frame stale or invalid", m_collection_id);
         }
-        stop();
+        if (!stop())
+        {
+            return;
+        }
     }
     for (size_t i = 0; i < count; ++i)
     {
@@ -358,7 +425,10 @@ void TactileSource::pump(const core::OpenXRSessionHandles& handles, omniglove_de
         }
         if (new_generation)
         {
-            stop();
+            if (!stop())
+            {
+                return;
+            }
             m_last_sample_ns = 0;
             m_generation = frame.generation;
             m_have_generation = true;
@@ -376,7 +446,7 @@ void TactileSource::pump(const core::OpenXRSessionHandles& handles, omniglove_de
             now_ns = core::os_monotonic_now_ns();
             if (!m_device_verified)
             {
-                m_next_device_check_ns = now_ns + kDeviceCheckRetryNs;
+                m_next_device_check_ns = now_ns + kRetryNs;
                 continue;
             }
         }
@@ -420,7 +490,7 @@ void TactileSource::pump(const core::OpenXRSessionHandles& handles, omniglove_de
         m_data_pusher->push_buffer(bytes.data(), bytes.size(), frame.sample_ns, frame.raw_ns);
         m_last_sample_ns = frame.sample_ns;
         m_last_sequence = frame.sequence;
-        m_active.store(true, std::memory_order_release);
+        m_state.store(State::Publishing, std::memory_order_release);
     }
 }
 

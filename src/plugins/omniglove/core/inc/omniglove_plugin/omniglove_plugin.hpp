@@ -66,15 +66,15 @@ private:
     {
         OmniglovePlugin* plugin;
         bool is_left;
-        TactileSource* tactile = nullptr;
     };
 
     struct HandState
     {
         std::optional<StreamContext> stream;
-        StreamContext tactile_context{};
         omniglove_device_t* device = nullptr;
         std::unique_ptr<TactileSource> tactile;
+        bool tactile_requested = false;
+        bool tactile_started = false;
         std::unique_ptr<plugin_utils::HandInjector> injector;
         int64_t last_pushed_ns = 0;
         core::PluginDeviceState state = core::PluginDeviceState_DISCONNECTED;
@@ -90,7 +90,6 @@ private:
     static void stream_callback(const omniglove_stream_sample* sample, void* user_data) noexcept;
 
     void start_device_streams();
-    void run_tactile(HandState& hand, const core::OpenXRSessionHandles& handles, std::stop_token stop);
     void on_sample(const omniglove_stream_sample& sample, bool is_left);
     void pump_hand(HandState& hand, bool is_left, const CallbackState& input);
 

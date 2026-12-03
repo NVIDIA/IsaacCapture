@@ -112,6 +112,10 @@ std::vector<Push> pushed;
 std::mutex publication_mutex;
 std::mutex collection_creation_mutex;
 uintptr_t next_handle = 10;
+std::string failing_create_id;
+std::string failing_push_id;
+std::string failing_destroy_id;
+int failed_destroys = 0;
 std::string device_token = "test-token";
 bool bone_matches = true;
 size_t bone_reads = 0;
@@ -147,6 +151,10 @@ XrResult XRAPI_PTR create_collection(XrSession,
         probe->in_flight.fetch_sub(1);
     }
     const std::lock_guard lock(publication_mutex);
+    if (failing_create_id == info->data.identifier)
+    {
+        return XR_ERROR_RUNTIME_FAILURE;
+    }
     *output = reinterpret_cast<XrPushTensorCollectionNV>(++next_handle);
     collections[*output] = info->data.identifier;
     return XR_SUCCESS;
@@ -154,14 +162,23 @@ XrResult XRAPI_PTR create_collection(XrSession,
 XrResult XRAPI_PTR push(XrPushTensorCollectionNV handle, const XrPushTensorCollectionDataNV* data)
 {
     const std::lock_guard lock(publication_mutex);
+    const auto& id = collections.at(handle);
+    if (failing_push_id == id)
+    {
+        return XR_ERROR_RUNTIME_FAILURE;
+    }
     const auto* bytes = static_cast<const uint8_t*>(data->buffer);
-    pushed.push_back(
-        { collections.at(handle), { bytes, bytes + data->bufferSize }, data->timestamp, data->rawDeviceTimestamp });
+    pushed.push_back({ id, { bytes, bytes + data->bufferSize }, data->timestamp, data->rawDeviceTimestamp });
     return XR_SUCCESS;
 }
 XrResult XRAPI_PTR destroy_collection(XrPushTensorCollectionNV handle)
 {
     const std::lock_guard lock(publication_mutex);
+    if (failing_destroy_id == collections.at(handle))
+    {
+        ++failed_destroys;
+        return XR_ERROR_RUNTIME_FAILURE;
+    }
     collections.erase(handle);
     return XR_SUCCESS;
 }
@@ -382,13 +399,19 @@ TEST_CASE("invalid samples withdraw collections and reconnect checks BONE", "[un
     CHECK(collections.empty());
     CHECK_FALSE(source.active());
     s.pose.mapped = 1;
+    ++s.sample.source_sequence;
+    s.sample.sample_monotonic_ns = static_cast<uint64_t>(core::os_monotonic_now_ns());
+    source.on_sample(s.sample);
+    source.pump(handles(), device(), core::os_monotonic_now_ns());
+    CHECK(source.active());
+    CHECK(bone_reads == 1);
     ++s.sample.connection_generation;
     s.sample.sample_monotonic_ns = static_cast<uint64_t>(core::os_monotonic_now_ns());
     bone_matches = false;
     source.on_sample(s.sample);
     CHECK_THROWS(source.pump(handles(), device(), core::os_monotonic_now_ns()));
     CHECK(bone_reads == 2);
-    CHECK(pushed.size() == 2);
+    CHECK(pushed.size() == 4);
     device_token = "other-device";
     CHECK_THROWS(source.check_device(device()));
     device_token = "test-token";
@@ -600,6 +623,152 @@ TEST_CASE("bounded queues, future frames, metadata refresh and dual collection i
     REQUIRE(collections.size() == 2);
     for (const auto& entry : collections)
         CHECK(entry.second.starts_with("/test/other"));
+}
+
+TEST_CASE("tactile worker failures stay local and transient OpenXR errors recover", "[unit][omniglove]")
+{
+    using namespace std::chrono_literals;
+    pushed.clear();
+    collections.clear();
+    auto cfg = config();
+    device_token = "test-token";
+    bone_matches = true;
+    std::string* failing_id = nullptr;
+    SECTION("mismatched identity")
+    {
+        cfg.device_token = "other-device";
+    }
+    SECTION("mismatched BONE snapshot")
+    {
+        cfg.bone.assign(OMNIGLOVE_BONE_MAX_SIZE, 8);
+    }
+    SECTION("OpenXR collection creation fails after metadata creation")
+    {
+        failing_id = &failing_create_id;
+        *failing_id = "/test/left";
+    }
+    SECTION("OpenXR force publication fails")
+    {
+        failing_id = &failing_push_id;
+        *failing_id = "/test/left";
+    }
+    struct ResetFault
+    {
+        std::string* failing_id;
+        ~ResetFault()
+        {
+            if (failing_id)
+            {
+                failing_id->clear();
+            }
+        }
+    };
+    const ResetFault reset{ failing_id };
+    TactileSource healthy(config(), false, "/test/right", collection_creation_mutex);
+    TactileSource source(std::move(cfg), true, "/test/left", collection_creation_mutex);
+    auto xr_handles = handles();
+    Sample affected;
+    source.on_sample(affected.sample);
+    std::jthread worker([&](std::stop_token stop) { source.run(stop, xr_handles, device(), 8ms); });
+    using State = TactileSource::State;
+    const auto deadline = std::chrono::steady_clock::now() + 3s;
+    while (source.state() != State::Error && std::chrono::steady_clock::now() < deadline)
+    {
+        std::this_thread::sleep_for(5ms);
+    }
+    REQUIRE(source.state() == State::Error);
+
+    Sample unaffected(false);
+    healthy.on_sample(unaffected.sample);
+    healthy.pump(xr_handles, device(false), core::os_monotonic_now_ns());
+    CHECK(healthy.active());
+
+    if (failing_id)
+    {
+        size_t recovery_start;
+        {
+            const std::lock_guard lock(publication_mutex);
+            recovery_start = pushed.size();
+            failing_id->clear();
+        }
+        while (!source.active() && std::chrono::steady_clock::now() < deadline)
+        {
+            ++affected.sample.source_sequence;
+            affected.sample.sample_monotonic_ns = static_cast<uint64_t>(core::os_monotonic_now_ns());
+            source.on_sample(affected.sample);
+            std::this_thread::sleep_for(8ms);
+        }
+        REQUIRE(source.active());
+        const std::lock_guard lock(publication_mutex);
+        REQUIRE(pushed.size() >= recovery_start + 2);
+        CHECK(pushed[recovery_start].collection == "/test/left/metadata");
+        CHECK(pushed[recovery_start + 1].collection == "/test/left");
+    }
+
+    worker.request_stop();
+    worker.join();
+    CHECK(collections.size() == 2);
+    CHECK_FALSE(source.active());
+}
+
+TEST_CASE("failed tactile withdrawal retains the handle until cleanup succeeds", "[unit][omniglove]")
+{
+    pushed.clear();
+    collections.clear();
+    device_token = "test-token";
+    failed_destroys = 0;
+    TactileSource source(config(), true, "/test/left", collection_creation_mutex);
+    struct ResetDestroy
+    {
+        ~ResetDestroy()
+        {
+            failing_destroy_id.clear();
+        }
+    };
+    const ResetDestroy reset;
+    Sample input;
+    auto& sample = input.sample;
+    const auto xr_handles = handles();
+    source.on_sample(sample);
+    source.pump(xr_handles, device(), core::os_monotonic_now_ns());
+    REQUIRE(source.active());
+    const auto old_force = std::find_if(
+        collections.begin(), collections.end(), [](const auto& entry) { return entry.second == "/test/left"; });
+    REQUIRE(old_force != collections.end());
+    const auto old_handle = old_force->first;
+
+    failing_destroy_id = "/test/left";
+    input.pose.mapped = 0;
+    source.on_sample(sample);
+    source.pump(xr_handles, device(), core::os_monotonic_now_ns());
+    CHECK_FALSE(source.active());
+    CHECK(source.state() == TactileSource::State::Error);
+    CHECK(failed_destroys == 1);
+    REQUIRE(collections.size() == 1);
+    CHECK(collections.contains(old_handle));
+
+    input.pose.mapped = 1;
+    ++sample.source_sequence;
+    auto now = core::os_monotonic_now_ns();
+    sample.sample_monotonic_ns = static_cast<uint64_t>(now);
+    source.on_sample(sample);
+    source.pump(xr_handles, device(), now);
+    CHECK(failed_destroys == 1);
+    CHECK(pushed.size() == 2);
+    CHECK(collections.contains(old_handle));
+
+    failing_destroy_id.clear();
+    now += 2'000'000'000;
+    ++sample.source_sequence;
+    sample.sample_monotonic_ns = static_cast<uint64_t>(now);
+    source.on_sample(sample);
+    source.pump(xr_handles, device(), now);
+    CHECK_FALSE(collections.contains(old_handle));
+    CHECK(collections.size() == 2);
+    CHECK(source.active());
+    REQUIRE(pushed.size() == 4);
+    CHECK(pushed[2].collection == "/test/left/metadata");
+    CHECK(pushed[3].collection == "/test/left");
 }
 
 TEST_CASE("config rejects wrong hands, missing calibration policy and invalid metadata", "[unit][omniglove]")

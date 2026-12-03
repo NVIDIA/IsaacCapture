@@ -19,6 +19,7 @@ namespace
 // The XR_NVX1_push_tensor and timespec functions OpenXRSchemaPushChannel loads, served from
 // memory so push_buffer runs without an OpenXR runtime.
 int g_push_count = 0;
+int g_destroy_count = 0;
 
 XrResult XRAPI_CALL create_collection(XrSession,
                                       const XrPushTensorCollectionCreateInfoNV*,
@@ -31,6 +32,7 @@ XrResult XRAPI_CALL create_collection(XrSession,
 
 XrResult XRAPI_CALL destroy_collection(XrPushTensorCollectionNV)
 {
+    ++g_destroy_count;
     return XR_SUCCESS;
 }
 
@@ -101,4 +103,18 @@ TEST_CASE("OpenXRSchemaPushChannel validates buffer metadata before pushing", "[
 
     channel.push_buffer(oversized.data(), 16, 100, 80);
     REQUIRE(g_push_count == 1);
+}
+
+TEST_CASE("OpenXRSchemaPushChannel closes a collection exactly once", "[pusherio][unit]")
+{
+    g_destroy_count = 0;
+    g_push_count = 0;
+    {
+        core::OpenXRSchemaPushChannel channel(make_handles(), make_config());
+        REQUIRE(channel.close() == XR_SUCCESS);
+        REQUIRE(channel.close() == XR_SUCCESS);
+        CHECK_THROWS_AS(channel.push_buffer(nullptr, 0, 100, 80), std::runtime_error);
+        CHECK(g_push_count == 0);
+    }
+    CHECK(g_destroy_count == 1);
 }

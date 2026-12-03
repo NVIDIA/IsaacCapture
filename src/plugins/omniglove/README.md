@@ -51,16 +51,20 @@ Re-export after calibration changes.
 The exporter requires Isaac Capture's Python schema and NumPy. It writes the
 `omniglove-openxr-v2` joint convention, including PR #1445's thumb roll; old v1
 configurations must be regenerated. Export never overwrites an output directory.
-The offline check above needs no USB device or OpenXR runtime. At live startup,
-the plugin verifies hand, opaque device token and any BONE snapshot, repeating
-identity/BONE checks on connection-generation changes.
+The offline check above needs no USB device or OpenXR runtime. Live publication
+verifies hand, opaque device token and any BONE snapshot before the first
+publication in each SDK connection generation. A short data gap within a
+generation reuses the prior verification.
 
 Set `OMNIGLOVE_TACTILE_LEFT_CONFIG` independently for the left glove. Unset
 variables disable tactile input. Read `/glove/omniglove_right` or
 `/glove/omniglove_left` with `TactileTracker`; the companion `/metadata`
 collection carries the `metadata` tensor. Metadata precedes forces and refreshes
-periodically. Invalid or 200 ms stale samples withdraw both collections; a valid
-recovery recreates them. The device monitor includes configured tactile paths.
+periodically. Invalid or 200 ms stale samples trigger withdrawal of both
+collections. Recovery waits for any failed withdrawal to succeed before
+recreating the collections. A tactile configuration, startup or publication
+error affects only that side's tactile output. The device monitor reports
+unavailable or degraded tactile paths alongside hand tracking.
 
 Live use retains the hand plugin's runtime/headset and wrist-source requirements.
 The SDK common timestamp is monotonic; a valid device UTC timestamp is preserved

@@ -52,27 +52,39 @@ struct TactileConfig
 class TactileSource
 {
 public:
+    enum class State
+    {
+        NoCurrentData,
+        Publishing,
+        Error,
+    };
+
     TactileSource(TactileConfig config,
                   bool is_left,
                   const std::string& collection_id,
                   std::mutex& collection_creation_mutex);
     // Returns false if the BONE read needs a retry. Confirmed mismatches throw.
     bool check_device(omniglove_device_t* device) const;
+    static void stream_callback(const omniglove_stream_sample_t* sample, void* user_data) noexcept;
     void on_sample(const omniglove_stream_sample_t& sample);
     void run(std::stop_token stop,
              const core::OpenXRSessionHandles& handles,
              omniglove_device_t* device,
              std::chrono::milliseconds interval);
     void pump(const core::OpenXRSessionHandles& handles, omniglove_device_t* device, int64_t now_ns);
-    void stop();
+    bool stop();
     bool active() const noexcept
     {
-        return m_active.load(std::memory_order_acquire);
+        return state() == State::Publishing;
+    }
+    State state() const noexcept
+    {
+        return m_state.load(std::memory_order_acquire);
     }
 
 private:
     static constexpr size_t kCapacity = 64;
-    std::atomic<bool> m_active{ false };
+    std::atomic<State> m_state{ State::NoCurrentData };
     TactileConfig m_config;
     bool m_is_left;
     std::string m_collection_id;
@@ -91,8 +103,10 @@ private:
     int64_t m_last_sample_ns = 0;
     int64_t m_last_metadata_ns = 0;
     int64_t m_next_device_check_ns = 0;
+    int64_t m_next_retry_ns = 0;
     bool m_have_generation = false;
     bool m_device_verified = false;
+    bool m_withdraw_pending = false;
     std::unique_ptr<core::SchemaPusher> m_data_pusher;
     std::unique_ptr<core::SchemaPusher> m_metadata_pusher;
 };

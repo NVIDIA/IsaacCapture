@@ -94,9 +94,18 @@ OmniglovePlugin::OmniglovePlugin(const std::string& plugin_root_id)
         const char* path = std::getenv(is_left ? "OMNIGLOVE_TACTILE_LEFT_CONFIG" : "OMNIGLOVE_TACTILE_RIGHT_CONFIG");
         if (path != nullptr && *path != '\0')
         {
-            hand_state(is_left).tactile = std::make_unique<TactileSource>(
-                TactileConfig::load(path, is_left), is_left, std::string("/glove/omniglove_") + hand_name(is_left),
-                m_collection_creation_mutex);
+            auto& hand = hand_state(is_left);
+            hand.tactile_requested = true;
+            try
+            {
+                hand.tactile = std::make_unique<TactileSource>(TactileConfig::load(path, is_left), is_left,
+                                                               std::string("/glove/omniglove_") + hand_name(is_left),
+                                                               m_collection_creation_mutex);
+            }
+            catch (const std::exception& error)
+            {
+                m_logger->error("{} tactile configuration rejected: {}", hand_name(is_left), error.what());
+            }
         }
     }
     m_sdk_session = create_sdk_session(m_logger);
@@ -106,15 +115,9 @@ OmniglovePlugin::OmniglovePlugin(const std::string& plugin_root_id)
     extensions.push_back(XR_NVX1_DEVICE_INTERFACE_BASE_EXTENSION_NAME);
     extensions.insert(extensions.end(), wrist_requirements.extensions.begin(), wrist_requirements.extensions.end());
 
+    // Status and tactile both publish through the OpenXR schema channel.
     const auto status_extensions = plugin_utils::PluginDeviceStatusPublisher::get_required_extensions();
     extensions.insert(extensions.end(), status_extensions.begin(), status_extensions.end());
-    const bool have_tactile =
-        std::any_of(m_hands.begin(), m_hands.end(), [](const auto& hand) { return hand.tactile != nullptr; });
-    if (have_tactile)
-    {
-        const auto tactile_extensions = core::SchemaPusher::get_required_extensions();
-        extensions.insert(extensions.end(), tactile_extensions.begin(), tactile_extensions.end());
-    }
     std::sort(extensions.begin(), extensions.end());
     extensions.erase(std::unique(extensions.begin(), extensions.end()), extensions.end());
     m_session = std::make_unique<core::OpenXRSession>("Omniglove", extensions);
@@ -133,10 +136,10 @@ OmniglovePlugin::OmniglovePlugin(const std::string& plugin_root_id)
     for (size_t i = 0; i < m_hands.size(); ++i)
     {
         auto& hand = m_hands[i];
-        if (hand.tactile)
+        if (hand.tactile_started)
         {
-            m_tactile_workers[i] =
-                std::jthread([this, &hand, handles](std::stop_token stop) { run_tactile(hand, handles, stop); });
+            m_tactile_workers[i] = std::jthread([&hand, handles](std::stop_token stop)
+                                                { hand.tactile->run(stop, handles, hand.device, kSourceInterval); });
         }
     }
 }
@@ -211,26 +214,31 @@ void OmniglovePlugin::start_device_streams()
         }
         if (hand_state.tactile)
         {
-            // The worker retries a failed BONE read before publishing the first sample.
-            (void)hand_state.tactile->check_device(device);
-            hand_state.tactile_context = { this, is_left, hand_state.tactile.get() };
             config.kind = OMNIGLOVE_STREAM_POSE_DATA;
             config.pose_components = OMNIGLOVE_POSE_COMPONENT_TACTILE;
-            config.callback_user_data = &hand_state.tactile_context;
-            if (omniglove_device_stream_configure(device, &config) != OMNIGLOVE_STREAM_ERROR_NONE ||
-                omniglove_device_stream_start(device, config.kind) != OMNIGLOVE_STREAM_ERROR_NONE)
+            config.callback = &TactileSource::stream_callback;
+            config.callback_user_data = hand_state.tactile.get();
+            auto error = omniglove_device_stream_configure(device, &config);
+            if (error == OMNIGLOVE_STREAM_ERROR_NONE)
             {
-                throw std::runtime_error(std::string("could not start ") + hand_name(is_left) + " tactile stream");
+                error = omniglove_device_stream_start(device, config.kind);
+            }
+            hand_state.tactile_started = error == OMNIGLOVE_STREAM_ERROR_NONE;
+            if (!hand_state.tactile_started)
+            {
+                m_logger->error(
+                    "could not start {} tactile stream: {}", hand_name(is_left), static_cast<unsigned>(error));
             }
         }
         m_logger->info("started {} glove at {} Hz", hand_name(is_left), omniglove_device_nominal_source_rate_hz(device));
     }
 
-    for (const auto& hand : m_hands)
+    for (bool is_left : { true, false })
     {
+        const auto& hand = hand_state(is_left);
         if (hand.tactile && !hand.stream)
         {
-            throw std::runtime_error("configured tactile glove was not discovered");
+            m_logger->warn("configured {} tactile glove was not discovered", hand_name(is_left));
         }
     }
     if (std::none_of(m_hands.begin(), m_hands.end(), [](const auto& hand) { return hand.stream.has_value(); }))
@@ -248,14 +256,7 @@ void OmniglovePlugin::stream_callback(const omniglove_stream_sample_t* sample, v
     auto* context = static_cast<StreamContext*>(user_data);
     try
     {
-        if (context->tactile)
-        {
-            context->tactile->on_sample(*sample);
-        }
-        else
-        {
-            context->plugin->on_sample(*sample, context->is_left);
-        }
+        context->plugin->on_sample(*sample, context->is_left);
     }
     catch (...)
     {
@@ -374,23 +375,6 @@ void OmniglovePlugin::pump_hand(HandState& hand, bool is_left, const CallbackSta
     hand.reason = core::PluginDeviceReason_NONE;
 }
 
-void OmniglovePlugin::run_tactile(HandState& hand, const core::OpenXRSessionHandles& handles, std::stop_token stop)
-{
-    try
-    {
-        hand.tactile->run(stop, handles, hand.device, kSourceInterval);
-    }
-    catch (...)
-    {
-        std::lock_guard<std::mutex> lock(m_frame_mutex);
-        if (!m_callback_error)
-        {
-            m_callback_error = std::current_exception();
-        }
-    }
-    hand.tactile->stop();
-}
-
 void OmniglovePlugin::update()
 {
     std::array<CallbackState, 2> inputs;
@@ -416,13 +400,29 @@ void OmniglovePlugin::update()
     for (bool is_left : { true, false })
     {
         const auto& hand = hand_state(is_left);
-        if (hand.tactile)
+        if (hand.tactile_requested)
         {
-            const bool active = hand.tactile->active();
-            entries.push_back({ std::string("/glove/omniglove_") + hand_name(is_left),
-                                active ? core::PluginDeviceState_CONNECTED : core::PluginDeviceState_DEGRADED,
-                                active ? core::PluginDeviceReason_NONE : core::PluginDeviceReason_NO_CURRENT_DATA,
-                                {} });
+            auto state = core::PluginDeviceState_DEGRADED;
+            auto reason = core::PluginDeviceReason_DEVICE_ERROR;
+            if (hand.tactile && !hand.device)
+            {
+                state = core::PluginDeviceState_DISCONNECTED;
+                reason = core::PluginDeviceReason_NO_HARDWARE_SIGNAL;
+            }
+            else if (hand.tactile_started)
+            {
+                const auto tactile_state = hand.tactile->state();
+                if (tactile_state == TactileSource::State::Publishing)
+                {
+                    state = core::PluginDeviceState_CONNECTED;
+                    reason = core::PluginDeviceReason_NONE;
+                }
+                else if (tactile_state == TactileSource::State::NoCurrentData)
+                {
+                    reason = core::PluginDeviceReason_NO_CURRENT_DATA;
+                }
+            }
+            entries.push_back({ std::string("/glove/omniglove_") + hand_name(is_left), state, reason, {} });
         }
     }
     m_status_publisher->publish_if_changed(entries, core::os_monotonic_now_ns());
