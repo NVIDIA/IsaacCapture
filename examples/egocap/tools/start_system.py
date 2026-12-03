@@ -650,7 +650,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--release", default="egocap-start", help="release name for the Orin deploy")
     parser.add_argument(
-        "--reboot-orin", action="store_true", help="reboot the Orin first, to free cameras the driver will not release"
+        "--reboot-orin", action="store_true", help="reboot the Orin first, to free cameras the driver holds"
     )
     parser.add_argument("--skip-deploy", action="store_true", help="reuse the release named by --release")
     parser.add_argument(
@@ -858,7 +858,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             if not args.skip_deploy:
                 print("deploying the sender to", args.orin)
                 subprocess.run(
-                    [*deploy, "deploy", *(["--with-sipl"] if sender.sipl else []), "--replace", "--name", args.release],
+                    [
+                        *deploy,
+                        "deploy",
+                        *(["--with-sipl"] if sender.sipl else []),
+                        "--replace",
+                        "--name",
+                        args.release,
+                    ],
                     check=True,
                 )
             stack.start(
