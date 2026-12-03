@@ -608,7 +608,7 @@ the local hooks:
 
 ```yaml
       - id: egocap-upload-leak-scan
-        name: "Ego Capture: no storage address, bucket, key or station settings file"
+        name: "Ego Capture: nothing shaped like a storage address, key or station settings file"
         entry: python3 examples/egocap/tools/upload_leak_scan.py
         language: system
         files: ^examples/egocap/
