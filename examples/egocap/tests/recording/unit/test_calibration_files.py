@@ -33,6 +33,7 @@ from egocap.calibration.files import (
     other_camera_problem,
     pose_source_problem,
     read_json_object,
+    states_pose_source,
     write_json,
 )
 
@@ -305,18 +306,36 @@ def test_a_position_file_that_says_its_poses_are_the_openxr_ones_may_be_built_on
 @pytest.mark.parametrize(
     "stamp",
     [
-        pytest.param({}, id="no stamp, as another tool writes the same keys"),
         pytest.param({"pose_source": "another tracker"}, id="another tracking source"),
         pytest.param({"pose_source": "OpenXR"}, id="the name in another case"),
-        pytest.param({"pose_source": None}, id="null"),
+        pytest.param({"pose_source": ""}, id="an empty name"),
+        pytest.param({"pose_source": False}, id="false"),
         pytest.param({"pose_source": True}, id="true"),
         pytest.param({"pose_source": ["openxr"]}, id="a list"),
         pytest.param({"pose_source": {"openxr": True}}, id="an object"),
     ],
 )
-def test_a_position_file_without_the_openxr_stamp_was_made_with_another_source_or_tool(stamp):
-    assert pose_source_problem({"T_headset_camera": [], **stamp}, HEAD_EXTRINSICS) == (
+def test_a_position_file_that_states_another_pose_source_was_made_with_another_source_or_tool(stamp):
+    record = {"T_headset_camera": [], **stamp}
+    assert states_pose_source(record)
+    assert pose_source_problem(record, HEAD_EXTRINSICS) == (
         f"{HEAD_EXTRINSICS} was made with another tracking source or another tool: calibrate again"
+    )
+
+
+@pytest.mark.parametrize(
+    "stamp",
+    [
+        pytest.param({}, id="no stamp, as a file from before the stamp has"),
+        pytest.param({"pose_source": None}, id="null"),
+    ],
+)
+def test_a_position_file_that_states_no_pose_source_is_said_to_state_none(stamp):
+    """Nothing is known of such a file but that the stamp is missing, so the sentence claims no more."""
+    record = {"T_headset_camera": [], **stamp}
+    assert not states_pose_source(record)
+    assert pose_source_problem(record, HEAD_EXTRINSICS) == (
+        f"{HEAD_EXTRINSICS} does not state its pose source: calibrate again to stamp it"
     )
 
 

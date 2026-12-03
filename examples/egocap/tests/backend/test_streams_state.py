@@ -388,7 +388,13 @@ def test_the_recorder_is_told_to_copy_the_runs_files_into_every_session_and_to_r
     state, directory = corrected_run(tmp_path)
     monkeypatch.setattr(app_module, "calibration_dir", lambda: directory)
     files = SessionFiles(state, lambda: directory)
+    # Asking for the assets is asked on the event loop and does no file work: nothing is written by it.
+    unwritten = app_module._session_calibration_assets(files)
+    assert not any(asset.path.exists() for asset in unwritten if asset.required)
+    # The coordinator has them written, in a thread, before each session opens.
+    assert files.ensure() is None
     assets = app_module._session_calibration_assets(files)
+    assert assets == unwritten
     by_name = {asset.name: asset for asset in assets}
     # The station's files keep their names and order, and the corrected role's own file is now the run's:
     # under the usual name a reader finds the camera the session's video was recorded with.
@@ -404,7 +410,7 @@ def test_the_recorder_is_told_to_copy_the_runs_files_into_every_session_and_to_r
     # Every other station file stays the station's own, and optional.
     others = [asset for asset in assets if asset.name not in (HEAD_FILE, SESSION_RECORD_NAME, HEAD_LENS_FILE)]
     assert all(asset.path == directory / asset.name and not asset.required for asset in others)
-    # Asking for the assets writes what is not there yet: the recorder copies files, not promises.
+    # What was written is there to copy: the recorder copies files, not promises.
     assert all(by_name[name].path.is_file() for name in (HEAD_FILE, SESSION_RECORD_NAME, HEAD_LENS_FILE))
     assert json.loads(by_name[SESSION_RECORD_NAME].path.read_text()) == state.session_record()
     assert by_name[HEAD_LENS_FILE].path.read_bytes() == (directory / HEAD_FILE).read_bytes()

@@ -762,3 +762,11 @@ async def test_a_capture_reason_is_published_when_station_setup_allows_a_take(tm
     # Station setup outranks the capture reason: it is the earlier step.
     context.setup_gate = lambda: "select a station before recording"
     assert context.snapshot()["not_ready_reason"] == "select a station before recording"
+
+
+def test_the_operator_name_is_normalized_under_one_name_in_the_module():
+    """The calibration tools import ``normalize_operator``; the module keeps no second, private name for it."""
+    from egocap_web import recording_command
+
+    assert recording_command.normalize_operator(" Alex  Kim ") == "Alex_Kim"
+    assert not hasattr(recording_command, "_normalize_operator")
