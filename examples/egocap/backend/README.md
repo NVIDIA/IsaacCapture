@@ -237,7 +237,8 @@ A take belongs to the day in its finalized episode's `recorded_at`, else the day
 A session whose name says it was opened on a later day than the report's is passed over without being read; one
 opened on that day or earlier, or with no date in its name, is always read, since it may hold the day's takes.
 A manifest that cannot be read, or that holds values of the wrong shape, is reported with its session, never dropped;
-the line names the record's file, never a directory. A record found in a session folder it was not written for is
+the line names the record's file, never a directory. A session whose files cannot be read at all (the read fails
+with an operating-system error) is passed over without a line, like an entry that is not a session. A record found in a session folder it was not written for is
 such a line too, not a take, so a copied session does not count its takes twice.
 
 A correction ([`day_report_routes.py`](egocap_web/day_report_routes.py)) accepts only a recorded session inside the
