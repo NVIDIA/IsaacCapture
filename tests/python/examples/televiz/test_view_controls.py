@@ -393,10 +393,13 @@ class Hud:
     """camera_viz's panel, as the controls use it."""
 
     def __init__(self) -> None:
-        self.shown, self.steps = [], []
+        self.shown, self.steps, self.hidden = [], [], 0
 
     def show(self, lines) -> None:
         self.shown.append(list(lines))
+
+    def hide(self) -> None:
+        self.hidden += 1
 
     def step(self, dt, head_pose) -> None:
         self.steps.append((dt, head_pose))
@@ -446,6 +449,7 @@ def test_a_panel_that_fails_is_given_up_and_the_view_runs_on(
             r.press(Action.LOCK_MODE)
             frame(r)
     assert r.placement.lock_mode == "world"  # both presses were applied
+    assert hud.hidden == 1  # not left on display with its last message
     assert caplog.text.count("the readout in the headset failed") == 1
     assert not r.controls.wants_hud  # and a rebuilt layer gets no new panel
 
@@ -650,8 +654,11 @@ def test_the_panel_is_made_after_the_picture_s_layer_and_again_after_a_rebuild(
 
     def make_hud(session, on):
         made.append(session.layer)  # the picture's layer when the panel is made
+        name = f"panel {len(made)}"
         return SimpleNamespace(
-            _layer=f"panel {len(made)}", show=lambda lines: None, step=lambda *a: None
+            remove=lambda session: session.remove_layer(name),
+            show=lambda lines: None,
+            step=lambda *a: None,
         )
 
     monkeypatch.setattr(camera_viz_controls, "make_hud", make_hud)

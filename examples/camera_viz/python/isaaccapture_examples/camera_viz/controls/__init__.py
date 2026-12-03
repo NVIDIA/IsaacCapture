@@ -14,9 +14,11 @@ Four modules behind one door, in the same spirit as :mod:`placements`:
     The head-locked panel that shows what a press just did.
 
 Import from the package, not the modules: ``from .controls import
-ControllerControls``.
+ControllerControls``. ``shapes`` and ``stereo`` are exported whole, for a
+caller that places a surface of its own.
 """
 
+from . import shapes, stereo
 from .bindings import (
     DEFAULT_IPD_MM,
     FAR_TARGET_M,
@@ -46,6 +48,8 @@ __all__ = [
     "ControlsConfig",
     "controls_config_from_yaml",
     "make_hud",
+    "shapes",
     "split_message",
+    "stereo",
     "summarize",
 ]

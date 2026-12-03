@@ -123,11 +123,10 @@ class ViewControls:
         """Make the panel that shows a change in the headset, in place of
         any earlier one. It adds a layer, so not inside a frame, and after
         the picture's layer, which a layer added later is drawn over."""
-        old = getattr(self._hud, "_layer", None)
-        self._hud = None
+        old, self._hud = self._hud, None
         try:
             if old is not None:
-                session.remove_layer(old)
+                old.remove(session)
             self._hud = self._camera_viz.make_hud(session, True)
         except Exception as exc:  # noqa: BLE001 - the view runs without it
             log.warning("no readout in the headset: %s", exc)
@@ -329,6 +328,6 @@ class ViewControls:
             log.warning("the readout in the headset failed and is off: %s", exc)
             failed, self._hud, self._hud_failed = self._hud, None, True
             try:  # not left on display with its last message
-                failed._layer.set_visible(False)
+                failed.hide()
             except Exception:  # noqa: BLE001 - the layer may be what failed
                 pass
