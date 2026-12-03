@@ -430,10 +430,8 @@ class RectifiedCopyService:
         held to. ``rectify`` writes the copy and is the library's own unless a test passes one, and
         ``watch_seconds`` is how often a running copy is checked against the recorder. ``free_bytes`` answers
         how much room the disk under a directory has, as the station checklist asks it, and ``disk_seconds``
-        is how often a running copy asks. ``take_asked`` says whether a take is coming, the recorder having
-        been asked for one whose start it has not answered yet: until it has, nothing else of the recorder says
-        so. The application passes its one answer for work in the background, which is also true while a take
-        is written."""
+        is how often a running copy asks. ``take_asked`` says whether the recorder was asked for a take whose
+        start it has not answered yet: until it has, nothing else of the recorder says a take is coming."""
         self._host = host
         self._output_root = Path(output_root)
         self._rectify = rectify

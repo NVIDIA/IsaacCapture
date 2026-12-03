@@ -978,10 +978,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
 
     def take_holds_background_work() -> bool:
-        """Whether a take is coming or being written, so that work in the background stands aside: the one
-        answer the corrected-copy job and the uploader both go by. A take that was asked for can wait on the
-        gloves before the recorder calls it under way, and holds them from then; one that is refused or held
-        lets them go on."""
+        """Whether a take is coming or being written, so that the uploader stands aside. A take that was
+        asked for can wait on the gloves before the recorder calls it under way, and holds the uploader from
+        then; one that is refused or held lets it go on. The corrected-copy job asks the recorder for the
+        second half itself, so it is passed only the first."""
         return coordinator.take_asked_for or calibration.take_in_progress() is not None
 
     # The rectification tool saves what the launcher applies at the next start, and shows what this run applies.
@@ -989,7 +989,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         host=calibration,
         streams=streams,
         output_root=recording_output_root,
-        take_asked=take_holds_background_work,
+        take_asked=lambda: coordinator.take_asked_for,
     )
     # A corrected copy being written stands aside for any take before the first thing its start waits for:
     # the gloves' look-up and their restart of capture, and then the recorder's own opening.
@@ -1022,8 +1022,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Finished batches are uploaded on a thread of the uploader's own, for as long as the backend runs. Its
     # settings live in this login's configuration directory, never among the recordings or the calibration.
     def tell(uploader: Any) -> None:
-        """Tell an uploader whether a take is coming or being recorded, by the answer the corrected-copy job
-        goes by too, and which session the recorder has open."""
+        """Tell an uploader whether a take is coming or being recorded, which is when the corrected-copy job
+        stands aside too, and which session the recorder has open."""
         uploader.observe(
             recording=take_holds_background_work(),
             open_session=coordinator.open_session_id(),
