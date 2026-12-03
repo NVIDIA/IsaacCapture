@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useEffect, useId, useMemo, useReducer, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useId, useReducer, useRef, useState, type CSSProperties } from "react";
 import { useCaptureSession, type ConnectionPhase } from "./useCaptureSession";
 import { liveKitStreams, type PreviewSnapshot } from "./captureProtocol";
 import {
@@ -36,7 +36,7 @@ import {
   maxSidebarWidth,
   saveSidebarWidth,
 } from "./sidebarWidth";
-import { deviceTone, handDevices, retainedTone, type Tone } from "./deviceHealth";
+import { deviceTone, retainedTone, useHandDevices, type Tone } from "./deviceHealth";
 import { HandView } from "./HandView";
 import { loadHandViewShown, saveHandViewShown } from "./handViewSetting";
 import { PoseViserPanel } from "./PoseViserPanel";
@@ -515,8 +515,8 @@ export default function App() {
   } = useCaptureSession();
   const feedHealth = feedHealthFromPhase(phase);
   const response = snapshot === null ? null : snapshotToLegacyStatus(snapshot);
-  // The hands' devices change with the capture status alone, so the hand view is redrawn for nothing else.
-  const hands = useMemo(() => handDevices(snapshot === null ? null : snapshotToLegacyStatus(snapshot)), [snapshot]);
+  // The same object until a hand's device changes, so the hand view is not redrawn by every status message.
+  const hands = useHandDevices(response);
   const presentation = derivePresentation(response, phase === "connected");
   const recordingActions = buildRecordingActions(sendRecordingCommand);
   // A live take frames the cameras in red, so the state reads from across the room; never from a stale feed.
