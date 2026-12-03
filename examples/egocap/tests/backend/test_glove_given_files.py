@@ -12,7 +12,9 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import math
 import os
+import re
 import threading
 from pathlib import Path
 from typing import Any
@@ -122,6 +124,13 @@ def test_anything_but_one_nonempty_mcal_file_of_a_sane_size_for_each_hand_is_ref
     with pytest.raises(pairs.SaveError) as refused:
         pairs.given_files(body.get("left"), body.get("right"))
     assert str(refused.value) == sentence
+
+
+def test_the_page_refuses_a_file_by_the_same_limit_as_the_backend():
+    page = (Path(__file__).parents[2] / "frontend" / "src" / "glovesApi.ts").read_text(encoding="utf-8")
+    stated = re.search(r"^export const GLOVE_FILE_MAX_BYTES = ([0-9 *]+);$", page, re.MULTILINE)
+    assert stated is not None
+    assert math.prod(int(factor) for factor in stated[1].split("*")) == pairs.MAX_GIVEN_BYTES
 
 
 def test_a_file_of_exactly_the_limit_is_taken():

@@ -155,7 +155,8 @@ NOT_UNDONE = (
     "again"
 )
 #: The most one given calibration file may hold. Nothing here says how large the glove software writes one, so
-#: this is a generous bound on what a page may send, not a property of the format.
+#: this is a generous bound on what a page may send, not a property of the format. The page refuses a larger
+#: file before it reads it, by the same number: ``GLOVE_FILE_MAX_BYTES`` in ``frontend/src/glovesApi.ts``.
 MAX_GIVEN_BYTES = 1024 * 1024
 GIVEN_ONE_EACH = (
     "choose two calibration files made with the glove software: one for the left glove, one for the right"
