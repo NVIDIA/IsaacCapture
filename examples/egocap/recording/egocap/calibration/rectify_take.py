@@ -656,6 +656,7 @@ def rectify_episode(
     video_as_received: bool = False,
     max_source_pixels: int | None = None,
     encoder_threads: int | None = None,
+    before_camera: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     """Write a rectified copy of an episode's camera videos to ``out_episode_dir`` and return its record.
 
@@ -680,6 +681,10 @@ def rectify_episode(
     where a caller sets that bound, is left out before a frame of it is decoded. An encoder that is a program
     of its own runs at the lowest priority (``ENCODER_NICENESS``), and on at most ``encoder_threads`` threads
     where a caller that shares the computer with a recorder gives that bound; left out, it uses what it likes.
+
+    ``before_camera`` is called with each camera that was asked for before its video is opened and its plan is
+    made, which is the heavy work that precedes the first frame: a caller that must stand aside for other work
+    waits there, or raises to end the copy before anything is created.
 
     A take that is not in its recorded session and carries no record of its own cannot say whether its video
     was recorded corrected, and is refused unless ``video_as_received`` states that it was not.
@@ -708,7 +713,10 @@ def rectify_episode(
     entries: dict[str, dict[str, Any]] = {}
     streams: list[_Stream] = []
     for video in _videos(episode):
-        planned = _planned(video, cameras.get(video.stem), given, sessions, station_dir, max_source_pixels)
+        request = cameras.get(video.stem)
+        if request is not None and before_camera is not None:
+            before_camera(video.stem)
+        planned = _planned(video, request, given, sessions, station_dir, max_source_pixels)
         if isinstance(planned, _Stream):
             streams.append(planned)
         else:

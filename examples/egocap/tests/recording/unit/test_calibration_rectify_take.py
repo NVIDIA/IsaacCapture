@@ -1587,6 +1587,34 @@ def test_a_failed_attempt_leaves_a_directory_that_was_there_before_it(episode, t
     assert list((tmp_path / "derived").iterdir()) == []
 
 
+def test_the_caller_is_asked_before_each_requested_cameras_plan_and_can_end_the_copy_there(
+    episode, tmp_path, monkeypatch
+):
+    order, real_plan = [], rectify_take.plan_for_video
+
+    def planning(*args, **kwargs):
+        order.append("plan")
+        return real_plan(*args, **kwargs)
+
+    monkeypatch.setattr(rectify_take, "plan_for_video", planning)
+    out = tmp_path / "derived" / "episode_3"
+    rectify_episode(episode, out, CAMERAS, encoder=ENCODER, before_camera=order.append)
+    # A word before each plan, for the cameras that were asked for, and no plan is made before it.
+    assert order == ["head", "plan", "wrist", "plan"]
+
+    class Stopped(Exception):
+        pass
+
+    def stop(camera):
+        raise Stopped
+
+    order.clear()
+    with pytest.raises(Stopped):
+        rectify_episode(episode, tmp_path / "other" / "episode_3", HEAD, encoder=ENCODER, before_camera=stop)
+    # Ended before any plan was made or anything was created.
+    assert order == [] and not (tmp_path / "other").exists()
+
+
 def test_a_callers_own_failure_in_progress_is_not_mistaken_for_a_writer_failure_and_leaves_nothing(
     episode, tmp_path
 ):

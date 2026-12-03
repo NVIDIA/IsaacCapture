@@ -605,20 +605,23 @@ class RectifiedCopyService:
         # When the disk is next asked for room: at the first frame, then every so often.
         ask_disk_at = [time.monotonic()]
 
+        def stand_aside() -> None:
+            """Wait while a take is written, looking meanwhile whether the copy was told to stop."""
+            while not job.may_run.wait(_HOLD_POLL_SECONDS):
+                if job.stop.is_set():
+                    raise _CopyStopped
+            if job.stop.is_set():
+                raise _CopyStopped
+
         def report(camera: str, written: int, declared: int) -> None:
-            """Keep the latest progress for the page; the one place a running copy is held or told to stop."""
+            """Keep the latest progress for the page, and hold or stop the copy between two frames."""
             if camera not in begun:
                 begun.append(camera)
             job.progress = _Progress(camera, written, declared, len(begun))
             if time.monotonic() >= ask_disk_at[0]:
                 ask_disk_at[0] = time.monotonic() + self._disk_seconds
                 self._stop_on_a_full_disk(job)
-            # Held while a take is written, and looking meanwhile whether it was told to stop.
-            while not job.may_run.wait(_HOLD_POLL_SECONDS):
-                if job.stop.is_set():
-                    raise _CopyStopped
-            if job.stop.is_set():
-                raise _CopyStopped
+            stand_aside()
 
         cameras = {
             name: CameraRectification(role, request.geometry, request.oversample_as_needed)
@@ -632,6 +635,9 @@ class RectifiedCopyService:
             encoder=request.encoder,
             quality=request.quality,
             progress=report,
+            # Every camera is planned before the first frame is written, and a plan is the heaviest single
+            # piece of the copy: a take that starts meanwhile holds the copy before each one.
+            before_camera=lambda _camera: stand_aside(),
             # A video's claim of its picture size is held to a bound before a frame of it is decoded.
             max_source_pixels=MAX_PICTURE_PIXELS,
             # The other cores are a take's, should one start while frames are still queued for the encoder.
