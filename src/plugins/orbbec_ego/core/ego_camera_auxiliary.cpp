@@ -20,7 +20,6 @@
 namespace plugins::ego
 {
 
-using detail::describe_profiles;
 using detail::RecoverableCaptureError;
 using detail::to_ob_sensor;
 
@@ -211,11 +210,46 @@ void EgoCamera::Impl::validate_auxiliary_liveness() const
     validate(config_.enable_imu, last_gyro_arrival_ns_, "Gyro");
 }
 
-void EgoCamera::Impl::set_async_error(const std::string& message)
+void EgoCamera::Impl::set_async_error(std::exception_ptr error, std::string_view source)
+{
+    {
+        std::lock_guard<std::mutex> lock(queue_mutex_);
+        if (async_error_.exception)
+            return;
+        async_error_ = { std::move(error), source };
+    }
+    auxiliary_readiness_wake_.notify_all();
+    video_queue_cv_.notify_all();
+}
+
+EgoCamera::Impl::AsyncError EgoCamera::Impl::async_error() const
 {
     std::lock_guard<std::mutex> lock(queue_mutex_);
-    if (async_error_.empty())
-        async_error_ = message;
+    return async_error_;
+}
+
+void EgoCamera::Impl::rethrow_async_error() const
+{
+    if (const auto failure = async_error(); failure.exception)
+        std::rethrow_exception(failure.exception);
+}
+
+std::string EgoCamera::Impl::describe_capture_error(const std::exception_ptr& error) const
+{
+    const auto failure = async_error();
+    const std::string prefix = failure.exception == error ? std::string(failure.source) : std::string{};
+    try
+    {
+        std::rethrow_exception(error);
+    }
+    catch (const std::exception& cause)
+    {
+        return prefix + cause.what();
+    }
+    catch (...)
+    {
+        return prefix + "unknown error";
+    }
 }
 
 void EgoCamera::Impl::drain_events()
@@ -336,9 +370,9 @@ void EgoCamera::Impl::start_imu()
                                      }
                                  }
                              }
-                             catch (const std::exception& error)
+                             catch (...)
                              {
-                                 set_async_error(std::string("IMU callback failed: ") + error.what());
+                                 set_async_error(std::current_exception(), "IMU callback failed: ");
                              }
                          });
     imu_pipeline_started_ = true;
@@ -353,16 +387,19 @@ void EgoCamera::Impl::wait_for_auxiliary_readiness()
                (accel_ready_.load(std::memory_order_acquire) && gyro_ready_.load(std::memory_order_acquire));
     };
     std::unique_lock<std::mutex> lock(auxiliary_readiness_mutex_);
-    if (wait_capture_ready(auxiliary_readiness_wake_, lock, std::chrono::seconds(10), ready, config_.stop_requested))
+    const auto ready_or_failed = [this, &ready] { return ready() || async_error().exception; };
+    const bool finished = wait_capture_ready(
+        auxiliary_readiness_wake_, lock, std::chrono::seconds(10), ready_or_failed, config_.stop_requested);
+    lock.unlock();
+    rethrow_async_error();
+    if (finished)
         return;
     std::string missing;
     if (config_.enable_imu && !accel_ready_.load(std::memory_order_relaxed))
         missing += " Accel";
     if (config_.enable_imu && !gyro_ready_.load(std::memory_order_relaxed))
         missing += " Gyro";
-    throw std::runtime_error("Ego uid=" + selected_device_uid_ + " firmware=" + selected_firmware_ +
-                             " active profiles [" + describe_profiles(active_profiles_) +
-                             "] timed out waiting for auxiliary streams:" + missing);
+    throw std::runtime_error("Timed out waiting for auxiliary streams:" + missing);
 }
 
 void EgoCamera::Impl::wait_for_active_auxiliary_readiness()
@@ -380,14 +417,11 @@ void EgoCamera::Impl::wait_for_active_auxiliary_readiness()
         drain_events();
         if (const auto failure = sink_->metadata_error(); !failure.empty())
             throw std::runtime_error("Ego metadata publication failed: " + failure);
-        {
-            std::lock_guard<std::mutex> lock(queue_mutex_);
-            if (!async_error_.empty())
-                throw std::runtime_error(async_error_);
-        }
+        rethrow_async_error();
         std::unique_lock<std::mutex> lock(auxiliary_readiness_mutex_);
         auxiliary_readiness_wake_.wait_for(lock, std::chrono::milliseconds(20), ready);
     }
+    rethrow_async_error();
     if (ready())
         return;
     std::string missing;
@@ -395,9 +429,7 @@ void EgoCamera::Impl::wait_for_active_auxiliary_readiness()
         missing += " Accel";
     if (config_.enable_imu && !active_gyro_ready_.load(std::memory_order_relaxed))
         missing += " Gyro";
-    throw std::runtime_error("Ego uid=" + selected_device_uid_ + " firmware=" + selected_firmware_ +
-                             " active profiles [" + describe_profiles(active_profiles_) +
-                             "] timed out waiting for auxiliary streams after video became active:" + missing);
+    throw std::runtime_error("Timed out waiting for auxiliary streams after video became active:" + missing);
 }
 
 void EgoCamera::Impl::publish_calibration(const std::shared_ptr<ob::Config>& pipeline_config)
@@ -534,15 +566,17 @@ void EgoCamera::Impl::publish_periodic_device_state(const std::string& final_err
         std::lock_guard<std::mutex> lock(video_queue_mutex_);
         dropped_video_frame_sets = auxiliary_stats_.dropped_video_frame_sets;
     }
+    std::exception_ptr failure;
     {
         std::lock_guard<std::mutex> lock(queue_mutex_);
         summary.queue_capacity = static_cast<uint32_t>(kMaxQueuedEvents);
         summary.queue_peak = static_cast<uint32_t>(auxiliary_stats_.publish_queue_peak);
         summary.dropped_events = auxiliary_stats_.dropped_events;
-        if (!async_error_.empty() || summary.dropped_events != 0)
+        failure = async_error_.exception;
+        if (failure || summary.dropped_events != 0)
         {
             summary.capture_health = core::OrbbecEgoCaptureHealth_Incomplete;
-            summary.reason = !async_error_.empty() ? async_error_ : "dropped metadata event";
+            summary.reason = "dropped metadata event";
         }
         else if (dropped_video_frame_sets != 0)
         {
@@ -557,6 +591,8 @@ void EgoCamera::Impl::publish_periodic_device_state(const std::string& final_err
         else
             summary.capture_health = core::OrbbecEgoCaptureHealth_Healthy;
     }
+    if (failure)
+        summary.reason = describe_capture_error(failure);
     if (!final_error.empty())
     {
         summary.capture_health = core::OrbbecEgoCaptureHealth_Incomplete;

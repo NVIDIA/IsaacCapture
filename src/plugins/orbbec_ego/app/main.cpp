@@ -283,3 +283,8 @@ catch (const std::exception& error)
     isaaccapture::Logger::get("isaaccapture.plugins.orbbec_ego.main")->error("{}: {}", argv[0], error.what());
     return 1;
 }
+catch (...)
+{
+    isaaccapture::Logger::get("isaaccapture.plugins.orbbec_ego.main")->error("{}: unknown error", argv[0]);
+    return 1;
+}

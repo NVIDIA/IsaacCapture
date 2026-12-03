@@ -178,8 +178,7 @@ void EgoCamera::Impl::wait_for_recovery_stability() const
         stalled += " Gyro";
     if (!stalled.empty())
     {
-        throw std::runtime_error("Ego uid=" + selected_device_uid_ +
-                                 " auxiliary streams did not remain active during reconnect readiness:" + stalled);
+        throw std::runtime_error("Auxiliary streams did not remain active during reconnect readiness:" + stalled);
     }
 }
 
@@ -189,11 +188,11 @@ void EgoCamera::Impl::attempt_reconnect()
     const auto now = std::chrono::steady_clock::now();
     if (now >= recovery_deadline_)
     {
-        std::string reason = "Ego device serial=" + selected_device_serial_ + " last_uid=" + selected_device_uid_ +
-                             " did not recover within " + std::to_string(config_.reconnect_timeout_seconds) + " seconds";
+        std::string reason = "Ego device serial=" + selected_device_serial_ + " did not recover within " +
+                             std::to_string(config_.reconnect_timeout_seconds) + " seconds";
         if (!recovery_last_error_.empty())
             reason += "; last restart error: " + recovery_last_error_;
-        publish_recovery_event(core::OrbbecEgoRecoveryStage_Failed, reason);
+        publish_recovery_event(core::OrbbecEgoRecoveryStage_Failed, device_context() + ": " + reason);
         throw std::runtime_error(reason);
     }
     if (now < next_reconnect_attempt_)
@@ -233,9 +232,10 @@ void EgoCamera::Impl::attempt_reconnect()
             validate_resolved_stream_config(stream, profile->getFps());
             active_profiles_.emplace(stream.camera, profile);
         }
-        if (detail::video_profiles(active_profiles_) != initial_video_profiles_)
+        const auto resolved_profiles = detail::video_profiles(active_profiles_);
+        if (resolved_profiles != initial_video_profiles_)
         {
-            throw FatalReconnectError("resolved profiles changed to [" + describe_profiles(active_profiles_) + "]");
+            throw FatalReconnectError("resolved profiles changed to [" + describe_profiles(resolved_profiles) + "]");
         }
 
         reset_stream_readiness();
@@ -293,7 +293,7 @@ void EgoCamera::Impl::attempt_reconnect()
         try
         {
             stop_capture_for_reconnect();
-            publish_recovery_event(core::OrbbecEgoRecoveryStage_Failed, recovery_last_error_);
+            publish_recovery_event(core::OrbbecEgoRecoveryStage_Failed, device_context() + ": " + recovery_last_error_);
         }
         catch (const std::exception& cleanup_error)
         {
@@ -301,12 +301,12 @@ void EgoCamera::Impl::attempt_reconnect()
         }
         throw std::runtime_error("Ego reconnect cannot safely continue: " + recovery_last_error_);
     }
-    catch (const std::exception& error)
+    catch (...)
     {
-        recovery_last_error_ = error.what();
+        recovery_last_error_ = describe_capture_error(std::current_exception());
         const auto sink_failure = sink_->metadata_error();
-        detail::log_error() << "Ego reconnect attempt " << auxiliary_stats_.reconnect_attempts
-                            << " failed: " << recovery_last_error_ << std::endl;
+        detail::log_error() << "Ego reconnect attempt " << auxiliary_stats_.reconnect_attempts << " failed for "
+                            << device_context() << ": " << recovery_last_error_ << std::endl;
         try
         {
             stop_capture_for_reconnect();

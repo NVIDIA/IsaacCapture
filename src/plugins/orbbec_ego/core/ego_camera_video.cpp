@@ -21,7 +21,6 @@
 namespace plugins::ego
 {
 
-using detail::describe_profiles;
 using detail::RecoverableCaptureError;
 using detail::to_ob_frame;
 using detail::to_ob_sensor;
@@ -162,7 +161,7 @@ VideoProfiles video_profiles(const ActiveProfiles& profiles)
     return result;
 }
 
-std::string describe_profiles(const ActiveProfiles& profiles)
+std::string describe_profiles(const VideoProfiles& profiles)
 {
     std::ostringstream output;
     bool first = true;
@@ -171,9 +170,8 @@ std::string describe_profiles(const ActiveProfiles& profiles)
         if (!first)
             output << ", ";
         first = false;
-        output << core::EnumNameOrbbecEgoCameraStream(stream) << "=" << profile->getWidth() << "x"
-               << profile->getHeight() << "@" << profile->getFps() << " "
-               << ob::TypeHelper::convertOBFormatTypeToString(profile->getFormat());
+        output << core::EnumNameOrbbecEgoCameraStream(stream) << "=" << profile.width << "x" << profile.height << "@"
+               << profile.fps << " " << ob::TypeHelper::convertOBFormatTypeToString(profile.format);
     }
     return output.str();
 }
@@ -216,7 +214,7 @@ VideoStartupReadiness::VideoStartupReadiness(const VideoProfiles& profiles)
 void VideoStartupReadiness::observe(const ob::FrameSet& frames)
 {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (complete_ || !error_.empty())
+    if (complete_ || error_)
         return;
     try
     {
@@ -229,15 +227,11 @@ void VideoStartupReadiness::observe(const ob::FrameSet& frames)
         }
         complete_ = std::all_of(seen_.begin(), seen_.end(), [](bool seen) { return seen; });
     }
-    catch (const std::exception& error)
-    {
-        error_ = error.what();
-    }
     catch (...)
     {
-        error_ = "unknown error while inspecting a frameset";
+        error_ = std::current_exception();
     }
-    if (complete_ || !error_.empty())
+    if (complete_ || error_)
         wake_.notify_one();
 }
 
@@ -245,18 +239,21 @@ void VideoStartupReadiness::wait(const std::function<bool()>& cancelled)
 {
     std::unique_lock<std::mutex> lock(mutex_);
     if (!wait_capture_ready(
-            wake_, lock, std::chrono::seconds(10), [this] { return complete_ || !error_.empty(); }, cancelled))
+            wake_, lock, std::chrono::seconds(10), [this] { return complete_ || error_; }, cancelled))
     {
-        error_ = "timed out waiting for";
+        std::string reason = "Timed out waiting for video streams:";
         size_t index = 0;
         for (const auto& [stream, _] : profiles_)
         {
             if (!seen_[index++])
-                error_ += " " + std::string(core::EnumNameOrbbecEgoCameraStream(stream));
+                reason += " " + std::string(core::EnumNameOrbbecEgoCameraStream(stream));
         }
+        throw std::runtime_error(reason);
     }
-    if (!error_.empty())
-        throw std::runtime_error(error_);
+    const auto error = error_;
+    lock.unlock();
+    if (error)
+        std::rethrow_exception(error);
 }
 
 } // namespace detail
@@ -264,40 +261,18 @@ void VideoStartupReadiness::wait(const std::function<bool()>& cancelled)
 void EgoCamera::Impl::start_video(const std::shared_ptr<ob::Config>& pipeline_config)
 {
     const auto readiness = std::make_shared<detail::VideoStartupReadiness>(initial_video_profiles_);
-    try
-    {
-        pipeline_->start(pipeline_config,
-                         [this, readiness](std::shared_ptr<ob::FrameSet> frame_set)
-                         {
-                             if (!frame_set || !accepting_callbacks_.load(std::memory_order_acquire))
-                                 return;
-                             if (capture_active_.load(std::memory_order_acquire))
-                                 receive_video_frame_set(std::move(frame_set));
-                             else
-                                 readiness->observe(*frame_set);
-                         });
-        video_pipeline_started_ = true;
-    }
-    catch (const ob::Error& error)
-    {
-        throw std::runtime_error("Ego uid=" + selected_device_uid_ + " firmware=" + selected_firmware_ +
-                                 " rejected simultaneous profiles [" + describe_profiles(active_profiles_) +
-                                 "]: " + error.what());
-    }
-    try
-    {
-        readiness->wait(config_.stop_requested);
-    }
-    catch (const CaptureCancelled&)
-    {
-        throw;
-    }
-    catch (const std::runtime_error& error)
-    {
-        throw std::runtime_error("Ego uid=" + selected_device_uid_ + " firmware=" + selected_firmware_ +
-                                 " active profiles [" + describe_profiles(active_profiles_) +
-                                 "] failed readiness: " + error.what());
-    }
+    pipeline_->start(pipeline_config,
+                     [this, readiness](std::shared_ptr<ob::FrameSet> frame_set)
+                     {
+                         if (!frame_set || !accepting_callbacks_.load(std::memory_order_acquire))
+                             return;
+                         if (capture_active_.load(std::memory_order_acquire))
+                             receive_video_frame_set(std::move(frame_set));
+                         else
+                             readiness->observe(*frame_set);
+                     });
+    video_pipeline_started_ = true;
+    readiness->wait(config_.stop_requested);
 }
 
 void EgoCamera::Impl::wait_for_video_delivery()
@@ -315,10 +290,9 @@ void EgoCamera::Impl::wait_for_video_delivery()
         drain_events();
         if (const auto failure = sink_->metadata_error(); !failure.empty())
             throw std::runtime_error("Ego metadata publication failed: " + failure);
-        std::lock_guard<std::mutex> lock(queue_mutex_);
-        if (!async_error_.empty())
-            throw std::runtime_error(async_error_);
+        rethrow_async_error();
     }
+    rethrow_async_error();
     if (ready())
         return;
     std::string missing;
@@ -327,9 +301,7 @@ void EgoCamera::Impl::wait_for_video_delivery()
         if (stats_.at(stream.camera).epoch_frame_count == 0)
             missing += " " + std::string(core::EnumNameOrbbecEgoCameraStream(stream.camera));
     }
-    throw std::runtime_error("Ego uid=" + selected_device_uid_ + " firmware=" + selected_firmware_ +
-                             " active profiles [" + describe_profiles(active_profiles_) +
-                             "] timed out waiting for video streams after reconnect:" + missing);
+    throw std::runtime_error("Timed out waiting for video streams after reconnect:" + missing);
 }
 
 void EgoCamera::Impl::validate_video_liveness() const
@@ -371,13 +343,9 @@ void EgoCamera::Impl::receive_video_frame_set(std::shared_ptr<ob::FrameSet> fram
         }
         video_queue_cv_.notify_one();
     }
-    catch (const std::exception& error)
-    {
-        set_async_error(std::string("Video callback failed: ") + error.what());
-    }
     catch (...)
     {
-        set_async_error("Video callback failed: unknown error");
+        set_async_error(std::current_exception(), "Video callback failed: ");
     }
 }
 

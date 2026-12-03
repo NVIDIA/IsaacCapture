@@ -13,7 +13,6 @@
 namespace plugins::ego
 {
 
-using detail::describe_profiles;
 using detail::make_video_config;
 
 void EgoCamera::Impl::reapply_controls(std::string_view operation)
@@ -130,16 +129,7 @@ void EgoCamera::Impl::verify_active_controls()
         const auto item = find_property(device_, setting.name);
         if ((item.permission & OB_PERMISSION_READ) == 0)
             continue;
-        try
-        {
-            verify_property_readback(device_, item, setting.value, "active-profile");
-        }
-        catch (const std::exception& error)
-        {
-            throw std::runtime_error("Ego uid=" + selected_device_uid_ + " firmware=" + selected_firmware_ +
-                                     " active profiles [" + describe_profiles(active_profiles_) +
-                                     "] changed a requested control: " + error.what());
-        }
+        verify_property_readback(device_, item, setting.value, "active-profile");
     }
 }
 

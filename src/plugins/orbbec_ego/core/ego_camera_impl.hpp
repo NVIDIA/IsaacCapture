@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <exception>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -67,7 +68,7 @@ std::shared_ptr<ob::VideoStreamProfile> select_profile(const std::shared_ptr<ob:
                                                        const CaptureConfig& config);
 std::shared_ptr<ob::Config> make_video_config(const ActiveProfiles& profiles, const std::vector<StreamConfig>& streams);
 VideoProfiles video_profiles(const ActiveProfiles& profiles);
-std::string describe_profiles(const ActiveProfiles& profiles);
+std::string describe_profiles(const VideoProfiles& profiles);
 } // namespace detail
 
 class EgoCamera::Impl
@@ -101,6 +102,12 @@ private:
     };
     using PublishEvent = std::variant<ImuEvent, CalibrationEvent, DeviceStateEvent>;
 
+    struct AsyncError
+    {
+        std::exception_ptr exception;
+        std::string_view source;
+    };
+
     struct PendingImu
     {
         std::vector<core::OrbbecEgoImuSample> samples;
@@ -119,8 +126,8 @@ private:
                                               bool device_removal_confirmed = false) noexcept;
     void check_cancelled() const;
     void update_capture();
-    void shutdown(bool completed_capture);
-    void shutdown_noexcept(bool completed_capture) noexcept;
+    void shutdown(bool completed_capture, const std::string& startup_error = {});
+    void shutdown_noexcept(bool completed_capture, const std::string& startup_error = {}) noexcept;
 
     // Video capture.
     void start_video(const std::shared_ptr<ob::Config>& pipeline_config);
@@ -173,15 +180,20 @@ private:
         if (events_.size() >= kMaxQueuedEvents)
         {
             ++auxiliary_stats_.dropped_events;
-            if (async_error_.empty())
-                async_error_ = "Ego metadata queue is full; capture stopped to avoid silent loss";
+            if (!async_error_.exception)
+                async_error_.exception = std::make_exception_ptr(
+                    std::runtime_error("Ego metadata queue is full; capture stopped to avoid silent loss"));
             return;
         }
         events_.emplace_back(std::forward<Event>(event));
         auxiliary_stats_.publish_queue_peak = std::max<uint64_t>(auxiliary_stats_.publish_queue_peak, events_.size());
     }
 
-    void set_async_error(const std::string& message);
+    void set_async_error(std::exception_ptr error, std::string_view source);
+    AsyncError async_error() const;
+    void rethrow_async_error() const;
+    std::string describe_capture_error(const std::exception_ptr& error) const;
+    std::string device_context() const;
     void drain_events();
     void publish_capture_status(CaptureAvailability availability, const std::string& error = {}) noexcept;
     DiagnosticOrigin diagnostic_origin(int64_t observed_at_ns) const;
@@ -224,7 +236,7 @@ private:
     std::condition_variable video_queue_cv_;
     std::deque<std::pair<std::shared_ptr<ob::FrameSet>, int64_t>> video_frame_sets_;
     std::deque<PublishEvent> events_;
-    std::string async_error_;
+    AsyncError async_error_;
     std::string selected_device_uid_;
     std::string selected_device_serial_;
     uint16_t selected_device_vid_ = 0;

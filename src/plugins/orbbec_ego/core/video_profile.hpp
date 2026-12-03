@@ -8,6 +8,7 @@
 
 #include <condition_variable>
 #include <cstdint>
+#include <exception>
 #include <functional>
 #include <map>
 #include <memory>
@@ -53,7 +54,7 @@ private:
     std::mutex mutex_;
     std::condition_variable wake_;
     bool complete_ = false;
-    std::string error_;
+    std::exception_ptr error_;
 };
 
 } // namespace plugins::ego::detail
