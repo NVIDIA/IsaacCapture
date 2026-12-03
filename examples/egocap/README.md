@@ -440,13 +440,9 @@ its [Limits](CALIBRATION_TOOLS.md#limits) for what of this has and has not been 
 
 Not yet verified on hardware:
 
-- **Three cameras through the launcher have never been run on an Orin.** No Jetson, GMSL camera or CUDA GPU was
-  at hand: the three-stream start was run against stand-ins for the programs it starts, and
-  `configs/three-camera-settings.example.yaml` holds a placeholder for every station value. A first run must check
-  that each stream arrives as the camera its role says, that each corrected picture is corrected with its own
-  camera's calibration, the GPU's memory and load with three decode, remap and encode pipelines, the bitrate the
-  link between the Orin and the PC carries, that time sync settles for all three streams, and what happens when
-  one camera drops. [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md#not-yet-verified-on-hardware) says how to check each.
+- **Three cameras through the launcher have never been run on an Orin.** What was and was
+  not run, and what a first run on a station must check, is in
+  [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md#not-yet-verified-on-hardware), the one place it is kept.
 
 ### Integration boundary
 
