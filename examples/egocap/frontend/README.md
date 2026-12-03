@@ -450,8 +450,10 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
   above shows them, and the panel draws the last take's outcome above the cameras, not here.
   The control token is typed into a text box drawn as dots, in no form element and with no name (`secretBox.ts`),
   so a browser does not take it for a login and offer to save it; what is typed stays in the box, never in the
-  page's markup, and the box is emptied as the token is set. `secretBox.ts` is the one place a secret's box is
-  built: upload's key boxes take the same attributes from it. The recordings browser is a page of its own
+  page's markup, and the box is emptied as the token is set. The cost of a text box: a screen reader may read
+  out the characters typed into it where it would not for a password box, and an input method sees them; unlike
+  upload's key, the token is typed and not pasted. `secretBox.ts` is the one place a secret's box is built:
+  upload's key boxes take the same attributes from it. The recordings browser is a page of its own
   (`../recordings_frontend`) and still signs in through a password box in a form.
 - **Side panel (right).** Open until the operator closes it: the hand view on top while it is switched on, then the 3D
   tracking view, then the raw tracking tables and session details (Details scrolls inside itself, so it and the 3D

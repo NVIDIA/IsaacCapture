@@ -85,8 +85,8 @@ Then, in Settings, Upload:
    signs its own certificates and the file does not carry its certificate authority, open **More settings** and
    choose that file. A file that holds anything named like a key is refused by the page, and nothing of it is
    read in: take the key out of the file.
-3. Paste the two parts of the key. They show as dots and cannot be shown, copied or cut. The browser should not
-   offer to save or remember them; if it does, choose Never and tell your team.
+3. Paste the two parts of the key. They show as dots, and the page offers no way to show, copy or cut them. The
+   browser should not offer to save or remember them; if it does, choose Never and tell your team.
 4. Press **Save and test**. The settings are saved to this computer, the key is handed to the station, and the
    connection test runs. The station keeps the key in this computer's keychain, or in memory on a computer with
    no keychain it can use; the Access key row says which.
@@ -564,7 +564,8 @@ like neither. They are the page's one box for a secret, which the control token 
   key's parts under are used in the request alone.
 - **The form is not a `<form>`** and has no submit button: Save and test is an ordinary button, and Enter in a
   box is handled by the page. With no form submitted, a browser has nothing to take for a login.
-- Copying, cutting and dragging out of a key box do nothing; pasting works.
+- Copying, cutting and dragging out of a key box do nothing; pasting works. That is the page not offering the
+  text, not a guarantee: the browser's developer tools can still read a box.
 - Where a browser cannot draw the dots (`CSS.supports` says so), the boxes fall back to `type="password"` with
   `autocomplete="one-time-code"`, the one kind of password box a browser does not offer to save. Never
   `new-password` or `current-password`.
@@ -765,7 +766,9 @@ and from a keychain held in memory by the tests.
   credential was stored. That is one browser and version, without extensions and without a window to show an
   offer in; other browsers, password-manager extensions and a browser's own form history were not tried.
   An offer to save can only be ruled out in the station's own browser. On each station, paste a key once in the
-  station's browser and check that it does not offer to save it; if it does, choose Never and report it. What
+  station's browser and check that it does not offer to save it; if it does, choose Never and report it. Do
+  the same for the control token on the recording page, which is typed into the same kind of box: type it, press
+  **Set control token**, and check that the browser offers to save nothing. That was not tried in any browser. What
   the boxes ask of a browser beyond that (not to complete or remember them) depends on the browser and its
   extensions; what a given browser or
   extension does with them on a station was not tried.
