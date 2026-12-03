@@ -110,7 +110,8 @@ and the note stays in the backend log.
   A camera rejection has one reason per camera: its average rate against the minimum when its rate while it ran
   was what failed, otherwise how many frames it recorded and about how many a take of that length holds.
 - `saved_count` counts good takes only; `flagged_count`, `quarantined_count` and `rejected_count` count the rest
-  of the batch. A take of an earlier session resolved from the page sets `last_result` and adds to no count.
+  of the batch. A take of an earlier session resolved from the page sets `last_result` with `earlier_session: true`
+  (the page then names the session in the headline) and adds to no count.
 - `pending_takes` lists every take that waits for the operator: the open session's unresolved one (`current`),
   which holds Record; takes of the open session that the integrity check rejected whose data is still on disk
   (`phase` `REJECTED`), which hold nothing and are rows only while that session is open; then what earlier

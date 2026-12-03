@@ -482,10 +482,12 @@ class RecordingContext:
         discard it instead of showing the previous take's outcome in its place.
         """
         self._episode_started_monotonic = None
-        self.last_result = describe_result(result)
+        # A take of an earlier session, resolved from the page, was not recorded in this batch: the page names
+        # its session, since its number alone could be a take of this batch, and it adds to no count.
+        earlier = result.session_id != self.coordinator.open_session_id()
+        self.last_result = {**describe_result(result), "earlier_session": earlier}
         counted = _COUNT_OF_OUTCOME.get(self.last_result["outcome"])
-        # A take of an earlier session, resolved from the page, was not recorded in this batch.
-        if counted is not None and result.session_id == self.coordinator.open_session_id():
+        if counted is not None and not earlier:
             setattr(self, counted, getattr(self, counted) + 1)
         self.revision += 1
 

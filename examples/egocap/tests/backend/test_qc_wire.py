@@ -121,6 +121,7 @@ async def test_a_kept_take_is_sent_with_its_outcome_and_counts_as_saved(tmp_path
         "location": f"{session}/episode_0",
         "issues": [],
         "duration_ms": 2000,
+        "earlier_session": False,
     }
     counts = {
         name: snapshot[name] for name in ("saved_count", "flagged_count", "quarantined_count", "rejected_count")
@@ -551,6 +552,8 @@ async def test_a_healthy_sealed_take_of_an_earlier_session_is_recovered_as_kept_
     context.coordinator.on_episode_kept = kept.append
     reply = await _send(context, "recover_pending", episode_id=left["pending_takes"][0]["episode_id"])
     assert reply["snapshot"]["last_result"]["outcome"] == "kept" and reply["snapshot"]["saved_count"] == 0
+    # It is not a take of the open batch, and the result says so for the page's headline.
+    assert reply["snapshot"]["last_result"]["earlier_session"] is True
     assert [result.episode_id for result in kept] == [left["pending_takes"][0]["episode_id"]]
     await context.coordinator.close()
 
