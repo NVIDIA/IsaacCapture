@@ -1162,3 +1162,110 @@ def test_the_install_directory_is_not_taken_after_the_dashes(capsys):
         cs.parse_args(["start", "--", "--cloudxr-install-dir", "/somewhere/else"])
     assert refused.value.code == 2
     assert "give --cloudxr-install-dir before `--`" in capsys.readouterr().err
+
+
+def _status_of(station, process, **said) -> None:
+    """Write the headset status as the service ``process`` would: its own, in the state a test asks for."""
+    status = {"schemaVersion": 1, "writerPid": process.pid, "streaming": False, "health": "degraded", **said}
+    (station.install / "run" / "oob_status.json").write_text(json.dumps(status))
+
+
+def _headset(out: str) -> str:
+    """The headset line of a ``status``."""
+    (line,) = [line for line in out.splitlines() if line.startswith("  headset: ")]
+    return line.removeprefix("  headset: ")
+
+
+def test_status_right_after_a_start_with_the_headset_setup_says_the_headset_is_not_reported_yet(station, capsys):
+    # `start` passes --setup-oob, and returns when the runtime answers: the service has written no status yet.
+    assert station.tool("start") == 0
+    assert not (station.install / "run" / "oob_status.json").exists()
+    capsys.readouterr()
+    assert station.tool("status") == 0
+    assert _headset(capsys.readouterr().out) == (
+        "not reported yet (the service is still setting up the headset; ask again in a few seconds)"
+    )
+    # A status an earlier service left is not this one's: still "not yet", not the other's state.
+    stale = {"schemaVersion": 1, "writerPid": station.detached_pid() + 1, "state": "ACTIVE", "streaming": True}
+    (station.install / "run" / "oob_status.json").write_text(json.dumps(stale))
+    assert station.tool("status") == 0
+    assert _headset(capsys.readouterr().out) == cs.HEADSET_NOT_YET
+
+
+def test_status_of_a_service_started_without_the_headset_setup_keeps_its_sentence(station, capsys):
+    station.service()
+    assert station.tool("status") == 0
+    assert _headset(capsys.readouterr().out) == (
+        "not reported (the service tells it only when started with --setup-oob)"
+    )
+
+
+@pytest.mark.parametrize(
+    ("state", "hint"),
+    [
+        ("VERIFYING_EXISTING_BROWSER", cs.BROWSER_HINT),
+        ("VERIFYING_BROWSER", cs.BROWSER_HINT),
+        ("AUTOMATING_BROWSER", cs.BROWSER_HINT),
+        ("WAITING_FOR_AWAKE", "Put the headset on, or wake it: it is asleep."),
+        (
+            "WAITING_FOR_ADB",
+            "Connect the headset's USB cable, unlock the headset and accept its USB debugging prompt.",
+        ),
+    ],
+)
+def test_status_says_what_to_do_at_the_headset_in_a_state_the_service_waits_in(station, capsys, state, hint):
+    process = station.service()
+    _status_of(station, process, state=state, reason="waiting")
+    assert station.tool("status") == 0
+    assert _headset(capsys.readouterr().out) == f"not streaming ({state}: waiting). {hint}"
+
+
+def test_the_hint_for_a_browser_that_is_not_in_front_names_the_browser_and_restart():
+    assert cs.BROWSER_HINT == (
+        "Put the headset on and bring its browser with the CloudXR page to the front (leave any other "
+        "application); it connects by itself. If it stays like this, run restart."
+    )
+
+
+def test_status_gives_no_hint_for_a_headset_that_streams_or_a_state_without_one(station, capsys):
+    process = station.service()
+    # Streaming, even in a state that has a hint and with a time: nothing to do, and nothing said of a wait.
+    _status_of(station, process, state="VERIFYING_EXISTING_BROWSER", streaming=True, episodeStartedAt=1.0)
+    assert station.tool("status") == 0
+    assert _headset(capsys.readouterr().out) == "connected and streaming (VERIFYING_EXISTING_BROWSER)"
+    _status_of(station, process, state="DEGRADED", reason="no route")
+    assert station.tool("status") == 0
+    assert _headset(capsys.readouterr().out) == "not streaming (DEGRADED: no route)"
+
+
+@pytest.mark.parametrize(
+    ("ago", "said"),
+    [(0.5, ""), (40, " for 40 s"), (60, " for 1 min"), (14 * 60 + 30, " for 14 min"), (3 * 3600 + 5, " for 3 h")],
+)
+def test_status_says_for_how_long_the_headset_has_waited_by_the_services_own_time(station, monkeypatch, ago, said):
+    process = station.service()
+    session = cs.find_session(station.install)
+    reason = "Existing browser is alive; waiting for fresh stream evidence"
+    _status_of(station, process, state="VERIFYING_EXISTING_BROWSER", reason=reason, episodeStartedAt=1000.0 - ago)
+    expected = f"not streaming{said} (VERIFYING_EXISTING_BROWSER: {reason}). {cs.BROWSER_HINT}"
+    assert cs.headset_line(session, now=1000.0) == expected
+    # `status` reads the clock itself.
+    monkeypatch.setattr(cs.time, "time", lambda: 1000.0)
+    assert cs.headset_line(session) == expected
+
+
+@pytest.mark.parametrize("since", [None, "soon", True, float("nan"), 2000.0])
+def test_a_time_that_is_none_or_not_in_the_past_says_nothing_of_how_long(station, since):
+    process = station.service()
+    _status_of(station, process, state="WAITING_FOR_AWAKE", episodeStartedAt=since)
+    line = cs.headset_line(cs.find_session(station.install), now=1000.0)
+    assert line == "not streaming (WAITING_FOR_AWAKE). Put the headset on, or wake it: it is asleep."
+
+
+def test_start_ends_by_saying_that_the_headsets_browser_must_be_in_front(station, capsys):
+    assert station.tool("start") == 0
+    out = capsys.readouterr().out
+    assert out.rstrip().endswith(
+        "If the headset shows another application, it does not connect: bring its browser with the CloudXR "
+        "page to the front. The service waits for that as long as it takes, and status says what it waits for."
+    )
