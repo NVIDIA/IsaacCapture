@@ -370,6 +370,20 @@ async def test_an_episode_that_already_has_an_aligned_copy_is_not_aligned_again(
     assert _stub_calls(stub_tool) == []
 
 
+async def test_a_plain_file_at_the_copys_place_is_no_copy_to_the_scan_or_the_worker(tmp_path, stub_tool):
+    _write_session_manifest(tmp_path, "s1", 0)
+    (tmp_path / "s1_aligned").mkdir()
+    (tmp_path / "s1_aligned" / "episode_0").write_text("not a copy")
+    aligner = AutoAligner(tmp_path, "head")
+    # The state does not take the file for a copy, so the scan must not either: the take would wait for ever.
+    assert [job.final for job in aligner.scan()] == [tmp_path / "s1" / "episode_0"]
+    task = asyncio.create_task(aligner.run())
+    await _until(lambda: _stub_calls(stub_tool))
+    await aligner.close(task, 30)
+    assert [call[0] for call in _stub_calls(stub_tool)] == [str(tmp_path / "s1")]
+    assert (tmp_path / "s1_aligned" / "episode_0").read_text() == "not a copy"
+
+
 async def test_many_submits_are_all_aligned_in_order_and_close_drains_them(tmp_path, stub_tool):
     aligner = AutoAligner(tmp_path, "head")
     for index in range(6):

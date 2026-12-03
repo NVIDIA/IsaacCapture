@@ -374,7 +374,8 @@ class AutoAligner:
                 groups.add(final.parent)
                 eligible = (
                     alignment_state.kept_for_alignment(manifest)
-                    and not job.aligned.exists()
+                    # A copy is a directory, as the state reads it: anything else lying there is none.
+                    and not job.aligned.is_dir()
                     and not job.refused_marker.exists()
                     and all(
                         episode_qualification(
@@ -547,7 +548,8 @@ class AutoAligner:
 
     async def _align(self, job: _Job) -> None:
         """Align one kept episode in a child process; raises with the reason when it is refused or fails."""
-        if job.aligned.exists():
+        # A copy is a directory. Anything else at its place is left to the tool, which refuses it and says so.
+        if job.aligned.is_dir():
             return
         # The manifest stays in the recording session; a routed episode sits elsewhere, under its slot.
         command = [
