@@ -460,6 +460,22 @@ OFF = (
 )
 
 
+def test_upload_counts_no_practice_take_as_uploaded_without_a_copy_whatever_became_of_its_alignment(
+    tmp_path, stand_in
+):
+    station = Station(tmp_path, stand_in, auto_align=lambda: False)
+    # A practice batch: kept takes nobody aligned, and one whose alignment failed. None of them is uploaded,
+    # so neither sentence, each of which says "uploaded without one", counts them.
+    practice = make_session(station.out, session_name(clock="071500"))
+    for index in (0, 1, 2):
+        add_take(practice, index, "kept", practice=True)
+    note_failure(practice / "episode_2", alignment_state.TOOK_TOO_LONG)
+    # Beside it a real batch with one fault and two takes nobody tried: only those are counted.
+    _batch(station)
+    assert _told(station) == (1, 2, f"{FAULT} {OFF}")
+    assert station.service.describe(True)["practice_takes"] == 3
+
+
 def test_upload_says_that_takes_go_without_a_copy_because_alignment_is_switched_off_and_not_as_a_fault(
     tmp_path, stand_in
 ):
