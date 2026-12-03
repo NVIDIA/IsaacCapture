@@ -18,8 +18,12 @@ add_executable(pose_provider_tests
     test_undistort.cpp
 )
 
+# The fixtures, which link the camera library, come first. Listed after the core, the camera library's FlatBuffers
+# archive follows the static OpenXR loader, whose std::string references then link FlatBuffers' schema parser into the
+# test.
 target_link_libraries(pose_provider_tests
     PRIVATE
+        pose_provider::pose_provider_testing
         Catch2::Catch2WithMain
         camera::camera
         isaacteleop_schema
@@ -29,7 +33,6 @@ target_link_libraries(pose_provider_tests
         pose_provider::pose_engine_cuvslam_trust
         pose_provider::pose_engine_stub
         pose_provider::pose_provider_core
-        pose_provider::pose_provider_testing
         pose_provider::pose_undistort
 )
 
