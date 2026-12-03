@@ -18,6 +18,10 @@ configuration and development workflow.
 uv run uvicorn egocap_web.app:app --app-dir backend --port 8000
 ```
 
+At a station that runs the glove plugin with an operator in use, the application looks for that operator's glove
+pair before it serves anything, so a backend started by hand can take a while to answer: up to 12 s for
+CaptureServer's listing and 5 s for each of at most two looks at the folder (see [Gloves](#gloves)).
+
 The backend makes one CaptureServer connection attempt at startup and owns the capture connection
 for the whole process lifetime; it is never per-browser-tab, and a browser reconnect never starts,
 stops or restarts it. The attempt made at startup is reported and not made again when it fails or
@@ -125,7 +129,8 @@ and the note stays in the backend log.
   A camera rejection has one reason per camera: its average rate against the minimum when its rate while it ran
   was what failed, otherwise how many frames it recorded and about how many a take of that length holds.
 - `saved_count` counts good takes only; `flagged_count`, `quarantined_count` and `rejected_count` count the rest
-  of the batch. A take of an earlier session resolved from the page sets `last_result` and adds to no count.
+  of the batch. A take of an earlier session resolved from the page sets `last_result` with `earlier_session: true`
+  (the page then names the session in the headline) and adds to no count.
 - `pending_takes` lists every take that waits for the operator: the open session's unresolved one (`current`),
   which holds Record; takes of the open session that the integrity check rejected whose data is still on disk
   (`phase` `REJECTED`), which hold nothing and are rows only while that session is open; then what earlier
@@ -310,8 +315,8 @@ calibration files of the operator in use ([`glove_service.py`](egocap_web/glove_
   `<operator>` is the name as takes carry it, written with the characters CaptureServer's file-name rule admits
   (`glove_pairs.encode_operator`): a letter from A to Z, a digit and `_` as they are, any other character as `.`,
   its Unicode number in lower-case hexadecimal, and `-`, and `0-` in front of a result that would not begin with a
-  letter or a digit. `José` has `Jos.e9-_left.mcal` and `Jos.e9-_right.mcal`. No two names share files, and
-  `decode_operator` reads the name back. `glove_pairs.pair_for` is the one place a name becomes file names, and
+  letter or a digit. `José` has `Jos.e9-_left.mcal` and `Jos.e9-_right.mcal`. No two names share files (the
+  tests read every name back from its file name). `glove_pairs.pair_for` is the one place a name becomes file names, and
   the one place a spelling is chosen: a pair spelled `<operator>Left.mcal` and `<operator>Right.mcal` is read as
   well, for a name that needs no encoding, when CaptureServer offers neither of the two names above and the
   folder holds neither. The names above win whenever either of them is there, the two spellings are never
@@ -554,9 +559,13 @@ A session whose name says it was opened on a later day than the report's is pass
 opened on that day or earlier, or with no date in its name, is always read, since it may hold the day's takes.
 A manifest that cannot be read, or that holds values of the wrong shape, is reported with its session, never dropped;
 the line names the record's file, never a directory, and carries nothing the parser or the system said: one
-that cannot be opened reads `episode_3.json: the file cannot be read`. A record found in a session folder it was
+that cannot be opened reads `episode_3.json: the file cannot be read`. A session whose files cannot be read
+at all (the read fails with an operating-system error) is passed over without a line, like an entry that is not
+a session, unless only its records cannot be listed. A record found in a session folder it was
 not written for is such a line too, not a take, so a copied session does not count its takes twice. A sidecar
 that cannot be listed is one line of its own (`the take records cannot be listed`), never an empty session.
+A session's `notes` hold what is no uncounted record: a sentence when the takes of one folder carry more than one
+studio, which is what a studio correction stopped part-way leaves.
 
 A correction ([`day_report_routes.py`](egocap_web/day_report_routes.py)) accepts only a recorded session inside the
 recording output: a recording-service session directly under it, or a studio's group one level below that carries

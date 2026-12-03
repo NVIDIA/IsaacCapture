@@ -230,6 +230,25 @@ def _episode_record(
     }
 
 
+def _studio_notes(episodes: list[dict[str, Any]]) -> list[str]:
+    """A sentence for each folder whose takes carry more than one studio label.
+
+    A studio correction relabels a folder's takes one after another, so one stopped part-way (the process
+    killed) leaves two labels in one folder with nothing else to show for it. Takes in different folders (a
+    routed group, the quarantine folder) may differ by design and are not compared.
+    """
+    labels: dict[str, set[str]] = {}
+    for episode in episodes:
+        if episode["studio"] is not None:
+            labels.setdefault(episode["location"].rpartition("/")[0], set()).add(episode["studio"])
+    return [
+        f"The takes in {folder} carry more than one studio ({', '.join(sorted(found))}). If a studio correction "
+        "was interrupted, correct the studio again."
+        for folder, found in sorted(labels.items())
+        if len(found) > 1
+    ]
+
+
 def _session_record(
     session_path: Path, date: str, active_episode_id: str | None, describe: Describe | None
 ) -> tuple[dict[str, Any], dict[str, dict[str, float]]] | None:
@@ -267,6 +286,7 @@ def _session_record(
         "by_disposition": tally,
         "episodes": episodes,
         "problems": problems if unreadable_today else [],
+        "notes": _studio_notes(episodes),
     }
     return record, tally
 

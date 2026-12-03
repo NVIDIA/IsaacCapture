@@ -18,7 +18,7 @@ import zarr
 from egocap.recording.capture_qc_policy import load_policy, resolve_policy
 from egocap.recording.episode_layout import read_manifest
 from recording_service import Disposition, QcDecision, RecordingPhase
-from tests.backend.qc_takes import changed, make_coordinator, record, take_frames, tree
+from tests.backend.qc_takes import changed, make_coordinator, offer, record, take_frames, tree
 
 
 async def _kept_first(coordinator):
@@ -203,6 +203,29 @@ async def test_a_station_that_expects_gloves_rejects_a_take_with_no_glove_row(tm
     assert without.quality.issues == ("manus_glove: required source has no rows",)
     # An integrity failure keeps the data where it is for inspection.
     assert without.pending_path is not None and without.pending_path.is_dir()
+    await coordinator.close()
+
+
+async def test_a_station_that_expects_gloves_keeps_a_calibration_take_with_no_glove_row(tmp_path, monkeypatch):
+    from egocap_web import recording_adapter
+
+    policy = resolve_policy({}, {"guardrails": {"gloves_expected": True}})
+    coordinator = make_coordinator(tmp_path / "out", policy)
+    coordinator.set_task("calibration")
+    monkeypatch.setattr(recording_adapter, "build_manus_glove_fields", lambda tracking: None)
+    episode = await coordinator.start_episode("alex", exempt_from_capture_checks=True)
+    offer(coordinator, take_frames())
+    result = await coordinator.stop_episode(episode.episode_id)
+    # The tool that started it judges it: with no hand tracked it is still a whole take.
+    assert result.disposition is Disposition.KEPT and result.qc_decision is QcDecision.SKIPPED
+    assert result.quality.issues == ()
+    # The other required sources are still asked of it: a take with no controller rows is rejected.
+    monkeypatch.setattr(recording_adapter, "build_pico_controller_fields", lambda tracking: None)
+    episode = await coordinator.start_episode("alex", exempt_from_capture_checks=True)
+    offer(coordinator, take_frames())
+    without = await coordinator.stop_episode(episode.episode_id)
+    assert without.disposition is Disposition.REJECTED
+    assert without.quality.issues == ("pico_controller: required source has no rows",)
     await coordinator.close()
 
 
