@@ -590,7 +590,7 @@ def optimize(
 
     ``earlier`` holds the keys of clicks an earlier optimisation already used, which then share half the
     weight. ``multi_start`` also tries every axis-aligned rotation and keeps the lowest robust cost, so the
-    answer does not depend on the start: one start, a zero offset or an installed one the controller no
+    answer does not depend on the start: one start, the nominal mounting or an installed one the controller no
     longer sits at, can be too far from the answer in rotation to reach it. Nor do the clicks it uses: a
     fit from one start leaves out a click whose fingertip has no pixel at that start, a fit from many keeps
     it. With many starts the fit also

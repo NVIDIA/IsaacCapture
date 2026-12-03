@@ -806,7 +806,8 @@ class GloveOffsetSession:
                 blocker = self._install_blocker(progress)
                 if blocker is not None:
                     raise CalibrationRefusal(409, blocker)
-                # The file states how many frames it was fitted on: the frames whose clicks the fits used.
+                # The file states how many frames were labelled for the hands fitted: every frame with a click
+                # sent to a fit, one the fit left out included. A hand's `evidence.frames` counts those used.
                 labelled_frames = len({click[0] for click in progress.used})
                 record = offsets_record(
                     progress.offsets,
