@@ -334,7 +334,9 @@ class StationService:
         With no station in use a camera setup that assigns no role at all is not compared while the run was
         started with a role for at most one stream: that is the configuration-free default, which bridges one
         camera. A run started with roles for several streams had them from a saved assignment, and one that
-        has since been cleared is a change like any other.
+        has since been cleared is a change like any other. A run whose streams were all started with no role,
+        while none is assigned, needs no exemption: a new start would give them none again, so nothing is held
+        for it here, and its video is recorded as received under no role.
         """
         roles = self.roles_in_effect()
         launched = {name: stream.role for name, stream in self._streams.cameras.items()}
