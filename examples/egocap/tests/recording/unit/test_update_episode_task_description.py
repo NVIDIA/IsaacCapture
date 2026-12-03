@@ -307,7 +307,7 @@ def test_update_episode_task_description_bad_range_with_relocate_raises_without_
     assert not (eod_root / "Kitchen").exists()
 
 
-def test_update_episode_task_description_aggregates_refresh_failure_recorded(tmp_path, monkeypatch):
+def test_update_episode_task_description_aggregates_refresh_failure_recorded(tmp_path, monkeypatch, caplog):
     _make_session(tmp_path, 1)
     import egocap.data_processing.update_episode_task_description as mod
 
@@ -315,8 +315,13 @@ def test_update_episode_task_description_aggregates_refresh_failure_recorded(tmp
         raise RuntimeError("zarr aggregate refresh failed")
 
     monkeypatch.setattr(mod, "refresh_session_egocap_zarr_aggregates", boom)
-    result = update_episode_task_description(tmp_path, "0", task_description="x")
+    with caplog.at_level("WARNING", logger=mod.logger.name):
+        result = update_episode_task_description(tmp_path, "0", task_description="x")
     assert result.aggregates_refreshed is False
+    # The labels were written all the same; the failure is in the log, not only in a flag nobody returns.
+    assert [r.getMessage() for r in caplog.records] == [
+        "The session's totals were not refreshed after a task correction: zarr aggregate refresh failed"
+    ]
 
 
 def test_update_episode_task_description_relocating_a_managed_session_raises_and_changes_nothing(tmp_path):
