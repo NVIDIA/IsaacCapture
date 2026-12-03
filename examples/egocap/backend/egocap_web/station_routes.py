@@ -60,9 +60,10 @@ def _holds_token(request: Request, context: Any) -> bool:
 
 def _refusal(exc: StationError) -> JSONResponse:
     """A refused station change as its HTTP status: an unknown id is not found, a move of lens files that
-    stopped half-way is the backend's failure, anything else a bad request."""
+    stopped half-way is the backend's failure, anything else a bad request. ``half_done`` marks the one 503
+    after which the change may still be carried out: every other one changed nothing."""
     if isinstance(exc, MoveHalfDone):
-        return _reply({"detail": exc.public_message}, 503)
+        return _reply({"detail": exc.public_message, "half_done": True}, 503)
     return _reply({"detail": exc.public_message}, 404 if isinstance(exc, StationNotFoundError) else 400)
 
 
