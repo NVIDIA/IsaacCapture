@@ -79,6 +79,10 @@ PASSING = [
     (botocore.exceptions.ConnectionClosedError(endpoint_url=URL), client.UNREACHABLE),
     (_answer(503, "SlowDown"), client.BUSY),
     (_answer(503, "ServiceUnavailable"), client.BUSY),
+    (_answer(409, "OperationAborted"), client.BUSY),
+    (_answer(500, "InternalServerError"), client.BUSY),
+    (_answer(429, "TooManyRequests"), client.BUSY),
+    (_answer(502, "502"), client.BUSY),
     (_answer(400, "Throttling"), client.BUSY),
     (_answer(400, "RequestTimeout"), client.BUSY),
     (_answer(500, "InternalError"), client.BUSY),
@@ -95,6 +99,24 @@ STAYING = [
     (botocore.exceptions.SSLError(endpoint_url=URL, error="x"), client.CERTIFICATE),
     (_answer(501, "NotImplemented"), client.BUSY),
     (_answer(507, ""), client.BUSY),
+    # A status for "later" with a code the table does not know: a storage can report a key or a quota so.
+    (_answer(503, "KeyExpired"), client.BUSY),
+    (_answer(500, "AuthFailure"), client.BUSY),
+    (_answer(503, "QuotaExceeded"), client.BUSY),
+    (_answer(502, "GatewayTimeout"), client.BUSY),
+    # A code for "later" with a status that cannot mean later.
+    (_answer(403, "SlowDown"), client.BUSY),
+    (_answer(403, "ServiceUnavailable"), client.BUSY),
+    (_answer(404, "InternalError"), client.BUSY),
+    (_answer(0, "SlowDown"), client.BUSY),
+    # A refusal, a damaged arrival or lost parts stay what they are with a status for "later".
+    (_answer(503, "BadDigest"), client.DAMAGED),
+    (_answer(500, "NoSuchUpload"), client.BROKEN_PARTS),
+    (_answer(503, "ExpiredToken"), client.KEY_EXPIRED),
+    (_answer(503, "AccessDenied"), client.FORBIDDEN),
+    (_answer(500, "InvalidAccessKeyId"), client.KEY_UNKNOWN),
+    (_answer(503, "SignatureDoesNotMatch"), client.REQUEST_REFUSED),
+    (_answer(503, "NoSuchBucket"), client.NO_BUCKET),
     (_answer(403, "InvalidAccessKeyId"), client.KEY_UNKNOWN),
     (_answer(400, "ExpiredToken"), client.KEY_EXPIRED),
     (_answer(403, "SignatureDoesNotMatch"), client.REQUEST_REFUSED),
@@ -322,6 +344,10 @@ def test_a_stop_is_not_lifted_while_a_take_is_being_recorded(station: Station, c
     _stop(station, status=503, code="SlowDown")
     clock.now += WAIT
     station.service.observe(recording=True, open_session=None)
+    # Asked of the come-back itself first: were the stop lifted, the round below would wait at the take's
+    # gate for good, and this test would hang where it should fail.
+    station.service._come_back()
+    assert station.service._stopped is not None
     station.service.round()
     described = station.service.describe(True)
     assert described["state"] == "stopped" and station.puts("episode_0/head.mp4") == 5
@@ -404,6 +430,9 @@ def test_a_refusal_someone_must_act_on_is_held_and_never_tried_again(station, cl
     [
         ({"status": 501, "code": "NotImplemented"}, "the storage stayed busy"),
         ({"status": 507, "code": "InsufficientStorage"}, "the storage stayed busy"),
+        ({"status": 503, "code": "KeyExpired"}, "the storage stayed busy"),
+        ({"status": 403, "code": "SlowDown"}, "the storage stayed busy"),
+        ({"status": 503, "code": "BadDigest"}, "files kept arriving damaged"),
         ({"status": 400, "code": "BadDigest"}, "files kept arriving damaged"),
     ],
 )
@@ -510,3 +539,22 @@ def test_a_stop_from_an_earlier_version_of_the_snapshot_reads_as_one_that_stays(
     )
     snap.stopped = stopped
     assert status._comes_back(snap) is False
+
+
+def test_a_time_of_day_that_is_already_past_is_never_shown():
+    # The wait stands still while the computer sleeps: the worker still has seconds to go, the clock on the
+    # wall is past the time noted at the stop.
+    now = datetime.datetime.now().astimezone()
+    state = {"auto": True, "paused": False, "key": None, "key_gone": None, "test": None, "hold": None}
+    snap = status.Snapshot(now=now, settings=None, settings_problem=None, state=state, rows=[])
+    past = (now - datetime.timedelta(minutes=20)).isoformat(timespec="seconds")
+    ahead = (now + datetime.timedelta(minutes=4)).isoformat(timespec="seconds")
+    snap.stopped = {"kind": client.BUSY, "batch": None, "tries": 5, "again_at": past, "again_in_s": 240.0}
+    assert status._again(snap) == "shortly"
+    snap.stopped["again_at"] = ahead
+    assert status._again(snap) == f"at {text.clock(ahead)}"
+    snap.stopped["again_in_s"] = 0.0
+    assert status._again(snap) == "shortly"
+    # A time stored without its offset cannot be held against now, and is not shown either.
+    snap.stopped.update(again_at=ahead[:19], again_in_s=240.0)
+    assert status._again(snap) == "shortly" and text.instant(None) is None and text.instant("x") is None
