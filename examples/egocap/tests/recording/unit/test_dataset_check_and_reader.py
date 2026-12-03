@@ -239,10 +239,10 @@ def test_the_cameras_videos_are_decoded_together_not_one_after_another(episode, 
     together = threading.Barrier(2, timeout=5.0)
     decode = dataset_check._decoded_frames
 
-    def decoded_with_the_other(video):
+    def decoded_with_the_other(video, stand_aside=None):
         # Decoded one after another, the first would wait here for the second until the barrier gives up.
         together.wait()
-        return decode(video)
+        return decode(video, stand_aside)
 
     monkeypatch.setattr(dataset_check, "_decoded_frames", decoded_with_the_other)
 
@@ -258,3 +258,42 @@ def test_a_missing_video_is_named_beside_the_one_that_is_checked(episode):
 
     assert report.outcome is Outcome.FAILED
     assert report.issues == ("cam: mp4 missing",)
+
+
+def test_the_decode_asks_to_stand_aside_before_every_frame_and_waits_as_long_as_told(episode):
+    path, counts = episode
+    asked = []
+    clear = threading.Event()
+
+    def stand_aside():
+        asked.append(threading.current_thread().name)
+        clear.wait(5)
+
+    done = []
+    worker = threading.Thread(
+        target=lambda: done.append(
+            check_episode(path, (NUMERIC,), (CAMERA, BARE_CAMERA), ("tracker", "cam"), counts, stand_aside)
+        )
+    )
+    worker.start()
+    # Held before the first frame of each camera: nothing is decoded while the caller says wait.
+    deadline = threading.Event()
+    while len(asked) < 2 and not deadline.wait(0.01):
+        pass
+    assert not done and len(asked) == 2
+    clear.set()
+    worker.join(10)
+    assert done[0].outcome is Outcome.PASSED
+    # Once for every frame of both cameras, and once more for the read that finds each file's end.
+    assert len(asked) == 2 * (ROWS + 1)
+    assert all(name.startswith("video-check") for name in asked)
+
+
+def test_what_standing_aside_raises_ends_the_check(episode):
+    path, counts = episode
+
+    def stand_aside():
+        raise RuntimeError("the check was called off")
+
+    with pytest.raises(RuntimeError, match="called off"):
+        check_episode(path, (NUMERIC,), (CAMERA, BARE_CAMERA), ("tracker", "cam"), counts, stand_aside)

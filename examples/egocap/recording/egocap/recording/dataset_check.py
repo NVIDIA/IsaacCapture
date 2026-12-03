@@ -13,10 +13,11 @@ video) are always run and can never be SKIPPED.
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from enum import Enum
+from functools import partial
 from pathlib import Path
 
 import cv2
@@ -99,14 +100,20 @@ def _source_lengths(group: zarr.Group, sources: list[str]) -> dict[str, dict[str
     return {s: {n: a.shape[0] for n, a in group[s].arrays()} for s in sources if s in group}
 
 
-def _decoded_frames(path: Path) -> tuple[int, str | None]:
-    """Decode every frame of an MP4, returning (frames decoded, problem or None)."""
+def _decoded_frames(path: Path, stand_aside: Callable[[], None] | None = None) -> tuple[int, str | None]:
+    """Decode every frame of an MP4, returning (frames decoded, problem or None).
+
+    ``stand_aside`` is called before each frame and may block: it is how a caller keeps this decode from
+    competing with other work for the processor.
+    """
     capture = cv2.VideoCapture(str(path))
     if not capture.isOpened():
         return 0, "video cannot be opened"
     count = 0
     try:
         while True:
+            if stand_aside is not None:
+                stand_aside()
             ok, _frame = capture.read()
             if not ok:
                 break
@@ -122,8 +129,14 @@ def check_episode(
     video: tuple[VideoSourceSpec, ...],
     required_sources: tuple[str, ...],
     expected_counts: Mapping[str, int],
+    stand_aside: Callable[[], None] | None = None,
 ) -> QualityReport:
-    """Run the mandatory storage-integrity checks on a staged episode and return the report."""
+    """Run the mandatory storage-integrity checks on a staged episode and return the report.
+
+    The decode of the videos is by far the longest part. ``stand_aside`` is called before every frame of it,
+    from the decoding threads, and may block for as long as the decode should wait; what it raises ends the
+    check with that exception.
+    """
     results: list[CheckResult] = []
     try:
         group = _open(pending_dir)
@@ -184,7 +197,8 @@ def check_episode(
     # Every frame of every camera is decoded, which lasts as long as the take was. The cameras' files are
     # independent and the decoder works outside the interpreter's lock, so they are decoded together.
     with ThreadPoolExecutor(max_workers=len(present) or 1, thread_name_prefix="video-check") as pool:
-        outcomes = dict(zip(present, pool.map(_decoded_frames, (paths[name] for name in present)), strict=True))
+        decode = partial(_decoded_frames, stand_aside=stand_aside)
+        outcomes = dict(zip(present, pool.map(decode, (paths[name] for name in present)), strict=True))
     for vspec in video:
         if vspec.name not in outcomes:
             video_issues.append(f"{vspec.name}: mp4 missing")
