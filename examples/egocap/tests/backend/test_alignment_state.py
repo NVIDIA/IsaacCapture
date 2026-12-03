@@ -389,3 +389,16 @@ def test_the_report_does_not_fail_over_an_aligner_that_cannot_read_its_files(tmp
     assert reply.status_code == 200
     assert [episode["alignment"] for episode in reply.json()["report"]["sessions"][0]["episodes"]] == [None] * 4
     assert "OSError" in caplog.text and str(tmp_path) not in caplog.text
+
+
+def test_a_take_with_its_copy_is_not_left_unaligned_whatever_an_earlier_attempt_left_beside_it(tmp_path):
+    final = tmp_path / "s1" / "episode_0"
+    alignment_state.note_failure(final, alignment_state.STOPPED)
+    alignment_state.refused_marker(final).write_text("no qualified latency\n")
+    assert alignment_state.left_unaligned(final) is True
+    # The copy is published while a record of an earlier failure, and a marker, still lie there.
+    alignment_state.aligned_copy(final).mkdir()
+    assert alignment_state.left_unaligned(final) is False
+    assert (
+        alignment_state.take_alignment(final, kept=True, index_source="head")["state"] == alignment_state.ALIGNED
+    )
