@@ -56,6 +56,8 @@ endif()
 if(TARGET Teleop::remote_plugin_session)
     add_subdirectory(remote_device_bridge)
     add_subdirectory(remote_device_bridge_server)
+    # The MANUS app over a stand-in tracker: needs neither the MANUS SDK nor a glove.
+    add_subdirectory(manus_remote)
 endif()
 
 if(BUILD_PLUGIN_POSE_PROVIDER)
