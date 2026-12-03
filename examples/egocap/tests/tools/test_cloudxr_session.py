@@ -58,6 +58,16 @@ from isaaccapture.cloudxr.runtime import run
 run()
 """
 
+STARTER = """\\
+import os, subprocess, sys, time
+daemon = subprocess.Popen([sys.executable, "-c", sys.argv[2]], start_new_session=True)
+open(os.path.join(os.environ["STANDIN_REGISTRY"], str(daemon.pid)), "w").close()
+open(sys.argv[1], "w").write(str(daemon.pid))
+while True:
+    time.sleep(0.05)
+"""
+STAY = "import time\\nwhile True:\\n    time.sleep(0.05)\\n"
+
 
 def register(pid):
     # Written before anything else: only a registered process is shown to the tool or may be signalled.
@@ -92,6 +102,11 @@ def run(argv):
         os._exit(0)
 
     signal.signal(signal.SIGTERM, signal.SIG_IGN if mode == "ignore_term" else leave)
+    if os.environ.get("STANDIN_DAEMON"):
+        # A child that stays, as a client of a device server does, and the server it started, detached.
+        starter = subprocess.Popen([sys.executable, "-c", STARTER, str(run_dir / "daemon.pid"), STAY])
+        register(starter.pid)
+        (run_dir / "starter.pid").write_text(str(starter.pid))
     if os.environ.get("STANDIN_WORKER"):
         worker = subprocess.Popen([sys.executable, "-c", WORKER], start_new_session=True)
         register(worker.pid)
@@ -333,7 +348,7 @@ def end(bystander: subprocess.Popen) -> None:
 
 def wide_helpers(parents, table, uid):
     """A helper rule gone wrong, as a test gives it to the tool: everything in the table it is handed."""
-    return [process for process in table if process not in parents]
+    return [process for process in table if process not in parents], []
 
 
 # ---- the guards themselves ------------------------------------------------------------------------------
@@ -457,7 +472,7 @@ def test_the_process_table_of_a_linux_proc_keeps_arguments_whole(tmp_path):
         (tmp_path / str(pid) / "cmdline").write_bytes(cmdline)
         (tmp_path / str(pid) / "stat").write_text(stat)
 
-    entry(41, b"python\0-m\0" + MODULE.encode() + b"\0run\0--flag\0\0", "41 (python) S 1 41 41 0")
+    entry(41, b"python\0-m\0" + MODULE.encode() + b"\0run\0--flag\0\0", "41 (python) S 1 40 39 0")
     entry(42, b"python\0-c\0import sys, os\nrun()\n\0", "42 (a) b (c) S 41 42 42 0")
     entry(43, b"", "43 (gone) Z 41 43 43 0")
     (tmp_path / "self").mkdir()
@@ -465,7 +480,7 @@ def test_the_process_table_of_a_linux_proc_keeps_arguments_whole(tmp_path):
     table = {process.pid: process for process in cs._proc_table(tmp_path)}
     assert set(table) == {41, 42, 43}
     assert table[41].argv == ("python", "-m", MODULE, "run", "--flag", "")
-    assert (table[41].ppid, table[41].uid) == (1, os.getuid())
+    assert (table[41].ppid, table[41].pgid, table[41].uid) == (1, 40, os.getuid())
     assert table[42].argv == ("python", "-c", "import sys, os\nrun()\n")
     assert table[42].ppid == 41
     assert table[43].argv == ()
@@ -874,3 +889,82 @@ def test_the_launcher_reports_what_an_earlier_run_left(station, capsys, monkeypa
     out = capsys.readouterr().out
     assert f"processes of an earlier run are left behind (pid {process.pid})" in out
     assert "cloudxr_session.py restart" in out
+
+
+# ---- what a stop never ends -----------------------------------------------------------------------------
+
+SERVICE_ROW = ("python", "-m", MODULE, "run")
+
+
+def made_up(install: Path, *rows: cs.Process) -> cs.Session:
+    """A session found in a table that holds only what a test wrote into it; numbers no system gives."""
+    service = cs.Process(4000001, 1, os.getuid(), (*SERVICE_ROW, "--cloudxr-install-dir", str(install)), 4000001)
+    return cs.find_session(install, [service, *rows], install / "no-proc")
+
+
+def test_a_daemon_the_service_started_is_listed_and_left_running(station, capsys):
+    station.mode("ignore_term")
+    station.monkeypatch.setenv("STANDIN_DAEMON", "1")
+    service = station.service()
+    run_dir = station.install / "run"
+    assert until(lambda: (run_dir / "daemon.pid").is_file() and (run_dir / "daemon.pid").read_text())
+    starter, daemon = int((run_dir / "starter.pid").read_text()), int((run_dir / "daemon.pid").read_text())
+
+    assert station.tool("stop", "--yes", "--wait", "1") == 0
+
+    out = capsys.readouterr().out
+    assert f"helper   pid {starter} " in out
+    assert f"left running: a daemon the service started: pid {daemon} " in out
+    assert f"stopped, killed (SIGKILL): pid {service.pid}" in out
+    assert f"stopped, killed (SIGKILL): pid {starter}" in out
+    assert until(lambda: not runs(service.pid) and not runs(starter))
+    time.sleep(0.3)
+    assert runs(daemon)
+
+
+def test_a_device_server_under_a_client_of_the_service_is_not_a_helper(tmp_path):
+    me, install = os.getuid(), tmp_path.resolve()
+    client = cs.Process(4000002, 4000001, me, ("adb", "shell", "true"), 4000001)
+    server = cs.Process(4000003, 4000002, me, ("adb", "-L", "tcp:5037", "fork-server", "server"), 4000003)
+    under_server = cs.Process(4000004, 4000003, me, ("sh",), 4000003)
+    session = made_up(install, client, server, under_server)
+    assert [process.pid for process in session.processes] == [4000001, 4000002]
+    assert session.spared == [(server, "a daemon the service started")]
+
+
+def test_a_stop_from_a_shell_the_service_started_stops_nothing_and_says_so(tmp_path, capsys):
+    me, install = os.getuid(), tmp_path.resolve()
+    shell = cs.Process(4000002, 4000001, me, ("bash",), 4000001)
+    tool = cs.Process(os.getpid(), 4000002, me, ("python", "tools/cloudxr_session.py", "stop"), 4000001)
+    relay = cs.Process(4000004, 4000001, me, ("turnserver",), 4000001)
+    session = made_up(install, shell, tool, relay)
+    # The service is above this command, so neither it nor anything under it is this command's to stop.
+    assert session.processes == []
+    assert [(process.pid, why) for process, why in session.spared] == [
+        (4000001, "this command runs under the service: not stopped")
+    ]
+    assert cs.stop_session(session, os.environ, yes=True, wait_s=0.1) == 1
+    captured = capsys.readouterr()
+    assert "left running: this command runs under the service: not stopped: pid 4000001" in captured.out
+    assert "nothing was stopped. Run it from another terminal." in captured.err
+
+
+def test_this_command_and_what_it_runs_under_are_never_helpers():
+    me = os.getuid()
+    parent = cs.Process(4000001, 1, me, SERVICE_ROW, 4000001)
+    shell = cs.Process(os.getppid(), 4000001, me, ("bash",), 4000001)
+    tool = cs.Process(os.getpid(), os.getppid(), me, ("python", "tools/cloudxr_session.py", "stop"), 4000001)
+    relay = cs.Process(4000004, 4000001, me, ("turnserver",), 4000001)
+    helpers, spared = cs._started_by([parent], [parent, shell, tool, relay], me)
+    assert helpers == [relay]
+    assert spared == [(shell, "this command runs under the service: not stopped")]
+
+
+@pytest.mark.parametrize("pid", [0, 1, -1, "self"])
+def test_no_signal_is_sent_to_the_system_or_to_the_tool_itself(pid, monkeypatch):
+    pid = os.getpid() if pid == "self" else pid
+    row = cs.Process(pid, 1, os.getuid(), SERVICE_ROW)
+    # Even where a table says the process is there and is the same.
+    monkeypatch.setattr(cs, "_still_there", lambda processes: list(processes))
+    monkeypatch.setattr(os, "kill", lambda *_: pytest.fail("signalled"))
+    assert cs._signal(row, signal.SIGTERM) == "not a process this tool signals"

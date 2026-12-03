@@ -24,12 +24,16 @@ that say how to connect are the service's. ``stop`` signals only processes it ha
 - a runtime worker is the Python process the service starts for the native runtime, known by the code the
   service gives it, and tied to the install directory by its parent, by the service's status file or by its own
   environment;
-- a helper is a process one of those started (the TURN relay, the runtime's own children).
+- a helper is a process one of those started that is still in its process group (the TURN relay, the runtime's
+  own children).
 
 A name that merely appears in a command line, a process of another user and a service of another install
-directory are shown by ``status`` and never signalled. A stop is the polite signal first, which is what the
-service's own ``stop`` sends, then a kill for what is still there after a bounded wait, then a check that the
-processes are gone, the runtime no longer answers and its ports are free.
+directory are shown by ``status`` and never signalled. Neither is a process the service started that has put
+itself in a process group of its own (a daemon, such as a device server, that is meant to outlive it), nor this
+tool, nor anything this tool runs under: a stop asked for from a shell the service started stops nothing and
+says so. A stop is the polite signal first, which is what the service's own ``stop`` sends, then a kill for what
+is still there after a bounded wait, then a check that the processes are gone, the runtime no longer answers and
+its ports are free.
 
 Exit status: ``status`` 0 when a runtime is serving, 3 when not; ``stop`` 0 when nothing is left, 1 when
 something could not be stopped, 4 when nothing was attempted (no ``--yes`` and nobody to ask, or the answer was
@@ -82,7 +86,10 @@ EXIT_NOT_RUNNING = 3
 EXIT_NOT_ATTEMPTED = 4
 _THIS_TOOL = "tools/cloudxr_session.py"
 _PYTHON = re.compile(r"python[\d.]*", re.IGNORECASE)
-_PS_ROW = re.compile(r"\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*)")
+_PS_ROW = re.compile(r"\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(.*)")
+#: Why a process the service started is listed and left running.
+_A_DAEMON = "a daemon the service started"
+_THIS_COMMAND = "this command runs under the service: not stopped"
 
 
 @dataclass(frozen=True)
@@ -93,6 +100,8 @@ class Process:
     ppid: int
     uid: int
     argv: tuple[str, ...]
+    #: The process group; 0 where a table does not tell.
+    pgid: int = 0
 
     def said(self) -> str:
         """The process as a line names it: its number and the start of its command line."""
@@ -109,7 +118,8 @@ def _proc_table(root: Path) -> list[Process]:
         try:
             raw = (entry / "cmdline").read_bytes()
             # The parent is the second field after the name, which may itself hold spaces and brackets.
-            ppid = int((entry / "stat").read_text(errors="replace").rsplit(")", 1)[1].split()[1])
+            fields = (entry / "stat").read_text(errors="replace").rsplit(")", 1)[1].split()
+            ppid, pgid = int(fields[1]), int(fields[2])
             uid = entry.stat().st_uid
         except (OSError, ValueError, IndexError):
             # A process that ended while the table was read is not in it.
@@ -117,7 +127,7 @@ def _proc_table(root: Path) -> list[Process]:
         # Every argument ends with a NUL; only that last one is dropped, since an argument may be empty.
         text = raw[:-1] if raw.endswith(b"\0") else raw
         argv = tuple(text.decode(errors="replace").split("\0")) if text else ()
-        table.append(Process(int(entry.name), ppid, uid, argv))
+        table.append(Process(int(entry.name), ppid, uid, argv, pgid))
     return table
 
 
@@ -125,17 +135,17 @@ def _ps_table() -> list[Process]:
     """The process table from ``ps``, for a system without ``/proc``: arguments are split at white space there,
     which is as much as ``ps`` tells."""
     table: list[Process] = []
-    listing = start_system._said(["ps", "-axww", "-o", "pid=,ppid=,uid=,command="])
+    listing = start_system._said(["ps", "-axww", "-o", "pid=,ppid=,pgid=,uid=,command="])
     # Some systems print a line end or a tab inside a command line as a backslash and its octal number.
     listing = re.sub(r"\\01[12]", " ", listing)
     for line in listing.splitlines():
         row = _PS_ROW.fullmatch(line)
         if row is not None:
-            table.append(Process(int(row[1]), int(row[2]), int(row[3]), tuple(row[4].split())))
+            table.append(Process(int(row[1]), int(row[2]), int(row[4]), tuple(row[5].split()), int(row[3])))
         elif table:
             # A command line that holds line ends (the runtime worker's code) is printed over several lines.
             last = table[-1]
-            table[-1] = Process(last.pid, last.ppid, last.uid, (*last.argv, *line.split()))
+            table[-1] = Process(last.pid, last.ppid, last.uid, (*last.argv, *line.split()), last.pgid)
     return table
 
 
@@ -278,8 +288,10 @@ class Session:
     services: list[Process] = field(default_factory=list)
     #: Runtime workers of this user tied to the install directory.
     workers: list[Process] = field(default_factory=list)
-    #: Processes of this user that a service or a worker started.
+    #: Processes of this user that a service or a worker started and that are still in its process group.
     helpers: list[Process] = field(default_factory=list)
+    #: Processes of the service that a stop leaves running, each with the reason.
+    spared: list[tuple[Process, str]] = field(default_factory=list)
     #: CloudXR processes that are not this session's to stop, each with the reason.
     others: list[tuple[Process, str]] = field(default_factory=list)
     #: Whether a runtime answers on the install directory's socket.
@@ -342,23 +354,61 @@ def find_session(
             session.workers.append(process)
         else:
             session.others.append((process, "a CloudXR runtime whose install directory is not known"))
-    session.helpers = _started_by(session.services + session.workers, table, me)
+    # A stop asked for from under the service must not end the shell it was typed in, nor itself.
+    own = _own_chain(table)
+    for found in (session.services, session.workers):
+        session.spared += [(process, _THIS_COMMAND) for process in found if process.pid in own]
+        found[:] = [process for process in found if process.pid not in own]
+    session.helpers, spared = _started_by(session.services + session.workers, table, me)
+    session.spared += spared
     return session
 
 
-def _started_by(parents: Sequence[Process], table: Sequence[Process], uid: int) -> list[Process]:
-    """The processes of ``uid`` that ``parents`` started, directly or through one another, parents left out."""
+def _own_chain(table: Sequence[Process]) -> set[int]:
+    """This process and every process it runs under, which this tool never lists as its own to stop."""
+    parents = {process.pid: process.ppid for process in table}
+    chain = {os.getpid()}
+    # The parent as the system tells it, where the table does not hold this process.
+    above = parents.get(os.getpid(), os.getppid())
+    while above > 1 and above not in chain:
+        chain.add(above)
+        above = parents.get(above, 0)
+    return chain
+
+
+def _started_by(
+    parents: Sequence[Process], table: Sequence[Process], uid: int
+) -> tuple[list[Process], list[tuple[Process, str]]]:
+    """The processes of ``uid`` that ``parents`` started, directly or through one another, parents left out:
+    first the helpers, then the ones that are left running, each with the reason.
+
+    A helper is still in a process group of one of ``parents``. A process that leads or joined another group
+    detached itself to outlive its starter (a device server); it and what it started are left running. So are
+    this tool, what it runs under, and what those started.
+    """
+    own = _own_chain(table)
+    groups = {process.pgid for process in parents}
     known = {process.pid for process in parents}
-    found: list[Process] = []
+    helpers: list[Process] = []
+    spared: dict[int, tuple[Process, str]] = {}
     grew = True
     while grew:
         grew = False
         for process in table:
-            if process.pid not in known and process.ppid in known and process.uid == uid:
+            if process.pid in known or process.pid in spared or process.ppid not in known or process.uid != uid:
+                continue
+            if process.pid in own:
+                # Not reached while a service this tool runs under is itself spared; kept so that no change
+                # there can make this tool, or the shell it was typed in, a helper.
+                spared[process.pid] = (process, _THIS_COMMAND)
+            elif process.pgid not in groups:
+                spared[process.pid] = (process, _A_DAEMON)
+            else:
+                # Only a helper is looked under: what a spared process started is not the service's to lose.
                 known.add(process.pid)
-                found.append(process)
+                helpers.append(process)
                 grew = True
-    return found
+    return helpers, list(spared.values())
 
 
 def detached_pid(session: Session) -> int | None:
@@ -415,8 +465,11 @@ def _said_processes(session: Session, detached: int | None) -> list[str]:
 
 
 def _said_others(session: Session) -> list[str]:
-    """The CloudXR processes this tool leaves alone, with why."""
-    return [f"  not touched: {why}: {process.said()}" for process, why in session.others]
+    """The processes this tool leaves alone, with why: CloudXR processes that are not this session's, and
+    processes of this session's service that a stop leaves running."""
+    return [f"  left running: {why}: {process.said()}" for process, why in session.spared] + [
+        f"  not touched: {why}: {process.said()}" for process, why in session.others
+    ]
 
 
 def show_status(session: Session, environ: Mapping[str, str]) -> int:
@@ -491,6 +544,10 @@ def _still_there(processes: Sequence[Process]) -> list[Process]:
 def _signal(process: Process, sig: int) -> str | None:
     """Send ``sig`` to one process, once it is seen to be the same process still; returns why it could not be
     sent, None when it was or when the process is gone."""
+    if process.pid <= 1 or process.pid == os.getpid():
+        # Whatever a table said: 0 and -1 are whole groups of processes to the system, 1 is the system's own
+        # first process, and this tool does not end itself.
+        return "not a process this tool signals"
     if not _still_there([process]):
         return None
     try:
@@ -551,6 +608,14 @@ def stop_session(session: Session, environ: Mapping[str, str], yes: bool, wait_s
     """List the processes of the session, ask, stop them and check; returns ``stop``'s exit status."""
     for line in _said_others(session):
         print(line)
+    if any(why == _THIS_COMMAND for _, why in session.spared):
+        # Ending the service would end the shell this was typed in, and this command before it could finish.
+        print(
+            "This command runs under the CloudXR service (in a shell or a program the service started), so "
+            "nothing was stopped. Run it from another terminal.",
+            file=sys.stderr,
+        )
+        return 1
     if not session.processes:
         if session.serving:
             print(
@@ -593,7 +658,7 @@ def _stop_processes(session: Session, environ: Mapping[str, str], detached: int 
     if left:
         # What the survivors started since the list was made goes with them: a worker killed without its
         # children would leave them holding the GPU.
-        left += [one for one in _started_by(left, process_table(), os.getuid()) if one not in left]
+        left += [one for one in _started_by(left, process_table(), os.getuid())[0] if one not in left]
         print(f"{len(left)} still running after {wait_s:.0f} s; killing:")
         for process in left:
             print(f"  {process.said()}")
