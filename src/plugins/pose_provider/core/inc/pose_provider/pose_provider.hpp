@@ -31,7 +31,8 @@ inline constexpr const char* kRunLogFileName = "pose_metadata.mcap";
 
 struct ProviderConfig
 {
-    //! Selects the camera source; PoseProvider passes it to its camera input factory as it is.
+    //! Selects the camera source; PoseProvider passes it to its camera input factory as it is, and writes it into the
+    //! run log.
     std::string camera_source;
     //! From construction until the camera input is ready and the run is started; initialize() is not interrupted, but
     //! a camera source description or initialize() that completes after it fails the run.

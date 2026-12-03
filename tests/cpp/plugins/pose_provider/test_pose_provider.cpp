@@ -2308,6 +2308,7 @@ TEST_CASE("The run log records the setup, every input decision, each published e
     auto output = fake_output(script, camera);
     ProviderConfig config = output_config();
     config.episode_dir = directory.path();
+    config.camera_source = "fake:instance=bench";
     PoseProvider provider(config, fake_engine(script), std::make_unique<FakeCameraInput>(camera), open_on(output));
     provider.request_start();
     // The description arrives after the first update, as from a camera that is still opening. The right lens has four
@@ -2381,7 +2382,7 @@ TEST_CASE("The run log records the setup, every input decision, each published e
 
     const std::string& setup = records[0].json;
     CHECK_THAT(setup, Catch::Matchers::ContainsSubstring(
-                          "\"source\":{\"backend\":\"oak\",\"device_id\":\"fake-device\",\"session_id\":\"fake-session\","
+                          "\"source\":{\"camera_source\":\"fake:instance=bench\",\"session_id\":\"fake-session\","
                           "\"streams\":[{\"id\":\"fake/left\",\"width\":8,\"height\":4,\"pixel_format\":\"GRAY8\","
                           "\"frame_rate\":30,\"shutter\":\"GLOBAL\",\"capture_moment\":\"EXPOSURE_MIDDLE\","
                           "\"intrinsics\":{\"fx\":100,\"fy\":100,\"cx\":3.5,\"cy\":1.5,\"distortion_model\":\"NONE\","

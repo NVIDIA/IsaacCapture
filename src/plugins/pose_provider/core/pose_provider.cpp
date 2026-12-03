@@ -1210,8 +1210,7 @@ void RunLog::setup(const ProviderConfig& config,
     const std::array<const camera::StreamDescription*, 2> delivered{ &source.left, &source.right };
     json_ = "{";
     open_value(json_, "source", '{');
-    field(json_, "backend", source.backend);
-    field(json_, "device_id", source.device_id);
+    field(json_, "camera_source", config.camera_source);
     field(json_, "session_id", source.session_id);
     open_value(json_, "streams", '[');
     for (const camera::StreamDescription* stream : delivered)
