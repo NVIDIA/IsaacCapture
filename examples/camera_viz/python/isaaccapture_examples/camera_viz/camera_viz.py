@@ -24,6 +24,7 @@ import os
 import signal
 import sys
 import tempfile
+import traceback
 from pathlib import Path
 from typing import List, Optional
 
@@ -167,6 +168,18 @@ def _render_extent_note(session, entries) -> List[str]:
     return [note]
 
 
+def _report_stuck(names: list[str]) -> None:
+    many = len(names) > 1
+    print(
+        f"camera_viz: error: source{'s' if many else ''} "
+        f"{', '.join(repr(n) for n in names)} did not stop within "
+        f"{runner_module.SOURCE_STOP_TIMEOUT_S:g}s; "
+        f"exiting without waiting for {'them' if many else 'it'}",
+        file=sys.stderr,
+        flush=True,
+    )
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     args = _parse_args(argv)
     cuda_env.apply_recorded_cuda_path()
@@ -247,6 +260,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     launcher = launch_ctx.__enter__()
     stop_launcher = True
     stuck_sources: list[str] = []
+    # The exception unwinding main(), if any: os._exit below would drop it.
+    in_flight: Optional[BaseException] = None
     try:
         controls_cfg = controls_config_from_yaml(cfg.get("display", {}))
         # Window mode has no controllers, so don't ask for their extensions.
@@ -372,6 +387,12 @@ def main(argv: Optional[list[str]] = None) -> int:
         except IndexError as e:
             print(f"camera_viz: error: {e}", file=sys.stderr, flush=True)
             return 1
+        finally:
+            # start() rolls back the sources it had started; one whose stop()
+            # did not return ends the run like a stuck source at teardown.
+            if runner.stuck_sources:
+                stuck_sources = runner.stuck_sources
+                _report_stuck(stuck_sources)
         try:
             runner.wait(
                 health_check=launcher.health_check if launcher is not None else None
@@ -394,15 +415,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                 # below to reclaim.
                 if not clean:
                     stop_launcher = False
-                names = ", ".join(repr(n) for n in stuck_sources)
-                many = len(stuck_sources) > 1
-                print(
-                    f"camera_viz: error: source{'s' if many else ''} {names} did "
-                    f"not stop within {runner_module.SOURCE_STOP_TIMEOUT_S:g}s; "
-                    f"exiting without waiting for {'them' if many else 'it'}",
-                    file=sys.stderr,
-                    flush=True,
-                )
+                _report_stuck(stuck_sources)
             elif clean:
                 if controls is not None:
                     controls.__exit__(None, None, None)
@@ -417,6 +430,9 @@ def main(argv: Optional[list[str]] = None) -> int:
                     file=sys.stderr,
                     flush=True,
                 )
+    except BaseException as e:
+        in_flight = e
+        raise
     finally:
         if stop_launcher:
             launch_ctx.__exit__(None, None, None)
@@ -426,7 +442,10 @@ def main(argv: Optional[list[str]] = None) -> int:
         settings_stack.close()
         if stuck_sources:
             # Not a normal exit: interpreter shutdown can run native
-            # destructors that wait on the same stuck stop.
+            # destructors that wait on the same stuck stop. Print what was
+            # unwinding (a dead CloudXR runtime, say) since it never will be.
+            if in_flight is not None:
+                traceback.print_exception(in_flight)
             logging.shutdown()
             sys.stdout.flush()
             sys.stderr.flush()

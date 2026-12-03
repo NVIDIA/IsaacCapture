@@ -147,7 +147,8 @@ class VizRunner:
             raise RuntimeError("VizRunner already started")
         self._stop.clear()
         # Roll back started sources on any failure so the runner doesn't
-        # leak producer threads.
+        # leak producer threads. Bounded like stop(): a source stuck here is
+        # named in ``stuck_sources`` before the start error propagates.
         started: list[FrameSource] = []
         try:
             for s in self._sources:
@@ -155,10 +156,7 @@ class VizRunner:
                 started.append(s)
         except Exception:
             for s in reversed(started):
-                try:
-                    s.stop()
-                except Exception:
-                    pass
+                self._stop_source(s)
             raise
         self._submit_thread = threading.Thread(
             target=self._submit_loop, name="camera_viz_submit", daemon=False
@@ -235,7 +233,9 @@ class VizRunner:
         thread.start()
         thread.join(timeout=SOURCE_STOP_TIMEOUT_S)
         if thread.is_alive():
-            logger.warning(
+            # The caller reports stuck_sources; debug keeps it in the log file
+            # without printing it twice.
+            logger.debug(
                 "source %r did not stop within %gs",
                 source.spec.name,
                 SOURCE_STOP_TIMEOUT_S,

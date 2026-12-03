@@ -31,6 +31,17 @@ CHILD = textwrap.dedent(
     scenario = sys.argv[1]
     timeout_s = float(os.environ.get("CHILD_STOP_TIMEOUT_S", "0"))
     stop_delay_s = float(os.environ.get("CHILD_STOP_DELAY_S", "0"))
+    # Sources whose stop() never returns; the one whose start() raises.
+    stuck = os.environ.get("CHILD_STUCK", "cam_b" if scenario == "stuck" else "")
+    stuck = stuck.split(",")
+    start_fail = os.environ.get("CHILD_START_FAIL")
+    rendered = threading.Event()
+
+
+    def health_check():
+        # The launcher's check once the CloudXR runtime has died under the run.
+        if os.environ.get("CHILD_HEALTH_FAIL") and rendered.is_set():
+            raise RuntimeError("CloudXR runtime exited with code -11")
 
 
     def event(name):
@@ -62,7 +73,7 @@ CHILD = textwrap.dedent(
         def launch_context(args):
             event("launcher.enter")
             try:
-                yield types.SimpleNamespace(health_check=lambda: None)
+                yield types.SimpleNamespace(health_check=health_check)
             finally:
                 event("launcher.exit")
 
@@ -81,18 +92,23 @@ CHILD = textwrap.dedent(
     if scenario == "missing_module":
         # As on a host where argus/build.sh never ran.
         sys.modules["isaaccapture_examples.camera_viz.argus"] = None
-    elif scenario == "bad_sensor":
+    elif scenario in ("bad_sensor", "argus_ok"):
 
         class ArgusCamera:
             def __init__(self, cfg):
                 self._ids = cfg.sensor_ids
 
             def start(self):
+                if scenario == "argus_ok":
+                    return
                 # What the native module raises (std::out_of_range).
                 raise IndexError(
                     f"Argus sensor_id {self._ids[0]} is out of range; "
                     "Argus reports 8 camera device(s)"
                 )
+
+            def latest(self):
+                return None
 
             def stop(self):
                 event("argus.stop")
@@ -121,6 +137,7 @@ CHILD = textwrap.dedent(
             if not self._rendered:
                 self._rendered = True
                 event("render")
+                rendered.set()
             time.sleep(0.005)
 
         def should_close(self):
@@ -139,13 +156,17 @@ CHILD = textwrap.dedent(
 
         def start(self):
             event(f"{self.spec.name}.start")
+            if self.spec.name == start_fail:
+                raise IndexError(
+                    "Argus sensor_id 9 is out of range; Argus reports 8 camera device(s)"
+                )
 
         def latest(self):
             return None
 
         def stop(self):
             event(f"{self.spec.name}.stop")
-            if scenario == "stuck" and self.spec.name == "cam_b":
+            if self.spec.name in stuck:
                 threading.Event().wait()  # a native stop that never returns
             time.sleep(stop_delay_s)
             event(f"{self.spec.name}.stopped")
@@ -154,7 +175,7 @@ CHILD = textwrap.dedent(
     display.make_session = lambda cfg, **kw: Session(
         (kw.get("mode_override") or "xr") == "xr"
     )
-    if scenario in ("healthy", "stuck"):
+    if scenario in ("healthy", "stuck", "start_fail"):
         sources = [Source("cam_a"), Source("cam_b"), Source("cam_c")]
         config.build_local_entries = lambda cfg, is_xr: [
             types.SimpleNamespace(source=s) for s in sources
@@ -267,6 +288,11 @@ def test_stuck_source_stop_exits_bounded_after_one_signal(tmp_path, signum):
         f"camera_viz: error: source 'cam_b' did not stop within {STOP_TIMEOUT_S:g}s"
         in output
     )
+    # Reported once, and nothing else is printed: no exception was in flight.
+    assert output.count("did not stop within") == 1, output
+    lines = output.splitlines()
+    stuck_line = next(i for i, x in enumerate(lines) if "did not stop within" in x)
+    assert lines[stuck_line + 1 :] == ["EVENT launcher.exit"], output
     events = _events(output)
     # The sources after the stuck one still get stopped; the session is not
     # touched while a stop is still running, the launcher is torn down.
@@ -342,3 +368,93 @@ def test_out_of_range_sensor_is_one_line_error(tmp_path):
     ) in output
     # The launcher started for XR mode is still torn down.
     assert _events(output)[-2:] == ["launcher.exit", "main.return 1"]
+
+
+def test_stuck_source_in_start_rollback_exits_bounded(tmp_path):
+    # QA's never-streaming sensor (negB2) before an out-of-range one (negB1):
+    # start() rolls back the started source, whose stop() never returns.
+    proc = _start(
+        tmp_path,
+        "start_fail",
+        env={
+            "CHILD_STOP_TIMEOUT_S": str(STOP_TIMEOUT_S),
+            "CHILD_STUCK": "cam_a",
+            "CHILD_START_FAIL": "cam_b",
+        },
+    )
+    head = _wait_for(proc, "EVENT cam_a.stop")
+    sent = time.monotonic()
+    proc.send_signal(signal.SIGINT)
+    code, tail = _finish(proc)
+    elapsed = time.monotonic() - sent
+    output = head + tail
+
+    assert code == 1, output
+    assert elapsed < STOP_TIMEOUT_S + 5.0, output
+    assert (
+        "camera_viz: error: Argus sensor_id 9 is out of range; "
+        "Argus reports 8 camera device(s)"
+    ) in output
+    assert (
+        f"camera_viz: error: source 'cam_a' did not stop within {STOP_TIMEOUT_S:g}s; "
+        "exiting without waiting for it"
+    ) in output
+    assert output.count("did not stop within") == 1, output
+    assert "Traceback" not in output, output
+    events = _events(output)
+    assert "cam_c.start" not in events
+    assert "session.destroy" not in events
+    assert events[-1] == "launcher.exit"
+
+
+def test_error_in_flight_at_stuck_exit_is_printed(tmp_path):
+    # The CloudXR runtime dies (health check raises) while a source is stuck:
+    # the error must not vanish behind the stuck-source exit.
+    proc = _start(
+        tmp_path,
+        "stuck",
+        env={"CHILD_STOP_TIMEOUT_S": str(STOP_TIMEOUT_S), "CHILD_HEALTH_FAIL": "1"},
+    )
+    code, output = _finish(proc)
+
+    assert code == 1, output
+    assert "Traceback" in output, output
+    assert "RuntimeError: CloudXR runtime exited with code -11" in output, output
+    assert output.count("did not stop within") == 1, output
+    assert _events(output)[-1] == "launcher.exit"
+
+
+def test_repeat_signals_do_not_cut_a_healthy_teardown_short(tmp_path):
+    # A second and third Ctrl-C while slow sources stop must neither skip the
+    # session / launcher cleanup nor change the exit status.
+    proc = _start(
+        tmp_path,
+        "healthy",
+        env={"CHILD_STOP_TIMEOUT_S": "3", "CHILD_STOP_DELAY_S": "0.6"},
+    )
+    output = _wait_for(proc, "EVENT render")
+    proc.send_signal(signal.SIGINT)
+    output += _wait_for(proc, "EVENT cam_a.stop")
+    proc.send_signal(signal.SIGINT)
+    output += _wait_for(proc, "EVENT cam_b.stop")
+    proc.send_signal(signal.SIGINT)
+    code, tail = _finish(proc)
+    output += tail
+
+    assert code == 0, output
+    assert _collapse(_events(output)) == HEALTHY_TEARDOWN, output
+    assert output.count("camera_viz: stopping (signal 2)...") == 3, output
+    assert "did not stop" not in output
+
+
+def test_argus_start_is_logged_as_started_not_streaming(tmp_path):
+    # The native start() returning is not a frame; "streaming" misled QA.
+    proc = _start(tmp_path, "argus_ok", mode="window")
+    head = _wait_for(proc, "EVENT render")
+    proc.send_signal(signal.SIGINT)
+    code, tail = _finish(proc)
+    output = head + tail
+
+    assert code == 0, output
+    assert "[argus] cam started" in output, output
+    assert "streaming" not in output, output
