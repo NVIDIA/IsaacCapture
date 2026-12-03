@@ -64,46 +64,16 @@ void EgoCamera::Impl::prepare_controls(const std::vector<PropertySetting>& setti
         }
     }
 
-    class PreflightPipeline
-    {
-    public:
-        explicit PreflightPipeline(const std::shared_ptr<ob::Device>& device)
-            : pipeline_(std::make_unique<ob::Pipeline>(device))
-        {
-        }
-
-        ~PreflightPipeline()
-        {
-            if (const auto error = stop(); !error.empty())
-                detail::log_warning() << error;
-        }
-
-        void start(const std::shared_ptr<ob::Config>& config,
-                   const std::shared_ptr<detail::VideoStartupReadiness>& readiness)
-        {
-            // EGO encoded streams can time out in SDK pull mode while callback delivery works.
-            pipeline_->start(config,
-                             [readiness](std::shared_ptr<ob::FrameSet> frame_set)
-                             {
-                                 if (frame_set)
-                                     readiness->observe(*frame_set);
-                             });
-            started_ = true;
-        }
-
-        std::string stop() noexcept
-        {
-            return stop_pipeline_noexcept(pipeline_, started_, "control preflight");
-        }
-
-    private:
-        std::unique_ptr<ob::Pipeline> pipeline_;
-        bool started_ = false;
-    };
-
     const auto readiness = std::make_shared<detail::VideoStartupReadiness>(initial_video_profiles_);
-    PreflightPipeline preflight(device_);
-    preflight.start(make_video_config(active_profiles_, streams_), readiness);
+    Pipeline preflight("control preflight");
+    preflight.open(device_);
+    // EGO encoded streams can time out in SDK pull mode while callback delivery works.
+    preflight.start(make_video_config(active_profiles_, streams_),
+                    [readiness](std::shared_ptr<ob::FrameSet> frame_set)
+                    {
+                        if (frame_set)
+                            readiness->observe(*frame_set);
+                    });
     readiness->wait(config_.stop_requested);
     if (const auto error = preflight.stop(); !error.empty())
         throw std::runtime_error(error);

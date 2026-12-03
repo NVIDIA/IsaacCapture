@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <deque>
 #include <exception>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -76,6 +77,7 @@ class EgoCamera::Impl
 public:
     Impl(const CaptureConfig& config, const std::vector<StreamConfig>& streams, std::unique_ptr<FrameSink> sink);
     ~Impl();
+    void start();
     void close();
     void update();
     void print_stats() const;
@@ -118,16 +120,80 @@ private:
 
     static constexpr size_t kMaxQueuedEvents = 4096;
 
+    class Pipeline
+    {
+    public:
+        explicit Pipeline(const char* name) : name_(name)
+        {
+        }
+        ~Pipeline() noexcept;
+        Pipeline(const Pipeline&) = delete;
+        Pipeline& operator=(const Pipeline&) = delete;
+
+        void open(const std::shared_ptr<ob::Device>& device);
+        void start(const std::shared_ptr<ob::Config>& config, ob::Pipeline::FrameSetCallback callback);
+        OBCalibrationParam calibration(const std::shared_ptr<ob::Config>& config) const;
+        std::string stop(bool device_removal_confirmed = false);
+
+    private:
+        const char* name_;
+        std::unique_ptr<ob::Pipeline> pipeline_;
+        bool started_ = false;
+    };
+
+    class DeviceStateRegistration
+    {
+    public:
+        DeviceStateRegistration() = default;
+        ~DeviceStateRegistration() noexcept;
+        DeviceStateRegistration(const DeviceStateRegistration&) = delete;
+        DeviceStateRegistration& operator=(const DeviceStateRegistration&) = delete;
+
+        void start(const std::shared_ptr<detail::EgoSdkDevice>& device,
+                   std::function<void(const OBEgoStateReport&)> callback);
+        std::string stop(bool device_removal_confirmed = false);
+
+    private:
+        struct CallbackState
+        {
+            std::mutex mutex;
+            std::function<void(const OBEgoStateReport&)> callback;
+        };
+        std::shared_ptr<CallbackState> callback_;
+        std::shared_ptr<detail::EgoSdkDevice> device_;
+    };
+
+    class DeviceChangeRegistration
+    {
+    public:
+        DeviceChangeRegistration() = default;
+        ~DeviceChangeRegistration() noexcept;
+        DeviceChangeRegistration(const DeviceChangeRegistration&) = delete;
+        DeviceChangeRegistration& operator=(const DeviceChangeRegistration&) = delete;
+
+        void start(ob::Context& context, const std::string& uid);
+        std::string stop();
+        void track(const std::string& uid);
+        bool removed() const;
+
+    private:
+        struct RemovalState
+        {
+            std::mutex mutex;
+            std::string uid;
+            std::atomic<bool> removed{ false };
+        };
+        std::shared_ptr<RemovalState> state_ = std::make_shared<RemovalState>();
+        ob::Context* context_ = nullptr;
+        OBCallbackId id_ = 0;
+    };
+
     // Capture lifecycle and shutdown.
-    static bool is_removed_device_cleanup_error(const ob::Error& error, bool device_removal_confirmed) noexcept;
-    static std::string stop_pipeline_noexcept(std::unique_ptr<ob::Pipeline>& pipeline,
-                                              bool& started,
-                                              const char* name,
-                                              bool device_removal_confirmed = false) noexcept;
+    static void append_error(std::string& errors, std::string_view message);
     void check_cancelled() const;
     void update_capture();
-    void shutdown(bool completed_capture, const std::string& startup_error = {});
-    void shutdown_noexcept(bool completed_capture, const std::string& startup_error = {}) noexcept;
+    std::string stop_capture_producers(bool device_removal_confirmed = false);
+    void shutdown(bool completed_capture);
 
     // Video capture.
     void start_video(const std::shared_ptr<ob::Config>& pipeline_config);
@@ -250,10 +316,8 @@ private:
     std::chrono::steady_clock::time_point next_reconnect_attempt_{};
     int64_t capture_epoch_started_ns_ = 0;
     uint32_t capture_epoch_ = 0;
-    OBCallbackId device_changed_callback_id_ = 0;
     std::atomic<bool> accepting_callbacks_{ true };
     std::atomic<bool> capture_active_{ false };
-    std::atomic<bool> device_removed_{ false };
     std::atomic<bool> accel_ready_{ false };
     std::atomic<bool> gyro_ready_{ false };
     std::atomic<bool> active_accel_ready_{ false };
@@ -262,17 +326,17 @@ private:
     std::atomic<int64_t> last_gyro_arrival_ns_{ 0 };
     std::mutex auxiliary_readiness_mutex_;
     std::condition_variable auxiliary_readiness_wake_;
-    bool video_pipeline_started_ = false;
-    bool imu_pipeline_started_ = false;
-    bool device_changed_callback_registered_ = false;
     bool recovering_ = false;
     bool recovery_device_present_ = false;
     bool shutdown_complete_ = false;
     std::string cleanup_error_;
-    // Release the pipelines before restoring controls during member unwinding.
+    std::string startup_error_;
+    // Producers are destroyed before controls and before any callback state they access.
     AppliedControls applied_controls_{ *this };
-    std::unique_ptr<ob::Pipeline> pipeline_;
-    std::unique_ptr<ob::Pipeline> imu_pipeline_;
+    Pipeline imu_pipeline_{ "IMU" };
+    Pipeline video_pipeline_{ "video" };
+    DeviceStateRegistration device_state_;
+    DeviceChangeRegistration device_changes_;
 };
 
 } // namespace plugins::ego

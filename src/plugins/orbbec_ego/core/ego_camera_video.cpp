@@ -261,17 +261,16 @@ void VideoStartupReadiness::wait(const std::function<bool()>& cancelled)
 void EgoCamera::Impl::start_video(const std::shared_ptr<ob::Config>& pipeline_config)
 {
     const auto readiness = std::make_shared<detail::VideoStartupReadiness>(initial_video_profiles_);
-    pipeline_->start(pipeline_config,
-                     [this, readiness](std::shared_ptr<ob::FrameSet> frame_set)
-                     {
-                         if (!frame_set || !accepting_callbacks_.load(std::memory_order_acquire))
-                             return;
-                         if (capture_active_.load(std::memory_order_acquire))
-                             receive_video_frame_set(std::move(frame_set));
-                         else
-                             readiness->observe(*frame_set);
-                     });
-    video_pipeline_started_ = true;
+    video_pipeline_.start(pipeline_config,
+                          [this, readiness](std::shared_ptr<ob::FrameSet> frame_set)
+                          {
+                              if (!frame_set || !accepting_callbacks_.load(std::memory_order_acquire))
+                                  return;
+                              if (capture_active_.load(std::memory_order_acquire))
+                                  receive_video_frame_set(std::move(frame_set));
+                              else
+                                  readiness->observe(*frame_set);
+                          });
     readiness->wait(config_.stop_requested);
 }
 

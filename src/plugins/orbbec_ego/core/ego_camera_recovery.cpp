@@ -89,44 +89,11 @@ void EgoCamera::Impl::reset_stream_readiness()
 
 void EgoCamera::Impl::stop_capture_for_reconnect(bool device_removal_confirmed)
 {
-    accepting_callbacks_.store(false, std::memory_order_release);
-    capture_active_.store(false, std::memory_order_release);
-    const auto report_cleanup_error = [this](const std::string& error)
+    if (const auto errors = stop_capture_producers(device_removal_confirmed); !errors.empty())
     {
-        if (!error.empty())
-        {
-            cleanup_error_ += error + "; ";
-            detail::log_warning() << error;
-        }
-    };
-    const auto report_callback_clear_error = [&report_cleanup_error](const char* reason)
-    { report_cleanup_error(std::string("Ego device-state callback clear during reconnect failed: ") + reason); };
-    try
-    {
-        if (device_)
-            device_->clearEgoStateCallback();
+        append_error(cleanup_error_, errors);
+        detail::log_warning() << errors;
     }
-    catch (const ob::Error& error)
-    {
-        if (is_removed_device_cleanup_error(error, device_removal_confirmed))
-        {
-            detail::log_info() << "Ego device-state callback already inactive after confirmed removal: " << error.what();
-        }
-        else
-        {
-            report_callback_clear_error(error.what());
-        }
-    }
-    catch (const std::exception& error)
-    {
-        report_callback_clear_error(error.what());
-    }
-    catch (...)
-    {
-        report_callback_clear_error("unknown error");
-    }
-    report_cleanup_error(stop_pipeline_noexcept(pipeline_, video_pipeline_started_, "video", device_removal_confirmed));
-    report_cleanup_error(stop_pipeline_noexcept(imu_pipeline_, imu_pipeline_started_, "IMU", device_removal_confirmed));
     drain_video_frames(false);
     flush_imu(core::OrbbecEgoImuSensor_Accel);
     flush_imu(core::OrbbecEgoImuSensor_Gyro);
@@ -139,14 +106,13 @@ void EgoCamera::Impl::stop_capture_for_reconnect(bool device_removal_confirmed)
 void EgoCamera::Impl::begin_recovery(const std::string& reason)
 {
     publish_capture_status(
-        device_removed_.load(std::memory_order_acquire) ? CaptureAvailability::Absent : CaptureAvailability::Recovering,
-        reason);
+        device_changes_.removed() ? CaptureAvailability::Absent : CaptureAvailability::Recovering, reason);
     if (config_.reconnect_timeout_seconds == 0)
         throw RecoverableCaptureError(reason + "; automatic reconnect is disabled");
     if (recovering_)
         return;
     recovering_ = true;
-    recovery_device_present_ = !device_removed_.load(std::memory_order_acquire);
+    recovery_device_present_ = !device_changes_.removed();
     recovery_reason_ = reason;
     recovery_last_error_.clear();
     const auto now = std::chrono::steady_clock::now();
@@ -156,7 +122,7 @@ void EgoCamera::Impl::begin_recovery(const std::string& reason)
     detail::log_error() << "Ego device serial=" << selected_device_serial_ << " uid=" << selected_device_uid_
                         << " capture interrupted (" << reason << "); waiting up to "
                         << config_.reconnect_timeout_seconds << " seconds for the same physical device" << std::endl;
-    stop_capture_for_reconnect(device_removed_.load(std::memory_order_acquire));
+    stop_capture_for_reconnect(device_changes_.removed());
 }
 
 void EgoCamera::Impl::wait_for_recovery_stability() const
@@ -226,6 +192,7 @@ void EgoCamera::Impl::attempt_reconnect()
         }
         device_ = adopt_ego_device(std::move(recovered_device));
         selected_device_uid_ = recovered_uid;
+        device_changes_.track(recovered_uid);
         for (const auto& stream : streams_)
         {
             const auto profile = select_profile(device_, stream, config_);
@@ -245,7 +212,7 @@ void EgoCamera::Impl::attempt_reconnect()
         if (config_.enable_imu)
             start_imu();
         wait_for_auxiliary_readiness();
-        pipeline_ = std::make_unique<ob::Pipeline>(device_);
+        video_pipeline_.open(device_);
         start_video(pipeline_config);
         wait_for_recovery_stability();
         try
@@ -277,7 +244,6 @@ void EgoCamera::Impl::attempt_reconnect()
         publish_periodic_device_state();
         ++auxiliary_stats_.successful_reconnects;
         recovering_ = false;
-        device_removed_.store(false, std::memory_order_release);
         publish_recovery_event(core::OrbbecEgoRecoveryStage_Recovered, recovery_reason_);
         publish_capture_status(CaptureAvailability::Streaming);
         detail::log_info()
