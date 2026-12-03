@@ -74,10 +74,49 @@ struct FakeBehavior
     //! The session factory takes this long, like an OpenXR session waiting for a headset.
     int session_create_delay_ms = 0;
     std::string session_throws_for; //!< the session factory throws a non-std exception for this app name
+    //! A HEARTBEAT sent by a thread that has received bytes is written, then held this long, like a send() into a link
+    //! that takes that long to drain (see __wrap_send). In a bridge child that is the reader and also the run thread
+    //! (it read HELLO); the run thread sends HEARTBEATs only while idle, so a test that holds it in a push holds only
+    //! the reader's.
+    int reader_heartbeat_hold_ms = 0;
 };
 FakeBehavior g_fake;
 
 std::atomic<bool> g_bridge_stop{ false };
+thread_local bool t_received_bytes = false; //!< this thread has received bytes (see reader_heartbeat_hold_ms)
+
+} // namespace
+
+// The test links with --wrap=send and --wrap=recv (see CMakeLists.txt): every send() and recv() of the bridge code
+// linked in here passes through these, and goes to the real call unless g_fake asks otherwise.
+
+extern "C" ssize_t __real_send(int fd, const void* data, size_t size, int flags);
+extern "C" ssize_t __real_recv(int fd, void* data, size_t size, int flags);
+
+extern "C" ssize_t __wrap_recv(int fd, void* data, size_t size, int flags)
+{
+    const ssize_t n = __real_recv(fd, data, size, flags);
+    if (n > 0)
+    {
+        t_received_bytes = true;
+    }
+    return n;
+}
+
+extern "C" ssize_t __wrap_send(int fd, const void* data, size_t size, int flags)
+{
+    const ssize_t n = __real_send(fd, data, size, flags);
+    if (g_fake.reader_heartbeat_hold_ms > 0 && t_received_bytes && n > 0 && size >= remote_plugin_protocol::kHeaderSize &&
+        static_cast<const uint8_t*>(data)[remote_plugin_protocol::kTypeOffset] ==
+            static_cast<uint8_t>(remote_plugin_protocol::FrameType::Heartbeat))
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(g_fake.reader_heartbeat_hold_ms));
+    }
+    return n;
+}
+
+namespace
+{
 
 void on_sigterm(int)
 {
@@ -1788,4 +1827,42 @@ TEST_CASE("Killing the bridge process ends each child within 1 s, even one block
     REQUIRE(again.send(protocol::FrameType::OpenHand, 1, protocol::encode_open_hand(XR_HAND_LEFT_EXT)));
     CHECK(next.wait_log("open hand left"));
     CHECK(next.count("refused") == 0);
+}
+
+TEST_CASE("The reader's idle HEARTBEAT does not delay the receive time of the frame before it",
+          "[remote_device_bridge][unit]")
+{
+    // The run thread is held in a push, so the reader sends the idle HEARTBEATs; each is held 600 ms after it is
+    // written (a link slow to drain). The PONG arrives while the first is held and is read right after; the second
+    // HEARTBEAT follows it. The PONG's receive time (t4) must be taken before that send.
+    // The push ends before the bridge gives up on PONGs (2 s after HELLO_ACK) and after the second hold has begun.
+    g_fake.first_push_delay_ms = 1500;
+    g_fake.reader_heartbeat_hold_ms = 600;
+    BridgeProcess bridge;
+    g_fake = {};
+    RawClient client(bridge.port(), false); // no HEARTBEAT thread: the client sends only what the test sends
+    protocol::Hello hello;
+    hello.app_name = "pong";
+    hello.requirements = { .hand_tracking_push = true };
+    REQUIRE(client.send(protocol::FrameType::Hello, protocol::kSessionChannelId, protocol::encode_hello(hello)));
+    REQUIRE(accepted(client));
+    const auto ping = client.wait_for(protocol::FrameType::Ping);
+    REQUIRE(ping.has_value());
+    const int64_t ping_received_ns = core::os_monotonic_now_ns();
+    REQUIRE(client.send(protocol::FrameType::OpenHand, 1, protocol::encode_open_hand(XR_HAND_LEFT_EXT)));
+    REQUIRE(client.send_hand_sample(1, core::os_monotonic_now_ns()));
+    REQUIRE(bridge.wait_log("push start hand left"));
+
+    REQUIRE(client.wait_for(protocol::FrameType::Heartbeat, Ms(2000)).has_value()); // the first idle HEARTBEAT
+    REQUIRE(client.send(protocol::FrameType::Pong, protocol::kSessionChannelId,
+                        protocol::encode_pong(protocol::Pong{ ping->header.t_send_monotonic_ns, ping_received_ns })));
+    REQUIRE(bridge.wait_log("first PONG", 1, Ms(6000)));
+
+    const std::string log = bridge.log();
+    std::smatch match;
+    REQUIRE(std::regex_search(log, match, std::regex("first PONG, rtt_ms=([0-9.e+-]+)")));
+    const double rtt_ms = std::stod(match[1]);
+    // The PONG waited in the socket while the first HEARTBEAT was held (up to 600 ms); the second hold must not count.
+    INFO("rtt_ms=" << rtt_ms);
+    CHECK(rtt_ms < 900.0);
 }

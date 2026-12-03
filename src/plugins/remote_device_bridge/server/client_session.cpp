@@ -405,6 +405,9 @@ private:
         {
             std::vector<uint8_t> bytes;
             const ReceiveResult result = m_transport->receive(bytes, kReceivePoll);
+            // Taken before the idle HEARTBEAT, whose send can block: the frame's receive time (and a PONG's t4) must
+            // not include it.
+            const int64_t t_recv_ns = core::os_monotonic_now_ns();
             heartbeat_if_idle();
             if (result == ReceiveResult::Timeout)
             {
@@ -419,7 +422,7 @@ private:
             {
                 break;
             }
-            Received received{ {}, core::os_monotonic_now_ns() };
+            Received received{ {}, t_recv_ns };
             // Liveness follows what arrives, not what has been applied: a push that holds the run thread must not
             // make the frames queued behind it count as missing.
             m_last_recv_ns.store(received.t_recv_ns);
