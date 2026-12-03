@@ -68,6 +68,8 @@ struct FakeBehavior
     int left_push_delay_ms = 0; //!< left-hand pushes only take this long
     XrResult hand_create_result = XR_SUCCESS; //!< xrCreatePushDeviceNV result the fake reports
     int pull_update_delay_ms = 0; //!< stands in for the OpenXR work of a real pull update
+    int session_create_delay_ms = 0; //!< the session factory takes this long, like an OpenXR session waiting for a
+                                     //!< headset
 };
 FakeBehavior g_fake;
 
@@ -237,6 +239,7 @@ public:
     FakeSession(const std::string& app_name, const core::PluginSessionRequirements& requirements)
         : m_pull(requirements.wrist_tracking_pull)
     {
+        std::this_thread::sleep_for(Ms(g_fake.session_create_delay_ms));
         log_event("session open app=" + app_name);
     }
     ~FakeSession() override
@@ -702,6 +705,36 @@ TEST_CASE("Bridge maps the sender's capture time by the clock offset only", "[re
     REQUIRE(pushed.size() == 1);
     INFO("pushed - capture = " << pushed[0] - capture_ns << " ns");
     REQUIRE(std::abs(pushed[0] - capture_ns) < 5 * kMs);
+}
+
+TEST_CASE("A session factory slower than the peer timeout does not end the session", "[remote_device_bridge][unit]")
+{
+    // Like RemotePluginSession, the client sends nothing while it waits for HELLO_ACK, so the bridge's peer timeout
+    // must start at the ACK. Its first frame after the ACK arrives 200 ms later, as over a link with that much delay.
+    g_fake.session_create_delay_ms = 3500; // > the bridge's 3 s peer timeout
+    BridgeProcess bridge;
+    g_fake = {};
+    RawClient client(bridge.port(), false);
+    protocol::Hello hello;
+    hello.app_name = "slow_start";
+    hello.requirements = { .hand_tracking_push = true };
+    REQUIRE(client.send(protocol::FrameType::Hello, protocol::kSessionChannelId, protocol::encode_hello(hello)));
+    REQUIRE(accepted(client));
+    std::this_thread::sleep_for(Ms(200));
+
+    REQUIRE(client.send(protocol::FrameType::OpenHand, 1, protocol::encode_open_hand(XR_HAND_LEFT_EXT)));
+    for (int i = 0; i < 100; ++i) // 1 s of samples at 100 Hz
+    {
+        client.send_hand_sample(1, core::os_monotonic_now_ns());
+        std::this_thread::sleep_for(Ms(10));
+    }
+    const bool pushed = bridge.wait_log("push hand left", 90);
+    const bool alive = client.wait_for(protocol::FrameType::Heartbeat, Ms(1000)).has_value(); // the bridge is still
+                                                                                              // there
+    INFO("bridge log:\n" << bridge.log());
+    CHECK(pushed);
+    CHECK(alive);
+    CHECK(bridge.count("peer timeout") == 0);
 }
 
 TEST_CASE("Killing one client process leaves the bridge and the other clients running", "[remote_device_bridge][unit]")

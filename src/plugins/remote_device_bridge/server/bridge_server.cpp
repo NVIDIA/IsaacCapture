@@ -382,6 +382,9 @@ private:
         {
             refuse_handshake("HELLO_ACK not delivered");
         }
+        // The client sends nothing while it waits for HELLO_ACK, so the peer timeout starts now, not at HELLO: the
+        // session factory above may take longer than kPeerTimeout (an OpenXR session waiting for a headset).
+        m_last_recv_ns = core::os_monotonic_now_ns();
         if (m_options.clock_source == ClockSource::TwoWay)
         {
             m_pings.emplace(core::os_monotonic_now_ns());
