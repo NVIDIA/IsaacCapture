@@ -8,6 +8,7 @@ action. No headset, no controller: pure Python."""
 import atexit
 import dataclasses
 import math
+import os
 import shutil
 import sys
 import termios
@@ -288,6 +289,7 @@ def test_the_key_reader_ends_with_its_input_and_the_terminal_can_be_put_back(
             return ""  # the terminal is gone
 
     monkeypatch.setattr(sys, "stdin", Stdin())
+    monkeypatch.setattr(os, "tcgetpgrp", lambda fd: os.getpgrp())  # the foreground
     monkeypatch.setattr(termios, "tcgetattr", lambda fd: terminal[-1])
     monkeypatch.setattr(
         termios, "tcsetattr", lambda fd, when, attributes: terminal.append(attributes)
@@ -303,6 +305,55 @@ def test_the_key_reader_ends_with_its_input_and_the_terminal_can_be_put_back(
     assert reads == [1]  # one read, and the reader returned
     restore()
     assert terminal == ["as it was", "cbreak", "as it was"]
+
+
+class Terminal:
+    """stdin as a terminal on descriptor 0."""
+
+    def isatty(self):
+        return True
+
+    def fileno(self):
+        return 0
+
+
+def test_a_run_in_the_background_leaves_its_terminal_alone(monkeypatch, caplog):
+    """Changing the terminal from the background stops the process."""
+    monkeypatch.setattr(sys, "stdin", Terminal())
+    monkeypatch.setattr(os, "tcgetpgrp", lambda fd: os.getpgrp() + 1)
+    monkeypatch.setattr(
+        tty, "setcbreak", lambda fd: pytest.fail("the terminal was changed")
+    )
+    before = threading.active_count()
+    with caplog.at_level("INFO", logger="isaaccapture.televiz"):
+        restore = televiz._install_recenter_inputs()
+    assert threading.active_count() == before
+    assert "not in the foreground" in caplog.text
+    restore()
+
+
+def test_a_run_whose_stdin_is_closed_reads_no_keys(monkeypatch):
+    monkeypatch.setattr(sys, "stdin", None)
+    before = threading.active_count()
+    televiz._install_recenter_inputs()()
+    assert threading.active_count() == before
+
+
+def test_a_terminal_that_cannot_be_taken_is_reported_and_the_run_goes_on(
+    monkeypatch, caplog
+):
+    monkeypatch.setattr(sys, "stdin", Terminal())
+    monkeypatch.setattr(os, "tcgetpgrp", lambda fd: os.getpgrp())
+
+    def refuse(fd):
+        raise termios.error(25, "Inappropriate ioctl for device")
+
+    monkeypatch.setattr(termios, "tcgetattr", refuse)
+    before = threading.active_count()
+    with caplog.at_level("WARNING", logger="isaaccapture.televiz"):
+        televiz._install_recenter_inputs()()
+    assert threading.active_count() == before
+    assert "this terminal's key is off" in caplog.text
 
 
 # -- what the Viewpoint does with an action -------------------------------------
