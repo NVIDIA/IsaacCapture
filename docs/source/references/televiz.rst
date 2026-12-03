@@ -229,11 +229,12 @@ camera before putting the headset on, run its config once without a display, as 
 **You should see** an image plane 2 m in front of you, its orientation locked to the camera. Turn
 your head and it stays put in the world; rotate the camera and the plane rotates with it. With an
 IMU, the log first asks you to hold the camera still for two seconds while it measures gravity,
-so that the world is level whatever the camera's tilt at start.
+so that the world is level whatever the camera's tilt at start. No picture is shown meanwhile: it
+appears with the first tracked pose.
 
 A camera that stops delivering ends the run with an error: three seconds without an image, or
-fifteen at start. When the tracker loses tracking, the picture holds its last pose and the log
-says so, and again when tracking is back.
+fifteen at start. When the tracker loses tracking, the picture stays where it is and goes on
+showing the camera's image; the log says so, and again when tracking is back.
 
 ZED
 ^^^
@@ -337,6 +338,10 @@ Inputs are named by role: ``left_`` or ``right_`` followed by ``squeeze``, ``tri
 without a controller input.
 
 The view also recenters by itself onto the first tracked pose.
+
+A recenter that you ask for also starts the tracker over: a new map, and with an IMU the up
+direction measured again, over half a second instead of the two at start. That clears drift and a
+tilted world. Keep the camera still for a moment while you recenter.
 
 A recenter on the headset itself moves the headset's own origin, and the picture with it; recenter
 the example afterwards. With ``viewpoint.auto_relatch: true`` the example does so by itself when
@@ -540,11 +545,12 @@ Troubleshooting
 - **"display.mode window needs a desktop session"** — ``--mode window`` needs a local display;
   run on the machine you are sitting at.
 - **"tracking lost: the picture holds its last pose until tracking is back"** — the tracker lost
-  the scene, for example with the lens covered or pointed at a blank wall. The picture resumes
-  when tracking is back.
-- **The world is tilted** — the log warns when the camera moved while gravity was measured.
-  Restart with the camera still for the first two seconds. A camera without an IMU is taken to be
-  level at start.
+  the scene, for example with the lens covered or pointed at a blank wall. The picture stays
+  live where it was and turns with the camera again when tracking is back. If the world is tilted
+  afterwards, recenter.
+- **The world is tilted** — recenter with the camera still: that measures gravity again. The log
+  warns when the camera moved while it was measured. A camera without an IMU is taken to be
+  level at start and at each recenter.
 - **The plane is black in the headset** — a runtime that shows a native quad layer black needs
   ``render.composition: builtin``.
 - **"[MuJoCo] OpenGL error 0x502 in or before mjr_makeContext"** — the drawn room can log this
