@@ -167,13 +167,16 @@ export interface StationChange {
 /** The backend's public reason for a refusal, or the HTTP status when it gave none. */
 async function failureOf(response: Response): Promise<SettingsHttpError> {
   let detail = `HTTP ${response.status}`;
+  let halfDone = false;
   try {
-    const body = (await response.json()) as { detail?: unknown };
+    const body = (await response.json()) as { detail?: unknown; half_done?: unknown };
     if (typeof body.detail === "string") detail = body.detail;
+    // Said by the one 503 after which the change may still be carried out.
+    halfDone = body.half_done === true;
   } catch {
     // A non-JSON error body keeps the status-code message.
   }
-  return new SettingsHttpError(detail, response.status);
+  return new SettingsHttpError(detail, response.status, halfDone);
 }
 
 /** Checks the fields the page reads without guarding; the rest is trusted, since the two halves ship together. */

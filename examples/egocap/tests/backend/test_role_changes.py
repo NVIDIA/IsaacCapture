@@ -661,7 +661,7 @@ def test_a_move_that_stops_after_its_journal_holds_every_take_and_every_change_u
     station_id = _station_in_use(client)
     _fail(monkeypatch, "_rename")
     stopped = client.put(f"/api/stations/{station_id}", json={"camera_roles": SWAP}, headers=AUTH)
-    assert (stopped.status_code, stopped.json()) == (503, {"detail": cm.HALF_DONE})
+    assert (stopped.status_code, stopped.json()) == (503, {"detail": cm.HALF_DONE, "half_done": True})
     monkeypatch.undo()
     # The roles were not saved, no take is recorded, and the listing says why.
     assert rig.saved_roles() == THREE and service.block_reason() == cm.HALF_DONE
@@ -732,12 +732,34 @@ def test_a_camera_setup_whose_move_stops_half_way_answers_as_the_backends_failur
     client = rig.client(service)
     _fail(monkeypatch, "_remove", only=cm.JOURNAL_NAME)
     stopped = client.put("/api/operator-settings", json={"camera_roles": SWAP}, headers=AUTH)
-    assert (stopped.status_code, stopped.json()) == (503, {"detail": cm.HALF_DONE})
+    assert (stopped.status_code, stopped.json()) == (503, {"detail": cm.HALF_DONE, "half_done": True})
     monkeypatch.undo()
     # The settings were written before the journal's removal failed: they are what is in effect.
     assert service.roles_in_effect() == SWAP and service.block_reason() == cm.HALF_DONE
     assert cm.recover(rig.calibration, journal_saver(rig.stations, rig.settings)) == tuple(SWAPPED)
     assert rig.settings.load().camera_roles == SWAP and rig.stamps() == SWAP
+
+
+def test_only_the_503_of_a_move_left_half_done_says_so_and_one_of_a_registry_that_cannot_be_saved_does_not(
+    tmp_path, monkeypatch
+):
+    rig = Rig(tmp_path)
+    client = rig.client(rig.service())
+    station_id = _station_in_use(client)
+    before = _hashes(rig.calibration)
+
+    def unwritable(registry):
+        raise OSError(28, "No space left on device")
+
+    # A change of a station's name moves no file: the registry alone fails, and nothing was changed.
+    monkeypatch.setattr(rig.stations, "save", unwritable)
+    failed = client.put(f"/api/stations/{station_id}", json={"name": "Bench B"}, headers=AUTH)
+    assert (failed.status_code, failed.json()) == (503, {"detail": "could not save the station registry"})
+    assert _hashes(rig.calibration) == before
+    monkeypatch.undo()
+    _fail(monkeypatch, "_rename")
+    stopped = client.put(f"/api/stations/{station_id}", json={"camera_roles": SWAP}, headers=AUTH)
+    assert (stopped.status_code, stopped.json()) == (503, {"detail": cm.HALF_DONE, "half_done": True})
 
 
 def _stopped_after_the_journal(rig: Rig, monkeypatch, change) -> dict:
