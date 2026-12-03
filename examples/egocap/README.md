@@ -374,7 +374,8 @@ It prints the page URL and the recording control token, and writes what it and i
 `launcher.log` in its run directory, which its first line names; its output need not be piped into `tee` or a
 file to be kept, and where it is piped all the same, the stop still runs to its end when the program at the other
 end of the pipe ends first. CaptureServer runs real acquisition, which needs a built
-IsaacCapture checkout (`ISAAC_ROOT`) and tracking hardware, and it opens only the cameras it is given with
+IsaacCapture checkout (`ISAAC_ROOT`), tracking hardware and a running CloudXR service (the launcher says whether
+one is running; [`tools/cloudxr_session.py`](#the-cloudxr-service-status-start-stop) starts and stops it), and it opens only the cameras it is given with
 `--capture-camera NAME=DEVICE_ID`. The default station file (`--station-config`) is the shipped example, which
 requests three cameras, so the launcher refuses to start unless each one is given; use a station file whose
 `video_sources` name no CaptureServer cameras when the video comes from the Orin through LiveKit.
@@ -529,6 +530,55 @@ that was already configured for another Python cannot be switched; remove it and
 [`capture_server/README.md`](capture_server/README.md) for exact setup and validated hardware.
 The backend and frontends are unchanged between mock and real mode — CaptureServer is the only
 process that differs.
+
+### The CloudXR service: status, start, stop
+
+Real tracking comes through a CloudXR service, which the headset connects to. CaptureServer does not start it: it
+attaches to the one that is running and fails its capture session when none is, and the launcher starts and stops
+none either. The service is started detached from the terminal, so one left by an earlier run keeps the headset,
+the GPU and its ports until it is stopped. `tools/cloudxr_session.py` shows, starts and stops it:
+
+```bash
+uv run python tools/cloudxr_session.py status    # is one running: its processes, ports, headset and log
+uv run python tools/cloudxr_session.py start     # start it in the background and wait until it is ready
+uv run python tools/cloudxr_session.py stop      # stop it, also one left by an earlier run
+uv run python tools/cloudxr_session.py restart   # stop, then start
+```
+
+- **`status`** changes nothing. It exits 0 when a runtime is serving and 3 when not, and then lists processes an
+  earlier run left behind.
+- **`start`** runs the service's own entry point, `python -m isaaccapture.cloudxr.service start --setup-oob
+  --usb-local` (the headset set up over its USB cable, as [`capture_server/README.md`](capture_server/README.md)
+  describes), from the built checkout in `ISAAC_ROOT` where that is set. What follows a bare `--` replaces those
+  options and is passed on as it is: `start -- --accept-eula --setup-oob --usb-local` the first time, to accept the
+  CloudXR license; `start -- --setup-oob` for a headset on Wi-Fi. It refuses when a service is already there, and
+  on a failure prints the end of the service's log.
+- **`stop`** lists the processes it would stop and asks; `--yes` skips the question, and where there is nobody to
+  ask (a script, a pipe) nothing is stopped without it. Run it without `--yes` first and read the list: the lines
+  marked `service`, `runtime` or `helper` are the processes that will be ended, together with what one that
+  outlasts the wait has started in the meantime (named under `killing:` when that happens). It signals the
+  service to end, kills what is still there after `--wait` seconds (20 by default), then checks that the processes
+  are gone, the runtime no longer answers and the headset's port is free. It exits 0 when nothing is left, 1 when
+  something could not be stopped (named), 4 when nothing was attempted.
+
+Only processes of the current user that are identified exactly are signalled: the service by its command line (the
+entry point above run by Python, serving the same install directory, `~/.cloudxr` unless
+`--cloudxr-install-dir` names another), its runtime, and what those started and kept in their process group. A
+service of another user or of another install directory is listed and left alone; so is anything whose command
+line merely contains the name, and a daemon the service started that detached itself (listed as `left running`).
+
+Do not run `stop` or `restart` from a shell that the service itself started, or from a program it started: the
+command never ends itself or anything it runs under, so there it stops nothing, says so, and exits 1. Use
+another terminal.
+
+Stopping or restarting the service while CaptureServer holds a capture session ends that session with an error:
+begin capture again once the service is back. When started with real capture, `tools/start_system.py` says
+whether a service is already running and names the command to stop or start it; it never stops one itself.
+
+Not yet verified on hardware: the tool was run only against stand-in processes with the service's command line,
+files and ports. Against a real service, on a station, these remain to be checked: `status` while it runs, with
+and without a headset; `stop` of a service left by an earlier run, and that the GPU is free afterwards; `start`,
+then the headset connecting; `restart` while CaptureServer runs.
 
 ## Both UIs
 

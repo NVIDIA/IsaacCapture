@@ -584,6 +584,21 @@ def _command(recorded, name: str) -> str:
     return " ".join(next(c.command for c in recorded.children if c.name == name))
 
 
+def test_a_start_with_real_capture_looks_for_a_cloudxr_service_first_and_a_mock_start_does_not(
+    recorded_main, monkeypatch
+):
+    looked = []
+    monkeypatch.setattr(ss, "report_cloudxr", lambda: looked.append([c.name for c in recorded_main.children]))
+    argv = ["--orin", "user@192.0.2.10", "--deploy-script", "x", "--bridge", "b", "--livekit-server", "l"]
+    assert ss.main([*argv, *CAMERA_ARGS]) == 0
+    # Once, before any program is started.
+    assert looked == [[]]
+    assert "capture-server" in [c.name for c in recorded_main.children]
+    looked.clear()
+    assert ss.main(["--mock"]) == 0
+    assert looked == []
+
+
 def test_main_starts_the_orin_chain_in_order(recorded_main):
     argv = ["--orin", "user@192.0.2.10", "--deploy-script", "x", "--bridge", "b", "--livekit-server", "l"]
     assert ss.main([*argv, *CAMERA_ARGS]) == 0
