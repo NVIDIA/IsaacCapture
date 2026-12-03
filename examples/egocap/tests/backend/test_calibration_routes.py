@@ -862,7 +862,7 @@ def test_the_real_application_records_a_calibration_take_and_gives_the_operators
             foreign = {"T_headset_camera": synthetic.T_HEADSET_CAMERA.tolist()}
             (calibration / "head_camera_extrinsics.json").write_text(json.dumps(foreign))
             files = {row["name"]: row for row in client.get(ROOT, headers=auth).json()["files"]}
-            assert files["head_camera_extrinsics.json"]["problem"].endswith("calibrate again")
+            assert files["head_camera_extrinsics.json"]["problem"].endswith("calibrate again to stamp it")
             (calibration / "head_camera_extrinsics.json").write_text(json.dumps(POSITION))
             files = {row["name"]: row for row in client.get(ROOT, headers=auth).json()["files"]}
             assert "problem" not in files["head_camera_extrinsics.json"]
