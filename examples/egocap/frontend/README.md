@@ -363,10 +363,10 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
   assigned the ego role, otherwise the one named `head*`, otherwise the first) takes the left two-thirds and the others
   stack on the right, in the order the session lists them; each tile carries its name and measured / advertised Hz and
   latency on the picture, and in a small tile that caption wraps onto further lines inside the tile. A picture is
-  never cropped, so a tile shows black beside or above it where the tile's shape differs from the camera's. With
-  three 16:9 cameras the stage is filled when it is about 2.7 times as wide as it is tall; a narrower main column (a
-  wide side panel) leaves black above and below the pictures, a wider one beside them. A live take puts a red frame
-  around the stage.
+  never cropped, so a tile shows black beside or above it where the tile's shape differs from the camera's. The
+  stage is filled when its shape is that of the pictures laid side by side as the tiles are (the main one large,
+  the others stacked beside it); a narrower main column (a wide side panel) leaves black above and below the
+  pictures, a wider one beside them. A live take puts a red frame around the stage.
 - **Control dock (bottom).** Record / Stop-Save / Discard are large; an unset operator or control-token field leads the dock,
   and once set shrinks to a quiet line. The dock hides the recording panel's own header and status line, since the bar
   above shows them, and the panel draws the last take's outcome above the cameras, not here.
