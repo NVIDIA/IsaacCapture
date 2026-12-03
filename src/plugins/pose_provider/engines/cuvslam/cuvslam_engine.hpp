@@ -28,7 +28,7 @@ namespace pose_provider
  */
 struct CuvslamSettings
 {
-    std::size_t image_capacity = 4; //!< Accepted image groups not yet finished, including the one in flight.
+    std::size_t image_capacity = 2; //!< Accepted image groups not yet finished, including the one in flight.
     std::size_t pose_capacity = 16; //!< Queued estimates.
 };
 
