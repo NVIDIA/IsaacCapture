@@ -103,6 +103,7 @@ KEYS_OF_THE_SAVED_FILE = [
 #: tools write it, and the sentence for a file that does not.
 OPENXR = {"pose_source": "openxr"}
 ANOTHER_TRACKING = "{name} was made with another tracking source or another tool: calibrate again"
+NO_POSE_SOURCE = "{name} does not state its pose source: calibrate again to stamp it"
 TOO_FEW_FRAMES = (
     "Only 4 head-camera frames show a gloved hand and the fit needs at least 5. "
     "Record a take with both hands held where the head camera can see them."
@@ -2430,8 +2431,9 @@ def test_the_number_of_frames_to_sample_is_a_whole_number_in_range_and_forty_whe
 def test_a_camera_position_made_with_another_tracking_source_is_not_built_on(recorded, tmp_path, stamp):
     install_headset_calibration(tmp_path, pose_source=stamp)
     # The same keys, and a pose that is right for other head poses: hands projected through it would be fitted
-    # to that error.
-    assert refusal_of(lambda: _build(recorded, tmp_path)) == (409, ANOTHER_TRACKING.format(name=HEAD_EXTRINSICS))
+    # to that error. A file that states no source cannot be told apart from one, and says only that.
+    said = NO_POSE_SOURCE if stamp is None else ANOTHER_TRACKING
+    assert refusal_of(lambda: _build(recorded, tmp_path)) == (409, said.format(name=HEAD_EXTRINSICS))
 
 
 def test_offsets_made_with_another_tracking_source_are_not_started_from_and_the_session_says_so(
@@ -2448,7 +2450,7 @@ def test_offsets_made_with_another_tracking_source_are_not_started_from_and_the_
     summary = session.summary()
     assert summary["start"] == "nominal" and summary["offsets"] == NOMINAL_SHOWN
     assert summary["warnings"] == [
-        "wrist_calibration_offsets.json was made with another tracking source or another tool: calibrate again. "
+        "wrist_calibration_offsets.json does not state its pose source: calibrate again to stamp it. "
         "The fit does not start from that file, and installing replaces it."
     ]
     # A hand left unfitted is therefore never installed from that file.
@@ -2543,9 +2545,7 @@ def test_a_skeleton_whose_joints_are_not_in_the_expected_order_is_said_before_an
         "lie successively further from the wrist. Do not click on it: offsets fitted to this skeleton would be "
         "wrong."
     )
-    assert summary["warnings"][1].startswith(
-        "wrist_calibration_offsets.json was made with another tracking source"
-    )
+    assert summary["warnings"][1].startswith("wrist_calibration_offsets.json does not state its pose source")
 
 
 def test_the_synthetic_hands_run_as_a_hand_does_and_one_with_its_joints_reversed_does_not(recorded, station):

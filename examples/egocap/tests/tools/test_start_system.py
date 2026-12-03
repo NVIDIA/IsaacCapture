@@ -563,7 +563,7 @@ def recorded_main(monkeypatch, tmp_path: Path):
     monkeypatch.setattr(ss.Stack, "stop_all", lambda self: [])
     # Whatever this machine happens to run on the stack's ports does not decide these tests.
     monkeypatch.setattr(ss, "port_taken", lambda kind, number, host="": False)
-    monkeypatch.setattr(ss, "ensure_receiver_environment", lambda: None)
+    monkeypatch.setattr(ss, "ensure_receiver_environment", lambda _output=None: None)
     # Every deploy, stop and timesync step is recorded and reports success.
     monkeypatch.setattr(
         ss.subprocess, "run", lambda command, **_: deploys.append(list(command)) or SimpleNamespace(returncode=0)
@@ -583,6 +583,21 @@ def recorded_main(monkeypatch, tmp_path: Path):
 
 def _command(recorded, name: str) -> str:
     return " ".join(next(c.command for c in recorded.children if c.name == name))
+
+
+def test_a_start_with_real_capture_looks_for_a_cloudxr_service_first_and_a_mock_start_does_not(
+    recorded_main, monkeypatch
+):
+    looked = []
+    monkeypatch.setattr(ss, "report_cloudxr", lambda: looked.append([c.name for c in recorded_main.children]))
+    argv = ["--orin", "user@192.0.2.10", "--deploy-script", "x", "--bridge", "b", "--livekit-server", "l"]
+    assert ss.main([*argv, *CAMERA_ARGS]) == 0
+    # Once, before any program is started.
+    assert looked == [[]]
+    assert "capture-server" in [c.name for c in recorded_main.children]
+    looked.clear()
+    assert ss.main(["--mock"]) == 0
+    assert looked == []
 
 
 def test_main_starts_the_orin_chain_in_order(recorded_main):
@@ -984,9 +999,13 @@ def test_ensure_receiver_environment_runs_setup_only_when_something_is_missing(m
     (receiver_dir / "codec").mkdir()
     monkeypatch.setattr(ss, "REPO_ROOT", tmp_path)
     calls = []
-    monkeypatch.setattr(ss.subprocess, "run", lambda cmd, **kw: calls.append(cmd))
+    monkeypatch.setattr(ss.subprocess, "run", lambda cmd, **kw: calls.append((cmd, kw)))
     ss.ensure_receiver_environment()
-    assert calls == [["bash", str(receiver_dir / "setup.sh")]]
+    assert calls == [(["bash", str(receiver_dir / "setup.sh")], {"check": True})]
+    calls.clear()
+    # Given the launcher's output for a helper, the setup prints there and not straight to the terminal.
+    ss.ensure_receiver_environment({"stdout": 7, "stderr": 7})
+    assert calls == [(["bash", str(receiver_dir / "setup.sh")], {"check": True, "stdout": 7, "stderr": 7})]
     calls.clear()
     (receiver_dir / ".venv/bin/python").write_text("")
     (receiver_dir / "codec/_camera_receiver_codec.cpython-313-x86_64-linux-gnu.so").write_text("")
@@ -1054,8 +1073,9 @@ def test_first_run_starts_the_receiver_with_the_venv_python_that_setup_created(m
     venv_python = tmp_path / "repo/examples/camera_streamer/camera_receiver/.venv/bin/python"
     setups = []
 
-    def fake_setup():
-        setups.append(True)
+    def fake_setup(output=None):
+        # The launcher hands the setup its own output for a helper, so the setup's lines are in the launcher log.
+        setups.append(sorted(output or {}) == ["stderr", "stdout"])
         venv_python.parent.mkdir(parents=True)
         venv_python.write_text("")
 
@@ -1069,7 +1089,7 @@ def test_first_run_starts_the_receiver_with_the_venv_python_that_setup_created(m
 
 
 def test_explicit_receiver_is_passed_through_without_setup(monkeypatch, tmp_path: Path):
-    def fail_setup():
+    def fail_setup(_output=None):
         raise AssertionError("setup ran for an explicit receiver")
 
     monkeypatch.setattr(ss, "ensure_receiver_environment", fail_setup)
@@ -1370,16 +1390,33 @@ def test_without_the_camera_chain_nothing_is_bridged_and_the_backend_still_gets_
     assert state["cameras"] == {} and state["version"] == 1 and state["no_rectify"] is False
 
 
-def test_the_capture_server_and_the_backend_are_given_one_folder_of_glove_calibration_files(
-    recorded_main, station_calibration, tmp_path: Path
+def test_a_run_without_gloves_gives_neither_program_a_folder_of_glove_calibration_files(
+    recorded_main, station_calibration, monkeypatch
 ):
+    for plugins in (None, "", "other"):
+        recorded_main.children.clear()
+        if plugins is None:
+            monkeypatch.delenv("EGOCAP_CAPTURE_PLUGINS", raising=False)
+        else:
+            monkeypatch.setenv("EGOCAP_CAPTURE_PLUGINS", plugins)
+        assert ss.main(["--mock"]) == 0
+        assert "--manus-calibration-dir" not in _child(recorded_main, "capture-server").command
+        assert ss.GLOVE_CALIBRATION_DIR_ENV not in _child(recorded_main, "backend").env
+
+
+def test_the_capture_server_and_the_backend_are_given_one_folder_of_glove_calibration_files(
+    recorded_main, station_calibration, tmp_path: Path, monkeypatch
+):
+    monkeypatch.setenv("EGOCAP_CAPTURE_PLUGINS", " Manus ")
     assert ss.main(["--mock"]) == 0
     capture = _child(recorded_main, "capture-server").command
     default = str(station_calibration.resolve() / "gloves")
     assert capture[capture.index("--manus-calibration-dir") + 1] == default
     assert _child(recorded_main, "backend").env[ss.GLOVE_CALIBRATION_DIR_ENV] == default
     recorded_main.children.clear()
-    # A folder named on the command line goes to both by its whole path: the two are started elsewhere.
+    # A folder named on the command line goes to both by its whole path: the two are started elsewhere. It is
+    # given as named, with or without the plugin.
+    monkeypatch.delenv("EGOCAP_CAPTURE_PLUGINS")
     named = tmp_path / "pairs"
     assert ss.main(["--mock", "--glove-calibration-dir", str(named)]) == 0
     capture = _child(recorded_main, "capture-server").command
@@ -1959,27 +1996,36 @@ def test_a_stream_that_is_not_rectified_has_no_lens_file_to_speak_of(recorded_ma
 
 
 def _pose_warnings(capsys) -> list[str]:
-    return [line for line in capsys.readouterr().out.splitlines() if line.startswith("WARNING: ")]
+    """The lines the launcher said about the position file: its warnings and its notes."""
+    return [line for line in capsys.readouterr().out.splitlines() if line.startswith(("WARNING: ", "note: "))]
 
 
 @pytest.mark.parametrize("name", [HEAD_EXTRINSICS, WRIST_OFFSETS])
-@pytest.mark.parametrize(
-    "stamp",
-    [
-        pytest.param({}, id="no stamp"),
-        pytest.param({"pose_source": "another tracker"}, id="another source"),
-        pytest.param({"pose_source": None}, id="null"),
-    ],
-)
-def test_a_position_or_offsets_file_not_stamped_for_openxr_poses_is_warned_of_and_the_stack_still_starts(
-    recorded_main, station_calibration, capsys, name, stamp
+def test_a_position_or_offsets_file_stamped_for_another_pose_source_is_warned_of_and_the_stack_still_starts(
+    recorded_main, station_calibration, capsys, name
 ):
     station_calibration.mkdir(parents=True)
-    (station_calibration / name).write_text(json.dumps({"T_headset_camera": np.eye(4).tolist(), **stamp}))
+    (station_calibration / name).write_text(
+        json.dumps({"T_headset_camera": np.eye(4).tolist(), "pose_source": "another tracker"})
+    )
     assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 0
     assert _pose_warnings(capsys) == [
         f"WARNING: {name} was made with another tracking source or another tool: calibrate again"
     ]
+    assert [child.name for child in recorded_main.children][:3] == ["sender", "livekit", "capture-server"]
+
+
+@pytest.mark.parametrize("name", [HEAD_EXTRINSICS, WRIST_OFFSETS])
+@pytest.mark.parametrize("stamp", [pytest.param({}, id="absent"), pytest.param({"pose_source": None}, id="null")])
+def test_a_position_or_offsets_file_that_states_no_pose_source_is_a_note_and_not_a_warning(
+    recorded_main, station_calibration, capsys, name, stamp
+):
+    """A station calibrated before the stamp existed has such a file: it is told, without a WARNING on
+    every start."""
+    station_calibration.mkdir(parents=True)
+    (station_calibration / name).write_text(json.dumps({"T_headset_camera": np.eye(4).tolist(), **stamp}))
+    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 0
+    assert _pose_warnings(capsys) == [f"note: {name} does not state its pose source: calibrate again to stamp it"]
     assert [child.name for child in recorded_main.children][:3] == ["sender", "livekit", "capture-server"]
 
 
@@ -2005,7 +2051,7 @@ def test_both_files_are_each_warned_of_and_one_that_cannot_be_read_is_said_as_th
     (station_calibration / HEAD_INTRINSICS).write_text(json.dumps(rectify_helpers.fisheye_record()))
     assert ss.main(["--mock"]) == 0
     assert _pose_warnings(capsys) == [
-        f"WARNING: {HEAD_EXTRINSICS} was made with another tracking source or another tool: calibrate again",
+        f"note: {HEAD_EXTRINSICS} does not state its pose source: calibrate again to stamp it",
         f"WARNING: {WRIST_OFFSETS} is not valid JSON",
     ]
 
@@ -2613,7 +2659,17 @@ def test_the_3d_views_address_is_read_from_the_environment_as_the_backend_reads_
     assert ((backend.host, backend.port) if backend.enabled else None) == endpoint
 
 
-@pytest.mark.parametrize("environment", [{"EGOCAP_VISER_ENABLED": "maybe"}, {"EGOCAP_VISER_PORT": "eighty"}])
+@pytest.mark.parametrize(
+    "environment",
+    [
+        {"EGOCAP_VISER_ENABLED": "maybe"},
+        {"EGOCAP_VISER_PORT": "eighty"},
+        # Numbers that are no port: binding one to see whether it is taken raises instead of answering.
+        {"EGOCAP_VISER_PORT": "70000"},
+        {"EGOCAP_VISER_PORT": "0"},
+        {"EGOCAP_VISER_PORT": "-1"},
+    ],
+)
 def test_a_3d_view_setting_the_backend_will_refuse_is_left_for_the_backend_to_refuse(environment):
     assert ss.viser_endpoint(environment) is None
 

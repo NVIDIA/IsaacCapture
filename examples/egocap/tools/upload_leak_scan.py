@@ -207,10 +207,11 @@ def _address_rule(scheme: str, rest: str) -> str | None:
     return None
 
 
-def _mixed(value: str) -> bool:
-    """Whether a quoted value looks generated: digits, upper-case and lower-case letters together. A constant's
-    name, a sentence and a path have at most two of the three."""
-    return any(c.isdigit() for c in value) and any(c.islower() for c in value) and any(c.isupper() for c in value)
+def _generated(value: str) -> bool:
+    """Whether a long value given to a credential's name looks generated: it holds a digit and a letter. Many
+    stores issue secrets in lower case or in hexadecimal, so the case of the letters is not asked. A constant's
+    name and a sentence written with hyphens hold no digit."""
+    return any(c.isdigit() for c in value) and any(c.isalpha() for c in value)
 
 
 def _bare_secret(line: str, example_file: bool) -> str | None:
@@ -240,7 +241,7 @@ def line_rules(line: str, bare_values: bool = False, example_file: bool = False)
         found.append("access-key-id")
     assigned = [match.group(1) for match in _SECRET_ASSIGNMENT.finditer(line)]
     bare = _bare_secret(line, example_file) if bare_values else None
-    if any(_mixed(value) for value in (*assigned, *([bare] if bare else []))):
+    if any(_generated(value) for value in (*assigned, *([bare] if bare else []))):
         found.append("secret-value")
     for match in _ADDRESS.finditer(line):
         # What ends the sentence the address stands in is not a part of it.

@@ -70,6 +70,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import os
 from collections.abc import Awaitable, Callable, Collection, Coroutine
 from dataclasses import dataclass, replace
 from enum import Enum
@@ -178,6 +179,7 @@ REJECTED_TAKE_NOT_RECOVERABLE = (
 )
 RECORDING_IN_THE_WAY = "finish or discard the take being recorded first"
 SESSION_OPEN_ELSEWHERE = "That take's session is open in another recorder."
+SESSION_GONE = "This take's session is no longer in the recordings folder. Nothing was changed."
 #: Why Record is refused while the recorder's own sign that its session is open has stopped being written (see
 #: ``SessionLock``): a take recorded now could look left behind to another machine that shares the recordings.
 SESSION_BEAT_STOPPED = (
@@ -237,6 +239,80 @@ ReadinessCheck = Callable[[], tuple[bool, str | None]]
 _logger = logging.getLogger(__name__)
 
 
+#: Where a station notes that the batch being recorded is a practice batch, under the recording output: a
+#: backend that starts again finds it and goes on in practice.
+PRACTICE_MARKER = Path(".egocap") / "practice-batch"
+
+
+#: What a batch is refused with when its kind cannot be noted on disk. The command's handler knows both by
+#: their first words and says them to the operator in sentences of its own.
+PRACTICE_NOT_NOTED = "practice batch could not be noted"
+PRACTICE_NOT_CLEARED = "practice batch's note could not be removed"
+
+
+def _practice_was_left(marker: Path | None) -> bool:
+    """Whether the run before this one was recording a practice batch, by the marker it left.
+
+    A marker that cannot be looked at is taken for one that is there: a station that cannot tell goes on in
+    practice, where nothing leaves it, and the page says so until the operator ends practice. Where the
+    marker's folder is not a folder there can be no marker, and no practice batch could have been started.
+    """
+    if marker is None:
+        return False
+    try:
+        os.lstat(marker)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError as exc:
+        logger.warning("whether the last batch was a practice batch could not be read (%s)", type(exc).__name__)
+    return True
+
+
+def _write_marker(marker: Path) -> None:
+    """Put the marker in place whole and on the disk: written beside it, synced, renamed over it, and the
+    folder synced, so that a power cut leaves either no marker or a complete one."""
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    beside = marker.with_name(f"{marker.name}.writing")
+    try:
+        with open(beside, "w", encoding="utf-8") as handle:
+            handle.write("practice\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(beside, marker)
+    except OSError:
+        # Nothing half-written is left beside a marker that could not be put in place.
+        with contextlib.suppress(OSError):
+            beside.unlink()
+        raise
+    folder = os.open(marker.parent, os.O_RDONLY)
+    try:
+        os.fsync(folder)
+    finally:
+        os.close(folder)
+
+
+def _note_practice(marker: Path | None, practice: bool) -> bool:
+    """Leave the marker for a practice batch, or take it away for a real one; returns whether the disk now
+    says what was asked. Never raises: what failed is logged by its kind, and the caller refuses the batch,
+    so that what the page shows and what a restart would find never differ."""
+    if marker is None:
+        return True
+    try:
+        if practice:
+            _write_marker(marker)
+        else:
+            marker.unlink(missing_ok=True)
+    except NotADirectoryError:
+        # The marker's folder is not a folder: no marker can be there, which is what a real batch asks for.
+        return not practice
+    except OSError as exc:
+        logger.warning(
+            "the note of a %s batch could not be kept (%s)", "practice" if practice else "real", type(exc).__name__
+        )
+        return False
+    return True
+
+
 class RecordingSessionCoordinator:
     """Owns one ``RecordingService`` instance for this backend process's
     lifetime (one slot, ``self._service`` -- a close that fails to
@@ -260,8 +336,12 @@ class RecordingSessionCoordinator:
         watch_seconds: float | None = None,
         capture_facts: Callable[[], dict[str, Any] | None] | None = None,
         capture_is_synthetic: Callable[[], bool | None] | None = None,
+        practice_marker: Path | None = None,
     ) -> None:
         self._config_factory = config_factory
+        # The file that says, across a restart of the backend, that the batch being recorded is a practice
+        # batch. Without it (a test, a tool) a coordinator starts with a real batch and notes nothing.
+        self._practice_marker = practice_marker
         # Reads the capture session's own facts when a take stops; injected because this coordinator must not
         # import the capture client.
         self._capture_facts = capture_facts
@@ -288,6 +368,8 @@ class RecordingSessionCoordinator:
         self._output_scan = OutputScan() if watch_seconds is None else OutputScan(watch_seconds=watch_seconds)
         # The one read that follows a read which saw a session for the first time, a watch time later.
         self._second_look: asyncio.Task[None] | None = None
+        # The reads an owned operation asked for and did not wait for; held so they are not collected mid-run.
+        self._asked_reads: set[asyncio.Task[None]] = set()
         # The kind of failure of the last read that could not be done, so that a read repeated every few
         # seconds reports a standing problem once.
         self._scan_failure: str | None = None
@@ -321,6 +403,10 @@ class RecordingSessionCoordinator:
         # reset whenever a fresh RecordingService instance is opened.
         self._tracking_descriptor_checked = False
         self._tracking_supported = False
+        # The descriptor that was checked last. A recording session can outlive the capture session it began
+        # with (capture is restarted for another glove pair check, or after it stopped), and each capture
+        # session brings a descriptor of its own.
+        self._checked_descriptor: Any = None
         # Registered synchronously at the top of close(), before any await
         # -- blocks further admission (open/set_task/start/.../new_batch)
         # immediately, and lets a second concurrent close() call join the
@@ -359,7 +445,15 @@ class RecordingSessionCoordinator:
         self.on_episode_result: Callable[[EpisodeResult], None] | None = None
         #: Called with each episode finalized as kept, including one recovered after an interruption.
         self.on_episode_kept: Callable[[EpisodeResult], None] | None = None
+        #: File work a new session rests on, done in a worker thread before the session's configuration is read
+        #: on the event loop. It must not raise; what it finds is its owner's to report.
+        self.before_session_opens: Callable[[], Any] | None = None
         self.on_batch_rotated: Callable[[], None] | None = None
+        #: Whether the batch being recorded is a practice batch: every take started in it is marked as
+        #: practice in its own record and never uploaded. Set only as a batch starts (``new_batch``), so one
+        #: recording session holds takes of one kind. A backend that starts goes on as the run before it
+        #: left off: a restart in the middle of a rehearsal must not turn what follows into data.
+        self._practice = _practice_was_left(practice_marker)
         #: Awaited when a take is asked for, with the take's operator and the tracking devices the take
         #: records with (None for all of them), before anything about the take is checked: what belongs to
         #: that operator is brought in line then (the glove service looks the operator's calibration files up
@@ -465,6 +559,8 @@ class RecordingSessionCoordinator:
                     f"a recording session ({self._status.value}) already exists; close it before opening a new one"
                 )
             return self._service
+        if self.before_session_opens is not None:
+            await asyncio.to_thread(self.before_session_opens)
         self._status = SessionStatus.OPENING
         service = _RecordingService(self._config_factory())
         # Assigned BEFORE the await below: a failure or cancellation here
@@ -562,13 +658,22 @@ class RecordingSessionCoordinator:
         nothing else here says a take is coming."""
         return self._takes_asked > 0
 
+    def _announce_take(self) -> None:
+        """Tell whoever stands aside for a take that one is coming. A listener that fails is logged and the take
+        starts all the same: standing aside is a courtesy to the take, never a condition of it."""
+        try:
+            assert self.on_episode_starting is not None
+            self.on_episode_starting()
+        except Exception:  # noqa: BLE001 -- a listener's fault must not refuse the take
+            logger.exception("on_episode_starting raised; the take starts all the same")
+
     async def _admitted_start(
         self, operator: str, exempt_from_capture_checks: bool, devices: Collection[str] | None
     ) -> EpisodeInfo:
         """The whole of ``start_episode``: what is done before the take, its checks in their order, and the
         start itself as one retained operation. The take is announced (``on_episode_starting``) before the
         first thing here that can take time."""
-        announce = self.on_episode_starting
+        announce = self._announce_take if self.on_episode_starting is not None else None
         # First, so that every check below is made of the station as it stands for this operator.
         if self.before_take is not None:
             # Announced before it: what is done before a take can last seconds, and nothing else says a take
@@ -640,6 +745,8 @@ class RecordingSessionCoordinator:
                 exempt_from_capture_checks=frozen_context.exempt_from_capture_checks,
                 # Asked now, after the readiness recheck above: the capture session that take's frames come from.
                 synthetic_capture=self._capture_is_synthetic() if self._capture_is_synthetic is not None else None,
+                # What the batch was started as: it cannot change while this session is open.
+                practice=self._practice,
             )
         except Exception:
             # A start that failed after the take's record was written leaves that take waiting to be discarded.
@@ -1008,6 +1115,9 @@ class RecordingSessionCoordinator:
             await asyncio.sleep(wait)
             quiet, _wait = await asyncio.to_thread(self._output_scan.judge, session_path)
         if not quiet:
+            # A folder taken away since the take was listed also reads as a changed beat; it is not a recorder.
+            if not await asyncio.to_thread(session_path.is_dir):
+                raise CoordinatorBusyError(SESSION_GONE)
             raise CoordinatorBusyError(SESSION_OPEN_ELSEWHERE)
         service = _RecordingService(self._scan_config_factory())
         # Whether the beat that stops when this service closes was this process's own. It was not when the
@@ -1024,8 +1134,8 @@ class RecordingSessionCoordinator:
                 service.discard_pending(episode_id) if discard else service.recover_episode(episode_id)
             )
         finally:
-            # The second service exists for this one step: it is closed whatever happened, and the list is read
-            # again so it shows what the take is now. Neither may hide what the step did.
+            # The second service exists for this one step: it is closed whatever happened, and a read is asked
+            # for so the list shows what the take is now. Neither may hide what the step did.
             try:
                 closed = await service.close()
                 if not closed.released:
@@ -1037,8 +1147,8 @@ class RecordingSessionCoordinator:
                     # note reads the lock file and waits for a read of the whole output that is in flight.
                     await asyncio.to_thread(self._output_scan.note_closed, session_path)
             finally:
-                await self.refresh_pending()
-        # What the step did is reported whatever became of the read.
+                self._refresh_pending_soon()
+        # What the step did is reported without waiting for the read.
         self._forget_earlier(result)
         self._emit_result(result)
         return result
@@ -1108,8 +1218,10 @@ class RecordingSessionCoordinator:
 
         Called at backend start, after New batch (which leaves an interrupted take behind), after each
         resolution, and from time to time, since whether a take can be recovered depends on the cameras accepted
-        by now and another recorder's session may have ended. After the first read only the sessions that still
-        hold a take, and the ones that appeared since, are opened again. The file reading runs in a worker thread.
+        by now and another recorder's session may have ended. After the first read a settled session is not
+        opened again; one that still holds a take, one that appeared since, one whose ``config.yaml`` could not
+        be read and one whose lock file says nothing are (``OutputScan``). A session of another station costs
+        its ``config.yaml`` once. The file reading runs in a worker thread.
 
         A session is listed from the second look at it on, once its beat was found unchanged a watch time
         apart: a take a previous run left behind appears a few seconds after the backend starts, not at once.
@@ -1145,15 +1257,38 @@ class RecordingSessionCoordinator:
             if self._output_scan.first_looks() and (self._second_look is None or self._second_look.done()):
                 self._second_look = asyncio.create_task(self._look_again(self._output_scan.watch_seconds))
 
+    def _refresh_pending_soon(self) -> None:
+        """Start a read of the takes left behind without waiting for it.
+
+        For an owned operation: awaited there, the read queues behind one in flight and Record stays refused
+        for as long as a slow output takes to walk.
+        """
+        task = asyncio.create_task(self.refresh_pending())
+        self._asked_reads.add(task)
+        task.add_done_callback(self._asked_reads.discard)
+
     async def _look_again(self, delay: float) -> None:
         """Read the output once more after ``delay``: the second look at the sessions just seen for the first
         time, which is the one that can list their takes."""
         await asyncio.sleep(delay)
         await self.refresh_pending()
 
-    async def new_batch(self) -> None:
+    @property
+    def practice(self) -> bool:
+        """Whether the batch being recorded is a practice batch, whose takes are never uploaded."""
+        return self._practice
+
+    async def new_batch(self, *, practice: bool | None = None) -> None:
         """Releases the current storage session, if any, and rotates the
         batch -- it does NOT eagerly open a replacement.
+        ``practice`` says what the new batch is: True for a practice batch,
+        False for a real one. None keeps what the batch before it was,
+        which is what every rotation that no operator chose does (a change
+        of station, new glove files, End of day) and what a page that does
+        not say gets: leaving practice is the operator's own, deliberate
+        step, never a side effect. A change of kind that cannot be noted
+        on disk is refused after the old session was closed: the next
+        take then opens a session of the kind the batch had.
         Real storage for the new batch is opened fresh, with the
         then-current valid profile, by the NEXT ``start_episode`` call
         (see ``_open_storage_if_needed``); opening it here would freeze a
@@ -1181,12 +1316,15 @@ class RecordingSessionCoordinator:
             phase = self._service.snapshot().phase
             if phase not in (RecordingPhase.IDLE, RecordingPhase.RECOVERY_REQUIRED):
                 raise CoordinatorBusyError("an episode is active")
-        await self._run_operation(OperationKind.NEW_BATCH, self._new_batch_impl)
+        await self._run_operation(OperationKind.NEW_BATCH, lambda: self._new_batch_impl(practice))
 
-    async def _new_batch_impl(self) -> None:
+    async def _new_batch_impl(self, practice: bool | None = None) -> None:
+        """Close the open session, if any, then start the next batch as ``practice`` says (None: of the same
+        kind as the one that ends)."""
         service = self._service
         if service is not None:
             session = service.snapshot().session
+            left = service.pending_episodes()
             close_result = await service.close()
             if not close_result.released:
                 # self._service deliberately stays pointing at the
@@ -1202,8 +1340,21 @@ class RecordingSessionCoordinator:
                 # thread, as every other call into the reader: it waits for a read of the output in flight.
                 await asyncio.to_thread(self._output_scan.note_closed, session.session_path)
             # A take the closed session left pending is now an earlier session's, reachable only by this list.
-            # The read is best effort: the batch rotates whether or not the output could be read.
-            await self.refresh_pending()
+            # It is put there as it was last known and a read is asked for, not awaited: the batch rotates
+            # whether or not the output can be read, and without waiting behind a read in flight.
+            known = {p.episode_id for p in self._earlier_pending or ()}
+            self._earlier_pending = (
+                *(self._earlier_pending or ()),
+                *(p for p in left if p.episode_id not in known),
+            )
+            self._refresh_pending_soon()
+        if practice is not None and practice != self._practice:
+            # Noted on disk first, in a thread as every file write here, so that a restart finds it. A kind
+            # that cannot be noted is refused: the batch stays of the kind it was, on the page and on disk.
+            if not await asyncio.to_thread(_note_practice, self._practice_marker, practice):
+                raise CoordinatorBusyError(PRACTICE_NOT_NOTED if practice else PRACTICE_NOT_CLEARED)
+            # Only here, with the session of the batch before released: no open session ever changes its kind.
+            self._practice = practice
         if self.on_batch_rotated is not None:
             self.on_batch_rotated()
 
@@ -1223,6 +1374,8 @@ class RecordingSessionCoordinator:
             return await asyncio.shield(self._close_task)
         if self._second_look is not None:
             self._second_look.cancel()
+        for read in tuple(self._asked_reads):
+            read.cancel()
         self._closing = True
         self._final_close = final
         self._close_task = asyncio.create_task(self._close_impl())
@@ -1316,9 +1469,11 @@ class RecordingSessionCoordinator:
     def on_capture_frame(self, frame: CaptureFrame) -> None:
         """Offers one raw tracking frame to the currently-active take's
         ingress, if any -- never blocks, never converts/decodes here (see
-        ``RecordingIngress``). Validates the descriptor once per attempt;
-        a descriptor mismatch permanently disables recording tracking data
-        for this attempt (the primary gate is the injected
+        ``RecordingIngress``). Validates the descriptor once per recording
+        session and again whenever a frame brings another one, which is
+        what a new capture session does while the recording session stays
+        open; a descriptor mismatch disables recording tracking data
+        until then (the primary gate is the injected
         ``readiness_check`` at ``start_episode`` time, see
         ``_open_storage_if_needed``/``start_episode`` -- this is a
         defensive backstop for a descriptor that changes mid-attempt,
@@ -1333,8 +1488,12 @@ class RecordingSessionCoordinator:
         if self._current_ingress is None:
             return
         self._check_still_ready_while_recording()
-        if not self._tracking_descriptor_checked:
+        description = frame.description
+        # One capture session hands every frame the same object, so the comparison is made only when it changed.
+        changed = description is not self._checked_descriptor and description != self._checked_descriptor
+        if not self._tracking_descriptor_checked or changed:
             self._tracking_descriptor_checked = True
+            self._checked_descriptor = description
             try:
                 validate_tracking_descriptor(frame.description)
                 self._tracking_supported = True

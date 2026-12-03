@@ -40,6 +40,7 @@ repository.
   | Upload paused while recording | A take is being recorded, so uploading waits. It carries on by itself. |
   | Upload paused | Someone pressed Pause uploading. |
   | Upload: trying again | The storage did not answer or was busy. Nothing to do. |
+  | Upload stopped: trying again at 14:35 | The tries ran out because the network or the storage is down for now. The station tries again by itself at that time. Nothing to do. |
   | Upload: waiting for the storage | An earlier request is still unanswered; nothing new is sent until it is. Nothing to do. |
   | Upload: testing the connection | A connection test is running. |
   | Upload waiting: no access key | There is no key on this station. Enter one. |
@@ -47,7 +48,7 @@ repository.
   | Upload needs attention | Something has to be done. Open the tab: it says what, in order. |
   | Upload needs attention: 3 takes held | Everything else is uploaded, and three takes are held because a file in them cannot be sent as it is. Open the tab: it says what to do. |
   | Uploading: 22 of 38 takes; 2 takes held | The line of whatever is going on, ending with the takes that are held meanwhile. |
-  | Upload up to date | Every finished batch is uploaded. |
+  | Upload up to date | Every finished batch is uploaded. Takes of a practice batch are never uploaded and do not count as waiting. |
 
 - **The Upload tab.** At the top, one sentence that says where upload stands, a line under it, the steps to
   take when something is wrong, and the buttons that apply. Under it: the last connection test, the "Upload
@@ -85,8 +86,8 @@ Then, in Settings, Upload:
    signs its own certificates and the file does not carry its certificate authority, open **More settings** and
    choose that file. A file that holds anything named like a key is refused by the page, and nothing of it is
    read in: take the key out of the file.
-3. Paste the two parts of the key. They show as dots and cannot be shown, copied or cut. The browser should not
-   offer to save or remember them; if it does, choose Never and tell your team.
+3. Paste the two parts of the key. They show as dots, and the page offers no way to show, copy or cut them. The
+   browser should not offer to save or remember them; if it does, choose Never and tell your team.
 4. Press **Save and test**. The settings are saved to this computer, the key is handed to the station, and the
    connection test runs. The station keeps the key in this computer's keychain, or in memory on a computer with
    no keychain it can use; the Access key row says which.
@@ -106,6 +107,10 @@ One station login has one destination and one key, used for every take recorded 
 and what is finished stays where it went:
 
 - A take that was uploaded whole is not sent again. It lies where the settings pointed when it was uploaded.
+  The page does not say so when the destination changes: the record of what was uploaded says what left this
+  station, not where it lies now. To send a batch again to the new place, stop the backend, remove that batch's
+  record (`.egocap/uploads/<session>.json` under the recording output) and start it again: a batch with no
+  record is one whose takes all wait.
 - A take that was part-way is sent to the new place whole, from its first file. What it had sent is recorded for
   the destination it was sent to and counts for no other, so a take is never recorded as uploaded with only part
   of it at the new place. The files beside the takes (a batch's `config.yaml` and the like) go again in the same
@@ -116,9 +121,12 @@ and what is finished stays where it went:
 
 ### The connection test
 
-Nothing is uploaded until the test has passed with the settings and the key that are in force. It makes
-thirteen checks, in order (twelve on a station with no folder for time-aligned copies), and sends only small
-test files:
+Nothing is uploaded until the test has passed with the settings and the key that are in force. It makes the
+checks below, in order (the folder for time-aligned copies is checked only where one is set), and sends only
+test files: a file of about 6 MB in parts to the folder for kept takes, and one of 1 KB to each folder, in a new
+`.upload-check/<random name>/` area every time. A key that may remove files takes them away at the end of a test
+that ran through. An upload-only key cannot, so with such a key every test leaves about 6 MB behind, and so does
+a test that failed after it had written.
 
 - **Reaching the storage:** the settings are where they belong; the address answers; the connection is secure;
   this computer's clock agrees with the storage's; the storage accepts the key.
@@ -174,11 +182,48 @@ What goes where:
 | Pending | Nowhere until it is recovered or discarded |
 | Rejected, or discarded | Nowhere |
 | A calibration take | Nowhere |
+| Recorded in a practice batch | Nowhere |
 | Recorded with mock capture | Nowhere |
 | A corrected (rectified) copy of a take | Nowhere |
 
-A take recorded with mock capture is a practice take: it stays on the station. While the station records from
-mock capture the tab says so, and a batch of nothing but such takes is listed as "Mock capture".
+A take recorded with mock capture stays on the station. While the station records from mock capture the tab
+says so, and a batch of nothing but such takes is listed as "Mock capture".
+
+### Practice batches
+
+A practice batch is for takes that are not data: a new operator learning the station, a rehearsal of a task, a
+trial of a new set-up. It is recorded with the real devices and is like any other batch in every way but one:
+**nothing of it ever leaves the station.**
+
+- **Start one** on the recording page with **New practice batch**, beside New batch. The batch that was open
+  ends, as with New batch. What a batch is, is chosen as it starts and cannot be changed afterwards. If the
+  station cannot note the practice batch on its recordings disk, it refuses to start one and says so: the
+  batch is then still a real batch, and the page does not say practice.
+- **While it lasts** the recording page shows a standing mark, "Practice batch", above the Record button and
+  beside the recording state at the top, all the time, so that nobody records real data into it by mistake.
+  The batch's count reads "Practice takes saved". **New batch** and the `r` key start another practice batch.
+- **Every take recorded in it** is marked as practice in its own record when it starts. It is recorded,
+  checked, kept, flagged or rejected and time-aligned like a real take, so that practice shows what a real
+  take would have shown. The mark cannot be taken off: a practice take never becomes data, and a take
+  recorded in a real batch cannot be made a practice take afterwards.
+- **Practice lasts until you end it on purpose.** Press **End practice** in the mark. The page asks "End
+  practice? Takes recorded from now on are data: they are uploaded like every other take.", and only **End
+  practice and record data** ends it; **Stay in practice** changes nothing. Nothing else ends practice: not
+  New batch or the `r` key, not a batch the station ends by itself (a change of station, new glove
+  calibration files), not End of day, not a restart of the station's services, and not a page that was open
+  since before an update. A station left in practice in the evening is in practice the next morning, with
+  its mark on the page. If the station cannot remove its note of practice from the recordings disk, it
+  refuses to end practice and says so.
+- **Upload.** A practice take is never uploaded, by Upload now, by "Upload automatically", by a retry or after
+  the destination was changed. The Upload tab says how many practice takes are held back, lists the batch as
+  "Practice", and the day's report says "Practice: never uploaded" for each. End of day leaves an open practice
+  batch open, since nothing of it is to be sent.
+- **The day's counts.** End of day lists practice takes in their batch, each with what became of it and the
+  word "Practice", and counts them in a tile of their own. They are in none of the day's other counts, and
+  their time is not in the hours of data the station's daily log records.
+
+If real data was recorded into a practice batch by mistake, it stays on the station: copy it by hand, with
+whoever receives the data, and record what is needed again in a real batch.
 
 With a take go the files the recorder itself wrote beside it: its configuration, the batch's metadata and the
 calibration files it kept with the batch. Those are the camera calibration files with their statement of how
@@ -190,7 +235,13 @@ stay where they are.
 
 **Corrected copies stay on the station.** A corrected (rectified) copy of a take, written from the Rectification
 tool or by the `rectify` command into `<session>_rectified`, is made from a recording and can be made again from
-it: it is never uploaded. The time-aligned copies are the only copies that are.
+it: it is never uploaded. The time-aligned copies are the only copies that are. A take and its time-aligned
+copy are uploaded separately, each whole, so the videos of a kept and aligned take leave the station twice: once
+in the folder for kept takes and once in the folder for the copies.
+
+**Two stations may share a folder.** An uploaded take is named `<folder>/<session>/<take>`, with no station in
+the name. A session's name holds the second it was started and a random part, so two stations that upload into
+the same folder do not write to each other's names.
 
 **A corrected label is sent again.** When a take's task or a session's studio is corrected at End of day, the
 takes it changed are uploaded again with their time-aligned copies, whether they had been uploaded or were
@@ -226,8 +277,26 @@ by itself; there is nothing to press. With a storage that has stopped answering 
 
 - **"Trying again in ... seconds."** The storage was busy or did not answer. The station tries a few times,
   waiting longer each time. Nothing to do.
-- **"Uploading stopped."** The tries ran out. What was uploaded stays uploaded and is not sent again; recording
-  is not affected. Follow the steps the tab lists, then press **Retry now**. It does not retry by itself.
+- **"Uploading stopped: ... Trying again at 14:35."** The tries ran out, and the cause is one that passes by
+  itself: this computer has no network, the storage's name cannot be looked up, the storage does not answer in
+  time, or it answers that it is busy or down for now. What was uploaded stays uploaded and is not sent again;
+  recording is not affected. With "Upload automatically" on, the station tries again by itself: first after
+  about five minutes, then after longer waits, up to half an hour, for as long as takes wait. It carries on as
+  usual when a try gets through. **Retry now** tries at once. It waits for a take that is being recorded, and
+  it does not try while uploading is paused. After the computer slept the try comes later than the time that
+  was shown, never earlier, and the tab then says "Trying again shortly".
+- **"Uploading stopped: ..."** with "Upload automatically" off. The same causes, on a station that sends only
+  when someone presses: nothing is tried again until you press **Retry now**.
+- **"Uploading stopped until this is fixed: ..."** Something on this computer or at the storage has to be put
+  right first: a recording that cannot be read from the disk, the list of what was uploaded that cannot be
+  written (a full disk does this), files that keep arriving damaged, a proxy that refuses, or an answer the
+  station cannot tell to be passing. It is never tried again by itself. Follow the steps the tab lists, then
+  press **Retry now**.
+- **A refusal** (the key, the signature, a folder that may not be written to, a bucket that is not there, the
+  storage's certificate, this computer's clock, the keychain) is not a stop: the tab names it and what to do,
+  nothing is tried again by itself, and Upload now is held until the connection test passes again.
+- **After the station's services were restarted** a stop is gone: with "Upload automatically" on the station
+  tries once more, and stops again if the cause is still there. A refusal is kept across a restart.
 
 ### The key
 
@@ -290,8 +359,8 @@ for as long as the station's services run: leave the station running until the h
 With the switch off, saving ends nothing and sends nothing; press Upload now on the card when you want it sent.
 While a take is being recorded the batch cannot be ended: the card says so and offers Try again.
 
-The report's list of takes has an Upload column: "Uploaded" with the time, "Waiting", "Never", or "Mock capture:
-never uploaded". The report says
+The report's list of takes has an Upload column: "Uploaded" with the time, "Waiting", "Never", "Practice: never
+uploaded" or "Mock capture: never uploaded". The report says
 whether each take was uploaded, never where to, and the report itself is never uploaded.
 
 ### The settings file
@@ -342,8 +411,8 @@ can hold recording.
    `access_key_id`, `secret_key` or `secret_access_key` anywhere in it, or an `upload` section that holds
    anything but `true` or `false`. A station file can sit in a source tree, so neither belongs in it:
    remove the field. Where recordings go and the key are entered on the page.
-2. **Practice takes stay on the station.** A take recorded while the capture side serves its mock, or replays a
-   recording, is never uploaded. The backend writes that into the take's own record when the take starts, from
+2. **Takes recorded with mock capture stay on the station.** A take recorded while the capture side serves its
+   mock, or replays a recording, is never uploaded. The backend writes that into the take's own record when the take starts, from
    what the capture side says of itself; nothing on the page sets or clears it. The Upload tab says so while the
    station records from mock capture, and lists such a batch as "Mock capture". A take whose record does not
    say where it came from (one recorded before this mark existed, or by a recorder that was not told) is
@@ -352,7 +421,8 @@ can hold recording.
    many there are and that they are sent as real takes, before it sends them. One case is not known to the
    station: camera pictures arrive from the video sender, which does not say whether it plays made-up frames.
    A mock video sender behind a live capture server gives takes that count as real and are uploaded; do not
-   run one on a station that uploads.
+   run one on a station that uploads. Takes recorded with the real devices that are not data are recorded in
+   a practice batch: see [Practice batches](#practice-batches).
 3. **One login for the station.** The destination and the key belong to the login the station's services run
    under. Another login of the same computer has neither, and can be given a key of its own.
 4. **The login's configuration folder is in its usual place.** The settings are kept in
@@ -461,6 +531,11 @@ What holds everywhere:
   while it is written.
 - **Every take says where its capture came from.** The mark is written by the recorder for every take it
   starts, the page's and a calibration tool's alike, and is kept through a recovery.
+- **One rule keeps a take on the station.** `upload_plan.stays_on_station` reads a take's own record: a
+  practice take (`practice`), or one recorded with mock capture (`synthetic_capture`). It is asked first for
+  every take a batch is planned from, and the plan is the one thing every send starts from: Upload now, the
+  switch, Retry now, the slow timer after a stop, End of day, a changed destination and a corrected label all
+  send what the plan lists and nothing else.
 - **Sentences are the backend's.** Every sentence an operator reads is in `upload_text.py` or composed in
   `upload_status.py` from counts, sizes and times. The page shows them as sent and adds button labels, the
   form's own labels and hints, the Forget key question, the notice described under
@@ -477,14 +552,14 @@ What holds everywhere:
 
 | What | Where | Notes |
 | --- | --- | --- |
-| The destination and client settings | `station-upload.json` in `<XDG_CONFIG_HOME or ~/.config>/egocap/upload/` | Mode 0600 in a 0700 directory, written whole. Refused inside a git checkout, this source tree, the recording output or the calibration directory, through a link, with another owner or an open mode |
+| The destination and client settings | `station-upload.json` in `<XDG_CONFIG_HOME or ~/.config>/egocap/upload/` | Mode 0600 in a 0700 directory, written whole. Refused inside a git checkout (a home directory that is itself one does not count; a checkout below it does), this source tree, the recording output or the calibration directory, through a link, with another owner or an open mode |
 | The certificate authority | `storage-ca.pem` beside it | The text the page sent, for the client to read |
 | Upload's state | `state.json` beside it | The switch, the pause, when and by whom the key was saved, the last test, and digests that tie the key and the test to the settings they were made for. While a large file is being sent in parts it also names that file |
 | The digests' random value | `digest-salt` beside it | A random value of this station's own, private to the login, mixed into every digest, so that the state file alone confirms no guessed address or bucket. It is never in the state file. When it is lost, damaged or not private, a new one is made at the next start: every digest made before is then another's, so the key is forgotten (the state is `key_dropped`, with sentences of its own that say a file beside the settings was lost and that no storage setting was changed) and the last test no longer counts. That is the safe side: the operator enters the key and tests again |
 | The access key | The operating system's keychain, one item | Through `keyring`, and only the operating systems' own keychains, by name: `keyring`'s configuration cannot point it at a file store. With no usable keychain, this process's memory. Beside the key the item holds a digest of the server the key was entered for and the id of the station's record, so the item says whose it is. The item's name is the configuration directory's own (`access-key-` and sixteen digits derived from the directory's random value, which they do not give away), and the key's record names its item: two configuration directories of one login neither share an item nor remove each other's |
 | What was uploaded | `.egocap/uploads/<session>.json` under the recording output | Private. It names no address, bucket or folder: an uploaded take names the random revision of the settings that were in force, and files sent part-way name their destination by its digest, which without the random value above confirms no guess |
 | On the storage, beside the takes | `.upload-records/` in each folder | One small record for each take: its files' names relative to the take, their sizes and SHA-256. It is what says a take arrived whole |
-| On the storage, the test's files | `.upload-check/` in each folder | An upload-only key cannot remove them, so they stay |
+| On the storage, the test's files | `.upload-check/` in each folder | An upload-only key cannot remove them, so they stay: about 6 MB for each test, in a new area each time |
 
 There is no second place for any of these: no environment variable, command-line flag, station-file field or
 default. A station file that holds a storage credential's name (`access_key`, `access_key_id`, `secret_key`,
@@ -508,6 +583,11 @@ out.
 Once a key is held, core files are switched off for the backend process (the soft `RLIMIT_CORE` is set to
 zero): a core file would hold the key. The price is that a crash of the recorder in the same process leaves no
 core file either.
+
+**Every take's record is written as schema version 6**, on every station, whether or not upload is set up: the
+record now says whether the take's capture was synthetic (`synthetic_capture`). A build from before this change
+reads versions up to 5 and refuses a version 6 record, so after a rollback to such a build the takes recorded
+meanwhile cannot be read back by it (listed, recovered, checked) until the newer build runs again.
 
 ### Where a typed value goes
 
@@ -564,7 +644,8 @@ like neither. They are the page's one box for a secret, which the control token 
   key's parts under are used in the request alone.
 - **The form is not a `<form>`** and has no submit button: Save and test is an ordinary button, and Enter in a
   box is handled by the page. With no form submitted, a browser has nothing to take for a login.
-- Copying, cutting and dragging out of a key box do nothing; pasting works.
+- Copying, cutting and dragging out of a key box do nothing; pasting works. That is the page not offering the
+  text, not a guarantee: the browser's developer tools can still read a box.
 - Where a browser cannot draw the dots (`CSS.supports` says so), the boxes fall back to `type="password"` with
   `autocomplete="one-time-code"`, the one kind of password box a browser does not offer to save. Never
   `new-password` or `current-password`.
@@ -609,7 +690,7 @@ the local hooks:
 
 ```yaml
       - id: egocap-upload-leak-scan
-        name: "Ego Capture: no storage address, bucket, key or station settings file"
+        name: "Ego Capture: nothing shaped like a storage address, key or station settings file"
         entry: python3 examples/egocap/tools/upload_leak_scan.py
         language: system
         files: ^examples/egocap/
@@ -655,6 +736,26 @@ All are in [`pyproject.toml`](pyproject.toml), the two runtime ones as regular d
   when it starts (`synthetic_capture` in the take's manifest, set by the recording session from the capture
   side's own report) and is never uploaded, whatever the checks made of it. The page cannot set or clear the
   mark. A take whose record does not say is treated as a real take.
+- A take recorded in a practice batch is marked so in its own record when it starts (`practice` in the take's
+  manifest, record version 7; an older record has none and reads as not practice). The mark is the batch's:
+  the recording coordinator holds whether the batch being recorded is a practice batch
+  (`RecordingSessionCoordinator.practice`), changes it only in `new_batch` once the session of the batch
+  before is released, and hands it to every take's start. So one recording session holds takes of one kind,
+  no command of a take can set or clear it, and nothing rewrites it afterwards. `new_batch(practice=None)`,
+  which every rotation that no operator chose uses, keeps what the batch before was, and so does a command
+  of the page that names no kind (a page from before practice batches). The page sends `true` from New batch
+  while in practice and `false` only from End practice, once its question was answered. A practice batch is
+  also noted in a small file under the recording output (`recording_session.PRACTICE_MARKER`), written whole
+  (beside its place, synced, renamed) as the batch starts and removed when practice ends, so that a backend
+  that starts again goes on in practice; a note that cannot be looked at is taken for one that is there. A
+  change of kind whose note cannot be written or removed is refused (`PRACTICE_NOT_NOTED`,
+  `PRACTICE_NOT_CLEARED`, each with a sentence in `recording_command.py`), and the kind in memory stays what
+  it was: what the page shows and what a restart finds never differ. Only a record that says exactly `false`
+  is a real take: any other word there keeps the take on the station, and a record of version 7 that lacks
+  the word is refused by `read_manifest` as unreadable, so it is reported and never sent. What counts as practice has one reading,
+  `egocap.analytics.day_report.is_practice`, which the day's report and upload both ask.
+- A practice take is time-aligned like any kept take. Its aligned copy is never uploaded either: copies are
+  sent only for takes the plan lists.
 - A closed batch can still change: a task correction at End of day marks the corrected takes to be sent again.
   A take whose files change while it is being sent is sent again as well; it is not recorded as uploaded until
   what was sent is what is on disk.
@@ -714,7 +815,29 @@ All are in [`pyproject.toml`](pyproject.toml), the two runtime ones as regular d
   two read time-outs. A pause is still said before it.
 - A file larger than one part is sent in parts and starts over, not from where it stopped, after an
   interruption.
-- A stop is kept until Retry now or a passing test. It is not retried by itself.
+- **A stop that comes back by itself.** A stop is kept in memory until Retry now, a passing test, a new key or
+  new settings. One kind is also lifted by the worker: a stop whose last failure the storage client marked as
+  passing by itself (`StorageError.passes_by_itself`, decided in `upload_client.classify` from what the client
+  library raised and nowhere else). That is: no connection, a name that could not be looked up, no connection
+  or no answer in time, a connection closed part-way; one of the storage's own codes for "later"
+  (`_LATER_CODES`) with a status that can mean later (`_LATER_STATUSES`: not a 403 or a 404); and an answer
+  of 429, 500, 502, 503 or 504 that names nothing but its status: no code, the status as its code, or the
+  status in words (`_RESTATES_STATUS`). An answer with any other code is false whatever its status, since a
+  storage can report a key, a quota or an account with a 503 and a code of its own. Everything else is false,
+  also every failure made without saying so: a proxy that refused, any other failure of the client library, any other status of 500 or above, files that
+  arrive damaged, parts the storage lost, a recording that cannot be read, a ledger that cannot be written.
+  When in doubt it is false. A refusal that needs someone to act never becomes a stop at all: it is a hold in
+  the saved state.
+  The worker lifts such a stop at the top of a round (`UploadService._come_back`) once its wait is over, and
+  only while "Upload automatically" is on, uploading is not paused, no take is being recorded and the station
+  is ready (a failed test holds it). The round then sends as any other does, so the ledger, the one worker and
+  the wait for a take all apply unchanged. The wait is `_COME_BACK_SECONDS` (five minutes) doubled for each
+  stop in a row up to `_COME_BACK_CAP_SECONDS` (half an hour), and each station waits a share of it between
+  `_COME_BACK_SPREAD` and the whole, picked anew each time. The wait is measured on the monotonic clock,
+  which stands still while the computer sleeps: the try is then late, never early, and the page shows no time
+  of day that is already past. A take or a whole run that gets through, and
+  anything someone does that lifts a stop, starts the row again. With the switch off a stop made by a press
+  stays until the next press: a press is for one run.
 
 Tests: `uv run pytest tests/backend -q` holds the upload modules to full line and branch coverage and reaches
 only the stand-in; `uv run pytest tests/tools -q` covers the leak scan; `npm run test` in `frontend/` covers the
@@ -737,6 +860,10 @@ and from a keychain held in memory by the tests.
   not marked as a mock take, and is uploaded, is known only from the tests.
 - **A mock video sender behind a live capture server is not known to the station.** Its takes count as real
   and are uploaded.
+- **Practice batches.** That a practice batch's takes carry the mark and are not uploaded is known from the
+  tests, with takes recorded through the real recorder from frames built in the test and the storage stand-in.
+  No practice batch was recorded with real devices, and none stood beside a real batch on a station that
+  uploads to a real storage.
 - **Whether a far device is told apart** depends on there being no silent forwarder on the station: a tunnel
   through which a far browser opens what it calls `localhost`, or a proxy that adds no forwarding header and
   rewrites the page's address. The backend's rule and the page's own check of the address it was opened under
@@ -748,6 +875,9 @@ and from a keychain held in memory by the tests.
   station's aligned take was uploaded.
 - **A configuration folder put back from another day**, and a lost `digest-salt`: that the key is then not used
   and asked for again is known only from the tests' stand-in keychain.
+- **Coming back after a stop.** Which failures pass by themselves was decided from the client library's own
+  errors and the stand-in's answers. What a real storage, a real proxy or a real network outage raises, and
+  whether the waits suit a real site, was not tried.
 - **A storage that stops answering.** "Waiting for the storage to answer an earlier request" was produced with
   the stand-in only; how long a real storage leaves a request unanswered is not known.
 - **A locked keychain.** That a keychain which cannot be reached is told apart from a computer with none, and
@@ -765,7 +895,9 @@ and from a keychain held in memory by the tests.
   credential was stored. That is one browser and version, without extensions and without a window to show an
   offer in; other browsers, password-manager extensions and a browser's own form history were not tried.
   An offer to save can only be ruled out in the station's own browser. On each station, paste a key once in the
-  station's browser and check that it does not offer to save it; if it does, choose Never and report it. What
+  station's browser and check that it does not offer to save it; if it does, choose Never and report it. Do
+  the same for the control token on the recording page, which is typed into the same kind of box: type it, press
+  **Set control token**, and check that the browser offers to save nothing. That was not tried in any browser. What
   the boxes ask of a browser beyond that (not to complete or remember them) depends on the browser and its
   extensions; what a given browser or
   extension does with them on a station was not tried.

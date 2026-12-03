@@ -24,7 +24,8 @@ export function canMaskText(css: { supports: (property: string, value: string) =
   return typeof css?.supports === "function" && (css.supports("-webkit-text-security", "disc") || css.supports("text-security", "disc"));
 }
 
-/** Do nothing where a browser would copy, cut or drag a secret's text out of its box. */
+/** Do nothing where a browser would copy, cut or drag a secret's text out of its box. This takes the page's own
+ * offer away and is no guarantee: whoever can open the browser's developer tools can read the box. */
 function keep(event: ClipboardEvent | DragEvent): void {
   event.preventDefault();
 }
@@ -32,7 +33,8 @@ function keep(event: ClipboardEvent | DragEvent): void {
 /**
  * The attributes of a box that holds a secret. Masked, it is a text box drawn as dots. Where the dots cannot be
  * drawn it is a password box marked as a one-time code, the one kind of password box a browser does not offer to
- * save. Either way its text cannot be copied, cut or dragged out; pasting in works.
+ * save. Either way its text is not offered for copying, cutting or dragging out; pasting in works. The dots rest
+ * on a property that is not standard everywhere, which is why the caller asks `canMaskText` first.
  */
 export function secretBoxProps(masked: boolean) {
   const box = masked ? ({ type: "text", autoComplete: "off", style: DOTS } as const) : ({ type: "password", autoComplete: "one-time-code" } as const);

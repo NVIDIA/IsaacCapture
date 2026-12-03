@@ -1094,6 +1094,42 @@ async def test_the_recorders_start_holds_a_running_copy_at_once_without_waiting_
     await tool.aclose()
 
 
+async def test_a_take_that_starts_before_the_first_plan_holds_the_copy_before_any_plan_is_made(
+    host, tmp_path, monkeypatch
+):
+    plans, real_plan = [], rectify_take.plan_for_video
+
+    def planning(*args, **kwargs):
+        plans.append(args)
+        return real_plan(*args, **kwargs)
+
+    monkeypatch.setattr(rectify_take, "plan_for_video", planning)
+    entered, go = threading.Event(), threading.Event()
+
+    def slow_to_begin(episode, out, cameras, **options):
+        # The copy's thread is running and has not looked at a camera yet.
+        entered.set()
+        assert go.wait(20)
+        return rectify_episode(episode, out, cameras, **options)
+
+    tool = service(host, slow_to_begin, watch_seconds=3600.0)
+    before = holdings(tmp_path)
+    await tool.start(BODY)
+    assert await asyncio.to_thread(entered.wait, 20)
+    tool.hold_for_a_take()
+    go.set()
+    await asyncio.sleep(0.5)
+    try:
+        # Held with no plan made: planning is the heaviest single piece of the copy, and the take has the computer.
+        paused = tool.status()
+        assert (paused["state"], paused["paused"]) == (RUNNING, True) and plans == []
+    finally:
+        # A copy left held would keep its worker, and with it the test run, alive.
+        await tool.cancel()
+    assert (await finished(tool))["state"] == CANCELLED and holdings(tmp_path) == before and plans == []
+    await tool.aclose()
+
+
 async def test_a_start_that_came_to_nothing_lets_the_copy_go_on_at_the_watchers_next_look(host):
     held = Held(at=2)
     tool = service(host, held)

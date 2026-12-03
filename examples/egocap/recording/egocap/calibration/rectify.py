@@ -409,8 +409,7 @@ def _fitted_matrix(camera: Intrinsics, geometry: OutputGeometry) -> np.ndarray:
     pixel at balance 0 and stretches the picture. The zoom is one factor on the lens's own focal lengths,
     fitted to the border OpenCV fits to: at balance 0 the view just stays inside every border pixel, at 1 it
     just holds the whole border (of a fisheye the edge midpoints: its corners no pinhole picture holds). The
-    view is fitted
-    for a picture of the source's size, then scaled to cover the output and centred on it.
+    view is fitted for a picture of the source's size, then scaled to cover the output and centred on it.
     """
     width, height = camera.image_size_wh
     out_width, out_height = geometry.size_wh

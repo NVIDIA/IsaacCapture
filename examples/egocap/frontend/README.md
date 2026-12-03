@@ -27,6 +27,7 @@ backend answers each with a correlated `recording_reply` and pushes a
 
 | Field | Meaning |
 | --- | --- |
+| `practice` | Whether the batch is a practice batch, whose takes are never uploaded. The page starts one with *New practice batch* (`new_batch` with `practice: true`). While the batch is one, a standing mark says so (`PracticeBatchChip` in `RecordingPanel.tsx`, and beside the recording state in `OperatorBar.tsx`), and *New batch* and the `r` key send `true`, so no single press ends practice. *End practice*, in the mark, asks first (`END_PRACTICE_QUESTION`) and only its answer sends `false`. Nothing on the page can change what a started batch is. |
 | `saved_count`, `flagged_count`, `quarantined_count`, `rejected_count` | The batch's takes by what became of them. `saved_count` is good takes only: one the capture checks marked bad or rejected is counted under its own name. |
 | `last_result` | What became of the take that last ended, or of the pending take last recovered or discarded: `outcome` (`kept`, `flagged`, `quarantined`, `rejected`, `rejected_data_kept`, `discarded`, `interrupted`), the checks' `qc_decision`, `reasons` and `warnings` as sentences, `location` relative to the recording output, the recorder's `issues` and `duration_ms`. |
 | `ready_to_record`, `not_ready_reason` | Whether Record would be admitted now, and the backend's sentence of why not. The reason can also arrive while a take is being recorded (the recorder could not write to the recordings folder for a while): that take is not interrupted, so the page keeps `REC`, its clock and Stop, and says *Still recording.* before the sentence. |
@@ -293,10 +294,11 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
       every change of the station in use is made at the press.
     - *A change that fails.* After a save, a change of the station in use, a deletion or a confirmation that
       failed, the dialog reads the listing again (`onReload`), since a failed change can still have changed what
-      the backend says. A refusal reads "Not saved: ..." (a confirmation: "Not confirmed: ..."). A 503 does not:
-      the backend had begun to move the files and could not finish, and its next start may still carry the change
-      out, so its sentence is shown as it is (`roleChangeFailure.ts`), and the listing read again brings the
-      standing warning (`assignment.half_done`) under the list. Under the card that sentence is said once: the
+      the backend says. A refusal reads "Not saved: ..." (a confirmation: "Not confirmed: ..."), and so does a
+      503 that began no move (the registry or the settings could not be written). An answer whose body says
+      `half_done` does not: the backend had begun to move the files and could not finish, and its next start may
+      still carry the change out, so its sentence is shown as it is (`roleChangeFailure.ts`), and the listing read
+      again brings the standing warning (`assignment.half_done`) under the list. Under the card that sentence is said once: the
       card's own line is left out when the standing warning says the same.
     - *A file that names no camera.* Such a file is a warning and holds nothing: no take is held for it, with one
       camera assigned or several. For each entry of `assignment.unconfirmed` (a role's lens file, or, with `kind:
@@ -597,8 +599,8 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
     ended. The calls and their types are in `takeApi.ts`.
 - **End of day (dialog).** Opened from the rail's last step (`WrapUpDialog.tsx`); it always shows today for the station
   in use and needs the control token. Top to bottom: the takes waiting to be recovered or discarded, when there are any;
-  upload's card; the day's takes by outcome; the station's active and down time, the stretches that blocked it, and a notes field;
-  each session with its takes (outcome, duration, task, studio once any take has one, operator, what was wrong,
+  upload's card; the day's takes by outcome, with the takes of practice batches in a tile of their own and in none of the others; the station's active and down time, the stretches that blocked it, and a notes field;
+  each session with its takes (outcome, with "Practice:" before it for a take of a practice batch, duration, task, studio once any take has one, operator, what was wrong,
   and whether it was uploaded, in the backend's own words for the column), a form that corrects the task of one
   take or a range, and a form that corrects the studio the whole session is labelled with; *Save report*, which
   writes the report on the station and names the files. The report itself is never uploaded.
@@ -654,17 +656,19 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
   assigned the ego role, otherwise the one named `head*`, otherwise the first) takes the left two-thirds and the others
   stack on the right, in the order the session lists them; each tile carries its name and measured / advertised Hz and
   latency on the picture, and in a small tile that caption wraps onto further lines inside the tile. A picture is
-  never cropped, so a tile shows black beside or above it where the tile's shape differs from the camera's. With
-  three 16:9 cameras the stage is filled when it is about 2.7 times as wide as it is tall; a narrower main column (a
-  wide side panel) leaves black above and below the pictures, a wider one beside them. A live take puts a red frame
-  around the stage.
+  never cropped, so a tile shows black beside or above it where the tile's shape differs from the camera's. The
+  stage is filled when its shape is that of the pictures laid side by side as the tiles are (the main one large,
+  the others stacked beside it); a narrower main column (a wide side panel) leaves black above and below the
+  pictures, a wider one beside them. A live take puts a red frame around the stage.
 - **Control dock (bottom).** Record / Stop-Save / Discard are large; an unset operator or control-token field leads the dock,
   and once set shrinks to a quiet line. The dock hides the recording panel's own header and status line, since the bar
   above shows them, and the panel draws the last take's outcome above the cameras, not here.
   The control token is typed into a text box drawn as dots, in no form element and with no name (`secretBox.ts`),
   so a browser does not take it for a login and offer to save it; what is typed stays in the box, never in the
-  page's markup, and the box is emptied as the token is set. `secretBox.ts` is the one place a secret's box is
-  built: upload's key boxes take the same attributes from it. The recordings browser is a page of its own
+  page's markup, and the box is emptied as the token is set. The cost of a text box: a screen reader may read
+  out the characters typed into it where it would not for a password box, and an input method sees them; unlike
+  upload's key, the token is typed and not pasted. `secretBox.ts` is the one place a secret's box is built:
+  upload's key boxes take the same attributes from it. The recordings browser is a page of its own
   (`../recordings_frontend`) and still signs in through a password box in a form.
 - **Side panel (right).** Open until the operator closes it: the hand view on top while it is switched on, then the 3D
   tracking view, then the raw tracking tables and session details (Details scrolls inside itself, so it and the 3D
@@ -896,7 +900,8 @@ panel of its own, never drawn over a camera picture, and it changes nothing in w
   is drawn at the open hand's scale, so closing the hand does not zoom in.
 - The hands differ in colour and in the shape of their joints (discs on the left hand, diamonds on the right), and
   each half is named under the drawing. A glove that sends nothing leaves a dashed outline and the words "No data
-  from the left glove" (or right). "Not enough valid joints from the left glove" means it reports, but not the wrist and
+  from the left glove" (or right). While there is no current tracking sample at all (none yet, the feed not live,
+  or the last one stale) both halves say "No current tracking data" and name no glove. "Not enough valid joints from the left glove" means it reports, but not the wrist and
   knuckles a drawing is built on. "Left hand, some joints missing" means the hand is drawn without the joints
   flagged invalid: a dashed line bridges a gap, and nothing is drawn past the last valid joint of a finger. The
   drawing's text alternative says the same for both hands.
@@ -933,8 +938,9 @@ at its word, and `handJoints.test.ts` holds them to a synthetic hand, not to a g
 these takes under a minute:
 
 - **Joint order.** Hold both hands open with the fingers spread. Each finger must be one line from the wrist to its
-  tip, the joints evenly along it, with no bone crossing to another finger. Then bend one finger at a time, thumb
-  to little finger: only that finger's line may shorten, in that order across the drawing. Crossed bones or the
+  tip, the joints in order along it with the gaps shrinking toward the tip, and no bone crossing to another
+  finger. Then bend one finger at a time, thumb to little finger: only that finger's line may shorten, in that
+  order across the drawing. Crossed bones or the
   wrong finger moving mean the glove's joints arrive in another order than the stream declares. The recorder
   converts hands by that same declared order (`recording_adapter.py`), so every take recorded with that glove is
   mislabelled: stop recording with it and check the recorded order and the source, where the glove's skeleton

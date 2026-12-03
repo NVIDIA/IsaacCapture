@@ -134,6 +134,7 @@ def test_totals_come_from_the_manifests_with_each_takes_real_disposition(tmp_pat
         "task_details": "",
         "operator": "alex",
         "issues": ["sustained_freeze"],
+        "practice": False,
         "qc_decision": "FLAGGED_BAD",
         "reasons": [],
         "warnings": [],
@@ -321,6 +322,11 @@ def test_a_studio_corrected_after_recording_is_the_one_reported_for_a_session_an
     attributes = {"recorded_at": f"{DAY}; 08-21-00", "studio": "Larder"}
     (session / "episode_1" / "zarr.json").write_text(json.dumps({"attributes": attributes}))
     assert studios() == ["Pantry", "Larder", "Pantry"]
+    # Two labels in one folder is what a correction stopped part-way leaves, so the session says so.
+    assert build_day_report(tmp_path, DAY)["sessions"][0]["notes"] == [
+        f"The takes in {SESSION} carry more than one studio (Larder, Pantry). If a studio correction was "
+        "interrupted, correct the studio again."
+    ]
     for unusable in ("", "  ", 7):
         (session / "episode_1" / "zarr.json").write_text(json.dumps({"attributes": {"studio": unusable}}))
         assert studios()[1] == "Pantry"
@@ -347,6 +353,8 @@ def test_a_studio_corrected_after_recording_is_the_one_reported_for_a_session_an
     (tmp_path / group / "zarr.json").write_text(json.dumps({"attributes": {**stamp, "studio": "Pantry"}}))
     # The take still to be routed keeps the studio it was recorded under, which is where it will be filed.
     assert routed() == ["Pantry", "Kitchen"]
+    # Different folders, different labels: nothing was interrupted.
+    assert build_day_report(tmp_path, DAY)["sessions"][1]["notes"] == []
     assert build_day_report(tmp_path, DAY)["sessions"][1]["episodes"][0]["location"] == f"{group}/episode_0"
 
 
@@ -498,6 +506,7 @@ def test_only_recording_service_sessions_are_read(tmp_path):
             "episodes": 0,
             "seconds": 0,
             "by_disposition": {name: {"count": 0, "seconds": 0.0} for name in day_report.DISPOSITIONS},
+            "practice": {"count": 0, "seconds": 0.0},
         },
         "sessions": [],
     }
@@ -737,3 +746,45 @@ def test_a_record_written_for_another_session_vouches_for_no_take_here(tmp_path)
     with pytest.raises(ManifestError) as refused:
         take_disposition(tmp_path, _stamped(session / "episode_0", 0))
     assert str(refused.value) == MISPLACED_RECORD
+
+
+def test_practice_takes_are_listed_with_their_outcome_and_counted_apart_from_the_days_data(tmp_path):
+    real = _session(tmp_path)
+    _take(real, _manifest(0, "FINALIZED", duration=30.0))
+    _take(real, _manifest(1, "REJECTED", duration=4.0))
+    practice = _session(tmp_path, "session_20260309-101500_def456")
+    name = practice.name
+    _take(practice, _manifest(0, "FINALIZED", session=name, duration=20.0, practice=True))
+    _take(
+        practice, _manifest(1, "FINALIZED", session=name, duration=7.0, practice=True, qc_decision="FLAGGED_BAD")
+    )
+    _take(practice, _manifest(2, "DISCARDED", session=name, duration=2.0, practice=True))
+    report = build_day_report(tmp_path, DAY)
+    # The day's counts and recorded time are of the takes that are data.
+    assert _dispositions(report) == {"kept": 1, "rejected": 1}
+    assert (report["totals"]["episodes"], report["totals"]["seconds"]) == (2, 34.0)
+    assert report["totals"]["practice"] == {"count": 3, "seconds": 29.0}
+    # The hours the daily log is given are hours of data: everything recorded, and what was kept.
+    assert recorded_seconds(report) == (34.0, 30.0)
+    first, second = report["sessions"]
+    assert first["practice"] == {"count": 0, "seconds": 0.0}
+    assert [take["practice"] for take in first["episodes"]] == [False, False]
+    # A practice take keeps what became of it, is listed in its session, and is in no outcome's count.
+    assert second["practice"] == {"count": 3, "seconds": 29.0}
+    assert [(take["disposition"], take["practice"]) for take in second["episodes"]] == [
+        ("kept", True),
+        ("flagged", True),
+        ("discarded", True),
+    ]
+    assert all(entry["count"] == 0 for entry in second["by_disposition"].values())
+
+
+@pytest.mark.parametrize("word", [True, None, "no", 0, 1, "false", [], {}])
+def test_only_a_record_that_says_no_is_not_a_practice_take(tmp_path, word):
+    session = _session(tmp_path)
+    _take(session, _manifest(0, "FINALIZED", practice=word))
+    _take(session, _manifest(1, "FINALIZED", practice=False))
+    report = build_day_report(tmp_path, DAY)
+    assert [take["practice"] for take in report["sessions"][0]["episodes"]] == [True, False]
+    assert report["totals"]["practice"]["count"] == 1 and _dispositions(report) == {"kept": 1}
+    assert day_report.is_practice(_manifest(2, "FINALIZED")) is False

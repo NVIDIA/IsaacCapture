@@ -437,7 +437,7 @@ def test_a_stop_says_where_it_stopped_and_what_to_check():
     local = _told(_snap(rows, stopped={"kind": "disk", "batch": None, "tries": 1}))
     assert local["detail"].startswith("What was uploaded is safe") and "recordings disk" in local["steps"][0]
     unknown = _told(_snap(rows, stopped={"kind": "something new", "batch": None, "tries": 1}))
-    assert unknown["headline"] == "Uploading stopped: the storage could not be reached."
+    assert unknown["headline"] == "Uploading stopped until this is fixed: the storage could not be reached."
 
 
 def test_batches_are_worded_by_what_became_of_them():

@@ -166,8 +166,9 @@ WRIST_LOST = [1, 0, *[1] * 24]
 #: A head camera's position on the headset as this project's tools write it: solved against the OpenXR poses.
 #: The stamp is the library's own, which is the only statement of it.
 POSITION = {POSE_SOURCE_KEY: OPENXR_POSES, "T_headset_camera": synthetic.T_HEADSET_CAMERA.tolist()}
-#: The sentence for a head-camera position or wrist offsets that do not say so.
+#: The sentence for a head-camera position or wrist offsets that name another source, and for one that names none.
 ANOTHER_TRACKING = "{name} was made with another tracking source or another tool: calibrate again"
+NO_POSE_SOURCE = "{name} does not state its pose source: calibrate again to stamp it"
 #: One numeric source is all a real recording service needs to keep a take in these tests.
 NUMERIC = NumericSourceSpec("s", (FieldSpec("v", "float64"),))
 
@@ -3183,11 +3184,14 @@ def test_a_position_or_offsets_that_do_not_say_which_tracking_made_them_are_not_
     assert calibration_service.pose_source_problem is pose_source_problem
     said = "head_camera_extrinsics.json was made with another tracking source or another tool: calibrate again"
     assert said == ANOTHER_TRACKING.format(name=name)
-    # No stamp, another source's, or something that is no name at all.
-    for unstamped in ({}, {"pose_source": "lighthouse"}, {"pose_source": None}, {"pose_source": ["openxr"]}):
-        assert pose_source_problem({**POSITION, **unstamped} if unstamped else {}, name) == said
+    # Another source's, or something that is no name at all.
+    for another in ({"pose_source": "lighthouse"}, {"pose_source": ["openxr"]}):
+        assert pose_source_problem({**POSITION, **another}, name) == said
+    # No stamp, or a null one: the sentence says only that the stamp is missing.
+    for unstamped in ({}, {**POSITION, "pose_source": None}):
+        assert pose_source_problem(unstamped, name) == NO_POSE_SOURCE.format(name=name)
     offsets = "wrist_calibration_offsets.json"
-    assert pose_source_problem({"n_samples": 40}, offsets) == ANOTHER_TRACKING.format(name=offsets)
+    assert pose_source_problem({"n_samples": 40}, offsets) == NO_POSE_SOURCE.format(name=offsets)
 
 
 async def test_a_position_made_with_another_tracking_source_holds_the_glove_take_and_no_other(world, monkeypatch):
@@ -3200,7 +3204,7 @@ async def test_a_position_made_with_another_tracking_source_holds_the_glove_take
     await refused(
         world.service.start_recording(GLOVE_TAKE),
         409,
-        f"calibrate the headset first: {ANOTHER_TRACKING.format(name=name)}",
+        f"calibrate the headset first: {NO_POSE_SOURCE.format(name=name)}",
     )
     assert world.recorder.calls == []
     # The take and the solve that replace it build on the lens alone, which is the same lens whatever tracks
@@ -3636,6 +3640,27 @@ async def test_a_tools_take_kept_while_its_encoder_exits_abnormally_waits_and_a_
     # The discarded take's result does not go on telling the operator to discard it.
     assert not any(unfinished in note for note in world.context.snapshot()["last_result"]["issues"])
     await records_again(world)
+
+
+async def test_the_first_discard_that_finds_the_encoder_outliving_its_kill_says_to_discard_again(
+    real_with_cameras, monkeypatch
+):
+    """A waiting take whose encoder was never killed is discarded, and the encoder outlives that kill. It was
+    killed once, so the answer says to discard again, as the take's row does, and not that it was killed again
+    and only a restart is left; the second discard that fails says that."""
+    world = real_with_cameras
+    encoders(monkeypatch, EncoderExitsAbnormally)
+    assert (await world.service.start_recording(CAMERA_TAKE))["phase"] == "recording"
+    episode_id = world.context.snapshot()["current_episode_id"]
+    await world.service.stop_recording()
+    assert waiting_row(world)["needs_restart"] is False
+    monkeypatch.setattr(EncoderExitsAbnormally, "abandon", EncoderSurvivesTheKill.abandon)
+    first = await page(world, "discard_pending", episode_id=episode_id)
+    assert first == ("rejected", take_outcome.STILL_RUNNING_AFTER_KILL)
+    assert first[1].endswith("Discard the take again; if that fails, restart the backend.")
+    assert "again, so" not in first[1] and waiting_row(world)["needs_restart"] is True
+    second = await page(world, "discard_pending", episode_id=episode_id)
+    assert second == ("rejected", take_outcome.STILL_RUNNING_AFTER_RETRY)
 
 
 async def test_a_take_that_fails_to_start_is_shown_as_the_last_take_and_a_discard_removes_it(
@@ -4417,10 +4442,10 @@ async def test_the_overview_shows_what_is_installed_which_cameras_are_live_and_w
     assert "camera" not in files["head_camera_extrinsics.json"]
     # A position and offsets that do not say which tracking made them are listed with why they are not built
     # on; a lens is a lens whoever solved it, and is never asked.
-    assert files["head_camera_extrinsics.json"]["problem"] == ANOTHER_TRACKING.format(
+    assert files["head_camera_extrinsics.json"]["problem"] == NO_POSE_SOURCE.format(
         name="head_camera_extrinsics.json"
     )
-    assert files["wrist_calibration_offsets.json"]["problem"] == ANOTHER_TRACKING.format(
+    assert files["wrist_calibration_offsets.json"]["problem"] == NO_POSE_SOURCE.format(
         name="wrist_calibration_offsets.json"
     )
     assert "problem" not in files["head_camera_intrinsics.json"]

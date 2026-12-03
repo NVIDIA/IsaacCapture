@@ -37,10 +37,20 @@ vi.mock("./GloveOffsetDialog", async () => {
   };
 });
 
+/** The window's width as the test environment gives it; a test that changes it gets this back afterwards. */
+const DEFAULT_WINDOW_WIDTH = window.innerWidth;
+
+/** Sets the width the page reads from the window. */
+function windowWidth(width: number) {
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
+}
+
 afterEach(() => {
   cleanup();
   window.localStorage.clear();
   vi.unstubAllGlobals();
+  // Here and not at the end of a test, where a failed assertion would skip it and leave the width to the next.
+  windowWidth(DEFAULT_WINDOW_WIDTH);
 });
 
 function snapshot(overrides: Partial<PreviewSnapshot> = {}): PreviewSnapshot {
@@ -74,6 +84,7 @@ function recording(overrides: Partial<RecordingSnapshot> = {}): RecordingSnapsho
     taskDetails: "",
     defaultOperator: null,
     autoFillOperatorName: false,
+    practice: false,
     savedCount: 3,
     flaggedCount: 0,
     quarantinedCount: 0,
@@ -206,12 +217,16 @@ describe("hand view on the recording screen", () => {
 
   it("does not draw hands from a feed that is no longer live", () => {
     mount({ phase: "reconnecting", trackingSample: hands() });
-    expect(screen.getByRole("img", { name: /The left glove sends nothing; the right glove sends nothing\.$/ })).not.toBeNull();
+    expect(screen.getByRole("img", { name: /No current tracking data for the left hand; none for the right hand\.$/ })).not.toBeNull();
+    expect(screen.queryByText(/No data from the (left|right) glove/)).toBeNull();
   });
 
   it("hides from its own button, remembers that, and hands focus to the side panel it was in", () => {
     const { container } = mount({ trackingSample: hands() });
-    expect(container.querySelector(".op-sidebar [role='status']")?.textContent).toBe("");
+    // One live region speaks for the side panel, and it is outside the panel, which leaves the page when closed.
+    expect(container.querySelectorAll(".op-body [role='status']")).toHaveLength(1);
+    expect(container.querySelector(".op-sidebar [role='status']")).toBeNull();
+    expect(container.querySelector(".op-rail [role='status']")?.textContent).toBe("");
     const hide = screen.getByRole("button", { name: "Hide the hand view" });
     hide.focus();
     fireEvent.click(hide);
@@ -220,7 +235,7 @@ describe("hand view on the recording screen", () => {
     expect(window.localStorage.getItem("egocap.handView")).toBe("off");
     // The button is gone with the panel: focus is on the side panel, not dropped to the top of the page.
     expect(document.activeElement).toBe(screen.getByRole("complementary", { name: "3D view and details" }));
-    expect(container.querySelector(".op-sidebar [role='status']")?.textContent).toBe("The hand view is hidden. Show it again in Settings, under Display.");
+    expect(container.querySelector(".op-rail [role='status']")?.textContent).toBe("The hand view is hidden. Show it again in Settings, under Display.");
     // The rest of the page is as it was.
     expect(container.querySelector(".op-stage .camera-grid")).not.toBeNull();
     expect(container.querySelector(".op-dock .recording-panel")).not.toBeNull();
@@ -260,10 +275,6 @@ describe("opening and closing the side panel", () => {
   const openButton = () => screen.getByRole("button", { name: "Open side panel" });
   const said = (container: HTMLElement) => container.querySelector(".op-rail [role='status']")?.textContent;
   const widthOf = (container: HTMLElement) => (container.querySelector(".op-body") as HTMLElement).style.getPropertyValue("--op-sidebar-width");
-
-  function windowWidth(width: number) {
-    Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
-  }
 
   it("is open by default, with a button on its edge that names the panel it closes", () => {
     const { container } = mount({ snapshot: ready() });
@@ -380,7 +391,6 @@ describe("opening and closing the side panel", () => {
     fireEvent.click(openButton());
     expect(widthOf(container)).toBe("556px");
     expect(screen.getByRole("separator", { name: "Resize side panel" }).getAttribute("aria-valuenow")).toBe("556");
-    windowWidth(1024);
   });
 
   it("opens at the remembered width when it was closed on the last load", () => {
@@ -390,7 +400,6 @@ describe("opening and closing the side panel", () => {
     const { container } = mount();
     fireEvent.click(openButton());
     expect(widthOf(container)).toBe("620px");
-    windowWidth(1024);
   });
 
   it("refits a closed panel's width to a smaller window, so it opens leaving the main column its room", () => {
@@ -404,7 +413,6 @@ describe("opening and closing the side panel", () => {
     expect(widthOf(container)).toBe("640px"); // 1200 - 560
     // The refit is the window's doing, not the operator's choice.
     expect(window.localStorage.getItem("egocap.sidebarWidth")).toBe("1000");
-    windowWidth(1024);
   });
 
   it("leaves the hand view's own setting alone: shown stays shown and hidden stays hidden across a close and open", () => {
@@ -1382,10 +1390,6 @@ describe("resizing the side panel", () => {
     (container.querySelector(".op-body") as HTMLElement).style.getPropertyValue("--op-sidebar-width");
   const handle = () => screen.getByRole("separator", { name: "Resize side panel" });
 
-  function windowWidth(width: number) {
-    Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
-  }
-
   it("starts at the default width and describes itself to assistive tech", () => {
     windowWidth(1600);
     const { container } = mount();
@@ -1456,6 +1460,24 @@ describe("resizing the side panel", () => {
     expect(body.className).not.toContain("op-body--resizing");
   });
 
+  it("ends a drag the panel is closed under: the 3D view takes the pointer again and the width is remembered", () => {
+    windowWidth(1600);
+    const { container } = mount();
+    const body = container.querySelector(".op-body") as HTMLElement;
+    fireEvent.pointerDown(handle(), { pointerId: 1, clientX: 1140 });
+    fireEvent.pointerMove(handle(), { pointerId: 1, clientX: 1000 });
+    expect(body.className).toContain("op-body--resizing");
+    // The divider goes with the panel, so no pointer-up will ever reach it.
+    fireEvent.click(screen.getByRole("button", { name: "Close side panel" }));
+    expect(screen.queryByRole("separator", { name: "Resize side panel" })).toBeNull();
+    expect(body.className).not.toContain("op-body--resizing");
+    expect(window.localStorage.getItem("egocap.sidebarWidth")).toBe("600");
+    // Reopened, a key press on the divider is saved at once again.
+    fireEvent.click(screen.getByRole("button", { name: "Open side panel" }));
+    fireEvent.keyDown(handle(), { key: "ArrowLeft" });
+    expect(window.localStorage.getItem("egocap.sidebarWidth")).toBe("624");
+  });
+
   it("ignores pointer movement when no drag started", () => {
     windowWidth(1600);
     const { container } = mount();
@@ -1493,6 +1515,22 @@ describe("resizing the side panel", () => {
     windowWidth(1200);
     fireEvent(window, new Event("resize"));
     expect(widthOf(container)).toBe("640px"); // 1200 - 560
-    windowWidth(1024);
+  });
+});
+
+/** The Node process the tests run in, as far as reading a file needs it; the page's own types do not describe it. */
+declare const process: { getBuiltinModule: (id: "node:fs") => { readFileSync: (path: URL, encoding: "utf8") => string } };
+
+describe("the side panel's edge under the page's stylesheet", () => {
+  // A test run answers a stylesheet import with nothing, so the rules are read from the file itself.
+  const stylesheet = process.getBuiltinModule("node:fs").readFileSync(new URL(import.meta.url.replace(/[^/]+$/, "styles.css")), "utf8");
+
+  it("stands beside the main column, never over its edge, where the column's scrollbar is", () => {
+    const rules = Array.from(stylesheet.matchAll(/^ *\.op-rail \{\n([^}]*)\}/gm), (rule) => rule[1]);
+    expect(rules.length).toBeGreaterThan(0);
+    // A negative margin is what would pull the rail over the column.
+    for (const rule of rules) expect(rule).not.toMatch(/margin[^;]*[ (]-\d/);
+    // The room comes out of the column's own padding instead.
+    expect(stylesheet).toMatch(/^\.op-main:has\(\+ \.op-rail\) \{\n {2}padding-right: calc\(var\(--space-4\) - var\(--space-3\)\);\n\}/m);
   });
 });

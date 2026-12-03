@@ -17,6 +17,8 @@ stations:
   station_01:
     recording:
       data_dir: ~/egocap_data/recordings
+      # Kept from the base template. It is not the cameras' rate: a bridged camera arrives at the rate the sender
+      # profile's output.fps states.
       record_fps: 60
       stream_fps: 60
       # Final encoder for every camera: ffmpeg_h264 (default), ffmpeg_h264_nvenc or opencv_mp4v. On an NVIDIA

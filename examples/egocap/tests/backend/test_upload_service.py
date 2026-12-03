@@ -53,6 +53,32 @@ def _recordings(station: Station) -> dict[str, str]:
     return {name: digest for name, digest in qc_takes.tree(station.out).items() if not name.startswith(".egocap/")}
 
 
+def test_the_report_reads_a_batch_again_only_when_one_of_its_records_was_written(station: Station, monkeypatch):
+    """The day's report asks for a batch's takes on every read and save; the plan is the worker's cached one."""
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    plans: list[str] = []
+    real = service_module.plan_batch
+
+    def counted(root: Path, session_path: Path):
+        plans.append(session_path.name)
+        return real(root, session_path)
+
+    monkeypatch.setattr(service_module, "plan_batch", counted)
+    first = station.service.take_states(session.name)
+    assert first[f"{session.name}/episode_0"]["state"] == "waiting"
+    assert station.service.take_states(session.name) == first
+    station.service.round()
+    assert plans == [session.name]
+    # A take recorded since is a record written since: the batch is read again, and the take is there.
+    add_take(session, 1, "kept")
+    assert set(station.service.take_states(session.name)) == {
+        f"{session.name}/episode_0",
+        f"{session.name}/episode_1",
+    }
+    assert plans == [session.name, session.name]
+
+
 def _on(method: str, marker: str):
     return lambda sent, path: sent == method and marker in path
 
@@ -506,7 +532,7 @@ def test_a_busy_storage_is_tried_again_and_then_uploading_stops_until_retry_now(
     assert "stopped at take 5 of 5, after 5 tries. The 4 takes already uploaded are safe" in described["detail"]
     assert described["actions"] == ["upload_now"] and described["batches"][0]["word"] == "Stopped"
     assert station.puts("episode_4/head.mp4") == 5
-    # Nothing is tried again by itself, also with the switch on.
+    # Nothing is tried again at once, also with the switch on: a stop waits minutes before it comes back.
     station.service.set_auto(True)
     station.service.round()
     assert station.puts("episode_4/head.mp4") == 5 and station.state() == "stopped"
@@ -1150,6 +1176,12 @@ def test_no_core_file_is_written_once_a_key_is_held(monkeypatch):
     service_module._no_core_dumps()
     assert limits == [(resource.RLIMIT_CORE, (0, 2000))]
     monkeypatch.setattr(resource, "setrlimit", lambda which, limit: (_ for _ in ()).throw(ValueError()))
+    service_module._no_core_dumps()
+
+
+def test_a_system_with_no_core_file_limit_still_has_upload(monkeypatch):
+    """Windows has no ``resource`` module: the uploader is imported and run there without the limit."""
+    monkeypatch.setattr(service_module, "resource", None)
     service_module._no_core_dumps()
 
 

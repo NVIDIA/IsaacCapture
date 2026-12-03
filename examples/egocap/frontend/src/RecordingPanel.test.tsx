@@ -13,7 +13,7 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { RecordingPanel } from "./RecordingPanel";
+import { END_PRACTICE_QUESTION, RecordingPanel } from "./RecordingPanel";
 import { RecordingCommandUncertainError } from "./useCaptureSession";
 import type { RecordingSnapshot } from "./recordingTypes";
 import { RECORDER_CANNOT_WRITE, takeResult } from "./recordingTestDoubles";
@@ -45,6 +45,7 @@ function activeSnapshot(overrides: Partial<RecordingSnapshot> = {}): RecordingSn
     taskDetails: "",
     defaultOperator: null,
     autoFillOperatorName: false,
+    practice: false,
     savedCount: 0,
     flaggedCount: 0,
     quarantinedCount: 0,
@@ -272,7 +273,7 @@ describe("RecordingPanel", () => {
       rerender(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot({ batchId: "b2" })} actions={{ onNewBatch }} />);
     });
 
-    expect(onNewBatch).toHaveBeenCalledWith({ batchId: "b1" });
+    expect(onNewBatch).toHaveBeenCalledWith({ batchId: "b1" }, false);
     expect(statusText()).toMatch(/Saved: 0/);
     expect(statusText()).toMatch(/Pour water into the cup\./);
   });
@@ -372,6 +373,7 @@ describe("RecordingPanel", () => {
         rerender(
           <RecordingPanel {...defaultOperatorProps}
             recordingSnapshot={activeSnapshot({
+              practice: false,
               savedCount: 1,
               lastResult: takeResult("kept", { episodeId: "e1", durationMs: 3000 }),
             })}
@@ -705,6 +707,8 @@ describe("RecordingPanel", () => {
       expect(box.type).toBe("text");
       expect(box.getAttribute("autocomplete")).toBe("off");
       expect(box.getAttribute("name")).toBeNull();
+      // Nor does its id say what it holds.
+      expect(box.id).not.toMatch(/token|secret|pass|key|credential/i);
       expect(box.style.getPropertyValue("-webkit-text-security") || (box.style as unknown as Record<string, string>).WebkitTextSecurity).toBe("disc");
       expect(box.closest("form")).toBeNull();
       expect(container.querySelector('input[type="password"]')).toBeNull();
@@ -755,6 +759,20 @@ describe("RecordingPanel", () => {
     expect(setControlToken).toHaveBeenCalledExactlyOnceWith("typed-token");
   });
 
+  it("does not set the control token on the Enter that confirms an input method's composition", () => {
+    const setControlToken = vi.fn();
+    render(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot()} controlToken={null} setControlToken={setControlToken} />);
+    const box = screen.getByLabelText(/control token/i) as HTMLInputElement;
+    fireEvent.change(box, { target: { value: "half-composed" } });
+    fireEvent.keyDown(box, { key: "Enter", isComposing: true });
+    // Some browsers report the composing Enter by its key code alone.
+    fireEvent.keyDown(box, { key: "Enter", keyCode: 229 });
+    expect(setControlToken).not.toHaveBeenCalled();
+    expect(box.value).toBe("half-composed");
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(setControlToken).toHaveBeenCalledExactlyOnceWith("half-composed");
+  });
+
   it("lets nothing be copied, cut or dragged out of the control token's box", () => {
     render(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot()} controlToken={null} />);
     const box = screen.getByLabelText(/control token/i) as HTMLInputElement;
@@ -781,13 +799,10 @@ describe("RecordingPanel", () => {
   });
 
   it("a token that becomes null externally (not via the Clear button) still resets a stale draft", () => {
-    // The Clear button's own onClick already empties the draft itself, so a
-    // test that goes through it can pass even if the draft-reset effect is
-    // broken/removed. This exercises the effect in isolation: an unsubmitted
-    // draft is sitting in the entry form, a token arrives from elsewhere
-    // (unmounting the form without ever touching the draft), and the token
-    // is cleared externally again (e.g. the backend_instance_id auto-clear)
-    // -- the reappearing form must not show the old draft text.
+    // An unsubmitted draft is in the box, a token arrives from elsewhere (which takes the box off the page),
+    // and the token is cleared from outside again (the backend restarted). The box that comes back is a new
+    // one and empty by itself; what the panel's reset is for is the button beside it, which must not stay
+    // enabled over an empty box.
     const { rerender } = render(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot()} controlToken={null} />);
     fireEvent.change(screen.getByLabelText(/control token/i), { target: { value: "stale-draft" } });
     expect((screen.getByLabelText(/control token/i) as HTMLInputElement).value).toBe("stale-draft");
@@ -797,6 +812,7 @@ describe("RecordingPanel", () => {
 
     rerender(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot()} controlToken={null} />);
     expect((screen.getByLabelText(/control token/i) as HTMLInputElement).value).toBe("");
+    expect((screen.getByRole("button", { name: "Set control token" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("clearing the control token mid task-edit stops Save from sending a command with no credential", async () => {
@@ -1119,5 +1135,128 @@ describe("Settings owns recording shortcuts", () => {
     // W stops on one press; a start is S twice.
     for (const key of episodePhase === "RECORDING" ? ["w"] : ["s", "s"]) fireEvent.keyDown(window, { key });
     expect(command).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts a practice batch from its own button, and a real one from New batch and the r key", async () => {
+    const onNewBatch = vi.fn().mockResolvedValue({ outcome: "ok", reason: null });
+    render(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot()} actions={{ onNewBatch }} />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "New practice batch" }));
+    });
+    expect(onNewBatch).toHaveBeenLastCalledWith({ batchId: "b1" }, true);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /new batch \(r\)/i }));
+    });
+    expect(onNewBatch).toHaveBeenLastCalledWith({ batchId: "b1" }, false);
+    await act(async () => {
+      fireEvent.keyDown(window, { key: "r" });
+    });
+    expect(onNewBatch).toHaveBeenLastCalledWith({ batchId: "b1" }, false);
+    expect(onNewBatch).toHaveBeenCalledTimes(3);
+  });
+
+  it("holds the practice button for the same reasons as New batch", () => {
+    const onNewBatch = vi.fn();
+    render(
+      <RecordingPanel
+        {...defaultOperatorProps}
+        recordingSnapshot={activeSnapshot({ episodePhase: "RECORDING", currentEpisodeId: "e1", currentEpisodeElapsedMs: 0 })}
+        actions={{ onNewBatch }}
+      />,
+    );
+    const practice = screen.getByRole("button", { name: "New practice batch" }) as HTMLButtonElement;
+    expect(practice.disabled).toBe(true);
+    expect(practice.title).toMatch(/stop\/save or discard the current take first/i);
+    fireEvent.click(practice);
+    expect(onNewBatch).not.toHaveBeenCalled();
+  });
+
+  it("says for as long as the batch is a practice batch that its takes are never uploaded", () => {
+    const { rerender } = render(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot({ practice: true, savedCount: 2 })} actions={{}} />);
+    const chip = screen.getByRole("status");
+    expect(chip.textContent).toBe("Practice batchTakes recorded now stay on this station and are never uploaded. New batch starts another practice batch.End practice");
+    // The batch's own count says what it counts.
+    expect(statusText()).toMatch(/Practice takes saved: 2/);
+    // While a take of the batch is recorded the mark stands as it did.
+    rerender(
+      <RecordingPanel
+        {...defaultOperatorProps}
+        recordingSnapshot={activeSnapshot({ practice: true, savedCount: 2, episodePhase: "RECORDING", currentEpisodeId: "e1", currentEpisodeElapsedMs: 0 })}
+        actions={{}}
+      />,
+    );
+    expect(document.querySelector(".practice-chip")).not.toBeNull();
+    // A real batch has no such mark, and its count is the plain one.
+    rerender(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot({ savedCount: 2 })} actions={{}} />);
+    expect(document.querySelector(".practice-chip")).toBeNull();
+    expect(statusText()).toMatch(/Saved: 2/);
+    expect(statusText()).not.toMatch(/Practice/);
+    // Before the first snapshot nothing is claimed either way.
+    rerender(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={null} actions={{}} />);
+    expect(document.querySelector(".practice-chip")).toBeNull();
+  });
+
+  it("keeps practice on New batch and the r key, and offers no second way to start practice while in it", async () => {
+    const onNewBatch = vi.fn().mockResolvedValue({ outcome: "ok", reason: null });
+    render(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot({ practice: true })} actions={{ onNewBatch }} />);
+    expect(screen.queryByRole("button", { name: "New practice batch" })).toBeNull();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /new batch \(r\)/i }));
+    });
+    expect(onNewBatch).toHaveBeenLastCalledWith({ batchId: "b1" }, true);
+    await act(async () => {
+      fireEvent.keyDown(window, { key: "r" });
+    });
+    expect(onNewBatch).toHaveBeenLastCalledWith({ batchId: "b1" }, true);
+    // No press so far said that practice ends.
+    expect(onNewBatch.mock.calls.every(([, practice]) => practice === true)).toBe(true);
+  });
+
+  it("ends practice only after its question is answered, and says what follows before it is", async () => {
+    const onNewBatch = vi.fn().mockResolvedValue({ outcome: "ok", reason: null });
+    const { rerender } = render(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot({ practice: true })} actions={{ onNewBatch }} />);
+    fireEvent.click(screen.getByRole("button", { name: "End practice" }));
+    // The first press only asks.
+    expect(onNewBatch).not.toHaveBeenCalled();
+    expect(screen.getByText(END_PRACTICE_QUESTION)).not.toBeNull();
+    expect(END_PRACTICE_QUESTION).toMatch(/Takes recorded from now on are data: they are uploaded/);
+    // Staying sends nothing and takes the question away.
+    fireEvent.click(screen.getByRole("button", { name: "Stay in practice" }));
+    expect(onNewBatch).not.toHaveBeenCalled();
+    expect(screen.queryByText(END_PRACTICE_QUESTION)).toBeNull();
+    // The r key, pressed while the question stands, still starts a practice batch and nothing else.
+    fireEvent.click(screen.getByRole("button", { name: "End practice" }));
+    await act(async () => {
+      fireEvent.keyDown(window, { key: "r" });
+    });
+    expect(onNewBatch).toHaveBeenLastCalledWith({ batchId: "b1" }, true);
+    // The answer is what ends practice.
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "End practice and record data" }));
+    });
+    expect(onNewBatch).toHaveBeenLastCalledWith({ batchId: "b1" }, false);
+    expect(onNewBatch.mock.calls.filter(([, practice]) => practice === false)).toHaveLength(1);
+    // In the real batch that follows there is no mark and no question, and a later practice batch starts unasked.
+    rerender(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot({ batchId: "b2" })} actions={{ onNewBatch }} />);
+    expect(document.querySelector(".practice-chip")).toBeNull();
+    rerender(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot({ batchId: "b3", practice: true })} actions={{ onNewBatch }} />);
+    expect(screen.queryByText(END_PRACTICE_QUESTION)).toBeNull();
+  });
+
+  it("holds the way out of practice while a take is being recorded", () => {
+    const onNewBatch = vi.fn();
+    const recording = activeSnapshot({ practice: true, episodePhase: "RECORDING", currentEpisodeId: "e1", currentEpisodeElapsedMs: 0 });
+    const { rerender } = render(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={recording} actions={{ onNewBatch }} />);
+    const end = screen.getByRole("button", { name: "End practice" }) as HTMLButtonElement;
+    expect(end.disabled).toBe(true);
+    expect(end.title).toMatch(/stop\/save or discard the current take first/i);
+    // Asked while idle, the answer is held too once a take runs.
+    rerender(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={activeSnapshot({ practice: true })} actions={{ onNewBatch }} />);
+    fireEvent.click(screen.getByRole("button", { name: "End practice" }));
+    rerender(<RecordingPanel {...defaultOperatorProps} recordingSnapshot={recording} actions={{ onNewBatch }} />);
+    const answer = screen.getByRole("button", { name: "End practice and record data" }) as HTMLButtonElement;
+    expect(answer.disabled).toBe(true);
+    fireEvent.click(answer);
+    expect(onNewBatch).not.toHaveBeenCalled();
   });
 });

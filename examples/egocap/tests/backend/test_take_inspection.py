@@ -39,6 +39,7 @@ from egocap_web.recordings import BROWSING_OFF
 from egocap_web.rectification_service import planned
 from egocap_web.take_inspection import (
     AS_RECEIVED,
+    LENS_UNREADABLE,
     LENS_VIEW_NOT_KEPT,
     NO_ROLE,
     NOT_A_FOLDER,
@@ -253,6 +254,20 @@ async def test_the_listing_shows_the_folders_of_the_recording_output_and_marks_t
     assert sorted(inside["entries"][0]) == ["mtime", "name", "outcome", "take"]
 
 
+@pytest.mark.parametrize("damaged", [b"\xff\xfe\x00 not text", b"[1, 2]", b'{"attributes": 7}'])
+async def test_one_take_whose_metadata_is_damaged_does_not_cost_its_session_the_listing(tool, output, damaged):
+    session = output / "session_a"
+    (session / "episode_3").mkdir()
+    (session / "episode_3" / "zarr.json").write_bytes(damaged)
+    inside = await tool.takes("session_a")
+    # The listing answers, and the take beside the damaged one is still one to look through. The damaged
+    # folder is listed like any folder named as a take that no record owns.
+    assert [(entry["name"], entry["take"]) for entry in inside["entries"]] == [
+        ("episode_0", True),
+        ("episode_3", True),
+    ]
+
+
 async def test_the_listing_is_the_recordings_browsers_own(tool, output, monkeypatch):
     asked = []
 
@@ -380,6 +395,8 @@ async def test_a_camera_nothing_tells_the_role_of_has_none_and_a_copy_that_exist
         "rms_px": None,
         "calibrated_at": None,
         "camera": None,
+        # Said, so that the page does not offer it as the calibration a copy would be made with.
+        "problem": LENS_UNREADABLE,
     }
     assert described["copy"] == {"name": "session_a_rectified/episode_0", "exists": True, "problem": None}
 
@@ -428,6 +445,27 @@ async def test_a_take_that_cannot_be_opened_is_refused_in_words(tool, output, mo
 
 
 # --- one frame, of a take recorded as received -------------------------------------------------------------------
+
+
+async def test_a_video_with_another_number_of_frames_than_the_take_recorded_is_shown_with_a_warning(tool, output):
+    # The wrist video, written again two frames short of the five rows of its times.
+    short = cv2.VideoWriter(str(output / TAKE / f"{WRIST}.mp4"), cv2.VideoWriter_fourcc(*"mp4v"), FPS, SIZE)
+    for _ in range(3):
+        short.write(np.zeros((SIZE[1], SIZE[0], 3), np.uint8))
+    short.release()
+    ask = {**ASK, "camera": WRIST, "role": None}
+    plain = "Shown as recorded only: which of the station's cameras this video is from is not known."
+    warned = (
+        f"{plain} The video declares 3 frames and the take recorded 5, so a picture may be shown with another "
+        "frame's time."
+    )
+    # With every frame, and the frame is still shown.
+    for index in (0, 2):
+        reply = await tool.frame({**ask, "frame": index})
+        assert reply["headline"] == warned and reply["views"]["recorded"]["jpeg"]
+    # A video whose count agrees, and one whose container states none, carry no such sentence.
+    assert (await tool.frame(ASK))["headline"].endswith(f"{LENS_WORDS}.")
+    assert take_inspection._count_problem(0, 5) is None
 
 
 async def test_a_frame_recorded_as_received_is_shown_three_ways_with_the_takes_own_calibration(tool, host, output):
@@ -1275,6 +1313,8 @@ async def test_a_session_lens_file_in_a_newer_layout_is_named_and_none_of_its_ke
         "rms_px": None,
         "calibrated_at": None,
         "camera": None,
+        # Said, so that the page does not offer it as the calibration a copy would be made with.
+        "problem": LENS_UNREADABLE,
     }
     # The camera it is stamped for is not read either: the wrist camera is not told to fill the head's role.
     roles = {row["camera"]: (row["role"], row["role_told_by"]) for row in described["cameras"]}

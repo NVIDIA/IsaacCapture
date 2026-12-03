@@ -34,13 +34,23 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from recording_service import ConfigurationError, EpisodeResult, RecordingPhase, StateError
+from recording_service import (
+    ConfigurationError,
+    EpisodeResult,
+    FrozenSessionError,
+    RecordingPhase,
+    SessionNotFoundError,
+    StateError,
+)
 
 from .livekit_recording import own_start_refusal
 from .recording_session import (
     MISPLACED_TAKE,
+    PRACTICE_NOT_CLEARED,
+    PRACTICE_NOT_NOTED,
     RECORDING_IN_THE_WAY,
     REJECTED_TAKE_NOT_RECOVERABLE,
+    SESSION_GONE,
     SESSION_OPEN_ELSEWHERE,
     CoordinatorBusyError,
     CoordinatorSnapshot,
@@ -58,6 +68,7 @@ from .take_outcome import (
     REJECTED,
     REJECTED_DATA_KEPT,
     SETUP_NOT_KNOWN_YET,
+    STILL_RUNNING_AFTER_KILL,
     STILL_RUNNING_AFTER_RETRY,
     STORAGE_SENTENCES,
     describe_pending,
@@ -115,6 +126,10 @@ _CANNOT_REOPEN = (
     "This take's session cannot be reopened under the current settings: its source declarations or calibration "
     "files have changed. The take was left on disk."
 )
+_SETTINGS_NOT_VALID = (
+    "This take's session cannot be reopened while the station's recording settings are not valid; see the "
+    "backend log. The take was left on disk."
+)
 _CANNOT_RESOLVE = "The take could not be resolved; see the backend log."
 _NOT_PENDING = "That take is no longer pending."
 
@@ -142,6 +157,18 @@ _STILL_WRITING = "The take is still being written; try again in a moment."
 #: service said. Their own texts are written for the log: they name recorder states, ids and directories, and
 #: several end in whatever a lower layer raised. None of that is passed on.
 _COMMAND_REFUSALS = (
+    (
+        PRACTICE_NOT_NOTED,
+        "A practice batch was not started: this station could not note it on the recordings disk, so a restart "
+        "would have recorded what follows as data. The batch is still a real batch. Check the recordings disk; "
+        "the backend log says what failed.",
+    ),
+    (
+        PRACTICE_NOT_CLEARED,
+        "Practice was not ended: this station could not remove its note from the recordings disk, so a restart "
+        "would have gone back to practice. The batch is still a practice batch. Check the recordings disk; the "
+        "backend log says what failed.",
+    ),
     ("recording session is closing", "The recorder is shutting down; no recording command is accepted."),
     ("service is closing or closed", "The recorder is shutting down; no recording command is accepted."),
     ("already in progress", "Another recording command is still running; try again in a moment."),
@@ -250,7 +277,7 @@ class RecordingCommand:
     """One parsed, structurally valid recording command from the browser.
     ``operator_token`` is intentionally untyped/unvalidated here -- a
     missing, blank or malformed operator name is an ordinary business
-    rejection (see ``_normalize_operator``), not a protocol violation that
+    rejection (see ``normalize_operator``), not a protocol violation that
     should close the connection. ``control_token`` is likewise
     untyped/unvalidated -- apply()'s own check decides whether it actually
     matches the server's secret, not this parse step. ``repr=False`` so a
@@ -263,7 +290,7 @@ class RecordingCommand:
     control_token: object = field(default=None, repr=False)
 
 
-#: Bound for a normalized operator name (see _normalize_operator and
+#: Bound for a normalized operator name (see normalize_operator and
 #: apply()'s own gate).
 _MAX_OPERATOR_LENGTH = 128
 
@@ -277,10 +304,6 @@ def normalize_operator(raw_value: object) -> str | None:
         return None
     normalized = re.sub(r"\s+", "_", raw_value.strip())
     return normalized or None
-
-
-#: The name this module's own code uses; other modules that start takes import the public one.
-_normalize_operator = normalize_operator
 
 
 def _require_str(payload: dict[str, Any], field_name: str) -> None:
@@ -313,8 +336,17 @@ def _validate_set_task(payload: dict[str, Any]) -> None:
 
 
 def _validate_batch_target(payload: dict[str, Any]) -> None:
-    """Requires a batch id -- used by actions that target the batch alone (start/new_batch)."""
+    """Requires a batch id -- used by the action that targets the batch alone (start)."""
     _require_str(payload, "batch_id")
+
+
+def _validate_new_batch(payload: dict[str, Any]) -> None:
+    """Requires a batch id, and takes ``practice``: whether the batch that starts is a practice batch, whose
+    takes are never uploaded. It is a plain yes or no; left out, the batch is of the kind the one before it
+    was, so that a page which does not know of practice batches cannot end one."""
+    _require_str(payload, "batch_id")
+    if "practice" in payload and not isinstance(payload["practice"], bool):
+        raise RecordingCommandError("payload.practice must be true or false")
 
 
 def _validate_episode_target(payload: dict[str, Any]) -> None:
@@ -332,7 +364,7 @@ _PAYLOAD_VALIDATORS: dict[str, Any] = {
     "start_episode": _validate_batch_target,
     "stop_episode": _validate_episode_target,
     "discard_episode": _validate_episode_target,
-    "new_batch": _validate_batch_target,
+    "new_batch": _validate_new_batch,
     # A pending take is named by its episode id, which holds its session: one of the open session and one of
     # an earlier session are resolved by the same two commands.
     "recover_pending": _validate_episode_target,
@@ -513,10 +545,12 @@ class RecordingContext:
         discard it instead of showing the previous take's outcome in its place.
         """
         self._episode_started_monotonic = None
-        self.last_result = describe_result(result)
+        # A take of an earlier session, resolved from the page, was not recorded in this batch: the page names
+        # its session, since its number alone could be a take of this batch, and it adds to no count.
+        earlier = result.session_id != self.coordinator.open_session_id()
+        self.last_result = {**describe_result(result), "earlier_session": earlier}
         counted = _COUNT_OF_OUTCOME.get(self.last_result["outcome"])
-        # A take of an earlier session, resolved from the page, was not recorded in this batch.
-        if counted is not None and result.session_id == self.coordinator.open_session_id():
+        if counted is not None and not earlier:
             setattr(self, counted, getattr(self, counted) + 1)
         self.revision += 1
 
@@ -614,6 +648,9 @@ class RecordingContext:
             # text at all -- off by default. Even when true, the frontend must still require an
             # explicit "Set operator" action; this never means auto-commit.
             "auto_fill_operator_name": self.auto_fill_operator_name,
+            # Whether this batch is a practice batch: its takes are marked so and never uploaded, and the page
+            # says it for as long as the batch lasts.
+            "practice": self.coordinator.practice,
             "saved_count": self.saved_count,
             "flagged_count": self.flagged_count,
             "quarantined_count": self.quarantined_count,
@@ -705,7 +742,7 @@ class RecordingContext:
         # Every action reaching this point already mutates (see
         # _PAYLOAD_VALIDATORS/parse_recording_command), so this is
         # unconditional, not a per-action list to keep in sync.
-        operator = _normalize_operator(command.operator_token)
+        operator = normalize_operator(command.operator_token)
         if operator is None:
             return "rejected", "Enter an operator name before using recording controls"
         try:
@@ -761,7 +798,9 @@ class RecordingContext:
                     # Not tried: the session of such a take cannot be closed, and a new batch that fails to
                     # close it leaves the recording session failed, with nothing but a restart to follow.
                     return "rejected", held
-                await self.coordinator.new_batch()
+                # The operator's own choice for the batch that starts. A page that does not say keeps the
+                # kind: practice ends only by a command that says so outright.
+                await self.coordinator.new_batch(practice=command.payload.get("practice"))
                 return "ok", None
             if command.action in ("recover_pending", "discard_pending"):
                 return await self._resolve_pending(command)
@@ -788,7 +827,9 @@ class RecordingContext:
         if listed is None:
             return "rejected", _NOT_PENDING
         discarding = command.action == "discard_pending"
-        if needs_restart(listed.episode) and not discarding:
+        # Read before the step: afterwards the take's notes say the same whether this kill was the first.
+        killed_before = needs_restart(listed.episode)
+        if killed_before and not discarding:
             # Never recoverable. A discard goes through: the recorder tries again to stop the encoder.
             return "rejected", NOT_RECOVERABLE_ENCODER_RUNNING
         resolve = (
@@ -800,14 +841,20 @@ class RecordingContext:
             await resolve(episode_id)
         except CoordinatorBusyError as exc:
             _logger.warning("%s of %s was refused: %s", command.action, episode_id, exc)
-            # Two of the coordinator's refusals are sentences about this take; the rest are worded like any
+            # Some of the coordinator's refusals are sentences about this take; the rest are worded like any
             # other refused command.
-            own = str(exc) in (MISPLACED_TAKE, REJECTED_TAKE_NOT_RECOVERABLE, SESSION_OPEN_ELSEWHERE)
+            own = str(exc) in (MISPLACED_TAKE, REJECTED_TAKE_NOT_RECOVERABLE, SESSION_OPEN_ELSEWHERE, SESSION_GONE)
             return "rejected", str(exc) if own else _public_refusal(exc)
         except (StateError, ConfigurationError) as exc:
             _logger.warning("%s of %s was refused: %s", command.action, episode_id, exc)
-            if isinstance(exc, ConfigurationError):
+            # Why the session could not be reopened is told apart by the error's type: the session is gone,
+            # what it froze no longer matches, or the current settings themselves were refused.
+            if isinstance(exc, SessionNotFoundError):
+                return "rejected", SESSION_GONE
+            if isinstance(exc, FrozenSessionError):
                 return "rejected", _CANNOT_REOPEN
+            if isinstance(exc, ConfigurationError):
+                return "rejected", _SETTINGS_NOT_VALID
             if "different configuration" in str(exc) and not listed.cameras_known:
                 # With no camera accepted there is nothing to compare the take's setup with.
                 return "rejected", SETUP_NOT_KNOWN_YET
@@ -820,9 +867,9 @@ class RecordingContext:
             take.episode.episode_id == episode_id and needs_restart(take.episode)
             for take in self.coordinator.pending_takes()
         ):
-            # The recorder ran the discard and the encoder outlived the kill again: the take still waits, which
-            # "ok" would not say.
-            return "rejected", STILL_RUNNING_AFTER_RETRY
+            # The recorder ran the discard and the encoder outlived the kill: the take still waits, which "ok"
+            # would not say. Only a second kill that failed leaves the restart as the one thing to do.
+            return "rejected", STILL_RUNNING_AFTER_RETRY if killed_before else STILL_RUNNING_AFTER_KILL
         return "ok", None
 
 

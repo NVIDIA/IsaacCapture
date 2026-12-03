@@ -8,7 +8,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import type { PendingTakeControls } from "./PendingTakesCard";
 import { CAMERA_STOPPED, DISCARD_STOPS_ENCODER, ENCODER_NOT_STOPPED, NOT_FINISHED, ONLY_DISCARD, RECOVER_RUNS_CHECKS, RESTART_NOTE, SESSION, earlierTake, pendingTake, rejectedDataTake, takeHeldByEncoder, takeResult, takeWithVideoInDoubt } from "./recordingTestDoubles";
 import type { PendingTake, RecordingCommandResult } from "./recordingTypes";
-import { HELD_UNTIL_RESTART, HOLDS_THE_RECORDER, WaitingTake, takeHoldingRecorder } from "./WaitingTake";
+import { HELD_UNTIL_DISCARDED, HELD_UNTIL_RESTART, HOLDS_THE_RECORDER, WaitingTake, takeHoldingRecorder } from "./WaitingTake";
 
 afterEach(cleanup);
 
@@ -79,9 +79,15 @@ describe("the take that holds the recorder", () => {
 
   it("offers the page's Discard for a take whose encoder a discard stops, with the backend's note, and no word of a restart", () => {
     renderWaiting(controlsOf([takeWithVideoInDoubt()]));
-    expect(Array.from(block().querySelectorAll("p")).map((line) => line.textContent)).toEqual([NOT_FINISHED, HOLDS_THE_RECORDER.take, DISCARD_STOPS_ENCODER]);
+    expect(HELD_UNTIL_DISCARDED).toEqual({
+      take: "The recorder starts no take, this tool's included, until this one is discarded. Discard is the recording page's own button for it.",
+      calibration: "No glove calibration starts until this take is discarded. Discard is the recording page's own button for it.",
+    });
+    expect(Array.from(block().querySelectorAll("p")).map((line) => line.textContent)).toEqual([NOT_FINISHED, HELD_UNTIL_DISCARDED.take, DISCARD_STOPS_ENCODER]);
     expect(within(block()).getAllByRole("button").map((button) => button.textContent)).toEqual(["Discard take 1"]);
     expect(block().textContent).not.toContain("restart");
+    // Recover is not among the buttons, so no sentence names it.
+    expect(block().textContent).not.toContain("recovered");
   });
 
   it("offers Recover as well for a take that can be finished, and sends it for that take", async () => {

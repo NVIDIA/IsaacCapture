@@ -43,6 +43,7 @@ import {
   type StudioCorrection,
   type StudioCorrectionReply,
   type TakeDisposition,
+  type TallyEntry,
   type TallyRow,
 } from "./dayReportApi";
 import { formatElapsed } from "./formatElapsed";
@@ -363,7 +364,7 @@ function Totals({ reply }: { reply: DayReportReply }) {
   // The take being written is a tile only while there is one.
   const rows = tallyRows(totals.by_disposition).filter((row) => row.known !== "recording" || row.count > 0);
   return (
-    <Card title="Takes" lead={`${totals.episodes} take${totals.episodes === 1 ? "" : "s"}, ${formatActivity(totals.seconds)} recorded.`}>
+    <Card title="Takes" lead={`${totals.episodes} take${totals.episodes === 1 ? "" : "s"}, ${formatActivity(totals.seconds)} recorded.${practiceLead(totals.practice)}`}>
       <ul className="wrap-up-tiles" aria-label="Takes by outcome">
         {rows.map((row) => {
           const view = viewOf(row);
@@ -378,9 +379,23 @@ function Totals({ reply }: { reply: DayReportReply }) {
             </li>
           );
         })}
+        {/* Practice takes have a tile of their own, shown on a day that has any: they are in no tile above. */}
+        {totals.practice.count > 0 && (
+          <li className="wrap-up-tile wrap-up-tile--practice">
+            <span className="wrap-up-tile-count">{totals.practice.count}</span>
+            <span className="wrap-up-tile-label">Practice</span>
+            <span className="wrap-up-tile-time">{formatActivity(totals.practice.seconds)}</span>
+            <span className="wrap-up-tile-hint">never uploaded, not counted above</span>
+          </li>
+        )}
       </ul>
     </Card>
   );
+}
+
+/** What the Takes card adds to its first line on a day with practice takes: how many, and that they are apart. */
+function practiceLead(practice: TallyEntry): string {
+  return practice.count > 0 ? ` Also ${practice.count} practice take${practice.count === 1 ? "" : "s"}, ${formatActivity(practice.seconds)}: not counted here and never uploaded.` : "";
 }
 
 /** What became of one take: its outcome's mark and word. A rejected take says which kind it is, and a word this
@@ -391,7 +406,8 @@ function OutcomeCell({ episode }: { episode: ReportEpisode }) {
   const view = DISPOSITION_VIEW[known];
   // The media of a camera rejection is gone; the data of an integrity failure is still on disk.
   const kind = known === "rejected" && episode.media_removed !== null ? (episode.media_removed ? ", media removed" : ", data kept") : "";
-  return <OutcomeMark shape={view.shape}>{`${view.label}${kind}`}</OutcomeMark>;
+  // A practice take keeps its outcome and says beside it what it is.
+  return <OutcomeMark shape={view.shape}>{`${episode.practice ? "Practice: " : ""}${view.label}${kind}`}</OutcomeMark>;
 }
 
 /** Whether one take was uploaded, in the backend's own words for the column ("Uploaded 14:08", "Waiting",
@@ -584,6 +600,8 @@ function SessionDetails({
     .filter((row) => row.count > 0)
     // The backend's own word for an outcome this page does not know is written as it came.
     .map((row) => `${row.count} ${row.known === null ? viewOf(row).label : viewOf(row).label.toLowerCase()}`);
+  // A practice batch is said so in its line, with how many takes it holds: none of them is counted above.
+  if (session.practice.count > 0) counts.push(`${session.practice.count} practice`);
   // Only a take that was finalized has recorded data whose task can be relabelled.
   const holders = [...new Set(session.episodes.filter((episode) => episode.disposition === "kept" || episode.disposition === "flagged").map(holderOf))];
   const { session_id: sessionId } = session;
@@ -617,6 +635,11 @@ function SessionDetails({
       {session.problems.map((problem) => (
         <p key={problem} className="settings-note tone-warning">
           Take record not counted: {problem}
+        </p>
+      ))}
+      {session.notes.map((note) => (
+        <p key={note} className="settings-note tone-warning">
+          {note}
         </p>
       ))}
       {session.episodes.length > 0 && (

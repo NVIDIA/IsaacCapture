@@ -164,7 +164,10 @@ def test_the_recorder_is_told_to_copy_all_three_roles_files_into_every_session_a
 ):
     run = launch(tmp_path)
     monkeypatch.setattr(app_module, "calibration_dir", lambda: run.calibration)
-    assets = app_module._session_calibration_assets(SessionFiles(run.state, lambda: run.calibration))
+    files = SessionFiles(run.state, lambda: run.calibration)
+    # The copies are written before a session opens, by the coordinator; the assets only name them.
+    assert files.ensure() is None
+    assets = app_module._session_calibration_assets(files)
     names = [asset.name for asset in assets]
     # The station's files keep their names and order; the run's record and the three lenses follow them.
     assert names[: len(app_module._STATION_CALIBRATION_FILES)] == list(app_module._STATION_CALIBRATION_FILES)

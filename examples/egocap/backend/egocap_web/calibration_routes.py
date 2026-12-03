@@ -15,23 +15,23 @@ whether a saved rectification waits for a restart.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable
 from typing import Any
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
 
-from .calibration_common import NOT_READY, CalibrationRefusal, admitted, admitted_body, jpeg, refused, reply
+from .calibration_common import (
+    NOT_READY,
+    CalibrationRefusal,
+    admitted,
+    admitted_body,
+    answer,
+    jpeg,
+    refused,
+    reply,
+)
 
 router = APIRouter(prefix="/api/calibration")
-
-
-async def _answer(work: Awaitable[dict[str, Any]]) -> JSONResponse:
-    """The reply to a service call: what it returned, or the refusal it raised."""
-    try:
-        return reply(await work)
-    except CalibrationRefusal as refusal:
-        return refused(refusal)
 
 
 @router.get("")
@@ -42,7 +42,7 @@ async def read_overview(request: Request) -> JSONResponse:
         return refusal  # type: ignore[return-value]
     # Owned by the glove tool's routes; absent in an application built without them, and before a session.
     session = getattr(request.app.state, "glove_session", None)
-    return await _answer(host.overview(None if session is None else session.summary()))
+    return await answer(host.overview(None if session is None else session.summary()))
 
 
 @router.post("/recording")
@@ -51,7 +51,7 @@ async def start_recording(request: Request) -> JSONResponse:
     host, body, refusal = await admitted_body(request)
     if body is None:
         return refusal  # type: ignore[return-value]
-    return await _answer(host.start_recording(body))
+    return await answer(host.start_recording(body))
 
 
 @router.get("/recording")
@@ -61,7 +61,7 @@ async def poll_recording(request: Request) -> JSONResponse:
     if host is None:
         return refusal  # type: ignore[return-value]
     # The picture the page already holds, by the name the last reply gave it: sent again only once it changed.
-    return await _answer(host.poll_recording(request.query_params.get("have")))
+    return await answer(host.poll_recording(request.query_params.get("have")))
 
 
 @router.post("/recording/stop")
@@ -70,7 +70,7 @@ async def stop_recording(request: Request) -> JSONResponse:
     host, body, refusal = await admitted_body(request)
     if body is None:
         return refusal  # type: ignore[return-value]
-    return await _answer(host.stop_recording())
+    return await answer(host.stop_recording())
 
 
 @router.post("/recording/cancel")
@@ -79,7 +79,7 @@ async def cancel_recording(request: Request) -> JSONResponse:
     host, body, refusal = await admitted_body(request)
     if body is None:
         return refusal  # type: ignore[return-value]
-    return await _answer(host.cancel_recording())
+    return await answer(host.cancel_recording())
 
 
 @router.post("/camera/solve")
@@ -88,7 +88,7 @@ async def start_solve(request: Request) -> JSONResponse:
     host, body, refusal = await admitted_body(request)
     if body is None:
         return refusal  # type: ignore[return-value]
-    return await _answer(host.start_solve(body))
+    return await answer(host.start_solve(body))
 
 
 @router.get("/camera/job")
@@ -133,7 +133,7 @@ async def install_calibration(request: Request) -> JSONResponse:
     host, body, refusal = await admitted_body(request)
     if body is None:
         return refusal  # type: ignore[return-value]
-    return await _answer(host.install(body))
+    return await answer(host.install(body))
 
 
 def _live_check(request: Request) -> Any | None:
@@ -151,7 +151,7 @@ async def start_check(request: Request) -> JSONResponse:
     check = _live_check(request)
     if check is None:
         return reply({"detail": NOT_READY}, 503)
-    return await _answer(check.start(body))
+    return await answer(check.start(body))
 
 
 @router.get("/check")
@@ -163,7 +163,7 @@ async def poll_check(request: Request) -> JSONResponse:
     check = _live_check(request)
     if check is None:
         return reply({"detail": NOT_READY}, 503)
-    return await _answer(check.poll())
+    return await answer(check.poll())
 
 
 @router.post("/check/stop")

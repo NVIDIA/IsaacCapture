@@ -28,6 +28,7 @@ from egocap.recording.episode_layout import (
     MANIFEST_SCHEMA_VERSION,
     READABLE_SCHEMA_VERSIONS,
     EpisodeManifest,
+    ManifestError,
     episode_dir_names,
     finalize_episode_dir,
     locate_episode,
@@ -512,8 +513,36 @@ def test_current_records_are_validated_strictly(tmp_path: Path, changes) -> None
 
 def test_the_current_schema_version_is_written_and_every_earlier_one_is_still_readable(tmp_path: Path) -> None:
     write_manifest(tmp_path, _manifest(0))
-    assert json.loads(manifest_path(tmp_path, 0).read_text())["schema_version"] == 6 == MANIFEST_SCHEMA_VERSION
-    assert set(READABLE_SCHEMA_VERSIONS) == {1, 2, 3, 4, 5, 6}
+    assert json.loads(manifest_path(tmp_path, 0).read_text())["schema_version"] == 7 == MANIFEST_SCHEMA_VERSION
+    assert set(READABLE_SCHEMA_VERSIONS) == {1, 2, 3, 4, 5, 6, 7}
+
+
+def test_a_practice_take_says_so_in_its_record_and_an_older_record_reads_as_not_practice(tmp_path: Path) -> None:
+    for index, given in enumerate((True, False)):
+        manifest = _manifest(index)
+        manifest.practice = given
+        write_manifest(tmp_path, manifest)
+        assert json.loads(manifest_path(tmp_path, index).read_text())["practice"] is given
+        assert read_manifest(manifest_path(tmp_path, index)).practice is given
+    # A take that is not said to be practice is not one.
+    assert _manifest(2).practice is False
+    # A record written before the mark existed, at the version before it, says nothing: not a practice take.
+    older = json.loads(manifest_path(tmp_path, 0).read_text())
+    del older["practice"]
+    older["schema_version"] = 6
+    manifest_path(tmp_path, 0).write_text(json.dumps(older))
+    read = read_manifest(manifest_path(tmp_path, 0))
+    assert read.practice is False and read.schema_version == MANIFEST_SCHEMA_VERSION
+    # A record of the current version always says: one that does not is refused, never read as a real take.
+    current = json.loads(manifest_path(tmp_path, 1).read_text())
+    del current["practice"]
+    manifest_path(tmp_path, 1).write_text(json.dumps(current))
+    with pytest.raises(ManifestError, match="does not say whether the take is a practice take"):
+        read_manifest(manifest_path(tmp_path, 1))
+    # Saved again it is written at the current version, still not a practice take.
+    write_manifest(tmp_path, read)
+    again = json.loads(manifest_path(tmp_path, 0).read_text())
+    assert (again["practice"], again["schema_version"]) == (False, 7)
 
 
 def test_whether_a_takes_capture_was_synthetic_is_kept_as_it_was_given_and_unknown_when_never_said(

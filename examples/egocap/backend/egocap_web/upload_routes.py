@@ -300,13 +300,15 @@ async def command(request: Request, action: str) -> JSONResponse:
 async def _end_of_day(request: Request, service: Any) -> JSONResponse:
     """End the open batch so that it is uploaded, when Upload automatically is on and the station can upload.
 
-    With the switch off nothing is ended: the batch stays as the operator left it. Refused while a take is
-    being recorded or finished.
+    With the switch off nothing is ended: the batch stays as the operator left it. A practice batch is not
+    ended either: nothing of it is uploaded, and leaving practice is the operator's own step. Refused while a
+    take is being recorded or finished.
     """
     described = _described(service, request)
     coordinator = request.app.state.recording_context.coordinator
     ended = False
-    if described["auto"]["on"] and described["ready"] and coordinator.open_session_id() is not None:
+    sends = coordinator.open_session_id() is not None and not coordinator.practice
+    if described["auto"]["on"] and described["ready"] and sends:
         try:
             await coordinator.new_batch()
         except (CoordinatorBusyError, StateError, ConfigurationError) as error:

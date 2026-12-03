@@ -155,7 +155,9 @@ _TOOL = "rectification"
 _WATCH_SECONDS = 0.25
 #: How long a held copy sleeps between looks at whether it was told to stop, in seconds.
 _HOLD_POLL_SECONDS = 0.1
-#: How long a copy is given to notice that the application is stopping, in seconds.
+#: How long a copy is given to notice that the application is stopping, in seconds. Not a bound on the exit:
+#: shutting the worker down without waiting does not keep the interpreter from waiting for its thread, which
+#: ends at the copy's next frame, once the encoder has flushed.
 _STOP_SECONDS = 5.0
 #: How often a running copy asks how much room the recordings disk has, in seconds: a copy writes a few
 #: megabytes a second, and the floor it is held to is gigabytes.
@@ -169,7 +171,8 @@ class _CopyStopped(Exception):
 
 
 class CopyHost(Protocol):
-    """What the copy asks of the calibration service. All but ``resolve_take`` answer on the event loop."""
+    """What the copy asks of the calibration service. ``calibration_dir`` and ``take_in_progress`` answer on
+    the event loop, ``resolve_take`` on a worker thread, and ``take_name`` on either."""
 
     def calibration_dir(self) -> Path:
         """The calibration directory, resolved now."""
@@ -185,7 +188,8 @@ class CopyHost(Protocol):
         ...
 
     def take_name(self, episode_dir: Path) -> str:
-        """An episode directory as the page names it: its path relative to the recording output."""
+        """An episode directory as the page names it: its path relative to the recording output. Reads no
+        file, so the worker thread asks it too."""
         ...
 
 
@@ -430,10 +434,8 @@ class RectifiedCopyService:
         held to. ``rectify`` writes the copy and is the library's own unless a test passes one, and
         ``watch_seconds`` is how often a running copy is checked against the recorder. ``free_bytes`` answers
         how much room the disk under a directory has, as the station checklist asks it, and ``disk_seconds``
-        is how often a running copy asks. ``take_asked`` says whether a take is coming, the recorder having
-        been asked for one whose start it has not answered yet: until it has, nothing else of the recorder says
-        so. The application passes its one answer for work in the background, which is also true while a take
-        is written."""
+        is how often a running copy asks. ``take_asked`` says whether the recorder was asked for a take whose
+        start it has not answered yet: until it has, nothing else of the recorder says a take is coming."""
         self._host = host
         self._output_root = Path(output_root)
         self._rectify = rectify
@@ -607,20 +609,23 @@ class RectifiedCopyService:
         # When the disk is next asked for room: at the first frame, then every so often.
         ask_disk_at = [time.monotonic()]
 
+        def stand_aside() -> None:
+            """Wait while a take is written, looking meanwhile whether the copy was told to stop."""
+            while not job.may_run.wait(_HOLD_POLL_SECONDS):
+                if job.stop.is_set():
+                    raise _CopyStopped
+            if job.stop.is_set():
+                raise _CopyStopped
+
         def report(camera: str, written: int, declared: int) -> None:
-            """Keep the latest progress for the page; the one place a running copy is held or told to stop."""
+            """Keep the latest progress for the page, and hold or stop the copy between two frames."""
             if camera not in begun:
                 begun.append(camera)
             job.progress = _Progress(camera, written, declared, len(begun))
             if time.monotonic() >= ask_disk_at[0]:
                 ask_disk_at[0] = time.monotonic() + self._disk_seconds
                 self._stop_on_a_full_disk(job)
-            # Held while a take is written, and looking meanwhile whether it was told to stop.
-            while not job.may_run.wait(_HOLD_POLL_SECONDS):
-                if job.stop.is_set():
-                    raise _CopyStopped
-            if job.stop.is_set():
-                raise _CopyStopped
+            stand_aside()
 
         cameras = {
             name: CameraRectification(role, request.geometry, request.oversample_as_needed)
@@ -634,6 +639,9 @@ class RectifiedCopyService:
             encoder=request.encoder,
             quality=request.quality,
             progress=report,
+            # Every camera is planned before the first frame is written, and a plan is the heaviest single
+            # piece of the copy: a take that starts meanwhile holds the copy before each one.
+            before_camera=lambda _camera: stand_aside(),
             # A video's claim of its picture size is held to a bound before a frame of it is decoded.
             max_source_pixels=MAX_PICTURE_PIXELS,
             # The other cores are a take's, should one start while frames are still queued for the encoder.

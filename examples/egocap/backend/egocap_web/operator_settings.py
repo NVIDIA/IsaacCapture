@@ -502,9 +502,12 @@ async def write_operator_settings(request: Request) -> JSONResponse:
                 raise OperatorSettingsError("unnamed answers a change of the camera roles, and none is made here")
             settings = await asyncio.to_thread(store.update, body, *roots)
     except OperatorSettingsError as exc:
-        # A move that stopped half-way is no refusal of what was sent: the files are being held.
-        status = 503 if getattr(exc, "half_done", False) else 400
-        return JSONResponse({"detail": exc.public_message}, status_code=status, headers=_NO_STORE)
+        # A move that stopped half-way is no refusal of what was sent: the files are being held. The body
+        # says so, since a save that only failed is a 503 too and changed nothing.
+        if getattr(exc, "half_done", False):
+            unfinished = {"detail": exc.public_message, "half_done": True}
+            return JSONResponse(unfinished, status_code=503, headers=_NO_STORE)
+        return JSONResponse({"detail": exc.public_message}, status_code=400, headers=_NO_STORE)
     except OSError:
         logger.exception("Could not save operator settings")
         return JSONResponse({"detail": "could not save operator settings"}, status_code=503, headers=_NO_STORE)

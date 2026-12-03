@@ -23,6 +23,7 @@ function snap(overrides: Partial<RecordingSnapshot> = {}): RecordingSnapshot {
     taskDetails: "",
     defaultOperator: null,
     autoFillOperatorName: false,
+    practice: false,
     savedCount: 0,
     flaggedCount: 0,
     quarantinedCount: 0,
@@ -62,9 +63,9 @@ describe("deriveRecIndicator", () => {
   it("tells the operator to discard again, and to restart the backend if that fails, when the take's encoder outlived a kill", () => {
     const held = snap({ episodePhase: "RECOVERY_REQUIRED", readyToRecord: false, pendingTakes: [takeHeldByEncoder()] });
     expect(deriveRecIndicator(held, true)).toEqual({ label: "RECOVERY", variant: "warning", hint: "A video encoder was still running when the take was stopped -- discard the take again; if that fails, restart the backend" });
-    // A take whose encoder a discard stops is an ordinary one to resolve: nothing says to restart.
+    // A take whose encoder a discard stops is never offered Recover: nothing says to restart, nor to recover.
     const discardable = snap({ episodePhase: "RECOVERY_REQUIRED", readyToRecord: false, pendingTakes: [takeWithVideoInDoubt()] });
-    expect(deriveRecIndicator(discardable, true)).toMatchObject({ label: "RECOVERY", hint: "An interrupted take is holding Record -- recover or discard it" });
+    expect(deriveRecIndicator(discardable, true)).toMatchObject({ label: "RECOVERY", hint: "An interrupted take is holding Record -- discard it" });
     // Only the open session's take holds Record: an earlier session's row changes nothing here.
     const earlier = snap({ episodePhase: "RECOVERY_REQUIRED", readyToRecord: false, pendingTakes: [pendingTake(), takeHeldByEncoder({ current: false })] });
     expect(deriveRecIndicator(earlier, true).hint).toBe("An interrupted take is holding Record -- recover or discard it");
@@ -294,5 +295,27 @@ describe("OperatorBar", () => {
   it("says so when no device has been reported yet", () => {
     bar({ response: null });
     expect(screen.getByText("none reported yet")).not.toBeNull();
+  });
+
+  it("says beside the recording state that the batch is a practice batch, and counts its kept takes as practice", () => {
+    const { rerender } = bar({ recordingSnapshot: snap({ practice: true, savedCount: 3 }) });
+    expect(screen.getByRole("status").textContent).toBe("Practice batch: not uploaded");
+    expect(document.querySelector(".op-saved")?.textContent).toBe("3practice kept");
+    rerender(
+      <OperatorBar
+        response={null}
+        live={true}
+        recordingSnapshot={snap({ savedCount: 3 })}
+        recordingSnapshotReceivedAtMonotonic={performance.now()}
+        operatorName="op"
+        hasControlToken={true}
+        pendingPhase="idle"
+      />,
+    );
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(document.querySelector(".op-saved")?.textContent).toBe("3kept");
+    // With no snapshot yet nothing is said.
+    bar({ recordingSnapshot: null });
+    expect(screen.queryByRole("status")).toBeNull();
   });
 });

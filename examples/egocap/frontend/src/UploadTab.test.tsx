@@ -7,7 +7,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { SettingsHttpError } from "./settingsApi";
-import { UPLOAD_NOT_REACHED, UploadHttpError, type UploadStatus } from "./uploadApi";
+import { UPLOAD_NOT_REACHED, UploadHttpError, parseUploadStatus, type UploadStatus } from "./uploadApi";
 import { UploadTab } from "./UploadTab";
 import { UPLOAD_ANSWERS, fakeUploadBackend, uploadAnswer, type FakeUploadBackend, type UploadAnswerName } from "./uploadTestDoubles";
 import { UPLOAD_BUSY_REFRESH_MS } from "./useUploadStatus";
@@ -48,6 +48,7 @@ const BUTTONS: Record<UploadAnswerName, string[]> = {
   paused_recording: [],
   trying_again: ["Pause uploading"],
   stopped: ["Retry now"],
+  stopped_again: ["Retry now"],
   paused: ["Carry on"],
   up_to_date: [],
   key_forgotten: ["Enter access key"],
@@ -176,6 +177,33 @@ describe("the Upload tab", () => {
     expect(commands(backend)).toEqual([{ name: "uploadNow", args: ["tok"] }]);
   });
 
+  it("says when a stop is tried again by itself, and still offers Retry now", async () => {
+    const { backend } = await renderTab("stopped_again");
+    expect(screen.getByRole("heading", { name: "Uploading stopped: the storage could not be reached. Trying again at 14:35." })).not.toBeNull();
+    expect(screen.getByText(/The station tries again by itself every few minutes/)).not.toBeNull();
+    expect(screen.getByText("Trying again at 14:35")).not.toBeNull();
+    expect(backend.status.again_at).toBe("2026-03-09T14:35:00-08:00");
+    fireEvent.click(screen.getByRole("button", { name: "Retry now" }));
+    await screen.findByRole("button", { name: "Pause uploading" });
+    expect(commands(backend)).toEqual([{ name: "uploadNow", args: ["tok"] }]);
+  });
+
+  it("says how many practice takes are held back, in the backend's words, and lists a practice batch as one", async () => {
+    const answer = uploadAnswer("up_to_date");
+    const practice = { ...answer.batches[0], sentence: "09:14 to 10:41. 2 practice takes, never uploaded.", word: "Practice", state: "practice", takes: 0, never: { practice: 2 } };
+    const notice = { id: "practice", headline: "2 practice takes are held back on this station: never uploaded.", detail: "A take recorded in a practice batch is marked as practice in its own record and is never uploaded." };
+    await renderTab({ ...answer, practice_takes: 2, notices: [notice], batches: [practice] });
+    expect(await screen.findByText(/2 practice takes are held back on this station: never uploaded\./)).not.toBeNull();
+    expect(screen.getByText(/2 practice takes, never uploaded\./)).not.toBeNull();
+    expect(screen.getByText("Practice")).not.toBeNull();
+  });
+
+  it("says that a stop which is not tried again waits until it is fixed", async () => {
+    await renderTab("stopped");
+    expect(screen.getByRole("heading", { name: /^Uploading stopped until this is fixed: / })).not.toBeNull();
+    expect(parseUploadStatus({ ...UPLOAD_ANSWERS.stopped, again_at: 7 }).again_at).toBeNull();
+  });
+
   it("moves focus to the state line when the pressed button goes with the old state", async () => {
     await renderTab("waiting");
     const button = screen.getByRole("button", { name: "Upload now" });
@@ -297,7 +325,7 @@ describe("the Upload tab", () => {
   it("says of a station recording from mock capture what the backend says, and counts those takes once", async () => {
     await renderTab("mock_capture");
     expect(screen.getByRole("note").textContent).toBe(
-      "This station is recording from mock capture. Takes recorded now are practice takes: they stay on this computer and are never uploaded. Nothing is stuck. Takes recorded from the real devices are uploaded as usual.",
+      "This station is recording from mock capture. Takes recorded now stay on this computer and are never uploaded. Nothing is stuck. Takes recorded from the real devices are uploaded as usual.",
     );
     // Information, not a failure: the state line is as it would be, and nothing is held for it.
     expect(within(stateLine()).getByRole("heading", { name: "Every finished batch is uploaded." })).toBeTruthy();
@@ -324,7 +352,7 @@ describe("the Upload tab", () => {
   });
 
   it("says with the state, above Upload now, how many takes to send do not say whether they are practice takes", async () => {
-    const said = "3 takes were recorded before this version marked practice takes; they are sent as real takes.";
+    const said = "3 takes were recorded before this version marked mock-capture takes; they are sent as real takes.";
     const { backend } = await renderTab(uploadAnswer("waiting", { unmarked_note: said }));
     const line = stateLine();
     const sentence = within(line).getByText(said);
@@ -339,7 +367,7 @@ describe("the Upload tab", () => {
   it("says nothing of unmarked takes when the backend has none to name, or is of a version that does not say", async () => {
     await renderTab("waiting");
     expect(uploadAnswer("waiting").unmarked_note).toBeNull();
-    expect(document.body.textContent).not.toMatch(/marked practice takes/);
+    expect(document.body.textContent).not.toMatch(/marked mock-capture takes/);
   });
 
   it("says that takes are held when nothing else is left to send: the backend's sentences and steps, the attention mark, and nothing held by it", async () => {

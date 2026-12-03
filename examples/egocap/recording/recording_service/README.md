@@ -77,6 +77,9 @@ defaults file (`egocap/config/data_check/data_check_config.yaml`) and a station'
 | `duration` (`duration_limits_s`, with `duration_marks_bad`): the longest single-source time span outside the limits | `FLAGGED_BAD`. Without `duration_marks_bad` it is the advisory `duration_warning` |
 | `flat_motion`, `dead_stream` (a pose stream frozen the whole episode, noted as sensor dropout when pinned at identity), `zero_pose:<source>/<field>` (rows holding a 4x4 block below `zero_pose_eps`, with the row count stored), `frame_drops:<camera>` (more than `max_dropped_frames` in any `drop_window_s`), `camera_rate_measurable:<camera>` (the take was too short for a camera rate, so `camera_min_fps` and `camera_fps_deviation` said nothing), `camera_fps_deviation:<camera>` (average rate more than `fps_deviation_pct` above or below the expected rate, which is what catches a rate declared too low), `resolution:<camera>` (`camera_expected_size`: the encoded file's frame size differs from the declared one) | advisory: warnings only; `frame_drops` is also saved as the native `frame_drops` metadata |
 
+The station policy (`capture_qc_policy`) has no key for `avatar_hand_sources` or `pico_body`: `capture_config_for`
+leaves both unset, so those two gates run only for an application that builds its `CaptureQcConfig` itself.
+
 `camera_min_fps_enabled`, `freeze_enabled` and `dead_stream_enabled` switch one check off and leave the others on
 the same streams running. A switchable check reports under a different name as a gate and as an advisory, so a
 stored report says which it was without the policy.
@@ -170,6 +173,11 @@ differs, and the manifest records it (`finalization: QUARANTINE`, then phase `QU
   its recorded intent whatever the switch says later.
 - No studio folder can be named `_quarantine`: a studio name loses its leading underscores when it becomes a
   directory name.
+
+**Practice takes.** `start_episode(..., practice=True)` starts a take its operator records as practice. It is
+recorded, checked and finalized like any other; its manifest (`practice`) and, for a practice take only, its
+metadata say so, and a recovery keeps the mark. The service does nothing else with it: whoever delivers
+recordings reads the mark. A manifest written before the mark existed reads as not practice.
 
 **Exempt takes.** `start_episode(..., exempt_from_capture_checks=True)` starts a take the capture checks never
 judge, for a calibration recording that holds still or covers a lens on purpose. Storage integrity is still

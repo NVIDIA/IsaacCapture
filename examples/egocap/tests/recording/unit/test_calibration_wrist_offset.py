@@ -918,9 +918,13 @@ def test_a_saved_record_says_its_poses_are_the_openxr_ones_and_one_without_the_s
     ):
         unstamped = {key: value for key, value in record.items() if key != POSE_SOURCE_KEY} | foreign
         assert set(offsets_from_record(unstamped)) == set(SIDES)
-        assert pose_source_problem(unstamped, WRIST_OFFSETS) == (
-            "wrist_calibration_offsets.json was made with another tracking source or another tool: calibrate again"
+        # One that names no source cannot be told apart from one, and its sentence says only that.
+        said = (
+            "does not state its pose source: calibrate again to stamp it"
+            if foreign.get(POSE_SOURCE_KEY) is None
+            else "was made with another tracking source or another tool: calibrate again"
         )
+        assert pose_source_problem(unstamped, WRIST_OFFSETS) == f"wrist_calibration_offsets.json {said}"
 
 
 def test_a_reader_following_the_saved_note_from_the_pose_as_recorded_rebuilds_the_fitted_wrist():

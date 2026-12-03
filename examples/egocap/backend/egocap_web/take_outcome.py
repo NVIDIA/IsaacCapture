@@ -33,6 +33,7 @@ from egocap.recording.episode_layout import (
     EpisodeManifest,
 )
 from recording_service import Disposition, EpisodeResult, PendingEpisode
+from recording_service.recording_service import ENCODER_STILL_RUNNING
 
 from .readiness_text import readiness_sentence
 from .recording_adapter import MANUS_GLOVE_SOURCE, PICO_CONTROLLER_SOURCE
@@ -40,6 +41,7 @@ from .recording_adapter import MANUS_GLOVE_SOURCE, PICO_CONTROLLER_SOURCE
 __all__ = [
     "NEEDS_RESTART",
     "NOT_RECOVERABLE_ENCODER_RUNNING",
+    "STILL_RUNNING_AFTER_KILL",
     "STILL_RUNNING_AFTER_RETRY",
     "OUTCOMES",
     "STORAGE_SENTENCES",
@@ -298,9 +300,9 @@ _VIDEO_UNFINISHED = (
     "A video encoder did not confirm that it finished this take's video, so the take was not saved. Discard the "
     "take; that also stops the encoder."
 )
-#: How the recorder's note begins, or what it appends, when a take's data was being removed and an encoder was
-#: still running after it was asked to stop, terminated and killed. Nothing this backend can do ends that.
-_ENCODER_STILL_RUNNING = "encoder still running after it was killed"
+#: The recorder's own note, whole or appended to another, when a take's data was being removed and an encoder
+#: was still running after it was asked to stop, terminated and killed. Nothing this backend can do ends that.
+_ENCODER_STILL_RUNNING = ENCODER_STILL_RUNNING
 _ENCODER_RUNNING = (
     "A video encoder of this take was still running when the take was stopped. Discard the take again; if that "
     "fails, restart the backend."
@@ -314,6 +316,9 @@ NEEDS_RESTART = (
     "again to stop it and removes the take. If that fails, restart the backend; the take is then listed among "
     "the takes waiting for a decision, where it can be discarded."
 )
+#: What a discard is answered with when it is the first to find the encoder outliving its kill: the take's row
+#: says the same, and another Discard may well end it, so nothing here says yet that only a restart is left.
+STILL_RUNNING_AFTER_KILL = _ENCODER_RUNNING
 #: What a discard of such a take is answered with when the encoder outlived the kill once more.
 STILL_RUNNING_AFTER_RETRY = (
     "The take's video encoder is still running after it was killed again, so the take was kept. Restart the "

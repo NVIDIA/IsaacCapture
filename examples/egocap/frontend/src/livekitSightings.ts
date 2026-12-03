@@ -6,7 +6,8 @@
  * Tells the backend what this page's preview is receiving of each LiveKit camera
  * (`POST /api/setup/livekit-preview`).
  *
- * The backend joins a LiveKit room only while a take records, so between takes this page is what is in the room.
+ * The backend joins a LiveKit room only while a take records or a live check of the head calibration runs, so
+ * the rest of the time this page is what is in the room.
  * The station checklist passes such a camera only while a page reports its frames arriving. The report is an
  * observation, never a verdict: the backend judges, and never holds a take on it.
  */

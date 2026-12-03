@@ -17,6 +17,7 @@ import type {
   CalibrationRecording,
   CalibrationRecordingRequest,
   CameraJob,
+  NamedCameraJob,
   CameraSolveRequest,
   KeptCameraTake,
   LiveCheckRecord,
@@ -40,6 +41,11 @@ export const BOARD_FIXTURE: BoardSpec = { charuco_squares: [14, 9], square_lengt
 /** Where a kept calibration take is, relative to the recording output. */
 export const SAVED_TAKE = "session_20261124-101500_abc123/episode_3";
 
+/** A guide as the backend sends it: the library's whole record, which holds more keys than the page's type names. */
+function guideRecord<Record extends CalibrationGuide>(record: Record): CalibrationGuide {
+  return record;
+}
+
 /**
  * The camera tool's guide part-way through a take that solves the lens under the radial-tangential model and the
  * position. The left three columns of a five by four grid are covered, the left two by two views or more, which
@@ -48,7 +54,7 @@ export const SAVED_TAKE = "session_20261124-101500_abc123/episode_3";
  * pinned down, and its tracking, read from every head pose, was never lost, but has not been sound for as long
  * as is wanted.
  */
-export const CAMERA_GUIDE_FIXTURE: CalibrationGuide = {
+export const CAMERA_GUIDE_FIXTURE: CalibrationGuide = guideRecord({
   available: true,
   unavailable_reason: null,
   ready: false,
@@ -102,7 +108,7 @@ export const CAMERA_GUIDE_FIXTURE: CalibrationGuide = {
   tracking_recorded: true,
   headset_tracked: true,
   controllers_tracked: { left: true, right: true },
-};
+});
 
 /** The glove tool's guide part-way through a take: the left hand is seen, the right glove is not delivering. */
 export const GLOVE_GUIDE_FIXTURE: CalibrationGuide = {
@@ -147,12 +153,15 @@ export const GLOVE_RECORDING_FIXTURE: CalibrationRecording = {
   problem: null,
 };
 
+/** The name the backend gave the fixtures' solve: one solve keeps its name from running to done or failed. */
+export const SOLVE_ID_FIXTURE = "solve-1";
+
 /** A solve part-way through its scan of the take. Every solve names what it is of, whatever its state. */
-export const JOB_RUNNING_FIXTURE: CameraJob = { state: "running", progress: 0.41, message: "Looking for the board: frame 740 of 1800", role: "ego", mode: "both", model: "pinhole", take: SAVED_TAKE };
+export const JOB_RUNNING_FIXTURE: NamedCameraJob = { state: "running", id: SOLVE_ID_FIXTURE, progress: 0.41, message: "Looking for the board: frame 740 of 1800", role: "ego", mode: "both", model: "pinhole", take: SAVED_TAKE };
 
 /** A finished solve of the head camera with the radial-tangential lens model, both parts excellent and installable. */
-export const JOB_DONE_FIXTURE: CameraJob = {
-  state: "done",
+export const JOB_DONE_FIXTURE: NamedCameraJob = {
+  state: "done", id: SOLVE_ID_FIXTURE,
   progress: 1.0,
   message: "Solved",
   role: "ego",
@@ -190,8 +199,8 @@ export const JOB_DONE_FIXTURE: CameraJob = {
 };
 
 /** A solve that could not be finished. */
-export const JOB_FAILED_FIXTURE: CameraJob = {
-  state: "failed",
+export const JOB_FAILED_FIXTURE: NamedCameraJob = {
+  state: "failed", id: SOLVE_ID_FIXTURE,
   progress: 0.9,
   message: "Failed",
   role: "ego",
@@ -437,9 +446,11 @@ export const SOLVE_REPLACED = "another solve has taken this one's place";
 export function fakeHeadsetBackend(overview: Partial<CalibrationOverview> = {}, { namesKeptTake = false }: { namesKeptTake?: boolean } = {}) {
   const recorder = fakeRecorderBackend(overview.recording ?? null);
   let job: CameraJob = overview.camera_job ?? OVERVIEW_FIXTURE.camera_job;
-  /** Refuse a call made for a solve that is no longer the one held; a call that names none is taken as it comes. */
-  const holding = (solve: string | undefined) => {
-    if (solve !== undefined && solve !== job.id) throw new SettingsHttpError(SOLVE_REPLACED, 409);
+  /** How many solves were started here, which names each of them. */
+  let started = 0;
+  /** Refuse a call made for a solve that is no longer the one held. */
+  const holding = (solve: string) => {
+    if (solve !== job.id) throw new SettingsHttpError(SOLVE_REPLACED, 409);
   };
   return {
     recorder,
@@ -466,15 +477,16 @@ export function fakeHeadsetBackend(overview: Partial<CalibrationOverview> = {}, 
       // recorded after it, and is refused when none was kept.
       const take = request.take ?? recorder.kept.camera ?? null;
       if (take === null) throw new SettingsHttpError("record a calibration take first", 404);
-      job = { state: "running", progress: 0, message: "Reading the take", role: request.role, mode: request.mode, model: request.model ?? null, take };
+      started += 1;
+      job = { state: "running", id: `started-${started}`, progress: 0, message: "Reading the take", role: request.role, mode: request.mode, model: request.model ?? null, take };
       return job;
     }),
     loadJob: vi.fn(async (_token: string, _signal: AbortSignal) => job),
-    loadPick: vi.fn(async (_token: string, index: number, _signal: AbortSignal, solve?: string) => {
+    loadPick: vi.fn(async (_token: string, index: number, _signal: AbortSignal, solve: string) => {
       holding(solve);
       return new Blob([`frame ${index}`], { type: "image/jpeg" });
     }),
-    install: vi.fn(async (_token: string, _operator: string, what: CalibrationPart[], solve?: string): Promise<CameraJob> => {
+    install: vi.fn(async (_token: string, _operator: string, what: CalibrationPart[], solve: string): Promise<CameraJob> => {
       holding(solve);
       // As the backend does: the head camera's parts are written under their own file names.
       job = { ...job, installed: [...(job.installed ?? []), ...what.map((part) => `head_camera_${part}.json`)] };

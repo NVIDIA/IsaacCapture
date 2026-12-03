@@ -102,6 +102,7 @@ from .models import (
     Disposition,
     EpisodeInfo,
     EpisodeResult,
+    FrozenSessionError,
     NumericSample,
     PendingEpisode,
     PixelFormat,
@@ -109,6 +110,7 @@ from .models import (
     RecordingSnapshot,
     ServiceConfig,
     SessionInfo,
+    SessionNotFoundError,
     SourceCounts,
     StateError,
     SubmissionResult,
@@ -224,6 +226,9 @@ def _layout_digest(config: ServiceConfig) -> str:
 def _digest(config: ServiceConfig) -> str:
     """Stable digest of the parts of the configuration an episode's data layout depends on."""
     qc = asdict(config.qc)
+    # What an exempt take may leave empty changes no take's layout, and leaving it out keeps every digest
+    # written before the field existed.
+    del qc["not_required_when_exempt"]
     if config.qc.capture is None:
         del qc["capture"]  # absent, not null, so a take recorded before capture QC existed keeps its digest
     else:
@@ -380,6 +385,7 @@ class RecordingService:
         *,
         exempt_from_capture_checks: bool = False,
         synthetic_capture: bool | None = None,
+        practice: bool = False,
     ) -> EpisodeInfo:
         """Allocate an episode, open real writers, and return only once samples can be admitted.
 
@@ -391,9 +397,13 @@ class RecordingService:
         ``synthetic_capture`` says whether what is about to be recorded comes from a synthetic source and not
         from live hardware, as the capture side reported it to the caller; None when the caller does not know.
         It is written into the take's record and its metadata as given, and changes nothing else here.
+
+        ``practice`` marks a take recorded in a batch its operator started as practice. It is written into the
+        take's record and its metadata, and changes nothing else here: the take is recorded, checked and
+        finalized like any other. Whoever delivers recordings reads the mark and leaves the take where it is.
         """
         return await self._run(
-            self._start_impl(task, operator, task_details, exempt_from_capture_checks, synthetic_capture)
+            self._start_impl(task, operator, task_details, exempt_from_capture_checks, synthetic_capture, practice)
         )
 
     def submit_sample(self, episode_id: str, sample: NumericSample | VideoSample) -> SubmissionResult:
@@ -828,6 +838,10 @@ class RecordingService:
         missing = [s for s in cfg.qc.required_sources if s not in names]
         if missing:
             raise ConfigurationError(f"required sources not configured: {missing}")
+        # Only a required source can be let off; any other name is a typing mistake that would let off nothing.
+        unknown = [s for s in cfg.qc.not_required_when_exempt if s not in cfg.qc.required_sources]
+        if unknown:
+            raise ConfigurationError(f"sources not required of an exempt take are not required sources: {unknown}")
         if cfg.routing is not None and (problems := cfg.routing.problems()):
             raise ConfigurationError("routing: " + "; ".join(problems))
         try:  # first, so the capture checks below only ever see well-formed source declarations
@@ -894,7 +908,7 @@ class RecordingService:
         else:
             path = root / session_id
             if "/" in session_id or session_id.startswith(".") or not path.is_dir():
-                raise ConfigurationError(f"no session {session_id!r} under {root}")
+                raise SessionNotFoundError(f"no session {session_id!r} under {root}")
         try:
             self._lock = SessionLock(path)
         except BlockingIOError as exc:
@@ -969,7 +983,7 @@ class RecordingService:
                 continue
             problem = f"calibration asset {asset.name!r}: session copy is missing, changed or was never preserved"
             if asset.required:
-                raise ConfigurationError(problem)
+                raise FrozenSessionError(problem)
             self._issues.append("optional " + problem)
 
     def _check_frozen_frame_types(self, session_path: Path) -> None:
@@ -991,13 +1005,13 @@ class RecordingService:
                 raise ValueError("a source is declared twice")
             declared = {e["name"]: e.get("frame_type", default) for e in entries}
         except (OSError, yaml.YAMLError, AttributeError, KeyError, TypeError, ValueError) as exc:
-            raise ConfigurationError(f"{path} has no readable source declarations: {exc}") from exc
+            raise FrozenSessionError(f"{path} has no readable source declarations: {exc}") from exc
         for spec in self._config.numeric_sources:
             if spec.name not in declared:
-                raise ConfigurationError(f"source {spec.name!r} is not declared in {path}; open a new session")
+                raise FrozenSessionError(f"source {spec.name!r} is not declared in {path}; open a new session")
             requested = _DEFAULT_NUMERIC_FRAME_TYPE if spec.frame_type is None else spec.frame_type
             if declared[spec.name] != requested:
-                raise ConfigurationError(
+                raise FrozenSessionError(
                     f"source {spec.name!r} was frozen with frame type {declared[spec.name]!r} but is now "
                     f"{requested!r}; open a new session to record with the new frame type"
                 )
@@ -1096,6 +1110,13 @@ class RecordingService:
                     seeded.unlink()
             raise
 
+    def _required_sources(self, manifest: EpisodeManifest) -> tuple[str, ...]:
+        """The sources this take must hold rows of: every required one, less those an exempt take is let off."""
+        required = self._config.qc.required_sources
+        if not manifest.capture_checks_exempt:
+            return required
+        return tuple(s for s in required if s not in self._config.qc.not_required_when_exempt)
+
     def _same_configuration(self, manifest: EpisodeManifest) -> bool:
         """Whether this service may finish the take.
 
@@ -1174,7 +1195,13 @@ class RecordingService:
         ]
 
     async def _start_impl(
-        self, task: str, operator: str, task_details: str, exempt: bool = False, synthetic: bool | None = None
+        self,
+        task: str,
+        operator: str,
+        task_details: str,
+        exempt: bool = False,
+        synthetic: bool | None = None,
+        practice: bool = False,
     ) -> EpisodeInfo:
         """Checkpoint a WRITING manifest, then open the real store; enter RECORDING only on success."""
         if self._session is None or self._closing:
@@ -1212,6 +1239,7 @@ class RecordingService:
             # Frozen with the take, like the exemption: what a recovery or a reader finds later is what was
             # known when the take began.
             synthetic_capture=synthetic,
+            practice=practice,
         )
         take = _Take(manifest, list(self._source_kinds), None)
         take.beat_stalls = self._lock.stalls if self._lock is not None else 0
@@ -1366,7 +1394,7 @@ class RecordingService:
                     session_path / m.pending_path,
                     self._config.numeric_sources,
                     self._config.video_sources,
-                    self._config.qc.required_sources,
+                    self._required_sources(m),
                     {s: c["accepted"] for s, c in m.counts.items()},
                 )
                 if report.outcome is Outcome.ERROR:
@@ -1542,6 +1570,8 @@ class RecordingService:
             "capture_qc_exempt": m.capture_checks_exempt,
             # Whether the capture was synthetic (a mock or a replay), stated only when it was known.
             **({"synthetic_capture": m.synthetic_capture} if m.synthetic_capture is not None else {}),
+            # That the take is a practice take, stated only on one that is: no other episode gets the word.
+            **({"practice": True} if m.practice else {}),
             "config_digest": m.config_digest,
             "sources": m.sources,
         }

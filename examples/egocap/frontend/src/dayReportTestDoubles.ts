@@ -20,6 +20,7 @@ function take(index: number, disposition: TakeDisposition, seconds: number, extr
     task_details: "",
     operator: "alex",
     issues: [],
+    practice: false,
     qc_decision: null,
     reasons: [],
     warnings: [],
@@ -67,13 +68,14 @@ export const DAY_REPORT_FIXTURE: DayReportReply = {
   report: {
     date: "2026-03-09",
     station: "Bench A",
-    totals: { episodes: 6, seconds: 3_746, by_disposition: TALLY },
+    totals: { episodes: 6, seconds: 3_746, by_disposition: TALLY, practice: { count: 0, seconds: 0 } },
     sessions: [
       {
         session_id: SESSION,
         station: "Bench A",
         started_at: "2026-03-09T08:15:00",
         by_disposition: TALLY,
+        practice: { count: 0, seconds: 0 },
         episodes: [
           take(0, "kept", 3_600),
           take(1, "kept", 125, { task_details: "Left hand, blue cup." }),
@@ -83,6 +85,7 @@ export const DAY_REPORT_FIXTURE: DayReportReply = {
           take(5, "quarantined", 6, { qc_decision: "FLAGGED_BAD", reasons: [GLOVE_FROZEN], location: `_quarantine/${SESSION}/episode_5` }),
         ],
         problems: [],
+        notes: [],
       },
     ],
   },

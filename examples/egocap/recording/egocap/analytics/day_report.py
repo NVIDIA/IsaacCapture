@@ -88,11 +88,8 @@ def take_disposition(output_root: Path, episode_dir: Path) -> str | None:
     finished one. ``ManifestError``, in words fit to show, when a record stands there and cannot be used: what
     became of the take is then not known.
     """
-    try:
-        identity = read_identity(Path(episode_dir))
-    except AttributeError:
-        # Metadata that is no object names no take.
-        identity = None
+    # Damaged metadata, or metadata that is no object, names no take: the reader answers None for both.
+    identity = read_identity(Path(episode_dir))
     named = _EPISODE_ID.match(identity) if isinstance(identity, str) else None
     # A directory that names no take, or a session by a name that is no folder's, is nobody's.
     if named is None or named.group(1) in (".", ".."):
@@ -157,6 +154,17 @@ def _session_started(session_id: str) -> str | None:
         return None
     year, month, day, hour, minute, second = match.groups()
     return f"{year}-{month}-{day}T{hour}:{minute}:{second}"
+
+
+def is_practice(manifest: EpisodeManifest) -> bool:
+    """Whether a take was recorded in a practice batch, by its own record. Only a record that says no is a
+    real take: any other word there is not taken for "real", so such a take is never counted as delivered."""
+    return manifest.practice is not False
+
+
+def _no_practice() -> dict[str, float]:
+    """The practice takes of a day or a session before any is counted: how many, and their recorded time."""
+    return {"count": 0, "seconds": 0.0}
 
 
 def _empty_tally() -> dict[str, dict[str, float]]:
@@ -225,6 +233,8 @@ def _episode_record(
         "task_details": manifest.task_details,
         "operator": manifest.operator,
         "issues": list(manifest.issues),
+        # A practice take keeps its outcome, and is counted apart from the takes that are delivered.
+        "practice": is_practice(manifest),
         "qc_decision": manifest.qc_decision,
         "reasons": reasons,
         "warnings": warnings,
@@ -233,12 +243,36 @@ def _episode_record(
     }
 
 
+def _studio_notes(episodes: list[dict[str, Any]]) -> list[str]:
+    """A sentence for each folder whose takes carry more than one studio label.
+
+    A studio correction relabels a folder's takes one after another, so one stopped part-way (the process
+    killed) leaves two labels in one folder with nothing else to show for it. Takes in different folders (a
+    routed group, the quarantine folder) may differ by design and are not compared.
+    """
+    labels: dict[str, set[str]] = {}
+    for episode in episodes:
+        if episode["studio"] is not None:
+            labels.setdefault(episode["location"].rpartition("/")[0], set()).add(episode["studio"])
+    return [
+        f"The takes in {folder} carry more than one studio ({', '.join(sorted(found))}). If a studio correction "
+        "was interrupted, correct the studio again."
+        for folder, found in sorted(labels.items())
+        if len(found) > 1
+    ]
+
+
 def _session_record(
     session_path: Path, date: str, active_episode_id: str | None, describe: Describe | None
 ) -> tuple[dict[str, Any], dict[str, dict[str, float]]] | None:
-    """One session's takes of ``date`` and their tally, or None when it has none and nothing unreadable."""
+    """One session's takes of ``date`` and their tally, or None when it has none and nothing unreadable.
+
+    The tally counts the takes that are data: a practice take is listed with the others and counted under
+    ``practice`` alone, whatever became of it.
+    """
     manifests, problems = scan_manifests(session_path)
     tally = _empty_tally()
+    practice = _no_practice()
     episodes = []
     for manifest in sorted(manifests, key=lambda m: m.episode_index):
         try:
@@ -256,7 +290,11 @@ def _session_record(
             continue
         if recorded != date:
             continue
-        _add(tally, disposition, record["duration_seconds"])
+        if record["practice"]:
+            practice["count"] += 1
+            practice["seconds"] += record["duration_seconds"]
+        else:
+            _add(tally, disposition, record["duration_seconds"])
         episodes.append(record)
     # An unreadable manifest is a take the day cannot account for; it is reported, never dropped.
     started = _session_started(session_path.name)
@@ -268,8 +306,10 @@ def _session_record(
         "station": _read_session_station_name(session_path),
         "started_at": started,
         "by_disposition": tally,
+        "practice": practice,
         "episodes": episodes,
         "problems": problems if unreadable_today else [],
+        "notes": _studio_notes(episodes),
     }
     return record, tally
 
@@ -316,12 +356,17 @@ def build_day_report(
 ) -> dict[str, Any]:
     """Every take recorded on ``date`` (``YYYY-MM-DD``), by session, with totals per disposition.
 
+    The totals count the takes that are data. Takes recorded in a practice batch are listed in their session
+    with ``practice`` true and counted under ``practice`` alone, in the session and in the totals: they are
+    in no disposition's count and in none of the recorded time.
+
     ``stations`` limits the report to sessions recorded under one of those station names (a station renamed
     during the day has more than one); None reports every station. ``active_episode_id`` names the take being
     recorded now, if any, so it is not mistaken for an interrupted one. ``describe`` adds an application's own
     fields to each take's record (see :data:`Describe`).
     """
     totals = _empty_tally()
+    practice = _no_practice()
     sessions = []
     for session_path in _session_dirs(root):
         # Before its station name is read: that already opens the session's files.
@@ -338,6 +383,8 @@ def build_day_report(
             continue
         record, tally = found
         sessions.append(record)
+        practice["count"] += record["practice"]["count"]
+        practice["seconds"] += record["practice"]["seconds"]
         for name in DISPOSITIONS:
             totals[name]["count"] += tally[name]["count"]
             totals[name]["seconds"] += tally[name]["seconds"]
@@ -348,11 +395,13 @@ def build_day_report(
             "episodes": int(sum(entry["count"] for entry in totals.values())),
             "seconds": sum(entry["seconds"] for entry in totals.values()),
             "by_disposition": totals,
+            "practice": practice,
         },
         "sessions": sessions,
     }
 
 
 def recorded_seconds(report: dict[str, Any]) -> tuple[float, float]:
-    """A report's recorded time as (everything recorded, kept and unflagged), for the daily activity log."""
+    """A report's recorded time as (everything recorded, kept and unflagged), for the daily activity log.
+    Practice takes are in neither: the log's hours are hours of data."""
     return float(report["totals"]["seconds"]), float(report["totals"]["by_disposition"][KEPT]["seconds"])

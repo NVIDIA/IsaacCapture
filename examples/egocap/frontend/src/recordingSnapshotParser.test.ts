@@ -44,8 +44,10 @@ describe("the recording snapshot's take result", () => {
       warnings: DROP_WARNINGS,
       location: `${SESSION}/episode_1`,
       issues: [],
+      earlierSession: false,
       durationMs: 2000,
     });
+    expect(lastResultOf(wireResult({ earlier_session: true }))?.earlierSession).toBe(true);
   });
 
   it.each([
@@ -89,6 +91,7 @@ describe("the recording snapshot's take result", () => {
       warnings: [],
       location: null,
       issues: [],
+      earlierSession: false,
       durationMs: 2000,
     });
   });
@@ -240,5 +243,13 @@ describe("the recording snapshot's counts and pending takes", () => {
     ["a negative count", { rejected_count: -1 }],
   ])("refuses a snapshot with %s", (_what, fields) => {
     expect(parseRecordingSnapshot(wireSnapshot(fields))).toBeNull();
+  });
+
+  it("takes a batch for a practice batch only when the backend says so outright", () => {
+    expect(parseRecordingSnapshot(wireSnapshot({ practice: true }))?.practice).toBe(true);
+    expect(parseRecordingSnapshot(wireSnapshot({ practice: false }))?.practice).toBe(false);
+    // A backend that predates practice batches says nothing, and any other word is not a yes.
+    expect(parseRecordingSnapshot(wireSnapshot())?.practice).toBe(false);
+    for (const word of ["true", 1, null, {}]) expect(parseRecordingSnapshot(wireSnapshot({ practice: word }))?.practice).toBe(false);
   });
 });

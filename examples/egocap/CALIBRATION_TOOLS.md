@@ -155,17 +155,20 @@ roles change"). The page's tools write nowhere else, and never inside a recordin
 
 **The tracking a pose file was made with.** The head camera's position and the wrist offsets are transforms between
 tracked poses, right only for the poses they were made with, so both files state `"pose_source": "openxr"`. A file
-without that stamp reads like any other and is wrong here by a fixed transform nothing shows, so nothing builds
-on it, and each reader says *head_camera_extrinsics.json was made with another tracking source or another tool:
-calibrate again* (or the same of `wrist_calibration_offsets.json`):
+that names another source reads like any other and is wrong here by a fixed transform nothing shows, and a file
+that names none cannot be told apart from it, so nothing builds on either. Each reader says
+*head_camera_extrinsics.json was made with another tracking source or another tool: calibrate again* of the
+first, and *head_camera_extrinsics.json does not state its pose source: calibrate again to stamp it* of the
+second (or the same of `wrist_calibration_offsets.json`):
 
 - the checklist's calibration item reports the file as it reports a missing one;
 - the tools' overview lists the sentence as the file's problem, and Headset calibration's Set up shows it under
   the file among those installed;
 - the Controller–glove offset tool records no take and prepares no labelling against such a position, and does not
   start its fit from such offsets (see "Controller–glove offset");
-- the launcher prints the sentence as a `WARNING:` line when the capture stack starts, and starts all the same,
-  since recording reads neither file;
+- the launcher prints the sentence when the capture stack starts (as a `WARNING:` line for a file that names
+  another source, as a `note:` line for one that names none), and starts all the same, since recording reads
+  neither file;
 - the time aligner takes no camera lag from such a position file (see "Camera lag in aligned takes").
 
 A lens file is not asked for the stamp: a lens is the same whatever tracks the headset.
@@ -285,8 +288,8 @@ stays and what is refused. In this directory:
 - `role_change_journal.json` is there only while a move is under way. It is written once every file to be moved
   is staged under a hidden temporary name, and removed when the files lie under their new names and the roles
   are saved. While it is there no take is recorded, no change of the camera roles and no calibration install is
-  accepted, and the launcher does not start (see "What the launcher does at start"). Only a backend start ends
-  it, before it reads a calibration file or a role, in one of these ways:
+  accepted (the page's and `calibrate_station.py --install` alike: the store itself refuses), and the launcher
+  does not start (see "What the launcher does at start"). Only a backend start ends it, before it reads a calibration file or a role, in one of these ways:
   - **Finished.** Every staged copy is there, or already in place: the files are moved, the roles are saved and
     the journal is removed. The Station tab says what the move did.
   - **Dropped.** A staged copy is gone and no calibration file had been changed yet: the journal and the staged
@@ -348,8 +351,9 @@ At a station with gloves a session also keeps a copy of the two glove calibratio
 
 Every session also carries `camera_roles.json`: the camera in each role as the session opened (`camera_roles`)
 and, in a run the launcher bridges, the role each bridged stream was started as (`started_as`, null for a
-stream with none). A role-named file in a session says which lens is "the left wrist's"; this file says which
-camera that was, also where no video is corrected. It is recorded with its hash like the other files, is never
+stream with none). A reader takes a role's camera from `camera_roles`, and for a role left empty there the
+stream started as that role, as a profile's only stream is started as the head camera. A role-named file in a
+session says which lens is "the left wrist's"; this file says which camera that was, also where no video is corrected. It is recorded with its hash like the other files, is never
 required, and no take is held for it. A change of the roles in effect ends the recording batch, as an install
 does, so a session never outlives the roles it states. The time aligner carries the file into the aligned
 session beside the calibration files, and the take tools give a recorded video its role from it before they ask
@@ -1270,7 +1274,8 @@ Three things about a name matter here:
   apart; one of the two operators has to use another name*. The backend tells this from the folder it was given.
 
 The backend must be told the same folder, in `EGOCAP_GLOVE_CALIBRATION_DIR`; the launcher gives both programs one
-folder (`--glove-calibration-dir`, by default `gloves/` under the calibration directory). Without it the backend
+folder (`--glove-calibration-dir`, by default `gloves/` under the calibration directory) when the run asks for the
+glove plugin or names the folder; a run without gloves is given none. Without it the backend
 still chooses a pair by name from CaptureServer's list, but it can neither save a calibration made from the page
 nor copy the files into sessions, and says so.
 
@@ -1581,10 +1586,14 @@ replaces the pair capture runs with, capture restarts between takes to load it (
 hand"). The files are tried as they are: they must have been made by the glove software for this operator's hands
 with the gloves this station uses, and the backend does not read them, so it cannot tell whether they are a
 calibration at all. The gloves decide that when capture loads them. Record a take afterwards: a glove that did not
-take its file is then named in the tool (see "A glove that does not accept its file"). The tool refuses the files
+take its file is then named in the tool (see "A glove that does not accept its file"). At a station whose capture
+loads no glove calibration the tool stores the files and says nothing of a take, as for a calibration made here:
+no take there shows whether the gloves accept them. The tool refuses the files
 in words when one is missing, is not named `.mcal`, is empty or is larger than 1 MiB, and, as it refuses a
 calibration, without an operator name, while a take is being recorded or waits, while a calibration runs, and at a
-backend that was not given the folder; nothing is stored then. No key presses this action.
+backend that was not given the folder; nothing is stored then. While the two files are being written no take
+starts: Record answers *glove calibration files are being stored for an operator; record again in a moment*. No
+key presses this action.
 
 **Taking the files out.** Where the tool shows an operator's pair as *found*, *Take these calibration files out*
 gives the two files, to move the calibration to another station or to keep a copy. They are used as they are: the
@@ -1957,10 +1966,12 @@ takes").
      second a hand.
    - The one line under the Fit card's title says where the fit starts. A station with no offsets installed
      starts each hand from the nominal mounting of a controller on a glove: *Starts from how a controller is
-     usually worn.* Each hand is first drawn that way, and the fit does not depend on it. So does one whose installed offsets are not stamped with the
-     tracking they were made with, and the band of warnings says so: *wrist_calibration_offsets.json was made
-     with another tracking source or another tool: calibrate again. The fit does not start from that file, and
-     installing replaces it.* So does one whose installed offsets are written in a newer layout, with that
+     usually worn.* Each hand is first drawn that way, and the fit does not depend on it. So does one whose
+     installed offsets are not stamped with the tracking they were made with, and the band of warnings says so:
+     *wrist_calibration_offsets.json was made with another tracking source or another tool: calibrate again.
+     The fit does not start from that file, and installing replaces it.* (of offsets that state no pose source
+     at all: *wrist_calibration_offsets.json does not state its pose source: calibrate again to stamp it. The
+     fit does not start from that file, and installing replaces it.*) So does one whose installed offsets are written in a newer layout, with that
      file's refusal in the same band, before any click: the install would replace a file a newer version of the
      software wrote. So does one whose file states another correction (`corr_left_deg`, `corr_right_deg`) than
      this software's `[0, -90, 0]`: its rotation and translation are only half of the wrist, and finished with
@@ -2045,7 +2056,8 @@ The order of work on a station whose camera's picture is to be corrected:
 
 1. Start the capture stack with that camera's video as received: with nothing saved for it yet, or with the
    launcher's `--no-rectify`.
-2. Calibrate the camera's lens with Headset calibration and install the result.
+2. Calibrate the camera's lens and install the result: with Headset calibration for the head camera, with
+   Wrist camera calibration for a wrist camera.
 3. In the Rectification tool, switch the camera's correction on, choose the corrected picture, preview it (the
    calibration take just kept serves as the picture) and save.
 4. Start the capture stack again. The video is corrected from then on, and the tools that look through the
@@ -2306,6 +2318,10 @@ One line at the top says what is shown and what it rests on, in the backend's wo
   cannot be used or is not a file a recorder wrote, nothing tells which of the station's cameras the video is
   from, the take is not in the session it was recorded in, or the take cannot say how its video was recorded.
 
+A video that declares another number of frames than the take recorded adds a sentence to that line with every
+frame: *The video declares 148 frames and the take recorded 150, so a picture may be shown with another frame's
+time.* The frames are still shown.
+
 Three views of the same frame, all at once or one of them larger (*Show*: *All three views*, *As recorded*,
 *Lens's whole view*, *Stored framing*):
 
@@ -2353,7 +2369,7 @@ stated: the plan gets the oversample its reduction needs, as a copy does. Values
 hold the views as they were, with the reason.
 
 **Stepping through.** A slider over the take's frames with *Previous frame* and *Next frame*, the frame's number
-and its time: *Frame 71 of 0 to 149 · 2.37 s of 4.97 s*. Frames are numbered from 0, as the rows of the take's
+and its time: *Frame 71, last frame 149 · 2.37 s of 4.97 s*. Frames are numbered from 0, as the rows of the take's
 files are, and the time is counted from the camera's first frame by the capture times the recorder wrote. With
 the slider in focus the arrow keys step one frame, Shift with an arrow ten frames, Page Up and Page Down one
 second, and Home and End go to the first and last frame. Under the views are their figures with units: the
@@ -2524,8 +2540,9 @@ with no distortion. Its camera matrix comes about step by step:
 **The stated view.** A matrix stated in place of balance and scale (the tool's *Stated camera matrix*, `K` in the
 plan entry, `--matrix FX FY CX CY` on the command line) is used exactly as given: it is the camera matrix of the
 published picture, whatever the oversample. It has to be an ideal pinhole camera's: *the output camera matrix must
-be 3x3 with positive focal lengths, no skew and a last row of 0 0 1*. No view is fitted and the centring is not judged; a stated view that
-folds, looks past what the lens model holds to, or leaves pixels without a source is refused like any other.
+be 3x3 with positive focal lengths, no skew and a last row of 0 0 1*. No view is fitted and the centring is not
+judged; a stated view that folds, looks past what the lens model holds to, or leaves pixels without a source is
+refused like any other.
 
 #### Oversample
 
@@ -2707,7 +2724,8 @@ With the camera chain running it also:
    until the capture stack is started again (see "Notes on the station").
 6. **Says when a pose file was made with other tracking.** For an installed `head_camera_extrinsics.json` or
    `wrist_calibration_offsets.json` that is not stamped `"pose_source": "openxr"`, or cannot be read, it prints a
-   `WARNING:` line and starts all the same (see "The calibration directory").
+   `WARNING:` line and starts all the same (see "The calibration directory"). A file that states no pose
+   source at all, as every file made before the stamp does, is a `note:` line.
 
 It prints what becomes of each stream. The first three lines and the last two are those of a profile with
 several streams: what each stream was taken for, what the streams ask of the link together, and the roles a
@@ -2726,7 +2744,9 @@ stream 'head': rectified as ego, 2560x1984 to 640x480 (corrected at 1920x1440, t
 WARNING: stream 'head': <a warning of the plan>
 WARNING: stream 'head': head_camera_intrinsics.json is not stamped for a camera, so it cannot be checked against the camera in this role, and is applied as it is; if it was made with this camera, confirm that on the page's Settings, Station tab (the tab asks where the camera's role is saved); if the cameras' roles are the wrong way round, change them there, which leaves the file under its role unless you answer that it follows its camera; or calibrate this camera's lens from the page
 WARNING: head_camera_extrinsics.json was made with another tracking source or another tool: calibrate again
+note: head_camera_extrinsics.json does not state its pose source: calibrate again to stamp it
 stream 'head': published as received; no rectification is switched on for it
+WARNING: stream 'left_wrist': published as received; no rectification is switched on for it
 WARNING: the rectification plan switches on wrist_left, which no bridged stream fills; that camera is not rectified
 rectification is off (--no-rectify): the video is published as received
 sender config <path>: 3 streams at 30 fps, 12 Mbit/s in all ('head' 4, 'left_wrist' 4, 'right_wrist' 4), release egocap-start
@@ -2788,9 +2808,9 @@ error: <profile> still holds placeholders (sipl.platform_config_json, streams[0]
 error: the sender config gives streams 'head' and 'left_wrist' the same camera (cameras[0].device 0); give each stream the device of its own camera
 error: the sender config must give streams[1] exactly one camera: cameras is a list of one entry that names its device, since a mono stream has one camera
 error: the sender config's streams[1].id must be a name, not a list or a mapping
-error: the sender config's streams[1].output.fps must be a whole number of frames a second, got 29.97
-error: the sender config's streams[2].output.bitrate_mbps must be a whole number of megabits a second, got '4M'
-error: the sender config's network.port must be a whole number from 1 to 65535, got 70000
+error: the sender config's streams[1].output.fps must be a whole number of frames a second, got 29.97 (the sender reads a whole number here and refuses a fraction or a word)
+error: the sender config's streams[2].output.bitrate_mbps must be a whole number of megabits a second, got '4M' (the sender reads a whole number here and refuses a fraction or a word)
+error: the sender config's network.port must be a whole number from 1 to 65535, got 70000 (the sender reads a whole number here and refuses a fraction or a word)
 ```
 
 The last six are what the sender itself would refuse, but only once it is deployed and started; they hold for a
@@ -3085,8 +3105,8 @@ a `rectification.json` that lists it), when neither the session nor the station 
 calibration cannot be read, and when the planner refuses the calibration or the view.
 
 The copy follows the rules the bridge states for its step and its downscale: one bilinear pass through the plan's
-maps, then a box filter by the oversample. It is computed with OpenCV on the CPU, so it is not the bridge's output
-pixel for pixel. Where one pass would skip source pixels and no `--oversample` is given, the copy is made at the
+maps, then a box filter by the oversample. It is computed with OpenCV on the CPU, so it is the bridge's output in
+geometry, not pixel for pixel. Where one pass would skip source pixels and no `--oversample` is given, the copy is made at the
 oversample that avoids it, and the report says so: `corrected at 1920x1440, an oversample of 3, then box-filtered
 down to the output size`. A station records the same picture only when its plan states the same oversample.
 
@@ -3096,7 +3116,10 @@ behind. Every frame is written in order, so frame `i` of a rectified video is fr
 the take's own times and tracking apply to it. A video that ends before the frames the take recorded for it is
 damaged, and the run fails without a copy. One that goes on past them is not the take's video, and the run stops
 at the first frame too many, however long the video is: `head_human_camera.mp4 holds more frames than the 300 the
-take recorded: the video is not the take's own, so no copy was made of it`. A video that declares a picture of
+take recorded: the video is not the take's own, so no copy was made of it`. A take that holds no frame times
+for a camera, as a folder of videos alone does not, gives nothing to count against: the copy is made, its record
+marks the camera `"frame_count_checked": false`, and the report says that a video cut short gives a shorter copy.
+A frame that is not of the video's size ends the run and names the video. A video that declares a picture of
 more than 32 766 pixels a side is left out before a frame of it is decoded. A writer that fails is reported with
 what the encoder program said, where it said why: `... could not be written: the encoder said '...'`.
 
@@ -3185,15 +3208,9 @@ start its children with. What that leaves unknown:
   the camera bridge. The step's rule, the table file and what the bridge tests without a GPU are described in
   [`../camera_livekit_bridge/GPU_PROCESSING.md`](../camera_livekit_bridge/GPU_PROCESSING.md). The preview and the
   offline copy follow that rule with OpenCV on the CPU; that the bridge's output equals them has not been seen.
-- **Three cameras through the launcher have been run on an Orin once, in one way.** On one station, through the
-  Argus backend, at one frame rate, published as received (not corrected), from the launcher to the page.
-  Everything else of the three-stream start was run against stand-ins for the programs it starts, and both example
-  profiles hold a placeholder for every station value. Not yet run on hardware: three cameras corrected live, each
-  with its own camera's calibration; the SIPL backend with three cameras; a recording of three cameras, and with
-  it that their takes are time-aligned; and what happens when one camera drops. A station still checks for itself
-  which stream is which camera, what its GPU carries with three decode, remap and encode pipelines, and what its
-  link between the Orin and the PC carries. [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md#not-yet-verified-on-hardware) says how
-  to check each.
+- **Three cameras through the launcher have been run on an Orin once, in one way.** What was and was
+  not run, and what a station must still check, is in
+  [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md#not-yet-verified-on-hardware), the one place it is kept.
 - **No real board was captured.** How far towards the rim of a real wide-angle lens the board is still detected,
   and so whether the reach the guide and the fisheye grade ask for can be had, is not measured; neither is the
   fisheye solve on a real lens. The live guide judges blur by the board's size in the picture, not by where the
@@ -3485,9 +3502,9 @@ start its children with. What that leaves unknown:
   next: the plan, the launcher's streams state, the record of what was done
   to a take's pictures, each with its name, layout and reader), `rectify_take` (the offline copy), `station_store`
   (install, history, ledger, the operator-name rule), `wrist_offset` (the fit), `hand_view` (frame sampling,
-  overlay, the glove take's live guide), `files` (file names and readers), `frames` (axis conventions). It imports nothing from the
-  backend and is held to full branch coverage by `tests/recording/unit/test_calibration_*.py`, which build their
-  takes in the test.
+  overlay, the glove take's live guide), `files` (file names and readers), `frames` (axis conventions). It
+  imports nothing from the backend and is held to full branch coverage by
+  `tests/recording/unit/test_calibration_*.py`, which build their takes in the test.
 - **Backend:** the `calibration_*`, `glove_offset_*` and `rectification_*` modules, `take_inspection` (looking
   through a kept take), `rectified_copy` (the corrected copy as a job) and `streams_state` of
   [`backend/egocap_web/`](backend/egocap_web/), with routes under `/api/calibration`; see

@@ -47,10 +47,13 @@ from .constants import PENDING_SUFFIX
 logger = logging.getLogger("isaaccapture.egocap.episode_layout")
 
 MANIFEST_DIR = ".recording"
-MANIFEST_SCHEMA_VERSION = 6
+MANIFEST_SCHEMA_VERSION = 7
 #: Older records are decoded onto the current fields when read and rewritten at the current version only when
 #: next saved; nothing is migrated at startup.
-READABLE_SCHEMA_VERSIONS = (1, 2, 3, 4, 5, 6)
+READABLE_SCHEMA_VERSIONS = (1, 2, 3, 4, 5, 6, 7)
+#: The first version whose records say whether the take is a practice take. An earlier record has no such word
+#: and is not one; a record from this version on that lacks the word is not a usable record.
+_PRACTICE_SINCE = 7
 _EPISODE_NAME = re.compile(r"^episode_(\d+)(\.pending)?$")
 
 #: What finalization does with a checked take, recorded durably so recovery never re-derives it from policy:
@@ -112,6 +115,10 @@ class EpisodeManifest:
     # hardware, as whoever started the take was told by the capture side: True, False, or None when it was not
     # known (and on manifests written before it existed). Frozen at the start; a practice take stays one.
     synthetic_capture: bool | None = None
+    # True for a take recorded in a batch its operator started as practice (learning, a rehearsal): recorded and
+    # checked like any other, and never delivered. Frozen at the start, like the two marks above; False on
+    # manifests written before it existed. Nothing turns a practice take into a real one afterwards.
+    practice: bool = False
     # True once a discard of this take was asked for, recorded before anything is deleted. Its data may be partly
     # or wholly gone from then on, so the take is never finished as kept, and its emptied directory is still its
     # own: a discard interrupted at any point can be repeated.
@@ -284,6 +291,10 @@ def read_manifest(path: Path) -> EpisodeManifest:
     version = data.get("schema_version")
     if version not in READABLE_SCHEMA_VERSIONS:
         raise ManifestError(f"unsupported manifest schema_version {version!r}")
+    if version >= _PRACTICE_SINCE and "practice" not in data:
+        # A record of a version that always says whether the take is a practice take, and does not: nothing
+        # may take it for a real one.
+        raise ManifestError("the record does not say whether the take is a practice take")
     manifest = EpisodeManifest(**{**_decode_older(data), "schema_version": MANIFEST_SCHEMA_VERSION})
     # Paths are not caller data: they must be exactly the canonical names for the episode index.
     if not isinstance(manifest.episode_index, int) or manifest.episode_index < 0:
@@ -395,9 +406,11 @@ def read_identity(episode_dir: Path) -> str | None:
     """Return the owning episode id stamped in an episode directory's root metadata, or None."""
     try:
         data = json.loads((episode_dir / "zarr.json").read_text())
-    except (OSError, json.JSONDecodeError):
+        return data.get("attributes", {}).get(IDENTITY_ATTR)
+    except (OSError, ValueError, AttributeError):
+        # Unreadable, not text, not JSON, or JSON of another shape: a damaged episode states no owner, and
+        # must not fail whoever asks about the episodes beside it.
         return None
-    return data.get("attributes", {}).get(IDENTITY_ATTR)
 
 
 def _owned_path(session_path: Path, relative: str, expected: str) -> Path:
@@ -719,11 +732,15 @@ def session_lock_value(session_path: Path) -> bytes | None:
 
     The written value alone, without the file's time: only a recorder writes it, and a new holder never writes
     an earlier holder's, so it tells a session at rest from another under its name. An empty file is what a
-    recorder that wrote no beat left, the same in every such session. A link is not followed: what stands
-    elsewhere is no word of a recorder of this session, as :class:`SessionHold` refuses such a lock file.
+    recorder that wrote no beat left, the same in every such session. A link is not followed, and a folder or
+    a pipe under the name is not read: what stands elsewhere, or is no file, is no word of a recorder of this
+    session, as :class:`SessionHold` refuses such a lock file.
     """
     try:
-        descriptor = os.open(session_path / MANIFEST_DIR / SESSION_LOCK_FILE, os.O_RDONLY | os.O_NOFOLLOW)
+        # A name that is no file must not make the open wait, as a pipe with no writer would.
+        descriptor = os.open(
+            session_path / MANIFEST_DIR / SESSION_LOCK_FILE, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        )
     except FileNotFoundError:
         return None
     except OSError as refused:
@@ -731,8 +748,13 @@ def session_lock_value(session_path: Path) -> bytes | None:
         if refused.errno == errno.ELOOP:
             return None
         raise
-    with os.fdopen(descriptor, "rb") as lock_file:
-        return lock_file.read(_BEAT_BYTES) or None
+    try:
+        # Judged on what was opened, so nothing can be put under the name between a look and the open.
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            return None
+        return os.read(descriptor, _BEAT_BYTES) or None
+    finally:
+        os.close(descriptor)
 
 
 def session_lock_is_free(session_path: Path) -> bool:

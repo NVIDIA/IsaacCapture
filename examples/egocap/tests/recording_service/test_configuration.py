@@ -29,6 +29,7 @@ VIDEO = VideoSourceSpec("cam", 64, 48, 30.0)
         ({"numeric_sources": (NUMERIC, NUMERIC)}, "duplicate"),
         ({"numeric_sources": (NumericSourceSpec("../x", NUMERIC.fields),)}, "safe path"),
         ({"qc": QcConfig(required_sources=("missing",))}, "required sources"),
+        ({"qc": QcConfig(required_sources=("s",), not_required_when_exempt=("cam",))}, "exempt take"),
         ({"video_sources": (VideoSourceSpec("cam", 64, 48, 30.0, "bogus"),)}, "encoder"),
         ({"queue_capacity": 0}, "positive"),
         ({"numeric_sources": (NumericSourceSpec("s", (FieldSpec("capture_time", "float64"),)),)}, "timestamp"),

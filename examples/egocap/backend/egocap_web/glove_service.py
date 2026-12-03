@@ -101,14 +101,14 @@ from .glove_pairs import (
     write_copies,
 )
 from .glove_step_words import station_title
-from .reasons import SEE_LOG, quoted
+from .reasons import quoted
 from .recording_command import normalize_operator
 from .setup_checks import GloveFact
 from .stations import GLOVE_DEVICES
 
 logger = logging.getLogger("isaaccapture.egocap.glove_service")
 
-__all__ = ["SEE_LOG", "GloveRefusal", "GloveService", "quoted"]
+__all__ = ["GloveRefusal", "GloveService"]
 
 #: How long CaptureServer is given to say which files it offers: longer than the ten seconds it allows itself
 #: for the scan, so its own answer, "unavailable" included, is the one that is heard.
@@ -189,6 +189,7 @@ FILES_CHANGED = (
 )
 NEW_BATCH_FIRST = "start a new batch first: this one was opened with another glove calibration"
 CHECKING_COPY = "the glove calibration files are still being checked for the takes' copy; record again in a moment"
+STORING_FILES = "glove calibration files are being stored for an operator; record again in a moment"
 CALIBRATING = (
     "the gloves are being calibrated, so the cameras and tracking are paused; they come back when it is "
     "finished or cancelled"
@@ -316,6 +317,15 @@ def _records_gloves(devices: Collection[str] | None) -> bool:
 
 #: What folder work answers when the folder did not answer in time.
 _NO_ANSWER: Any = object()
+
+
+def _refuses_the_files(reason: str) -> bool:
+    """Whether CaptureServer's reason for refusing a start is its refusal of the selected calibration files.
+
+    The protocol gives every refused configuration one code, so the sentence is all that tells them apart:
+    each one ``capture_server.mcal_catalog.selection_refusal`` composes begins with these words.
+    """
+    return reason.startswith("calibration file")
 
 
 class GloveRefusal(Exception):
@@ -700,6 +710,8 @@ class GloveService:
         self._copy_stuck: asyncio.Future[Any] | None = None
         # A save the folder did not take in time, and the pair it is of: it may still go through later.
         self._late_save: tuple[asyncio.Future[Any], Pair] | None = None
+        # Whether files a page sent are being written into the folder now: no take is admitted meanwhile.
+        self._storing = False
         # Why capture is still to be started again with what is chosen, as the sentence said meanwhile: the
         # loaded files changed in the folder, or a restart that was begun did not go through. None otherwise.
         self._reload: str | None = None
@@ -805,9 +817,10 @@ class GloveService:
         )
 
     def _begin_was_refused(self, reason: str) -> bool:
-        """CaptureServer refused a start for its configuration. When files were chosen they are taken back, so
-        capture starts without them and says so; True then, for the start to be asked again."""
-        if self._loaded is None:
+        """CaptureServer refused a start for its configuration. When it refused the files that were chosen they
+        are taken back, so capture starts without them and says so; True then, for the start to be asked again.
+        Any other refused configuration (a camera, a source, a session id) is not the files' fault: False."""
+        if self._loaded is None or not _refuses_the_files(reason):
             return False
         logger.warning("CaptureServer refused the glove calibration files at a capture start: %s", reason)
         operator = self._loaded.operator
@@ -1251,9 +1264,10 @@ class GloveService:
         """Why a take of ``operator`` may not start now on account of the gloves, else None. Asked on the event
         loop as the take is admitted, after ``before_take``, so it answers from memory.
 
-        It refuses while the gloves are calibrated, while a change of pair is under way, held back or still
-        owed, for an operator ``before_take`` did not make the one in use, against a session that copied other
-        files, and, where calibration is required, for an operator without a calibration that stands.
+        It refuses while the gloves are calibrated, while files a page sent are being stored, while a change
+        of pair is under way, held back or still owed, for an operator ``before_take`` did not make the one in
+        use, against a session that copied other files, and, where calibration is required, for an operator
+        without a calibration that stands.
 
         ``devices`` are the tracking devices the take records with, None for all. A take that records with
         no glove is not asked whose it is (see ``_session_gate``).
@@ -1263,6 +1277,10 @@ class GloveService:
             return CALIBRATING
         if not self._uses_gloves or not operator:
             return None
+        # Whatever the take records with: the session it opens copies the loaded pair, which may be the one
+        # being replaced in the folder at this moment.
+        if self._storing:
+            return STORING_FILES
         if not _records_gloves(devices):
             return self._session_gate()
         if operator != self._operator:
@@ -1576,8 +1594,15 @@ class GloveService:
             if blocked is not None:
                 raise GloveRefusal(409, blocked)
             stuck = self._folder_stuck
-            # Two small files: the folder is given the time a look is given, as the operator can send them again.
-            unsaved = await self._in_folder(_FOLDER_SECONDS, _given_said, self._folder, pair, files)
+            # Set with no wait since the check above: a take admitted before it is one that check saw, and one
+            # asked for from here is held by ``take_gate``. A take of the operator in use takes no lock, and a
+            # session it opened now would copy the pair half replaced, or another than capture runs with.
+            self._storing = True
+            try:
+                # Two small files: the folder is given the time a look is given; the operator can send them again.
+                unsaved = await self._in_folder(_FOLDER_SECONDS, _given_said, self._folder, pair, files)
+            finally:
+                self._storing = False
             # A folder that was already not answering, or is closed, was never sent the files.
             sent = self._folder_stuck is not stuck
             if unsaved is _NO_ANSWER and sent:

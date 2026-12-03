@@ -135,7 +135,10 @@ rule exactly and says what it leaves unjudged.
 
 A take started as exempt from the capture checks is otherwise an ordinary saved take: it is checked for storage
 integrity only, counts as kept and is handed to time alignment, and its metadata says `capture_qc_exempt: true`.
-That is for a calibration recording, which holds still on purpose. The calibration tools under Settings,
+That is for a calibration recording, which holds still on purpose. Where the station expects gloves
+(`gloves_expected`), such a take need not hold glove rows as far as the integrity check goes, which still asks
+for the controller and every camera: the headset tool films a board, and the controller–glove offset tool needs
+the glove rows for its own fit and says so itself when a take holds none. The calibration tools under Settings,
 Devices record every take of theirs that way (the headset calibration and the controller–glove offset), and
 the page says of such a take that the capture checks did not run on it. No recording command can ask for it:
 a take started with Record is always judged. A calibration take that is interrupted, or that the integrity
@@ -264,6 +267,12 @@ not counted, so a camera whose frames span fewer than ten intervals passes with 
 as its data, so when every source stopped early the take counts as short however long the operator recorded, and
 the take-length warning and the tracking checks are what speak then.
 
+**The glove files are part of a session's configuration.** At a station that runs the glove plugin, the names of
+the two glove calibration files a session carries count as part of its configuration. Recover or discard every
+take that waits before such a station is upgraded to a version that keeps these copies, and before the glove plugin
+is switched on or off: a take left waiting across that change cannot be finished until the station is set up as it
+was, and can only be discarded meanwhile ([`backend/README.md`](backend/README.md#gloves)).
+
 **One recordings folder per machine.** The recorder is built for a recordings folder that one machine writes to. If
 machines share one, give each its own station name: a backend with no configured name uses the deployment's default
 label, which every unconfigured backend shares, and a station lists the takes left under its own names. What tells
@@ -366,7 +375,8 @@ It prints the page URL and the recording control token, and writes what it and i
 `launcher.log` in its run directory, which its first line names; its output need not be piped into `tee` or a
 file to be kept, and where it is piped all the same, the stop still runs to its end when the program at the other
 end of the pipe ends first. CaptureServer runs real acquisition, which needs a built
-IsaacCapture checkout (`ISAAC_ROOT`) and tracking hardware, and it opens only the cameras it is given with
+IsaacCapture checkout (`ISAAC_ROOT`), tracking hardware and a running CloudXR service (the launcher says whether
+one is running; [`tools/cloudxr_session.py`](#the-cloudxr-service-status-start-stop) starts and stops it), and it opens only the cameras it is given with
 `--capture-camera NAME=DEVICE_ID`. The default station file (`--station-config`) is the shipped example, which
 requests three cameras, so the launcher refuses to start unless each one is given; use a station file whose
 `video_sources` name no CaptureServer cameras when the video comes from the Orin through LiveKit.
@@ -473,37 +483,32 @@ station file and the station's roles on the page must then name, and the bitrate
 saved by the page's Rectification tool) switches on the camera role of a bridged stream, the launcher plans that
 correction from the role's own installed lens calibration before anything is started, writes a remap table into its
 run directory and starts the bridge with `--gpu-step <stream>:rectify=<table>`. Each bridged stream is planned by
-itself, from its own role's calibration and saved choice, and has a table of its own. The video is then published, shown
-and recorded corrected, at the plan's output size, and every session recorded in the run says so: its
+itself, from its own role's calibration and saved choice, and has a table of its own. The video is then published,
+shown and recorded corrected, at the plan's output size, and every session recorded in the run says so: its
 `rectification.json` records the correction, its intrinsics file for that camera describes the corrected picture,
 and the lens it was corrected from is kept beside it. Where the plan states an oversample, the table makes a
 picture that many times the size and the bridge's downscale shrinks it to the output. A plan that cannot be built
-stops the start with the reason, for whichever camera it is; there is no fallback to uncorrected video, and no run in which one camera of several is left uncorrected without a word. `--no-rectify` publishes the video as received whatever the plan says, which calibrating a
-camera's lens needs. The camera role of each bridged stream is the station's saved assignment (a profile's only
-stream is `ego` unless it says otherwise); `--stream-role STREAM=ROLE` saves one for a station that has none yet,
-at a start that goes ahead and not at one that is refused. A start is refused when the flag contradicts the
-saved roles, when saving it would move a camera's lens file, which only the page does, and while a move of the
-lens files that the page began stands unfinished: the launcher then prints what ends it (see
-[`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md#which-camera-is-which)). A launch script that passes `--stream-role`
-at every start is refused in the same way once its roles cross lens files that name their cameras: drop the flag
-and assign the cameras on the page. A lens file that names another camera than the stream's stops the start; one
-that names no camera is applied with a `WARNING:` line that says how to settle whose it is, and stops nothing. The
-launcher writes a camera's name into no file. It tells the backend what it applied to each camera through a
-file named in `EGOCAP_STREAMS_STATE`. See
+stops the start with the reason, for whichever camera it is; there is no fallback to uncorrected video, and no run
+in which one camera of several is left uncorrected without a word. `--no-rectify` publishes the video as received
+whatever the plan says, which calibrating a camera's lens needs. The camera role of each bridged stream is the
+station's saved assignment (a profile's only stream is `ego` unless it says otherwise); `--stream-role STREAM=ROLE`
+saves one for a station that has none yet, at a start that goes ahead and not at one that is refused. A start is
+refused when the flag contradicts the saved roles, when saving it would move a camera's lens file, which only the
+page does, and while a move of the lens files that the page began stands unfinished: the launcher then prints what
+ends it (see [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md#which-camera-is-which)). A launch script that passes
+`--stream-role` at every start is refused in the same way once its roles cross lens files that name their cameras:
+drop the flag and assign the cameras on the page. A lens file that names another camera than the stream's stops the
+start; one that names no camera is applied with a `WARNING:` line that says how to settle whose it is, and stops
+nothing. The launcher writes a camera's name into no file. It tells the backend what it applied to each camera
+through a file named in `EGOCAP_STREAMS_STATE`. See
 [`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md#what-the-launcher-does-at-start) for the steps and the refusals, and
 its [Limits](CALIBRATION_TOOLS.md#limits) for what of this has and has not been run.
 
 Not yet verified on hardware:
 
-- **Three cameras through the launcher have been run on an Orin once, in one way.** On one station, through the
-  Argus backend, at one frame rate, published as received (not corrected), from the launcher to the page.
-  Everything else of the three-stream start was run against stand-ins for the programs it starts, and both example
-  profiles hold a placeholder for every station value. Not yet run on hardware: three cameras corrected live, each
-  with its own camera's calibration; the SIPL backend with three cameras; a recording of three cameras, and with
-  it that their takes are time-aligned; and what happens when one camera drops. A station still checks for itself
-  which stream is which camera, what its GPU carries with three decode, remap and encode pipelines, and what its
-  link between the Orin and the PC carries. [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md#not-yet-verified-on-hardware) says how
-  to check each.
+- **Three cameras through the launcher have been run on an Orin once, in one way.** What was and was
+  not run, and what a station must still check, is in
+  [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md#not-yet-verified-on-hardware), the one place it is kept.
 
 ### Integration boundary
 
@@ -526,6 +531,55 @@ that was already configured for another Python cannot be switched; remove it and
 [`capture_server/README.md`](capture_server/README.md) for exact setup and validated hardware.
 The backend and frontends are unchanged between mock and real mode — CaptureServer is the only
 process that differs.
+
+### The CloudXR service: status, start, stop
+
+Real tracking comes through a CloudXR service, which the headset connects to. CaptureServer does not start it: it
+attaches to the one that is running and fails its capture session when none is, and the launcher starts and stops
+none either. The service is started detached from the terminal, so one left by an earlier run keeps the headset,
+the GPU and its ports until it is stopped. `tools/cloudxr_session.py` shows, starts and stops it:
+
+```bash
+uv run python tools/cloudxr_session.py status    # is one running: its processes, ports, headset and log
+uv run python tools/cloudxr_session.py start     # start it in the background and wait until it is ready
+uv run python tools/cloudxr_session.py stop      # stop it, also one left by an earlier run
+uv run python tools/cloudxr_session.py restart   # stop, then start
+```
+
+- **`status`** changes nothing. It exits 0 when a runtime is serving and 3 when not, and then lists processes an
+  earlier run left behind.
+- **`start`** runs the service's own entry point, `python -m isaaccapture.cloudxr.service start --setup-oob
+  --usb-local` (the headset set up over its USB cable, as [`capture_server/README.md`](capture_server/README.md)
+  describes), from the built checkout in `ISAAC_ROOT` where that is set. What follows a bare `--` replaces those
+  options and is passed on as it is: `start -- --accept-eula --setup-oob --usb-local` the first time, to accept the
+  CloudXR license; `start -- --setup-oob` for a headset on Wi-Fi. It refuses when a service is already there, and
+  on a failure prints the end of the service's log.
+- **`stop`** lists the processes it would stop and asks; `--yes` skips the question, and where there is nobody to
+  ask (a script, a pipe) nothing is stopped without it. Run it without `--yes` first and read the list: the lines
+  marked `service`, `runtime` or `helper` are the processes that will be ended, together with what one that
+  outlasts the wait has started in the meantime (named under `killing:` when that happens). It signals the
+  service to end, kills what is still there after `--wait` seconds (20 by default), then checks that the processes
+  are gone, the runtime no longer answers and the headset's port is free. It exits 0 when nothing is left, 1 when
+  something could not be stopped (named), 4 when nothing was attempted.
+
+Only processes of the current user that are identified exactly are signalled: the service by its command line (the
+entry point above run by Python, serving the same install directory, `~/.cloudxr` unless
+`--cloudxr-install-dir` names another), its runtime, and what those started and kept in their process group. A
+service of another user or of another install directory is listed and left alone; so is anything whose command
+line merely contains the name, and a daemon the service started that detached itself (listed as `left running`).
+
+Do not run `stop` or `restart` from a shell that the service itself started, or from a program it started: the
+command never ends itself or anything it runs under, so there it stops nothing, says so, and exits 1. Use
+another terminal.
+
+Stopping or restarting the service while CaptureServer holds a capture session ends that session with an error:
+begin capture again once the service is back. When started with real capture, `tools/start_system.py` says
+whether a service is already running and names the command to stop or start it; it never stops one itself.
+
+Not yet verified on hardware: the tool was run only against stand-in processes with the service's command line,
+files and ports. Against a real service, on a station, these remain to be checked: `status` while it runs, with
+and without a headset; `stop` of a service left by an earlier run, and that the GPU is free afterwards; `start`,
+then the headset connecting; `restart` while CaptureServer runs.
 
 ## Both UIs
 
@@ -554,7 +608,7 @@ an environment variable:
 | `EGOCAP_CAPTURE_SERVER_URL` | Where to connect for tracking/camera data. See [`frontend/README.md`](frontend/README.md). |
 | `EGOCAP_DATA_DIR`, `EGOCAP_CALIBRATION_DIR` | Where configuration/calibration defaults live. See [`recording/README.md`](recording/README.md); the calibration files are made and installed with the [calibration tools](CALIBRATION_TOOLS.md). |
 | `EGOCAP_STREAMS_STATE` | The file in which `tools/start_system.py` tells the backend it starts what each bridged camera is published as, rectification included. Not set by hand in normal use. See [`backend/README.md`](backend/README.md). |
-| `EGOCAP_GLOVE_CALIBRATION_DIR` | The folder of the operators' glove calibration files, which must be the folder CaptureServer was started with (`--manus-calibration-dir`). `tools/start_system.py` gives both programs one folder (`--glove-calibration-dir`, by default `gloves/` under the calibration directory). See [`backend/README.md`](backend/README.md#gloves). |
+| `EGOCAP_GLOVE_CALIBRATION_DIR` | The folder of the operators' glove calibration files, which must be the folder CaptureServer was started with (`--manus-calibration-dir`). `tools/start_system.py` gives both programs one folder (`--glove-calibration-dir`, by default `gloves/` under the calibration directory) in a run that asks for the glove plugin or names the folder, and none to a run without gloves. See [`backend/README.md`](backend/README.md#gloves). |
 | `EGOCAP_TASK_FILES_DIR` | Which task-catalog directory the task-file API serves. See [`data/taskfiles/README.md`](data/taskfiles/README.md). |
 | `EGOCAP_RECORDINGS_ENABLED` | Turns on the recordings browser. See [`recordings_frontend/README.md`](recordings_frontend/README.md). |
 | `EGOCAP_ALLOWED_ORIGINS`, `EGOCAP_TRUSTED_HOSTNAMES` | Origin admission for the live `WS /api/session` connection. See [`backend/README.md`](backend/README.md). |

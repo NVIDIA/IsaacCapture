@@ -191,7 +191,8 @@ export function RecordingPanel({
   const [controlTyped, setControlTyped] = useState(false);
   const [maskedBox] = useState(() => canMaskText());
   // The box is on the page only while no token is entered, so one that comes back after the token was cleared
-  // (from here or from outside) is a new, empty box: it cannot show a value that was since rejected.
+  // (from here or from outside) is a new, empty box by itself. What does not follow by itself is the button
+  // beside it: "something is typed" is this panel's state and outlives the box, so it is put back here.
   useEffect(() => {
     if (controlToken === null) setControlTyped(false);
   }, [controlToken]);
@@ -337,11 +338,29 @@ export function RecordingPanel({
   // applies the fresh batch identity/context via the next observed
   // snapshot; rejection (e.g. a second tab's concurrent request against
   // the now-stale id) preserves the existing batch and shows the reason.
-  const handleNewBatch = useCallback(() => {
-    if (!eligibility.newBatch.allowed || batchId === null) return;
-    const target: RecordingBatchIdentity = { batchId };
-    void runCommand("restarting", () => actions.onNewBatch?.(target));
-  }, [eligibility, batchId, actions, runCommand]);
+  // What the batch is (real, or practice) is chosen here, as it starts, and by nothing afterwards. New batch
+  // and the `r` key start a batch of the kind the one before it was, so that no single press ends practice;
+  // the practice button starts practice, and ending it is a button of its own that asks first.
+  const inPractice = recordingSnapshot?.practice === true;
+  const [endingPractice, setEndingPractice] = useState(false);
+  const startBatch = useCallback(
+    (practice: boolean) => {
+      if (!eligibility.newBatch.allowed || batchId === null) return;
+      const target: RecordingBatchIdentity = { batchId };
+      void runCommand("restarting", () => actions.onNewBatch?.(target, practice));
+    },
+    [eligibility, batchId, actions, runCommand],
+  );
+  const handleNewBatch = useCallback(() => startBatch(inPractice), [startBatch, inPractice]);
+  const handleNewPracticeBatch = useCallback(() => startBatch(true), [startBatch]);
+  const confirmEndPractice = useCallback(() => {
+    setEndingPractice(false);
+    startBatch(false);
+  }, [startBatch]);
+  // The question belongs to the practice batch it was asked in: once the batch is a real one it is gone.
+  useEffect(() => {
+    if (!inPractice) setEndingPractice(false);
+  }, [inPractice]);
 
   // Recover and Discard of a pending take, of the open session or of an earlier one. "ok" only says the step
   // ran: what became of the take arrives in the snapshot and is shown as the last result.
@@ -722,6 +741,7 @@ export function RecordingPanel({
   // flight it reads "idle" even while the backend has a genuinely
   // interrupted take retained and blocking Record. Without this, the
   // panel showed "Idle" with no persistent indication that a take waits.
+  const practiceBatch = inPractice;
   const statusLabel =
     ui.phase === "idle" && recordingSnapshot?.episodePhase === "RECOVERY_REQUIRED"
       ? "Recovery required"
@@ -809,16 +829,19 @@ export function RecordingPanel({
           // Not a form element and not a password box: a browser would take those for a login and offer to save
           // the token, which with a signed-in profile leaves the station.
           <div className="recording-control-token-entry">
-            <label htmlFor="recording-control-token-input">Control token</label>
+            {/* The box's id says nothing of what it holds: a password manager reads ids as it reads names. */}
+            <label htmlFor="recording-control-entry">Control token</label>
             <div className="recording-control-token-row">
               <input
-                id="recording-control-token-input"
+                id="recording-control-entry"
                 ref={controlBoxRef}
                 {...secretBoxProps(maskedBox)}
                 onChange={(event) => setControlTyped(event.target.value.trim() !== "")}
                 onKeyDown={(event) => {
-                  // Enter sets the token, as it did when this was a form.
+                  // Enter sets the token, as it did when this was a form. An Enter that confirms an input
+                  // method's composition belongs to the composition and sets nothing.
                   if (event.key === "Enter") {
+                    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
                     event.preventDefault();
                     enterControlToken();
                   }
@@ -845,12 +868,27 @@ export function RecordingPanel({
             </button>
           </p>
         )}
+        {/* Standing for as long as the batch is a practice batch, so that no real data is recorded into it by
+            mistake. */}
+        {practiceBatch && (
+          <PracticeBatchChip
+            asking={endingPractice}
+            held={eligibility.newBatch.allowed ? null : (eligibility.newBatch.reason ?? null)}
+            onAsk={() => setEndingPractice(true)}
+            onConfirm={confirmEndPractice}
+            onStay={() => setEndingPractice(false)}
+          />
+        )}
         <p className="recording-status">
           <span className="recording-status-phase">{statusLabel}</span>
           <span className="recording-status-fact">
             Episode: {recordingSnapshot === null ? "—" : (recordingSnapshot.currentEpisodeId ?? "none")}
           </span>
-          <span className="recording-status-fact">Saved: {recordingSnapshot?.savedCount ?? "—"}</span>
+          {/* The batch's own count, which starts again with every batch. In a practice batch it counts practice
+              takes, and says so: none of them is data that is delivered. */}
+          <span className="recording-status-fact">
+            {practiceBatch ? "Practice takes saved" : "Saved"}: {recordingSnapshot?.savedCount ?? "—"}
+          </span>
           {elapsedMs !== null && <span className="recording-status-fact recording-status-elapsed">Elapsed: {formatElapsed(elapsedMs)}</span>}
           <span className="recording-status-task">
             Task: {recordingSnapshot === null ? "—" : recordingSnapshot.taskText || "unset"}
@@ -963,6 +1001,19 @@ export function RecordingPanel({
           >
             New batch (<kbd>r</kbd>)
           </button>
+          {/* The other way to start a batch: every take recorded in it is practice and stays on the station.
+              In a practice batch New batch already starts another one, so the button is not shown. */}
+          {!practiceBatch && (
+            <button
+              type="button"
+              className="recording-button recording-button--secondary"
+              onClick={handleNewPracticeBatch}
+              disabled={!eligibility.newBatch.allowed}
+              title={eligibility.newBatch.reason ?? PRACTICE_BATCH_HINT}
+            >
+              New practice batch
+            </button>
+          )}
         </div>
         {ui.feedback !== null && !takeShown && (
           <p className="recording-feedback" role="status">
@@ -971,6 +1022,40 @@ export function RecordingPanel({
         )}
       </div>
     </section>
+  );
+}
+
+/** What the practice button does, said on hover while nothing holds it. */
+const PRACTICE_BATCH_HINT = "Starts a batch for learning or a rehearsal: its takes are recorded and checked as usual, stay on this station and are never uploaded.";
+
+/** What ending practice is asked with: said before the press that makes the next takes data. */
+export const END_PRACTICE_QUESTION = "End practice? Takes recorded from now on are data: they are uploaded like every other take.";
+
+/** The standing mark of a practice batch: what it is, and the one way out of it. Shown for as long as the batch
+ * that is being recorded into is a practice batch. Ending practice takes two presses: End practice asks, in
+ * words that say what follows, and only the answer sends the command. `held` is why a batch cannot be ended now
+ * (a take is being recorded), which holds the way out as it holds New batch. */
+export function PracticeBatchChip({ asking, held, onAsk, onConfirm, onStay }: { asking: boolean; held: string | null; onAsk: () => void; onConfirm: () => void; onStay: () => void }) {
+  return (
+    <div className="practice-chip" role="status">
+      <span className="practice-chip-word">Practice batch</span>
+      <span className="practice-chip-note">Takes recorded now stay on this station and are never uploaded. New batch starts another practice batch.</span>
+      {asking ? (
+        <span className="practice-chip-question">
+          {END_PRACTICE_QUESTION}
+          <button type="button" className="recording-button recording-button--secondary recording-button--small" onClick={onConfirm} disabled={held !== null} title={held ?? undefined}>
+            End practice and record data
+          </button>
+          <button type="button" className="recording-button recording-button--secondary recording-button--small" onClick={onStay}>
+            Stay in practice
+          </button>
+        </span>
+      ) : (
+        <button type="button" className="recording-button recording-button--secondary recording-button--small" onClick={onAsk} disabled={held !== null} title={held ?? undefined}>
+          End practice
+        </button>
+      )}
+    </div>
   );
 }
 

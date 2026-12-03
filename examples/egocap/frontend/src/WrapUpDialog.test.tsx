@@ -66,6 +66,8 @@ function renderDialog(overrides: Partial<WrapUpDialogProps> = {}, backend = fake
 const region = (name: string) => screen.findByRole("region", { name });
 const notesField = (card: HTMLElement) => within(card).getByLabelText("Notes") as HTMLTextAreaElement;
 
+const TWO_STUDIOS = "The takes in session_nothing_kept carry more than one studio (Larder, Pantry). If a studio correction was interrupted, correct the studio again.";
+
 describe("WrapUpDialog", () => {
   it("renders nothing while closed and does not fetch", () => {
     const { backend } = renderDialog({ open: false });
@@ -153,7 +155,7 @@ describe("WrapUpDialog", () => {
     const [session] = DAY_REPORT_FIXTURE.report.sessions;
     const tally = { ...session.by_disposition, kept: { count: 1, seconds: 3_600 }, archived: { count: 1, seconds: 125 } };
     const odd = { ...session, by_disposition: tally, episodes: [session.episodes[0], { ...session.episodes[1], disposition: "archived" }] };
-    renderDialog({}, fakeBackend({ ...DAY_REPORT_FIXTURE, report: { ...DAY_REPORT_FIXTURE.report, totals: { episodes: 2, seconds: 3_725, by_disposition: tally }, sessions: [odd] } }));
+    renderDialog({}, fakeBackend({ ...DAY_REPORT_FIXTURE, report: { ...DAY_REPORT_FIXTURE.report, totals: { ...DAY_REPORT_FIXTURE.report.totals, episodes: 2, seconds: 3_725, by_disposition: tally }, sessions: [odd] } }));
     const tiles = within(await region("Takes")).getAllByRole("listitem");
     expect(tiles[0].textContent).toBe("1Kept1h 00m");
     expect(tiles[tiles.length - 1].textContent).toBe("1Unknown (archived)2m 05snot recognised by this page");
@@ -654,7 +656,7 @@ describe("correcting a task", () => {
               { ...session.episodes[1], location: "Bathroom/2026-03-09-08-40-00/episode_0" },
             ],
           },
-          { ...session, session_id: "session_nothing_kept", started_at: null, episodes: [session.episodes[3]], problems: ["episode_9.json: unsupported manifest"] },
+          { ...session, session_id: "session_nothing_kept", started_at: null, episodes: [session.episodes[3]], problems: ["episode_9.json: unsupported manifest"], notes: [TWO_STUDIOS] },
         ],
       },
     };
@@ -682,6 +684,8 @@ describe("correcting a task", () => {
     expect(Array.from(sessions.querySelectorAll(".wrap-up-correction legend")).map((legend) => legend.textContent)).toEqual(["Correct a task", "Correct the studio"]);
     expect(within(sessions).getByText("session_nothing_kept")).toBeTruthy();
     expect(within(sessions).getByText("Take record not counted: episode_9.json: unsupported manifest")).toBeTruthy();
+    // A note of the backend's is shown as it came, not as an uncounted record.
+    expect(within(sessions).getByText(TWO_STUDIOS)).toBeTruthy();
   });
 
   it("says where each take is recorded as soon as one is held outside its session, even in a single group", async () => {
@@ -1544,5 +1548,41 @@ describe("upload at the end of the day", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("counts practice takes in a tile of their own and marks each one in its session", async () => {
+    const [session] = DAY_REPORT_FIXTURE.report.sessions;
+    const practice = { count: 2, seconds: 131 };
+    const upload = { state: "practice", at: null, word: "Practice: never uploaded" };
+    const marked = {
+      ...session,
+      by_disposition: { ...session.by_disposition, kept: { count: 0, seconds: 0 }, flagged: { count: 0, seconds: 0 } },
+      practice,
+      episodes: [{ ...session.episodes[1], practice: true, upload }, { ...session.episodes[2], practice: true, upload }, { ...session.episodes[3], upload: null }],
+    };
+    const totals = { ...DAY_REPORT_FIXTURE.report.totals, episodes: 1, seconds: 3, practice };
+    renderDialog({}, fakeBackend({ ...DAY_REPORT_FIXTURE, report: { ...DAY_REPORT_FIXTURE.report, totals, sessions: [marked] } }));
+    const takes = await region("Takes");
+    expect(within(takes).getByText("1 take, 0m 03s recorded. Also 2 practice takes, 2m 11s: not counted here and never uploaded.")).toBeTruthy();
+    const tiles = within(takes).getAllByRole("listitem");
+    expect(tiles[tiles.length - 1].textContent).toBe("2Practice2m 11snever uploaded, not counted above");
+    const sessions = await region("Sessions");
+    expect(within(sessions).getByText(/1 rejected · .*2 practice$/)).toBeTruthy();
+    const rows = within(sessions).getAllByRole("row");
+    expect(rows[1].querySelectorAll("td")[1].textContent).toBe("Practice: Kept");
+    expect(rows[2].querySelectorAll("td")[1].textContent).toBe("Practice: Flagged");
+    expect(rows[3].querySelectorAll("td")[1].textContent).toBe("Rejected, media removed");
+    expect(within(rows[1]).getByText("Practice: never uploaded")).toBeTruthy();
+  });
+
+  it("shows no practice tile and says nothing of practice on a day without practice takes", async () => {
+    renderDialog();
+    const takes = await region("Takes");
+    expect(takes.textContent).not.toMatch(/ractice/);
+    expect((await region("Sessions")).textContent).not.toMatch(/ractice/);
+    const one = { ...DAY_REPORT_FIXTURE.report.totals, practice: { count: 1, seconds: 5 } };
+    cleanup();
+    renderDialog({}, fakeBackend({ ...DAY_REPORT_FIXTURE, report: { ...DAY_REPORT_FIXTURE.report, totals: one } }));
+    expect(within(await region("Takes")).getByText(/Also 1 practice take, 0m 05s: not counted here/)).toBeTruthy();
   });
 });
