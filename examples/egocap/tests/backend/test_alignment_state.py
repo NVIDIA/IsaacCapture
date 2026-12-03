@@ -36,17 +36,15 @@ from egocap_web.auto_align import AutoAligner
 from egocap_web.recording_command import RecordingContext
 from egocap_web.station_uptime import UptimeLog
 from recording_service import QcDecision
-from tests.backend.test_auto_align import (  # noqa: F401
-    _result,
-    _stub_calls,
-    _until,
-    _write_session_manifest,
-    stub_tool,
-)
+from tests.backend import test_auto_align
+from tests.backend.test_auto_align import _result, _stub_calls, _until, _write_session_manifest
 from tests.recording.unit.test_align_kept_episode import INDEX, build_raw, make_manifest
 
 TOKEN = "t" * 43
 TODAY = datetime.date.today().isoformat()
+
+#: The stand-in for the aligner's tool, and the log of what it was run with: the worker's own tests' fixture.
+stub_tool = test_auto_align.stub_tool
 
 
 def _state(aligner: AutoAligner, root: Path, session: str, index: int) -> dict | None:
@@ -163,7 +161,7 @@ def test_a_failure_record_counts_attempts_and_one_that_cannot_be_read_still_says
     assert read_failure(final) is None
 
 
-async def test_a_failed_take_says_so_after_a_restart_with_the_attempts_counted_across_runs(tmp_path, stub_tool):  # noqa: F811
+async def test_a_failed_take_says_so_after_a_restart_with_the_attempts_counted_across_runs(tmp_path, stub_tool):
     _write_session_manifest(tmp_path, "crash", 0)
     for attempts in (1, 2):
         aligner = AutoAligner(tmp_path, "head")
@@ -178,7 +176,7 @@ async def test_a_failed_take_says_so_after_a_restart_with_the_attempts_counted_a
         assert "exited with status" not in json.dumps(state)
 
 
-async def test_a_refused_take_says_so_after_a_restart_and_is_not_counted_as_a_failure(tmp_path, stub_tool):  # noqa: F811
+async def test_a_refused_take_says_so_after_a_restart_and_is_not_counted_as_a_failure(tmp_path, stub_tool):
     _write_session_manifest(tmp_path, "bad", 0)
     note_failure(tmp_path / "bad" / "episode_0", alignment_state.STOPPED)
     aligner = AutoAligner(tmp_path, "head")
@@ -191,7 +189,7 @@ async def test_a_refused_take_says_so_after_a_restart_and_is_not_counted_as_a_fa
     assert read_failure(tmp_path / "bad" / "episode_0") is None
 
 
-async def test_a_take_that_is_aligned_after_a_failure_keeps_no_failure_record(tmp_path, stub_tool):  # noqa: F811
+async def test_a_take_that_is_aligned_after_a_failure_keeps_no_failure_record(tmp_path, stub_tool):
     _write_session_manifest(tmp_path, "good", 0)
     note_failure(tmp_path / "good" / "episode_0", alignment_state.STOPPED)
     aligner = AutoAligner(tmp_path, "head")
@@ -202,7 +200,7 @@ async def test_a_take_that_is_aligned_after_a_failure_keeps_no_failure_record(tm
     assert read_failure(tmp_path / "good" / "episode_0") is None
 
 
-async def test_the_take_in_hand_is_aligning_and_the_queued_one_waits(tmp_path, stub_tool):  # noqa: F811
+async def test_the_take_in_hand_is_aligning_and_the_queued_one_waits(tmp_path, stub_tool):
     _write_session_manifest(tmp_path, "hang", 0)
     _write_session_manifest(tmp_path, "later", 0)
     aligner = AutoAligner(tmp_path, "head")
@@ -257,7 +255,7 @@ def test_the_last_kept_take_is_told_without_a_file_read_and_only_under_its_own_i
     assert aligner.last_take_state("ep4") is None
 
 
-async def test_the_last_kept_take_follows_the_worker_from_waiting_to_what_the_disk_says(tmp_path, stub_tool):  # noqa: F811
+async def test_the_last_kept_take_follows_the_worker_from_waiting_to_what_the_disk_says(tmp_path, stub_tool):
     seen = []
     for name, expected in (("good", ALIGNED), ("bad", REFUSED), ("crash", FAILED)):
         aligner = AutoAligner(tmp_path, "head")
@@ -270,7 +268,7 @@ async def test_the_last_kept_take_follows_the_worker_from_waiting_to_what_the_di
     assert seen == [ALIGNED, REFUSED, FAILED]
 
 
-async def test_the_last_kept_take_reads_aligning_while_its_child_runs(tmp_path, stub_tool):  # noqa: F811
+async def test_the_last_kept_take_reads_aligning_while_its_child_runs(tmp_path, stub_tool):
     aligner = AutoAligner(tmp_path, "head")
     aligner.submit(_result(index=1, final_path=tmp_path / "hang" / "episode_1"))
     task = asyncio.create_task(aligner.run())

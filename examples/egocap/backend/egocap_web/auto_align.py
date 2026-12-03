@@ -16,6 +16,12 @@ unreadable manifest) is tried again at every start. The log line of an aligned e
 summary: the frames kept, and how much camera lag was taken off the cameras' times (the lag the session's
 head-camera extrinsics state).
 
+A take whose attempt failed is tried again by itself: after a wait that doubles with each failure, up to a cap,
+and for a bounded number of attempts (the constants are alignment_state.py's), after which it stays failed until
+someone asks for it again or the backend is next started. A refused take is never tried again by itself. A retry
+is an alignment like any other: it runs in the same low-priority child, one at a time, and does not wait for a
+take being recorded any more than the alignment of the take before it does.
+
 What became of each take is read back from the folder of copies (alignment_state.py): the copy, the refusal
 marker, and a record this worker writes there when an attempt fails for a cause that is not the take's. The
 worker keeps no list of outcomes of its own; it only says which take it has in hand and which are queued.
@@ -54,6 +60,8 @@ _ALIGN_TOOL = Path(__file__).resolve().parents[2] / "recording" / "tools" / "ali
 _STALE_STAGING_SECONDS = 24 * 3600
 #: How soon the worker looks again when a correction holds the session it is about to align.
 _LOCK_RETRY_SECONDS = 0.2
+#: How often the worker looks for a failed take whose next try has come.
+_RETRY_LOOK_SECONDS = 15.0
 #: The tool's exit statuses that are not the take's fault, and the kind of failure each is filed as. Every
 #: other status but 0 and 1 (a child that was killed or broke) is filed as a stopped aligner.
 _FAILURE_KINDS = {2: alignment_state.RECORD_UNREADABLE, 3: alignment_state.NEWER_SOFTWARE}
@@ -108,6 +116,9 @@ class AutoAligner:
         # a take's state. Everything else about a take is read from the folder of copies.
         self._queued: set[Path] = set()
         self._current: Path | None = None
+        # The takes whose attempt failed in this run, to look at when their next try comes. Only where to
+        # look: when a take is due, and how often it failed, is read from its record each time.
+        self._failed: dict[Path, _Job] = {}
         # The last kept take this run was told of, with its state as last read: the page shows it under the
         # take's outcome, and the event loop that sends it reads no file.
         self._last: tuple[str, Path, dict[str, Any]] | None = None
@@ -218,12 +229,54 @@ class AutoAligner:
         return jobs
 
     async def run(self) -> None:
-        """Re-queue unfinished work, then align queued episodes until cancelled; failures never stop the worker."""
+        """Re-queue unfinished work, then align queued episodes, and try failed ones again when they are due,
+        until cancelled; failures never stop the worker."""
         try:
             for job in await asyncio.to_thread(self.scan):
                 self._enqueue(job)
         except Exception as exc:  # noqa: BLE001 - recovery is best effort; live episodes are still aligned
             logger.warning("time-alignment recovery failed: %s", exc)
+        # The retries end with this task, and this task ends only once the alignment in hand has been stopped:
+        # a shutdown that cancels it must find no child left when the cancellation returns.
+        retries = asyncio.create_task(self._retry_when_due())
+        try:
+            await self._work()
+        finally:
+            retries.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await retries
+
+    async def _retry_when_due(self) -> None:
+        """Queue each failed take again once its wait is over, for as long as the worker runs."""
+        while True:
+            await asyncio.sleep(_RETRY_LOOK_SECONDS)
+            try:
+                for job in await asyncio.to_thread(self._due):
+                    self._enqueue(job)
+            except Exception as exc:  # noqa: BLE001 - a look that failed is made again at the next one
+                logger.warning("the failed alignments could not be looked at: %s", type(exc).__name__)
+
+    def _due(self) -> list[_Job]:
+        """The takes that failed in this run and whose next try has come. A take that has a copy or a refusal
+        by now is no longer looked at; one that used up its attempts stays listed and is never due. Blocking
+        file work."""
+        due = []
+        now = time.time()
+        for final, job in list(self._failed.items()):
+            if final in self._queued:
+                continue
+            if job.aligned.is_dir() or job.refused_marker.exists():
+                self._failed.pop(final, None)
+                continue
+            failure = alignment_state.read_failure(final)
+            # No record: someone removed it by hand, which asks for the take as "Align again" does.
+            again = now if failure is None else alignment_state.next_try(failure)
+            if again is not None and again <= now:
+                due.append(job)
+        return due
+
+    async def _work(self) -> None:
+        """Align queued episodes, one at a time, in the order they were queued."""
         while True:
             job = await self._queue.get()
             self._current = job.final
@@ -242,6 +295,7 @@ class AutoAligner:
             await asyncio.to_thread(self._refresh_last, job.final)
             await self._align_holding(job)
             # A copy ends the count of failed attempts, as a refusal does.
+            self._failed.pop(job.final, None)
             await asyncio.to_thread(alignment_state.clear_failure, job.final)
         except Exception as exc:  # noqa: BLE001 - one episode's failure must not end the worker
             logger.warning("%s episode %d was not time-aligned: %s", job.session_id, job.episode_index, exc)
@@ -254,11 +308,16 @@ class AutoAligner:
         kind = exc.kind if isinstance(exc, _NotAligned) else alignment_state.NOT_STARTED
         try:
             if refused:
+                self._failed.pop(job.final, None)
                 await asyncio.to_thread(alignment_state.clear_failure, job.final)
             else:
                 await asyncio.to_thread(alignment_state.note_failure, job.final, kind)
+                # Listed only once its record is written: the record is what bounds the tries.
+                self._failed[job.final] = job
         except OSError as failure:
             # The take is left as it is: with no record it reads as waiting, and the next start takes it.
+            # It is not tried again in this run, since nothing would count the tries.
+            self._failed.pop(job.final, None)
             logger.warning(
                 "%s episode %d: the failed alignment could not be recorded: %s",
                 job.session_id,

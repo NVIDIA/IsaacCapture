@@ -8,7 +8,8 @@ A take's state is one of six words. ``aligned``: its copy lies in the folder of 
 ``refused``: the aligner decided the take cannot be aligned and left a marker there with its reason; that is
 a decision about the take, the same every time, and nothing tries it again by itself. ``failed``: an attempt
 did not finish for a cause that is not the take's (it took too long, its record could not be read, the
-software is older than a file of the session), and a record there counts the attempts. ``aligning`` and
+software is older than a file of the session), and a record there counts the attempts; it is tried again
+after a wait that doubles with each failure, up to a cap and a number of attempts. ``aligning`` and
 ``waiting``: the worker has it in hand or queued. ``not_needed``: a take that is never aligned, one the
 capture checks marked bad or one recorded without the timing evidence the aligner goes by.
 
@@ -55,6 +56,7 @@ __all__ = [
     "kept_for_alignment",
     "manifest_alignment",
     "manifest_final",
+    "next_try",
     "note_failure",
     "read_failure",
     "refused_marker",
@@ -100,6 +102,14 @@ FAILURE_SENTENCES = {
     STOPPED: "The aligner stopped before it had finished.",
     NOT_STARTED: "The aligner could not be started.",
 }
+
+#: How long after its first failed attempt a take is tried again; each later wait is twice the one before.
+RETRY_FIRST_WAIT_SECONDS = 60.0
+#: The longest wait between two attempts, however many have failed.
+RETRY_WAIT_CAP_SECONDS = 900.0
+#: How many attempts may fail before a take stays failed until someone asks for it again or the backend is
+#: next started. With the waits above that is about half an hour of trying.
+MAX_ATTEMPTS = 6
 
 #: Said of a refusal whose marker holds no sentence fit to show: a path, several lines, or nothing.
 REFUSED_UNSAID = "The aligner refused this take; the backend log says why."
@@ -156,6 +166,15 @@ def read_failure(final: Path) -> Failure | None:
         return Failure(STOPPED, 1, written)
 
 
+def next_try(failure: Failure) -> float | None:
+    """When the take is tried again by itself, in seconds since the epoch: the first wait after the first
+    failure, doubled for each failure since, never longer than the cap. None once ``MAX_ATTEMPTS`` have
+    failed: the take then stays failed until someone asks for it again or the backend is next started."""
+    if failure.attempts >= MAX_ATTEMPTS:
+        return None
+    return failure.at + min(RETRY_FIRST_WAIT_SECONDS * 2 ** (failure.attempts - 1), RETRY_WAIT_CAP_SECONDS)
+
+
 def note_failure(final: Path, kind: str, now: float | None = None) -> Failure:
     """Count one more failed attempt for the take at ``final`` and return the record as written. The file is
     replaced whole, so a reader never sees half of one."""
@@ -202,6 +221,11 @@ def _clock(at: float) -> str:
     return datetime.datetime.fromtimestamp(at).strftime("%H:%M")
 
 
+def _stamp(at: float) -> str:
+    """A moment as the replies carry it: this computer's time with its offset, to the second."""
+    return datetime.datetime.fromtimestamp(at).astimezone().isoformat(timespec="seconds")
+
+
 def stated(state: str, reason: str | None = None, **more: Any) -> dict[str, Any]:
     """One take's state as the page is sent it. ``again`` is whether "Align again" applies: to a take that
     failed or was refused, and to no other."""
@@ -219,12 +243,21 @@ def stated(state: str, reason: str | None = None, **more: Any) -> dict[str, Any]
 
 
 def _failed(failure: Failure) -> dict[str, Any]:
-    """The answer for a take whose last attempt failed: why, how many times it was tried, and that it is
-    tried again when the backend next starts."""
+    """The answer for a take whose last attempt failed: why, how many times it was tried, and when it is
+    tried next, or that it is not until someone asks."""
     times = "once" if failure.attempts == 1 else f"{failure.attempts} times"
-    note = f"Tried {times}, last at {_clock(failure.at)}. It is tried again when the backend next starts."
-    reason = FAILURE_SENTENCES.get(failure.kind, FAILURE_SENTENCES[STOPPED])
-    return stated(FAILED, reason, attempts=failure.attempts, note=note)
+    again = next_try(failure)
+    if again is None:
+        then = "It is not tried again until Align again is pressed or the backend is next started."
+    else:
+        then = f"Next try at {_clock(again)}."
+    return stated(
+        FAILED,
+        FAILURE_SENTENCES.get(failure.kind, FAILURE_SENTENCES[STOPPED]),
+        attempts=failure.attempts,
+        next_try_at=None if again is None else _stamp(again),
+        note=f"Tried {times}, last at {_clock(failure.at)}. {then}",
+    )
 
 
 def take_alignment(final: Path, *, kept: bool, index_source: str, busy: str | None = None) -> dict[str, Any]:

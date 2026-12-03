@@ -53,6 +53,8 @@ if "bad" in group.name:
     sys.exit(1)
 if "crash" in group.name:
     sys.exit(3)
+if "flaky" in group.name and not Path(os.environ["STUB_LOG"] + ".ok").exists():
+    sys.exit(2)
 if "says" in group.name:
     print(f"aligned episode_{slot}: 46 of 48 frames, no camera lag taken off")
 (group.with_name(group.name + "_aligned") / f"episode_{slot}").mkdir(parents=True)
