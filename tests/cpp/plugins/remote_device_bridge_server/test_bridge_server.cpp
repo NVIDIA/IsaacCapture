@@ -737,6 +737,30 @@ TEST_CASE("A session factory slower than the peer timeout does not end the sessi
     CHECK(bridge.count("peer timeout") == 0);
 }
 
+TEST_CASE("A push that blocks longer than the peer timeout does not drop the client", "[remote_device_bridge][unit]")
+{
+    // The run thread is inside the push for 4 s; the client's 3 s peer timeout must still see the bridge's heartbeats.
+    g_fake.first_push_delay_ms = 4000;
+    BridgeProcess bridge;
+    g_fake = {};
+    std::unique_ptr<RemotePluginSession> client = connect(bridge.port(), "slow_push");
+    auto hand = client->create_hand_tracking_push_channel(XR_HAND_LEFT_EXT);
+    bool stayed = true;
+    {
+        const Streamer streamer(*hand);
+        const auto end = std::chrono::steady_clock::now() + Ms(5500);
+        while (std::chrono::steady_clock::now() < end)
+        {
+            stayed = stayed && client->connected();
+            std::this_thread::sleep_for(Ms(10));
+        }
+    }
+    INFO("bridge log:\n" << bridge.log());
+    CHECK(stayed);
+    CHECK(bridge.count("push hand left") >= 50); // pushes resumed after the slow one
+    CHECK(bridge.count("peer timeout") == 0);
+}
+
 TEST_CASE("Killing one client process leaves the bridge and the other clients running", "[remote_device_bridge][unit]")
 {
     BridgeProcess bridge;

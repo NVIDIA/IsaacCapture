@@ -245,7 +245,7 @@ public:
             }
 
             const int64_t now_ns = core::os_monotonic_now_ns();
-            if (now_ns - m_last_recv_ns > kPeerTimeout.count())
+            if (now_ns - m_last_recv_ns.load() > kPeerTimeout.count())
             {
                 logger()->warn("{} no frames from the client within the peer timeout; closing", m_tag);
                 return;
@@ -274,7 +274,7 @@ public:
                 }
             }
             poll_pings(now_ns);
-            if (now_ns - m_last_send_ns > kHeartbeatPeriod.count())
+            if (now_ns - m_last_send_ns.load() > kHeartbeatPeriod.count())
             {
                 send(protocol::FrameType::Heartbeat, protocol::kSessionChannelId, {});
             }
@@ -384,7 +384,7 @@ private:
         }
         // The client sends nothing while it waits for HELLO_ACK, so the peer timeout starts now, not at HELLO: the
         // session factory above may take longer than kPeerTimeout (an OpenXR session waiting for a headset).
-        m_last_recv_ns = core::os_monotonic_now_ns();
+        m_last_recv_ns.store(core::os_monotonic_now_ns());
         if (m_options.clock_source == ClockSource::TwoWay)
         {
             m_pings.emplace(core::os_monotonic_now_ns());
@@ -399,6 +399,7 @@ private:
         {
             std::vector<uint8_t> bytes;
             const ReceiveResult result = m_transport->receive(bytes, kReceivePoll);
+            heartbeat_if_idle();
             if (result == ReceiveResult::Timeout)
             {
                 continue;
@@ -413,6 +414,9 @@ private:
                 break;
             }
             Received received{ {}, core::os_monotonic_now_ns() };
+            // Liveness follows what arrives, not what has been applied: a push that holds the run thread must not
+            // make the frames queued behind it count as missing.
+            m_last_recv_ns.store(received.t_recv_ns);
             try
             {
                 received.frame = protocol::split_frame(std::move(bytes));
@@ -505,7 +509,6 @@ private:
     void note_received(const protocol::FrameHeader& header, int64_t t_recv_ns)
     {
         m_clock.add_sample(header.t_send_monotonic_ns, t_recv_ns);
-        m_last_recv_ns = t_recv_ns;
     }
 
     //! Set while OPEN_PULL is open and HELLO declared a wrist source; owned by m_session.
@@ -815,16 +818,40 @@ private:
     //! client's last frames still apply) or kSendFailureGrace has passed.
     void send(protocol::FrameType type, uint16_t channel_id, const std::vector<uint8_t>& payload)
     {
-        if (m_send_failed)
+        const std::lock_guard<std::mutex> lock(m_send_mutex);
+        send_locked(type, channel_id, payload);
+    }
+
+    //! Reader thread: a HEARTBEAT when nothing went out for kHeartbeatPeriod, which is when the run thread is held up
+    //! (an OpenXR push that blocks), so the client's peer timeout does not drop a link that is fine. Skipped while
+    //! the run thread is sending.
+    void heartbeat_if_idle()
+    {
+        if (core::os_monotonic_now_ns() - m_last_send_ns.load() <= kHeartbeatPeriod.count())
+        {
+            return;
+        }
+        const std::unique_lock<std::mutex> lock(m_send_mutex, std::try_to_lock);
+        if (lock.owns_lock())
+        {
+            send_locked(protocol::FrameType::Heartbeat, protocol::kSessionChannelId, {});
+        }
+    }
+
+    //! Under m_send_mutex.
+    void send_locked(protocol::FrameType type, uint16_t channel_id, const std::vector<uint8_t>& payload)
+    {
+        if (m_send_failed.load())
         {
             return;
         }
         std::vector<uint8_t> frame = protocol::encode_frame(type, channel_id, payload);
-        m_last_send_ns = core::os_monotonic_now_ns();
-        protocol::stamp_header(frame, m_next_seq++, m_last_send_ns);
+        const int64_t now_ns = core::os_monotonic_now_ns();
+        m_last_send_ns.store(now_ns);
+        protocol::stamp_header(frame, m_next_seq++, now_ns);
         if (!m_transport->send(frame.data(), frame.size()))
         {
-            m_send_failed = true;
+            m_send_failed.store(true);
         }
     }
 
@@ -878,9 +905,10 @@ private:
     std::vector<int64_t> m_ages_ns; //!< since the last status line
     bool m_csv_failed = false; //!< warned once
     const SampleCsv* m_csv = nullptr; //!< the parent's --stats-csv file, inherited across fork(); null without it
-    uint32_t m_next_seq = 0;
-    int64_t m_last_send_ns = 0;
-    int64_t m_last_recv_ns = 0;
+    std::mutex m_send_mutex; //!< one sender at a time: the run thread, or the reader's idle heartbeat
+    uint32_t m_next_seq = 0; //!< under m_send_mutex
+    std::atomic<int64_t> m_last_send_ns{ 0 };
+    std::atomic<int64_t> m_last_recv_ns{ 0 }; //!< set by the reader as frames arrive (and once at HELLO_ACK)
     Counters m_counts;
     Counters m_logged; //!< m_counts at the previous status line
 
@@ -892,7 +920,7 @@ private:
     size_t m_queue_max = 0; //!< longest m_queue since the last status line
     std::atomic<bool> m_reader_closed{ false };
     std::atomic<bool> m_done{ false };
-    bool m_send_failed = false; //!< run thread only (the handshake runs on it too)
+    std::atomic<bool> m_send_failed{ false };
 };
 
 //! Runs one client to completion in the forked child; false after a fatal error.
