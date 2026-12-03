@@ -54,6 +54,7 @@ class _Config:
         self.async_sba = True
         self.sync_mode = False
         self.throttling_time_ms = 0
+        self.max_map_size = 300
 
 
 class _Tracker:
@@ -101,7 +102,14 @@ def test_slam_keeps_bundle_adjustment_and_loop_closure_on_one_side(fake_cuvslam,
     tracker = pose_cuvslam.make_tracker(_frame(), "slam", sync=sync)
     assert tracker.slam.sync_mode is sync
     assert tracker.odom.async_sba is (not sync)
-    assert (tracker.slam.throttling_time_ms > 0) is sync
+
+
+@pytest.mark.parametrize("sync", [False, True])
+def test_slam_keeps_a_small_map_and_spaces_its_loop_closures(fake_cuvslam, sync):
+    tracker = pose_cuvslam.make_tracker(_frame(), "slam", sync=sync)
+    # cuVSLAM 17.0.1 never returns from pruning a map of 20 keyframes or fewer.
+    assert 20 < tracker.slam.max_map_size < 300
+    assert tracker.slam.throttling_time_ms > 0
 
 
 def test_another_cuvslam_api_is_refused_with_the_fetch_command(monkeypatch):

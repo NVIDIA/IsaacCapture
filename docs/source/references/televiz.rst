@@ -495,6 +495,21 @@ February 25, 2026, which includes a restriction to NVIDIA Platforms; ``--accept-
 it. This example's Apache-2.0 license does not apply to cuVSLAM. Read
 :ref:`televiz-external-materials` before running the script.
 
+.. _televiz-tracker-modes:
+
+Tracker modes
+^^^^^^^^^^^^^
+
+``pose.mode`` chooses how cuVSLAM tracks the camera:
+
+- ``slam``, the default, is visual odometry with loop closure, which keeps the orientation from
+  drifting: with the drawn room it stays within a degree over 15 minutes. The example limits
+  cuVSLAM's map to 40 keyframes and closes a loop every two seconds at most. cuVSLAM 17.0.1 holds
+  a tracking call while it optimizes the map after a loop closure: a few milliseconds at this
+  size, and more than a second at cuVSLAM's own limit of 300 keyframes.
+- ``vo`` is visual odometry alone. The tracked orientation drifts, one to two degrees a minute
+  with the drawn room, and a recenter puts the picture back in front of you.
+
 .. _televiz-configuration:
 
 Configuration
@@ -689,6 +704,11 @@ Troubleshooting
   ``render.composition: builtin``.
 - **"[MuJoCo] OpenGL error 0x502 in or before mjr_makeContext"** — the drawn room can log this
   once at start. The room is still drawn; judge by the rates that follow.
+- **The picture hitches every few seconds** — the config sets ``pose.sync: true``, which closes
+  loops on the tracking thread and holds a tracking call for a few hundredths of a second. Set
+  it to ``false``.
+- **The picture is no longer where the camera looks** — with ``pose.mode: vo`` the orientation
+  drifts; recenter, or see :ref:`televiz-tracker-modes`.
 - **Not sure which stage is slow?** — run with ``--stats 5`` and read
   :ref:`televiz-statistics`.
 

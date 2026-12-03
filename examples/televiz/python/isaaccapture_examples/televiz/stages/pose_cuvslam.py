@@ -238,6 +238,16 @@ def pose_to_matrix(rotation_xyzw, translation) -> np.ndarray:
     return T
 
 
+#: Keyframes cuVSLAM keeps in its map; its own limit is 300. cuVSLAM 17.0.1
+#: holds track() while it optimizes the pose graph after a loop closure,
+#: longer with every keyframe: under 0.03 s at this limit, over a second at
+#: 250 keyframes (2026-12-03). At 20 or fewer its pruning never returns.
+SLAM_MAX_KEYFRAMES = 40
+#: The least time between two loop closures. Unthrottled, every keyframe
+#: closes a loop and optimizes the graph.
+SLAM_LOOP_CLOSURE_INTERVAL_MS = 2000
+
+
 def make_tracker(frame: StereoFrame, mode: str, sync: bool = False):
     """Build a cuvslam Tracker from a frame's calibration."""
     cuvslam = _import_cuvslam()
@@ -270,10 +280,8 @@ def make_tracker(frame: StereoFrame, mode: str, sync: bool = False):
     slam_config = tracker.SlamConfig()
     slam_config.sync_mode = sync
     odom_config.async_sba = not sync
-    if sync:
-        # Unthrottled, sync mode attempts loop closure on every frame and
-        # track() slows as the map grows.
-        slam_config.throttling_time_ms = 500
+    slam_config.max_map_size = SLAM_MAX_KEYFRAMES
+    slam_config.throttling_time_ms = SLAM_LOOP_CLOSURE_INTERVAL_MS
     return tracker(rig, odom_config, slam_config)
 
 
