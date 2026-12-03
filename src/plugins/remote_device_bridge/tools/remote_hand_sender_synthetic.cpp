@@ -14,6 +14,8 @@
 #include <oxr_utils/math.hpp>
 #include <oxr_utils/os_time.hpp>
 #include <remote_plugin_session/bridge_limits.hpp>
+#include <remote_plugin_session/protocol_frame.hpp>
+#include <remote_plugin_session/protocol_payloads.hpp>
 #include <remote_plugin_session/remote_address.hpp>
 #include <remote_plugin_session/remote_plugin_session.hpp>
 
@@ -90,6 +92,59 @@ std::string mode_string(const Options& options)
     return count == 1 ? mode + "-only" : mode;
 }
 
+//! Upper bound of --rate-hz and --schema-rate-hz: a faster loop only floods the link with copies of the same pose.
+constexpr long long kMaxRateHz = 1000;
+//! Largest --schema-bytes whose SCHEMA_SAMPLE still fits in one frame.
+constexpr size_t kMaxSchemaBytes =
+    remote_plugin_protocol::kMaxPayloadSize - remote_plugin_protocol::kSchemaSampleFixedSize;
+
+//! The whole of `value` as an integer in [min, max]; a usage error naming `flag` otherwise.
+long long parse_integer(const std::string& flag, const std::string& value, long long min, long long max)
+{
+    const auto usage = [&]
+    {
+        return std::invalid_argument(flag + " must be a whole number from " + std::to_string(min) + " to " +
+                                     std::to_string(max) + ", got '" + value + "'");
+    };
+    size_t used = 0;
+    long long parsed = 0;
+    try
+    {
+        parsed = std::stoll(value, &used);
+    }
+    catch (const std::exception&)
+    {
+        throw usage();
+    }
+    if (used != value.size() || parsed < min || parsed > max)
+    {
+        throw usage();
+    }
+    return parsed;
+}
+
+//! The whole of `value` as a finite number of seconds, 0 or more.
+double parse_seconds(const std::string& flag, const std::string& value)
+{
+    const auto usage = [&]
+    { return std::invalid_argument(flag + " must be a finite number of seconds, 0 or more, got '" + value + "'"); };
+    size_t used = 0;
+    double parsed = 0.0;
+    try
+    {
+        parsed = std::stod(value, &used);
+    }
+    catch (const std::exception&)
+    {
+        throw usage();
+    }
+    if (used != value.size() || !std::isfinite(parsed) || parsed < 0.0)
+    {
+        throw usage();
+    }
+    return parsed;
+}
+
 //! The value of "--name=value", or nothing when `arg` is another flag.
 std::optional<std::string> flag_value(const std::string& arg, const std::string& name)
 {
@@ -109,19 +164,20 @@ Options parse_args(int argc, char** argv)
         }
         else if (auto value = flag_value(arg, "--rate-hz"))
         {
-            options.rate_hz = std::stoi(*value);
+            options.rate_hz = static_cast<int>(parse_integer("--rate-hz", *value, 1, kMaxRateHz));
         }
         else if (auto value = flag_value(arg, "--duration-s"))
         {
-            options.duration_s = std::stod(*value);
+            options.duration_s = parse_seconds("--duration-s", *value);
         }
         else if (auto value = flag_value(arg, "--schema-bytes"))
         {
-            options.schema_bytes = std::stoul(*value);
+            options.schema_bytes =
+                static_cast<size_t>(parse_integer("--schema-bytes", *value, 0, static_cast<long long>(kMaxSchemaBytes)));
         }
         else if (auto value = flag_value(arg, "--schema-rate-hz"))
         {
-            options.schema_rate_hz = std::stoi(*value);
+            options.schema_rate_hz = static_cast<int>(parse_integer("--schema-rate-hz", *value, 1, kMaxRateHz));
         }
         else if (auto value = flag_value(arg, "--hands"))
         {
@@ -142,10 +198,6 @@ Options parse_args(int argc, char** argv)
         {
             throw std::invalid_argument("unknown argument '" + arg + "'");
         }
-    }
-    if (options.rate_hz <= 0 || options.schema_rate_hz <= 0)
-    {
-        throw std::invalid_argument("--rate-hz and --schema-rate-hz must be positive");
     }
     if (!options.hands && !options.wrist && options.schema_bytes == 0)
     {
