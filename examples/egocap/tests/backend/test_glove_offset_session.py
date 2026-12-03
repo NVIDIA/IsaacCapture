@@ -2226,6 +2226,24 @@ def test_an_install_that_fails_before_it_wrote_anything_leaves_another_ones_chan
     assert refusal_of(lambda: session.install("alex", station)) == (409, OFFSETS_CHANGED)
 
 
+def test_an_install_the_store_refuses_while_a_role_change_is_not_finished_says_the_stores_sentence(
+    recorded, station
+):
+    install_wrist_offsets(station, near_truth())
+    session = _build(recorded, station)
+    before = (station / WRIST_OFFSETS).read_bytes()
+    store = glove_offset_session.station_store
+    # The note a change of the camera roles leaves while it is not whole: the store installs nothing over it.
+    (station / store.ROLE_CHANGE_JOURNAL).write_text("{}")
+    # Said as the headset tool's install says it, with what to do, and not as an install that broke.
+    assert refusal_of(lambda: session.install("alex", station)) == (409, store.INSTALL_HELD)
+    assert (station / WRIST_OFFSETS).read_bytes() == before and session.summary()["installed"] is False
+    # Nothing was written, so nothing changed under the session: once the change is ended it installs.
+    (station / store.ROLE_CHANGE_JOURNAL).unlink()
+    assert session.install("alex", station)["installed"] is True
+    assert (station / WRIST_OFFSETS).read_bytes() != before
+
+
 def test_a_file_another_program_put_in_just_before_a_failed_install_stays_a_change_to_be_found(
     recorded, station, monkeypatch
 ):

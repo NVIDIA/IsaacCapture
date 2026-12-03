@@ -74,6 +74,7 @@ from egocap.calibration.wrist_offset import (
 from .calibration_common import (
     INSTALLED_UNLOGGED,
     CalibrationRefusal,
+    bounded,
     file_holds,
     install_operator,
     other_camera_problem,
@@ -791,8 +792,10 @@ class GloveOffsetSession:
         """Write the offsets as the station's wrist-offset file and return the summary; blocking.
 
         ``calibration_dir`` is the calibration directory as it is now. Refused (409) when it is not the one
-        the session was built from, once what the session was built from has changed, and while a hand is
-        not fitted well enough to install. The operator is named as every install names one (400 otherwise).
+        the session was built from, once what the session was built from has changed, while a hand is not
+        fitted well enough to install, and in the store's own words when the store refuses with nothing
+        written (a change of the camera roles that is not finished). The operator is named as every install
+        names one (400 otherwise).
         ``InstalledUnlogged`` when the file went in and the calibration log could not be updated: the
         session then counts its offsets as installed.
         """
@@ -818,13 +821,17 @@ class GloveOffsetSession:
                 logged = True
                 try:
                     station_store.install(calibration_dir, WRIST_OFFSETS, record, kind=LEDGER_KIND, operator=name)
-                except Exception:
+                except Exception as failure:
                     # Whatever stopped the store, the file is looked at for what it holds. The store replaces
                     # it before it writes its ledger, so a failed install can have left the session's offsets
                     # as the station's file: installed, and the log not updated.
                     # Any other content there is another program's, put in since the look above, and stays
                     # a change to be found.
                     if not file_holds(calibration_dir / WRIST_OFFSETS, record):
+                        if isinstance(failure, station_store.StationStoreError):
+                            # The store's own refusals are written for the operator, as the headset tool's
+                            # install passes them on: a change of the camera roles that is not finished is one.
+                            raise CalibrationRefusal(409, bounded(failure)) from None
                         raise
                     logger.exception("Wrist offsets went in, and the calibration log could not be updated")
                     logged = False
