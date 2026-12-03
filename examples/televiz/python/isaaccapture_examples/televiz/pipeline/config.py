@@ -3,7 +3,9 @@
 """YAML to typed config dataclasses.
 
 Strict: an unknown key is an error, so a typo fails at startup instead of
-being ignored. Relative paths resolve against the config file's directory.
+being ignored. The keys inside ``source.camera`` are the exception: that
+entry goes to camera_viz as it is, and camera_viz ignores a key it does not
+know. Relative paths resolve against the config file's directory.
 """
 
 from __future__ import annotations
