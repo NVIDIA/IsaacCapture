@@ -250,11 +250,13 @@ void turn_away(camera::MessageListener& listener)
 }
 
 // Answers one request for what is published with @p group alone, unchecked, so @p group may be one a Publisher would
-// refuse.
-void list_unchecked(camera::MessageListener& listener, const camera::GroupDescription& group)
+// refuse. It stops listening before it answers, so the asker's next attempt finds no camera plugin however late this
+// thread runs.
+void list_unchecked(std::optional<camera::MessageListener>& listener, const camera::GroupDescription& group)
 {
-    std::optional<camera::MessageSocket> socket = listener.accept(kWait);
+    std::optional<camera::MessageSocket> socket = listener->accept(kWait);
     REQUIRE(socket.has_value());
+    listener.reset();
     std::vector<std::byte> buffer(camera::MAX_MESSAGE_BYTES);
     REQUIRE(socket->receive(buffer, kWait).status == camera::ReceiveStatus::MESSAGE);
     camera::HandshakeResponse response;
@@ -312,8 +314,7 @@ TEST_CASE("The input keeps trying until its camera plugin is there, then describ
     listener->listen();
     const std::unique_ptr<ICameraInput> input = make_camera_reader_input(named_source(path));
     // The first answer lists another group only, so that attempt cannot succeed; the plugin starts after it.
-    list_unchecked(*listener, stereo_group("tail"));
-    listener.reset();
+    list_unchecked(listener, stereo_group("tail"));
     // The left eye's rate is not known.
     camera::GroupDescription group = stereo_group("head");
     group.streams[1].frame_rate = 0.0;
@@ -409,8 +410,7 @@ TEST_CASE("A group that a named camera plugin does not list yet is waited for, a
     const std::unique_ptr<ICameraInput> input =
         make_camera_reader_input("head:left=head/cam1,right=head/cam0,instance=cams");
     // The first answer lists another group only, as a camera plugin does before it opens this group's camera.
-    list_unchecked(*listener, stereo_group("tail"));
-    listener.reset();
+    list_unchecked(listener, stereo_group("tail"));
     Plugin plugin(path);
 
     CHECK(expect<SourceDescription>(*input).left.id == "head/cam1");
