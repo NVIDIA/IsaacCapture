@@ -312,8 +312,8 @@ calibration files of the operator in use ([`glove_service.py`](egocap_web/glove_
   `<operator>` is the name as takes carry it, written with the characters CaptureServer's file-name rule admits
   (`glove_pairs.encode_operator`): a letter from A to Z, a digit and `_` as they are, any other character as `.`,
   its Unicode number in lower-case hexadecimal, and `-`, and `0-` in front of a result that would not begin with a
-  letter or a digit. `José` has `Jos.e9-_left.mcal` and `Jos.e9-_right.mcal`. No two names share files, and
-  `decode_operator` reads the name back. `glove_pairs.pair_for` is the one place a name becomes file names, and
+  letter or a digit. `José` has `Jos.e9-_left.mcal` and `Jos.e9-_right.mcal`. No two names share files (the
+  tests read every name back from its file name). `glove_pairs.pair_for` is the one place a name becomes file names, and
   the one place a spelling is chosen: a pair spelled `<operator>Left.mcal` and `<operator>Right.mcal` is read as
   well, for a name that needs no encoding, when CaptureServer offers neither of the two names above and the
   folder holds neither. The names above win whenever either of them is there, the two spellings are never

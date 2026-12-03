@@ -86,14 +86,14 @@ from .glove_pairs import (
     refused_hands,
     save,
 )
-from .reasons import SEE_LOG, quoted
+from .reasons import quoted
 from .recording_command import normalize_operator
 from .setup_checks import GloveFact
 from .stations import GLOVE_DEVICES
 
 logger = logging.getLogger("isaaccapture.egocap.glove_service")
 
-__all__ = ["SEE_LOG", "GloveRefusal", "GloveService", "quoted"]
+__all__ = ["GloveRefusal", "GloveService"]
 
 #: How long CaptureServer is given to say which files it offers: longer than the ten seconds it allows itself
 #: for the scan, so its own answer, "unavailable" included, is the one that is heard.

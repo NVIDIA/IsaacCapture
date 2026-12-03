@@ -167,34 +167,6 @@ def encode_operator(operator: str) -> str:
     return body if body[:1] in _FIRST else _LEAD + body
 
 
-def decode_operator(encoded: str) -> str | None:
-    """The operator a file name's first part stands for, or None when ``encode_operator`` writes no such text:
-    how a person looking into the folder, or a tool, reads the name back.
-
-    The exact inverse of ``encode_operator``. A file ``pair_for`` named reads back in composed form (Unicode
-    NFC), which for a name typed otherwise is that name's composed spelling and not the characters typed. Text
-    that reads back in another form was never written by ``pair_for``, and is no operator's file."""
-    body = encoded.removeprefix(_LEAD)
-    chars: list[str] = []
-    at = 0
-    while at < len(body):
-        char = body[at]
-        if char in _PLAIN:
-            chars.append(char)
-            at += 1
-            continue
-        end = body.find("-", at)
-        digits = body[at + 1 : end] if char == "." and end != -1 else ""
-        try:
-            chars.append(chr(int(digits, 16)))
-        except (ValueError, OverflowError):
-            return None
-        at = end + 1
-    operator = "".join(chars)
-    # Only the one spelling the encoder itself writes counts, so reading back is exact.
-    return operator if operator and encode_operator(operator) == encoded else None
-
-
 @dataclass(frozen=True)
 class Pair:
     """The two calibration files of one operator, by the names CaptureServer lists and loads them under. Two
