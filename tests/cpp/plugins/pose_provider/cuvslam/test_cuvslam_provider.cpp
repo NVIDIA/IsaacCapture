@@ -4,6 +4,7 @@
 // PoseProvider with the cuVSLAM adapter on a scripted camera input: a stereo camera moving right and down in front of
 // a synthetic textured plane, with a recording plugin session in place of OpenXR. Needs a GPU.
 
+#include <camera/types.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <flatbuffers/flatbuffers.h>
 #include <log_bridge/logger.hpp>
@@ -104,14 +105,15 @@ std::vector<std::byte> render(const std::vector<double>& lattice, double camera_
 SourceDescription plane_description()
 {
     SourceDescription description = fake_stereo_description();
-    for (StreamDescription* stream : { &description.left, &description.right })
+    for (core::camera::StreamDescription* stream : { &description.left, &description.right })
     {
         stream->width = kWidth;
         stream->height = kHeight;
-        stream->intrinsics =
-            Intrinsics{ kFocalPx, kFocalPx, (kWidth - 1) / 2.0, (kHeight - 1) / 2.0, DistortionModel::None, {} };
+        stream->intrinsics = core::camera::Intrinsics{
+            kFocalPx, kFocalPx, (kWidth - 1) / 2.0, (kHeight - 1) / 2.0, core::camera::DistortionModel::NONE, {}
+        };
     }
-    description.right.T_rig_camera->translation_m = { kBaselineM, 0.0, 0.0 };
+    description.right.pose->position = { kBaselineM, 0.0, 0.0 };
     return description;
 }
 
