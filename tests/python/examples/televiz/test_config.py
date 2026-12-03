@@ -223,3 +223,11 @@ def test_the_guide_lists_every_key_with_its_default():
         for section in dataclasses.fields(AppConfig)
     }
     assert listed == defaults
+
+
+def test_the_tracker_runs_odometry_alone_unless_a_config_asks_for_slam(tmp_path):
+    assert AppConfig.load(_write(tmp_path, f"source: {{{CAMERA}}}\n")).pose.mode == "vo"
+    shipped = sorted((EXAMPLE_DIR / "configs").glob("*.yaml"))
+    assert len(shipped) > 1
+    for path in shipped:
+        assert yaml.safe_load(path.read_text())["pose"]["mode"] == "vo", path.name

@@ -133,8 +133,9 @@ class SourceConfig:
 class PoseConfig:
     type: str = "cuvslam"  # cuvslam | none
     # vo: stereo visual odometry, smooth but it drifts. slam: odometry plus
-    # loop closure, whose corrections come back with the tracked pose.
-    mode: str = "slam"
+    # loop closure, whose corrections come back with the tracked pose; with
+    # cuVSLAM 17.0.1 its calls take longer as the map grows.
+    mode: str = "vo"
     # Box-filter the pair fed to the tracker; the displayed image keeps its
     # resolution. Near-VGA input tracks more stably than high resolution.
     # 0 picks the largest of 4, 2, 1 that keeps the width at 640 or more.

@@ -32,7 +32,7 @@ source:
 
 pose:
   type: cuvslam
-  mode: slam
+  mode: vo     # slam adds loop closure; see the guide's Tracker modes
 
 corrections:
   gravity_align_s: 2.0   # skipped with a warning on a ZED without an IMU

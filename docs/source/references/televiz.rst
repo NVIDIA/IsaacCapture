@@ -495,6 +495,21 @@ February 25, 2026, which includes a restriction to NVIDIA Platforms; ``--accept-
 it. This example's Apache-2.0 license does not apply to cuVSLAM. Read
 :ref:`televiz-external-materials` before running the script.
 
+.. _televiz-tracker-modes:
+
+Tracker modes
+^^^^^^^^^^^^^
+
+``pose.mode`` chooses how cuVSLAM tracks the camera:
+
+- ``vo``, the default, is visual odometry. Every frame takes the same short time, and the tracked
+  orientation drifts: about two degrees a minute with the drawn room. A recenter puts the picture
+  back in front of you.
+- ``slam`` adds loop closure, which keeps the orientation from drifting. With cuVSLAM 17.0.1 its
+  tracking calls take longer as the map grows: with the drawn room, single calls take 0.1 s after
+  four minutes and more than a second after eight, every few seconds, and the picture freezes
+  for as long. It suits a short session.
+
 .. _televiz-configuration:
 
 Configuration
@@ -524,8 +539,9 @@ the exception: they are ``camera_viz``'s, which ignores one it does not know.
 
    pose:
      type: cuvslam              # cuvslam | none (none: display.mode none only)
-     mode: slam                 # vo: odometry only, smooth but it drifts
-                                # slam: odometry with loop closure
+     mode: vo                   # vo: odometry only, smooth but it drifts
+                                # slam: odometry with loop closure; see
+                                # Tracker modes
      downsample: 0              # of the pair the tracker reads; the picture
                                 # keeps its resolution. 0: automatic, near
                                 # VGA; 1: off; 2; 4
@@ -689,6 +705,10 @@ Troubleshooting
   ``render.composition: builtin``.
 - **"[MuJoCo] OpenGL error 0x502 in or before mjr_makeContext"** — the drawn room can log this
   once at start. The room is still drawn; judge by the rates that follow.
+- **Minutes into a session, the picture freezes for a moment every few seconds** — the config
+  sets ``pose.mode: slam``; see :ref:`televiz-tracker-modes`.
+- **The picture is no longer where the camera looks** — odometry drifts; recenter, and see
+  :ref:`televiz-tracker-modes`.
 - **Not sure which stage is slow?** — run with ``--stats 5`` and read
   :ref:`televiz-statistics`.
 

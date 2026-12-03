@@ -26,7 +26,7 @@ source:
 
 pose:
   type: cuvslam
-  mode: slam
+  mode: vo     # slam adds loop closure; see the guide's Tracker modes
 
 corrections:
   gravity_align_s: 0.0   # the drawn camera has no IMU
