@@ -549,9 +549,11 @@ def test_the_wheel_replaces_a_cuvslam_that_is_installed(tmp_path, monkeypatch):
         + ["--reinstall-package", "cuvslam", str(wheel)]
     ]
     monkeypatch.setattr(fc.shutil, "which", lambda name: None)
-    # One command: pip resolves the replacement before it removes anything.
+    # The second replaces cuvslam alone: what it requires is left as it is.
+    pip = [sys.executable, "-m", "pip", "install"]
     assert fc.wheel_install_commands(wheel) == [
-        [sys.executable, "-m", "pip", "install", "--force-reinstall", str(wheel)]
+        pip + [str(wheel)],
+        pip + ["--force-reinstall", "--no-deps", str(wheel)],
     ]
 
 
