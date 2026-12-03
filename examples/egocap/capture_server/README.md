@@ -61,7 +61,10 @@ its file name. The version is kept in the build directory: one that was configur
 flag and says so; delete that build directory and configure again.
 
 **CloudXR runtime.** Start the CloudXR service first, using the same build and the
-project's Python, so an unrelated globally installed SDK is not launched:
+project's Python, so an unrelated globally installed SDK is not launched. At a station,
+`tools/cloudxr_session.py` runs this command, and shows and stops a service that is already
+running, also one left by an earlier run; see
+[The CloudXR service](../README.md#the-cloudxr-service-status-start-stop):
 
 ```sh
 export ISAAC_ROOT="/path/to/your/IsaacCapture/checkout"

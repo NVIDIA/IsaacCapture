@@ -1,0 +1,722 @@
+# SPDX-FileCopyrightText: 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""The CloudXR session tool against real processes that stand in for the service.
+
+The stand-in is a package named as the real one, put first on the Python path of what the tool starts, so a
+stand-in service has the real one's command line (``python -m isaaccapture.cloudxr.service run ...``) and the
+tool's ``start`` runs the real entry point's command unchanged. It keeps what the real service keeps: the pid
+file, the runtime's socket, the log, the headset's port, the status file and a runtime worker started with the
+real one's code. Every stand-in serves an install directory of the test's own, which is also what keeps the
+tool, here, from ever touching a real service of the machine. What is asserted is the process table.
+"""
+
+from __future__ import annotations
+
+import builtins
+import json
+import os
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+EGOCAP = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(EGOCAP / "tools"))
+import cloudxr_session as cs  # noqa: E402
+import start_system as ss  # noqa: E402
+
+MODULE = "isaaccapture.cloudxr.service"
+
+SERVICE = '''
+import json, os, signal, socket, subprocess, sys, time
+from pathlib import Path
+
+WORKER = """\\
+import sys, os
+sys.path = [p for p in sys.path if p]
+from isaaccapture.cloudxr.runtime import run
+run()
+"""
+
+
+def answers(path):
+    probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        probe.connect(str(path))
+        return True
+    except OSError:
+        return False
+    finally:
+        probe.close()
+
+
+def run(argv):
+    mode = os.environ.get("STANDIN_MODE", "ok")
+    install = Path(argv[argv.index("--cloudxr-install-dir") + 1])
+    run_dir = install / "run"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    (install / "argv.json").write_text(json.dumps(argv))
+    if mode == "exit":
+        print("stand-in: exiting during startup", flush=True)
+        return 1
+    worker = None
+
+    def leave(*_):
+        if worker is not None:
+            os.killpg(worker.pid, signal.SIGKILL)
+        os._exit(0)
+
+    signal.signal(signal.SIGTERM, signal.SIG_IGN if mode == "ignore_term" else leave)
+    if os.environ.get("STANDIN_WORKER"):
+        worker = subprocess.Popen([sys.executable, "-c", WORKER], start_new_session=True)
+        (run_dir / "worker.pid").write_text(str(worker.pid))
+        status = {"schemaVersion": 1, "writerPid": os.getpid(), "runtimePid": worker.pid, "state": "ACTIVE",
+                  "streaming": True, "health": "ok", "reason": ""}
+        (run_dir / "oob_status.json").write_text(json.dumps(status))
+    if mode != "never_ready":
+        path = run_dir / "ipc_cloudxr"
+        if path.exists():
+            path.unlink()
+        ipc = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        ipc.bind(str(path))
+        ipc.listen()
+        proxy = socket.create_server(("127.0.0.1", int(os.environ["PROXY_PORT"])))
+    while True:
+        time.sleep(0.05)
+
+
+def start(argv):
+    install = Path(argv[argv.index("--cloudxr-install-dir") + 1])
+    (install / "logs").mkdir(parents=True, exist_ok=True)
+    (install / "run").mkdir(parents=True, exist_ok=True)
+    log = install / "logs" / "service.log"
+    with open(log, "a") as handle:
+        child = subprocess.Popen(
+            [sys.executable, "-m", "isaaccapture.cloudxr.service", "run", *argv],
+            start_new_session=True, stdin=subprocess.DEVNULL, stdout=handle, stderr=subprocess.STDOUT,
+        )
+    (install / "run" / "service.pid").write_text(f"{child.pid}\\n")
+    deadline = time.monotonic() + float(os.environ.get("STANDIN_START_WAIT", "10"))
+    while time.monotonic() < deadline:
+        if answers(install / "run" / "ipc_cloudxr"):
+            print(f"CloudXR service: detached (pid {child.pid}), log file: {log}")
+            return 0
+        if child.poll() is not None:
+            print(f"The CloudXR service exited during startup.  See {log}", file=sys.stderr)
+            return 1
+        time.sleep(0.05)
+    return 1
+
+
+sys.exit({"run": run, "start": start}[sys.argv[1]](sys.argv[2:]))
+'''
+
+RUNTIME = """
+import os, signal, time
+
+
+def run():
+    if os.environ.get("STANDIN_MODE") == "ignore_term":
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    while True:
+        time.sleep(0.05)
+"""
+
+SLEEPER = "import time\nwhile True:\n    time.sleep(0.05)\n"
+
+
+def free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def until(what, timeout_s: float = 10.0) -> bool:
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if what():
+            return True
+        time.sleep(0.05)
+    return bool(what())
+
+
+def runs(pid: int) -> bool:
+    """Whether the process table still has ``pid`` as a running process (one that ended and is not collected by
+    its parent yet is not running)."""
+    return any(process.pid == pid and process.argv for process in cs.process_table()) and not _defunct(pid)
+
+
+def _defunct(pid: int) -> bool:
+    state = ss._said(["ps", "-o", "stat=", "-p", str(pid)]).strip()
+    return state.startswith("Z")
+
+
+class Station:
+    """A machine's worth of stand-ins: the package, an install directory and the processes started."""
+
+    def __init__(self, root: Path, monkeypatch) -> None:
+        self.root = root
+        self.install = root / "i"
+        self.monkeypatch = monkeypatch
+        self.started: list[subprocess.Popen] = []
+        package = root / "pkg" / "isaaccapture" / "cloudxr" / "service"
+        package.mkdir(parents=True)
+        for init in (package.parents[1], package.parent, package):
+            (init / "__init__.py").write_text("")
+        (package / "__main__.py").write_text(SERVICE)
+        (package.parent / "runtime.py").write_text(RUNTIME)
+        monkeypatch.setenv("PYTHONPATH", str(root / "pkg"))
+        monkeypatch.delenv("ISAAC_ROOT", raising=False)
+        # Ports of the test's own: the machine's real ones are neither probed for nor bound.
+        self.port = free_port()
+        monkeypatch.setenv("PROXY_PORT", str(self.port))
+        monkeypatch.setenv("USB_BACKEND_PORT", str(free_port()))
+        monkeypatch.setenv("USB_TURN_PORT", str(free_port()))
+
+    def mode(self, mode: str | None = None, worker: bool = False, start_wait: float | None = None) -> None:
+        if mode is not None:
+            self.monkeypatch.setenv("STANDIN_MODE", mode)
+        if worker:
+            self.monkeypatch.setenv("STANDIN_WORKER", "1")
+        if start_wait is not None:
+            self.monkeypatch.setenv("STANDIN_START_WAIT", str(start_wait))
+
+    def spawn(self, argv: list[str]) -> subprocess.Popen:
+        process = subprocess.Popen(argv, start_new_session=True)
+        self.started.append(process)
+        return process
+
+    def service(self, install: Path | None = None) -> subprocess.Popen:
+        """A service as an operator runs it in a terminal, waited for until its runtime answers."""
+        install = install or self.install
+        process = self.spawn([sys.executable, "-m", MODULE, "run", "--cloudxr-install-dir", str(install)])
+        if os.environ.get("STANDIN_MODE") != "never_ready":
+            assert until(lambda: cs.runtime_answers(install / "run"))
+        else:
+            assert until(lambda: (install / "argv.json").is_file())
+        return process
+
+    def tool(self, *argv: str) -> int:
+        command, *rest = argv
+        return cs.main([command, "--cloudxr-install-dir", str(self.install), *rest])
+
+    def detached_pid(self) -> int:
+        return int((self.install / "run" / "service.pid").read_text())
+
+    def worker_pid(self) -> int:
+        assert until(lambda: (self.install / "run" / "worker.pid").is_file())
+        return int((self.install / "run" / "worker.pid").read_text())
+
+    def clear(self) -> None:
+        pids = [process.pid for process in self.started]
+        for name in ("service.pid", "worker.pid"):
+            for found in self.root.glob(f"*/run/{name}"):
+                pids.append(int(found.read_text()))
+        for pid in pids:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        for process in self.started:
+            process.wait(timeout=10)
+        shutil.rmtree(self.root, ignore_errors=True)
+
+
+@pytest.fixture
+def station(monkeypatch):
+    # A short path: the name of a Unix socket is limited to about a hundred characters.
+    one = Station(Path(tempfile.mkdtemp(prefix="cxr", dir="/tmp")).resolve(), monkeypatch)
+    yield one
+    one.clear()
+
+
+# ---- what counts as the service -------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("argv", "arguments"),
+    [
+        (["python", "-m", MODULE, "run", "--setup-oob"], ("--setup-oob",)),
+        (["/opt/venv/bin/python3.12", "-u", "-m", MODULE, "run"], ()),
+        (["python3", "-m", "isaacteleop.cloudxr.service", "run", "--usb-local"], ("--usb-local",)),
+        (["python", "-m", "isaaccapture.cloudxr", "--accept-eula"], ("--accept-eula",)),
+        (["python", "-m", "isaacteleop.cloudxr"], ()),
+        # The entry point's commands that end by themselves.
+        (["python", "-m", MODULE, "start", "--setup-oob"], None),
+        (["python", "-m", MODULE, "status"], None),
+        (["python", "-m", MODULE, "logs", "-f"], None),
+        (["python", "-m", MODULE], None),
+        # The name without being what the interpreter runs.
+        (["uv", "run", "python", "-m", MODULE, "run"], None),
+        (["tail", "-f", f"/home/op/.cloudxr/logs/{MODULE}.log"], None),
+        (["python", "-c", "pass", "-m", MODULE, "run"], None),
+        (["python", f"/tmp/{MODULE}", "run"], None),
+        (["python", "-m", MODULE + "x", "run"], None),
+        (["python", "-m", "isaaccapture.cloudxr.runtime"], None),
+        (["pkill", "-f", MODULE], None),
+        (["bash", "-m", MODULE, "run"], None),
+        ([], None),
+    ],
+)
+def test_only_the_entry_point_run_by_an_interpreter_is_a_service(argv, arguments):
+    assert cs.service_arguments(argv) == arguments
+
+
+def test_a_runtime_worker_is_known_by_the_code_the_service_gives_it():
+    real = (
+        'import sys, os\nif sys.platform.startswith("linux"):\n    import ctypes, signal\n'
+        "    ctypes.CDLL(None).prctl(1, signal.SIGTERM, 0, 0, 0)\n    if os.getppid() != 41:\n"
+        "        raise SystemExit(1)\nsys.path = [p for p in sys.path if p]\n"
+        "from isaaccapture.cloudxr.runtime import run\nrun()\n"
+    )
+    assert cs.is_runtime_worker(["/usr/bin/python3", "-c", real])
+    # As a system without /proc tells it: split at white space.
+    assert cs.is_runtime_worker(["/usr/bin/python3", "-c", *real.split()])
+    assert cs.is_runtime_worker(["python", "-c", real.replace("cloudxr.runtime", "cloudxr_exp.runtime")])
+    assert not cs.is_runtime_worker(["python", "-c", "from isaaccapture.cloudxr.runtime import run"])
+    assert not cs.is_runtime_worker(["python", "-c", real + "print(1)"])
+    assert not cs.is_runtime_worker(["python", "script.py", real])
+    assert not cs.is_runtime_worker(["bash", "-c", real])
+
+
+def test_the_install_directory_is_read_as_the_service_parser_reads_it(tmp_path):
+    there = str(tmp_path)
+    assert cs.install_dir_of(["--setup-oob"]) == cs.default_install_dir()
+    assert cs.install_dir_of(["--cloudxr-install-dir", there, "--setup-oob"]) == tmp_path.resolve()
+    assert cs.install_dir_of([f"--cloudxr-install-dir={there}"]) == tmp_path.resolve()
+    assert cs.install_dir_of(["--cloudxr-install", there]) == tmp_path.resolve()
+    assert cs.install_dir_of(["--cloudxr-env-config", there]) == cs.default_install_dir()
+
+
+def test_the_process_table_of_a_linux_proc_keeps_arguments_whole(tmp_path):
+    def entry(pid: int, cmdline: bytes, stat: str) -> None:
+        (tmp_path / str(pid)).mkdir()
+        (tmp_path / str(pid) / "cmdline").write_bytes(cmdline)
+        (tmp_path / str(pid) / "stat").write_text(stat)
+
+    entry(41, b"python\0-m\0" + MODULE.encode() + b"\0run\0--flag\0\0", "41 (python) S 1 41 41 0")
+    entry(42, b"python\0-c\0import sys, os\nrun()\n\0", "42 (a) b (c) S 41 42 42 0")
+    entry(43, b"", "43 (gone) Z 41 43 43 0")
+    (tmp_path / "self").mkdir()
+    (tmp_path / "44").mkdir()
+    table = {process.pid: process for process in cs.process_table(tmp_path)}
+    assert set(table) == {41, 42, 43}
+    assert table[41].argv == ("python", "-m", MODULE, "run", "--flag", "")
+    assert (table[41].ppid, table[41].uid) == (1, os.getuid())
+    assert table[42].argv == ("python", "-c", "import sys, os\nrun()\n")
+    assert table[42].ppid == 41
+    assert table[43].argv == ()
+
+
+def test_a_worker_left_alone_is_placed_by_its_own_environment(tmp_path):
+    install = tmp_path / "install"
+    code = "import sys, os\nfrom isaaccapture.cloudxr.runtime import run\nrun()\n"
+    for pid, run_dir in ((51, install / "run"), (52, tmp_path / "elsewhere" / "run")):
+        (tmp_path / str(pid)).mkdir()
+        (tmp_path / str(pid) / "environ").write_bytes(b"A=1\0NV_CXR_RUNTIME_DIR=" + os.fsencode(run_dir) + b"\0")
+    table = [cs.Process(pid, 1, os.getuid(), ("python", "-c", code)) for pid in (51, 52, 53)]
+    session = cs.find_session(install.resolve(), table, tmp_path)
+    assert [process.pid for process in session.workers] == [51]
+    assert sorted(process.pid for process, _ in session.others) == [52, 53]
+
+
+def test_another_users_service_is_shown_and_never_signalled(tmp_path, monkeypatch, capsys):
+    install = tmp_path.resolve()
+    theirs = cs.Process(
+        4242, 1, os.getuid() + 1, ("python", "-m", MODULE, "run", "--cloudxr-install-dir", str(install))
+    )
+    worker = cs.Process(
+        4243, 4242, os.getuid() + 1, ("python", "-c", "from isaaccapture.cloudxr.runtime import run run()")
+    )
+    session = cs.find_session(install, [theirs, worker], tmp_path / "no-proc")
+    assert session.processes == []
+    assert [process.pid for process, _ in session.others] == [4242, 4243]
+    monkeypatch.setattr(os, "kill", lambda *_: pytest.fail("signalled a process"))
+    assert cs.stop_session(session, os.environ, yes=True, wait_s=0.1) == 0
+    out = capsys.readouterr().out
+    assert "not touched: a CloudXR service of another user: pid 4242" in out
+    assert "nothing to stop" in out
+
+
+# ---- status ---------------------------------------------------------------------------------------------
+
+
+def test_status_says_not_running_and_exits_3(station, capsys):
+    assert station.tool("status") == 3
+    out = capsys.readouterr().out
+    assert f"CloudXR service: not running ({station.install})" in out
+    assert f"port {station.port}: free" in out
+
+
+def test_status_of_a_running_service_names_its_processes_ports_headset_and_log(station, capsys):
+    station.mode(worker=True)
+    assert station.tool("start") == 0
+    service, worker = station.detached_pid(), station.worker_pid()
+    capsys.readouterr()
+    assert station.tool("status") == 0
+    out = capsys.readouterr().out
+    assert f"CloudXR service: running, serving {station.install}" in out
+    assert f"service  pid {service} " in out
+    assert "(detached, since " in out
+    assert f"runtime  pid {worker} " in out
+    assert f"port {station.port}: held" in out
+    assert "headset: connected and streaming (ACTIVE)" in out
+    assert f"log of a detached service: {station.install / 'logs' / 'service.log'}" in out
+    # Status changed nothing.
+    assert runs(service) and runs(worker)
+
+
+def test_status_of_a_service_run_in_a_terminal_reports_no_headset(station, capsys):
+    process = station.service()
+    assert station.tool("status") == 0
+    out = capsys.readouterr().out
+    assert f"service  pid {process.pid} " in out
+    assert "started in a terminal or by another program" in out
+    assert "headset: not reported" in out
+
+
+def test_status_of_a_service_whose_runtime_does_not_answer_exits_3(station, capsys):
+    station.mode("never_ready")
+    process = station.service()
+    assert station.tool("status") == 3
+    out = capsys.readouterr().out
+    assert "NOT serving" in out and "does not answer" in out
+    assert f"service  pid {process.pid} " in out
+    assert "cloudxr_session.py stop" in out
+
+
+def test_status_of_a_worker_left_behind_by_a_killed_service_exits_3(station, capsys):
+    station.mode("ignore_term", worker=True)
+    process = station.service()
+    worker = station.worker_pid()
+    process.kill()
+    process.wait()
+    assert station.tool("status") == 3
+    out = capsys.readouterr().out
+    assert "processes of an earlier run are left behind" in out
+    assert f"runtime  pid {worker} " in out
+    assert runs(worker)
+    # And stop ends it: the polite signal is ignored by this one, so it is killed.
+    assert station.tool("stop", "--yes", "--wait", "1") == 0
+    assert until(lambda: not runs(worker))
+
+
+# ---- stop -----------------------------------------------------------------------------------------------
+
+
+def test_stop_with_nothing_running_exits_0(station, capsys):
+    assert station.tool("stop") == 0
+    assert "nothing to stop" in capsys.readouterr().out
+
+
+def test_stop_ends_the_service_and_only_the_service(station, capsys):
+    station.mode(worker=True)
+    assert station.tool("start") == 0
+    service, worker = station.detached_pid(), station.worker_pid()
+    install = str(station.install)
+    # Command lines that hold the service's name and directory without being the service.
+    script = station.root / MODULE
+    script.write_text(SLEEPER)
+    lookalikes = [
+        station.spawn([sys.executable, "-c", SLEEPER, "-m", MODULE, "run", "--cloudxr-install-dir", install]),
+        station.spawn([sys.executable, str(script), "run", "--cloudxr-install-dir", install]),
+        station.spawn(["tail", "-f", str(station.install / "logs" / "service.log")]),
+    ]
+    # A real stand-in service, of another install directory.
+    other_port = free_port()
+    station.monkeypatch.setenv("PROXY_PORT", str(other_port))
+    neighbour = station.service(station.root / "j")
+    station.monkeypatch.setenv("PROXY_PORT", str(station.port))
+    capsys.readouterr()
+
+    assert station.tool("stop", "--yes") == 0
+
+    out = capsys.readouterr().out
+    assert until(lambda: not runs(service) and not runs(worker))
+    assert f"stopped, asked (SIGTERM): pid {service}" in out
+    assert f"stopped, ended: pid {worker}" in out
+    assert "killing" not in out
+    assert "not touched: a CloudXR service of another install directory" in out
+    assert f"pid {neighbour.pid} " in out
+    assert "its runtime no longer answers and the headset's port is free" in out
+    time.sleep(0.3)
+    assert all(one.poll() is None for one in [*lookalikes, neighbour])
+    assert cs.runtime_answers(station.root / "j" / "run")
+    assert not cs.runtime_answers(station.install / "run")
+    assert not ss.port_open("127.0.0.1", station.port)
+    assert not (station.install / "run" / "service.pid").exists()
+    assert station.tool("status") == 3
+
+
+def test_stop_kills_what_ignores_the_polite_signal(station, capsys):
+    station.mode("ignore_term", worker=True)
+    assert station.tool("start") == 0
+    service, worker = station.detached_pid(), station.worker_pid()
+    capsys.readouterr()
+    began = time.monotonic()
+    assert station.tool("stop", "--yes", "--wait", "1") == 0
+    assert time.monotonic() - began >= 1.0
+    out = capsys.readouterr().out
+    assert "2 still running after 1 s; killing:" in out
+    assert f"stopped, killed (SIGKILL): pid {service}" in out
+    assert f"stopped, killed (SIGKILL): pid {worker}" in out
+    assert until(lambda: not runs(service) and not runs(worker))
+    assert not ss.port_open("127.0.0.1", station.port)
+
+
+def test_stop_names_what_it_could_not_stop_and_exits_1(station, capsys, monkeypatch):
+    process = station.service()
+    capsys.readouterr()
+
+    def refuse(pid, sig):
+        raise PermissionError(1, "Operation not permitted")
+
+    # Undone before the test ends: the station's own clearing away signals for real.
+    with monkeypatch.context() as patched:
+        patched.setattr(cs.os, "kill", refuse)
+        patched.setattr(ss, "KILL_WAIT_S", 0.5)
+        assert station.tool("stop", "--yes", "--wait", "0.5") == 1
+    captured = capsys.readouterr()
+    assert f"NOT stopped: pid {process.pid} " in captured.out
+    assert "Operation not permitted" in captured.out
+    assert "1 could not be stopped" in captured.err
+    assert process.poll() is None
+
+
+def test_stop_without_yes_and_nobody_to_ask_is_a_dry_run(station, capsys, monkeypatch):
+    process = station.service()
+    capsys.readouterr()
+    monkeypatch.setattr(cs.sys, "stdin", SimpleNamespace(isatty=lambda: False))
+    monkeypatch.setattr(builtins, "input", lambda *_: pytest.fail("asked where nobody answers"))
+    assert station.tool("stop") == 4
+    out = capsys.readouterr().out
+    assert "these would be stopped:" in out
+    assert f"service  pid {process.pid} " in out
+    assert "Nothing was stopped: this is a dry run. Pass --yes to stop them." in out
+    assert process.poll() is None
+
+
+@pytest.mark.parametrize(("answer", "status", "stopped"), [("n", 4, False), ("", 4, False), ("y", 0, True)])
+def test_stop_in_a_terminal_asks_first(station, capsys, monkeypatch, answer, status, stopped):
+    process = station.service()
+    asked = []
+    monkeypatch.setattr(cs.sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    monkeypatch.setattr(builtins, "input", lambda prompt: asked.append(prompt) or answer)
+    assert station.tool("stop") == status
+    assert asked == ["Stop this process? [y/N] "]
+    assert until(lambda: process.poll() is not None, 3.0) is stopped
+
+
+def test_stop_of_a_runtime_nobody_here_owns_exits_1(station, capsys):
+    # A socket that answers with no service process of this user behind it, as a runtime of another user's is.
+    run_dir = station.install / "run"
+    run_dir.mkdir(parents=True)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+        listener.bind(str(run_dir / "ipc_cloudxr"))
+        listener.listen()
+        assert station.tool("status") == 0
+        assert "this tool cannot stop it" in capsys.readouterr().out
+        assert station.tool("stop", "--yes") == 1
+        assert "nothing was stopped" in capsys.readouterr().err
+        assert station.tool("start") == 1
+        assert "is already running" in capsys.readouterr().err
+
+
+# ---- start and restart ----------------------------------------------------------------------------------
+
+
+def test_start_runs_the_entry_point_detached_and_waits_until_it_is_ready(station, capsys):
+    assert station.tool("start") == 0
+    service = station.detached_pid()
+    assert cs.runtime_answers(station.install / "run")
+    assert runs(service)
+    # The service leads a session of its own: nothing of this terminal reaches it.
+    assert os.getsid(service) == service
+    out = capsys.readouterr().out
+    assert f"starting: -m {MODULE} start --cloudxr-install-dir {station.install} --setup-oob --usb-local" in out
+    assert f"log: {station.install / 'logs' / 'service.log'}" in out
+    assert f"service  pid {service} " in out
+    assert "To connect: put the headset on." in out
+    assert json.loads((station.install / "argv.json").read_text()) == [
+        "--cloudxr-install-dir",
+        str(station.install),
+        "--setup-oob",
+        "--usb-local",
+    ]
+
+
+def test_start_passes_what_follows_the_dashes_instead_of_the_station_options(station):
+    assert station.tool("start", "--", "--accept-eula", "--setup-oob") == 0
+    assert json.loads((station.install / "argv.json").read_text())[2:] == ["--accept-eula", "--setup-oob"]
+
+
+def test_start_refuses_while_one_runs(station, capsys):
+    assert station.tool("start") == 0
+    service = station.detached_pid()
+    capsys.readouterr()
+    assert station.tool("start") == 1
+    err = capsys.readouterr().err
+    assert "is already running" in err and "not started" in err
+    assert "cloudxr_session.py restart" in err
+    assert runs(service) and station.detached_pid() == service
+
+
+def test_start_refuses_over_processes_an_earlier_run_left(station, capsys):
+    station.mode("never_ready")
+    station.service()
+    assert station.tool("start") == 1
+    assert "has processes of an earlier run left" in capsys.readouterr().err
+
+
+def test_start_refuses_while_the_headset_port_is_taken(station, capsys):
+    with socket.create_server(("127.0.0.1", station.port)):
+        assert station.tool("start") == 1
+    err = capsys.readouterr().err
+    assert f"Not started: port {station.port} (the CloudXR service's, TCP) is already in use" in err
+    assert not (station.install / "run" / "service.pid").exists()
+
+
+def test_start_gives_up_after_its_timeout_and_says_what_may_be_left(station, capsys):
+    station.mode("never_ready", start_wait=60)
+    began = time.monotonic()
+    assert station.tool("start", "--timeout", "2") == 1
+    assert 2.0 <= time.monotonic() - began < 15.0
+    err = capsys.readouterr().err
+    assert "did not finish within 2 s" in err
+    assert "may still be starting or stuck" in err
+    # True: the service it detached is still there, not serving, and stop ends it.
+    service = station.detached_pid()
+    assert runs(service)
+    assert station.tool("status") == 3
+    assert station.tool("stop", "--yes") == 0
+    assert until(lambda: not runs(service))
+
+
+def test_start_of_a_service_that_exits_at_once_fails_with_its_log(station, capsys):
+    station.mode("exit")
+    assert station.tool("start") == 1
+    err = capsys.readouterr().err
+    assert "The CloudXR service did not come up (its start exited with 1)" in err
+    assert "stand-in: exiting during startup" in err
+    assert station.tool("status") == 3
+
+
+def test_start_says_when_the_package_is_not_found(station, capsys, monkeypatch):
+    monkeypatch.setenv("PYTHONPATH", str(station.root / "nowhere"))
+    assert station.tool("start") == 1
+    assert "does not find the isaaccapture package" in capsys.readouterr().err
+
+
+def test_start_takes_the_package_of_the_built_checkout(station, tmp_path):
+    built = tmp_path / "checkout" / cs.BUILD_SUBDIR
+    (built / "isaaccapture").mkdir(parents=True)
+    (built / "isaaccapture" / "__init__.py").write_text("")
+    environment = cs.start_environment({"ISAAC_ROOT": str(tmp_path / "checkout"), "PYTHONPATH": "/other"})
+    assert environment["PYTHONPATH"] == os.pathsep.join([str(built), "/other"])
+    assert (
+        cs.start_environment({"ISAAC_ROOT": str(tmp_path / "unbuilt"), "PYTHONPATH": "/other"})["PYTHONPATH"]
+        == "/other"
+    )
+
+
+def test_restart_replaces_the_running_service(station, capsys):
+    assert station.tool("start") == 0
+    first = station.detached_pid()
+    assert station.tool("restart", "--yes") == 0
+    second = station.detached_pid()
+    assert second != first
+    assert until(lambda: not runs(first))
+    assert runs(second) and cs.runtime_answers(station.install / "run")
+    out = capsys.readouterr().out
+    assert f"stopped, asked (SIGTERM): pid {first}" in out
+    assert f"service  pid {second} " in out
+
+
+def test_restart_that_is_not_confirmed_starts_nothing(station, monkeypatch):
+    assert station.tool("start") == 0
+    first = station.detached_pid()
+    monkeypatch.setattr(cs.sys, "stdin", SimpleNamespace(isatty=lambda: False))
+    assert station.tool("restart") == 4
+    assert runs(first) and station.detached_pid() == first
+
+
+def test_restart_with_nothing_running_starts(station):
+    assert station.tool("restart") == 0
+    assert runs(station.detached_pid())
+
+
+# ---- the command line and the launcher ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("command", ["status", "start", "stop", "restart"])
+def test_each_command_explains_itself(command):
+    done = subprocess.run(
+        [sys.executable, str(EGOCAP / "tools" / "cloudxr_session.py"), command, "--help"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    assert "CloudXR service" in done.stdout
+    assert "--cloudxr-install-dir" in done.stdout
+
+
+def test_run_as_a_script_status_exits_3_for_an_empty_directory(station):
+    done = subprocess.run(
+        [
+            sys.executable,
+            str(EGOCAP / "tools" / "cloudxr_session.py"),
+            "status",
+            "--cloudxr-install-dir",
+            str(station.install),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 3, done.stderr
+    assert "not running" in done.stdout
+
+
+def test_status_and_stop_take_nothing_after_the_dashes(station, capsys):
+    with pytest.raises(SystemExit) as refused:
+        station.tool("stop", "--", "--setup-oob")
+    assert refused.value.code == 2
+    assert "stop takes nothing after `--`" in capsys.readouterr().err
+
+
+def test_the_launcher_reports_a_running_service_and_names_the_command(
+    station, capsys, monkeypatch, report_cloudxr
+):
+    monkeypatch.setattr(cs, "default_install_dir", lambda: station.install)
+    report_cloudxr()
+    out = capsys.readouterr().out
+    assert "CloudXR service: not running." in out
+    assert "`uv run python tools/cloudxr_session.py start` starts it" in out
+
+    process = station.service()
+    report_cloudxr()
+    out = capsys.readouterr().out
+    assert f"CloudXR service: already running (pid {process.pid})" in out
+    assert "`uv run python tools/cloudxr_session.py stop` stops it" in out
+    # Told only: the launcher stops nothing.
+    assert process.poll() is None
+
+
+def test_the_launcher_reports_what_an_earlier_run_left(station, capsys, monkeypatch, report_cloudxr):
+    monkeypatch.setattr(cs, "default_install_dir", lambda: station.install)
+    station.mode("never_ready")
+    process = station.service()
+    report_cloudxr()
+    out = capsys.readouterr().out
+    assert f"processes of an earlier run are left behind (pid {process.pid})" in out
+    assert "cloudxr_session.py restart" in out
