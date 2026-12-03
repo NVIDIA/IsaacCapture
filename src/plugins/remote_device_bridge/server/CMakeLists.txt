@@ -6,6 +6,8 @@ find_package(Threads REQUIRED)
 add_library(remote_device_bridge_server STATIC
     bridge_server.cpp
     inc/remote_device_bridge/bridge_server.hpp
+    client_session.cpp
+    client_session.hpp
     hand_owners.hpp
     latency_stats.cpp
     inc/remote_device_bridge/latency_stats.hpp
