@@ -354,6 +354,7 @@ export function WrapUpDialog({ open, onClose, controlToken, backend = REAL_WRAP_
                     <Sessions
                       sessions={reply.report.sessions}
                       notAligned={reply.report.alignment?.note ?? null}
+                      alignmentOff={reply.report.alignment?.off_note ?? null}
                       controlToken={controlToken}
                       correct={backend.correct}
                       correctStudio={backend.correctStudio}
@@ -429,6 +430,9 @@ function AlignmentCell({ episode, controlToken, alignAgain, onAsked }: { episode
   const { alignment } = episode;
   if (alignment === null) return <>—</>;
   const attention = NOT_ALIGNED_STATES.includes(alignment.state);
+  // A take left alone by the station's switch was never tried: the button says "now", and its reason is
+  // written out, since the row would otherwise not say why a kept take has no copy.
+  const never = alignment.state === "switched_off";
   /** Ask once, then read the report again so the row shows the take waiting. */
   const ask = () => {
     if (busy) return;
@@ -444,12 +448,12 @@ function AlignmentCell({ episode, controlToken, alignAgain, onAsked }: { episode
         {attention && <span aria-hidden="true">! </span>}
         {alignment.word ?? alignment.state}
       </span>
-      {attention && alignment.reason !== null && <span className="wrap-up-finding">{alignment.reason}</span>}
+      {(attention || never) && alignment.reason !== null && <span className="wrap-up-finding">{alignment.reason}</span>}
       {alignment.note !== null && <span className="wrap-up-finding">{alignment.note}</span>}
       {alignment.again && (
         // Held, not disabled, while it is sent, so it keeps focus.
-        <button type="button" className="settings-quiet wrap-up-align-again" aria-disabled={busy} aria-busy={busy} aria-label={`Align take ${episodeNumber(episode)} again`} onClick={ask}>
-          {busy ? "Asking…" : "Align again"}
+        <button type="button" className="settings-quiet wrap-up-align-again" aria-disabled={busy} aria-busy={busy} aria-label={`Align take ${episodeNumber(episode)} ${never ? "now" : "again"}`} onClick={ask}>
+          {busy ? "Asking…" : never ? "Align now" : "Align again"}
         </button>
       )}
       {failure !== null && (
@@ -595,6 +599,7 @@ function StationTime({
 function Sessions({
   sessions,
   notAligned,
+  alignmentOff,
   controlToken,
   correct,
   correctStudio,
@@ -605,6 +610,8 @@ function Sessions({
   sessions: ReportSession[];
   /** The backend's sentence for how many of the day's takes are left without a time-aligned copy; null for none. */
   notAligned: string | null;
+  /** The backend's sentence while the station has time alignment switched off; null while it is on. */
+  alignmentOff: string | null;
   controlToken: string;
   correct: WrapUpBackend["correct"];
   correctStudio: WrapUpBackend["correctStudio"];
@@ -619,6 +626,12 @@ function Sessions({
       {notAligned !== null && (
         <p className="settings-note tone-warning" role="status">
           {notAligned}
+        </p>
+      )}
+      {/* A setting someone chose, not a fault: said plainly, apart from the count above. */}
+      {alignmentOff !== null && (
+        <p className="settings-note" role="note">
+          {alignmentOff}
         </p>
       )}
       {sessions.length === 0 ? (

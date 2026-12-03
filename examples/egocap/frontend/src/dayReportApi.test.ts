@@ -147,10 +147,13 @@ describe("the day report", () => {
       null,
       null,
     ]);
-    expect(read.alignment).toEqual({ not_aligned: 1, note: "1 take not aligned: its time-aligned copy is missing." });
+    expect(read.alignment).toEqual({ not_aligned: 1, note: "1 take not aligned: its time-aligned copy is missing.", off_note: null });
+    // While the station has alignment switched off the backend says so in a sentence of its own.
+    const off = { not_aligned: 0, note: null, on: false, switched_off: 2, off_note: "Time alignment is switched off in Settings: 2 takes of today have no aligned copy for that reason." };
+    expect(parseReply({ ...DAY_REPORT_FIXTURE, report: { ...report, alignment: off } }).report.alignment).toEqual({ not_aligned: 0, note: null, off_note: off.off_note });
     // A station that aligns nothing sends no count, and an empty sentence is no sentence.
     expect(parseReply(DAY_REPORT_FIXTURE).report.alignment).toBeNull();
-    expect(parseReply({ ...DAY_REPORT_FIXTURE, report: { ...report, alignment: { not_aligned: 0, note: "" } } }).report.alignment).toEqual({ not_aligned: 0, note: null });
+    expect(parseReply({ ...DAY_REPORT_FIXTURE, report: { ...report, alignment: { not_aligned: 0, note: "" } } }).report.alignment).toEqual({ not_aligned: 0, note: null, off_note: null });
     expect(parseReply({ ...DAY_REPORT_FIXTURE, report: { ...report, alignment: { note: "x" } } }).report.alignment).toBeNull();
   });
 

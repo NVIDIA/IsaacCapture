@@ -19,11 +19,11 @@ afterEach(cleanup);
 const NOTE = "2 takes not aligned: their time-aligned copies are missing.";
 
 /** The fixture day with the alignment of its six takes: aligned, failed, not needed, none, none, not needed. */
-function alignedDay(states: (TakeAlignment | null)[], note: string | null = NOTE): DayReportReply {
+function alignedDay(states: (TakeAlignment | null)[], note: string | null = NOTE, offNote: string | null = null): DayReportReply {
   const [session] = DAY_REPORT_FIXTURE.report.sessions;
   const episodes = session.episodes.map((episode, index): ReportEpisode => ({ ...episode, alignment: states[index] ?? null }));
   const notAligned = states.filter((state) => state !== null && (state.state === "failed" || state.state === "refused")).length;
-  return { ...DAY_REPORT_FIXTURE, report: { ...DAY_REPORT_FIXTURE.report, sessions: [{ ...session, episodes }], alignment: { not_aligned: notAligned, note } } };
+  return { ...DAY_REPORT_FIXTURE, report: { ...DAY_REPORT_FIXTURE.report, sessions: [{ ...session, episodes }], alignment: { not_aligned: notAligned, note, off_note: offNote } } };
 }
 
 const { aligned, failed, refused, waiting, not_needed: notNeeded } = ALIGNMENT_FIXTURES;
@@ -100,6 +100,36 @@ describe("each take's alignment in End of day", () => {
   it("shows a state it does not know as the backend sent it", async () => {
     const sessions = await renderDay(fakeBackend(alignedDay([{ state: "parked", word: null, reason: null, note: null, again: false }], null)));
     expect(alignmentCells(sessions)[0]).toBe("parked");
+  });
+});
+
+describe("time alignment switched off, in End of day", () => {
+  const OFF_NOTE = "Time alignment is switched off in Settings: 2 takes of today have no aligned copy for that reason. Aligned copies are what those who use the recordings usually want; switching it on again aligns the takes kept meanwhile.";
+  const off = ALIGNMENT_FIXTURES.switched_off;
+
+  it("says so in the backend's sentence, apart from the count of faults, and not as a warning", async () => {
+    const sessions = await renderDay(fakeBackend(alignedDay([aligned, off, off, null, null, notNeeded], null, OFF_NOTE)));
+    const said = within(sessions).getByRole("note");
+    expect(said.textContent).toBe(OFF_NOTE);
+    expect(said.className).not.toContain("tone-warning");
+    // No take failed: nothing is counted as not aligned, above the sessions or in the summary line.
+    expect(within(sessions).queryByRole("status")).toBeNull();
+    expect(sessions.textContent).not.toMatch(/not aligned/);
+  });
+
+  it("shows such a take as switched off with the reason, unmarked, and offers Align now for it", async () => {
+    const backend = fakeBackend(alignedDay([aligned, off, failed, null, null, notNeeded], null, OFF_NOTE));
+    const sessions = await renderDay(backend);
+    expect(alignmentCells(sessions)[1]).toBe(`Switched off${off.reason}Align now`);
+    // The failed take beside it keeps its mark and its own button.
+    expect(alignmentCells(sessions)[2]).toBe(`! Failed${failed.reason}${failed.note}Align again`);
+    fireEvent.click(within(sessions).getByRole("button", { name: "Align take 1 now" }));
+    await waitFor(() => expect(backend.alignAgain).toHaveBeenCalledWith("tok", DAY.report.sessions[0].episodes[1].episode_id));
+  });
+
+  it("says nothing of a switch while it is on", async () => {
+    const sessions = await renderDay(fakeBackend(DAY));
+    expect(within(sessions).queryByRole("note")).toBeNull();
   });
 });
 

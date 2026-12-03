@@ -380,6 +380,17 @@ describe("Devices tab", () => {
     expect(backend.operator.require_calibration).toBe(true);
   });
 
+  it("switches automatic time alignment off with the control token, and shows the saved position", async () => {
+    const backend = fakeBackend({ flow: SETUP_READY });
+    renderPanel({ initialTab: "devices" }, backend);
+    const box = (await screen.findByLabelText("Time-align kept takes automatically")) as HTMLInputElement;
+    expect(box.checked).toBe(true);
+    fireEvent.click(box);
+    await waitFor(() => expect(backend.saveOperator).toHaveBeenCalledWith("tok", { auto_align: false }));
+    await waitFor(() => expect(backend.operator.auto_align).toBe(false));
+    expect(box.checked).toBe(false);
+  });
+
   it("shows the page's flow at once, before its own read answers", () => {
     const backend = fakeBackend();
     backend.loadSetup = vi.fn(() => new Promise<SetupStatus>(() => {})); // never answers

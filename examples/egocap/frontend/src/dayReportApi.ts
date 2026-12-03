@@ -76,8 +76,9 @@ export interface TakeUpload {
 /** Whether a take has its time-aligned copy. Every sentence in it was composed by the backend. */
 export interface TakeAlignment {
   /** `waiting`, `aligning`, `aligned`, `failed` (an attempt did not finish; it is tried again), `refused` (the
-   * aligner decided the take cannot be aligned; nothing tries it again by itself) or `not_needed` (a take that is
-   * never aligned), or a word this page does not know. */
+   * aligner decided the take cannot be aligned; nothing tries it again by itself), `not_needed` (a take that is
+   * never aligned) or `switched_off` (left alone because the station has time alignment switched off), or a word
+   * this page does not know. */
   state: string;
   /** The column's word for the state; null from a backend that sends none, and the state is then shown as it came. */
   word: string | null;
@@ -85,7 +86,8 @@ export interface TakeAlignment {
   reason: string | null;
   /** For a failed take: how often it was tried and when it is tried next; null otherwise. */
   note: string | null;
-  /** Whether "Align again" applies to the take: the backend offers it for one that failed or was refused. */
+  /** Whether the take can be asked for: the backend offers it for one that failed, was refused, or was left
+   * alone while time alignment is switched off. */
   again: boolean;
 }
 
@@ -95,6 +97,9 @@ export interface ReportAlignment {
   not_aligned: number;
   /** The backend's sentence for that count; null when it is zero. */
   note: string | null;
+  /** The backend's sentence while the station has time alignment switched off: that it is, and how many of the
+   * day's takes that left without a copy. Null while it is on, and from a backend with no such switch. */
+  off_note: string | null;
 }
 
 /** One take as the report lists it. Every sentence in it was composed by the backend. */
@@ -274,7 +279,8 @@ function parseAlignment(value: unknown): TakeAlignment | null {
 /** The day's count of takes without a time-aligned copy, as sent; null when the backend does not say. */
 function parseReportAlignment(value: unknown): ReportAlignment | null {
   if (!isRecord(value) || typeof value.not_aligned !== "number") return null;
-  return { not_aligned: value.not_aligned, note: typeof value.note === "string" && value.note !== "" ? value.note : null };
+  const text = (item: unknown): string | null => (typeof item === "string" && item !== "" ? item : null);
+  return { not_aligned: value.not_aligned, note: text(value.note), off_note: text(value.off_note) };
 }
 
 /** One take with the fields a backend of another version can leave out filled in, so the dialog reads them
