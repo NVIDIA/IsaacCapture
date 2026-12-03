@@ -33,8 +33,9 @@ CameraSource parse_camera_source(std::string_view text);
 /**
  * @brief An input that subscribes to the source parse_camera_source() reads from @p camera_source, in order with a
  * window of one frame set. Until its first event it keeps trying to subscribe on a thread of its own. Its destruction
- * waits for that thread's call into the camera interface in progress: up to the handshake timeout, or while it looks
- * through every camera plugin of this user, up to the probe timeout for each that does not answer.
+ * waits for that thread's CameraReader::open() in progress: up to the handshake timeout for each answer it waits for,
+ * the listing and the subscription of a named plugin, and while it looks through every camera plugin of this user, up
+ * to the probe timeout for each that does not answer.
  * @throws std::invalid_argument for a malformed @p camera_source; std::system_error if its descriptors cannot be made.
  */
 std::unique_ptr<ICameraInput> make_camera_reader_input(const std::string& camera_source);

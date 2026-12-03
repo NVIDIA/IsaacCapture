@@ -31,7 +31,6 @@
 #include <unistd.h>
 #include <utility>
 #include <variant>
-#include <vector>
 
 namespace pose_provider
 {
@@ -197,12 +196,6 @@ std::chrono::milliseconds stall_limit(double frame_rate)
     return std::chrono::milliseconds(std::llround(ms));
 }
 
-// "camera group '<id>' on '<endpoint>'".
-std::string group_name(const std::string& group, const std::string& endpoint)
-{
-    return "camera group '" + group + "' on '" + endpoint + "'";
-}
-
 // Fills @p out's description and stream places for the configured pair of @p group, or returns why it cannot be read
 // here. The source declares no backend or device, so those stay absent.
 std::string describe(const camera::GroupDescription& group, const CameraSource& source, Connection& out)
@@ -243,76 +236,27 @@ std::string describe(const camera::GroupDescription& group, const CameraSource& 
 }
 
 // One attempt to subscribe. True when it is settled, with @p out holding the subscription or why there is none, or when
-// a stop was requested; false with @p waiting saying why the source is missing. Every failure to list is a missing
-// source.
+// a stop was requested; false with @p waiting saying why the group is not there yet.
 bool subscribe(const std::stop_token& stop, const CameraSource& source, Connection& out, std::string& waiting)
 {
-    const camera::PluginLocation location{ source.endpoint, source.instance };
-    std::vector<camera::GroupListing> listing;
+    const std::string name = "camera group '" + source.group + "'";
     try
     {
-        listing = camera::CameraReader::list(location);
+        out.reader = camera::CameraReader::open(source.group, camera::ReaderOptions{ 1, camera::DeliveryOrder::IN_ORDER },
+                                                { source.endpoint, source.instance });
     }
-    catch (const std::exception& e)
+    // A camera plugin publishes a camera only once it has opened it, and another plugin may start later.
+    catch (const camera::CameraGroupNotPublished& e)
     {
         waiting = e.what();
         return false;
-    }
-    std::vector<const camera::GroupListing*> matches;
-    std::string published;
-    for (const camera::GroupListing& entry : listing)
-    {
-        if (entry.group.id == source.group)
-        {
-            matches.push_back(&entry);
-        }
-        published += (published.empty() ? "'" : ", '") + entry.group.id + "' on '" + entry.endpoint + "'";
-    }
-    // A camera plugin lists a camera only once it has opened it, and another plugin may start later, so a group that no
-    // plugin lists is waited for, whether a plugin is named or not.
-    if (matches.empty())
-    {
-        waiting = "no camera plugin publishes camera group '" + source.group +
-                  "'; published: " + (published.empty() ? std::string("nothing") : published);
-        return false;
-    }
-    waiting.clear();
-    if (matches.size() > 1)
-    {
-        out.failure = "camera group '" + source.group + "' is published by more than one camera plugin: " + published +
-                      ". Name one with instance= or endpoint=";
-        return true;
-    }
-    const camera::GroupListing& found = *matches.front();
-    const std::string name = group_name(source.group, found.endpoint);
-    if (!found.unsupported.empty())
-    {
-        out.failure = name + " cannot be read by this build: " + found.unsupported;
-        return true;
-    }
-    // Checked before opening, which would map every stream's pool.
-    if (const std::string problem = describe(found.group, source, out); !problem.empty())
-    {
-        out.failure = name + " " + problem;
-        return true;
-    }
-    // So that destruction waits for one call of the camera interface, not two.
-    if (stop.stop_requested())
-    {
-        return true;
-    }
-    try
-    {
-        out.reader = camera::CameraReader::open(
-            source.group, camera::ReaderOptions{ 1, camera::DeliveryOrder::IN_ORDER }, { found.endpoint, {} });
     }
     catch (const std::exception& e)
     {
         out.failure = name + ": " + e.what();
         return true;
     }
-    // The description and the stream places come from the group the frames follow, which the plugin may have changed
-    // since it was listed.
+    waiting.clear();
     if (const std::string problem = describe(out.reader->group(), source, out); !problem.empty())
     {
         out.reader.reset();

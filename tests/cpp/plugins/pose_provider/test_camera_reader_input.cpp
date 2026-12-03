@@ -311,8 +311,8 @@ TEST_CASE("The input keeps trying until its camera plugin is there, then describ
     std::optional<camera::MessageListener> listener(std::in_place, path);
     listener->listen();
     const std::unique_ptr<ICameraInput> input = make_camera_reader_input(named_source(path));
-    // The plugin starts only after the first attempt was taken, so that attempt cannot succeed.
-    turn_away(*listener);
+    // The first answer lists another group only, so that attempt cannot succeed; the plugin starts after it.
+    list_unchecked(*listener, stereo_group("tail"));
     listener.reset();
     // The left eye's rate is not known.
     camera::GroupDescription group = stereo_group("head");
@@ -435,22 +435,21 @@ TEST_CASE("A group that a named camera plugin publishes but the input cannot rea
         }
         plugin.emplace(path, small);
         input = make_camera_reader_input(named_source(path));
-        reason = "camera group 'head' on '" + path +
-                 "': subscription does not fit the pool of camera group 'head': it needs 3 slots (1 ring history, 1 for "
-                 "reader windows, 1 for the backend) and the pool has 2";
+        reason =
+            "camera group 'head': subscription does not fit the pool of camera group 'head': it needs 3 slots (1 "
+            "ring history, 1 for reader windows, 1 for the backend) and the pool has 2";
     }
     SECTION("a stream is missing")
     {
         plugin.emplace(path);
         input = make_camera_reader_input("head:endpoint=" + path);
-        reason =
-            "camera group 'head' on '" + path + "' has no stream 'head/left'; its streams are 'head/cam0', 'head/cam1'";
+        reason = "camera group 'head' has no stream 'head/left'; its streams are 'head/cam0', 'head/cam1'";
     }
     SECTION("a stream's format has no exact form")
     {
         plugin.emplace(path, stereo_group("head", camera::PixelFormat::BGRA8));
         input = make_camera_reader_input(named_source(path));
-        reason = "camera group 'head' on '" + path + "' has stream 'head/cam1' in BGRA8, which has no exact form here";
+        reason = "camera group 'head' has stream 'head/cam1' in BGRA8, which has no exact form here";
     }
 
     CHECK(failure(*input) == reason);

@@ -74,9 +74,9 @@ finish: `--drain-timeout` plus the engine's stop time, the camera input's releas
 output's close and the run log's close, plus the rest of engine initialization and start if
 a stop can arrive while the engine initializes. The camera input's release takes under a
 millisecond once it is subscribed. Before that, it waits for the camera interface call in
-progress: up to 2 s for a camera plugin that took the connection and has not answered, or,
-with none named, 0.5 s for each camera plugin of this user that does not answer, if that is
-longer. When `PluginManager` stops the plugin itself, it reports the plugin as stopped and
+progress: up to 2 s for each answer it waits for, a named camera plugin's listing and then its
+subscription, and with none named, 0.5 s for each camera plugin of this user that does not
+answer. When `PluginManager` stops the plugin itself, it reports the plugin as stopped and
 drops its exit status; the plugin's last log line still gives the outcome.
 
 ## Camera input
@@ -97,10 +97,11 @@ contains `,`, and the group contains no `:`.
 
 - **Start order:** either plugin may start first, and a camera plugin may open its camera
   later. Pose Provider keeps trying to subscribe within `--startup-timeout` and logs what it
-  waits for: a camera plugin that does not answer, or a group that none publishes yet, with
-  what is published. If the timeout ends the wait, the last reason is logged as a warning. A
-  published group without the configured streams, and a group that two camera plugins
-  publish, fail the run at once.
+  waits for: a camera plugin that is not running yet, or a group that no camera plugin
+  publishes yet. If the timeout ends the wait, the last reason is logged as a warning. Any
+  other failure to subscribe fails the run at once, such as a named camera plugin that does not
+  answer, a group that two camera plugins publish, or a published group without the configured
+  streams.
 - **Stop order:** stop Pose Provider first. Before a finish request, a camera plugin that
   stops, a camera restart, or no frame set for ten frame periods of the left stream, within
   1 s to 60 s, from the subscription on, fails the run with `CameraInput`. A camera plugin
