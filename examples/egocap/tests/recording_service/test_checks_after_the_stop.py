@@ -9,6 +9,7 @@ Real takes through the real service. The checks are watched by wrapping the real
 
 import asyncio
 import logging
+import threading
 
 import pytest
 from synthetic import make_config, record, submit_all, take_samples
@@ -242,3 +243,131 @@ async def test_a_take_that_cannot_be_sealed_is_answered_as_it_always_was(tmp_pat
     assert answered.disposition is Disposition.RECOVERY_REQUIRED
     assert service.checking_episodes() == ()
     assert service.snapshot().phase is RecordingPhase.RECOVERY_REQUIRED
+
+
+async def test_three_takes_recorded_with_no_pause_are_checked_in_the_order_they_were_stopped(
+    tmp_path, own, checked
+):
+    service = await _open(tmp_path, own)
+    takes = []
+    for number in range(3):
+        episode, answered = await _stop_at_once(service, take_samples(start=100.0 * (number + 1)))
+        assert answered.disposition is Disposition.CHECKING
+        takes.append(episode)
+    # Two takes wait behind the one being checked: the checker has a choice to make, twice.
+    assert service.checking_episodes() == tuple(e.episode_id for e in takes)
+
+    verdicts = [await service.episode_verdict(e.episode_id) for e in takes]
+
+    assert checked == [e.pending_path.name for e in takes]
+    assert [v.disposition for v in verdicts] == [Disposition.KEPT] * 3
+    assert [v.final_path.name for v in verdicts] == ["episode_0", "episode_1", "episode_2"]
+
+
+async def test_the_decode_of_a_take_handed_over_is_told_to_stand_aside_and_that_of_a_stop_that_waits_is_not(
+    tmp_path, own, monkeypatch
+):
+    service = await _open(tmp_path, own)
+    real, told = impl.check_episode, []
+
+    def watched(*args):
+        told.append(args[5] if len(args) > 5 else None)
+        return real(*args)
+
+    monkeypatch.setattr(impl, "check_episode", watched)
+    episode, _ = await _stop_at_once(service)
+    await service.episode_verdict(episode.episode_id)
+    await record(service, take_samples(start=200.0))
+
+    assert told == [service._stand_aside, None]
+
+
+async def test_the_decode_alone_stands_aside_for_a_take(tmp_path, own, monkeypatch):
+    service = await _open(tmp_path, own)
+    real, decoded = impl.check_episode, threading.Event()
+
+    def watched(*args):
+        report = real(*args)
+        decoded.set()
+        return report
+
+    monkeypatch.setattr(impl, "check_episode", watched)
+    # The capture checks are let through at once, so only the decode can be what waits.
+    aside = service._stand_aside
+
+    def only_in_the_decode():
+        if threading.current_thread().name.startswith("video-check"):
+            aside()
+
+    monkeypatch.setattr(service, "_stand_aside", only_in_the_decode)
+    first, _ = await _stop_at_once(service)
+    second = await service.start_episode("t", "op")
+    await submit_all(service, second.episode_id, take_samples(start=200.0))
+    await asyncio.sleep(0.6)
+
+    assert not decoded.is_set() and _phase_on_disk(service, first.episode_index) == "SEALED"
+    await service.discard_episode(second.episode_id)
+    assert (await service.episode_verdict(first.episode_id)).disposition is Disposition.KEPT
+
+
+async def test_the_capture_checks_alone_do_not_begin_beside_a_take(tmp_path, own, monkeypatch):
+    service = await _open(tmp_path, own)
+    real_integrity, real_capture = impl.check_episode, impl.check_capture_quality
+    decoded, judged = threading.Event(), threading.Event()
+    held = threading.Event()
+
+    def integrity_at_once(*args):
+        # The decode is let through, so only the capture checks can be what waits. Held until the second take
+        # records, so that it ends beside that take.
+        assert held.wait(10)
+        report = real_integrity(*args[:5])
+        decoded.set()
+        return report
+
+    def capture(*args):
+        judged.set()
+        return real_capture(*args)
+
+    monkeypatch.setattr(impl, "check_episode", integrity_at_once)
+    monkeypatch.setattr(impl, "check_capture_quality", capture)
+    first, _ = await _stop_at_once(service)
+    second = await service.start_episode("t", "op")
+    await submit_all(service, second.episode_id, take_samples(start=200.0))
+    held.set()
+    for _ in range(500):
+        if decoded.is_set():
+            break
+        await asyncio.sleep(0.01)
+    await asyncio.sleep(0.3)
+
+    # The integrity check has ended beside the second take; the capture checks have not begun.
+    assert decoded.is_set() and not judged.is_set()
+    assert _phase_on_disk(service, first.episode_index) == "SEALED"
+    await service.discard_episode(second.episode_id)
+    verdict = await service.episode_verdict(first.episode_id)
+    assert judged.is_set() and verdict.disposition is Disposition.KEPT and verdict.capture_quality is not None
+
+
+async def test_a_check_still_running_at_the_close_deadline_keeps_the_session_and_its_lock(tmp_path, monkeypatch):
+    service = RecordingService(make_config(tmp_path / "out", close_deadline_seconds=0.2))
+    await service.open_session()
+    real, may_check = impl.check_episode, threading.Event()
+
+    def held(*args):
+        assert may_check.wait(20)
+        return real(*args)
+
+    monkeypatch.setattr(impl, "check_episode", held)
+    first, _ = await _stop_at_once(service)
+
+    closed = await service.close()
+
+    # Not released: the take is still being checked, so nothing else may open the session under it.
+    assert not closed.released and closed.unfinished_episode_ids == (first.episode_id,)
+    assert any("did not settle" in issue for issue in closed.issues)
+    assert service.snapshot().phase is not RecordingPhase.CLOSED
+    assert _phase_on_disk(service, first.episode_index) == "SEALED"
+    # The check goes on to its end, and a second close then releases the session.
+    may_check.set()
+    assert (await service.episode_verdict(first.episode_id)).disposition is Disposition.KEPT
+    assert (await service.close()).released

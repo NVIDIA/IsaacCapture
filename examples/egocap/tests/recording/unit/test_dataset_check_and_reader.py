@@ -11,6 +11,7 @@ tests/recording_service.
 
 import shutil
 import threading
+import time
 from pathlib import Path
 
 import numpy as np
@@ -276,13 +277,17 @@ def test_the_decode_asks_to_stand_aside_before_every_frame_and_waits_as_long_as_
         )
     )
     worker.start()
-    # Held before the first frame of each camera: nothing is decoded while the caller says wait.
-    deadline = threading.Event()
-    while len(asked) < 2 and not deadline.wait(0.01):
-        pass
-    assert not done and len(asked) == 2
-    clear.set()
-    worker.join(10)
+    try:
+        # Held before the first frame of each camera: nothing is decoded while the caller says wait. A check
+        # that never asks fails here once the time is up, where it would otherwise be waited for for ever.
+        until = time.monotonic() + 3.0
+        while len(asked) < 2 and not done and time.monotonic() < until:
+            time.sleep(0.01)
+        assert not done and len(asked) == 2
+    finally:
+        clear.set()
+        worker.join(10)
+    assert not worker.is_alive()
     assert done[0].outcome is Outcome.PASSED
     # Once for every frame of both cameras, and once more for the read that finds each file's end.
     assert len(asked) == 2 * (ROWS + 1)
