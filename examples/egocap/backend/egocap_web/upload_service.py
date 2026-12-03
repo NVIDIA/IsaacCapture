@@ -538,8 +538,9 @@ class UploadService:
         if not is_plain_name(session_id):
             # Not the name of a session directly under the output: nothing is read for it.
             return states
-        root = self._root.resolve()
-        plan = plan_batch(root, root / session_id)
+        # The worker's plan of the batch, read again only when one of its records was written: the report
+        # asks on every read and save, and a plan walks the batch's uploadable takes.
+        plan = self._plan(self._root.resolve() / session_id)
         for take in plan.takes:
             entry = self._ledger.entry(session_id, TAKES, take.location)
             sent = entry is not None and entry.get("state") == UPLOADED
