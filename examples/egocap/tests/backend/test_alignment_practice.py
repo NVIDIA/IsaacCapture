@@ -2,7 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""A take recorded in a practice batch is never time-aligned, and reads as not needed wherever it is listed."""
+"""A take that is not data is never time-aligned, and reads as not needed wherever it is listed: a take
+recorded in a practice batch, and a take a calibration tool recorded. Each test is run for both."""
 
 from __future__ import annotations
 
@@ -11,8 +12,17 @@ from pathlib import Path
 
 import pytest
 
+from egocap.recording.capture_qc import QcDecision
 from egocap_web import alignment_state, auto_align
-from egocap_web.alignment_state import ALIGNED, NOT_NEEDED, PRACTICE, WAITING, note_failure, refused_marker
+from egocap_web.alignment_state import (
+    ALIGNED,
+    CALIBRATION,
+    NOT_NEEDED,
+    PRACTICE,
+    WAITING,
+    note_failure,
+    refused_marker,
+)
 from egocap_web.auto_align import AlignAgainRefused, AutoAligner
 from tests.backend import test_auto_align
 from tests.backend.test_alignment_again import AUTH, SESSION, _client
@@ -23,8 +33,24 @@ from tests.backend.test_auto_align import _result, _stub_calls, _until, _write_s
 #: The stand-in for the aligner's tool, and the log of what it was run with: the worker's own tests' fixture.
 stub_tool = test_auto_align.stub_tool
 
-#: What every listing says of a practice take: not needed, with the sentence, and nothing to ask for.
-SAID = alignment_state.stated(NOT_NEEDED, PRACTICE)
+#: What the take's record says of each kind, and the sentence the aligner has for it.
+KINDS = {"practice": ({"practice": True}, PRACTICE), "calibration": ({"capture_checks_exempt": True}, CALIBRATION)}
+
+
+@pytest.fixture(params=sorted(KINDS))
+def kind(request) -> str:
+    """Which kind of take that is not data a test is about."""
+    return request.param
+
+
+def _mark(kind: str) -> dict:
+    """What the record of a take of ``kind`` says that makes it one."""
+    return KINDS[kind][0]
+
+
+def _said(kind: str) -> dict:
+    """What every listing says of a take of ``kind``: not needed, with its sentence, and nothing to ask for."""
+    return alignment_state.stated(NOT_NEEDED, KINDS[kind][1])
 
 
 def _aligner(root: Path, on: bool = True) -> AutoAligner:
@@ -39,30 +65,37 @@ def _kept(root: Path, session: str, index: int):
     return _result(index=index, session_id=session, final_path=root / session / f"episode_{index}")
 
 
-def test_the_sentence_says_what_a_practice_take_is_and_offers_nothing():
+def test_the_sentences_say_what_the_take_is_and_offer_nothing(kind):
     assert PRACTICE == "This take was recorded in a practice batch, and practice takes are not time-aligned."
-    assert (SAID["state"], SAID["word"], SAID["reason"], SAID["again"]) == (
-        "not_needed",
-        "Not needed",
-        PRACTICE,
-        False,
+    assert (
+        CALIBRATION == "This take was recorded by a calibration tool, and calibration takes are not time-aligned."
     )
+    said = _said(kind)
+    assert (said["state"], said["word"], said["again"]) == ("not_needed", "Not needed", False)
+    assert said["reason"] == KINDS[kind][1]
     # "Align again" answers such a take with that sentence.
-    assert alignment_state.why_not_again(SAID) == PRACTICE
+    assert alignment_state.why_not_again(said) == KINDS[kind][1]
 
 
-async def test_a_practice_take_is_not_queued_at_its_verdict_and_no_child_is_started_for_it(tmp_path, stub_tool):
-    _write_session_manifest(tmp_path, "practice", 0, practice=True)
+def test_a_calibration_take_of_a_practice_batch_reads_as_a_practice_take(tmp_path):
+    _write_session_manifest(tmp_path, "both", 0, practice=True, capture_checks_exempt=True)
+    assert _state(_aligner(tmp_path), tmp_path, "both", 0) == _said("practice")
+
+
+async def test_a_take_that_is_not_data_is_not_queued_at_its_verdict_and_no_child_is_started_for_it(
+    tmp_path, stub_tool, kind
+):
+    _write_session_manifest(tmp_path, "practice", 0, **_mark(kind))
     _write_session_manifest(tmp_path, "real", 0)
     # The scan at a start finds only the real take.
     assert [job.session_id for job in AutoAligner(tmp_path, "head").scan()] == ["real"]
     aligner = AutoAligner(tmp_path, "head")
     task = asyncio.create_task(aligner.run())
     await _until(lambda: (tmp_path / "real_aligned" / "episode_0").is_dir())
-    # The verdict of a practice take: told to the aligner like any kept take, and left alone by its own record.
+    # The verdict of such a take: told to the aligner like any kept take, and left alone by its own record.
     aligner.submit(_kept(tmp_path, "practice", 0))
     assert not aligner._queued and aligner._queue.empty()
-    assert aligner.last_take_state("ep0") == SAID
+    assert aligner.last_take_state("ep0") == _said(kind)
     # A real take kept after it is aligned as ever, so the worker was running and had its chance.
     _write_session_manifest(tmp_path, "real", 1)
     aligner.submit(_kept(tmp_path, "real", 1))
@@ -70,22 +103,25 @@ async def test_a_practice_take_is_not_queued_at_its_verdict_and_no_child_is_star
     await _until(lambda: (tmp_path / "real_aligned" / "episode_1").is_dir())
     await aligner.close(task, 30)
     assert len(_stub_calls(stub_tool)) == 2 and not (tmp_path / "practice_aligned").exists()
-    assert _state(aligner, tmp_path, "practice", 0) == SAID
+    assert _state(aligner, tmp_path, "practice", 0) == _said(kind)
 
 
 def test_a_record_that_cannot_be_read_at_the_verdict_leaves_the_take_to_the_worker(tmp_path):
-    # Nothing says the take is practice, so it is queued; the aligner's child reads the same record and files it.
+    # Nothing says what the take was recorded as, so it is queued; the aligner's child reads the same record
+    # and files it.
     aligner = AutoAligner(tmp_path, "head")
     aligner.submit(_kept(tmp_path, "gone", 0))
     assert aligner._queued == {tmp_path / "gone" / "episode_0"}
 
 
-async def test_switching_alignment_on_and_the_retries_leave_practice_takes_alone(tmp_path, stub_tool, monkeypatch):
+async def test_switching_alignment_on_and_the_retries_leave_such_takes_alone(
+    tmp_path, stub_tool, monkeypatch, kind
+):
     monkeypatch.setattr(auto_align, "_RETRY_LOOK_SECONDS", 0.02)
-    # Practice takes as an earlier version could have left them: one untried, one whose attempt failed long
+    # Such takes as an earlier version could have left them: one untried, one whose attempt failed long
     # ago and would be due, one refused.
     for index in (0, 1, 2):
-        _write_session_manifest(tmp_path, "practice", index, practice=True)
+        _write_session_manifest(tmp_path, "practice", index, **_mark(kind))
     note_failure(tmp_path / "practice" / "episode_1", alignment_state.STOPPED, now=1.0)
     refused_marker(tmp_path / "practice" / "episode_2").write_text("not aligned: head: times go backwards\n")
     before = _files(tmp_path)
@@ -99,13 +135,13 @@ async def test_switching_alignment_on_and_the_retries_leave_practice_takes_alone
     switch.on = True
     await aligner.settings_changed()
     assert aligner.on is True and aligner._queue.empty() and aligner._current is None
-    # The last take the page shows, a practice take kept while the switch was off or on, reads the same
+    # The last take the page shows, such a take kept while the switch was off or on, reads the same
     # through every flip of the switch.
     aligner.submit(_kept(tmp_path, "practice", 0))
     for on in (False, True):
         switch.on = on
         await aligner.settings_changed()
-        assert aligner.on is on and aligner.last_take_state("ep0") == SAID
+        assert aligner.on is on and aligner.last_take_state("ep0") == _said(kind)
     await asyncio.sleep(0.4)
     await aligner.close(task, 30)
     assert _stub_calls(stub_tool) == [] and not aligner._queued
@@ -113,20 +149,20 @@ async def test_switching_alignment_on_and_the_retries_leave_practice_takes_alone
     assert _files(tmp_path) == before
 
 
-def test_a_practice_take_reads_as_not_needed_whatever_lies_beside_it(tmp_path):
-    _write_session_manifest(tmp_path, "practice", 0, practice=True)
-    _write_session_manifest(tmp_path, "practice", 1, practice=True, aligned=True)
-    _write_session_manifest(tmp_path, "practice", 2, practice=True)
-    _write_session_manifest(tmp_path, "practice", 3, practice=True)
-    _write_session_manifest(tmp_path, "practice", 4, practice=True, qualified=False)
+def test_a_take_that_is_not_data_reads_as_not_needed_whatever_lies_beside_it(tmp_path, kind):
+    _write_session_manifest(tmp_path, "practice", 0, **_mark(kind))
+    _write_session_manifest(tmp_path, "practice", 1, **_mark(kind), aligned=True)
+    _write_session_manifest(tmp_path, "practice", 2, **_mark(kind))
+    _write_session_manifest(tmp_path, "practice", 3, **_mark(kind))
+    _write_session_manifest(tmp_path, "practice", 4, **_mark(kind), qualified=False)
     note_failure(tmp_path / "practice" / "episode_2", alignment_state.TOOK_TOO_LONG)
     refused_marker(tmp_path / "practice" / "episode_3").write_text("not aligned: head: times go backwards\n")
     before = _files(tmp_path)
     for on in (True, False):
         aligner = _aligner(tmp_path, on)
         # Untried, with a copy from before, failed, refused, without timing evidence: one answer.
-        assert [_state(aligner, tmp_path, "practice", index) for index in range(5)] == [SAID] * 5
-    # A real take beside a copy still reads aligned: the rule is the practice take's alone.
+        assert [_state(aligner, tmp_path, "practice", index) for index in range(5)] == [_said(kind)] * 5
+    # A real take beside a copy still reads aligned: the rule is such a take's alone.
     _write_session_manifest(tmp_path, "real", 0, aligned=True)
     assert _state(AutoAligner(tmp_path, "head"), tmp_path, "real", 0)["state"] == ALIGNED
     assert alignment_state.kept_for_alignment(_manifest(tmp_path, "practice", 0)) is False
@@ -140,11 +176,11 @@ def _manifest(root: Path, session: str, index: int):
     return read_manifest(manifest_path(root / session, index))
 
 
-def _practice_day(root: Path) -> None:
-    """Today's session, a practice batch: an untried take, one with a failed attempt, one refused, one with a
+def _practice_day(root: Path, kind: str) -> None:
+    """Today's session, of takes of ``kind``: an untried take, one with a failed attempt, one refused, one with a
     copy from before."""
     for index, more in enumerate(({}, {}, {}, {"aligned": True})):
-        _write_session_manifest(root, SESSION, index, practice=True, **more)
+        _write_session_manifest(root, SESSION, index, **_mark(kind), **more)
     config = "meta:\n  egocap_station_name: Bench A\nvideo_sources:\n- name: head\n"
     (root / SESSION / "config.yaml").write_text(config)
     note_failure(root / SESSION / "episode_1", alignment_state.TOOK_TOO_LONG)
@@ -152,21 +188,21 @@ def _practice_day(root: Path) -> None:
 
 
 @pytest.mark.parametrize("on", [True, False])
-def test_the_days_report_lists_practice_takes_as_not_needed_and_counts_none_of_them(tmp_path, on):
-    _practice_day(tmp_path)
+def test_the_days_report_lists_such_takes_as_not_needed_and_counts_none_of_them(tmp_path, on, kind):
+    _practice_day(tmp_path, kind)
     client = _client(tmp_path, _aligner(tmp_path, on))
     report = client.get("/api/day-report", headers=AUTH).json()["report"]
     episodes = report["sessions"][0]["episodes"]
-    assert [episode["practice"] for episode in episodes] == [True] * 4
-    assert [episode["alignment"] for episode in episodes] == [SAID] * 4
+    assert [episode["practice"] for episode in episodes] == [kind == "practice"] * 4
+    assert [episode["alignment"] for episode in episodes] == [_said(kind)] * 4
     # Neither a fault nor the switch's doing: no count holds them, with the switch on or off.
     assert (report["alignment"]["not_aligned"], report["alignment"]["note"]) == (0, None)
     assert report["alignment"]["switched_off"] == 0
 
 
 @pytest.mark.parametrize("index", [0, 1, 2, 3])
-def test_align_again_is_refused_for_a_practice_take_in_a_plain_sentence(tmp_path, index):
-    _practice_day(tmp_path)
+def test_align_again_is_refused_for_such_a_take_in_a_plain_sentence(tmp_path, index, kind):
+    _practice_day(tmp_path, kind)
     before = _files(tmp_path)
     # With the switch off too, where "Align now" would otherwise make a take's copy on request.
     for on in (True, False):
@@ -175,15 +211,32 @@ def test_align_again_is_refused_for_a_practice_take_in_a_plain_sentence(tmp_path
         reply = client.post(
             "/api/day-report/align", json={"episode_id": f"{SESSION}/episode_{index}"}, headers=AUTH
         )
-        assert (reply.status_code, reply.json()) == (409, {"detail": PRACTICE})
+        assert (reply.status_code, reply.json()) == (409, {"detail": KINDS[kind][1]})
         assert not aligner._queued and not aligner._asked
     # The marker and the failure record an earlier version left are not cleared by the asking.
     assert _files(tmp_path) == before
 
 
-async def test_the_aligner_itself_refuses_to_be_asked_for_a_practice_take(tmp_path):
-    _practice_day(tmp_path)
+async def test_the_aligner_itself_refuses_to_be_asked_for_such_a_take(tmp_path, kind):
+    _practice_day(tmp_path, kind)
     aligner = AutoAligner(tmp_path, "head")
-    with pytest.raises(AlignAgainRefused, match="practice takes are not time-aligned"):
+    with pytest.raises(AlignAgainRefused, match=f"{kind} takes are not time-aligned"):
         await aligner.align_again(SESSION, 2)
     assert refused_marker(tmp_path / SESSION / "episode_2").exists() and not aligner._queued
+
+
+async def test_a_take_marked_bad_keeps_its_last_state_through_flips_of_the_switch(tmp_path):
+    # Whatever was said to be not needed at a verdict stays so on the page when the switch is flipped.
+    _write_session_manifest(tmp_path, "bad", 0, qc_decision="FLAGGED_BAD")
+    switch = _Switch(True)
+    aligner = AutoAligner(tmp_path, "head", enabled=switch)
+    flagged = _result(
+        index=0, session_id="bad", final_path=tmp_path / "bad" / "episode_0", qc_decision=QcDecision.FLAGGED_BAD
+    )
+    aligner.submit(flagged)
+    said = alignment_state.stated(NOT_NEEDED, alignment_state.MARKED_BAD)
+    assert aligner.last_take_state("ep0") == said
+    for on in (False, True):
+        switch.on = on
+        await aligner.settings_changed()
+        assert aligner.on is on and aligner.last_take_state("ep0") == said

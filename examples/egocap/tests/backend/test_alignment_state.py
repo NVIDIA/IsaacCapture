@@ -404,3 +404,42 @@ def test_a_take_with_its_copy_is_not_left_unaligned_whatever_an_earlier_attempt_
     assert (
         alignment_state.take_alignment(final, kept=True, index_source="head")["state"] == alignment_state.ALIGNED
     )
+
+
+async def test_a_take_without_its_own_timing_evidence_reads_not_needed_when_it_is_kept_as_at_a_start(
+    tmp_path, stub_tool
+):
+    # The session's cameras all have a capture time, so the session can be aligned; the take's own evidence
+    # says a source that took part has no qualified event time (a station with no tracking delay set).
+    _write_session_manifest(tmp_path, "unqualified", 0, qualified=False)
+    final = tmp_path / "unqualified" / "episode_0"
+    not_needed = alignment_state.stated(NOT_NEEDED, alignment_state.NO_TIMING_EVIDENCE)
+    aligner = AutoAligner(tmp_path, "head")
+    aligner.note_video_sources(frozenset({"head"}), frozenset({"head"}))
+    task = asyncio.create_task(aligner.run())
+    await asyncio.sleep(0.1)
+    # Kept now: judged by the take's own evidence, as the scan at a start judges it. Nothing is queued, so no
+    # child refuses it and no marker is left that would read "Refused".
+    aligner.submit(_result(index=0, session_id="unqualified", final_path=final))
+    assert aligner.last_take_state("ep0") == not_needed and not aligner._queued
+    await asyncio.sleep(0.3)
+    await aligner.close(task, 30)
+    assert _stub_calls(stub_tool) == [] and not refused_marker(final).exists()
+    # The same word by both paths: the last take on the page, the day's list, and a start's scan.
+    assert _state(aligner, tmp_path, "unqualified", 0) == not_needed
+    assert AutoAligner(tmp_path, "head").scan() == []
+
+
+def test_a_take_whose_timing_evidence_cannot_be_read_is_still_handed_to_the_aligner(tmp_path):
+    # Nothing can be said of it here; the aligner's child reads the take and files what it finds.
+    _write_session_manifest(tmp_path, "unread", 0, qualified=None)
+    final = tmp_path / "unread" / "episode_0"
+    assert alignment_state.timing_evidence(final, "head") is None
+    aligner = AutoAligner(tmp_path, "head")
+    aligner.submit(_result(index=0, session_id="unread", final_path=final))
+    assert aligner.last_take_state("ep0")["state"] == WAITING and aligner._queued == {final}
+    # A take with evidence that qualifies every source is queued as ever, and one without is not.
+    _write_session_manifest(tmp_path, "good", 0)
+    assert alignment_state.timing_evidence(tmp_path / "good" / "episode_0", "head") is True
+    _write_session_manifest(tmp_path, "bad", 0, qualified=False)
+    assert alignment_state.timing_evidence(tmp_path / "bad" / "episode_0", "head") is False

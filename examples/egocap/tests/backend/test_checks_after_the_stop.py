@@ -31,12 +31,18 @@ from tests.backend.test_recording_command import TEST_CONTROL_TOKEN, _command
 from tests.backend.test_recording_session import _fake_tracking_frame
 
 TRACKING = (PICO_CONTROLLER_SPEC, MANUS_GLOVE_SPEC)
+#: A tracking delay for each source, which makes its saved time a qualified event time, and the source the
+#: aligner in these tests takes its timeline from.
+QUALIFIED = {spec.name: 0.02 for spec in TRACKING}
+INDEX = PICO_CONTROLLER_SPEC.name
 
 
 class Station:
     """A coordinator over real storage whose integrity check waits until the test lets it go."""
 
-    def __init__(self, tmp_path, monkeypatch, *, judged: CaptureQcPolicy | None = None, **config) -> None:
+    def __init__(
+        self, tmp_path, monkeypatch, *, judged: CaptureQcPolicy | None = None, tracking_latency=None, **config
+    ) -> None:
         self.root = tmp_path / "out"
         self.may_check = threading.Event()
         self.may_check.set()
@@ -64,6 +70,8 @@ class Station:
                 queue_capacity=8,
                 readiness_check=lambda: (True, None),
                 watch_seconds=0.0,
+                # Set, each tracking source's time is a qualified event time, and a take can be time-aligned.
+                tracking_latency=tracking_latency,
             )
         self.coordinator.set_task("pour water")
         self.coordinator.on_episode_kept = lambda result: self.kept.append(result.episode_id)
@@ -412,10 +420,12 @@ async def test_a_practice_batch_is_neither_started_nor_ended_while_a_take_is_bei
 async def test_time_alignment_hears_of_a_take_at_its_verdict_and_a_take_being_checked_has_no_alignment_state(
     tmp_path, monkeypatch
 ):
-    station = Station(tmp_path, monkeypatch)
+    station = Station(tmp_path, monkeypatch, tracking_latency=QUALIFIED)
     # Wired as the backend wires them: the aligner is told of a kept take, and the page reads its last take's
-    # alignment from the aligner. No worker runs, so a take the aligner was told of stays waiting.
-    aligner = AutoAligner(station.root, "head")
+    # alignment from the aligner. No worker runs, so a take the aligner was told of stays waiting. The take's
+    # own timing evidence qualifies its sources, as a station with a tracking delay records it: the aligner
+    # reads that evidence when the take is kept.
+    aligner = AutoAligner(station.root, INDEX)
     station.coordinator.on_episode_kept = aligner.submit
     station.context.alignment = aligner.last_take_state
     station.may_check.clear()
@@ -449,8 +459,8 @@ async def test_time_alignment_hears_of_a_take_at_its_verdict_and_a_take_being_ch
 async def test_a_practice_take_kept_at_its_verdict_is_not_time_aligned_and_the_next_real_take_is(
     tmp_path, monkeypatch
 ):
-    station = Station(tmp_path, monkeypatch)
-    aligner = AutoAligner(station.root, "head")
+    station = Station(tmp_path, monkeypatch, tracking_latency=QUALIFIED)
+    aligner = AutoAligner(station.root, INDEX)
     station.coordinator.on_episode_kept = aligner.submit
     station.context.alignment = aligner.last_take_state
     not_needed = alignment_state.stated(alignment_state.NOT_NEEDED, alignment_state.PRACTICE)
@@ -484,4 +494,24 @@ async def test_a_practice_take_kept_at_its_verdict_is_not_time_aligned_and_the_n
     assert station.context.snapshot()["last_result"]["alignment"]["state"] == alignment_state.WAITING
     assert [job.final for job in aligner._queue._queue] == [station.root / session_id / f"episode_{index}"]
     assert aligner.describe(record(practice)) == not_needed
+    await station.coordinator.close()
+
+
+async def test_a_take_kept_at_its_verdict_on_a_station_with_no_tracking_delay_is_not_handed_to_the_aligner(
+    tmp_path, monkeypatch
+):
+    # No tracking delay: the take's own evidence qualifies no tracking source, and the aligner would refuse it.
+    station = Station(tmp_path, monkeypatch)
+    aligner = AutoAligner(station.root, INDEX)
+    station.coordinator.on_episode_kept = aligner.submit
+    station.context.alignment = aligner.last_take_state
+    await station.take()
+    await station.verdicts()
+    said = station.context.snapshot()["last_result"]
+    assert said["outcome"] == "kept"
+    assert said["alignment"] == alignment_state.stated(
+        alignment_state.NOT_NEEDED, alignment_state.NO_TIMING_EVIDENCE
+    )
+    # As the scan at a start reads the same take: nothing to align.
+    assert not aligner._queued and aligner.scan() == []
     await station.coordinator.close()
