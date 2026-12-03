@@ -1378,6 +1378,26 @@ def test_installing_writes_the_offsets_file_archives_it_and_stamps_the_ledger(re
     assert "alex" not in json.dumps(record)
 
 
+def test_the_installed_file_states_its_errors_to_a_hundredth_of_a_pixel(recorded, station, monkeypatch):
+    fits = FakeFits()
+    monkeypatch.setattr(glove_offset_session, "optimize", fits)
+    session = _build(recorded, station)
+    # As a solver leaves them: an error with a long tail, and frames left out predicted to nearly nothing.
+    fits.rms_px, fits.held_out_px = 2.123456789, 7.805826588933034e-10
+    session.fit(some_clicks("left", PINNING))
+    fits.rms_px, fits.held_out_px = 0.004999, 3.14159
+    session.fit(some_clicks("right", PINNING))
+    session.install("alex", station)
+    evidence = json.loads((station / WRIST_OFFSETS).read_text())["provenance"]["evidence"]
+    assert (evidence["left"]["rms_px"], evidence["left"]["held_out_px"]) == (2.12, 0.0)
+    assert (evidence["right"]["rms_px"], evidence["right"]["held_out_px"]) == (0.0, 3.14)
+    # A hand that kept the installed offset states nothing, as before.
+    again = _build(recorded, station)
+    again.fit(some_clicks("left", PINNING))
+    again.install("alex", station)
+    assert json.loads((station / WRIST_OFFSETS).read_text())["provenance"]["evidence"]["right"] is None
+
+
 @pytest.mark.parametrize(
     ("per_frame", "needs"),
     [

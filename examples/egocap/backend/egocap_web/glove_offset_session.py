@@ -235,15 +235,16 @@ def _fit_figures(fit: _HandFit | None) -> dict[str, Any] | None:
     second answer is not among the figures: a fit that has one is never installed."""
     if fit is None:
         return None
-    # Plain numbers: the fit's own may be array scalars, which a JSON file cannot hold.
+    # Plain numbers: the fit's own may be array scalars, which a JSON file cannot hold. Rounded to what a
+    # reader can use: a hundredth of a pixel, a tenth of a millimeter and of a degree.
     return {
-        "rms_px": float(fit.result.rms_px),
+        "rms_px": round(float(fit.result.rms_px), 2),
         "clicks": int(fit.result.n_clicks),
         "frames": int(fit.frames),
         "at_translation_limit": bool(fit.result.at_translation_limit),
         "fingertip_sigma_mm": round(1000.0 * float(fit.result.fingertip_sigma_m), 1),
         "view_turn_deg": round(float(fit.result.view_turn_deg), 1),
-        "held_out_px": fit.held_out_px,
+        "held_out_px": None if fit.held_out_px is None else round(fit.held_out_px, 2),
     }
 
 

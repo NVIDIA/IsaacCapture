@@ -208,8 +208,8 @@ others; a reader finds every key by its name:
   (see "Grades"). They are in the review copy of a solve under `runs/` as well, installed or not. The wrist
   offsets are not graded, so their `grade` is `null`; their rule is the one the tool enforces, and `evidence`
   holds what it was held against: per hand the fit's `rms_px`, `clicks`, `frames`, `at_translation_limit`,
-  `fingertip_sigma_mm`, `view_turn_deg` and `held_out_px`, or `null` for a hand that kept the offset the
-  station already had. A file installed before the last three were written holds the first four, and is as
+  `fingertip_sigma_mm`, `view_turn_deg` and `held_out_px` (pixels to a hundredth, millimeters and degrees to
+  a tenth), or `null` for a hand that kept the offset the station already had. A file installed before the last three were written holds the first four, and is as
   valid as it was: the rule a file states is the one its own install was held to. The block is a closed set
   whatever calls the library: a solver or a grade it does not know is refused, the rule is one line of at most
   300 characters, `evidence` keeps only the two hands and these figures, and a figure that is not a finite
