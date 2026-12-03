@@ -181,6 +181,34 @@ def test_a_given_pair_that_cannot_be_put_in_place_leaves_the_pair_as_it_was_and_
     assert _files(tmp_path) == before
 
 
+def test_a_given_pair_that_cannot_be_undone_is_said_in_words_about_the_files_and_not_about_a_calibration(
+    tmp_path, monkeypatch
+):
+    write_pair(tmp_path, "Alex", OLD["left"], OLD["right"])
+    real, failing = pairs._rename, {ALEX[1]}
+
+    def rename(source, destination):
+        # The new right file cannot be placed, and the old one cannot be put back either.
+        if Path(destination).name in failing:
+            raise OSError(5, "input/output error")
+        real(source, destination)
+
+    monkeypatch.setattr(pairs, "_rename", rename)
+    with pytest.raises(pairs.SaveError) as refused:
+        pairs.save_given(tmp_path, pairs.pair_for("Alex"), GIVEN)
+    assert str(refused.value) == (
+        "saving the two files for Alex failed part-way and could not be undone; choose the two files and send "
+        "them again"
+    )
+    # A save cut short before it that cannot be put right is said the same way; no working file stays behind.
+    monkeypatch.setattr(pairs, "_rename", lambda source, destination: (_ for _ in ()).throw(OSError(30, "ro")))
+    with pytest.raises(pairs.SaveError) as refused:
+        pairs.save_given(tmp_path, pairs.pair_for("Alex"), GIVEN)
+    assert str(refused.value) == pairs.GIVEN_NOT_UNDONE.format(operator="Alex")
+    assert "calibrate" not in str(refused.value)
+    assert [name for name in _files(tmp_path) if name.endswith(".given")] == []
+
+
 def test_a_given_pair_is_refused_where_the_disk_would_open_another_operators_files(tmp_path, monkeypatch):
     write_pair(tmp_path, "alex", OLD["left"], OLD["right"])
     before = _files(tmp_path)

@@ -50,6 +50,7 @@ import unicodedata
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import NamedTuple
 
 from capture_server import protocol as p
 
@@ -169,6 +170,10 @@ GIVEN_TOO_LARGE = (
 GIVEN_NOT_SAVED = (
     "the two files could not be saved under {operator}'s name; nothing was changed, and the calibration there was "
     "before stays"
+)
+GIVEN_NOT_UNDONE = (
+    "saving the two files for {operator} failed part-way and could not be undone; choose the two files and send "
+    "them again"
 )
 GIVEN_SLOW = (
     "the glove calibration folder did not take the two files in time; if it takes them later, capture restarts "
@@ -606,12 +611,27 @@ def _had(marker: Path) -> frozenset[str] | None:
     return frozenset(words) if set(words) <= set(SIDES) else None
 
 
-def _check(folder: Path, pair: Pair, places: _Places, not_saved: str) -> None:
-    """Refuse a save that cannot be carried out, before the pair is touched; ``not_saved`` words a pair whose
-    names are taken by something else."""
+class _SaveWords(NamedTuple):
+    """The sentences of one kind of save, each with a place for the operator: a guided calibration's files and
+    two files a page sent are put in place by the same steps and refused in their own words."""
+
+    #: The source files are not in the folder.
+    not_found: str
+    #: The pair was left as it was.
+    not_saved: str
+    #: The save failed part-way and the pair could not be put back.
+    not_undone: str
+
+
+_CALIBRATED = _SaveWords(FILES_NOT_FOUND, NOT_SAVED, NOT_UNDONE)
+_GIVEN = _SaveWords(GIVEN_NOT_SAVED, GIVEN_NOT_SAVED, GIVEN_NOT_UNDONE)
+
+
+def _check(folder: Path, pair: Pair, places: _Places, words: _SaveWords) -> None:
+    """Refuse a save that cannot be carried out, before the pair is touched, in the sentences of its kind."""
     # An attempt whose files this backend cannot see.
     if not all(_is_plain_file(source) for source in places.sources.values()):
-        raise SaveError(FILES_NOT_FOUND)
+        raise SaveError(words.not_found.format(operator=pair.operator))
     # On a disk that folds case, the pair's names would open another operator's files.
     if look(folder, pair).clash:
         raise SaveError(f"{CASE_CLASH.format(operator=pair.operator)}; nothing was saved")
@@ -624,7 +644,7 @@ def _check(folder: Path, pair: Pair, places: _Places, not_saved: str) -> None:
         replaceable = False
     if not replaceable:
         logger.warning("a glove calibration pair cannot be saved: a name it needs is taken by something else")
-        raise SaveError(not_saved.format(operator=pair.operator))
+        raise SaveError(words.not_saved.format(operator=pair.operator))
 
 
 def _put_right(places: _Places) -> None:
@@ -713,13 +733,13 @@ def save(folder: Path, pair: Pair, made: Mapping[str, str]) -> None:
     if not _written(pair):
         logger.warning("a glove calibration is not saved under names that are only read")
         raise SaveError(NOT_SAVED.format(operator=pair.operator))
-    _put_in_place(folder, pair, _places(folder, pair, made), NOT_SAVED)
+    _put_in_place(folder, pair, _places(folder, pair, made), _CALIBRATED)
 
 
-def _put_in_place(folder: Path, pair: Pair, places: _Places, not_saved: str) -> None:
+def _put_in_place(folder: Path, pair: Pair, places: _Places, words: _SaveWords) -> None:
     """Carry out a save whose source files are in the folder: check, stage, swap and tidy, as ``save`` describes.
-    ``not_saved`` is the sentence, with a place for the operator, for a pair that was left as it was."""
-    _check(folder, pair, places, not_saved)
+    ``words`` are the refusals of this kind of save."""
+    _check(folder, pair, places, words)
     try:
         # An earlier save of this pair that was cut short is undone first, so this one starts from a pair that
         # is whole and has that pair to go back to.
@@ -728,7 +748,7 @@ def _put_in_place(folder: Path, pair: Pair, places: _Places, not_saved: str) -> 
         had = frozenset(side for side in SIDES if _there(places.finals[side]))
     except OSError as exc:
         logger.error("a glove calibration save that was cut short could not be put right: %s", exc)
-        raise SaveError(NOT_UNDONE.format(operator=pair.operator)) from None
+        raise SaveError(words.not_undone.format(operator=pair.operator)) from None
     try:
         _stage(folder, places, had)
         _swap(folder, places, had)
@@ -738,8 +758,8 @@ def _put_in_place(folder: Path, pair: Pair, places: _Places, not_saved: str) -> 
             _put_right(places)
         except OSError as again:
             logger.error("a glove calibration that was half put in place could not be undone: %s", again)
-            raise SaveError(NOT_UNDONE.format(operator=pair.operator)) from None
-        raise SaveError(not_saved.format(operator=pair.operator)) from None
+            raise SaveError(words.not_undone.format(operator=pair.operator)) from None
+        raise SaveError(words.not_saved.format(operator=pair.operator)) from None
     # The pair is in place. What is left is tidying, the marker last: a failure here leaves the pair whole.
     for path in (*places.sources.values(), *places.working, places.marker):
         try:
@@ -802,7 +822,7 @@ def save_given(folder: Path, pair: Pair, files: Mapping[str, bytes]) -> None:
             # One left by an earlier attempt that died is no reason to refuse this one.
             _remove(places.sources[side])
             _write_new(places.sources[side], files[side])
-        _put_in_place(folder, pair, places, GIVEN_NOT_SAVED)
+        _put_in_place(folder, pair, places, _GIVEN)
     except (OSError, SaveError) as exc:
         # The pair is as it was, or as ``_put_in_place`` said; the working files must not stay behind.
         for source in places.sources.values():
