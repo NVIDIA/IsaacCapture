@@ -146,7 +146,8 @@ class ArgusSource(FrameSource):
                 except Exception:
                     self._start_refs = 0
                     raise
-                notify(self._kind, f"{self._spec.name} streaming")
+                # Not "streaming": the first frame arrives later, if ever.
+                notify(self._kind, f"{self._spec.name} started")
             self._start_refs += 1
 
     def _release_start_ref(self) -> None:

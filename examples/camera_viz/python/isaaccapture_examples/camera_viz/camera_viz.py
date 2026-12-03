@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import logging
+import os
 import signal
 import sys
 import tempfile
@@ -39,6 +41,7 @@ from .controls import (
 )
 from .dashboard import Dashboard
 from .pipeline import VizRunner
+from .pipeline import runner as runner_module
 from .sources import (
     resolve_scene_paths,
     resolve_video_paths,
@@ -243,6 +246,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     )
     launcher = launch_ctx.__enter__()
     stop_launcher = True
+    stuck_sources: list[str] = []
     try:
         controls_cfg = controls_config_from_yaml(cfg.get("display", {}))
         # Window mode has no controllers, so don't ask for their extensions.
@@ -274,7 +278,11 @@ def main(argv: Optional[list[str]] = None) -> int:
         is_xr = session.is_xr_mode()
 
         if source_mode == "local":
-            entries = config.build_local_entries(cfg, is_xr)
+            try:
+                entries = config.build_local_entries(cfg, is_xr)
+            except RuntimeError as e:
+                print(f"camera_viz: error: {e}", file=sys.stderr, flush=True)
+                return 1
         else:
             entries = config.build_rtp_entries(cfg, is_xr)
 
@@ -345,7 +353,9 @@ def main(argv: Optional[list[str]] = None) -> int:
 
         def _on_signal(signum, frame):
             print(f"camera_viz: stopping (signal {signum})...", flush=True)
-            runner.stop()
+            # Only asks: the teardown can block, so it runs on the main
+            # thread once wait() returns.
+            runner.request_stop()
 
         signal.signal(signal.SIGINT, _on_signal)
         signal.signal(signal.SIGTERM, _on_signal)
@@ -357,7 +367,11 @@ def main(argv: Optional[list[str]] = None) -> int:
         # neither may happen at all if a worker thread is still alive.
         if controls is not None:
             controls.__enter__()
-        runner.start()
+        try:
+            runner.start()
+        except IndexError as e:
+            print(f"camera_viz: error: {e}", file=sys.stderr, flush=True)
+            return 1
         try:
             runner.wait(
                 health_check=launcher.health_check if launcher is not None else None
@@ -369,11 +383,27 @@ def main(argv: Optional[list[str]] = None) -> int:
             # OS reaps at exit. Leave the CloudXR runtime up too (see the
             # launch_ctx comment above).
             clean = runner.stop()
+            stuck_sources = runner.stuck_sources
             # Unhook first: a source thread that outlives stop() would
             # otherwise notify into a panel that has closed.
             set_notify_sink(None)
             dashboard.close()
-            if clean:
+            if stuck_sources:
+                # A stop() still running may be inside the camera's CUDA
+                # teardown, so the session is left for the process exit
+                # below to reclaim.
+                if not clean:
+                    stop_launcher = False
+                names = ", ".join(repr(n) for n in stuck_sources)
+                many = len(stuck_sources) > 1
+                print(
+                    f"camera_viz: error: source{'s' if many else ''} {names} did "
+                    f"not stop within {runner_module.SOURCE_STOP_TIMEOUT_S:g}s; "
+                    f"exiting without waiting for {'them' if many else 'it'}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+            elif clean:
                 if controls is not None:
                     controls.__exit__(None, None, None)
                 session.destroy()
@@ -394,4 +424,11 @@ def main(argv: Optional[list[str]] = None) -> int:
         # launch, and keeping it on disk for the run makes the settings
         # actually in force inspectable while the runtime is up.
         settings_stack.close()
+        if stuck_sources:
+            # Not a normal exit: interpreter shutdown can run native
+            # destructors that wait on the same stuck stop.
+            logging.shutdown()
+            sys.stdout.flush()
+            sys.stderr.flush()
+            os._exit(1)
     return 0
