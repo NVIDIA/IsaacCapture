@@ -74,6 +74,7 @@ struct FakeBehavior
     //! The session factory takes this long, like an OpenXR session waiting for a headset.
     int session_create_delay_ms = 0;
     std::string session_throws_for; //!< the session factory throws a non-std exception for this app name
+    int schema_push_delay_ms = 0; //!< every schema push takes this long
     //! A HEARTBEAT sent by a thread that has received bytes is written, then held this long, like a send() into a link
     //! that takes that long to drain (see __wrap_send). In a bridge child that is the reader and also the run thread
     //! (it read HELLO); the run thread sends HEARTBEATs only while idle, so a test that holds it in a push holds only
@@ -194,6 +195,8 @@ public:
     }
     void push_buffer(const uint8_t*, size_t size, int64_t, int64_t) override
     {
+        log_event("push start schema " + m_config.collection_id);
+        std::this_thread::sleep_for(Ms(g_fake.schema_push_delay_ms));
         log_event("push schema " + m_config.collection_id + " size=" + std::to_string(size));
     }
 
@@ -1865,4 +1868,45 @@ TEST_CASE("The reader's idle HEARTBEAT does not delay the receive time of the fr
     // The PONG waited in the socket while the first HEARTBEAT was held (up to 600 ms); the second hold must not count.
     INFO("rtt_ms=" << rtt_ms);
     CHECK(rtt_ms < 900.0);
+}
+
+TEST_CASE("Frames the run thread has taken but not applied yet count against the 64 MiB bound",
+          "[remote_device_bridge][unit]")
+{
+    BridgeOptions options;
+    options.max_schema_bytes = protocol::kMaxPayloadSize;
+    options.max_sample_age = std::nullopt;
+    g_fake.first_push_delay_ms = 1500; // the hand push holds the run thread while three schema samples queue
+    g_fake.schema_push_delay_ms = 1500; // then the first of them holds it while three more arrive
+    BridgeProcess bridge(options);
+    g_fake = {};
+    RawClient client(bridge.port());
+    REQUIRE(accepted(client));
+    constexpr size_t kLargest = protocol::kMaxPayloadSize - protocol::kSchemaSampleFixedSize; // 16 MiB of payload
+    REQUIRE(client.send(protocol::FrameType::OpenHand, 1, protocol::encode_open_hand(XR_HAND_LEFT_EXT)));
+    for (uint16_t id = 100; id < 106; ++id)
+    {
+        REQUIRE(client.send(protocol::FrameType::OpenSchema, id,
+                            protocol::encode_open_schema(schema_config("s" + std::to_string(id), kLargest))));
+    }
+    REQUIRE(bridge.wait_log("open schema s105"));
+    REQUIRE(client.send_hand_sample(1, core::os_monotonic_now_ns()));
+    REQUIRE(bridge.wait_log("push start hand left"));
+    for (uint16_t id = 100; id < 103; ++id)
+    {
+        REQUIRE(client.send_schema_sample(id, kLargest, 1, 1));
+    }
+    // 48 MiB taken in one batch; the run thread is inside the first schema push.
+    REQUIRE(bridge.wait_log("push start schema s100", 1, Ms(8000)));
+    int sent = 0;
+    for (uint16_t id = 103; id < 106 && client.send_schema_sample(id, kLargest, 1, 1); ++id)
+    {
+        ++sent;
+    }
+    const auto error = client.wait_for(protocol::FrameType::Error, Ms(8000));
+    INFO("samples sent while the batch was applied: " << sent << "\nbridge log:\n" << bridge.log());
+    REQUIRE(error.has_value());
+    CHECK(error->header.channel_id == protocol::kSessionChannelId);
+    CHECK(protocol::decode_error(error->payload) ==
+          "too many bytes queued: more than 67108864 bytes of frames waiting while the bridge is busy");
 }

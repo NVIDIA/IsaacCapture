@@ -105,10 +105,6 @@ public:
     {
         return m_frames.empty();
     }
-    size_t bytes() const
-    {
-        return m_bytes;
-    }
     void push_back(Received received)
     {
         m_bytes += received.frame.payload.size();
@@ -124,16 +120,36 @@ public:
         m_bytes = 0;
         m_frames.clear();
     }
-    //! Everything queued, leaving the queue empty.
+    //! Everything queued, leaving the queue empty. Until release(), the taken frames still count in held_frames() and
+    //! held_bytes(): they stay in memory while they are applied.
     Frames take()
     {
-        m_bytes = 0;
+        m_taken_frames = m_frames.size();
+        m_taken_bytes = std::exchange(m_bytes, 0);
         return std::exchange(m_frames, {});
+    }
+    //! The frames last taken are applied and freed.
+    void release()
+    {
+        m_taken_frames = 0;
+        m_taken_bytes = 0;
+    }
+    //! Frames queued plus those taken and not yet released.
+    size_t held_frames() const
+    {
+        return m_frames.size() + m_taken_frames;
+    }
+    //! Payload bytes queued plus those taken and not yet released.
+    size_t held_bytes() const
+    {
+        return m_bytes + m_taken_bytes;
     }
 
 private:
     Frames m_frames;
     size_t m_bytes = 0;
+    size_t m_taken_frames = 0;
+    size_t m_taken_bytes = 0;
 };
 
 //! HandOwners::owner index of a hand.
@@ -456,15 +472,16 @@ private:
         m_queue_cv.notify_all();
     }
 
-    //! Under m_queue_mutex: why queueing `received` would pass a limit, if it would.
+    //! Under m_queue_mutex: why queueing `received` would pass a limit, if it would. The batch the run thread has taken
+    //! and is still applying counts: its frames are held in memory until it is done.
     std::optional<std::string> queue_limit_error(const Received& received) const
     {
-        if (m_queue.size() >= kMaxQueuedFrames)
+        if (m_queue.held_frames() >= kMaxQueuedFrames)
         {
             return "too many frames queued: more than " + std::to_string(kMaxQueuedFrames) +
                    " waiting while the bridge is busy";
         }
-        if (m_queue.bytes() + received.frame.payload.size() > kMaxQueuedBytes)
+        if (m_queue.held_bytes() + received.frame.payload.size() > kMaxQueuedBytes)
         {
             return "too many bytes queued: more than " + std::to_string(kMaxQueuedBytes) +
                    " bytes of frames waiting while the bridge is busy";
@@ -509,6 +526,16 @@ private:
             std::lock_guard<std::mutex> lock(m_queue_mutex);
             batch = m_queue.take();
         }
+        // The batch counts against the queue's limits until it is applied, on every way out of this function.
+        struct Release
+        {
+            ClientSession& session;
+            ~Release()
+            {
+                std::lock_guard<std::mutex> lock(session.m_queue_mutex);
+                session.m_queue.release();
+            }
+        } release{ *this };
         for (const Received& received : batch)
         {
             const protocol::FrameHeader& header = received.frame.header;
@@ -961,6 +988,7 @@ private:
     std::atomic<bool> m_reader_closed{ false };
     std::atomic<bool> m_done{ false };
     std::atomic<bool> m_send_failed{ false };
+    bool m_failed = false; //!< the run thread called fail()
 };
 
 } // namespace
