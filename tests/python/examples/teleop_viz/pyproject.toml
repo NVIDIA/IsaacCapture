@@ -1,0 +1,31 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+[project]
+name = "teleop-viz-tests"
+version = "0.0.0"
+requires-python = ">=3.11,<3.14"
+
+[project.optional-dependencies]
+dev = [
+    "pytest",
+    "numpy",
+    # isaaccapture.cloudxr, which the example's command line imports.
+    "cryptography>=3.0",
+    "websockets>=17.3",
+    # fixtures.py writes recordings; the example reads their length.
+    "mcap>=1.2.0",
+    # The gripper view, its retargeters and its tests turn poses with scipy.
+    "scipy>=1.15.0",
+    # test_cli_replay.py runs the example as a process, with its real server.
+    "viser>=0.2.0",
+    # render/panel_image.py draws the headset panel's picture.
+    "pillow>=10.1",
+]
+# test_headset_panel_gpu.py skips without it.
+gpu = [
+    "cupy-cuda12x",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]

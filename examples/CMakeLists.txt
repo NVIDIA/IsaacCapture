@@ -26,6 +26,7 @@ if(BUILD_EXAMPLES)
         add_subdirectory(realhand_ffg_glove)
     endif()
     add_subdirectory(vehicle_teleop)
+    add_subdirectory(teleop_viz)
 elseif(BUILD_EXAMPLE_TELEOP_ROS2)
     # Only the ROS 2 reference integration (e.g. for Docker).
     add_subdirectory(teleop_ros2)
