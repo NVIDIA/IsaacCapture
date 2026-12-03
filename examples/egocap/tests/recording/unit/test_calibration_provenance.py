@@ -79,6 +79,11 @@ def test_a_stamp_writes_a_closed_set_of_keys_whatever_a_caller_passes():
             "clicks": 9,
             "frames": 4,
             "at_translation_limit": False,
+            # What the fit's clicks hold, how differently its frames show the hand and how well it predicts
+            # frames left out: a fit is held against these as well.
+            "fingertip_sigma_mm": 2.4,
+            "view_turn_deg": 31.5,
+            "held_out_px": 4.2,
             # Nothing of these is a figure a rule is held against.
             "operator": "someone",
             "path": "/somewhere/else",
@@ -92,7 +97,15 @@ def test_a_stamp_writes_a_closed_set_of_keys_whatever_a_caller_passes():
     assert sorted(statement) == ["evidence", "grade", "install_rule", "producer"]
     assert sorted(statement["producer"]) == ["software", "tool", "version"]
     assert statement["evidence"] == {
-        "left": {"rms_px": 3.5, "clicks": 9, "frames": 4, "at_translation_limit": False},
+        "left": {
+            "rms_px": 3.5,
+            "clicks": 9,
+            "frames": 4,
+            "at_translation_limit": False,
+            "fingertip_sigma_mm": 2.4,
+            "view_turn_deg": 31.5,
+            "held_out_px": 4.2,
+        },
         "right": None,
     }
     # The rule is one line of text.

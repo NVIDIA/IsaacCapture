@@ -60,11 +60,58 @@ export interface HandFit {
    * deviation predicted from where the clicks lie: how loosely the clicks hold the hand, which the error does not
    * say. A thousand when they leave a direction free. Absent from a backend that does not work it out. */
   fingertip_sigma_mm?: number;
-  /** The backend's word for the fit, by its one rule: `pass` for a fit that can be believed, `review` for one to
-   * look at again. Absent from a backend that gives none; what may be installed is said apart from it. */
+  /** How differently the clicked frames show the hand turned, in degrees: how far its orientations in the camera
+   * lie from their mean, as a root mean square. Frames of one pose give a few degrees. */
+  view_turn_deg?: number;
+  /** How differently they show it near and far: its largest distance from the camera over its smallest. */
+  view_distance_ratio?: number;
+  /** How far off the fit predicts the clicks of frames left out of it, in pixels; null for clicks on one frame,
+   * which leave nothing to leave out. */
+  held_out_px?: number | null;
+  /** The sample the other frames agree with least, as the session numbers its samples; null when none was left out. */
+  held_out_frame?: number | null;
+  /** The backend's word for the fit, by its one rule: `pass` for a fit that meets every requirement and may be
+   * installed, `review` for one that does not. Absent from a backend that gives none. */
   grade?: FitGrade;
-  /** Why the fit is to be reviewed, as the backend's sentence; null or absent for one that passes. */
+  /** The one sentence on what the fit still needs, as the backend's; null or absent for one that passes. */
   review?: string | null;
+}
+
+/** What a hand's fit needs to pass, as the backend holds it; each figure stands beside a fit's own in its details. */
+export interface PassNeeds {
+  /** The fewest frames a hand is clicked on. */
+  frames?: number;
+  /** The fewest clicks a hand has. */
+  clicks?: number;
+  /** The least `view_turn_deg`. */
+  view_turn_deg?: number;
+  /** The largest `fingertip_sigma_mm`. */
+  fingertip_sigma_mm?: number;
+  /** The largest `held_out_px`, in pixels of this session's pictures. */
+  held_out_px?: number;
+}
+
+/** A figure a pass needs, in words that follow a fit's own figure; nothing where the backend names none. */
+function neededWords(limit: number | undefined, unit: string, direction: "or more" | "or less"): string {
+  return typeof limit === "number" && Number.isFinite(limit) ? ` (needs ${Number(limit.toFixed(1))}${unit} ${direction})` : "";
+}
+
+/**
+ * What a fit rests on beyond its error, a line each, for the details of a hand: how differently its frames show
+ * the hand, and how well it predicts frames left out of it. A line is left out when the backend gives no figure
+ * for it. These are the evidence a pass is held to; the face of a hand shows only the fingertip figure.
+ */
+export function fitEvidenceWords(fit: HandFit, needs: PassNeeds | undefined): string[] {
+  const lines: string[] = [];
+  const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+  if (finite(fit.view_turn_deg)) {
+    const nearFar = finite(fit.view_distance_ratio) ? `; farthest ${fit.view_distance_ratio.toFixed(1)} times as far as nearest` : "";
+    lines.push(`Views: turned ${fit.view_turn_deg.toFixed(0)}° apart${neededWords(needs?.view_turn_deg, "°", "or more")}${nearFar}`);
+  }
+  if (finite(fit.held_out_px)) lines.push(`Frames left out: predicted to ${fit.held_out_px.toFixed(1)} px${neededWords(needs?.held_out_px, " px", "or less")}`);
+  // Clicks on one frame: said, since it is why the fit cannot pass yet.
+  else if (fit.held_out_px === null) lines.push("Frames left out: none yet, the clicks are on one frame");
+  return lines;
 }
 
 /** The words a fit is graded with. */
@@ -118,6 +165,8 @@ export interface GloveSession {
   fits: Record<HandSide, HandFit | null>;
   /** The largest `fingertip_sigma_mm` a fit may have and be installed; absent from a backend with no such rule. */
   install_within_fingertip_mm?: number;
+  /** Everything a hand's fit needs to pass; absent from a backend that does not say. */
+  pass_needs?: PassNeeds;
   /** Whether the offsets may be installed, and the reason when they may not. */
   install: { allowed: boolean; reason: string | null };
   /** Whether the offsets as they stand were installed. */

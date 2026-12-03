@@ -242,10 +242,10 @@ describe("before you start", () => {
     const card = await region("Before you start");
     expect(within(within(card).getByRole("list", { name: "How to record" })).getAllByRole("listitem").map((line) => line.textContent)).toEqual([
       "Put both gloves on and check that both are tracked.",
-      "Hold both hands where the head camera can see them.",
-      "Move slowly through varied poses: open hands, fists, pinches, palms up and palms down.",
-      "Turn and tilt each whole hand as it moves, so the camera sees it from different sides.",
-      "Bring the hands close to the headset and far from it.",
+      "Hold both hands where the head camera can see them, fingers open.",
+      // What a fit needs of the take: each hand turned differently from frame to frame, and seen near and far.
+      "Turn and tilt each whole hand slowly: palm down, palm up, thumb up, fingers pointing up, and hold each a moment.",
+      "Do it near the headset and again at arm's length.",
       "Record for 30 to 60 seconds.",
     ]);
     expect(buttonNames()).toEqual(["Close", "Record a take"]);

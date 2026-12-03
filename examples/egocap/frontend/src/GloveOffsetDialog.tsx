@@ -77,10 +77,9 @@ export interface GloveOffsetDialogProps extends CalibrationDialogProps {
 /** How to record the take; shown before recording and handed to the recorder to show while it records. */
 export const GLOVE_RECORDING_INSTRUCTIONS: string[] = [
   "Put both gloves on and check that both are tracked.",
-  "Hold both hands where the head camera can see them.",
-  "Move slowly through varied poses: open hands, fists, pinches, palms up and palms down.",
-  "Turn and tilt each whole hand as it moves, so the camera sees it from different sides.",
-  "Bring the hands close to the headset and far from it.",
+  "Hold both hands where the head camera can see them, fingers open.",
+  "Turn and tilt each whole hand slowly: palm down, palm up, thumb up, fingers pointing up, and hold each a moment.",
+  "Do it near the headset and again at arm's length.",
   "Record for 30 to 60 seconds.",
 ];
 

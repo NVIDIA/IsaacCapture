@@ -30,12 +30,11 @@ from .test_glove_offset_session import (
     DIRECTORY_CHANGED,
     HEADSET_CHANGED,
     KEYS_OF_THE_SAVED_FILE,
-    LABEL_MORE,
     LATENCY_UNKNOWN,
     NO_GLOVES,
     NOMINAL_SHOWN,
+    PINNED_FRAMES,
     PINNING,
-    REVIEW_TOO_FEW,
     TAKE,
     TOO_FEW_FRAMES,
     TRUTH,
@@ -49,6 +48,7 @@ from .test_glove_offset_session import (
     install_headset_calibration,
     install_wrist_offsets,
     keys_of,
+    more_frames,
     near_truth,
     offset_of,
     some_clicks,
@@ -238,7 +238,14 @@ def test_a_session_is_built_from_the_last_glove_take_and_shown_as_the_contract_d
         "offsets": NOMINAL_SHOWN,
         "fits": {"left": None, "right": None},
         "review_above_rms_px": 0.01 * max(VIDEO_WH),
-        "install_within_fingertip_mm": 8.0,
+        "install_within_fingertip_mm": 3.0,
+        "pass_needs": {
+            "frames": 5,
+            "clicks": 8,
+            "view_turn_deg": 15.0,
+            "fingertip_sigma_mm": 3.0,
+            "held_out_px": 0.01 * max(VIDEO_WH),
+        },
         "install": {"allowed": False, "reason": "Fit both hands first"},
         "installed": False,
         "stale": None,
@@ -543,7 +550,7 @@ def test_a_hand_at_the_nominal_is_searched_for_until_enough_clicks_settle_it_and
         ("right", True, set()),
     ]
     # Two clicks are too few for the right hand: it keeps its offset and still has no fit.
-    assert summary["fits"] == {"left": fit_entry(clicks=PINNING, frames=3), "right": None}
+    assert summary["fits"] == {"left": fit_entry(clicks=PINNING, frames=PINNED_FRAMES), "right": None}
     assert summary["offsets"]["right"] == NOMINAL_SHOWN["right"]
     assert summary["offsets"]["left"]["rot_deg"] == [1.0, 0.0, 0.0]
     assert summary["install"] == {"allowed": False, "reason": "Fit the right hand first"}
@@ -556,9 +563,9 @@ def test_a_hand_at_the_nominal_is_searched_for_until_enough_clicks_settle_it_and
     )
     assert fits.last("left")["start"] == WristOffset(rot_deg=(1.0, 0.0, 0.0))
     assert fits.starts("right") == [True, True]
-    assert summary["fits"]["right"] == fit_entry(clicks=5, frames=2, review=REVIEW_TOO_FEW)
-    # Five clicks over two frames fit the right hand and do not pin it down.
-    reason = f"Label the right hand {LABEL_MORE}"
+    assert summary["fits"]["right"] == fit_entry(clicks=5, frames=2, review=more_frames(3), held_out_frame=5)
+    # Five clicks over two frames fit the right hand, which is three frames short of a pass.
+    reason = more_frames(3, "the right hand")
     assert summary["install"] == {"allowed": False, "reason": reason}
     assert _refusal(_post(client, "install", operator="alex")) == (409, reason)
     summary = _fit(client, some_clicks("left", PINNING) + some_clicks("right", PINNING)).json()

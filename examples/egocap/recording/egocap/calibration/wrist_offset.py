@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import itertools
 import logging
+import math
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -126,6 +127,12 @@ _SENSITIVITY_STEP = 1e-5
 #: A direction the clicks hold this many times more weakly than their best-held one is not held at all.
 _FREE_DIRECTION = 1e-12
 
+#: How many times at most a fit is repeated with labelled frames left out (``_held_out``). With more frames
+#: than this they are left out several at a time, so the check costs the same however many are labelled.
+_MAX_HOLD_OUTS = 12
+#: What a hold-out that cannot be made is reported as, in pixels: clicks on one frame have nothing to leave out.
+NOT_HELD_OUT_PX = math.inf
+
 #: A click: the sample's index, the hand, the finger's index in ``FINGERS``, and the true pixel ``u, v``.
 Click = tuple[int, str, int, float, float]
 #: What identifies a click across optimisations: sample index, hand, finger index.
@@ -190,6 +197,17 @@ class FitResult:
     #: standard deviation: how loosely the clicks hold the offset (``_fingertip_sigma_m``). ``UNPINNED_M``
     #: when they leave a direction free. A low error says the clicks are matched, not that they pin the hand.
     fingertip_sigma_m: float = 0.0
+    #: How differently the frames the fit used show the hand turned, in degrees: the root-mean-square angle of
+    #: its orientations in the camera from their mean (``_view_spread``). Frames of one pose give a few degrees.
+    view_turn_deg: float = 0.0
+    #: How differently they show it near and far: its largest distance from the camera over its smallest.
+    view_distance_ratio: float = 1.0
+    #: How far off the fit predicts the clicks of frames it was not given, in pixels: the root-mean-square
+    #: error of every click as a fit of the other frames predicts it (``_held_out``). ``NOT_HELD_OUT_PX`` when
+    #: no frame can be left out. Unlike ``fingertip_sigma_m`` it assumes nothing of how far off clicks are.
+    held_out_px: float = 0.0
+    #: The sample index of the frame the other frames agree with least; None when none was left out.
+    held_out_frame: int | None = None
 
 
 def wrist_in_controller(offset: WristOffset) -> np.ndarray:
@@ -309,8 +327,29 @@ class _ClickSet:
     tip_in_wrist: np.ndarray
     clicked_px: np.ndarray
     sqrt_weight: np.ndarray
+    #: The index of the sample each click lies on.
+    frame: np.ndarray
     #: ``(intrinsics, rows)`` for each distinct camera: the rows it saw, projected in a single call.
     cameras: tuple[tuple[Intrinsics, np.ndarray], ...]
+
+    def rows(self, keep: np.ndarray) -> _ClickSet:
+        """The clicks ``keep`` marks, with the weights they have here: a fit of them is this fit less the rest.
+
+        Cut from the arrays already laid out, which costs far less than laying the clicks out again.
+        """
+        kept = np.flatnonzero(keep)
+        # Where each kept row lands, so a camera's rows still name its own clicks.
+        landed = np.cumsum(keep) - 1
+        # A camera none of whose clicks are kept has nothing to project.
+        cameras = tuple((camera, landed[seen[keep[seen]]]) for camera, seen in self.cameras if keep[seen].any())
+        return _ClickSet(
+            camera_from_controller=self.camera_from_controller[kept],
+            tip_in_wrist=self.tip_in_wrist[kept],
+            clicked_px=self.clicked_px[kept],
+            sqrt_weight=self.sqrt_weight[kept],
+            frame=self.frame[kept],
+            cameras=cameras,
+        )
 
     def pixels(self, wrist_pose: np.ndarray) -> np.ndarray:
         """Where each clicked fingertip projects when the wrist sits at ``wrist_pose`` in its controller."""
@@ -379,6 +418,7 @@ def _click_set(
         tip_in_wrist=np.array(tips),
         clicked_px=np.array([click[3:5] for click in clicks], dtype=np.float64),
         sqrt_weight=np.sqrt(_click_weights(used_before)),
+        frame=np.array([click[0] for click in clicks]),
         cameras=tuple((camera, np.array(rows)) for camera, rows in cameras.values()),
     )
 
@@ -479,6 +519,57 @@ def _fingertip_sigma_m(clicks: _ClickSet, pose: np.ndarray, rms_px: float, click
     return float(min(UNPINNED_M, np.sqrt(spread)))
 
 
+def _view_spread(clicks: _ClickSet, pose: np.ndarray) -> tuple[float, float]:
+    """How differently the clicked frames show the hand, with the wrist at ``pose`` in its controller: how far
+    its orientations in the camera lie from their mean, as a root mean square in degrees, and its largest
+    distance from the camera over its smallest.
+
+    Frames that show the hand held one way leave the offset free in some direction however many they are;
+    these two say whether the frames differ, apart from how well the fit matches them.
+    """
+    _, first = np.unique(clicks.frame, return_index=True)
+    in_camera = clicks.camera_from_controller[first] @ pose
+    turns = Rotation.from_matrix(in_camera[:, :3, :3])
+    from_mean = (turns.mean().inv() * turns).magnitude()
+    distance = np.linalg.norm(in_camera[:, :3, 3], axis=1)
+    return float(np.degrees(np.sqrt(np.mean(from_mean**2)))), float(distance.max() / distance.min())
+
+
+def _held_out(clicks: _ClickSet, pose: np.ndarray) -> tuple[float, int | None]:
+    """How well the fit predicts clicks it was not given, and the frame to look at first when it does not.
+
+    Every clicked frame is predicted by a fit of the other frames' clicks; the error is the root mean square,
+    in pixels, over all the clicks so predicted. A fit matches its own clicks whatever is wrong with them; a
+    frame it never saw says whether the offset holds elsewhere. Each fit without some frames starts from
+    ``pose``, the answer with all of them, so it is one short solve; past ``_MAX_HOLD_OUTS`` frames, every so
+    many-th frame is left out together. ``NOT_HELD_OUT_PX`` and None when no frame can be left out.
+
+    The frame named is the one the others agree with least: of the frames whose leaving out lets the rest fit
+    best, the one predicted worst. Do not name the frame predicted worst of all: one frame of misplaced clicks
+    bends every fit that keeps it, and a sound frame is then predicted worse than the misplaced one.
+    """
+    frames = np.unique(clicks.frame)
+    folds = min(len(frames), _MAX_HOLD_OUTS)
+    # Dealt out in turn, so the frames left out together are spread over the take, not neighbors.
+    fold_of_click = np.searchsorted(frames, clicks.frame) % folds
+    base, translation = homogeneous(pose[:3, :3], np.zeros(3)), -pose[:3, 3]
+    squares, best_rest, suspect = 0.0, math.inf, None
+    for fold in range(folds):
+        left_out = fold_of_click == fold
+        rest = clicks.rows(~left_out)
+        # One frame alone has nothing to be predicted from, and too few clicks leave the rest free to slide.
+        if len(rest.clicked_px) < _MIN_CLICKS:
+            return NOT_HELD_OUT_PX, None
+        _, without, _ = _solve(rest, base, translation)
+        errors = {int(frame): clicks.rows(clicks.frame == frame).rms_px(without) for frame in frames[fold::folds]}
+        squares += sum(error**2 * np.count_nonzero(clicks.frame == frame) for frame, error in errors.items())
+        rest_rms_px = rest.rms_px(without)
+        # The rest fit best without the frame that disagrees with them.
+        if rest_rms_px < best_rest:
+            best_rest, suspect = rest_rms_px, max(errors, key=errors.__getitem__)
+    return float(np.sqrt(squares / len(clicks.clicked_px))), suspect
+
+
 def optimize(
     samples: Sequence[HandSample],
     clicks: Sequence[Click],
@@ -502,7 +593,9 @@ def optimize(
     ``click_error_px``, what the caller takes carefully placed clicks to be off by. Do not pass the error of
     a fit that is merely acceptable there: a hand seen from one side in every frame has a second, tilted
     answer a few times the clicks' own error off, which enough clicks tell apart. A fit that the translation
-    bound stopped is returned with ``at_translation_limit`` set.
+    bound stopped is returned with ``at_translation_limit`` set. Every fit also says how differently its
+    frames show the hand (``view_turn_deg``, ``view_distance_ratio``) and how well it predicts frames left
+    out of it (``held_out_px``): what a caller needs to tell a fit that is right from one that matches.
     """
     usable = _usable_clicks(samples, clicks, side, None if multi_start else start)
     # Too few clicks leave the offset free to slide; the caller keeps the offset it had.
@@ -518,6 +611,8 @@ def optimize(
     fits = [_solve(scored, _CORR @ turn, translation) for turn in turns]
     _, pose, on_bound = min(fits, key=lambda fit: fit[0])
     rms_px = scored.rms_px(pose)
+    view_turn_deg, view_distance_ratio = _view_spread(scored, pose)
+    held_out_px, held_out_frame = _held_out(scored, pose)
     result = FitResult(
         offset=offset_from_wrist_in_controller(pose),
         rms_px=rms_px,
@@ -527,6 +622,10 @@ def optimize(
         # A few clicks, or one pose seen in every frame, are matched by the hand turned another way too.
         ambiguous=_another_answer(scored, pose, rms_px, [fit[1] for fit in fits], click_error_px),
         fingertip_sigma_m=_fingertip_sigma_m(scored, pose, rms_px, click_error_px),
+        view_turn_deg=view_turn_deg,
+        view_distance_ratio=view_distance_ratio,
+        held_out_px=held_out_px,
+        held_out_frame=held_out_frame,
     )
     _LOG.info("wrist offset fit, %s hand: %d clicks, %.2f px RMS", side, result.n_clicks, result.rms_px)
     # The chosen answer reads like any other, so the log says that it was one of two.

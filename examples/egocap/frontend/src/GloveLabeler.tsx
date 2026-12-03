@@ -28,6 +28,7 @@ import {
   PICTURE_CORNER_PX,
   WRIST_OFFSETS_FILE,
   fingertipsHeldWords,
+  fitEvidenceWords,
   gradeLabel,
   type AxesPx,
   type GloveClick,
@@ -1106,7 +1107,8 @@ function handState(session: GloveSession, side: HandSide, placed: number): HandS
 /**
  * One hand in the Fit card. Its face holds what the operator acts on: the hand's name, its state, how firmly the
  * clicks hold its fingertips against what an install needs, and at most one sentence on what to do next. The
- * counts, the fit's error and the fitted offset are behind Details, closed until asked for.
+ * counts, the fit's error, how differently its frames show the hand, how well it predicts frames left out and the
+ * fitted offset are behind Details, closed until asked for.
  */
 function HandFitBlock({
   side,
@@ -1144,6 +1146,8 @@ function HandFitBlock({
         <span>{count(placed, "click")} placed</span>
         {/* The clicks and frames the fit rests on, as the backend counted them. */}
         <span>{fitted === null ? "not fitted yet" : `RMS ${fitted.rms_px.toFixed(1)} px over ${count(fitted.clicks, "click")}${typeof fitted.frames === "number" ? ` on ${count(fitted.frames, "frame")}` : ""}`}</span>
+        {/* What a pass is held to besides the fingertip figure, each beside what it needs: the operator can see why. */}
+        {fitted !== null && fitEvidenceWords(fitted, session.pass_needs).map((line) => <span key={line}>{line}</span>)}
         {/* Shown with the fit, so an offset no strap would leave can be seen before it is installed. */}
         {fitted !== null && offset !== null && <span className="glove-offset">{offset}</span>}
       </details>

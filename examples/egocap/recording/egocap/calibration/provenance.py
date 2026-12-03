@@ -47,7 +47,15 @@ _GRADES = ("excellent", "acceptable", "bad")
 #: What a statement's ``evidence`` may hold: per hand, the figures an install rule was held against. A closed
 #: set, so that nothing a caller happens to pass is written into a file every session copies.
 EVIDENCE_HANDS = ("left", "right")
-EVIDENCE_FIGURES = ("rms_px", "clicks", "frames", "at_translation_limit")
+EVIDENCE_FIGURES = (
+    "rms_px",
+    "clicks",
+    "frames",
+    "at_translation_limit",
+    "fingertip_sigma_mm",
+    "view_turn_deg",
+    "held_out_px",
+)
 #: The longest install rule written; the rules are a sentence or two.
 _MAX_RULE_CHARS = 300
 

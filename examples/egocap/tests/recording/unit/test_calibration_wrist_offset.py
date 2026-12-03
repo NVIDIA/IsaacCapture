@@ -456,6 +456,114 @@ def test_clicks_that_leave_a_direction_free_give_a_spread_past_any_use_and_a_res
     assert FitResult(ZERO, rms_px=1.0, n_clicks=3).fingertip_sigma_m == 0.0
 
 
+def test_frames_of_one_pose_show_the_hand_turned_a_few_degrees_and_frames_of_several_show_it_turned_far(
+    worn_samples,
+):
+    one_pose = worn_take(poses=WORN_POSES[:1], wander_deg=3.0).samples(n_samples=40)
+    frames = [0, 8, 16, 24, 32, 39]
+    still, varied = _left_fit(one_pose, frames), _left_fit(worn_samples, frames)
+    # Both match their clicks; what tells them apart is how differently their frames show the hand.
+    assert still.rms_px < 2.5 and varied.rms_px < 2.5
+    assert still.view_turn_deg < 8.0 and varied.view_turn_deg > 40.0
+    assert 1.0 <= still.view_distance_ratio < 1.2 and varied.view_distance_ratio > 1.5
+    # One frame differs from nothing, and a result states no spread by default.
+    alone = _left_fit(worn_samples, [0])
+    assert alone.view_turn_deg < 1e-9 and alone.view_distance_ratio == 1.0
+    blank = FitResult(ZERO, rms_px=1.0, n_clicks=3)
+    assert (blank.view_turn_deg, blank.view_distance_ratio) == (0.0, 1.0)
+
+
+def test_the_spread_of_the_views_is_the_hands_own_and_not_the_offsets(worn_samples):
+    clicks = [click for click in true_clicks(worn_samples) if click[1] == "left" and click[0] % 5 == 0]
+    scored = wrist_offset._click_set(worn_samples, clicks, "left", frozenset())
+    turn, ratio = wrist_offset._view_spread(scored, wrist_in_controller(TRUTH["left"]))
+    # Turned another way round at the wrist, the hand is turned as differently from frame to frame.
+    other = wrist_in_controller(turned(TRUTH["left"], "roll"))
+    assert np.isclose(wrist_offset._view_spread(scored, other)[0], turn)
+    in_camera = [
+        worn_samples[index].T_camera_world
+        @ worn_samples[index].controller_world["left"]
+        @ wrist_in_controller(TRUTH["left"])
+        for index in sorted({click[0] for click in clicks})
+    ]
+    distances = [np.linalg.norm(pose[:3, 3]) for pose in in_camera]
+    assert np.isclose(ratio, max(distances) / min(distances))
+
+
+def test_a_fit_predicts_the_clicks_of_a_frame_left_out_of_it_and_names_the_frame_it_predicts_worst(worn_samples):
+    frames = [0, 8, 16, 24, 32, 39]
+    exact = _left_fit(worn_samples, frames, noise_px=0.0)
+    assert exact.held_out_px < 0.01 and exact.held_out_frame in frames
+    # Clicks a little off are predicted a little further off than the fit that was given them matches them.
+    noisy = _left_fit(worn_samples, frames, noise_px=1.5)
+    assert noisy.rms_px < noisy.held_out_px < 2.0 * noisy.rms_px
+    # One frame's clicks placed elsewhere: the fit of all frames spreads the damage, and the frame named is the
+    # one the others fit best without, though a sound frame is predicted worse by the fits it bends.
+    clicks = [click for click in true_clicks(worn_samples) if click[0] in frames and click[1] == "left"]
+    moved = [(*click[:3], click[3] + 40.0, click[4]) if click[0] == 16 else click for click in clicks]
+    fit = optimize(worn_samples, moved, "left", TRUTH["left"])
+    assert fit.rms_px < 16.0 and fit.held_out_px > 25.0 and fit.held_out_frame == 16
+
+
+def test_clicks_on_one_frame_or_too_few_without_it_cannot_be_held_out(worn_samples):
+    alone = _left_fit(worn_samples, [0])
+    assert alone.held_out_px == wrist_offset.NOT_HELD_OUT_PX == float("inf") and alone.held_out_frame is None
+    # Two frames of two clicks each: leaving either out leaves two clicks, which fix nothing.
+    sparse = _left_fit(worn_samples, [0, 20], fingers=(0, 2))
+    assert sparse.n_clicks == 4 and sparse.held_out_px == wrist_offset.NOT_HELD_OUT_PX
+    assert sparse.held_out_frame is None
+    blank = FitResult(ZERO, rms_px=1.0, n_clicks=3)
+    assert blank.held_out_px == 0.0 and blank.held_out_frame is None
+
+
+def test_frames_are_left_out_together_past_a_dozen_so_the_hold_out_costs_no_more_with_more_frames(
+    worn_samples, monkeypatch
+):
+    clicks = [click for click in true_clicks(worn_samples, noise_px=1.5) if click[1] == "left"]
+    scored = wrist_offset._click_set(worn_samples, clicks, "left", frozenset())
+    assert len(np.unique(scored.frame)) == 40
+    pose = wrist_in_controller(TRUTH["left"])
+    solved = []
+    solve = wrist_offset._solve
+
+    def counted(given, base, translation):
+        solved.append(sorted(set(np.unique(scored.frame)) - set(np.unique(given.frame))))
+        return solve(given, base, translation)
+
+    monkeypatch.setattr(wrist_offset, "_solve", counted)
+    error, frame = wrist_offset._held_out(scored, pose)
+    assert len(solved) == wrist_offset._MAX_HOLD_OUTS == 12
+    # Every frame is left out exactly once, and those left out together are spread over the take.
+    assert sorted(frame for left_out in solved for frame in left_out) == list(range(40))
+    assert solved[0] == [0, 12, 24, 36]
+    assert 1.0 < error < 6.0 and 0 <= frame < 40
+    # With no more frames than that, each is left out alone.
+    solved.clear()
+    few = scored.rows(scored.frame < 5)
+    wrist_offset._held_out(few, pose)
+    assert solved == [[frame] + list(range(5, 40)) for frame in range(5)]
+
+
+def test_a_cut_of_a_click_set_scores_its_own_clicks_as_the_whole_set_scored_them():
+    as_fisheye = Intrinsics(FISHEYE_INTRINSICS.K, FISHEYE_INTRINSICS.dist, FRAME_WH, {}, "fisheye")
+    samples = [
+        placed_sample({"left": (-0.1, 0.0, 0.5), "right": (0.1, 0.0, 0.5)}),
+        placed_sample({"left": (-0.2, 0.05, 0.6), "right": (0.1, 0.0, 0.5)}, as_fisheye),
+        placed_sample({"left": (0.0, 0.1, 0.4), "right": (0.1, 0.0, 0.5)}),
+    ]
+    clicks = [click for click in true_clicks(samples, {side: ZERO for side in SIDES}) if click[1] == "left"]
+    scored = wrist_offset._click_set(samples, clicks, "left", {clicks[0][:3]})
+    assert list(scored.frame) == [click[0] for click in clicks] and len(scored.cameras) == 2
+    pose = wrist_in_controller(WristOffset(rot_deg=(5.0, 0.0, 0.0)))
+    for keep in (scored.frame != 1, scored.frame == 1, scored.frame > 0):
+        cut = scored.rows(keep)
+        # A camera none of whose clicks are kept is left out; the others' rows name the kept clicks.
+        assert len(cut.cameras) == len({samples[frame].intrinsics.model for frame in cut.frame})
+        assert np.array_equal(cut.pixels(pose), scored.pixels(pose)[keep])
+        assert np.array_equal(cut.residuals(pose), scored.residuals(pose).reshape(-1, 2)[keep].ravel())
+        assert np.array_equal(cut.sqrt_weight, scored.sqrt_weight[keep])
+
+
 def test_a_warm_start_reaches_an_answer_on_the_other_side_of_a_half_turn():
     # As Euler angles these are 354 degrees apart; as rotations, six.
     truth = {side: WristOffset(rot_deg=(178.0, 5.0, 10.0), trans_m=(0.02, -0.03, 0.08)) for side in SIDES}

@@ -1752,6 +1752,23 @@ describe("fitting", () => {
     expect(handRows()[0]).toEqual(["Left hand", "Good", "Fingertips held to ±3.1 mm (needs 8 mm or less)"]);
   });
 
+  it("shows behind Details what a pass is held to besides the fingertip figure, each beside what it needs", async () => {
+    const needs = { frames: 5, clicks: 8, view_turn_deg: 15, fingertip_sigma_mm: 3, held_out_px: 12.8 };
+    const NEEDS_TURN = "Click this hand on frames where it is turned differently.";
+    const left = { rms_px: 3.9, clicks: 25, frames: 5, fingertip_sigma_mm: 2.6, view_turn_deg: 4.2, view_distance_ratio: 1.04, held_out_px: 4.61, held_out_frame: 2, grade: "review", review: NEEDS_TURN };
+    renderLabeler({ session: { ...GLOVE_SESSION_FIXTURE, install_within_fingertip_mm: 3, pass_needs: needs, fits: { left, right: null } } as GloveSession });
+    await findTip("Left index");
+    // The face names the first thing the fit still needs; the figure it is about is in the details.
+    expect(handRows()[0]).toEqual(["Left hand", "Needs more", "Fingertips held to ±2.6 mm (needs 3 mm or less)", NEEDS_TURN]);
+    expect(handDetails()[0]).toEqual([
+      "0 clicks placed",
+      "RMS 3.9 px over 25 clicks on 5 frames",
+      "Views: turned 4° apart (needs 15° or more); farthest 1.0 times as far as nearest",
+      "Frames left out: predicted to 4.6 px (needs 12.8 px or less)",
+      NO_OFFSET_WORDS,
+    ]);
+  });
+
   it("asks nothing for a hand left at its installed offset", async () => {
     renderLabeler({ session: GLOVE_SESSION_FROM_INSTALLED, offsetsInstalled: true, clicks: THREE_LEFT });
     await findTip("Left index");

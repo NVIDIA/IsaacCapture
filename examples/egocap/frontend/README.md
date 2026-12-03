@@ -495,8 +495,11 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
     hand as one block: on its face the hand's name, its state (the backend's word for the fit: **Good** for
     `pass`, **Needs more** for `review`; the page judges no fit itself), how firmly the clicks hold the
     fingertips (`fingertip_sigma_mm`, with what an install needs) and at most one sentence on what to do next,
-    which for a fit is the backend's; behind its Details, closed by default, the clicks placed, the fit's error
-    with the clicks and frames it rests on as the backend counted them, and the offset the fit left. A hand that
+    which for a fit is the backend's and names the first requirement of a pass that is not met; behind its
+    Details, closed by default, the clicks placed, the fit's error with the clicks and frames it rests on as
+    the backend counted them, how differently those frames show the hand and how well the fit predicts frames
+    left out of it (`view_turn_deg`, `view_distance_ratio`, `held_out_px`, each beside what `pass_needs` says a
+    pass needs), and the offset the fit left. A hand that
     may still be turned by hand has its Roll and Swing buttons in its block. One line under the card's title
     says where the fit starts: from the installed offsets, from how a controller is usually worn, or that the
     installed ones could not be started from (by the overview's list of files); where the

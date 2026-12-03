@@ -16,6 +16,7 @@ import {
   resetGloveSession,
   staleReason,
   turnGloveHand,
+  fitEvidenceWords,
 } from "./gloveOffsetApi";
 import {
   GLOVE_SESSION_FIXTURE,
@@ -359,5 +360,30 @@ describe("a refusal or a silent backend", () => {
       expect(settled.mock.calls[0][0], what).toMatchObject({ name: "AbortError" });
       await outcome;
     }
+  });
+});
+
+describe("what a fit rests on, for a hand's details", () => {
+  const needs = { frames: 5, clicks: 8, view_turn_deg: 15, fingertip_sigma_mm: 3, held_out_px: 12.8 };
+
+  it("says how differently the frames show the hand and how well left-out frames are predicted, each beside what a pass needs", () => {
+    expect(fitEvidenceWords({ rms_px: 2.1, clicks: 30, frames: 6, view_turn_deg: 31.44, view_distance_ratio: 1.62, held_out_px: 4.26, held_out_frame: 3 }, needs)).toEqual([
+      "Views: turned 31° apart (needs 15° or more); farthest 1.6 times as far as nearest",
+      "Frames left out: predicted to 4.3 px (needs 12.8 px or less)",
+    ]);
+  });
+
+  it("gives the figures alone when the backend names no needs, and says so when no frame could be left out", () => {
+    expect(fitEvidenceWords({ rms_px: 2.1, clicks: 5, frames: 1, view_turn_deg: 0, view_distance_ratio: 1, held_out_px: null }, undefined)).toEqual([
+      "Views: turned 0° apart; farthest 1.0 times as far as nearest",
+      "Frames left out: none yet, the clicks are on one frame",
+    ]);
+    // A need that is not a number is not shown as one.
+    expect(fitEvidenceWords({ rms_px: 2.1, clicks: 30, view_turn_deg: 20, held_out_px: 3 }, { view_turn_deg: Number.NaN })).toEqual(["Views: turned 20° apart", "Frames left out: predicted to 3.0 px"]);
+  });
+
+  it("says nothing for a fit from a backend that gives none of the figures", () => {
+    expect(fitEvidenceWords({ rms_px: 2.1, clicks: 30, frames: 6 }, needs)).toEqual([]);
+    expect(fitEvidenceWords({ rms_px: 2.1, clicks: 30, view_turn_deg: "far", held_out_px: "near" } as never, needs)).toEqual([]);
   });
 });
