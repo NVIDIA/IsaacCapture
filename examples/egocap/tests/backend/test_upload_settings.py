@@ -413,6 +413,9 @@ def test_the_certificate_authority_file_follows_the_settings(tmp_path: Path):
     assert store.ca_file(with_ca).read_text() == CERTIFICATE
     ca.chmod(0o644)
     assert _mode(store.ca_file(with_ca)) == 0o600
+    # A copy that is no text at all is a changed copy too, read as the file is written: as UTF-8.
+    ca.write_bytes(b"\xff\xfe not a certificate")
+    assert store.ca_file(with_ca).read_text(encoding="utf-8") == CERTIFICATE
     # Settings saved without one take the file away.
     store.save(us.parse_settings(GOOD), "alex")
     assert not ca.exists()

@@ -561,10 +561,10 @@ class SettingsStore:
             return None
         path = self._directory / CA_FILE_NAME
         try:
-            intact = (
-                _private_problem(path, stat.S_IRWXG | stat.S_IRWXO) is None and path.read_text() == settings.ca_pem
-            )
-        except OSError:
+            private = _private_problem(path, stat.S_IRWXG | stat.S_IRWXO) is None
+            intact = private and path.read_text(encoding="utf-8") == settings.ca_pem
+        except (OSError, UnicodeDecodeError):
+            # A copy that cannot be read as text is a changed copy.
             intact = False
         # The settings are the authority: a copy that is missing, changed or another user's is replaced.
         if not intact:
