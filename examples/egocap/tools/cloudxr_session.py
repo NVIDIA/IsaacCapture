@@ -45,6 +45,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import math
 import os
 import re
 import signal
@@ -85,6 +86,8 @@ START_TIMEOUT_S = 90.0
 EXIT_NOT_RUNNING = 3
 EXIT_NOT_ATTEMPTED = 4
 _THIS_TOOL = "tools/cloudxr_session.py"
+#: Interpreter options whose next argument is their value, not an option of its own.
+_OPTIONS_WITH_A_VALUE = ("-W", "-X", "--check-hash-based-pycs")
 _PYTHON = re.compile(r"python[\d.]*", re.IGNORECASE)
 _PS_ROW = re.compile(r"\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(.*)")
 #: Why a process the service started is listed and left running.
@@ -165,7 +168,12 @@ def service_arguments(argv: Sequence[str]) -> tuple[str, ...] | None:
     """
     if not argv or _PYTHON.fullmatch(os.path.basename(argv[0])) is None:
         return None
+    a_value = False
     for place, arg in enumerate(argv[1:], 1):
+        if a_value:
+            # The value of the option before it, whatever it looks like (``-X -m`` runs no module).
+            a_value = False
+            continue
         if arg == "-m":
             rest = tuple(argv[place + 1 :])
             if rest[:1] and rest[0] in ALIAS_MODULES:
@@ -173,9 +181,11 @@ def service_arguments(argv: Sequence[str]) -> tuple[str, ...] | None:
             if len(rest) >= 2 and rest[0] in SERVICE_MODULES and rest[1] == "run":
                 return rest[2:]
             return None
-        if not arg.startswith("-"):
-            # A script or a ``-c`` program: whatever follows is its own arguments, not the interpreter's.
+        if arg in ("-", "-c") or not arg.startswith("-"):
+            # A script, a program read from standard input or one given with ``-c``: whatever follows is its
+            # own arguments, not the interpreter's.
             return None
+        a_value = arg in _OPTIONS_WITH_A_VALUE
     return None
 
 
@@ -197,9 +207,22 @@ def _resolved(text: str) -> Path:
     return Path(os.path.expanduser(text)).resolve()
 
 
-def install_dir_of(arguments: Sequence[str]) -> Path:
+def _working_dir(pid: int, proc_root: Path) -> Path | None:
+    """The directory a process works in; None where the system does not tell (no ``/proc``, or a process this
+    user may not ask about)."""
+    try:
+        return Path(os.readlink(proc_root / str(pid) / "cwd"))
+    except OSError:
+        return None
+
+
+def install_dir_of(arguments: Sequence[str], working_dir: Path | None = None) -> Path | None:
     """The install directory a service serves, read from the options it was started with; the default one when
-    it was given none."""
+    it was given none.
+
+    A directory given relative is relative to where the service works, ``working_dir``; None when that is not
+    known, since read against this tool's own directory it would name some other place.
+    """
     value = DEFAULT_INSTALL_DIR
     for place, arg in enumerate(arguments):
         name, equals, joined = arg.partition("=")
@@ -210,6 +233,11 @@ def install_dir_of(arguments: Sequence[str]) -> Path:
             value = joined
         elif place + 1 < len(arguments):
             value = arguments[place + 1]
+    value = os.path.expanduser(value)
+    if not os.path.isabs(value):
+        if working_dir is None:
+            return None
+        value = os.path.join(working_dir, value)
     return _resolved(value)
 
 
@@ -334,9 +362,14 @@ def find_session(
         arguments = service_arguments(process.argv)
         if arguments is None:
             continue
-        served = install_dir_of(arguments)
+        served = install_dir_of(arguments, _working_dir(process.pid, proc_root))
         if process.uid != me:
             session.others.append((process, "a CloudXR service of another user"))
+        elif served is None:
+            # Not counted with the services of other directories either: its worker stays unplaced.
+            session.others.append(
+                (process, "a CloudXR service whose install directory is given relative to a place not known")
+            )
         elif served != install_dir:
             elsewhere.add(process.pid)
             session.others.append(
@@ -794,6 +827,18 @@ def start_session(
     return 0
 
 
+def seconds(text: str) -> float:
+    """A wait given on the command line, once it is a time a wait can be: a number above zero that ends.
+    Anything else would make a wait that never ends, or one that never reaches the kill."""
+    try:
+        value = float(text)
+    except ValueError:
+        value = math.nan
+    if not (math.isfinite(value) and value > 0):
+        raise argparse.ArgumentTypeError(f"needs a number of seconds above 0, got {text!r}")
+    return value
+
+
 def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     """Read the command line; what follows a bare ``--`` is kept apart, for the service's own entry point."""
     argv = list(argv)
@@ -830,7 +875,7 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
         )
         sub.add_argument(
             "--wait",
-            type=float,
+            type=seconds,
             default=STOP_WAIT_S,
             metavar="SECONDS",
             help="how long the processes are given to end by themselves before they are killed "
@@ -841,7 +886,7 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
         """The options of a command that starts the service."""
         sub.add_argument(
             "--timeout",
-            type=float,
+            type=seconds,
             default=START_TIMEOUT_S,
             metavar="SECONDS",
             help=f"how long the service is given to become ready (default: {START_TIMEOUT_S:.0f})",
@@ -890,6 +935,9 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     args = parser.parse_args(argv)
     if extra and args.command not in ("start", "restart"):
         parser.error(f"{args.command} takes nothing after `--`")
+    if any(arg.startswith("--cloudxr-i") for arg in extra):
+        # The service would serve a directory this command is not looking at, and would report on another.
+        parser.error(f"give {INSTALL_DIR_OPTION} before `--`, so that this command looks at the same directory")
     args.extra = extra
     return args
 

@@ -433,6 +433,19 @@ def test_the_guard_refuses_this_process_its_parent_and_a_group(registry):
         (["python", "-m", "isaaccapture.cloudxr.runtime"], None),
         (["pkill", "-f", MODULE], None),
         (["bash", "-m", MODULE, "run"], None),
+        # A program read from standard input or given with -c, with the words as its arguments.
+        (["python", "-", "-m", MODULE, "run"], None),
+        (["python", "-c", "-m", MODULE, "run"], None),
+        (["python", "-u", "-c", "-m", MODULE, "run"], None),
+        # -m as the value of the option before it runs no module.
+        (["python", "-X", "-m", MODULE, "run"], None),
+        (["python", "-W", "ignore", "-X", "dev", "-m", MODULE, "run"], ()),
+        # The interpreter's name in full, and as the program's own name only.
+        (["python3.12-config", "-m", MODULE, "run"], None),
+        (["xpython", "-m", MODULE, "run"], None),
+        (["pythonw-wrapper", "-m", MODULE, "run"], None),
+        (["/opt/python/bin/bash", "-m", MODULE, "run"], None),
+        (["/home/op/python3/run.sh", "-m", MODULE, "run"], None),
         ([], None),
     ],
 )
@@ -455,6 +468,8 @@ def test_a_runtime_worker_is_known_by_the_code_the_service_gives_it():
     assert not cs.is_runtime_worker(["python", "-c", real + "print(1)"])
     assert not cs.is_runtime_worker(["python", "script.py", real])
     assert not cs.is_runtime_worker(["bash", "-c", real])
+    assert not cs.is_runtime_worker(["/opt/python/bin/sh", "-c", real])
+    assert not cs.is_runtime_worker(["python3-wrapper", "-c", real])
 
 
 def test_the_install_directory_is_read_as_the_service_parser_reads_it(tmp_path):
@@ -1014,3 +1029,82 @@ def test_whatever_the_launchers_look_raises_is_one_line_and_the_start_goes_on(ca
         "CloudXR service: could not be looked for; the start goes on. "
         "`uv run python tools/cloudxr_session.py status` says more.\n"
     )
+
+
+# ---- rules checked against made-up tables only ----------------------------------------------------------
+
+WORKER_ROW = ("python", "-c", "import sys, os\nfrom isaaccapture.cloudxr.runtime import run\nrun()\n")
+
+
+def status_naming(install: Path, pid: int) -> None:
+    (install / "run").mkdir(parents=True, exist_ok=True)
+    (install / "run" / "oob_status.json").write_text(json.dumps({"schemaVersion": 1, "runtimePid": pid}))
+
+
+def test_the_status_file_alone_makes_no_process_a_worker(tmp_path):
+    me, install = os.getuid(), tmp_path.resolve()
+    status_naming(install, 4000009)
+    unrelated = cs.Process(4000009, 1, me, ("sleep", "1000"), 4000009)
+    session = made_up(install, unrelated)
+    assert [process.pid for process in session.processes] == [4000001]
+    assert session.others == [] and session.spared == []
+    # The same file does place a process that is a worker by its own command line.
+    left_behind = cs.Process(4000009, 1, me, WORKER_ROW, 4000009)
+    assert made_up(install, left_behind).workers == [left_behind]
+
+
+def test_another_users_worker_or_child_under_this_users_service_is_never_taken(tmp_path):
+    me, install = os.getuid(), tmp_path.resolve()
+    status_naming(install, 4000002)
+    worker = cs.Process(4000002, 4000001, me + 1, WORKER_ROW, 4000001)
+    child = cs.Process(4000003, 4000001, me + 1, ("turnserver",), 4000001)
+    under_child = cs.Process(4000004, 4000003, me, ("sh",), 4000001)
+    session = made_up(install, worker, child, under_child)
+    assert [process.pid for process in session.processes] == [4000001]
+    assert session.others == [(worker, "a CloudXR runtime of another user")]
+    assert session.spared == []
+
+
+def test_a_worker_under_a_service_of_another_directory_is_not_this_sessions(tmp_path):
+    me, install = os.getuid(), tmp_path.resolve()
+    status_naming(install, 4000006)
+    neighbour = cs.Process(
+        4000005, 1, me, (*SERVICE_ROW, "--cloudxr-install-dir", str(install / "other")), 4000005
+    )
+    worker = cs.Process(4000006, 4000005, me, WORKER_ROW, 4000006)
+    session = made_up(install, neighbour, worker)
+    assert [process.pid for process in session.processes] == [4000001]
+    assert [process.pid for process, _ in session.others] == [4000005]
+
+
+def test_a_relative_install_directory_is_read_from_where_the_service_works(tmp_path):
+    me, install = os.getuid(), (tmp_path / "work" / "xr").resolve()
+    proc = tmp_path / "proc"
+    (proc / "4000007").mkdir(parents=True)
+    (proc / "4000007" / "cwd").symlink_to(tmp_path / "work")
+    there = cs.Process(4000007, 1, me, (*SERVICE_ROW, "--cloudxr-install-dir", "xr"), 4000007)
+    unknown = cs.Process(4000008, 1, me, (*SERVICE_ROW, "--cloudxr-install-dir=xr"), 4000008)
+    session = cs.find_session(install, [there, unknown], proc)
+    assert session.services == [there]
+    assert session.others == [
+        (unknown, "a CloudXR service whose install directory is given relative to a place not known")
+    ]
+    assert cs.install_dir_of(["--cloudxr-install-dir", "xr"]) is None
+
+
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf", "0", "-3", "soon", ""])
+@pytest.mark.parametrize(
+    ("command", "option"), [("stop", "--wait"), ("restart", "--wait"), ("start", "--timeout")]
+)
+def test_a_wait_that_is_not_a_time_is_refused(command, option, value, capsys):
+    with pytest.raises(SystemExit) as refused:
+        cs.parse_args([command, f"{option}={value}"])
+    assert refused.value.code == 2
+    assert "needs a number of seconds above 0" in capsys.readouterr().err
+
+
+def test_the_install_directory_is_not_taken_after_the_dashes(capsys):
+    with pytest.raises(SystemExit) as refused:
+        cs.parse_args(["start", "--", "--cloudxr-install-dir", "/somewhere/else"])
+    assert refused.value.code == 2
+    assert "give --cloudxr-install-dir before `--`" in capsys.readouterr().err

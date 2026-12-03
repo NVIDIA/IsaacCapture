@@ -30,8 +30,9 @@ def saved_roles_file(monkeypatch, tmp_path: Path) -> Path:
 @pytest.fixture(autouse=True)
 def no_look_for_a_cloudxr_service(monkeypatch) -> None:
     # A start with real capture looks through the machine's process table for a CloudXR service. A test of the
-    # launcher is about neither the machine's processes nor that look, and many give the launcher scripted
-    # stand-ins for the programs it runs, which the look would use up.
+    # launcher is about neither the machine's processes nor that look. The look cannot fail a start, but it runs
+    # `ps`, and many of these tests give the launcher a scripted `time.sleep`, which waiting for `ps` calls
+    # whenever `ps` has not ended yet: on a busy machine the look then uses up the script of the test.
     monkeypatch.setattr(start_system, "report_cloudxr", lambda: None)
 
 

@@ -551,15 +551,21 @@ uv run python tools/cloudxr_session.py restart   # stop, then start
   CloudXR license; `start -- --setup-oob` for a headset on Wi-Fi. It refuses when a service is already there, and
   on a failure prints the end of the service's log.
 - **`stop`** lists the processes it would stop and asks; `--yes` skips the question, and where there is nobody to
-  ask (a script, a pipe) nothing is stopped without it. It signals the service to end, kills what is still there
-  after `--wait` seconds (20 by default), then checks that the processes are gone, the runtime no longer answers
-  and the headset's port is free. It exits 0 when nothing is left, 1 when something could not be stopped (named),
-  4 when nothing was attempted.
+  ask (a script, a pipe) nothing is stopped without it. Run it without `--yes` first and read the list: every line
+  marked `service`, `runtime` or `helper` is a process that will be ended, and nothing else is. It signals the
+  service to end, kills what is still there after `--wait` seconds (20 by default), then checks that the processes
+  are gone, the runtime no longer answers and the headset's port is free. It exits 0 when nothing is left, 1 when
+  something could not be stopped (named), 4 when nothing was attempted.
 
 Only processes of the current user that are identified exactly are signalled: the service by its command line (the
 entry point above run by Python, serving the same install directory, `~/.cloudxr` unless
-`--cloudxr-install-dir` names another), its runtime, and what those started. A service of another user or of
-another install directory is listed and left alone; so is anything whose command line merely contains the name.
+`--cloudxr-install-dir` names another), its runtime, and what those started and kept in their process group. A
+service of another user or of another install directory is listed and left alone; so is anything whose command
+line merely contains the name, and a daemon the service started that detached itself (listed as `left running`).
+
+Do not run `stop` or `restart` from a shell that the service itself started, or from a program it started: the
+command never ends itself or anything it runs under, so there it stops nothing, says so, and exits 1. Use
+another terminal.
 
 Stopping or restarting the service while CaptureServer holds a capture session ends that session with an error:
 begin capture again once the service is back. When started with real capture, `tools/start_system.py` says
