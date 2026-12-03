@@ -195,42 +195,14 @@ haptic read. Restrict datasets with ``--datasets=`` (comma-separated):
    ./install/plugins/manus/manus_hand_plugin --datasets=human          # skeleton only
    ./install/plugins/manus/manus_hand_plugin --datasets=sensors        # flex sensors only
 
-The plugin runs in one of two modes. Both need the gloves on the machine that
-runs the plugin; they differ in where the OpenXR runtime is.
-
-- **Local** (default): the plugin runs on the machine with the OpenXR runtime
-  and pushes to the runtime itself. Use it when the gloves and the runtime
-  are on the same machine.
-- **Remote** (``--remote=<host>[:<port>]``): the plugin runs on a machine without
-  an OpenXR runtime and sends the same data over TCP to
-  ``remote_device_bridge`` on the runtime machine, which pushes it to the
-  runtime on the plugin's behalf. Use it when the gloves are on another
-  machine.
-
-``install_manus.sh`` does not install the bridge. Build and install it from the
-repository root on the runtime machine:
-
-.. code-block:: bash
-
-   cmake -S . -B build
-   cmake --build build --target remote_device_bridge -j
-   cmake --install build --component remote_device_bridge
-
-In remote mode:
-
-- Start the runtime, then the bridge, then the plugin. The plugin connects
-  once at startup; if the bridge is not reachable then, it pushes nothing
-  until it is restarted.
-- Only ``human`` and ``sensors`` are available, and they are the default;
-  ``haptic`` is not, and ``--datasets=`` naming it is rejected.
-- Without ``:port`` the plugin dials 47500, the bridge's default port.
-
-.. code-block:: bash
-
-   # On the runtime machine, in a shell that sourced cloudxr.env:
-   ./install/plugins/remote_device_bridge/remote_device_bridge
-   # On the glove machine:
-   ./install/plugins/manus/manus_hand_plugin --remote=<runtime-host>:47500
+``--remote=<host>[:<port>]`` sends the glove data over TCP to a
+``remote_device_bridge`` on the machine with the OpenXR runtime, instead of
+pushing to a runtime on this machine; without ``:port`` the plugin dials the
+bridge's default port. ``--remote`` is part of the default build on Linux; on
+other systems, or with ``BUILD_PLUGIN_REMOTE_DEVICE_BRIDGE`` off, the plugin
+stops when it is given. In that mode only the ``human`` and ``sensors``
+datasets are available, and they are the default; ``--datasets=`` naming
+``haptic`` is rejected.
 
 4. Load glove calibration files (optional)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
